@@ -11,41 +11,31 @@ use bevy::text::{EditableText, EditableTextFilter};
 use bevy::ui_widgets::SelectAllOnFocus;
 use imperialism_formats::{TOWN_NAME_LENGTH, fourcc, is_save_text_character, normalize_town_name};
 
-#[derive(Component)]
-struct TownNamingRoot;
-
-#[derive(Component)]
-struct TownNameField;
-
 pub(crate) struct TownNamingPlugin;
 
 impl Plugin for TownNamingPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
-            OnEnter(AppState::TownNaming),
-            (spawn_town_naming, bind_town_naming).chain(),
-        );
+        app.add_systems(OnEnter(AppState::TownNaming), spawn_town_naming);
     }
 }
 
 fn spawn_town_naming(mut commands: Commands) {
-    spawn_modal_window(
+    let root = spawn_modal_window(
         &mut commands,
         generated::mapview_3508(),
-        TownNamingRoot,
         AppState::TownNaming,
     );
+    commands.run_system_cached_with(bind_town_naming, root);
 }
 
 fn bind_town_naming(
+    In(root): In<Entity>,
     mut commands: Commands,
-    root: Single<Entity, Added<TownNamingRoot>>,
     tree: RetailTree,
     mut nodes: Query<(&mut Node, Option<&mut ImageNode>)>,
     retail_assets: Res<RetailAssetsResource>,
     mut session: ResMut<GameSession>,
 ) {
-    let root = *root;
     let Some((nation, tile)) = session.game.prepare_pending_town_naming() else {
         return;
     };
@@ -54,13 +44,8 @@ fn bind_town_naming(
         u16::from(session.game.roll_pending_town_name_suggestion()),
     );
     let yields = session.game.nations().major(nation).towns[&tile].resource_yield_by_type;
-    for button in ResourceDialog::TownList.bind(&mut commands, &tree, root, &mut nodes, yields) {
-        commands.entity(button).observe(commit_town_name);
-    }
-
     let name = tree.find(root, fourcc!("name"));
     commands.entity(name).insert((
-        TownNameField,
         AutoFocus,
         SelectAllOnFocus,
         EditableTextFilter::new(is_save_text_character),
@@ -70,21 +55,21 @@ fn bind_town_naming(
             ..EditableText::new(normalize_town_name(&suggestion))
         },
     ));
-}
-
-fn commit_town_name(
-    _choice: On<DialogChoice>,
-    field: Single<&EditableText, With<TownNameField>>,
-    mut session: ResMut<GameSession>,
-    mut navigation: TurnNavigation,
-) {
-    if navigation.transition_pending() {
-        return;
+    // Both buttons submit the current field. Only a successful naming
+    // advances the turn and retires this screen.
+    for button in ResourceDialog::TownList.bind(&mut commands, &tree, root, &mut nodes, yields) {
+        commands.entity(button).observe(
+            move |_: On<DialogChoice>,
+                  fields: Query<&EditableText>,
+                  mut session: ResMut<GameSession>,
+                  mut navigation: TurnNavigation| {
+                let field = fields.get(name).expect("bound town name");
+                let name = normalize_town_name(&field.value().to_string());
+                if session.game.name_pending_town(name) {
+                    let stop = session.game.advance_turn();
+                    navigation.apply(&mut session.game, stop);
+                }
+            },
+        );
     }
-    let name = normalize_town_name(&field.value().to_string());
-    if !session.game.name_pending_town(name) {
-        return;
-    }
-    let stop = session.game.advance_turn();
-    navigation.apply(&mut session.game, stop);
 }

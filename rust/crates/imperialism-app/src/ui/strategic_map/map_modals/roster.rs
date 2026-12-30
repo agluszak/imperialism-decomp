@@ -19,7 +19,6 @@ pub(super) fn register(app: &mut App) {
     app.add_systems(
         Update,
         project_ships
-            .after(bind_added_navy_rosters)
             .run_if(in_state(AppState::StrategicMap).and_then(any_match_filter::<With<ShipLine>>)),
     );
 }
@@ -124,113 +123,104 @@ fn label(assets: &RetailTextAssets, text: String, style: RetailTextStylePreset) 
 const ARMY_NAME: RetailTextStylePreset = RetailTextStylePreset::explicit(0, 0, 12, -2);
 const SHIP_NAME: RetailTextStylePreset = RetailTextStylePreset::explicit(2, 0, 12, -2);
 
-pub(super) fn bind_added_army_rosters(
+pub(super) fn bind_army_roster(
+    In(root): In<Entity>,
     mut commands: Commands,
-    added: Query<Entity, Added<ArmyRosterDialog>>,
     tree: RetailTree,
     mut assets: RetailUiAssets,
     fonts: Res<Assets<Font>>,
     session: Res<GameSession>,
 ) {
-    for root in &added {
-        let model = session.game.army_roster_model();
-        let mut roster = RosterBuilder::new(&tree, root, MINI_ROSTER_LAYOUT);
+    let model = session.game.army_roster_model();
+    let mut roster = RosterBuilder::new(&tree, root, MINI_ROSTER_LAYOUT);
+    spawn_roster_title(
+        &mut commands,
+        tree.find(root, fourcc!("DLOG")),
+        &assets,
+        0x2746,
+        0xb,
+    );
+    let width = widths(&assets, &fonts, ARMY_NAME);
+    for row in model.units {
+        let province = row.province;
+        let parent = roster.spawn_row_container(&mut commands);
+        commands.entity(parent).insert(Button).observe(
+            move |_: On<DialogChoice>,
+                  mut map: MapInteraction,
+                  mut session: ResMut<GameSession>| {
+                map.select_army(&mut session.game, province);
+            },
+        );
+        bind_dialog_choice(&mut commands, parent, root);
+        commands.spawn((
+            ChildOf(parent),
+            rect(10, 0, 100, 18),
+            Pickable::IGNORE,
+            label(&assets, truncate(&row.name, 100., &width), ARMY_NAME),
+        ));
+        spawn_strength_bar(
+            &mut commands,
+            parent,
+            &mut assets,
+            row.strength,
+            500,
+            StrengthBar::Army,
+        );
+        if let Some(cost) = row.upgrade {
+            garrison::spawn_upgrade(
+                &mut commands,
+                root,
+                parent,
+                &mut assets,
+                row.unit,
+                cost,
+                garrison::ArmyBook::National,
+            );
+        }
+    }
+    roster.bind(&mut commands, root, &tree, &assets);
+}
+
+pub(super) fn bind_navy_roster(
+    In((root, kind)): In<(Entity, NavyRosterKind)>,
+    mut commands: Commands,
+    tree: RetailTree,
+    mut assets: RetailUiAssets,
+    fonts: Res<Assets<Font>>,
+    session: Res<GameSession>,
+) {
+    let game = &session.game;
+    let layout = match kind {
+        NavyRosterKind::Nation => MINI_ROSTER_LAYOUT,
+        NavyRosterKind::TaskForce(_) => GARRISON_LAYOUT,
+    };
+    let mut roster = RosterBuilder::new(&tree, root, layout);
+    if kind == NavyRosterKind::Nation {
         spawn_roster_title(
             &mut commands,
             tree.find(root, fourcc!("DLOG")),
             &assets,
             0x2746,
-            0xb,
+            0xc,
         );
-        let width = widths(&assets, &fonts, ARMY_NAME);
-        for row in model.units {
-            let province = row.province;
-            let parent = roster.spawn_row_container(&mut commands);
-            bind_roster_action(
-                &mut commands,
-                root,
-                parent,
-                parent,
-                move |_: On<ScreenAction>,
-                      mut map: MapInteraction,
-                      mut session: ResMut<GameSession>,
-                      mut commands: Commands| {
-                    map.select_army(&mut session.game, province);
-                    commands.entity(root).try_despawn();
-                },
-            );
-            commands.spawn((
-                ChildOf(parent),
-                rect(10, 0, 100, 18),
-                Pickable::IGNORE,
-                label(&assets, truncate(&row.name, 100., &width), ARMY_NAME),
-            ));
-            spawn_strength_bar(
-                &mut commands,
-                parent,
-                &mut assets,
-                row.strength,
-                500,
-                StrengthBar::Army,
-            );
-            if let Some(cost) = row.upgrade {
-                garrison::spawn_upgrade(
-                    &mut commands,
-                    root,
-                    parent,
-                    &mut assets,
-                    row.unit,
-                    cost,
-                    garrison::ArmyBook::National,
-                );
+    }
+    let width = widths(&assets, &fonts, SHIP_NAME);
+    for row in game.navy_roster_rows(kind) {
+        let parent = roster.spawn_row_container(&mut commands);
+        let max = ship_capabilities(row.ship_type).stock_capacity;
+        let view = match kind {
+            NavyRosterKind::Nation => {
+                bind_mini_ship(&mut commands, root, parent, &mut assets, game, row, &width);
+                StrengthBar::Navy
             }
-        }
-        roster.bind(&mut commands, root);
-    }
-}
-
-pub(super) fn bind_added_navy_rosters(
-    mut commands: Commands,
-    added: Query<(Entity, &NavyRosterDialog), Added<NavyRosterDialog>>,
-    tree: RetailTree,
-    mut assets: RetailUiAssets,
-    fonts: Res<Assets<Font>>,
-    session: Res<GameSession>,
-) {
-    for (root, &NavyRosterDialog(kind)) in &added {
-        let game = &session.game;
-        let layout = match kind {
-            NavyRosterKind::Nation => MINI_ROSTER_LAYOUT,
-            NavyRosterKind::TaskForce(_) => GARRISON_LAYOUT,
+            NavyRosterKind::TaskForce(force) => {
+                bind_ship(&mut commands, root, parent, &mut assets, force, row);
+                StrengthBar::TaskForce
+            }
         };
-        let mut roster = RosterBuilder::new(&tree, root, layout);
-        if kind == NavyRosterKind::Nation {
-            spawn_roster_title(
-                &mut commands,
-                tree.find(root, fourcc!("DLOG")),
-                &assets,
-                0x2746,
-                0xc,
-            );
-        }
-        let width = widths(&assets, &fonts, SHIP_NAME);
-        for row in game.navy_roster_rows(kind) {
-            let parent = roster.spawn_row_container(&mut commands);
-            let max = ship_capabilities(row.ship_type).stock_capacity;
-            let view = match kind {
-                NavyRosterKind::Nation => {
-                    bind_mini_ship(&mut commands, root, parent, &mut assets, game, row, &width);
-                    StrengthBar::Navy
-                }
-                NavyRosterKind::TaskForce(force) => {
-                    bind_ship(&mut commands, root, parent, &mut assets, force, row);
-                    StrengthBar::TaskForce
-                }
-            };
-            spawn_strength_bar(&mut commands, parent, &mut assets, row.strength, max, view);
-        }
-        roster.bind(&mut commands, root);
+        spawn_strength_bar(&mut commands, parent, &mut assets, row.strength, max, view);
     }
+    roster.bind(&mut commands, root, &tree, &assets);
 }
 
 fn bind_mini_ship(
@@ -243,15 +233,8 @@ fn bind_mini_ship(
     width: &impl Fn(char) -> f32,
 ) {
     let ship = row.ship;
-    bind_roster_action(
-        commands,
-        root,
-        parent,
-        parent,
-        move |_: On<ScreenAction>,
-              mut map: MapInteraction,
-              mut session: ResMut<GameSession>,
-              mut commands: Commands| {
+    commands.entity(parent).insert(Button).observe(
+        move |_: On<DialogChoice>, mut map: MapInteraction, mut session: ResMut<GameSession>| {
             let game = &mut session.game;
             // The order badge is a snapshot. A ship can leave its force while
             // this book is open, so resolve its current orders on activation.
@@ -265,9 +248,9 @@ fn bind_mini_ship(
                 }
                 None => {}
             }
-            commands.entity(root).try_despawn();
         },
     );
+    bind_dialog_choice(commands, parent, root);
     let name = format!(
         "{}{}",
         navy_roster_type_label(assets, row.ship_type),
@@ -359,14 +342,12 @@ fn bind_ship(
             HoverHelpText(assets.get_string(0x2746, 4)),
         ))
         .id();
-    bind_roster_action(
+    garrison::bind_rename_button(
         commands,
         root,
         parent,
         rename,
-        move |_: On<ScreenAction>, mut commands: Commands| {
-            garrison::spawn_rename_prompt(&mut commands, garrison::NameTarget::Ship(force, ship));
-        },
+        garrison::NameTarget::Ship(force, ship),
     );
     commands.entity(parent).insert(ShipLine {
         force,
@@ -496,7 +477,6 @@ mod tests {
         let mut app = test_support::retail_app(AppState::StrategicMap)?;
         insert_game_session_world(app.world_mut(), game);
         let map_root = app.world_mut().spawn(MapSelection::default()).id();
-        app.add_systems(Update, bind_added_navy_rosters);
         for cancel_before_activation in [false, true] {
             let entity = open_national_book_at(&mut app, ship);
             if cancel_before_activation {
@@ -601,6 +581,7 @@ mod tests {
         app.update();
         let [root, panel, next] = roster_controls(app.world_mut());
         let rows = app.world().get::<Children>(panel).unwrap();
+        let first = rows[0];
         let row = *rows.last().unwrap();
         assert_eq!(
             app.world().get::<Visibility>(rows[11]),
@@ -619,7 +600,20 @@ mod tests {
             game.task_force(force).unwrap().ship_selected(ship),
             Some(false)
         );
-        app.world_mut().trigger(Activate { entity: next });
+        // The previous page's button is still visible until propagation.
+        let world = app.world_mut();
+        let stale_edit = world
+            .run_system_once(move |tree: RetailTree| tree.find(first, fourcc!("name")))
+            .unwrap();
+        world.trigger(Activate { entity: next });
+        world.trigger(Activate { entity: stale_edit });
+        world.flush();
+        assert_eq!(
+            world
+                .query_filtered::<Entity, With<crate::ui::window::ModalWindow>>()
+                .single(world)?,
+            root
+        );
         app.update();
 
         let cover = app.world_mut().spawn(crate::ui::window::ModalWindow).id();
@@ -674,13 +668,17 @@ mod tests {
             .run_system_once(move |tree: RetailTree| tree.find(row, fourcc!("name")))
             .unwrap();
         for (tag, expected) in [(fourcc!("cncl"), "Ship 12"), (fourcc!("okay"), "L’Étoile")] {
+            app.world_mut().trigger(Activate {
+                entity: edit_button,
+            });
             activate(&mut app, edit_button);
             let world = app.world_mut();
-            let dialog = world
-                .query::<(Entity, &RetailScene)>()
-                .iter(world)
-                .find_map(|(id, scene)| (scene.0 == "MapView.rsrc:3508").then_some(id))
-                .unwrap();
+            let dialog = test_support::nested_modal(world, root);
+            let scene = world.get::<Children>(dialog).unwrap()[0];
+            assert_eq!(
+                world.get::<RetailScene>(scene).unwrap().0,
+                "MapView.rsrc:3508"
+            );
             let (field, close) = world
                 .run_system_once(move |tree: RetailTree| {
                     (tree.find(dialog, fourcc!("name")), tree.find(dialog, tag))

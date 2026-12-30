@@ -111,13 +111,8 @@ impl Plugin for CityPlugin {
         .add_systems(OnExit(AppState::City), leave_city_screen)
         .add_systems(
             Update,
-            (bind_building_change_dialogs, bind_city_dialogs)
-                .chain()
-                .run_if(in_state(AppState::City)),
-        )
-        .add_systems(
-            Update,
             (
+                bind_city_dialogs,
                 render_city_summary,
                 render_city_summary_help,
                 render_city_hover,

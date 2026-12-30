@@ -1,13 +1,9 @@
 use super::*;
 use crate::ui::satellite_preview::SatellitePreview;
-use crate::ui::window::bind_dialog_choice;
 
 /// TTacticalHolaPicture offers automatic placement before manual deployment.
-#[derive(Component)]
-pub(super) struct DeploymentChoice;
-
 pub(super) fn bind_deployment_choice(
-    root: Single<Entity, Added<DeploymentChoice>>,
+    In(root): In<Entity>,
     mut commands: Commands,
     tree: RetailTree,
     mut assets: RetailUiAssets,
@@ -15,7 +11,7 @@ pub(super) fn bind_deployment_choice(
 ) {
     let game = &session.game;
     let pending = game.pending_land_battle().expect("pending deployment");
-    let view = tree.view(*root);
+    let view = tree.view(root);
     for (tag, nation) in [
         (fourcc!("acoa"), pending.attacker_nation),
         (fourcc!("dcoa"), pending.defender_nation),
@@ -87,13 +83,11 @@ pub(super) fn bind_deployment_choice(
     let okay = view.find(fourcc!("okay"));
     let cancel = view.find(fourcc!("cncl"));
     for button in [okay, cancel] {
-        bind_dialog_choice(&mut commands, button, *root);
+        bind_dialog_choice(&mut commands, button, root);
     }
     let deploy = |_: On<DialogChoice>, mut input: LandBattleInput| {
         input.apply(ArmyBattleControl::Auto);
     };
-    commands
-        .entity(okay)
-        .observe(deploy.run_if(no_pending_transition.and_then(playback_idle)));
-    bind_modal_keys(&mut commands, *root, Some(okay), Some(cancel));
+    commands.entity(okay).observe(deploy.run_if(playback_idle));
+    bind_modal_keys(&mut commands, root, Some(okay), Some(cancel));
 }

@@ -4,33 +4,20 @@ use super::StrategicView;
 use crate::AppState;
 use crate::ui::linger::{bind_linger_dialog, spawn_linger_dialog};
 use crate::ui::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
-use crate::ui::window::{bind_modal_keys, spawn_modal_window};
+use crate::ui::window::{DialogChoice, bind_dialog_choice, bind_modal_keys, spawn_modal_window};
 use crate::ui::{GameSession, generated};
 use bevy::input_focus::AutoFocus;
 use bevy::input_focus::tab_navigation::TabIndex;
 use bevy::prelude::*;
 use bevy::text::EditableText;
-use bevy::ui_widgets::{Activate, SelectAllOnFocus};
+use bevy::ui_widgets::SelectAllOnFocus;
 use imperialism_core::*;
 use imperialism_formats::{OKAY, RetailTextStylePreset, fourcc};
 
-pub(super) fn register(app: &mut App) {
-    app.add_systems(
-        Update,
-        (bind_search, bind_search_miss).run_if(in_state(AppState::StrategicMap)),
-    );
-}
-
-#[derive(Component, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub(super) enum MapSearch {
     Province,
     SeaZone,
-}
-
-#[derive(Component)]
-struct SearchMiss {
-    kind: MapSearch,
-    name: String,
 }
 
 impl MapSearch {
@@ -67,23 +54,18 @@ impl MapSearch {
     }
 
     pub(super) fn open(self, commands: &mut Commands) {
-        spawn_modal_window(
-            commands,
-            generated::linger_954(),
-            self,
-            AppState::StrategicMap,
-        );
+        let root = spawn_modal_window(commands, generated::linger_954(), AppState::StrategicMap);
+        commands.run_system_cached_with(bind_search, (root, self));
     }
 }
 
 /// MakePlanetSeedDialog(prompt, "", 0, 0, 0, false).
 fn bind_search(
-    root: Single<(Entity, &MapSearch), Added<MapSearch>>,
+    In((root, kind)): In<(Entity, MapSearch)>,
     tree: RetailTree,
     assets: RetailTextAssets,
     mut commands: Commands,
 ) {
-    let (root, &kind) = root.into_inner();
     let prompt = match kind {
         MapSearch::Province => assets.get_string(0x2758, 0xb),
         MapSearch::SeaZone => assets.get_string(0x2758, 0xc),
@@ -107,9 +89,10 @@ fn bind_search(
     }
 
     let okay = tree.find(root, OKAY);
+    bind_dialog_choice(&mut commands, okay, root);
     bind_modal_keys(&mut commands, root, Some(okay), None);
     commands.entity(okay).insert(TabIndex(1)).observe(
-        move |_: On<Activate>,
+        move |_: On<DialogChoice>,
               fields: Query<&EditableText>,
               session: Res<GameSession>,
               mut map: ResMut<StrategicView>,
@@ -119,33 +102,28 @@ fn bind_search(
                 .expect("bound map search field")
                 .value()
                 .to_string();
-            commands.entity(root).despawn();
             if let Some(tile) = kind.target(&session.game, &name) {
                 map.center_on(&session.game, tile);
             } else if !name.is_empty() {
-                spawn_linger_dialog(
-                    &mut commands,
-                    SearchMiss { kind, name },
-                    AppState::StrategicMap,
-                );
+                let root = spawn_linger_dialog(&mut commands, AppState::StrategicMap);
+                commands.run_system_cached_with(bind_search_miss, (root, kind, name));
             }
         },
     );
 }
 
 fn bind_search_miss(
-    root: Single<(Entity, &SearchMiss), Added<SearchMiss>>,
+    In((root, kind, name)): In<(Entity, MapSearch, String)>,
     tree: RetailTree,
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
     mut commands: Commands,
 ) {
-    let (root, miss) = root.into_inner();
-    let template = match miss.kind {
+    let template = match kind {
         MapSearch::Province => assets.get_string(0x2758, 0xd),
         MapSearch::SeaZone => assets.get_string(0x2758, 0xe),
     };
-    let body = assets.fill_brackets(&template, &[&miss.name]);
+    let body = assets.fill_brackets(&template, &[&name]);
     let dialog = bind_linger_dialog(&mut commands, root, &tree);
     dialog.set_minister(
         &mut commands,

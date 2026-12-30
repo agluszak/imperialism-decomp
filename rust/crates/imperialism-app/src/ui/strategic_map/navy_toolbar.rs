@@ -180,11 +180,6 @@ mod tests {
     use crate::AppState;
     use crate::ui::{insert_game_session_world, test_support};
     use bevy::ecs::system::RunSystemOnce;
-    use bevy::input::{
-        ButtonState,
-        keyboard::{Key, KeyboardInput},
-    };
-    use bevy::input_focus::FocusedInput;
     use bevy::ui_widgets::Activate;
     use bevy::window::PrimaryWindow;
     use imperialism_core::*;
@@ -264,17 +259,25 @@ mod tests {
             ))))
             .id();
         super::super::map_keys::register(&mut app);
-        let window = app.world_mut().spawn(PrimaryWindow).id();
-        let input = KeyboardInput {
-            key_code: KeyCode::KeyA,
-            logical_key: Key::Character("A".into()),
-            state: ButtonState::Pressed,
-            text: Some("A".into()),
-            repeat: false,
-            window,
-        };
-        app.world_mut()
-            .trigger(FocusedInput::new(window, input, window));
+        let world = app.world_mut();
+        let window = world.spawn((PrimaryWindow, Window::default())).id();
+        let free_ships = || super::super::tests::key_event(window, KeyCode::KeyA, "A");
+        world.trigger(free_ships());
+        world
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::Trade);
+        world.flush();
+        let game = &world.resource::<GameSession>().game;
+        assert!(game.task_force(first).is_some());
+        assert!(game.task_force(selected).is_some());
+        assert_eq!(
+            world.get::<MapSelection>(root).unwrap().0,
+            StrategicSelection::Navy(Some(NavyFocus::Force(selected)))
+        );
+
+        *world.resource_mut::<NextState<AppState>>() = NextState::Unchanged;
+        world.trigger(free_ships());
+        world.flush();
 
         let game = &app.world().resource::<GameSession>().game;
         assert!(game.task_force(first).is_none());

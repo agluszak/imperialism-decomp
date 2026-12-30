@@ -4,18 +4,12 @@ use crate::AppState;
 use crate::ui::generated;
 use crate::ui::linger::{bind_linger_dialog, spawn_linger_dialog};
 use crate::ui::retail::{RetailTextAssets, RetailTree};
-use crate::ui::session::{
-    ScreenAction, no_pending_transition, remove_game_session, screen_accepts_input,
-};
-use crate::ui::window::{DialogChoice, bind_modal_keys, bind_window_action, queue_screen_menu};
+use crate::ui::session::{ScreenAction, bind_screen_action, remove_game_session};
+use crate::ui::window::{DialogChoice, bind_modal_keys, bind_window_action, spawn_modal_window};
 use bevy::app::AppExit;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
-use bevy::ui_widgets::Activate;
 use imperialism_formats::{RetailTextStylePreset, fourcc};
-
-#[derive(Component)]
-struct FlagMenuRoot;
 
 #[derive(Clone, Copy)]
 enum Action {
@@ -24,42 +18,32 @@ enum Action {
     Cancel,
 }
 
-#[derive(Component, Clone, Copy)]
+#[derive(Clone, Copy)]
 enum Prompt {
     NewGame,
     Quit,
 }
 
-pub(super) fn register(app: &mut App) {
-    app.add_systems(
-        Update,
-        (bind_flag_menu, bind_prompt).run_if(in_state(AppState::StrategicMap)),
-    );
-}
-
 pub(super) fn bind_open_control(commands: &mut Commands, flag: Entity) {
-    commands
-        .entity(flag)
-        .remove::<InteractionDisabled>()
-        .observe(on_open_flag_menu.run_if(screen_accepts_input()));
+    commands.entity(flag).remove::<InteractionDisabled>();
+    bind_screen_action(commands, flag, open_flag_menu);
 }
 
-fn on_open_flag_menu(_activate: On<Activate>, mut commands: Commands) {
-    queue_screen_menu(
+fn open_flag_menu(_: On<ScreenAction>, mut commands: Commands) {
+    let root = spawn_modal_window(
         &mut commands,
         generated::linger_4140(),
-        FlagMenuRoot,
         AppState::StrategicMap,
     );
+    commands.run_system_cached_with(bind_flag_menu, root);
 }
 
 fn bind_flag_menu(
+    In(root): In<Entity>,
     mut commands: Commands,
-    root: Single<Entity, Added<FlagMenuRoot>>,
     tree: RetailTree,
     assets: RetailTextAssets,
 ) {
-    let root = *root;
     let rows = [
         (fourcc!("txt0"), None),
         (
@@ -132,7 +116,8 @@ fn bind_flag_menu(
                 match action {
                     Action::Open(screen) => next.set(screen),
                     Action::Confirm(prompt) => {
-                        spawn_linger_dialog(&mut commands, prompt, AppState::StrategicMap);
+                        let dialog = spawn_linger_dialog(&mut commands, AppState::StrategicMap);
+                        commands.run_system_cached_with(bind_prompt, (dialog, prompt));
                     }
                     Action::Cancel => commands.entity(root).try_despawn(),
                 }
@@ -145,12 +130,11 @@ fn bind_flag_menu(
 }
 
 fn bind_prompt(
+    In((root, prompt)): In<(Entity, Prompt)>,
     mut commands: Commands,
-    prompt: Single<(Entity, &Prompt), Added<Prompt>>,
     tree: RetailTree,
     assets: RetailTextAssets,
 ) {
-    let (root, &prompt) = prompt.into_inner();
     // `TViewMgr::DispatchGameStateEventIfLocalizedPromptAccepted` for single-player.
     let index = match prompt {
         Prompt::NewGame => 0x2b,
@@ -173,23 +157,22 @@ fn bind_prompt(
             }
         }
     };
-    commands
-        .entity(linger.okay)
-        .observe(accept.run_if(no_pending_transition));
+    commands.entity(linger.okay).observe(accept);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::window::ModalWindow;
     use crate::ui::{LoadSavePlugin, SaveDirectory, insert_game_session_world, test_support};
     use bevy::ecs::system::RunSystemOnce;
+    use bevy::ui_widgets::Activate;
 
     fn open_menu() -> anyhow::Result<(App, Entity)> {
         let mut app = test_support::retail_app(AppState::StrategicMap)?;
         insert_game_session_world(app.world_mut(), test_support::beginning_of_game());
-        register(&mut app);
         app.add_plugins(LoadSavePlugin);
-        let flag = app.world_mut().spawn_empty().id();
+        let flag = app.world_mut().spawn(Node::default()).id();
         bind_open_control(&mut app.world_mut().commands(), flag);
         app.update();
         for _ in 0..2 {
@@ -201,7 +184,7 @@ mod tests {
         app.update();
         let root = app
             .world_mut()
-            .query_filtered::<Entity, With<FlagMenuRoot>>()
+            .query_filtered::<Entity, With<ModalWindow>>()
             .single(app.world())?;
         Ok((app, root))
     }
@@ -214,17 +197,18 @@ mod tests {
         let entity = world
             .run_system_once(move |tree: RetailTree| tree.find(root, fourcc!("newg")))
             .unwrap();
+        let mut modals = world.query_filtered::<Entity, With<ModalWindow>>();
         world.entity_mut(entity).insert(InteractionDisabled);
         world.trigger(Activate { entity });
         world.flush();
-        assert!(world.query::<&Prompt>().iter(world).next().is_none());
+        assert_eq!(modals.single(world)?, root);
         world
             .entity_mut(entity)
             .remove::<InteractionDisabled>()
             .insert(Visibility::Hidden);
         world.trigger(Activate { entity });
         world.flush();
-        assert!(world.query::<&Prompt>().iter(world).next().is_none());
+        assert_eq!(modals.single(world)?, root);
         Ok(())
     }
 
@@ -276,10 +260,7 @@ mod tests {
             .unwrap();
         app.world_mut().trigger(Activate { entity: new_game });
         app.update();
-        let prompt = app
-            .world_mut()
-            .query_filtered::<Entity, With<Prompt>>()
-            .single(app.world())?;
+        let prompt = test_support::nested_modal(app.world_mut(), root);
         let dismiss = app
             .world_mut()
             .run_system_once(move |tree: RetailTree| tree.find(prompt, fourcc!("cncl")))
@@ -295,10 +276,7 @@ mod tests {
         app.update();
         assert!(app.world().get_entity(root).is_ok());
         assert!(app.world().contains_resource::<crate::ui::GameSession>());
-        let prompt = app
-            .world_mut()
-            .query_filtered::<Entity, With<Prompt>>()
-            .single(app.world())?;
+        let prompt = test_support::nested_modal(app.world_mut(), root);
         let entity = app
             .world_mut()
             .run_system_once(move |tree: RetailTree| tree.find(prompt, fourcc!("okay")))

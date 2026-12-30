@@ -1,7 +1,7 @@
 use super::generated;
 use super::retail::{RetailTextAssets, RetailTree, RetailUiAssets, absolute_node};
 use super::widgets::set_control_visible;
-use super::window::{bind_dialog_choice, bind_modal_keys, queue_screen_menu, spawn_modal_window};
+use super::window::{bind_dialog_choice, bind_modal_keys, spawn_modal_window};
 use crate::AppState;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
@@ -56,17 +56,33 @@ pub struct LingerControls {
     pub coat: Entity,
 }
 
-/// A screen notice cannot open on top of another dialog in the same flush.
-pub(super) fn queue_screen_notice(commands: &mut Commands, extra: impl Bundle, screen: AppState) {
-    queue_screen_menu(commands, generated::linger_2020(), extra, screen);
+pub fn spawn_linger_dialog(commands: &mut Commands, screen: AppState) -> Entity {
+    spawn_modal_window(commands, generated::linger_2020(), screen)
 }
 
-pub fn spawn_linger_dialog(
+/// For a text-only notice the caller already knows the complete message.
+/// Keep the scene title when the caller supplies no replacement.
+pub(super) fn spawn_text_notice(
     commands: &mut Commands,
-    extra: impl Bundle,
     screen: AppState,
-) -> Entity {
-    spawn_modal_window(commands, generated::linger_2020(), extra, screen)
+    title: Option<&'static str>,
+    body: String,
+) {
+    let root = spawn_linger_dialog(commands, screen);
+    commands.run_system_cached_with(bind_text_notice, (root, title, body));
+}
+
+fn bind_text_notice(
+    In((root, title, body)): In<(Entity, Option<&'static str>, String)>,
+    tree: RetailTree,
+    assets: RetailTextAssets,
+    mut commands: Commands,
+) {
+    let dialog = bind_linger_dialog(&mut commands, root, &tree);
+    if let Some(title) = title {
+        dialog.set_title(&mut commands, &assets, title);
+    }
+    dialog.set_notice_body(&mut commands, &assets, body);
 }
 
 pub fn bind_linger_dialog(
@@ -169,8 +185,8 @@ impl LingerControls {
         &self,
         commands: &mut Commands,
         assets: &RetailTextAssets,
-        title: impl AsRef<str>,
-        body: impl AsRef<str>,
+        title: impl Into<String>,
+        body: impl Into<String>,
     ) {
         self.set_title(commands, assets, title);
         self.set_notice_body(commands, assets, body);
@@ -181,7 +197,7 @@ impl LingerControls {
         &self,
         commands: &mut Commands,
         assets: &RetailTextAssets,
-        body: impl AsRef<str>,
+        body: impl Into<String>,
     ) {
         self.set_body(commands, assets, body);
         // The recovered cancel button has no action on a one-button notice.
@@ -193,14 +209,19 @@ impl LingerControls {
         &self,
         commands: &mut Commands,
         assets: &RetailTextAssets,
-        body: impl AsRef<str>,
+        body: impl Into<String>,
     ) {
         self.set_body(commands, assets, body);
         set_control_visible(commands, self.cancel, true);
     }
 
-    fn set_body(&self, commands: &mut Commands, assets: &RetailTextAssets, text: impl AsRef<str>) {
-        insert_linger_text(commands, assets, self.body, text.as_ref(), 0);
+    fn set_body(
+        &self,
+        commands: &mut Commands,
+        assets: &RetailTextAssets,
+        text: impl Into<String>,
+    ) {
+        insert_linger_text(commands, assets, self.body, text, 0);
         commands.entity(self.okay).remove::<InteractionDisabled>();
     }
 
@@ -208,9 +229,9 @@ impl LingerControls {
         &self,
         commands: &mut Commands,
         assets: &RetailTextAssets,
-        text: impl AsRef<str>,
+        text: impl Into<String>,
     ) {
-        insert_linger_text(commands, assets, self.title, text.as_ref(), 1);
+        insert_linger_text(commands, assets, self.title, text, 1);
     }
 }
 
@@ -218,13 +239,13 @@ pub(super) fn insert_linger_text(
     commands: &mut Commands,
     assets: &RetailTextAssets,
     entity: Entity,
-    text: &str,
+    text: impl Into<String>,
     alignment: i32,
 ) {
     let (font, layout, line_height, _) =
         assets.text_style(RetailTextStylePreset::explicit(1, 0, 12, alignment));
     commands.entity(entity).insert((
-        Text::new(text.to_owned()),
+        Text::new(text),
         Label,
         font,
         layout,

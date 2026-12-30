@@ -10,7 +10,7 @@ use super::session::{
     GameSession, ScreenAction, TurnResponse, bind_screen_action, screen_accepts_input,
 };
 use super::widgets::{bind_paged_rows, set_control_visible};
-use super::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};
+use super::window::{bind_dialog_choice, bind_modal_keys, spawn_modal_window};
 use crate::{AppState, RetailAssetsResource};
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
@@ -96,7 +96,6 @@ impl Plugin for BattleReportPlugin {
                 render_battle_report,
                 super::diplomacy_map::layout_diplomacy_nation_label_entities,
                 blink_selected_battle_report_marker,
-                bind_detail,
             )
                 .run_if(in_state(AppState::BattleReport).and_then(resource_exists::<GameSession>)),
         );
@@ -595,35 +594,27 @@ fn on_battle_report_detail(
     if !view.has_details(&session.game) {
         return;
     }
-    spawn_modal_window(
+    let root = spawn_modal_window(
         &mut commands,
         generated::diplo_1352(),
-        DetailBookRoot {
-            report: view.selected,
-        },
         AppState::BattleReport,
     );
-}
-
-/// The book stays on the engagement for which it was opened.
-#[derive(Component)]
-struct DetailBookRoot {
-    report: usize,
+    // The book stays on the engagement for which it was opened.
+    commands.run_system_cached_with(bind_detail, (root, view.selected));
 }
 
 fn bind_detail(
+    In((root, selected)): In<(Entity, usize)>,
     mut commands: Commands,
-    root: Single<(Entity, &DetailBookRoot), Added<DetailBookRoot>>,
     tree: RetailTree,
     mut assets: super::RetailUiAssets,
     session: Res<GameSession>,
 ) {
-    let (root, book) = root.into_inner();
-    let report = &session.game.battle_reports()[book.report];
+    let report = &session.game.battle_reports()[selected];
     let page_panel = tree.find(root, fourcc!("page"));
     let pagf_panel = tree.find(root, fourcc!("pagf"));
     let okay = tree.find(root, fourcc!("okay"));
-    dismiss_on_activate(&mut commands, okay, root);
+    bind_dialog_choice(&mut commands, okay, root);
     bind_modal_keys(&mut commands, root, Some(okay), None);
 
     let (font, layout, line_height, _) = assets.text_style(RetailTextStylePreset::built(14, 1));
@@ -1139,6 +1130,7 @@ fn sea_overlay_order_string_index(order: TaskForceOrder) -> u16 {
 mod tests {
     use super::*;
     use crate::ui::test_support::beginning_of_game;
+    use crate::ui::window::ModalWindow;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::ui_widgets::Activate;
 
@@ -1371,6 +1363,8 @@ mod tests {
             land_report(others.next().unwrap(), others.next().unwrap(), 1),
         ];
         // The middle report was saved with one deliberately blank side.
+        parts.battle_reports[1].sides[BattleReportSideSlot::Left].children[0].name =
+            "Old Guard".into();
         parts.battle_reports[1].sides[BattleReportSideSlot::Left].caption =
             Some(BattleReportCaption::default());
         parts.battle_reports[1].sides[BattleReportSideSlot::Right].caption =
@@ -1541,7 +1535,7 @@ mod tests {
         assert!(app.world().get::<InteractionDisabled>(info).is_some());
         assert!(
             app.world_mut()
-                .query::<&DetailBookRoot>()
+                .query::<&ModalWindow>()
                 .iter(app.world())
                 .next()
                 .is_none()
@@ -1561,6 +1555,37 @@ mod tests {
         for entity in [next, info, info, next] {
             app.world_mut().trigger(Activate { entity });
         }
+        // A complete book is available as soon as the command queue drains.
+        app.world_mut().flush();
+        let root = app
+            .world_mut()
+            .query_filtered::<Entity, With<ModalWindow>>()
+            .single(app.world())?;
+        let [page, left, right] = app
+            .world_mut()
+            .run_system_once(move |tree: RetailTree| {
+                [fourcc!("page"), fourcc!("natL"), fourcc!("natR")].map(|tag| tree.find(root, tag))
+            })
+            .unwrap();
+        let rows = app.world().get::<Children>(page).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(
+            app.world()
+                .get::<Children>(rows[0])
+                .unwrap()
+                .iter()
+                .any(|child| {
+                    app.world()
+                        .get::<Text>(child)
+                        .is_some_and(|text| text.0 == "Old Guard")
+                })
+        );
+        assert_eq!(app.world().get::<Text>(left).unwrap().0, "");
+        assert_eq!(
+            app.world().get::<Text>(right).unwrap().0,
+            "Original opponent"
+        );
+
         app.update();
 
         let view = views.single(app.world())?;
@@ -1570,24 +1595,6 @@ mod tests {
         assert_eq!(text(view.friendly_ships), "");
         assert_eq!(text(view.enemy_admiral), "Original opponent");
         assert_eq!(text(view.enemy_ships), "Imported summary");
-
-        let (root, book) = app
-            .world_mut()
-            .query::<(Entity, &DetailBookRoot)>()
-            .single(app.world())?;
-        assert_eq!(book.report, 1);
-        let [page, left, right] = app
-            .world_mut()
-            .run_system_once(move |tree: RetailTree| {
-                [fourcc!("page"), fourcc!("natL"), fourcc!("natR")].map(|tag| tree.find(root, tag))
-            })
-            .unwrap();
-        assert_eq!(app.world().get::<Children>(page).unwrap().len(), 1);
-        assert_eq!(app.world().get::<Text>(left).unwrap().0, "");
-        assert_eq!(
-            app.world().get::<Text>(right).unwrap().0,
-            "Original opponent"
-        );
         Ok(())
     }
 
@@ -1606,7 +1613,7 @@ mod tests {
         app.update();
         let modal = app
             .world_mut()
-            .query_filtered::<Entity, With<DetailBookRoot>>()
+            .query_filtered::<Entity, With<ModalWindow>>()
             .single(app.world())?;
         let [corner, done] = app
             .world_mut()
@@ -1634,7 +1641,7 @@ mod tests {
         app.world_mut().flush();
         assert!(
             app.world_mut()
-                .query::<&DetailBookRoot>()
+                .query::<&ModalWindow>()
                 .iter(app.world())
                 .next()
                 .is_none()
@@ -1657,7 +1664,7 @@ mod tests {
         app.update();
         let modal = app
             .world_mut()
-            .query_filtered::<Entity, With<DetailBookRoot>>()
+            .query_filtered::<Entity, With<ModalWindow>>()
             .single(app.world())?;
         let [name, flag, panel, previous, next] = app
             .world_mut()

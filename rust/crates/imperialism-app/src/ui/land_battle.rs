@@ -12,7 +12,10 @@ use super::linger::{bind_linger_dialog, spawn_linger_dialog};
 use super::retail::palette::view_mgr_color;
 use super::retail::resources::MilitaryUnitKindRetailResources;
 use super::retail::{RetailTextAssets, RetailTree, absolute_node};
-use super::session::{GameSession, TurnNavigation, no_pending_transition, screen_accepts_input};
+use super::session::{
+    GameSession, ScreenAction, TurnNavigation, enqueue_screen_action, screen_accepts_input,
+    screen_control_accepts_input,
+};
 #[cfg(test)]
 use super::tactical_viewport::{BATTLEFIELD_HEIGHT_PX, BATTLEFIELD_WIDTH_PX};
 use super::tactical_viewport::{
@@ -21,7 +24,7 @@ use super::tactical_viewport::{
 };
 use super::widgets::RetailPictureSwap;
 use super::window::{
-    DialogChoice, bind_modal_keys, dismiss_on_activate, no_modal, set_window_position,
+    DialogChoice, bind_dialog_choice, bind_modal_keys, no_modal, set_window_position,
     spawn_modal_window,
 };
 use crate::AppState;
@@ -123,12 +126,6 @@ struct LandBattleUnit {
 }
 
 #[derive(Component)]
-struct LandBattleRetreatPrompt;
-
-#[derive(Component)]
-struct LandBattleResult(ArmyBattleSummary);
-
-#[derive(Component)]
 struct LandBattleEffect {
     base_picture: PictureId,
     frame_count: u8,
@@ -158,7 +155,7 @@ fn playback_idle(field: Single<&LandBattlefield>) -> bool {
 }
 
 fn battle_control_accepts_input(entity: Entity) -> impl SystemCondition<()> {
-    super::session::screen_control_accepts_input(entity).and_then(playback_idle)
+    screen_control_accepts_input(entity).and_then(playback_idle)
 }
 
 fn battle_accepts_input() -> impl SystemCondition<()> {
@@ -201,9 +198,7 @@ impl Plugin for LandBattlePlugin {
             Update,
             (
                 synchronize_interactive_army_battle,
-                bind_land_battle_retreat_prompt,
                 synchronize_land_battle_visuals,
-                deployment::bind_deployment_choice,
                 scroll_land_battle.run_if(battle_accepts_input()),
                 position_land_battle,
                 track_land_battle_hover.run_if(no_modal),
@@ -213,7 +208,6 @@ impl Plugin for LandBattlePlugin {
                 animate_land_battle_selection,
                 finish_land_battle_animations.run_if(no_modal),
                 play_next_battle_event.run_if(no_modal),
-                bind_land_battle_result,
                 (advance_tactical_glides, advance_tactical_effects),
                 hide_gliding_units,
                 land_battle_keyboard.run_if(battle_accepts_input()),
@@ -305,23 +299,28 @@ fn bind_land_battle_controls(
     let done = tree.find(root, fourcc!("done"));
     let auto = tree.find(root, fourcc!("auto"));
     let retreat = tree.find(root, fourcc!("retr"));
-    let show_help = |_: On<Activate>, mut commands: Commands| {
+    // A prior activation can open the retreat dialog or start playback in this flush.
+    for button in [help, target, done, auto, retreat] {
+        commands
+            .entity(button)
+            .remove::<InteractionDisabled>()
+            .observe(enqueue_screen_action.run_if(battle_accepts_input()));
+    }
+    let show_help = |_: On<ScreenAction>, mut commands: Commands| {
         super::map_help::spawn(&mut commands, AppState::LandBattle);
     };
     commands
         .entity(help)
-        .remove::<InteractionDisabled>()
         .observe(show_help.run_if(battle_control_accepts_input(help)));
     commands
         .entity(target)
-        .remove::<InteractionDisabled>()
         .observe(cycle_land_battle_target.run_if(battle_control_accepts_input(target)));
     for (entity, control) in [
         (done, ArmyBattleControl::Done),
         (auto, ArmyBattleControl::Auto),
         (retreat, ArmyBattleControl::Retreat),
     ] {
-        let activate = move |_: On<Activate>, mut input: LandBattleInput| {
+        let activate = move |_: On<ScreenAction>, mut input: LandBattleInput| {
             if control == ArmyBattleControl::Retreat
                 && input
                     .session
@@ -329,18 +328,16 @@ fn bind_land_battle_controls(
                     .army_battle()
                     .is_some_and(|battle| battle.stage() == ArmyBattleStage::Live)
             {
-                spawn_linger_dialog(
-                    &mut input.commands,
-                    LandBattleRetreatPrompt,
-                    AppState::LandBattle,
-                );
+                let root = spawn_linger_dialog(&mut input.commands, AppState::LandBattle);
+                input
+                    .commands
+                    .run_system_cached_with(bind_land_battle_retreat_prompt, root);
             } else {
                 input.apply(control);
             }
         };
         commands
             .entity(entity)
-            .remove::<InteractionDisabled>()
             .observe(activate.run_if(battle_control_accepts_input(entity)));
     }
     let field = tree.find(root, fourcc!("DLOG"));
@@ -411,14 +408,12 @@ fn bind_land_battle_controls(
 /// TTacticalBattle::CheckForVictory uses the defender's name even when
 /// resolving later stacks has already transferred ownership of the province.
 fn bind_land_battle_result(
-    result: Single<(Entity, &LandBattleResult), Added<LandBattleResult>>,
+    In((root, summary)): In<(Entity, ArmyBattleSummary)>,
     mut commands: Commands,
     tree: RetailTree,
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
 ) {
-    let (root, result) = result.into_inner();
-    let summary = result.0;
     let game = &session.game;
     let player = game.turn().active_nation;
     let won = summary.winner == player;
@@ -508,24 +503,22 @@ fn bind_land_battle_result(
         ));
     }
     let okay = view.find(fourcc!("okay"));
-    dismiss_on_activate(&mut commands, okay, root);
+    bind_dialog_choice(&mut commands, okay, root);
     bind_modal_keys(&mut commands, root, Some(okay), None);
 }
 
 fn bind_land_battle_retreat_prompt(
+    In(root): In<Entity>,
     mut commands: Commands,
-    prompts: Query<Entity, Added<LandBattleRetreatPrompt>>,
     tree: RetailTree,
     assets: RetailTextAssets,
 ) {
-    for root in &prompts {
-        let linger = bind_linger_dialog(&mut commands, root, &tree);
-        let body = assets.ui_string(0x273d, 0x32);
-        linger.set_confirmation_body(&mut commands, &assets, body);
-        commands.entity(linger.okay).observe(
-            on_confirm_land_battle_retreat.run_if(no_pending_transition.and_then(playback_idle)),
-        );
-    }
+    let linger = bind_linger_dialog(&mut commands, root, &tree);
+    let body = assets.ui_string(0x273d, 0x32);
+    linger.set_confirmation_body(&mut commands, &assets, body);
+    commands
+        .entity(linger.okay)
+        .observe(on_confirm_land_battle_retreat.run_if(playback_idle));
 }
 
 fn on_confirm_land_battle_retreat(_choice: On<DialogChoice>, mut input: LandBattleInput) {
@@ -574,12 +567,12 @@ fn synchronize_land_battle_visuals(
     };
     commands.entity(field).insert(visuals);
     if battle.stage() == ArmyBattleStage::Deploying {
-        spawn_modal_window(
+        let root = spawn_modal_window(
             &mut commands,
             generated::tactical_3865(),
-            deployment::DeploymentChoice,
             AppState::LandBattle,
         );
+        commands.run_system_cached_with(deployment::bind_deployment_choice, root);
     }
 }
 
@@ -891,7 +884,7 @@ fn on_battlefield_click(click: On<PointerClick>, mut input: LandBattleInput) {
 }
 
 fn cycle_land_battle_target(
-    _activate: On<Activate>,
+    _: On<ScreenAction>,
     mut commands: Commands,
     mut session: ResMut<GameSession>,
     mut field: Single<&mut LandBattlefield>,

@@ -11,12 +11,7 @@ use imperialism_core::{GameState, MilitaryUnitKind, ShipType, TurnReward};
 use imperialism_formats::{PictureId, SoundId, fourcc};
 
 pub(super) fn spawn(commands: &mut Commands, reward: TurnReward) {
-    let root = spawn_modal_window(
-        commands,
-        generated::minister_9480(),
-        (),
-        AppState::Newspaper,
-    );
+    let root = spawn_modal_window(commands, generated::minister_9480(), AppState::Newspaper);
     commands.run_system_cached_with(bind, (root, reward));
 }
 
@@ -45,7 +40,7 @@ fn bind(
             .insert(ImageNode::new(assets.picture(PictureId::new(id))));
     }
     let body = reward_text(reward, &assets, &session.game);
-    insert_linger_text(&mut commands, &assets, view.find(fourcc!("info")), &body, 0);
+    insert_linger_text(&mut commands, &assets, view.find(fourcc!("info")), body, 0);
     audio.play(&mut commands, sound);
 }
 

@@ -11,7 +11,7 @@ use crate::AppState;
 use crate::media::RetailAudioAssets;
 use crate::ui::GameSession;
 use crate::ui::generated;
-use crate::ui::linger::{bind_linger_dialog, spawn_linger_dialog};
+use crate::ui::linger::{bind_linger_dialog, spawn_linger_dialog, spawn_text_notice};
 use crate::ui::retail::resources::CivilianUnitKindRetailResources;
 use crate::ui::retail::resources::EngineerConstructionChoiceRetailResources;
 use crate::ui::retail::resources::ResourceKindRetailResources;
@@ -33,9 +33,6 @@ use bevy::ui_widgets::Button;
 use enum_map::Enum;
 use imperialism_core::*;
 use imperialism_formats::{PictureId, RetailTextStylePreset, SoundId, fourcc};
-
-#[derive(Component)]
-struct MapModal;
 
 // A page turn hides the row immediately, before Bevy propagates visibility
 // to its children. Recheck both when applying queued actions in command order.
@@ -80,97 +77,52 @@ const MINI_ROSTER_LAYOUT: RosterLayout = RosterLayout {
     height: 18.0,
 };
 
-#[derive(Component)]
-struct CivilianLedger;
-
-#[derive(Component)]
-enum CivilianModal {
-    Engineer(CivilianUnitId),
-    Purchase(CivilianUnitId, TileId),
-    Report(CivilianUnitId),
-    Disband(CivilianUnitId),
-    Notice { title: String, body: String },
-}
-
-#[derive(Component)]
-struct ArmyReportDialog(ProvinceId);
-
-#[derive(Component)]
-struct GarrisonDialog(ProvinceId);
-
-#[derive(Component)]
-struct ArmyRosterDialog;
-
-#[derive(Component)]
-struct FleetReportDialog(FleetReportKind);
-
-#[derive(Component)]
-struct NavyRosterDialog(NavyRosterKind);
-
 pub(super) fn register(app: &mut App) {
+    // Only the two interactive roster views require ongoing projection.
     garrison::register(app);
     roster::register(app);
-    app.add_systems(
-        Update,
-        (
-            bind_added_map_modals,
-            civilians::bind_added_civilian_ledgers,
-            bind_added_civilian_modals,
-            bind_added_army_reports,
-            garrison::bind_added_garrisons,
-            roster::bind_added_army_rosters,
-            bind_added_fleet_reports,
-            roster::bind_added_navy_rosters,
-        )
-            // Some civilian prompts use the shared linger dialog and have
-            // no MapModal marker. Both kinds bind only on creation.
-            .run_if(
-                in_state(AppState::StrategicMap).and_then(
-                    any_match_filter::<Added<MapModal>>
-                        .or_eager(any_match_filter::<Added<CivilianModal>>),
-                ),
-            ),
-    );
 }
 
+// Bind each recovered scene immediately after its spawn commands. The
+// binder consumes the opening parameters and leaves only live controls.
 pub(crate) fn spawn_garrison(commands: &mut Commands, province: ProvinceId) {
-    let modal = spawn_modal(commands, generated::mapview_3500());
-    commands.entity(modal).insert(GarrisonDialog(province));
+    let root = spawn_modal(commands, generated::mapview_3500());
+    commands.run_system_cached_with(garrison::bind_garrison, (root, province));
 }
 
 pub(crate) fn spawn_army_report(commands: &mut Commands, province: ProvinceId) {
-    let modal = spawn_modal(commands, generated::mapview_3100());
-    commands.entity(modal).insert(ArmyReportDialog(province));
+    let root = spawn_modal(commands, generated::mapview_3100());
+    commands.run_system_cached_with(bind_army_report, (root, province));
 }
 
 pub(crate) fn spawn_fleet_report(commands: &mut Commands, kind: FleetReportKind) {
-    let modal = match kind {
+    let root = match kind {
         FleetReportKind::Friendly(_) => spawn_modal(commands, generated::mapview_9474()),
         FleetReportKind::Intelligence { .. } | FleetReportKind::Invasion { .. } => {
             spawn_modal(commands, generated::mapview_9475())
         }
     };
-    commands.entity(modal).insert(FleetReportDialog(kind));
+    commands.run_system_cached_with(bind_fleet_report, (root, kind));
 }
 
 pub(crate) fn spawn_navy_roster(commands: &mut Commands, kind: NavyRosterKind) {
-    let modal = spawn_modal(commands, generated::mapview_9478());
-    commands.entity(modal).insert(NavyRosterDialog(kind));
+    let root = spawn_modal(commands, generated::mapview_9478());
+    commands.run_system_cached_with(roster::bind_navy_roster, (root, kind));
 }
 
 pub(crate) fn spawn_army_roster(commands: &mut Commands) {
-    let modal = spawn_modal(commands, generated::mapview_3500());
-    commands.entity(modal).insert(ArmyRosterDialog);
+    let root = spawn_modal(commands, generated::mapview_3500());
+    commands.run_system_cached_with(roster::bind_army_roster, root);
 }
 
 pub(crate) fn spawn_civilian_roster(commands: &mut Commands) {
-    let modal = spawn_modal(commands, generated::mapview_3500());
-    commands.entity(modal).insert(CivilianLedger);
+    let root = spawn_modal(commands, generated::mapview_3500());
+    commands.run_system_cached_with(civilians::bind_civilian_ledger, root);
 }
 
 pub(crate) fn spawn_engineer_construction(commands: &mut Commands, unit: CivilianUnitId) {
-    let modal = spawn_modal(commands, generated::mapview_7200());
-    commands.entity(modal).insert(CivilianModal::Engineer(unit));
+    let root = spawn_modal(commands, generated::mapview_7200());
+    commands.run_system_cached_with(bind_engineer_dialog, (root, unit));
 }
 
 pub(crate) fn spawn_developer_purchase(
@@ -178,135 +130,69 @@ pub(crate) fn spawn_developer_purchase(
     unit: CivilianUnitId,
     tile: TileId,
 ) {
-    spawn_linger_dialog(
-        commands,
-        CivilianModal::Purchase(unit, tile),
-        AppState::StrategicMap,
-    );
+    let root = spawn_linger_dialog(commands, AppState::StrategicMap);
+    commands.run_system_cached_with(bind_purchase_dialog, (root, unit, tile));
 }
 
 pub(crate) fn spawn_civilian_report(commands: &mut Commands, unit: CivilianUnitId) {
-    let modal = spawn_modal(commands, generated::mapview_3012());
-    commands.entity(modal).insert(CivilianModal::Report(unit));
+    let root = spawn_modal(commands, generated::mapview_3012());
+    commands.run_system_cached_with(civilians::bind_civilian_report, (root, unit));
 }
 
 pub(crate) fn spawn_civilian_disband(commands: &mut Commands, unit: CivilianUnitId) {
-    spawn_linger_dialog(
-        commands,
-        CivilianModal::Disband(unit),
-        AppState::StrategicMap,
-    );
+    let root = spawn_linger_dialog(commands, AppState::StrategicMap);
+    commands.run_system_cached_with(bind_disband_dialog, (root, unit));
 }
 
 fn spawn_modal(commands: &mut Commands, scene: impl Scene) -> Entity {
-    spawn_modal_window(commands, scene, MapModal, AppState::StrategicMap)
+    spawn_modal_window(commands, scene, AppState::StrategicMap)
 }
 
-fn bind_added_map_modals(
+fn bind_close_buttons(commands: &mut Commands, root: Entity, okay: Entity, cancel: Option<Entity>) {
+    bind_dialog_choice(commands, okay, root);
+    if let Some(cancel) = cancel {
+        bind_dialog_choice(commands, cancel, root);
+    }
+    bind_modal_keys(commands, root, Some(okay), cancel);
+}
+
+fn bind_disband_dialog(
+    In((root, unit)): In<(Entity, CivilianUnitId)>,
     mut commands: Commands,
-    added: Query<Entity, (Added<MapModal>, Without<CivilianModal>)>,
     tree: RetailTree,
     assets: RetailTextAssets,
+    session: Res<GameSession>,
 ) {
-    for root in &added {
-        if tree.try_find(root, fourcc!("page")).is_some() {
-            for (tag, index) in [
-                (fourcc!("okay"), 0x22),
-                (fourcc!("lcor"), 0x0c),
-                (fourcc!("rcor"), 0x0b),
-            ] {
-                if let Some(control) = tree.try_find(root, tag) {
-                    commands
-                        .entity(control)
-                        .insert(crate::ui::hover_help::HoverHelpText(
-                            assets.ui_string(0x2730, index),
-                        ));
-                }
+    let linger = bind_linger_dialog(&mut commands, root, &tree);
+    let kind = session
+        .game
+        .civilian_unit(unit)
+        .expect("disband dialog retains its civilian")
+        .unit_type();
+    let title = assets.get_string(0x274d, 3);
+    let body = assets.string(kind.disband_confirmation_string());
+    linger.set_title(&mut commands, &assets, title);
+    linger.set_confirmation_body(&mut commands, &assets, body);
+    commands.entity(linger.okay).observe(
+        move |_: On<DialogChoice>,
+              mut commands: Commands,
+              mut map: MapInteraction,
+              mut session: ResMut<GameSession>| {
+            if session.game.disband_civilian(unit) {
+                map.cycle_selection(&mut session.game, &mut commands);
             }
-        }
-        for tag in [fourcc!("okay"), fourcc!("end ")] {
-            if let Some(entity) = tree.try_find(root, tag) {
-                bind_dialog_choice(&mut commands, entity, root);
-                bind_modal_keys(&mut commands, root, Some(entity), None);
-                break;
-            }
-        }
-    }
+        },
+    );
 }
 
-fn bind_added_civilian_modals(
+fn bind_engineer_dialog(
+    In((root, unit)): In<(Entity, CivilianUnitId)>,
     mut commands: Commands,
-    added: Query<(Entity, &CivilianModal), Added<CivilianModal>>,
     tree: RetailTree,
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
 ) {
-    for (root, modal) in &added {
-        match modal {
-            CivilianModal::Engineer(unit) => bind_engineer_dialog(
-                &mut commands,
-                root,
-                *unit,
-                &tree,
-                &mut assets,
-                &session.game,
-            ),
-            CivilianModal::Purchase(unit, tile) => bind_purchase_dialog(
-                &mut commands,
-                root,
-                *unit,
-                *tile,
-                &tree,
-                &assets,
-                &session.game,
-            ),
-            CivilianModal::Report(unit) => civilians::bind_civilian_report(
-                &mut commands,
-                root,
-                *unit,
-                &tree,
-                &assets,
-                &session.game,
-            ),
-            CivilianModal::Disband(unit) => {
-                let unit = *unit;
-                let linger = bind_linger_dialog(&mut commands, root, &tree);
-                let kind = session
-                    .game
-                    .civilian_unit(unit)
-                    .expect("disband dialog retains its civilian")
-                    .unit_type();
-                let title = assets.get_string(0x274d, 3);
-                let body = assets.string(kind.disband_confirmation_string());
-                linger.set_title(&mut commands, &assets, title);
-                linger.set_confirmation_body(&mut commands, &assets, body);
-                commands.entity(linger.okay).observe(
-                    move |_: On<DialogChoice>,
-                          mut commands: Commands,
-                          mut map: MapInteraction,
-                          mut session: ResMut<GameSession>| {
-                        if session.game.disband_civilian(unit) {
-                            map.cycle_selection(&mut session.game, &mut commands);
-                        }
-                    },
-                );
-            }
-            CivilianModal::Notice { title, body } => {
-                let linger = bind_linger_dialog(&mut commands, root, &tree);
-                linger.set_notice(&mut commands, &assets, title, body);
-            }
-        }
-    }
-}
-
-fn bind_engineer_dialog(
-    commands: &mut Commands,
-    root: Entity,
-    unit: CivilianUnitId,
-    tree: &RetailTree,
-    assets: &mut RetailUiAssets,
-    state: &GameState,
-) {
+    let state = &session.game;
     let dialog = tree.find(root, fourcc!("DLOG"));
     let title = tree.find(root, fourcc!("titl"));
     let (font, layout, height, _) = assets.text_style(RetailTextStylePreset::built(14, 1));
@@ -363,14 +249,19 @@ fn bind_engineer_dialog(
                                 &assets.get_string(0x2745, 8),
                                 &[&format_currency(cost)],
                             );
-                            spawn_notice(&mut commands, String::new(), body);
+                            spawn_text_notice(
+                                &mut commands,
+                                AppState::StrategicMap,
+                                Some(""),
+                                body,
+                            );
                         }
                         Err(_) => {}
                     }
                 },
             )
             .id();
-        bind_dialog_choice(commands, option_button, root);
+        bind_dialog_choice(&mut commands, option_button, root);
         let (font, layout, height, _) = assets.text_style(RetailTextStylePreset::built(10, -2));
         commands.spawn((
             ChildOf(dialog),
@@ -410,8 +301,8 @@ fn bind_engineer_dialog(
             ChildOf(dialog),
         ))
         .id();
-    bind_dialog_choice(commands, cancel, root);
-    bind_modal_keys(commands, root, Some(cancel), Some(cancel));
+    bind_dialog_choice(&mut commands, cancel, root);
+    bind_modal_keys(&mut commands, root, Some(cancel), Some(cancel));
     // TViewMgr::MakeEngineeringDialog calls GetTopLeftFor after StuffValues
     // sizes both frames, centering the menu on the strategic map.
     let height = y + 30;
@@ -424,12 +315,19 @@ fn bind_engineer_dialog(
     ));
     commands.entity(dialog).insert(rect(0, 1, 328, height));
     let height = height as f32;
-    spawn_engineer_background(commands, assets, dialog, 0.0, 56.0, PictureId::new(0x1c30));
+    spawn_engineer_background(
+        &mut commands,
+        &mut assets,
+        dialog,
+        0.0,
+        56.0,
+        PictureId::new(0x1c30),
+    );
     let mut background_y = 56.0;
     while background_y < height - 14.0 {
         spawn_engineer_background(
-            commands,
-            assets,
+            &mut commands,
+            &mut assets,
             dialog,
             background_y,
             14.0,
@@ -438,8 +336,8 @@ fn bind_engineer_dialog(
         background_y += 14.0;
     }
     spawn_engineer_background(
-        commands,
-        assets,
+        &mut commands,
+        &mut assets,
         dialog,
         height - 14.0,
         14.0,
@@ -509,7 +407,6 @@ fn engineer_dialog_stacks_commodity_rows_and_overlaps_large_yields() -> anyhow::
     );
     let mut app = test_support::retail_app(AppState::StrategicMap)?;
     insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
-    app.add_systems(Update, bind_added_civilian_modals);
     spawn_engineer_construction(&mut app.world_mut().commands(), id);
     app.world_mut().flush();
     app.update();
@@ -577,15 +474,14 @@ fn spawn_engineer_background(
 }
 
 fn bind_purchase_dialog(
-    commands: &mut Commands,
-    root: Entity,
-    unit: CivilianUnitId,
-    tile: TileId,
-    tree: &RetailTree,
-    assets: &RetailTextAssets,
-    state: &GameState,
+    In((root, unit, tile)): In<(Entity, CivilianUnitId, TileId)>,
+    mut commands: Commands,
+    tree: RetailTree,
+    assets: RetailTextAssets,
+    session: Res<GameSession>,
 ) {
-    let linger = bind_linger_dialog(commands, root, tree);
+    let state = &session.game;
+    let linger = bind_linger_dialog(&mut commands, root, &tree);
     let title = assets.get_string(0x274d, 0);
     let city = city_name(state, tile);
     let cost = format_currency(state.developer_tile_purchase_cost(tile));
@@ -594,9 +490,9 @@ fn bind_purchase_dialog(
         &assets.get_string(0x274d, if affordable { 1 } else { 2 }),
         &[&city, &cost],
     );
-    linger.set_title(commands, assets, title);
+    linger.set_title(&mut commands, &assets, title);
     if affordable {
-        linger.set_confirmation_body(commands, assets, body);
+        linger.set_confirmation_body(&mut commands, &assets, body);
         commands.entity(linger.okay).observe(
             move |_: On<DialogChoice>,
                   mut map: MapInteraction,
@@ -614,7 +510,7 @@ fn bind_purchase_dialog(
             },
         );
     } else {
-        linger.set_notice_body(commands, assets, body);
+        linger.set_notice_body(&mut commands, &assets, body);
     }
 }
 
@@ -675,7 +571,7 @@ fn escape_declines_an_affordable_developer_purchase() -> anyhow::Result<()> {
     app.update();
     let modal = app
         .world_mut()
-        .query_filtered::<Entity, With<CivilianModal>>()
+        .query_filtered::<Entity, With<crate::ui::window::ModalWindow>>()
         .single(app.world())?;
     app.world_mut().write_message(KeyboardInput {
         key_code: KeyCode::Escape,
@@ -698,104 +594,60 @@ fn city_name(state: &GameState, tile: TileId) -> String {
         .unwrap_or_default()
 }
 
-fn spawn_notice(commands: &mut Commands, title: String, body: String) {
-    spawn_linger_dialog(
-        commands,
-        CivilianModal::Notice { title, body },
-        AppState::StrategicMap,
+fn bind_army_report(
+    In((root, province)): In<(Entity, ProvinceId)>,
+    mut commands: Commands,
+    tree: RetailTree,
+    assets: RetailTextAssets,
+    session: Res<GameSession>,
+) {
+    let report = session.game.army_report_model(province);
+    let view = tree.view(root);
+    let composition = army_composition_text(&assets, &report.composition);
+    let order_template = assets.get_string(0x2744, if report.owned_by_viewer { 0xa } else { 0xe });
+    let orders = assets.fill_brackets(&order_template, &[&report.city_name]);
+    for (tag, text, size, alignment) in [
+        (fourcc!("titl"), assets.get_string(0x2744, 0xb), 14, 1),
+        (fourcc!("lab2"), assets.get_string(0x2744, 0xc), 12, 0),
+        (fourcc!("lab3"), assets.get_string(0x2744, 0xd), 12, 0),
+        (fourcc!("whom"), composition, 10, 3),
+        (fourcc!("gene"), String::new(), 10, 3),
+        (fourcc!("ords"), orders, 10, 3),
+    ] {
+        insert_styled_text(
+            &mut commands,
+            &assets,
+            view.find(tag),
+            text,
+            size,
+            alignment,
+        );
+    }
+    bind_close_buttons(
+        &mut commands,
+        root,
+        view.find(fourcc!("okay")),
+        Some(view.find(fourcc!("canc"))),
     );
 }
 
-fn bind_added_army_reports(
+fn bind_fleet_report(
+    In((root, kind)): In<(Entity, FleetReportKind)>,
     mut commands: Commands,
-    added: Query<(Entity, &ArmyReportDialog), Added<ArmyReportDialog>>,
     tree: RetailTree,
     assets: RetailTextAssets,
     session: Res<GameSession>,
 ) {
-    for (root, ArmyReportDialog(province)) in &added {
-        let report = session.game.army_report_model(*province);
-        let view = tree.view(root);
-        let title = assets.get_string(0x2744, 0xb);
-        let lab2 = assets.get_string(0x2744, 0xc);
-        let lab3 = assets.get_string(0x2744, 0xd);
-        let composition = army_composition_text(&assets, &report.composition);
-        let order_template =
-            assets.get_string(0x2744, if report.owned_by_viewer { 0xa } else { 0xe });
-        let orders = assets.fill_brackets(&order_template, &[&report.city_name]);
-        insert_styled_text(
-            &mut commands,
-            &assets,
-            view.find(fourcc!("titl")),
-            &title,
-            14,
-            1,
-        );
-        insert_styled_text(
-            &mut commands,
-            &assets,
-            view.find(fourcc!("lab2")),
-            &lab2,
-            12,
-            0,
-        );
-        insert_styled_text(
-            &mut commands,
-            &assets,
-            view.find(fourcc!("lab3")),
-            &lab3,
-            12,
-            0,
-        );
-        insert_styled_text(
-            &mut commands,
-            &assets,
-            view.find(fourcc!("whom")),
-            &composition,
-            10,
-            3,
-        );
-        insert_styled_text(
-            &mut commands,
-            &assets,
-            view.find(fourcc!("gene")),
-            "",
-            10,
-            3,
-        );
-        insert_styled_text(
-            &mut commands,
-            &assets,
-            view.find(fourcc!("ords")),
-            &orders,
-            10,
-            3,
-        );
-        let cancel = view.find(fourcc!("canc"));
-        bind_dialog_choice(&mut commands, cancel, root);
-        bind_modal_keys(&mut commands, root, None, Some(cancel));
-    }
-}
-
-fn bind_added_fleet_reports(
-    mut commands: Commands,
-    added: Query<(Entity, &FleetReportDialog), Added<FleetReportDialog>>,
-    tree: RetailTree,
-    assets: RetailTextAssets,
-    session: Res<GameSession>,
-) {
-    for (root, FleetReportDialog(kind)) in &added {
-        let Some(model) = session.game.fleet_report_model(*kind) else {
-            commands.entity(root).try_despawn();
-            continue;
-        };
-        match model {
-            FleetReportModel::Friendly(report) => {
-                bind_friendly_fleet_report(&mut commands, root, &tree, &assets, &report);
-            }
-            FleetReportModel::Intelligence(report) => {
-                bind_enemy_fleet_report(&mut commands, root, &tree, &assets, &report);
-            }
+    let Some(model) = session.game.fleet_report_model(kind) else {
+        commands.entity(root).try_despawn();
+        return;
+    };
+    match model {
+        FleetReportModel::Friendly(report) => {
+            bind_friendly_fleet_report(&mut commands, root, &tree, &assets, report);
+        }
+        FleetReportModel::Intelligence(report) => {
+            bind_enemy_fleet_report(&mut commands, root, &tree, &assets, report);
         }
     }
 }
@@ -805,50 +657,29 @@ fn bind_friendly_fleet_report(
     root: Entity,
     tree: &RetailTree,
     assets: &RetailTextAssets,
-    report: &FriendlyFleetReport,
+    report: FriendlyFleetReport,
 ) {
     let view = tree.view(root);
-    let title = assets.get_string(0x2762, 7);
-    let lab1 = assets.get_string(0x2762, 8);
-    let lab2 = assets.get_string(0x2762, 9);
-    let lab3 = assets.get_string(0x2762, 0xa);
     let composition = ship_composition_text(assets, &report.composition);
-    let orders = friendly_orders_text(assets, report);
+    let orders = friendly_orders_text(assets, &report);
     let agro = assets.get_string(0x2762, report.aggression.retail() as u16 + 4);
     let authority = assets.fill_brackets(
         &assets.get_string(0x2762, 0),
         &[&fleet_authority_text(assets, &report.authority)],
     );
-    insert_styled_text(commands, assets, view.find(fourcc!("titl")), &title, 14, 1);
-    insert_styled_text(commands, assets, view.find(fourcc!("lab1")), &lab1, 10, 3);
-    insert_styled_text(
-        commands,
-        assets,
-        view.find(fourcc!("zone")),
-        &report.zone_name,
-        12,
-        1,
-    );
-    insert_styled_text(commands, assets, view.find(fourcc!("lab2")), &lab2, 12, 0);
-    insert_styled_text(commands, assets, view.find(fourcc!("lab3")), &lab3, 12, 0);
-    insert_styled_text(
-        commands,
-        assets,
-        view.find(fourcc!("whom")),
-        &composition,
-        10,
-        3,
-    );
-    insert_styled_text(commands, assets, view.find(fourcc!("ords")), &orders, 10, 3);
-    insert_styled_text(commands, assets, view.find(fourcc!("agro")), &agro, 10, 0);
-    insert_styled_text(
-        commands,
-        assets,
-        view.find(fourcc!("adam")),
-        &authority,
-        10,
-        3,
-    );
+    for (tag, text, size, alignment) in [
+        (fourcc!("titl"), assets.get_string(0x2762, 7), 14, 1),
+        (fourcc!("lab1"), assets.get_string(0x2762, 8), 10, 3),
+        (fourcc!("zone"), report.zone_name, 12, 1),
+        (fourcc!("lab2"), assets.get_string(0x2762, 9), 12, 0),
+        (fourcc!("lab3"), assets.get_string(0x2762, 0xa), 12, 0),
+        (fourcc!("whom"), composition, 10, 3),
+        (fourcc!("ords"), orders, 10, 3),
+        (fourcc!("agro"), agro, 10, 0),
+        (fourcc!("adam"), authority, 10, 3),
+    ] {
+        insert_styled_text(commands, assets, view.find(tag), text, size, alignment);
+    }
     let cancel = view.find(fourcc!("canc"));
     let force = report.force;
     commands.entity(cancel).observe(
@@ -861,8 +692,7 @@ fn bind_friendly_fleet_report(
             );
         },
     );
-    bind_dialog_choice(commands, cancel, root);
-    bind_modal_keys(commands, root, None, Some(cancel));
+    bind_close_buttons(commands, root, view.find(fourcc!("okay")), Some(cancel));
 }
 
 fn bind_enemy_fleet_report(
@@ -870,7 +700,7 @@ fn bind_enemy_fleet_report(
     root: Entity,
     tree: &RetailTree,
     assets: &RetailTextAssets,
-    report: &EnemyFleetReport,
+    report: EnemyFleetReport,
 ) {
     let view = tree.view(root);
     let (first, source) = match &report.source {
@@ -882,42 +712,21 @@ fn bind_enemy_fleet_report(
             assets.fill_brackets(&assets.ui_string(0x2762, 0x34), &[target_city]),
         ),
     };
-    for (offset, tag, size, alignment) in [
-        (0, fourcc!("titl"), 14, 1),
-        (1, fourcc!("lab1"), 10, 3),
-        (2, fourcc!("lab2"), 10, 3),
-        (3, fourcc!("lab3"), 12, 0),
-        (4, fourcc!("lab4"), 10, 3),
-    ] {
-        let text = assets.get_string(0x2762, first + offset);
-        insert_styled_text(commands, assets, view.find(tag), &text, size, alignment);
-    }
     let composition = ship_composition_text(assets, &report.composition);
-    insert_styled_text(
-        commands,
-        assets,
-        view.find(fourcc!("gpee")),
-        &report.nation_name,
-        12,
-        1,
-    );
-    insert_styled_text(
-        commands,
-        assets,
-        view.find(fourcc!("zone")),
-        &report.zone_name,
-        12,
-        1,
-    );
-    insert_styled_text(
-        commands,
-        assets,
-        view.find(fourcc!("ship")),
-        &composition,
-        10,
-        3,
-    );
-    insert_styled_text(commands, assets, view.find(fourcc!("adam")), &source, 10, 3);
+    for (tag, text, size, alignment) in [
+        (fourcc!("titl"), assets.get_string(0x2762, first), 14, 1),
+        (fourcc!("lab1"), assets.get_string(0x2762, first + 1), 10, 3),
+        (fourcc!("lab2"), assets.get_string(0x2762, first + 2), 10, 3),
+        (fourcc!("lab3"), assets.get_string(0x2762, first + 3), 12, 0),
+        (fourcc!("lab4"), assets.get_string(0x2762, first + 4), 10, 3),
+        (fourcc!("gpee"), report.nation_name, 12, 1),
+        (fourcc!("zone"), report.zone_name, 12, 1),
+        (fourcc!("ship"), composition, 10, 3),
+        (fourcc!("adam"), source, 10, 3),
+    ] {
+        insert_styled_text(commands, assets, view.find(tag), text, size, alignment);
+    }
+    bind_close_buttons(commands, root, view.find(fourcc!("okay")), None);
 }
 
 /// A row always occupies the same slot on its two-column page. Build it once,
@@ -954,13 +763,34 @@ impl RosterBuilder {
             .id()
     }
 
-    fn bind(self, commands: &mut Commands, root: Entity) {
+    fn bind(
+        self,
+        commands: &mut Commands,
+        root: Entity,
+        tree: &RetailTree,
+        assets: &RetailTextAssets,
+    ) -> Entity {
+        let view = tree.view(root);
+        let okay = view.find(fourcc!("okay"));
+        for (control, index) in [
+            (okay, 0x22),
+            (view.find(fourcc!("lcor")), 0x0c),
+            (view.find(fourcc!("rcor")), 0x0b),
+        ] {
+            commands
+                .entity(control)
+                .insert(crate::ui::hover_help::HoverHelpText(
+                    assets.ui_string(0x2730, index),
+                ));
+        }
+        bind_close_buttons(commands, root, okay, None);
         bind_paged_rows(
             commands,
             root,
             [self.page],
             self.layout.rows_per_column * COLUMNS_PER_PAGE,
         );
+        okay
     }
 }
 
@@ -1208,14 +1038,14 @@ fn insert_styled_text(
     commands: &mut Commands,
     assets: &RetailTextAssets,
     entity: Entity,
-    text: &str,
+    text: String,
     point_size: i32,
     alignment: i32,
 ) {
     let (font, layout, line_height, _) =
         assets.text_style(RetailTextStylePreset::explicit(3, 0, point_size, alignment));
     commands.entity(entity).insert((
-        Text::new(text.to_owned()),
+        Text::new(text),
         font,
         layout,
         line_height,
@@ -1264,13 +1094,12 @@ fn invasion_marker_uses_the_beachhead_report_and_target_city() -> anyhow::Result
     );
     let mut app = test_support::retail_app(AppState::StrategicMap)?;
     insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
-    app.add_systems(Update, bind_added_fleet_reports);
     spawn_fleet_report(
         &mut app.world_mut().commands(),
         FleetReportKind::Invasion { zone, force },
     );
+    // The complete report is available before the next Update.
     app.world_mut().flush();
-    app.update();
     let mut labels = app.world_mut().query::<(&RetailTag, &Text)>();
     for (tag, expected) in [
         (fourcc!("titl"), "Enemy Beachhead Report"),

@@ -6,7 +6,7 @@ use super::map_modals::{
 };
 use super::ocean_view::OceanMapCanvas;
 use super::{MapHover, StrategicBaseTerrainCanvas, TileHighlight};
-use super::{MapInteraction, MapSelection, StrategicView};
+use super::{MapInteraction, MapSelection, SelectMapTile, StrategicView};
 use crate::media::RetailAudioAssets;
 use crate::ui::GameSession;
 use crate::ui::cursor::{RequestedCursor, request_arrow_cursor, request_turn_event_cursor};
@@ -95,83 +95,89 @@ pub(super) fn on_strategic_map_click(
     keys: Res<ButtonInput<KeyCode>>,
     mut commands: Commands,
     canvases: Query<Has<OceanMapCanvas>, MapCanvas>,
-    mut session: ResMut<GameSession>,
-    mut map: MapInteraction,
-    mut audio: RetailAudioAssets,
+    session: Res<GameSession>,
+    view: Res<StrategicView>,
 ) {
     let Some(action) = map_click(click.button, &keys) else {
         return;
     };
     if click.original_event_target() != click.entity
-        || canvases.get(click.entity).ok() != Some(map.view.is_overview())
+        || canvases.get(click.entity).ok() != Some(view.is_overview())
     {
         return;
     }
     let Some(tile) = click
         .hit
         .position
-        .and_then(|hit| map.view.tile_at(&session.game, hit.truncate()))
+        .and_then(|hit| view.tile_at(&session.game, hit.truncate()))
     else {
         return;
     };
     match action {
         MapClick::Inspect => commands.trigger(super::terrain_help::InspectTile(tile)),
-        MapClick::Center => map.center_on(&session.game, tile),
-        MapClick::Normal => {
-            use StrategicMapClick as Click;
-            // A report, confirmation or blocked tile should not invalidate the map.
-            // Publish only the outcomes that actually wrote to the simulation.
-            let effect = session
-                .bypass_change_detection()
-                .game
-                .click_strategic_map(map.selection.0, tile);
-            match effect {
-                Click::Ignored | Click::StaleMarker | Click::ArmyOrderRejected(_) => {}
-                Click::SelectProvince(province) => {
-                    map.select(&mut session.game, StrategicSelection::Army(province));
-                }
-                Click::SelectCivilian(unit) => {
-                    if unit.is_some() {
-                        audio.play(&mut commands, CIVILIAN_SELECTED_SOUND);
-                    }
-                    map.select(&mut session.game, StrategicSelection::Civilian(unit));
-                }
-                Click::SelectZone(focus) => {
-                    map.select_navy(&mut session.game, focus);
-                }
-                Click::Marched => session.set_changed(),
-                Click::Garrison(province) => spawn_garrison(&mut commands, province),
-                Click::SpyReport(province) => spawn_army_report(&mut commands, province),
-                Click::CivilianReport(unit) => spawn_civilian_report(&mut commands, unit),
-                Click::FleetReport(report) => spawn_fleet_report(&mut commands, report),
-                Click::Roster(force) => {
-                    spawn_navy_roster(&mut commands, NavyRosterKind::TaskForce(force))
-                }
-                Click::CivilianOrderRejected(unit, reason) => match reason {
-                    CivilianOrderRejection::ConstructionRequiresChoice => {
-                        spawn_engineer_construction(&mut commands, unit)
-                    }
-                    CivilianOrderRejection::PurchaseLandRequiresConfirmation => {
-                        spawn_developer_purchase(&mut commands, unit, tile)
-                    }
-                    CivilianOrderRejection::Blocked | CivilianOrderRejection::InsufficientFunds => {
-                    }
-                },
-                Click::CivilianOrderIssued(_) | Click::OrdersIssued => {
-                    let sound = match effect {
-                        Click::CivilianOrderIssued(action) => civilian_order_sound(action),
-                        // TArmyMgr::MoveArmies and the accepted hostile move.
-                        Click::OrdersIssued if map.selection.army().is_some() => {
-                            Some(SoundId::new(0x3aa7))
-                        }
-                        _ => None,
-                    };
-                    if let Some(sound) = sound {
-                        audio.play(&mut commands, sound);
-                    }
-                    map.cycle_selection(&mut session.game, &mut commands);
-                }
+        MapClick::Center => commands.trigger(super::map_keys::MapShortcut::CenterTile(tile)),
+        MapClick::Normal => commands.trigger(SelectMapTile {
+            entity: click.entity,
+            tile,
+        }),
+    }
+}
+
+pub(super) fn select_map_tile(
+    event: On<SelectMapTile>,
+    mut commands: Commands,
+    mut session: ResMut<GameSession>,
+    mut map: MapInteraction,
+    mut audio: RetailAudioAssets,
+) {
+    use StrategicMapClick as Click;
+    let tile = event.tile;
+    // A report, confirmation or blocked tile should not invalidate the map.
+    // Publish only the outcomes that actually wrote to the simulation.
+    let effect = session
+        .bypass_change_detection()
+        .game
+        .click_strategic_map(map.selection.0, tile);
+    match effect {
+        Click::Ignored | Click::StaleMarker | Click::ArmyOrderRejected(_) => {}
+        Click::SelectProvince(province) => {
+            map.select(&mut session.game, StrategicSelection::Army(province));
+        }
+        Click::SelectCivilian(unit) => {
+            if unit.is_some() {
+                audio.play(&mut commands, CIVILIAN_SELECTED_SOUND);
             }
+            map.select(&mut session.game, StrategicSelection::Civilian(unit));
+        }
+        Click::SelectZone(focus) => {
+            map.select_navy(&mut session.game, focus);
+        }
+        Click::Marched => session.set_changed(),
+        Click::Garrison(province) => spawn_garrison(&mut commands, province),
+        Click::SpyReport(province) => spawn_army_report(&mut commands, province),
+        Click::CivilianReport(unit) => spawn_civilian_report(&mut commands, unit),
+        Click::FleetReport(report) => spawn_fleet_report(&mut commands, report),
+        Click::Roster(force) => spawn_navy_roster(&mut commands, NavyRosterKind::TaskForce(force)),
+        Click::CivilianOrderRejected(unit, reason) => match reason {
+            CivilianOrderRejection::ConstructionRequiresChoice => {
+                spawn_engineer_construction(&mut commands, unit)
+            }
+            CivilianOrderRejection::PurchaseLandRequiresConfirmation => {
+                spawn_developer_purchase(&mut commands, unit, tile)
+            }
+            CivilianOrderRejection::Blocked | CivilianOrderRejection::InsufficientFunds => {}
+        },
+        Click::CivilianOrderIssued(_) | Click::OrdersIssued => {
+            let sound = match effect {
+                Click::CivilianOrderIssued(action) => civilian_order_sound(action),
+                // TArmyMgr::MoveArmies and the accepted hostile move.
+                Click::OrdersIssued if map.selection.army().is_some() => Some(SoundId::new(0x3aa7)),
+                _ => None,
+            };
+            if let Some(sound) = sound {
+                audio.play(&mut commands, sound);
+            }
+            map.cycle_selection(&mut session.game, &mut commands);
         }
     }
 }
@@ -478,11 +484,22 @@ mod tests {
             .entity_mut(root)
             .insert(MapSelection::default());
         app.insert_resource(StrategicView::Detailed { origin: tile });
+        let window = app
+            .world_mut()
+            .spawn((bevy::window::PrimaryWindow, Window::default()))
+            .id();
         app.update();
         let before = input_ticks(&app, root);
         press_top_left_tile(&mut app, PointerButton::Primary);
+        // W would cycle from no selection to a worker and redirect the click.
+        app.world_mut()
+            .trigger(super::super::tests::key_event(window, KeyCode::KeyW, "w"));
+        press_top_left_tile(&mut app, PointerButton::Primary);
         app.update();
         assert_eq!(input_ticks(&app, root), before);
+        app.world_mut()
+            .query_filtered::<Entity, With<crate::ui::window::ModalWindow>>()
+            .single(app.world())?;
         let mut labels = app.world_mut().query::<(&RetailTag, &Text)>();
         let (_, orders) = labels
             .iter(app.world())

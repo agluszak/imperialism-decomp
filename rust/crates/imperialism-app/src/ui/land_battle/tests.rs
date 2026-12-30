@@ -2,6 +2,7 @@ use super::super::retail::RetailTag;
 use super::projection::trench_sprite_cell;
 use super::*;
 use crate::ui::test_support::beginning_of_game_parts;
+use crate::ui::window::ModalWindow;
 use bevy::ecs::system::RunSystemOnce;
 use bevy::state::app::StatesPlugin;
 use std::time::Duration;
@@ -960,7 +961,7 @@ fn deployment_choice_preserves_manual_placement_or_deploys_without_surrendering_
         let mut app = retail_battle_app(two_land_battles_state())?;
         let world = app.world_mut();
         let modal = world
-            .query_filtered::<Entity, With<deployment::DeploymentChoice>>()
+            .query_filtered::<Entity, With<ModalWindow>>()
             .single(world)?;
         let [map, okay, cancel] = world
             .run_system_once(move |tree: RetailTree| {
@@ -1011,7 +1012,7 @@ fn deployment_choice_preserves_manual_placement_or_deploys_without_surrendering_
         let world = app.world_mut();
         assert!(
             world
-                .query_filtered::<Entity, With<deployment::DeploymentChoice>>()
+                .query_filtered::<Entity, With<ModalWindow>>()
                 .iter(world)
                 .next()
                 .is_none()
@@ -1072,7 +1073,7 @@ fn retail_result_shows_both_sides_before_the_next_battle() -> anyhow::Result<()>
     app.update();
     let prompt = app
         .world_mut()
-        .query_filtered::<Entity, With<LandBattleRetreatPrompt>>()
+        .query_filtered::<Entity, With<ModalWindow>>()
         .single(app.world())?;
     let confirm = app
         .world_mut()
@@ -1088,22 +1089,22 @@ fn retail_result_shows_both_sides_before_the_next_battle() -> anyhow::Result<()>
         .playback
         .as_ref()
         .expect("result playback");
-    assert!(matches!(
-        queue.events.as_slice().last(),
-        Some(ArmyBattleEvent::Result(_))
-    ));
+    let Some(&ArmyBattleEvent::Result(summary)) = queue.events.as_slice().last() else {
+        panic!("battle playback must end with the result");
+    };
     // At most six frames per attack, plus a tick to dispatch each event.
     let ticks = 7 * queue.events.len();
-    let mut results = app.world_mut().query::<(Entity, &LandBattleResult)>();
+    let mut dialogs = app
+        .world_mut()
+        .query_filtered::<Entity, With<ModalWindow>>();
     for _ in 0..ticks {
         app.update();
-        if results.single(app.world()).is_ok() {
+        if dialogs.single(app.world()).is_ok() {
             break;
         }
     }
     app.update();
-    let (modal, result) = results.single(app.world()).expect("result waits for OK");
-    let summary = result.0;
+    let modal = dialogs.single(app.world()).expect("result waits for OK");
     let mut texts = app.world_mut().query::<&Text>();
     let game = &app.world().resource::<GameSession>().game;
     assert!(game.pending_land_battle().is_some());
@@ -1123,13 +1124,15 @@ fn retail_result_shows_both_sides_before_the_next_battle() -> anyhow::Result<()>
     app.world_mut().trigger(Activate { entity: okay });
     app.update();
     app.update();
-    assert!(results.iter(app.world()).next().is_none());
-    assert!(
-        app.world_mut()
-            .query_filtered::<Entity, With<deployment::DeploymentChoice>>()
-            .single(app.world())
-            .is_ok()
-    );
+    assert!(app.world().get_entity(modal).is_err());
+    let deployment = dialogs
+        .single(app.world())
+        .expect("deployment for next encounter");
+    let preview = app
+        .world_mut()
+        .run_system_once(move |tree: RetailTree| tree.find(deployment, fourcc!("pmap")))
+        .unwrap();
+    assert!(app.world().get::<ImageNode>(preview).is_some());
     assert!(
         app.world()
             .resource::<GameSession>()
@@ -1431,11 +1434,13 @@ fn retreat_modal_blocks_background_input_until_cancelled() -> anyhow::Result<()>
         .query::<&LandBattleView>()
         .single(app.world())
         .map(|v| [v.retreat, v.done, v.auto, v.target, v.help])?;
-    app.world_mut().trigger(Activate { entity: retreat });
+    for entity in [retreat, done, retreat] {
+        app.world_mut().commands().trigger(Activate { entity });
+    }
     app.update();
     let modal = app
         .world_mut()
-        .query_filtered::<Entity, With<LandBattleRetreatPrompt>>()
+        .query_filtered::<Entity, With<ModalWindow>>()
         .single(app.world())?;
     let field = app
         .world_mut()

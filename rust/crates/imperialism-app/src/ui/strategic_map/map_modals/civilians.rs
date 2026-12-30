@@ -1,108 +1,101 @@
 use super::*;
 
-pub(super) fn bind_added_civilian_ledgers(
+pub(super) fn bind_civilian_ledger(
+    In(root): In<Entity>,
     mut commands: Commands,
-    added: Query<Entity, Added<CivilianLedger>>,
     tree: RetailTree,
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
 ) {
-    for root in &added {
-        let mut roster = RosterBuilder::new(&tree, root, CIVILIAN_LAYOUT);
-        spawn_roster_title(
-            &mut commands,
-            tree.view(root).find(fourcc!("DLOG")),
-            &assets,
-            0x2746,
-            0xa,
-        );
-        let nation = session.game.turn().active_nation;
-        for (_, unit) in session.game.civilian_units() {
-            if unit.owner_nation() != nation {
-                continue;
-            }
-            let Some(tile) = unit.location().tile() else {
-                continue;
-            };
-            let row = roster.spawn_row_container(&mut commands);
-            let mut location = city_name(&session.game, tile);
-            if let Some(country) = session.game.map()[tile]
-                .owner_nation
-                .and_then(TileOwnerTag::nation)
-                .and_then(|owner| session.game.nations().display_name(owner))
-            {
-                location.push_str(", ");
-                location.push_str(country);
-            }
-            let (work, _) = work_description(&assets, &session.game, unit, tile, "");
-            if let Some(picture) = super::super::units::civilian_ledger_picture(unit) {
-                commands.spawn((
-                    ChildOf(row),
-                    rect(0, 0, 64, 64),
-                    ImageNode::new(assets.keyed_picture(picture, 0x10)),
-                    Pickable::IGNORE,
-                ));
-            }
-            // TMiniCivView::Draw places the three baselines at y=24, 38 and 52.
-            for (top, line, color) in [
-                (10, assets.string(unit.unit_type().name_string()), 0),
-                (24, location, 0x5c),
-                (38, work, 0x5c),
-            ] {
-                if line.is_empty() {
-                    continue;
-                }
-                let (font, layout, height, _) =
-                    assets.text_style(RetailTextStylePreset::explicit(3, 0, 12, -2));
-                commands.spawn((
-                    ChildOf(row),
-                    Node {
-                        overflow: Overflow::clip(),
-                        ..rect(64, top, 165, 18)
-                    },
-                    Text::new(line),
-                    font,
-                    layout.with_no_wrap(),
-                    height,
-                    TextColor(assets.palette_color(color)),
-                    Pickable::IGNORE,
-                ));
-            }
-            // TMiniCivView selects the tile. Resolve its current stack on activation.
-            bind_roster_action(
-                &mut commands,
-                root,
-                row,
-                row,
-                move |_: On<ScreenAction>,
-                      mut map: MapInteraction,
-                      mut session: ResMut<GameSession>,
-                      mut commands: Commands,
-                      mut audio: RetailAudioAssets| {
-                    map.center_on(&session.game, tile);
-                    let nation = session.game.turn().active_nation;
-                    if let Some((id, unit)) = session.game.civilian_on_tile_for_nation(tile, nation)
-                        && unit.order().is_selectable()
-                    {
-                        map.select(&mut session.game, StrategicSelection::Civilian(Some(id)));
-                        session.game.activate_civilian_selection(id);
-                        audio.play(&mut commands, SoundId::new(0x2338));
-                    }
-                    commands.entity(root).try_despawn();
-                },
-            );
+    let mut roster = RosterBuilder::new(&tree, root, CIVILIAN_LAYOUT);
+    spawn_roster_title(
+        &mut commands,
+        tree.view(root).find(fourcc!("DLOG")),
+        &assets,
+        0x2746,
+        0xa,
+    );
+    let nation = session.game.turn().active_nation;
+    for (_, unit) in session.game.civilian_units() {
+        if unit.owner_nation() != nation {
+            continue;
         }
-        roster.bind(&mut commands, root);
+        let Some(tile) = unit.location().tile() else {
+            continue;
+        };
+        let row = roster.spawn_row_container(&mut commands);
+        let mut location = city_name(&session.game, tile);
+        if let Some(country) = session.game.map()[tile]
+            .owner_nation
+            .and_then(TileOwnerTag::nation)
+            .and_then(|owner| session.game.nations().display_name(owner))
+        {
+            location.push_str(", ");
+            location.push_str(country);
+        }
+        let (work, _) = work_description(&assets, &session.game, unit, tile, "");
+        if let Some(picture) = super::super::units::civilian_ledger_picture(unit) {
+            commands.spawn((
+                ChildOf(row),
+                rect(0, 0, 64, 64),
+                ImageNode::new(assets.keyed_picture(picture, 0x10)),
+                Pickable::IGNORE,
+            ));
+        }
+        // TMiniCivView::Draw places the three baselines at y=24, 38 and 52.
+        for (top, line, color) in [
+            (10, assets.string(unit.unit_type().name_string()), 0),
+            (24, location, 0x5c),
+            (38, work, 0x5c),
+        ] {
+            if line.is_empty() {
+                continue;
+            }
+            let (font, layout, height, _) =
+                assets.text_style(RetailTextStylePreset::explicit(3, 0, 12, -2));
+            commands.spawn((
+                ChildOf(row),
+                Node {
+                    overflow: Overflow::clip(),
+                    ..rect(64, top, 165, 18)
+                },
+                Text::new(line),
+                font,
+                layout.with_no_wrap(),
+                height,
+                TextColor(assets.palette_color(color)),
+                Pickable::IGNORE,
+            ));
+        }
+        // TMiniCivView selects the tile. Resolve its current stack on activation.
+        commands.entity(row).insert(Button).observe(
+            move |_: On<DialogChoice>,
+                  mut map: MapInteraction,
+                  mut session: ResMut<GameSession>,
+                  mut commands: Commands,
+                  mut audio: RetailAudioAssets| {
+                map.center_on(&session.game, tile);
+                let nation = session.game.turn().active_nation;
+                if let Some((id, unit)) = session.game.civilian_on_tile_for_nation(tile, nation)
+                    && unit.order().is_selectable()
+                {
+                    map.select(&mut session.game, StrategicSelection::Civilian(Some(id)));
+                    session.game.activate_civilian_selection(id);
+                    audio.play(&mut commands, SoundId::new(0x2338));
+                }
+            },
+        );
+        bind_dialog_choice(&mut commands, row, root);
     }
+    roster.bind(&mut commands, root, &tree, &assets);
 }
 
 pub(super) fn bind_civilian_report(
-    commands: &mut Commands,
-    root: Entity,
-    unit: CivilianUnitId,
-    tree: &RetailTree,
-    assets: &RetailTextAssets,
-    state: &GameState,
+    In((root, unit)): In<(Entity, CivilianUnitId)>,
+    mut commands: Commands,
+    tree: RetailTree,
+    assets: RetailTextAssets,
+    session: Res<GameSession>,
 ) {
     for (tag, text, size) in [
         (fourcc!("ttl0"), assets.ui_string(0x2724, 12), 14),
@@ -131,7 +124,7 @@ pub(super) fn bind_civilian_report(
             width: percent(100),
             ..default()
         },
-        Text::new(civilian_report_text(assets, state, unit)),
+        Text::new(civilian_report_text(&assets, &session.game, unit)),
         font,
         layout,
         height,
@@ -139,7 +132,6 @@ pub(super) fn bind_civilian_report(
         Pickable::IGNORE,
     ));
     let okay = tree.find(root, fourcc!("okay"));
-    bind_dialog_choice(commands, okay, root);
     let cancel = tree.find(root, fourcc!("canc"));
     commands.entity(cancel).observe(
         move |_: On<DialogChoice>, mut map: MapInteraction, mut session: ResMut<GameSession>| {
@@ -148,8 +140,7 @@ pub(super) fn bind_civilian_report(
             }
         },
     );
-    bind_dialog_choice(commands, cancel, root);
-    bind_modal_keys(commands, root, Some(okay), Some(cancel));
+    bind_close_buttons(&mut commands, root, okay, Some(cancel));
 }
 
 fn civilian_report_text(
@@ -267,14 +258,13 @@ mod tests {
         let game = GameState::from_parts(parts);
         assert!(game.can_afford_developer_tile_purchase(id, tile));
         ui::insert_game_session_world(app.world_mut(), game.clone());
-        super::super::register(&mut app);
         spawn_developer_purchase(&mut app.world_mut().commands(), id, tile);
         app.world_mut().flush();
         app.update();
         let world = app.world_mut();
         let (root, cancel) = world
             .run_system_once(
-                |tree: RetailTree, root: Single<Entity, With<CivilianModal>>| {
+                |tree: RetailTree, root: Single<Entity, With<ui::window::ModalWindow>>| {
                     (*root, tree.find(*root, fourcc!("cncl")))
                 },
             )
@@ -323,34 +313,43 @@ mod tests {
         );
         ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
         let map_root = app.world_mut().spawn(MapSelection::default()).id();
-        super::super::register(&mut app);
-        for button in [fourcc!("okay"), fourcc!("canc")] {
+        for cancel_order in [false, true] {
             spawn_civilian_report(&mut app.world_mut().commands(), id);
             app.world_mut().flush();
             app.update();
             let world = app.world_mut();
-            let (root, control) = world
+            let (root, okay, cancel) = world
                 .run_system_once(
-                    move |tree: RetailTree, root: Single<Entity, With<CivilianModal>>| {
-                        (*root, tree.find(*root, button))
+                    |tree: RetailTree, root: Single<Entity, With<ui::window::ModalWindow>>| {
+                        (
+                            *root,
+                            tree.find(*root, fourcc!("okay")),
+                            tree.find(*root, fourcc!("canc")),
+                        )
                     },
                 )
                 .unwrap();
-            let cover = world.spawn(crate::ui::window::ModalWindow).id();
-            world.trigger(Activate { entity: control });
+            // Cancel also refunds the work. A covered or already answered
+            // report must never apply that side effect.
+            let first = if cancel_order { cancel } else { okay };
+            let cover = world.spawn(ui::window::ModalWindow).id();
+            for entity in [first, cancel] {
+                world.trigger(Activate { entity });
+            }
             world.flush();
             assert!(world.get_entity(root).is_ok());
             let game = &world.resource::<GameSession>().game;
             assert_eq!(game.civilian_unit(id).unwrap().order(), &order);
             assert_eq!(game.nations().major(major).common.treasury, treasury);
             world.despawn(cover);
-            world.trigger(Activate { entity: control });
+            world.commands().trigger(Activate { entity: first });
+            world.commands().trigger(Activate { entity: cancel });
             world.flush();
             assert!(world.get_entity(root).is_err());
             let game = &world.resource::<GameSession>().game;
             let unit = game.civilian_unit(id).unwrap();
             let money = game.nations().major(major).common.treasury;
-            if button == fourcc!("okay") {
+            if !cancel_order {
                 assert_eq!(unit.order(), &order);
                 assert_eq!(money, treasury);
             } else {
@@ -432,7 +431,6 @@ mod tests {
         assert!(report.ends_with(&assets.fill_brackets(&assets.get_string(0x2724, 9), &["6"])));
         ui::insert_game_session_world(app.world_mut(), game);
         let map_root = app.world_mut().spawn(MapSelection::default()).id();
-        super::super::register(&mut app);
         app.update();
         // A loaded tile stack is in reverse file order. Either row targets its head.
         for row_index in [0, 1, 2, 3] {
@@ -441,7 +439,7 @@ mod tests {
             app.update();
             let world = app.world_mut();
             let [root, panel, _] = roster_controls(world);
-            assert!(world.get::<CivilianLedger>(root).is_some());
+            assert!(world.get::<ui::window::ModalWindow>(root).is_some());
             let rows = world.get::<Children>(panel).unwrap();
             assert_eq!(rows.len(), 4);
             let row = rows[row_index];

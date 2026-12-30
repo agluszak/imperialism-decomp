@@ -3,9 +3,9 @@ use super::format_currency;
 use super::game_shell::bind_game_status_display;
 use super::generated;
 use super::hover_help::bind_hover_help_texts;
-use super::linger::{bind_linger_dialog, queue_screen_notice};
+use super::linger::spawn_text_notice;
 use super::retail::resources::ResourceKindRetailResources;
-use super::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
+use super::retail::{RetailTree, RetailUiAssets};
 use super::session::{
     Briefings, GameSession, ScreenAction, TurnResponse, bind_screen_action, next_prompt,
     screen_control_accepts_input,
@@ -25,9 +25,6 @@ const OFFER_STRING_GROUP: u16 = 0x2740;
 
 #[derive(Component)]
 struct OfferSheetRoot;
-
-#[derive(Component)]
-struct InvalidQuantity;
 
 #[derive(Component)]
 struct OfferSheetView {
@@ -57,10 +54,6 @@ impl Plugin for OfferSheetPlugin {
         .add_systems(
             next_prompt(AppState::OfferSheet),
             (render_offer_sheet, render_advice),
-        )
-        .add_systems(
-            Update,
-            bind_invalid_quantity.run_if(any_match_filter::<Added<InvalidQuantity>>),
         );
     }
 }
@@ -317,6 +310,7 @@ fn bind_offer_answer(commands: &mut Commands, button: Entity, accept: bool) {
                        amounts: Query<&EditableText>,
                        stop_buying: Query<Has<Checked>>,
                        turn: TurnResponse,
+                       assets: Res<crate::RetailAssetsResource>,
                        mut commands: Commands| {
         let Some(offer) = turn.game().pending_trade_offer() else {
             return;
@@ -325,7 +319,15 @@ fn bind_offer_answer(commands: &mut Commands, button: Entity, accept: bool) {
             let input = amounts.get(view.amount).expect("bound offer quantity");
             let Some(amount) = purchase_quantity(&input.value().to_string(), purchase_limit(offer))
             else {
-                queue_screen_notice(&mut commands, InvalidQuantity, AppState::OfferSheet);
+                let body = if offer.amount > offer.price {
+                    assets.fill_brackets(
+                        &assets.get_string(OFFER_STRING_GROUP, 0x11),
+                        &[&purchase_limit(offer).to_string()],
+                    )
+                } else {
+                    assets.get_string(OFFER_STRING_GROUP, 0x10)
+                };
+                spawn_text_notice(&mut commands, AppState::OfferSheet, None, body);
                 return;
             };
             amount
@@ -338,29 +340,6 @@ fn bind_offer_answer(commands: &mut Commands, button: Entity, accept: bool) {
         turn.answer(|game| game.answer_trade_offer(amount, stop_buying));
     };
     bind_screen_action(commands, button, answer);
-}
-
-fn bind_invalid_quantity(
-    mut commands: Commands,
-    notice: Single<Entity, Added<InvalidQuantity>>,
-    session: Res<GameSession>,
-    tree: RetailTree,
-    assets: RetailTextAssets,
-) {
-    let linger = bind_linger_dialog(&mut commands, *notice, &tree);
-    let offer = session
-        .game
-        .pending_trade_offer()
-        .expect("invalid quantity retains offer");
-    let body = if offer.amount > offer.price {
-        assets.fill_brackets(
-            &assets.get_string(OFFER_STRING_GROUP, 0x11),
-            &[&purchase_limit(offer).to_string()],
-        )
-    } else {
-        assets.get_string(OFFER_STRING_GROUP, 0x10)
-    };
-    linger.set_notice_body(&mut commands, &assets, body);
 }
 
 #[cfg(test)]

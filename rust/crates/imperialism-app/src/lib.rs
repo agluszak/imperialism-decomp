@@ -97,7 +97,6 @@ fn add_game_plugins(app: &mut App) {
             TabNavigationPlugin,
             ui::RetailUiPlugin,
             ui::RetailViewportPlugin,
-            ui::QueryFloaterPlugin,
             ui::MainMenuPlugin,
             ui::LoadSavePlugin,
             ui::RandomSetupPlugin,

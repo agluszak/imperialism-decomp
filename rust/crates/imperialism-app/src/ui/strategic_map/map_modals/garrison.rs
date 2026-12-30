@@ -14,77 +14,69 @@ struct UnitLine {
     order: Entity,
 }
 
-#[derive(Component)]
-enum Prompt {
-    Rename(NameTarget),
-    ConfirmDismissal(ProvinceId),
-    CannotUpgrade,
-}
-
 #[derive(Clone, Copy)]
 pub(super) enum NameTarget {
     Unit(MilitaryUnitId),
     Ship(TaskForceId, ShipId),
 }
 
-pub(super) fn spawn_rename_prompt(commands: &mut Commands, target: NameTarget) {
-    spawn_modal_window(
+pub(super) fn bind_rename_button(
+    commands: &mut Commands,
+    root: Entity,
+    row: Entity,
+    button: Entity,
+    target: NameTarget,
+) {
+    bind_roster_action(
         commands,
-        generated::mapview_3508(),
-        Prompt::Rename(target),
-        AppState::StrategicMap,
+        root,
+        row,
+        button,
+        move |_: On<ScreenAction>, mut commands: Commands| {
+            let prompt = spawn_modal(&mut commands, generated::mapview_3508());
+            commands.run_system_cached_with(bind_rename, (prompt, target));
+        },
     );
 }
 
 pub(super) fn register(app: &mut App) {
     app.add_systems(
         Update,
-        (
-            bind_prompt.run_if(any_match_filter::<Added<Prompt>>),
-            project_units
-                .after(bind_added_garrisons)
-                .run_if(any_match_filter::<With<UnitLine>>),
-        )
-            .run_if(in_state(AppState::StrategicMap)),
+        project_units
+            .run_if(in_state(AppState::StrategicMap).and_then(any_match_filter::<With<UnitLine>>)),
     );
 }
 
-pub(super) fn bind_added_garrisons(
+pub(super) fn bind_garrison(
+    In((root, province)): In<(Entity, ProvinceId)>,
     mut commands: Commands,
-    added: Query<(Entity, &GarrisonDialog), Added<GarrisonDialog>>,
     tree: RetailTree,
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
 ) {
-    for (root, &GarrisonDialog(province)) in &added {
-        let model = session.game.garrison_model(province);
-        let mut roster = RosterBuilder::new(&tree, root, GARRISON_LAYOUT);
-        for row in model.units {
-            let parent = roster.spawn_row_container(&mut commands);
-            bind_unit(&mut commands, root, parent, &mut assets, row);
-        }
-        roster.bind(&mut commands, root);
-        // The common roster close handler dismisses this window in either case.
-        commands.entity(tree.find(root, fourcc!("okay"))).observe(
-            move |_: On<DialogChoice>,
-                  mut commands: Commands,
-                  mut session: ResMut<GameSession>,
-                  prefs: Res<GamePreferences>| {
-                if session.game.garrison_dismissals(province).next().is_none() {
-                    return;
-                }
-                if prefs.turn_alerts_enabled() {
-                    spawn_linger_dialog(
-                        &mut commands,
-                        Prompt::ConfirmDismissal(province),
-                        AppState::StrategicMap,
-                    );
-                } else {
-                    dismiss_units(&mut commands, &mut session.game, province);
-                }
-            },
-        );
+    let model = session.game.garrison_model(province);
+    let mut roster = RosterBuilder::new(&tree, root, GARRISON_LAYOUT);
+    for row in model.units {
+        let parent = roster.spawn_row_container(&mut commands);
+        bind_unit(&mut commands, root, parent, &mut assets, row);
     }
+    let okay = roster.bind(&mut commands, root, &tree, &assets);
+    commands.entity(okay).observe(
+        move |_: On<DialogChoice>,
+              mut commands: Commands,
+              mut session: ResMut<GameSession>,
+              prefs: Res<GamePreferences>| {
+            if session.game.garrison_dismissals(province).next().is_none() {
+                return;
+            }
+            if prefs.turn_alerts_enabled() {
+                let root = spawn_linger_dialog(&mut commands, AppState::StrategicMap);
+                commands.run_system_cached_with(bind_dismissal, (root, province));
+            } else {
+                dismiss_units(&mut commands, &mut session.game, province);
+            }
+        },
+    );
 }
 
 fn dismiss_units(commands: &mut Commands, game: &mut GameState, province: ProvinceId) {
@@ -157,15 +149,7 @@ fn bind_unit(
             HoverHelpText(assets.get_string(0x2746, 1)),
         ))
         .id();
-    bind_roster_action(
-        commands,
-        root,
-        parent,
-        name,
-        move |_: On<ScreenAction>, mut commands: Commands| {
-            spawn_rename_prompt(&mut commands, NameTarget::Unit(unit));
-        },
-    );
+    bind_rename_button(commands, root, parent, name, NameTarget::Unit(unit));
     let order = commands
         .spawn((
             ChildOf(parent),
@@ -249,7 +233,7 @@ pub(super) fn spawn_upgrade(
             &[&arms, &cost.fuel.to_string(), &cash],
         )
     };
-    let upgrade = commands
+    let button = commands
         .spawn((
             ChildOf(parent),
             rect(x, 0, 19, 18),
@@ -261,15 +245,30 @@ pub(super) fn spawn_upgrade(
                 ..default()
             },
         ))
+        .observe(
+            |event: On<Add<Pressed>>, mut images: Query<&mut ImageNode>| {
+                if let Ok(mut image) = images.get_mut(event.entity) {
+                    image.rect = Some(Rect::new(19., 0., 38., 18.));
+                }
+            },
+        )
+        .observe(
+            |event: On<Remove<Pressed>>, mut images: Query<&mut ImageNode>| {
+                if let Ok(mut image) = images.get_mut(event.entity) {
+                    image.rect = Some(Rect::new(0., 0., 19., 18.));
+                }
+            },
+        )
         .id();
     bind_roster_action(
         commands,
         root,
         parent,
-        upgrade,
-        move |event: On<ScreenAction>,
+        button,
+        move |_: On<ScreenAction>,
               mut session: ResMut<GameSession>,
               mut commands: Commands,
+              assets: Res<crate::RetailAssetsResource>,
               mut lines: Query<&mut UnitLine>| {
             let success = match book {
                 ArmyBook::Garrison => session.game.upgrade_garrison_unit(unit),
@@ -285,28 +284,17 @@ pub(super) fn spawn_upgrade(
                 {
                     line.portrait_bias = 1.;
                 }
-                commands.entity(event.entity).despawn();
+                commands.entity(button).despawn();
             } else {
-                spawn_linger_dialog(&mut commands, Prompt::CannotUpgrade, AppState::StrategicMap);
+                spawn_text_notice(
+                    &mut commands,
+                    AppState::StrategicMap,
+                    None,
+                    assets.get_string(0x2745, 3),
+                );
             }
         },
     );
-    commands
-        .entity(upgrade)
-        .observe(
-            |event: On<Add<Pressed>>, mut images: Query<&mut ImageNode>| {
-                if let Ok(mut image) = images.get_mut(event.entity) {
-                    image.rect = Some(Rect::new(19., 0., 38., 18.));
-                }
-            },
-        )
-        .observe(
-            |event: On<Remove<Pressed>>, mut images: Query<&mut ImageNode>| {
-                if let Ok(mut image) = images.get_mut(event.entity) {
-                    image.rect = Some(Rect::new(0., 0., 19., 18.));
-                }
-            },
-        );
 }
 
 fn project_units(
@@ -347,86 +335,77 @@ fn project_units(
     }
 }
 
-fn bind_prompt(
+fn bind_rename(
+    In((root, target)): In<(Entity, NameTarget)>,
     mut commands: Commands,
-    prompts: Query<(Entity, &Prompt), Added<Prompt>>,
     tree: RetailTree,
     session: Res<GameSession>,
     assets: RetailTextAssets,
 ) {
-    for (root, prompt) in &prompts {
-        match *prompt {
-            Prompt::Rename(target) => {
-                let (title, limit, current) = match target {
-                    NameTarget::Unit(id) => (
-                        1,
-                        24,
-                        session.game.military_unit(id).map(|unit| unit.name()),
-                    ),
-                    NameTarget::Ship(_, ship) => (
-                        5,
-                        16,
-                        session.game.ship(ship).map(|ship| ship.name.as_str()),
-                    ),
-                };
-                let Some(current) = current else {
-                    commands.entity(root).despawn();
-                    continue;
-                };
-                let view = tree.view(root);
-                let name = view.find(fourcc!("name"));
-                let okay = view.find(fourcc!("okay"));
-                let cancel = view.find(fourcc!("cncl"));
-                commands.entity(view.find(fourcc!("titl"))).insert((
-                    Text::new(assets.ui_string(0x2746, title)),
-                    TextColor(assets.palette_color(0x5c)),
-                ));
-                commands.entity(name).insert((
-                    TextColor(assets.palette_color(0x5c)),
-                    SelectAllOnFocus,
-                    AutoFocus,
-                    EditableText {
-                        max_characters: Some(limit),
-                        allow_newlines: false,
-                        ..EditableText::new(current)
-                    },
-                ));
-                commands.entity(okay).observe(
-                    move |_: On<DialogChoice>,
-                          fields: Query<&EditableText>,
-                          mut session: ResMut<GameSession>| {
-                        let value = fields.get(name).expect("unit name").value().to_string();
-                        match target {
-                            NameTarget::Unit(id) => session.game.rename_garrison_unit(id, &value),
-                            NameTarget::Ship(force, ship) => {
-                                session.game.rename_task_force_ship(force, ship, &value)
-                            }
-                        }
-                    },
-                );
-                bind_dialog_choice(&mut commands, okay, root);
-                bind_dialog_choice(&mut commands, cancel, root);
-                bind_modal_keys(&mut commands, root, Some(okay), Some(cancel));
+    let (title, limit, current) = match target {
+        NameTarget::Unit(id) => (
+            1,
+            24,
+            session.game.military_unit(id).map(|unit| unit.name()),
+        ),
+        NameTarget::Ship(_, ship) => (
+            5,
+            16,
+            session.game.ship(ship).map(|ship| ship.name.as_str()),
+        ),
+    };
+    let Some(current) = current else {
+        commands.entity(root).despawn();
+        return;
+    };
+    let view = tree.view(root);
+    let name = view.find(fourcc!("name"));
+    let okay = view.find(fourcc!("okay"));
+    let cancel = view.find(fourcc!("cncl"));
+    commands.entity(view.find(fourcc!("titl"))).insert((
+        Text::new(assets.ui_string(0x2746, title)),
+        TextColor(assets.palette_color(0x5c)),
+    ));
+    commands.entity(name).insert((
+        TextColor(assets.palette_color(0x5c)),
+        SelectAllOnFocus,
+        AutoFocus,
+        EditableText {
+            max_characters: Some(limit),
+            allow_newlines: false,
+            ..EditableText::new(current)
+        },
+    ));
+    commands.entity(okay).observe(
+        move |_: On<DialogChoice>,
+              fields: Query<&EditableText>,
+              mut session: ResMut<GameSession>| {
+            let value = fields.get(name).expect("unit name").value().to_string();
+            match target {
+                NameTarget::Unit(id) => session.game.rename_garrison_unit(id, &value),
+                NameTarget::Ship(force, ship) => {
+                    session.game.rename_task_force_ship(force, ship, &value)
+                }
             }
-            Prompt::ConfirmDismissal(province) => {
-                let linger = bind_linger_dialog(&mut commands, root, &tree);
-                let body = assets.ui_string(0x2746, 9);
-                linger.set_confirmation_body(&mut commands, &assets, body);
-                commands.entity(linger.okay).observe(
-                    move |_: On<DialogChoice>,
-                          mut commands: Commands,
-                          mut session: ResMut<GameSession>| {
-                        dismiss_units(&mut commands, &mut session.game, province);
-                    },
-                );
-            }
-            Prompt::CannotUpgrade => {
-                let linger = bind_linger_dialog(&mut commands, root, &tree);
-                let body = assets.get_string(0x2745, 3);
-                linger.set_notice_body(&mut commands, &assets, body);
-            }
-        }
-    }
+        },
+    );
+    bind_close_buttons(&mut commands, root, okay, Some(cancel));
+}
+
+fn bind_dismissal(
+    In((root, province)): In<(Entity, ProvinceId)>,
+    mut commands: Commands,
+    tree: RetailTree,
+    assets: RetailTextAssets,
+) {
+    let linger = bind_linger_dialog(&mut commands, root, &tree);
+    let body = assets.ui_string(0x2746, 9);
+    linger.set_confirmation_body(&mut commands, &assets, body);
+    commands.entity(linger.okay).observe(
+        move |_: On<DialogChoice>, mut commands: Commands, mut session: ResMut<GameSession>| {
+            dismiss_units(&mut commands, &mut session.game, province);
+        },
+    );
 }
 
 #[cfg(test)]
@@ -442,14 +421,13 @@ mod tests {
         app.update();
     }
 
-    fn control<T: Component>(app: &mut App, tag: FourCc) -> Entity {
-        let world = app.world_mut();
-        let root = world
-            .query_filtered::<Entity, With<T>>()
-            .single(world)
-            .unwrap();
-        world
-            .run_system_once(move |tree: RetailTree| tree.find(root, tag))
+    fn control(app: &mut App, tag: FourCc) -> Entity {
+        app.world_mut()
+            .run_system_once(
+                move |tree: RetailTree, windows: crate::ui::window::ModalWindows| {
+                    tree.find(windows.foreground().expect("open dialog"), tag)
+                },
+            )
             .unwrap()
     }
 
@@ -509,14 +487,23 @@ mod tests {
         let upgrade = world
             .run_system_once(move |tree: RetailTree| tree.find(row, fourcc!("upgr")))
             .unwrap();
-        activate(&mut app, upgrade);
-        let cancel = control::<Prompt>(&mut app, fourcc!("cncl"));
+        let root = world
+            .query_filtered::<Entity, With<crate::ui::window::ModalWindow>>()
+            .single(world)?;
+        for entity in [upgrade, upgrade, portrait] {
+            world.trigger(Activate { entity });
+        }
+        world.flush();
+        test_support::nested_modal(world, root);
+        app.update();
+        let cancel = control(&mut app, fourcc!("cncl"));
         assert_eq!(
             app.world().get::<Visibility>(cancel),
             Some(&Visibility::Hidden)
         );
         assert!(app.world().get::<InteractionDisabled>(cancel).is_some());
-        // The upgrade warning covers the garrison without hiding its rows.
+        let close = control(&mut app, fourcc!("okay"));
+        // The failure notice temporarily owns input above the live garrison.
         activate(&mut app, portrait);
         assert_eq!(
             app.world()
@@ -528,7 +515,10 @@ mod tests {
                 .code,
             MilitaryOrderCode::Idle
         );
-        let close = control::<Prompt>(&mut app, fourcc!("okay"));
+        assert_eq!(
+            app.world().get::<ImageNode>(portrait).unwrap().rect,
+            initial_icon
+        );
         activate(&mut app, close);
         assert!(app.world().get::<Button>(upgrade).is_some());
         assert_eq!(
@@ -543,14 +533,14 @@ mod tests {
 
         for (button, expected) in [(fourcc!("cncl"), "Scouts"), (fourcc!("okay"), "Veterans")] {
             activate(&mut app, name);
-            let field = control::<Prompt>(&mut app, fourcc!("name"));
+            let field = control(&mut app, fourcc!("name"));
             let edit = app.world().get::<EditableText>(field).unwrap();
             assert_eq!(edit.value().to_string(), "Scouts");
             assert_eq!(edit.max_characters, Some(24));
             app.world_mut()
                 .entity_mut(field)
                 .insert(EditableText::new("Veterans"));
-            let close = control::<Prompt>(&mut app, button);
+            let close = control(&mut app, button);
             activate(&mut app, close);
             assert_eq!(app.world().get::<Text>(name).unwrap().0, expected);
         }
@@ -586,9 +576,9 @@ mod tests {
                 .is_some()
         );
         for (button, keep) in [(fourcc!("cncl"), true), (fourcc!("okay"), false)] {
-            let close = control::<GarrisonDialog>(&mut app, fourcc!("okay"));
+            let close = control(&mut app, fourcc!("okay"));
             activate(&mut app, close);
-            let confirm = control::<Prompt>(&mut app, button);
+            let confirm = control(&mut app, button);
             assert!(app.world().get::<InteractionDisabled>(confirm).is_none());
             assert!(
                 app.world()

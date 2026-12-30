@@ -6,8 +6,7 @@ use crate::ui::linger::{bind_linger_dialog, spawn_linger_dialog};
 use crate::ui::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
 use crate::ui::satellite_preview::SatellitePreview;
 use crate::ui::session::{
-    Briefings, ScreenAction, bind_screen_action, menu_destination, no_pending_transition,
-    screen_accepts_input,
+    Briefings, ScreenAction, bind_screen_action, menu_destination, screen_accepts_input,
 };
 use crate::ui::widgets::RetailPictureSwap;
 use crate::ui::window::DialogChoice;
@@ -77,7 +76,6 @@ struct LoadSelection {
 #[derive(Component)]
 struct SaveEditor(SaveSlot);
 
-#[derive(Component)]
 enum LoadSaveNotice {
     PickSlot,
     ConfirmLoad(SaveSlot),
@@ -97,10 +95,6 @@ impl Plugin for LoadSavePlugin {
                 .run_if(any_with_component::<LoadSaveControls>.and_then(screen_accepts_input())),
         )
         .add_systems(OnEnter(AppState::Newspaper), autosave_newspaper)
-        .add_systems(
-            Update,
-            bind_load_save_notice.run_if(any_match_filter::<Added<LoadSaveNotice>>),
-        )
         .add_systems(
             Update,
             sync_load_selection.run_if(in_state(AppState::LoadGame)),
@@ -605,36 +599,31 @@ fn spawn_notice(commands: &mut Commands, notice: LoadSaveNotice) {
         LoadSaveNotice::PickSlot | LoadSaveNotice::SaveError(_) => AppState::SaveGame,
         LoadSaveNotice::ConfirmLoad(_) | LoadSaveNotice::LoadError(_) => AppState::LoadGame,
     };
-    spawn_linger_dialog(commands, notice, screen);
+    let root = spawn_linger_dialog(commands, screen);
+    commands.run_system_cached_with(bind_load_save_notice, (root, notice));
 }
 
 fn bind_load_save_notice(
+    In((root, notice)): In<(Entity, LoadSaveNotice)>,
     mut commands: Commands,
-    notice: Single<(Entity, &LoadSaveNotice), Added<LoadSaveNotice>>,
     tree: RetailTree,
     assets: RetailTextAssets,
 ) {
-    let (root, notice) = notice.into_inner();
     let linger = bind_linger_dialog(&mut commands, root, &tree);
     let body = match notice {
+        LoadSaveNotice::ConfirmLoad(slot) => {
+            let body = assets.ui_string(CONFIRM_LOAD_STRING_GROUP, CONFIRM_LOAD_STRING_INDEX);
+            linger.set_confirmation_body(&mut commands, &assets, body);
+            bind_confirm_load(&mut commands, linger.okay, slot);
+            return;
+        }
         LoadSaveNotice::PickSlot => {
             assets.ui_string(PICK_SLOT_STRING_GROUP, PICK_SLOT_STRING_INDEX)
         }
-        LoadSaveNotice::ConfirmLoad(_) => {
-            assets.ui_string(CONFIRM_LOAD_STRING_GROUP, CONFIRM_LOAD_STRING_INDEX)
-        }
-        LoadSaveNotice::LoadError(error) => load_error_text(&assets, error),
+        LoadSaveNotice::LoadError(error) => load_error_text(&assets, &error),
         LoadSaveNotice::SaveError(error) => error.to_string(),
     };
-    match notice {
-        LoadSaveNotice::ConfirmLoad(slot) => {
-            linger.set_confirmation_body(&mut commands, &assets, body);
-            bind_confirm_load(&mut commands, linger.okay, *slot);
-        }
-        LoadSaveNotice::PickSlot | LoadSaveNotice::LoadError(_) | LoadSaveNotice::SaveError(_) => {
-            linger.set_notice_body(&mut commands, &assets, body);
-        }
-    }
+    linger.set_notice_body(&mut commands, &assets, body);
 }
 
 fn bind_confirm_load(commands: &mut Commands, okay: Entity, slot: SaveSlot) {
@@ -651,9 +640,7 @@ fn bind_confirm_load(commands: &mut Commands, okay: Entity, slot: SaveSlot) {
             &mut next_state,
         );
     };
-    commands
-        .entity(okay)
-        .observe(confirm.run_if(no_pending_transition));
+    commands.entity(okay).observe(confirm);
 }
 
 #[cfg(test)]
@@ -761,6 +748,22 @@ mod tests {
             .find(|(_, retail)| retail.0 == tag)
             .map(|(entity, _)| entity)
             .expect("tagged control")
+    }
+
+    fn assert_notice(app: &mut App, group: u16, index: u16) -> Entity {
+        let world = app.world_mut();
+        let root = world
+            .query_filtered::<Entity, With<ModalWindow>>()
+            .single(world)
+            .unwrap();
+        let body = crate::ui::test_support::linger_body(world, root);
+        assert_eq!(
+            world.get::<Text>(body).unwrap().0,
+            world
+                .resource::<RetailAssetsResource>()
+                .ui_string(group, index),
+        );
+        root
     }
 
     fn press_key(app: &mut App, window: Entity, focus: Entity, key_code: KeyCode) {
@@ -882,10 +885,8 @@ mod tests {
             app.world_mut().trigger(Activate { entity });
         }
         app.world_mut().flush();
+        let root = assert_notice(&mut app, PICK_SLOT_STRING_GROUP, PICK_SLOT_STRING_INDEX);
         app.update();
-        let mut notices = app.world_mut().query::<(Entity, &LoadSaveNotice)>();
-        let (root, notice) = notices.single(app.world()).unwrap();
-        assert!(matches!(notice, LoadSaveNotice::PickSlot));
         assert!(
             app.world_mut()
                 .query::<&SaveEditor>()
@@ -894,7 +895,11 @@ mod tests {
                 .is_none()
         );
         press_key(&mut app, window, root, KeyCode::Enter);
-        assert!(notices.iter(app.world()).next().is_none());
+        assert!(
+            app.world_mut()
+                .run_system_once(crate::ui::window::no_modal)
+                .unwrap()
+        );
         assert_eq!(
             app.world().resource::<State<AppState>>().get(),
             &AppState::SaveGame
@@ -1037,14 +1042,14 @@ mod tests {
         let okay = tagged(&mut app, fourcc!("okay"));
         app.world_mut().trigger(Activate { entity: okay });
         app.update();
-        let notice = app
-            .world_mut()
-            .query::<&LoadSaveNotice>()
-            .single(app.world())?;
         assert!(matches!(
-            notice,
-            LoadSaveNotice::LoadError(LoadGameError::Truncated)
+            load_game_from_path(
+                retail_save_path(directory.path(), valid),
+                rng_for_load(None)
+            ),
+            Err(LoadGameError::Truncated)
         ));
+        assert_notice(&mut app, 0x2737, 7);
         Ok(())
     }
 
@@ -1081,29 +1086,46 @@ mod tests {
                 .selected,
             Some(SaveSlot::Numbered(0))
         );
-        let mut notices = app.world_mut().query::<(Entity, &LoadSaveNotice)>();
-        let (confirm, kind) = notices.single(app.world())?;
-        assert!(matches!(
-            kind,
-            LoadSaveNotice::ConfirmLoad(SaveSlot::Numbered(0))
-        ));
+        let confirm = assert_notice(
+            &mut app,
+            CONFIRM_LOAD_STRING_GROUP,
+            CONFIRM_LOAD_STRING_INDEX,
+        );
         press_key(&mut app, window, confirm, KeyCode::Escape);
-        assert!(notices.iter(app.world()).next().is_none());
+        assert!(
+            app.world_mut()
+                .run_system_once(crate::ui::window::no_modal)
+                .unwrap()
+        );
 
         app.world_mut().trigger(Activate { entity: okay });
         app.update();
-        let (confirm, _) = notices.single(app.world())?;
+        let confirm = assert_notice(
+            &mut app,
+            CONFIRM_LOAD_STRING_GROUP,
+            CONFIRM_LOAD_STRING_INDEX,
+        );
+        // A later selection change cannot redirect the live confirmation to a missing slot.
+        let world = app.world_mut();
+        world
+            .query::<&mut LoadSelection>()
+            .single_mut(world)?
+            .selected = Some(SaveSlot::Numbered(1));
         press_key(&mut app, window, confirm, KeyCode::Enter);
-        let (error, notice) = notices.single(app.world())?;
         assert!(matches!(
-            notice,
-            LoadSaveNotice::LoadError(LoadGameError::Truncated)
+            load_game_from_path(&path, rng_for_load(Some(&original))),
+            Err(LoadGameError::Truncated)
         ));
+        let error = assert_notice(&mut app, 0x2737, 7);
         // A one-button error has no cancel action. Only acknowledgement closes it.
         press_key(&mut app, window, error, KeyCode::Escape);
-        assert_eq!(notices.single(app.world())?.0, error);
+        assert_eq!(assert_notice(&mut app, 0x2737, 7), error);
         press_key(&mut app, window, error, KeyCode::Enter);
-        assert!(notices.iter(app.world()).next().is_none());
+        assert!(
+            app.world_mut()
+                .run_system_once(crate::ui::window::no_modal)
+                .unwrap()
+        );
         assert_eq!(app.world().resource::<GameSession>().game, original);
         assert_eq!(
             app.world().resource::<State<AppState>>().get(),
