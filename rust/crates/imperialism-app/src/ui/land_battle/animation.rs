@@ -195,7 +195,7 @@ type PlayingBattleEvent = Or<(With<LandBattleEffect>, With<LandBattleGlide>)>;
 pub(super) fn finish_land_battle_animations(
     mut field: Single<&mut LandBattlefield>,
     playing: Query<(), PlayingBattleEvent>,
-    mut next_state: ResMut<NextState<AppState>>,
+    mut navigation: TurnNavigation,
 ) {
     let Some(queue) = &field.playback else {
         return;
@@ -204,7 +204,7 @@ pub(super) fn finish_land_battle_animations(
         return;
     }
     if let Some(destination) = queue.destination {
-        next_state.set(destination);
+        navigation.enter(destination);
     }
     field.playback = None;
 }
@@ -336,6 +336,6 @@ pub(super) fn queue_land_battle_progress(
     }
     field.playback = Some(BattlePlayback {
         events: progress.events.into_iter(),
-        destination: stop.and_then(|stop| navigation.destination(game, stop)),
+        destination: stop.map(|stop| navigation.destination(game, stop)),
     });
 }

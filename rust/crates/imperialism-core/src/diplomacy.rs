@@ -352,8 +352,6 @@ pub struct DiplomacyWarJoinPrompt {
     pub target: NationId,
     pub source: NationId,
     pub kind: DiplomacyWarJoinKind,
-    pub pair_first: NationId,
-    pub pair_second: NationId,
     pub cursor: u8,
 }
 
@@ -1058,8 +1056,6 @@ mod tests {
             source,
             target,
             kind: DiplomacyWarJoinKind::DefendMinor,
-            pair_first: source,
-            pair_second: target,
             cursor: 0,
         };
         state.diplomacy.relationships[source][target] = DiplomaticRelationship::War;

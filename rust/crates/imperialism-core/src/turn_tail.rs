@@ -651,7 +651,11 @@ mod tests {
             ));
         }
         // The first payment has settled and the next payment is already reserved.
-        assert_eq!(state.do_diplomacy(), DiplomacyPhaseResult::Resolved);
+        state.do_diplomacy();
+        assert_eq!(
+            state.diplomacy_phase_result(),
+            DiplomacyPhaseResult::Resolved
+        );
         assert_eq!(state.nations.major(player).economy.grant_total_cost, 4_000);
         assert_eq!(state.do_elimination_phase(), EliminationOutcome::Continue);
         let major = state.nations.major(player);
@@ -662,7 +666,11 @@ mod tests {
         );
         assert_eq!(major.economy.grant_total_cost, 3_000);
 
-        assert_eq!(state.do_diplomacy(), DiplomacyPhaseResult::Resolved);
+        state.do_diplomacy();
+        assert_eq!(
+            state.diplomacy_phase_result(),
+            DiplomacyPhaseResult::Resolved
+        );
         assert_eq!(state.nations.major(player).common.treasury, 9_000);
         assert_eq!(state.nations.major(player).economy.grant_total_cost, 3_000);
     }

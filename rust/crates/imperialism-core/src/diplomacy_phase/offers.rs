@@ -147,7 +147,7 @@ impl GameState {
         &mut self,
         start_nation: u8,
         start_index: usize,
-    ) -> DiplomacyPhaseResult {
+    ) -> TurnContinuation {
         for nation in MajorNationId::all().skip(usize::from(start_nation)) {
             if !self.nations.major_is_present(nation) {
                 continue;
@@ -159,8 +159,11 @@ impl GameState {
             };
             let count = self.pending.nations[nation].proposals.len();
             for index in first..count {
-                if let Some(prompt) = self.reply_to_one_diplomacy_offer(nation, index) {
-                    return DiplomacyPhaseResult::Offer(prompt);
+                if !self.try_auto_reply(nation, index) {
+                    return TurnContinuation::DiplomacyOffer {
+                        nation,
+                        index: u8::try_from(index).expect("proposal slot fits in a byte"),
+                    };
                 }
             }
             self.reset_diplomacy_commitments(nation);
@@ -168,11 +171,9 @@ impl GameState {
         self.process_one_queued_war()
     }
 
-    pub(super) fn reply_to_one_diplomacy_offer(
-        &mut self,
-        nation: MajorNationId,
-        index: usize,
-    ) -> Option<DiplomacyOfferPrompt> {
+    /// Matching proposals and ineligible alliances resolve even for a
+    /// human nation. Stop only when the player must choose.
+    fn try_auto_reply(&mut self, nation: MajorNationId, index: usize) -> bool {
         let DiplomacyProposal { source, policy } = self.pending.nations[nation].proposals[index];
         let matching = self.nations.majors[&nation]
             .economy
@@ -183,21 +184,16 @@ impl GameState {
         if human {
             if matching {
                 self.apply_human_offer_decision(nation, index, true);
-                return None;
+                return true;
             }
             if policy == DiplomacyPolicy::Alliance
                 && self.diplomacy.relationships[nation.nation()][source]
                     != DiplomaticRelationship::Peace
             {
                 self.reject_diplomacy_offer(nation, index);
-                return None;
+                return true;
             }
-            return Some(DiplomacyOfferPrompt {
-                nation,
-                index: index as u8,
-                source,
-                policy,
-            });
+            return false;
         }
 
         let accept = if matching {
@@ -233,7 +229,7 @@ impl GameState {
         } else {
             self.reject_diplomacy_offer(nation, index);
         }
-        None
+        true
     }
 
     pub(super) fn apply_human_offer_decision(

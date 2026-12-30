@@ -147,7 +147,6 @@ pub(super) struct TurnNavigation<'w, 's> {
     commands: Commands<'w, 's>,
     pub(super) preferences: Res<'w, GamePreferences>,
     pub(super) next: ResMut<'w, NextState<AppState>>,
-    current: Res<'w, State<AppState>>,
 }
 
 impl TurnNavigation<'_, '_> {
@@ -176,19 +175,15 @@ impl TurnNavigation<'_, '_> {
     }
 
     pub(super) fn apply(&mut self, game: &mut GameState, stop: TurnStop) {
-        if stop == TurnStop::SessionEnded {
-            remove_game_session(&mut self.commands);
-        }
-        if let Some(screen) = self.destination(game, stop) {
-            self.next.set(screen);
-        }
+        let screen = self.destination(game, stop);
+        self.enter(screen);
     }
 
     /// The battlefield can finish playing its animation before switching screens.
-    pub(super) fn destination(&self, game: &mut GameState, stop: TurnStop) -> Option<AppState> {
+    pub(super) fn destination(&self, game: &mut GameState, stop: TurnStop) -> AppState {
         let stop =
             game.apply_land_battle_watch_policy(stop, self.preferences.tactical_battles_enabled());
-        let screen = match stop {
+        match stop {
             TurnStop::PlayerOrders | TurnStop::TurnAlerts(_) => AppState::StrategicMap,
             TurnStop::TownNaming => AppState::TownNaming,
             TurnStop::TradeOffer => AppState::OfferSheet,
@@ -208,20 +203,34 @@ impl TurnNavigation<'_, '_> {
             TurnStop::GameScore => AppState::GameScore,
             TurnStop::HighScores => AppState::HighScore,
             TurnStop::SessionEnded => AppState::MainMenu,
-        };
-        // These screens can present the next item in place. Others, including
-        // repeated town naming prompts, need their OnEnter systems to run again.
-        if self.current.get() == &screen
-            && matches!(
-                screen,
-                AppState::LandBattle
-                    | AppState::NavalBattle
-                    | AppState::OfferSheet
-                    | AppState::TechnologyAdvance
-            )
-        {
-            return None;
         }
-        Some(screen)
+    }
+
+    /// Commit the resolved stop, including handoffs delayed by tactical playback.
+    /// PendingIfDifferent locks input immediately, then runs OnTransition without
+    /// tearing down the current screen if the next prompt uses the same scene.
+    pub(super) fn enter(&mut self, screen: AppState) {
+        match screen {
+            AppState::MainMenu => {
+                remove_game_session(&mut self.commands);
+                self.next.set(screen);
+            }
+            AppState::Diplomacy
+            | AppState::CouncilOfGovernors
+            | AppState::OfferSheet
+            | AppState::TechnologyAdvance
+            | AppState::LandBattle
+            | AppState::NavalBattle => self.next.set_if_different(screen),
+            // Consecutive town names, for example, require a new editor.
+            _ => self.next.set(screen),
+        }
+    }
+}
+
+/// A second stop on a retained screen. The first is presented during OnEnter.
+pub(super) const fn next_prompt(screen: AppState) -> OnTransition<AppState> {
+    OnTransition {
+        exited: screen,
+        entered: screen,
     }
 }

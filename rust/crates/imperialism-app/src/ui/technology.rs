@@ -2,7 +2,7 @@ use super::game_shell::bind_game_status_display;
 use super::generated;
 use super::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
 use super::retail_resources::TechnologyRetailResources;
-use super::session::{GameSession, TurnNavigation};
+use super::session::{GameSession, TurnNavigation, next_prompt, screen_accepts_input};
 use crate::AppState;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
@@ -16,7 +16,6 @@ struct TechnologyAdvanceRoot;
 struct TechnologyAdvanceView {
     picture: Entity,
     text: Entity,
-    ready: bool,
 }
 
 pub(crate) struct TechnologyAdvancePlugin;
@@ -25,13 +24,16 @@ impl Plugin for TechnologyAdvancePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             OnEnter(AppState::TechnologyAdvance),
-            (spawn_technology_advance, bind_technology_advance).chain(),
+            (
+                spawn_technology_advance,
+                bind_technology_advance,
+                render_technology_advance,
+            )
+                .chain(),
         )
         .add_systems(
-            Update,
-            render_technology_advance.run_if(
-                in_state(AppState::TechnologyAdvance).and_then(resource_exists::<GameSession>),
-            ),
+            next_prompt(AppState::TechnologyAdvance),
+            render_technology_advance,
         );
     }
 }
@@ -55,27 +57,24 @@ fn bind_technology_advance(
     commands.entity(root).insert(TechnologyAdvanceView {
         picture: tree.find(root, fourcc!("main")),
         text: tree.find(root, fourcc!("text")),
-        ready: false,
     });
     commands
         .entity(tree.find(root, fourcc!("end ")))
         .remove::<InteractionDisabled>()
-        .observe(on_technology_advance_activate);
+        .observe(on_technology_advance_activate.run_if(screen_accepts_input()));
 }
 
 fn render_technology_advance(
     session: Res<GameSession>,
-    mut view: Single<&mut TechnologyAdvanceView>,
+    view: Single<&TechnologyAdvanceView>,
     mut assets: RetailUiAssets,
     mut pictures: Query<&mut ImageNode>,
     mut texts: Query<&mut Text>,
 ) {
-    if view.ready {
-        return;
-    }
-    let Some(tech) = session.game.current_technology_report() else {
-        return;
-    };
+    let tech = session
+        .game
+        .current_technology_report()
+        .expect("technology report continuation");
     let picture = assets.picture(tech.status_picture());
     let status = assets.string(tech.name_string());
     let prefix = assets.string(tech.description_string());
@@ -88,21 +87,13 @@ fn render_technology_advance(
         .get_mut(view.text)
         .expect("bound technology text must exist")
         .0 = body;
-    view.ready = true;
 }
 
 fn on_technology_advance_activate(
     _activate: On<Activate>,
-    mut view: Single<&mut TechnologyAdvanceView>,
     mut session: ResMut<GameSession>,
     mut navigation: TurnNavigation,
 ) {
-    // A second activation before the next render must not dismiss an
-    // undisplayed report or resume an already completed turn phase.
-    if !view.ready {
-        return;
-    }
-    view.ready = false;
     let stop = session.game.acknowledge_technology_report();
     navigation.apply(&mut session.game, stop);
 }

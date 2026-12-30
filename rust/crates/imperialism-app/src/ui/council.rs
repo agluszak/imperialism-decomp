@@ -9,19 +9,27 @@ use super::generated;
 use super::hover_help::HoverHelpText;
 use super::linger::{bind_linger_dialog, spawn_linger_dialog};
 use super::retail::{RetailPictureSwap, RetailTree, RetailUiAssets, RetailView};
-use super::session::{GameSession, TurnNavigation};
+use super::session::{GameSession, TurnNavigation, next_prompt, no_pending_transition};
 use crate::AppState;
 use crate::media::RetailAudioAssets;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Activate;
-use imperialism_core::{CouncilDecision, CouncilStage, GameState, MajorNationId, TurnStop};
+use imperialism_core::{CouncilDecision, CouncilStage, GameState, MajorNationId};
 use imperialism_formats::{PictureId, RetailTextStylePreset, SoundId, fourcc};
 
 pub(super) fn register(app: &mut App) {
     app.add_systems(
         OnEnter(AppState::CouncilOfGovernors),
         (spawn_council, bind_council).chain(),
+    )
+    .add_systems(
+        next_prompt(AppState::CouncilOfGovernors),
+        |mut commands: Commands,
+         controls: Single<&CouncilControls>,
+         mut audio: RetailAudioAssets| {
+            reveal_stats(&mut commands, &controls, &mut audio);
+        },
     )
     .add_systems(
         Update,
@@ -366,24 +374,16 @@ fn bind_victory_prompt(
         (linger.okay, CouncilDecision::AcceptVictory),
         (linger.cancel, CouncilDecision::ContinuePlaying),
     ] {
+        let answer = move |_: On<Activate>,
+                           mut session: ResMut<GameSession>,
+                           mut navigation: TurnNavigation| {
+            let stop = session.game.answer_council_victory(decision);
+            navigation.apply(&mut session.game, stop);
+        };
         commands
             .entity(button)
             .remove::<InteractionDisabled>()
-            .observe(
-                move |_: On<Activate>,
-                      controls: Single<&CouncilControls>,
-                      mut session: ResMut<GameSession>,
-                      mut navigation: TurnNavigation,
-                      mut commands: Commands,
-                      mut audio: RetailAudioAssets| {
-                    let stop = session.game.answer_council_victory(decision);
-                    if stop == TurnStop::CouncilOfGovernors {
-                        reveal_stats(&mut commands, &controls, &mut audio);
-                    } else {
-                        navigation.apply(&mut session.game, stop);
-                    }
-                },
-            );
+            .observe(answer.run_if(no_pending_transition));
     }
 }
 
