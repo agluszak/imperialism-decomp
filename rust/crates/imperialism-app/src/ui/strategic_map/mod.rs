@@ -32,9 +32,7 @@ mod units;
 use borders::compose_strategic_borders;
 pub(super) use map_click::completion_sound;
 use map_click::on_strategic_map_click;
-pub(crate) use map_interaction::{
-    MapEdges, StrategicMapSession, StrategicSelection, StrategicView,
-};
+pub(crate) use map_interaction::{MapEdges, StrategicMapSession, StrategicView};
 use map_keys::register as register_map_keys;
 use map_modals::register as register_map_modals;
 use map_projection::DetailedMapProjection;

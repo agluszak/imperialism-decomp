@@ -290,14 +290,16 @@ impl GameState {
             .and_then(|(_, unit)| unit.location().tile())
     }
 
-    /// `TCivMgr::SelectFirstAvailableCivilianForNation` candidate (list order).
+    /// First idle, on-map candidate in `TCivMgr::SelectFirstAvailableCivilianForNation` list order.
     pub fn first_idle_civilian(
         &self,
         nation: NationId,
     ) -> Option<(CivilianUnitId, &CivilianUnitState)> {
         self.civilian_units.iter().find_map(|(&id, unit)| {
-            (unit.nation() == nation && *unit.order() == CivilianWorkOrder::Idle)
-                .then_some((id, unit))
+            (unit.nation() == nation
+                && *unit.order() == CivilianWorkOrder::Idle
+                && unit.location().tile().is_some())
+            .then_some((id, unit))
         })
     }
 }

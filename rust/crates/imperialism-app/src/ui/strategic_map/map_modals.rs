@@ -1,6 +1,6 @@
 //! Map-triggered recovered report/roster/garrison dialogs.
 
-use super::map_interaction::{StrategicMapSession, StrategicSelection};
+use super::map_interaction::StrategicMapSession;
 use crate::AppState;
 use crate::media::RetailAudioAssets;
 use crate::ui::GameSession;
@@ -237,7 +237,7 @@ fn bind_added_civilian_ledgers(
                     if let Some((id, unit)) = session.game.civilian_on_tile_for_nation(tile, nation)
                         && unit.order().is_selectable()
                     {
-                        map.select(&session.game, StrategicSelection::Civilian(Some(id)));
+                        map.select(&mut session.game, StrategicSelection::Civilian(Some(id)));
                         session.game.activate_civilian_selection(id);
                         audio.play(&mut commands, SoundId::new(0x2338));
                     }
@@ -562,7 +562,7 @@ fn bind_civilian_report(
               mut map: ResMut<StrategicMapSession>,
               mut session: ResMut<GameSession>| {
             if session.game.cancel_civilian_work_order(unit).is_ok() {
-                map.select(&session.game, StrategicSelection::Civilian(Some(unit)));
+                map.select(&mut session.game, StrategicSelection::Civilian(Some(unit)));
             }
         },
     );
@@ -904,11 +904,11 @@ fn bind_friendly_fleet_report(
         move |_: On<Activate>,
               mut map: ResMut<StrategicMapSession>,
               mut session: ResMut<GameSession>| {
-            let zone = session.game.task_force(force).map(|entry| entry.location);
+            let zone = NavyFocus::Force(force).zone(&session.game);
             session.game.cancel_task_force(force);
             map.select(
-                &session.game,
-                StrategicSelection::Navy { zone, force: None },
+                &mut session.game,
+                StrategicSelection::Navy(zone.map(NavyFocus::Zone)),
             );
         },
     );
@@ -1000,23 +1000,35 @@ fn bind_added_navy_rosters(
                     NavyRosterKind::TaskForce(_) => navy_selection_marker(row.selected).to_owned(),
                 },
             );
+            let ship = row.ship;
             match kind {
                 NavyRosterKind::Nation => {
-                    let zone = row.location;
-                    let force = row.force;
                     commands.entity(row_entity).insert(Button).observe(
                         move |_: On<Activate>,
                               mut map: ResMut<StrategicMapSession>,
-                              session: Res<GameSession>,
+                              mut session: ResMut<GameSession>,
                               mut commands: Commands| {
-                            map.select_navy(&session.game, zone, force);
+                            match session
+                                .game
+                                .select_navy_roster_ship(map.selection.navy(), ship)
+                            {
+                                Some(NavyRosterTarget::Focus(focus)) => {
+                                    map.select_navy(&mut session.game, focus)
+                                }
+                                Some(NavyRosterTarget::Order(marker)) => {
+                                    map.select(&mut session.game, StrategicSelection::None);
+                                    if let Some(tile) = marker {
+                                        map.view.center_on(&session.game, tile);
+                                    }
+                                }
+                                None => {}
+                            }
                             commands.entity(root).try_despawn();
                         },
                     );
                 }
                 NavyRosterKind::TaskForce(force) => {
                     let force = *force;
-                    let ship = row.ship;
                     // Only the selection marker changes. The name and location
                     // remain a separate span even for ships named with a star.
                     commands
@@ -1053,12 +1065,8 @@ fn navy_selection_marker(selected: bool) -> &'static str {
 }
 
 #[cfg(test)]
-#[test]
-#[ignore = "requires IMPERIALISM_RETAIL_DIR"]
-fn navy_roster_toggles_the_live_ship_without_resetting_the_second_page() -> anyhow::Result<()> {
-    use crate::ui::{insert_game_session_world, test_support};
-
-    let mut parts = test_support::beginning_of_game_parts();
+fn paged_navy_roster() -> (GameState, TaskForceId, ShipId) {
+    let mut parts = crate::ui::test_support::beginning_of_game_parts();
     let force = parts.object_ids.task_force();
     let location = OceanZoneId::new(0);
     let nation = parts.turn.active_nation;
@@ -1094,8 +1102,59 @@ fn navy_roster_toggles_the_live_ship_without_resetting_the_second_page() -> anyh
             members,
         ),
     );
+    (GameState::from_parts(parts), force, ship)
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+fn national_roster_resolves_ship_membership_when_activated() -> anyhow::Result<()> {
+    use crate::ui::{insert_game_session_world, test_support};
+
+    let (game, force, ship) = paged_navy_roster();
+    let zone = game.ship(ship).unwrap().location;
+    let index = game
+        .navy_roster_rows(NavyRosterKind::Nation)
+        .iter()
+        .position(|row| row.ship == ship)
+        .unwrap();
     let mut app = test_support::retail_app(AppState::StrategicMap)?;
-    insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+    insert_game_session_world(app.world_mut(), game);
+    app.add_systems(Update, bind_added_navy_rosters);
+    for cancel_before_activation in [false, true] {
+        spawn_navy_roster(&mut app.world_mut().commands(), NavyRosterKind::Nation);
+        app.world_mut().flush();
+        app.update();
+        let rows = app.world_mut().query::<&PagedRows>().single(app.world())?;
+        let entity = rows.rows[index];
+        if cancel_before_activation {
+            app.world_mut()
+                .resource_mut::<GameSession>()
+                .game
+                .cancel_task_force(force);
+        }
+        app.world_mut().trigger(Activate { entity });
+        app.update();
+        let selection = app.world().resource::<StrategicMapSession>().selection;
+        let selected = selection.navy_force().expect("ship assembled for orders");
+        let game = &app.world().resource::<GameSession>().game;
+        assert_eq!(selected != force, cancel_before_activation);
+        let fleet = game.task_force(selected).expect("live fleet");
+        assert_eq!(fleet.location, zone);
+        assert!(fleet.ships().any(|(id, _)| id == ship));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+fn navy_roster_toggles_the_live_ship_without_resetting_the_second_page() -> anyhow::Result<()> {
+    use crate::ui::{insert_game_session_world, test_support};
+
+    let (game, force, ship) = paged_navy_roster();
+    let mut app = test_support::retail_app(AppState::StrategicMap)?;
+    insert_game_session_world(app.world_mut(), game);
     app.add_systems(Update, bind_added_navy_rosters);
     spawn_navy_roster(
         &mut app.world_mut().commands(),

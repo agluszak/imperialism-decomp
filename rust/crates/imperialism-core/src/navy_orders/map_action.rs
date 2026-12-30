@@ -2,6 +2,37 @@
 
 use super::*;
 
+/// An empty zone can remain focused after its force is released. While a force
+/// is selected, its live location determines the map context.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NavyFocus {
+    Zone(OceanZoneId),
+    Force(TaskForceId),
+}
+
+impl NavyFocus {
+    pub const fn force(self) -> Option<TaskForceId> {
+        match self {
+            Self::Zone(_) => None,
+            Self::Force(force) => Some(force),
+        }
+    }
+
+    pub fn zone(self, game: &GameState) -> Option<OceanZoneId> {
+        match self {
+            Self::Zone(zone) => Some(zone),
+            Self::Force(force) => Some(game.task_force(force)?.location),
+        }
+    }
+}
+
+/// The roster points to an existing order or focuses a fleet for new orders.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NavyRosterTarget {
+    Focus(NavyFocus),
+    Order(Option<TileId>),
+}
+
 /// A marker takes precedence over any order the selected fleet could issue here.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NavyMapAction {
@@ -18,30 +49,59 @@ pub enum NavyMapAction {
     Marines(ProvinceId),
 }
 
-/// Only a successful order advances to the next unit. A stale marker still
-/// consumes the click, even when there is no longer a report to display.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum NavyTileClick {
-    Ignored,
-    StaleMarker,
-    SelectZone {
-        zone: OceanZoneId,
-        force: Option<TaskForceId>,
-    },
-    Report(FleetReportKind),
-    Roster(TaskForceId),
-    Submitted,
-}
-
 impl GameState {
+    /// Start a new focus after the previous force has been released or committed.
+    pub fn focus_navy_zone(&mut self, zone: OceanZoneId) -> NavyFocus {
+        self.demand_task_force_for_zone(zone, self.turn.active_nation)
+            .map_or(NavyFocus::Zone(zone), NavyFocus::Force)
+    }
+
+    /// `TOcean::AssembleUIForce` reuses only the selected temporary force.
+    /// Switching zones releases its ships but keeps its aggression setting.
+    fn switch_navy_zone(&mut self, focus: Option<NavyFocus>, zone: OceanZoneId) -> NavyFocus {
+        let nation = self.turn.active_nation;
+        if let Some(NavyFocus::Force(id)) = focus
+            && let Some(force) = self.task_force_mut(id)
+            && force.nation == nation
+            && force.order == TaskForceOrder::None
+        {
+            if force.location != zone {
+                force.ships.clear();
+                force.flagship = None;
+                force.location = zone;
+            }
+            self.fill_task_force_from_loose_ships(zone, nation, Some(id));
+            return NavyFocus::Force(id);
+        }
+        self.focus_navy_zone(zone)
+    }
+
+    /// `TViewMgr::MakeNavyRosterDialog` resolves the selected ship on dismissal.
+    /// Only uncommitted ships can be assembled for orders.
+    pub fn select_navy_roster_ship(
+        &mut self,
+        current: Option<NavyFocus>,
+        ship: ShipId,
+    ) -> Option<NavyRosterTarget> {
+        let entry = self.ship(ship)?;
+        if entry.nation != self.turn.active_nation {
+            return None;
+        }
+        let (focus, zone) = if let Some(id) = self.task_force_of_ship(ship) {
+            let force = self.task_force(id)?;
+            if force.order != TaskForceOrder::None {
+                return Some(NavyRosterTarget::Order(force.order_marker));
+            }
+            (Some(NavyFocus::Force(id)), force.location)
+        } else {
+            (current, entry.location)
+        };
+        Some(NavyRosterTarget::Focus(self.switch_navy_zone(focus, zone)))
+    }
+
     /// `GetMapContextActionCode` followed by `TTaskForce::MouseCodeForTarget`
     /// when the pointer is over an unmarked tile and a fleet is selected.
-    pub fn navy_map_action(
-        &self,
-        tile: TileId,
-        force: Option<TaskForceId>,
-        selected_zone: Option<OceanZoneId>,
-    ) -> NavyMapAction {
+    pub fn navy_map_action(&self, tile: TileId, focus: Option<NavyFocus>) -> NavyMapAction {
         use NavyMapAction as Action;
 
         let record = &self.map[tile];
@@ -52,7 +112,8 @@ impl GameState {
             }
             Some(14..=21) => {
                 let zone = self.zone_for_sea_tile(tile);
-                return if zone == selected_zone {
+                // Retail also requests the roster cursor when both zones are absent.
+                return if zone == focus.and_then(|focus| focus.zone(self)) {
                     Action::Roster
                 } else {
                     Action::SelectZone(zone)
@@ -61,7 +122,7 @@ impl GameState {
             _ => {}
         }
 
-        let Some(force) = force else {
+        let Some(force) = focus.and_then(NavyFocus::force) else {
             return Action::None;
         };
         let Some(entry) = self.task_force(force) else {
@@ -114,28 +175,32 @@ impl GameState {
     }
 
     /// `TNavyMgr::DoTileClick` consumes selection and report clicks before orders.
-    pub fn navy_do_tile_click(
+    pub(crate) fn apply_navy_map_action(
         &mut self,
         tile: TileId,
-        force: Option<TaskForceId>,
-        selected_zone: Option<OceanZoneId>,
-    ) -> NavyTileClick {
+        focus: Option<NavyFocus>,
+        action: NavyMapAction,
+    ) -> StrategicMapClick {
         use NavyMapAction as Action;
-        use NavyTileClick as Click;
+        use StrategicMapClick as Click;
 
-        let order = match self.navy_map_action(tile, force, selected_zone) {
+        let force = focus.and_then(NavyFocus::force);
+        let order = match action {
             Action::None | Action::Blocked => return Click::Ignored,
             Action::SelectZone(Some(zone)) => {
-                let force = self.demand_task_force_for_zone(zone, self.turn.active_nation);
-                return Click::SelectZone { zone, force };
+                return Click::SelectZone(self.switch_navy_zone(focus, zone));
             }
             Action::SelectZone(None) => return Click::StaleMarker,
-            Action::Roster => return force.map(Click::Roster).unwrap_or(Click::StaleMarker),
+            Action::Roster => {
+                return force
+                    .filter(|&id| self.task_force(id).is_some())
+                    .map_or(Click::StaleMarker, Click::Roster);
+            }
             Action::InspectForce => {
                 return self
                     .task_forces_in_retail_order()
                     .find(|(_, entry)| entry.order_marker == Some(tile))
-                    .map(|(id, _)| Click::Report(FleetReportKind::Friendly(id)))
+                    .map(|(id, _)| Click::FleetReport(FleetReportKind::Friendly(id)))
                     .unwrap_or(Click::StaleMarker);
             }
             Action::Intelligence(nation) => {
@@ -151,18 +216,17 @@ impl GameState {
                         .nth(usize::from(index))
                     && matches!(entry.target, TaskForceTarget::Province(_))
                 {
-                    return Click::Report(FleetReportKind::Invasion { zone, force });
+                    return Click::FleetReport(FleetReportKind::Invasion { zone, force });
                 }
-                return Click::Report(FleetReportKind::Intelligence { zone, nation });
+                return Click::FleetReport(FleetReportKind::Intelligence { zone, nation });
             }
             Action::Patrol => NavyOrder::Patrol,
             Action::SailToPort(zone) | Action::SailToSea(zone) => NavyOrder::Sail(zone),
             Action::Blockade(zone) => NavyOrder::Blockade(zone),
             Action::Marines(province) => NavyOrder::Marines(province),
         };
-        let force = force.expect("a naval order requires a selected force");
-        if self.submit_navy_order(force, order) {
-            Click::Submitted
+        if force.is_some_and(|id| self.submit_navy_order(id, order)) {
+            Click::OrdersIssued
         } else {
             Click::Ignored
         }

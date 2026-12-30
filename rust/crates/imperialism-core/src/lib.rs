@@ -41,6 +41,7 @@ mod nations;
 mod navy_orders;
 mod news;
 mod ocean;
+mod order_cycle;
 mod pending;
 mod population;
 mod random_map;
@@ -50,6 +51,7 @@ mod recruitment;
 mod resources;
 mod rng;
 mod scenario;
+mod strategic_map;
 mod tables;
 mod tactical_battle;
 mod tactical_movement;
@@ -71,8 +73,8 @@ pub use ai::{
     InteriorCivilianState, PendingDevelopmentAction,
 };
 pub use army_orders::{
-    ArmyAvailabilityChange, ArmyIdleOrderMode, ArmyMapClickOutcome, ArmyMapCursorState,
-    ArmyOrderIssue, ArmyToolbarCounts,
+    ArmyAvailabilityChange, ArmyIdleOrderMode, ArmyMapCursorState, ArmyOrderIssue,
+    ArmyToolbarCounts,
 };
 pub use battle_report::{
     BATTLE_REPORT_ARMY_IDENTITY, BATTLE_REPORT_NAVY_IDENTITY, BattleReport, BattleReportKind,
@@ -156,7 +158,7 @@ pub use navy_orders::{
     NavyUnitView,
 };
 pub use navy_orders::{
-    NavyMapAction, NavyOrder, NavyTileClick, NavyToolbarClass, NavyToolbarCounts,
+    NavyFocus, NavyMapAction, NavyOrder, NavyRosterTarget, NavyToolbarClass, NavyToolbarCounts,
 };
 pub use navy_orders::{NavyOrdersContinuation, PendingNavalBattle};
 pub use news::{
@@ -165,6 +167,7 @@ pub use news::{
     PendingWorkState, ProducedUnit, TurnStartEvent, TurnSummary, WarTransition,
 };
 pub use ocean::{Ocean, OceanRoute, PortZone, Zone, ZoneKind};
+pub use order_cycle::StrategicSelection;
 pub use pending::{PendingActionState, PendingActionStatus, TurnReward};
 pub use population::{
     FoodOutcome, LaborPool, PopulationAccumulator, PopulationState, SkillBand, StrikePhase,
@@ -184,6 +187,7 @@ pub(crate) use resources::all_resources;
 pub use resources::{ResourceKind, ResourceTable};
 pub use rng::{RetailCrtRng, RetailLcg, RngState, hash_retail_scenario_tag};
 pub use scenario::ScenarioInstruction;
+pub use strategic_map::{StrategicMapAction, StrategicMapClick};
 pub use tables::{
     MAJOR_NATION_COUNT, MINOR_NATION_COUNT, MajorNationTable, MinorNationTable, NATION_COUNT,
     NationCapacities, NationTable, PENDING_ACTION_COUNT, PROVINCE_COUNT, PendingActionKind,

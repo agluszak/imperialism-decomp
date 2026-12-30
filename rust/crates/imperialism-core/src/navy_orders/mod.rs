@@ -237,7 +237,7 @@ mod player;
 mod roster;
 
 pub use execution::{NavyOrdersContinuation, PendingNavalBattle};
-pub use map_action::{NavyMapAction, NavyTileClick};
+pub use map_action::{NavyFocus, NavyMapAction, NavyRosterTarget};
 pub use naval_battle::{
     NavalBattleAction, NavyActionRejection, NavyBattle, NavyBattleStage, NavyTargeting,
     NavyUnitView,

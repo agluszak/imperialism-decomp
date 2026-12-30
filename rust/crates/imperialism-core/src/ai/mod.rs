@@ -12,23 +12,23 @@ pub struct AiTradeState {
 /// Persistent inputs and pending work owned by retail's city interior minister.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct InteriorCivilianState {
-    pub(crate) pending_recruitment: Option<CivilianUnitKind>,
-    pub(crate) railhead_target: Option<TileId>,
-    pub(crate) resource_order_metrics: ResourceTable<i16>,
-    pub(crate) city_order_demand: AiCityOrderDemand,
-    pub(crate) deferred_labor_shortfall: i16,
-    pub(crate) production_deficit_by_slot: ProductionTable<i16>,
-    pub(crate) temporarily_reserved_ship_arms: i16,
+    pub pending_recruitment: Option<CivilianUnitKind>,
+    pub railhead_target: Option<TileId>,
+    pub resource_order_metrics: ResourceTable<i16>,
+    pub city_order_demand: AiCityOrderDemand,
+    pub deferred_labor_shortfall: i16,
+    pub production_deficit_by_slot: ProductionTable<i16>,
+    pub temporarily_reserved_ship_arms: i16,
     /// Retail `temporaryFurnitureSubstituteLumber1c2`. This survives city passes but is
     /// omitted from `TCityInteriorMinister::WriteTo` and resets when a save is loaded.
     #[serde(skip)]
     pub(crate) temporary_furniture_substitute_lumber: i16,
-    pub(crate) railhead_priority_by_resource: ResourceTable<i16>,
-    pub(crate) exterior_need_by_resource: ResourceTable<i16>,
-    pub(crate) historical_need_by_resource: ResourceTable<i16>,
-    pub(crate) civilian_order_demand_by_resource: ResourceTable<i16>,
+    pub railhead_priority_by_resource: ResourceTable<i16>,
+    pub exterior_need_by_resource: ResourceTable<i16>,
+    pub historical_need_by_resource: ResourceTable<i16>,
+    pub civilian_order_demand_by_resource: ResourceTable<i16>,
     pub(crate) average_development_order_allocation: i32,
-    pub(crate) pending_development_actions: Vec<PendingDevelopmentAction>,
+    pub pending_development_actions: Vec<PendingDevelopmentAction>,
     /// Retail `orderShortTableBA`, which is not saved and is rebuilt after an
     /// automated city pass before it can constrain the next pass.
     #[serde(skip)]
@@ -42,63 +42,13 @@ pub struct InteriorCivilianState {
 /// accepted so the next city pass can retry the remaining request.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct AiCityOrderDemand {
-    pub(crate) training: TrainingOrderTable<i16>,
-    pub(crate) military_recruitment: MilitaryRecruitOrderTable<i16>,
-    pub(crate) civilian_recruitment: CivilianUnitTable<i16>,
-    pub(crate) ships: ShipOrderTable<i16>,
-    pub(crate) transport_capacity: i16,
-    pub(crate) expansions: ExpansionOrderTable<i16>,
-    pub(crate) population_growth: i16,
-}
-
-impl AiCityOrderDemand {
-    pub fn from_parts(
-        training: TrainingOrderTable<i16>,
-        military_recruitment: MilitaryRecruitOrderTable<i16>,
-        civilian_recruitment: CivilianUnitTable<i16>,
-        ships: ShipOrderTable<i16>,
-        transport_capacity: i16,
-        expansions: ExpansionOrderTable<i16>,
-        population_growth: i16,
-    ) -> Self {
-        Self {
-            training,
-            military_recruitment,
-            civilian_recruitment,
-            ships,
-            transport_capacity,
-            expansions,
-            population_growth,
-        }
-    }
-
-    pub const fn training(&self) -> &TrainingOrderTable<i16> {
-        &self.training
-    }
-
-    pub const fn military_recruitment(&self) -> &MilitaryRecruitOrderTable<i16> {
-        &self.military_recruitment
-    }
-
-    pub const fn civilian_recruitment(&self) -> &CivilianUnitTable<i16> {
-        &self.civilian_recruitment
-    }
-
-    pub const fn ships(&self) -> &ShipOrderTable<i16> {
-        &self.ships
-    }
-
-    pub const fn transport_capacity(&self) -> i16 {
-        self.transport_capacity
-    }
-
-    pub const fn expansions(&self) -> &ExpansionOrderTable<i16> {
-        &self.expansions
-    }
-
-    pub const fn population_growth(&self) -> i16 {
-        self.population_growth
-    }
+    pub training: TrainingOrderTable<i16>,
+    pub military_recruitment: MilitaryRecruitOrderTable<i16>,
+    pub civilian_recruitment: CivilianUnitTable<i16>,
+    pub ships: ShipOrderTable<i16>,
+    pub transport_capacity: i16,
+    pub expansions: ExpansionOrderTable<i16>,
+    pub population_growth: i16,
 }
 
 /// One ordered city-development request retained by an AI interior minister.
@@ -116,89 +66,6 @@ impl InteriorCivilianState {
             state.city_order_demand = initial_ai_city_order_demand();
         }
         state
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn from_parts(
-        pending_recruitment: Option<CivilianUnitKind>,
-        railhead_target: Option<TileId>,
-        resource_order_metrics: ResourceTable<i16>,
-        city_order_demand: AiCityOrderDemand,
-        deferred_labor_shortfall: i16,
-        production_deficit_by_slot: ProductionTable<i16>,
-        temporarily_reserved_ship_arms: i16,
-        railhead_priority_by_resource: ResourceTable<i16>,
-        exterior_need_by_resource: ResourceTable<i16>,
-        historical_need_by_resource: ResourceTable<i16>,
-        civilian_order_demand_by_resource: ResourceTable<i16>,
-        average_development_order_allocation: i32,
-        pending_development_actions: Vec<PendingDevelopmentAction>,
-    ) -> Self {
-        Self {
-            pending_recruitment,
-            railhead_target,
-            resource_order_metrics,
-            city_order_demand,
-            deferred_labor_shortfall,
-            production_deficit_by_slot,
-            temporarily_reserved_ship_arms,
-            temporary_furniture_substitute_lumber: 0,
-            railhead_priority_by_resource,
-            exterior_need_by_resource,
-            historical_need_by_resource,
-            civilian_order_demand_by_resource,
-            average_development_order_allocation,
-            pending_development_actions,
-            previous_item_allocation_by_facility: None,
-        }
-    }
-
-    pub const fn pending_recruitment(&self) -> Option<CivilianUnitKind> {
-        self.pending_recruitment
-    }
-
-    pub const fn railhead_target(&self) -> Option<TileId> {
-        self.railhead_target
-    }
-
-    pub const fn resource_order_metrics(&self) -> &ResourceTable<i16> {
-        &self.resource_order_metrics
-    }
-
-    pub const fn city_order_demand(&self) -> &AiCityOrderDemand {
-        &self.city_order_demand
-    }
-
-    pub const fn deferred_labor_shortfall(&self) -> i16 {
-        self.deferred_labor_shortfall
-    }
-
-    pub const fn production_deficit_by_slot(&self) -> &ProductionTable<i16> {
-        &self.production_deficit_by_slot
-    }
-
-    pub const fn temporarily_reserved_ship_arms(&self) -> i16 {
-        self.temporarily_reserved_ship_arms
-    }
-
-    pub const fn railhead_priority_by_resource(&self) -> &ResourceTable<i16> {
-        &self.railhead_priority_by_resource
-    }
-
-    pub const fn exterior_need_by_resource(&self) -> &ResourceTable<i16> {
-        &self.exterior_need_by_resource
-    }
-
-    pub const fn historical_need_by_resource(&self) -> &ResourceTable<i16> {
-        &self.historical_need_by_resource
-    }
-
-    pub const fn civilian_order_demand_by_resource(&self) -> &ResourceTable<i16> {
-        &self.civilian_order_demand_by_resource
-    }
-
-    pub fn pending_development_actions(&self) -> &[PendingDevelopmentAction] {
-        &self.pending_development_actions
     }
 }
 

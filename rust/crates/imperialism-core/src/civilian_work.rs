@@ -235,6 +235,9 @@ impl GameState {
         let Some(selected) = self.civilian_units.get(&unit) else {
             return CivilianTileAction::Blocked;
         };
+        let Some(origin) = selected.location().tile() else {
+            return CivilianTileAction::Blocked;
+        };
         if bounded_seam_tile(&self.map, tile) {
             return CivilianTileAction::Blocked;
         }
@@ -263,24 +266,21 @@ impl GameState {
             };
         }
         match selected.unit_type {
-            CivilianUnitKind::Engineer => match selected.location().tile() {
-                Some(origin) if tile == origin => CivilianTileAction::EngineerSameTile,
-                Some(origin) => {
-                    match MapGeometry::new(MapTopology::Bounded).direction_to(origin, tile) {
-                        Some(HexDirection::East | HexDirection::West) => {
-                            CivilianTileAction::EngineerDirection14
-                        }
-                        Some(HexDirection::NorthEast | HexDirection::SouthWest) => {
-                            CivilianTileAction::EngineerDirection03
-                        }
-                        Some(HexDirection::SouthEast | HexDirection::NorthWest) => {
-                            CivilianTileAction::EngineerDirection25
-                        }
-                        None => CivilianTileAction::Blocked,
+            CivilianUnitKind::Engineer if tile == origin => CivilianTileAction::EngineerSameTile,
+            CivilianUnitKind::Engineer => {
+                match MapGeometry::new(MapTopology::Bounded).direction_to(origin, tile) {
+                    Some(HexDirection::East | HexDirection::West) => {
+                        CivilianTileAction::EngineerDirection14
                     }
+                    Some(HexDirection::NorthEast | HexDirection::SouthWest) => {
+                        CivilianTileAction::EngineerDirection03
+                    }
+                    Some(HexDirection::SouthEast | HexDirection::NorthWest) => {
+                        CivilianTileAction::EngineerDirection25
+                    }
+                    None => CivilianTileAction::Blocked,
                 }
-                None => CivilianTileAction::Blocked,
-            },
+            }
             CivilianUnitKind::Prospector => CivilianTileAction::Prospect,
             CivilianUnitKind::Developer => CivilianTileAction::PurchaseLand,
             CivilianUnitKind::Miner
@@ -292,32 +292,29 @@ impl GameState {
         }
     }
 
-    /// Classify once before moving the unit. Selection and report actions carry
-    /// the actual occupant for the UI, while orders update the simulation here.
-    pub fn handle_selected_civilian_click(
+    /// Apply a previously classified order before the unit moves off the source tile.
+    pub(crate) fn apply_civilian_order(
         &mut self,
         unit: CivilianUnitId,
         tile: TileId,
-    ) -> Result<CivilianTileAction, CivilianOrderRejection> {
-        let action = self.civilian_tile_action(unit, tile);
+        action: CivilianTileAction,
+    ) -> Result<(), CivilianOrderRejection> {
+        let source = self
+            .civilian_unit(unit)
+            .and_then(|unit| unit.location().tile())
+            .ok_or(CivilianOrderRejection::Blocked)?;
         match action {
-            CivilianTileAction::Blocked | CivilianTileAction::None => {
-                Err(CivilianOrderRejection::Blocked)
-            }
-            CivilianTileAction::SelectUnit(_) | CivilianTileAction::ShowOrderReport(_) => {
-                Ok(action)
-            }
+            CivilianTileAction::Blocked
+            | CivilianTileAction::None
+            | CivilianTileAction::SelectUnit(_)
+            | CivilianTileAction::ShowOrderReport(_) => Err(CivilianOrderRejection::Blocked),
             CivilianTileAction::MoveUnit => {
-                let source = self.civilian_units[&unit]
-                    .location
-                    .tile()
-                    .expect("selected civilian is on the strategic map");
                 self.set_civilian_work_order(
                     unit,
                     CivilianWorkOrder::Redeploy { source, turns: 0 },
                 );
                 self.move_civilian_to(unit, tile);
-                Ok(action)
+                Ok(())
             }
             CivilianTileAction::EngineerSameTile => {
                 Err(CivilianOrderRejection::ConstructionRequiresChoice)
@@ -326,7 +323,6 @@ impl GameState {
             | CivilianTileAction::EngineerDirection03
             | CivilianTileAction::EngineerDirection25 => self
                 .order_rail_construction(unit, tile)
-                .map(|_| action)
                 .map_err(|error| match error {
                     RailOrderRejection::InsufficientFunds => {
                         CivilianOrderRejection::InsufficientFunds
@@ -336,22 +332,14 @@ impl GameState {
                     }
                 }),
             CivilianTileAction::Prospect => {
-                let source = self.civilian_units[&unit]
-                    .location
-                    .tile()
-                    .expect("selected civilian is on the strategic map");
                 self.move_civilian_to(unit, tile);
                 self.set_civilian_work_order(
                     unit,
                     CivilianWorkOrder::Prospect { source, turns: 1 },
                 );
-                Ok(action)
+                Ok(())
             }
             CivilianTileAction::DevelopResource(kind) => {
-                let source = self.civilian_units[&unit]
-                    .location
-                    .tile()
-                    .expect("selected civilian is on the strategic map");
                 let nation = MajorNationId::from_nation(self.civilian_units[&unit].owner_nation)
                     .expect("civilian orders belong to major nations");
                 let extractive =
@@ -384,7 +372,7 @@ impl GameState {
                     .get_mut(&unit)
                     .expect("selected civilian");
                 worker.completion = Some(CivilianCompletion::Development(worker.unit_type));
-                Ok(action)
+                Ok(())
             }
             CivilianTileAction::PurchaseLand => {
                 Err(CivilianOrderRejection::PurchaseLandRequiresConfirmation)
@@ -903,7 +891,7 @@ impl GameState {
         }
     }
 
-    /// `TCivMgr::ClearNationCivilianActionModesAndCycleSelection` unit walk (cycle is app-side).
+    /// `TCivMgr::ClearNationCivilianActionModesAndCycleSelection` unit walk.
     pub fn clear_nation_civilian_action_modes(&mut self, nation: NationId) {
         for unit in self.civilian_units.values_mut() {
             if unit.nation() != nation {
@@ -1600,6 +1588,87 @@ mod tests {
     }
 
     #[test]
+    fn off_map_civilians_are_skipped_in_list_order_and_cannot_receive_stale_clicks() {
+        let mut game = crate::test_support::game_state();
+        let nation = game.turn.active_nation;
+        let (origin, destination) = interior();
+        let missing = engineer_on(&mut game, origin, destination);
+        game.map[destination].gate = 1;
+        game.place_civilian(missing, CivilianLocation::OffMap);
+        assert!(game.first_idle_civilian(nation).is_none());
+        let [first, _] = [2, 3].map(|id| {
+            civilian_on(
+                &mut game,
+                id,
+                CivilianUnitKind::Miner,
+                origin,
+                CivilianWorkOrder::Idle,
+                nation,
+            )
+        });
+        assert_eq!(game.first_idle_civilian(nation).unwrap().0, first);
+        let stale = StrategicSelection::Civilian(Some(missing));
+        assert_eq!(
+            game.civilian_tile_action(missing, destination),
+            CivilianTileAction::Blocked
+        );
+        assert_eq!(
+            game.click_strategic_map(stale, destination),
+            StrategicMapClick::CivilianOrderRejected(missing, CivilianOrderRejection::Blocked)
+        );
+        game.remove_civilian_unit(missing);
+        assert_eq!(
+            game.click_strategic_map(stale, destination),
+            StrategicMapClick::SelectCivilian(None)
+        );
+    }
+
+    #[test]
+    fn hover_and_click_resolve_overlapping_army_fleet_and_civilian_targets_together() {
+        use StrategicMapAction as Action;
+        use StrategicMapClick as Click;
+        let mut game = crate::test_support::game_state();
+        let (origin, tile) = interior();
+        let engineer = engineer_on(&mut game, origin, tile);
+        let unit = civilian_on(
+            &mut game,
+            2,
+            CivilianUnitKind::Miner,
+            tile,
+            CivilianWorkOrder::Idle,
+            NationId::new(0),
+        );
+        let civilian = StrategicSelection::Civilian(Some(engineer));
+        let army = StrategicSelection::Army(ProvinceId::new(1));
+        game.map[tile].action = TileAction::try_from_retail(2);
+        game.map[tile].per_tile_visited = 1;
+        assert_eq!(
+            game.strategic_map_action(civilian, tile),
+            Action::Army(ArmyMapCursorState::MarchOverlay)
+        );
+        assert_eq!(game.click_strategic_map(civilian, tile), Click::Marched);
+
+        game.map[tile].per_tile_visited = 0;
+        assert_eq!(
+            game.strategic_map_action(civilian, tile),
+            Action::Navy(NavyMapAction::InspectForce)
+        );
+        assert_eq!(game.click_strategic_map(civilian, tile), Click::StaleMarker);
+        assert_eq!(
+            game.strategic_map_action(army, tile),
+            Action::Civilian(CivilianTileAction::SelectUnit(unit))
+        );
+        assert_eq!(
+            game.click_strategic_map(army, tile),
+            Click::SelectCivilian(Some(unit))
+        );
+        assert_eq!(
+            game.civilian_units[&engineer].location().tile(),
+            Some(origin)
+        );
+    }
+
+    #[test]
     fn civilian_click_returns_the_occupant_and_respects_the_current_selection() {
         let mut state = crate::test_support::game_state();
         let (origin, tile) = interior();
@@ -1619,13 +1688,13 @@ mod tests {
             CivilianTileAction::SelectUnit(other)
         );
         assert_eq!(
-            state.handle_selected_civilian_click(engineer, tile),
-            Ok(CivilianTileAction::ShowOrderReport(other))
+            state.click_strategic_map(StrategicSelection::Civilian(Some(engineer)), tile),
+            StrategicMapClick::CivilianReport(other)
         );
         state.set_civilian_work_order(other, CivilianWorkOrder::Idle);
         assert_eq!(
-            state.handle_selected_civilian_click(engineer, tile),
-            Ok(CivilianTileAction::SelectUnit(other))
+            state.click_strategic_map(StrategicSelection::Civilian(Some(engineer)), tile),
+            StrategicMapClick::SelectCivilian(Some(other))
         );
         assert_eq!(
             state.civilian_units[&engineer].location(),
@@ -1648,8 +1717,8 @@ mod tests {
             .insert_direction(HexDirection::NorthEast);
 
         assert_eq!(
-            state.handle_selected_civilian_click(unit, destination),
-            Ok(CivilianTileAction::EngineerDirection14)
+            state.click_strategic_map(StrategicSelection::Civilian(Some(unit)), destination),
+            StrategicMapClick::CivilianOrderIssued(CivilianTileAction::EngineerDirection14)
         );
 
         let east = TileTransportLinks::for_direction(HexDirection::East);
@@ -1861,8 +1930,11 @@ mod tests {
             CivilianTileAction::EngineerSameTile
         );
         assert_eq!(
-            state.handle_selected_civilian_click(engineer, origin),
-            Err(CivilianOrderRejection::ConstructionRequiresChoice)
+            state.click_strategic_map(StrategicSelection::Civilian(Some(engineer)), origin),
+            StrategicMapClick::CivilianOrderRejected(
+                engineer,
+                CivilianOrderRejection::ConstructionRequiresChoice
+            )
         );
         assert_eq!(
             state.civilian_tile_action(engineer, destination),
@@ -1904,8 +1976,8 @@ mod tests {
             CivilianTileAction::MoveUnit
         );
         assert_eq!(
-            state.handle_selected_civilian_click(miner, move_tile),
-            Ok(CivilianTileAction::MoveUnit)
+            state.click_strategic_map(StrategicSelection::Civilian(Some(miner)), move_tile),
+            StrategicMapClick::CivilianOrderIssued(CivilianTileAction::MoveUnit)
         );
         assert_eq!(
             state.civilian_units[&miner].order,
@@ -1944,7 +2016,12 @@ mod tests {
         );
 
         state.nations.major_mut(major).common.treasury = 100;
-        state.handle_selected_civilian_click(miner, target).unwrap();
+        assert_eq!(
+            state.click_strategic_map(StrategicSelection::Civilian(Some(miner)), target),
+            StrategicMapClick::CivilianOrderIssued(CivilianTileAction::DevelopResource(
+                CivilianUnitKind::Miner
+            ))
+        );
         assert_eq!(state.take_civilian_completion(miner), None);
         state.cancel_civilian_work_order(miner).unwrap();
         assert_eq!(
