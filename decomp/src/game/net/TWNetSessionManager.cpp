@@ -482,7 +482,7 @@ BOOL TWNetSessionManager::ChooseGameToJoin(GUID* selectedSessionGuid) {
 
   CPoint placement;
   g_pViewMgr->GetTopLeftFor(dialog, &placement);
-  dialog->Resize(placement, false);
+  dialog->Locate(placement, false);
 
   TJoinSelectorDialog* selector =
       static_cast<TJoinSelectorDialog*>(dialog->FindSubView(kControlTagDialog)); // 'GOLD'

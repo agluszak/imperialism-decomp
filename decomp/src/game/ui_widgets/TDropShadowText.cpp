@@ -14,7 +14,7 @@ TDropShadowText::~TDropShadowText() {}
 // FUNCTION: IMPERIALISM 0x005b5650
 void TDropShadowText::Draw(RECT* rectBuffer) {
   CRect clipRect;
-  GetQDExtent(&clipRect);
+  GetDrawableQDRect(&clipRect);
   clipRect.left--;
   clipRect.top--;
 

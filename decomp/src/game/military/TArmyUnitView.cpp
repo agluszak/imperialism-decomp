@@ -9,6 +9,7 @@
 #include "game/map/TMapUberPicture.h"
 #include "game/military/TMilitaryUnit.h"
 #include "game/ui_widgets/TNumberedArrowButton.h"
+#include "game/ui_widgets/TToolBarCluster.h"
 #include "game/TQuickDrawSurfaceContext.h"
 #include "game/ui_screens/TSimMgr.h"
 #include "game/ui_core/TStaticText.h"
@@ -144,18 +145,19 @@ void TArmyUnitView::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent*
     if (militaryUnit->Upgrade()) {
       TView* sourceView = static_cast<TView*>(sourceHandler);
       sourceView->Show(0, 1);
-      SetControlHoverHelpTextAltEntry(CString(g_pMiniCivSharedText), sourceView);
 
       TArmyCheckBox* checkControl = static_cast<TArmyCheckBox*>(FindSubView(kControlTagChec));
-      checkControl->AssertValid();
+      if (checkControl == NULL) {
+        FailNilPointerWithAssert(s_SourcePathUArmyViews, 0x1e9);
+      }
       checkControl->iconStripHorizontalOffset =
           (checkControl->checkedFrameOffsetApplied + militaryUnit->orderType * 2) << 6;
       checkControl->RefreshControl();
 
-      TStaticText* tbr1 =
-          static_cast<TStaticText*>(g_pDisplayMgr->activeDialog->FindSubView(kControlTagTbr1));
-      tbr1->AssertValid();
-      tbr1->SetJustification(static_cast<short>(g_pSimMgr->GetPlayerCountry()), false);
+      TToolBarCluster* toolbar =
+          static_cast<TToolBarCluster*>(g_pDisplayMgr->activeDialog->FindSubView(kControlTagTbr1));
+      toolbar->AssertValid();
+      toolbar->SetReadouts(g_pSimMgr->GetPlayerCountry());
     } else {
       CString msg;
       g_pSimMgr->GetString(0x2745, 3, &msg);

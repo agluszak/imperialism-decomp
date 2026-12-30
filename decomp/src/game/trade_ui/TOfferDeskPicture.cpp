@@ -310,7 +310,7 @@ void TOfferDeskPicture::PoseOfferSheet(short respondingNation, short offeringNat
   cluster->AssertValid();
   TToggleButton* noMore = static_cast<TToggleButton*>(cluster->FindSubView(kControlTagNomo));
   noMore->AssertValid();
-  noMore->Show(1, 0);
+  noMore->ViewEnable(1, 0);
   noMore->Select(false, false);
 
   TToolBarCluster* toolbar = static_cast<TToolBarCluster*>(FindSubView(kControlTagTool));

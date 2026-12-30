@@ -7,7 +7,7 @@
 #include "game/military/TMilitaryUnit.h"
 #include "game/TQuickDrawSurfaceContext.h"
 #include "game/ui_screens/TSimMgr.h"
-#include "game/ui_core/TStaticText.h"
+#include "game/ui_widgets/TToolBarCluster.h"
 #include "game/ui_core/TViewMgr.h"
 #include "game/globals/global_types.h"
 #include "game/globals/gfx_globals.h"
@@ -83,10 +83,10 @@ void TMiniArmyView::DoEvent(int commandId, TEventHandler* sourceHandler, TEvent*
       TView* sourceView = static_cast<TView*>(sourceHandler);
       sourceView->Show(0, 1);
       SetControlHoverHelpTextAltEntry(CString(g_pMiniCivSharedText), sourceView);
-      TStaticText* tbr1 =
-          static_cast<TStaticText*>(g_pDisplayMgr->activeDialog->FindSubView(kControlTagTbr1));
-      tbr1->AssertValid();
-      tbr1->SetJustification(static_cast<short>(g_pSimMgr->GetPlayerCountry()), false);
+      TToolBarCluster* toolbar =
+          static_cast<TToolBarCluster*>(g_pDisplayMgr->activeDialog->FindSubView(kControlTagTbr1));
+      toolbar->AssertValid();
+      toolbar->SetReadouts(g_pSimMgr->GetPlayerCountry());
     } else {
       CString msg;
       g_pSimMgr->GetString(0x2745, 3, &msg);
