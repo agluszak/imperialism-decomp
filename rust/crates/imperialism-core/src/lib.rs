@@ -155,8 +155,8 @@ pub use nation_economy::{
 };
 pub use nations::{AutoGreatPowerState, MajorNation, MinorNation, NationCommonState, Nations};
 pub use navy_orders::{
-    NavalBattleAction, NavyActionRejection, NavyBattle, NavyBattleStage, NavyTargeting,
-    NavyUnitView,
+    NavalBattleAction, NavyActionRejection, NavyBattle, NavyBattleProgress, NavyBattleStage,
+    NavyTargeting, NavyUnit,
 };
 pub use navy_orders::{
     NavyFocus, NavyMapAction, NavyOrder, NavyRosterTarget, NavyToolbarClass, NavyToolbarCounts,

@@ -2,10 +2,7 @@ use super::super::retail::RetailTag;
 use super::projection::trench_sprite_cell;
 use super::*;
 use crate::ui::test_support::beginning_of_game_parts;
-use bevy::camera::NormalizedRenderTarget;
 use bevy::ecs::system::RunSystemOnce;
-use bevy::picking::backend::HitData;
-use bevy::picking::pointer::{Location, PointerId};
 use bevy::state::app::StatesPlugin;
 use std::time::Duration;
 
@@ -215,6 +212,7 @@ fn test_app(state: GameState) -> App {
                 .chain()
                 .run_if(in_state(AppState::LandBattle).and_then(resource_exists::<GameSession>)),
         );
+    crate::ui::test_support::enable_visibility(&mut app);
     app
 }
 
@@ -276,11 +274,16 @@ fn help_and_unfinished_actions_ignore_prior_sea_reports() {
 fn idle_hover_and_pan_keep_the_battle_entities() {
     let mut app = test_app(deployed_battle());
     app.update();
-    let (field, surface, hover, scenery, pieces) = app
+    let hover = app
+        .world_mut()
+        .query_filtered::<Entity, With<BattleHover>>()
+        .single(app.world())
+        .unwrap();
+    let (field, surface, scenery, pieces) = app
         .world_mut()
         .query::<(Entity, &LandBattlefield)>()
         .single(app.world())
-        .map(|(field, view)| (field, view.surface, view.hover, view.scenery, view.pieces))
+        .map(|(field, view)| (field, view.surface, view.scenery, view.pieces))
         .unwrap();
     let scenery_children: Vec<_> = app
         .world()
@@ -339,6 +342,20 @@ fn idle_hover_and_pan_keep_the_battle_entities() {
         app.world().get::<Visibility>(hover),
         Some(&Visibility::Inherited)
     );
+    let hover_tick = |app: &App| {
+        app.world()
+            .entity(hover)
+            .get_ref::<BattleHover>()
+            .unwrap()
+            .last_changed()
+    };
+    let tick = hover_tick(&app);
+    app.world_mut()
+        .get_mut::<LandBattlefield>(field)
+        .unwrap()
+        .set_changed();
+    app.update();
+    assert_eq!(hover_tick(&app), tick);
     let before = node_left_top(app.world().get::<Node>(hover).unwrap());
     let origin = app
         .world()
@@ -352,6 +369,7 @@ fn idle_hover_and_pan_keep_the_battle_entities() {
     app.update();
     let after = node_left_top(app.world().get::<Node>(hover).unwrap());
     assert_eq!(after.0, before.0 + 50);
+    assert_ne!(hover_tick(&app), tick);
     assert_eq!(
         app.world().get::<Node>(surface).unwrap().left,
         px(-origin - 50)
@@ -561,15 +579,18 @@ fn hex_pixel_round_trip_uses_retail_stagger() {
     let map = land_viewport(16, 100);
     let hex = TacticalHex::from_row_column(2, 4).unwrap();
     let (x, y, width, height) = hex_cell_xywh(&map, hex);
-    let center = (x + width / 2, y + height / 2);
-    assert_eq!(hex_at_pixel(&map, center.0, center.1), Some(hex));
+    let center = IVec2::new(x + width / 2, y + height / 2);
+    assert_eq!(hex_at_pixel(&map, center), Some(hex));
     let odd = TacticalHex::from_row_column(3, 4).unwrap();
     let (ox, oy, ow, oh) = hex_cell_xywh(&map, odd);
     assert_eq!(
         ox,
         4 * TACTICAL_TILE_WIDTH_PX + TACTICAL_TILE_WIDTH_PX / 2 - 100
     );
-    assert_eq!(hex_at_pixel(&map, ox + ow / 2, oy + oh / 2), Some(odd));
+    assert_eq!(
+        hex_at_pixel(&map, IVec2::new(ox + ow / 2, oy + oh / 2)),
+        Some(odd)
+    );
 }
 
 #[test]
@@ -585,16 +606,7 @@ fn center_selected_snaps_and_clamps_the_retail_view_origin() {
 }
 
 #[test]
-fn edge_scroll_uses_the_centered_retail_dialog_and_tactical_bounds() {
-    let mut cursor = RelativeCursorPosition {
-        cursor_over: true,
-        normalized: Some(Vec2::new(-0.5 + 3.0 / 640.0, 0.0)),
-    };
-    assert_eq!(tactical_edge_scroll_direction(&cursor), Some(-1));
-    cursor.normalized = Some(Vec2::new(0.5 - 3.0 / 640.0, 0.0));
-    assert_eq!(tactical_edge_scroll_direction(&cursor), Some(1));
-    cursor.normalized = Some(Vec2::new(-0.5, -0.5));
-    assert_eq!(tactical_edge_scroll_direction(&cursor), None);
+fn edge_scroll_stops_at_tactical_bounds() {
     assert_eq!(tactical_scroll_origin(50, 20, -1), 0);
     assert_eq!(tactical_scroll_origin(0, 20, -1), 0);
     assert_eq!(tactical_scroll_origin(0, 20, 1), 50);
@@ -618,7 +630,6 @@ fn glide_temporarily_hides_the_retained_unit() {
             let hex = session
                 .game
                 .selected_army_unit_reachable_hexes()
-                .into_iter()
                 .next()
                 .expect("attacker has a deployment hex");
             session
@@ -874,48 +885,43 @@ fn click_hex(app: &mut App, destination: TacticalHex) {
         .single(app.world())
         .map(|(id, field)| (id, field.view_origin_x))
         .unwrap();
-    let dest_pixel = {
-        let session = app.world().resource::<GameSession>();
-        let map = land_viewport(
-            session
-                .game
-                .army_battle()
-                .expect("live battle")
-                .column_count(),
-            origin,
-        );
-        let (x, y, w, h) = hex_cell_xywh(&map, destination);
-        (x + w / 2, y + h / 2)
+    let game = &app.world().resource::<GameSession>().game;
+    let mut map = land_viewport(
+        game.army_battle().expect("live battle").column_count(),
+        origin,
+    );
+    let cell = |map: &TacticalViewport| {
+        map.cell_rect(destination.row(), destination.column())
+            .center()
     };
-
-    {
-        let mut cursor = app
-            .world_mut()
-            .get_mut::<RelativeCursorPosition>(field)
-            .expect("battlefield receives relative pointer positions");
-        cursor.cursor_over = true;
-        cursor.normalized = Some(Vec2::new(
-            dest_pixel.0 as f32 / BATTLEFIELD_WIDTH_PX as f32 - 0.5,
-            dest_pixel.1 as f32 / BATTLEFIELD_HEIGHT_PX as f32 - 0.5,
-        ));
+    // The defender can deploy beyond the right edge of the opening view.
+    // An off-field hit must not issue an order. Pan to the hex before clicking it.
+    if !(0..BATTLEFIELD_WIDTH_PX).contains(&cell(&map).x) {
+        let tick = app.world().resource_ref::<GameSession>().last_changed();
+        app.world_mut()
+            .trigger(crate::ui::tactical_viewport::click_at_pixel(
+                field,
+                cell(&map),
+            ));
+        assert_eq!(
+            app.world().resource_ref::<GameSession>().last_changed(),
+            tick
+        );
+        map.center_on(destination.row(), destination.column());
+        app.world_mut()
+            .get_mut::<LandBattlefield>(field)
+            .unwrap()
+            .view_origin_x = map.origin.x;
     }
-    app.world_mut().trigger(PointerClick {
-        entity: field,
-        pointer: Pointer::new(
-            PointerId::Mouse,
-            Location {
-                target: NormalizedRenderTarget::None {
-                    width: BATTLEFIELD_WIDTH_PX as u32,
-                    height: BATTLEFIELD_HEIGHT_PX as u32,
-                },
-                position: Vec2::new(dest_pixel.0 as f32, dest_pixel.1 as f32),
-            },
-        ),
-        button: PointerButton::Primary,
-        hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
-        duration: Duration::ZERO,
-        count: 1,
-    });
+    let point = cell(&map);
+    assert!(
+        (0..BATTLEFIELD_WIDTH_PX).contains(&point.x),
+        "{point:?} for {destination:?}"
+    );
+    assert_eq!(hex_at_pixel(&map, point), Some(destination));
+    // A later cursor position may already be outside the field.
+    app.world_mut()
+        .trigger(crate::ui::tactical_viewport::click_at_pixel(field, point));
 }
 
 fn deployed_battle() -> GameState {
@@ -925,11 +931,7 @@ fn deployed_battle() -> GameState {
 fn deploy(mut game: GameState) -> GameState {
     game.ensure_army_battle();
     while game.army_battle().unwrap().stage() == ArmyBattleStage::Deploying {
-        let target = game
-            .selected_army_unit_reachable_hexes()
-            .into_iter()
-            .next()
-            .unwrap();
+        let target = game.selected_army_unit_reachable_hexes().next().unwrap();
         game.army_action_at(target).unwrap();
     }
     game
@@ -999,9 +1001,11 @@ fn deployment_choice_preserves_manual_placement_or_deploys_without_surrendering_
         world.trigger(Activate { entity: done });
         world.flush();
         assert_eq!(world.resource::<GameSession>().game, initial);
-        world.trigger(Activate {
-            entity: if auto { okay } else { cancel },
-        });
+        // A second Auto after deployment would hand command to the AI.
+        // A queued OK must also leave a prior manual choice alone.
+        for entity in [if auto { okay } else { cancel }, okay] {
+            world.commands().trigger(Activate { entity });
+        }
         world.flush();
         app.update();
         let world = app.world_mut();
@@ -1012,12 +1016,22 @@ fn deployment_choice_preserves_manual_placement_or_deploys_without_surrendering_
                 .next()
                 .is_none()
         );
-        let otto = world.query::<&LandBattleView>().single(world)?.auto;
+        let view = world.query::<&LandBattleView>().single(world)?;
+        let (otto, target) = (view.auto, view.target);
         assert_eq!(
             *world.get::<Visibility>(otto).unwrap() != Visibility::Hidden,
             auto
         );
         assert_eq!(world.get::<ImageNode>(otto).unwrap().color.alpha(), 1.0);
+        if !auto {
+            // Direct activation bypasses picking on hidden toolbar controls.
+            let before = world.resource_ref::<GameSession>().last_changed();
+            for entity in [target, otto] {
+                world.trigger(Activate { entity });
+            }
+            world.flush();
+            assert_eq!(world.resource_ref::<GameSession>().last_changed(), before);
+        }
         let game = &world.resource::<GameSession>().game;
         if auto {
             let battle = game.army_battle().expect("player still commands the army");
@@ -1029,7 +1043,7 @@ fn deployment_choice_preserves_manual_placement_or_deploys_without_surrendering_
             assert!(game.selected_army_unit().is_some());
         } else {
             assert_eq!(*game, initial);
-            let hex = game.selected_army_unit_reachable_hexes()[0];
+            let hex = game.selected_army_unit_reachable_hexes().next().unwrap();
             click_hex(&mut app, hex);
             assert!(
                 app.world()
@@ -1165,7 +1179,7 @@ fn finishing_by_keyboard_or_pointer_cues_only_the_completed_encounter() {
 }
 
 #[test]
-fn battlefield_pointer_click_places_the_core_selected_unit() {
+fn battlefield_hit_places_the_selected_unit_even_after_the_cursor_leaves() {
     let mut app = test_app(two_land_battles_state());
     app.update();
     app.update();
@@ -1185,8 +1199,6 @@ fn battlefield_pointer_click_places_the_core_selected_unit() {
             session
                 .game
                 .selected_army_unit_reachable_hexes()
-                .iter()
-                .copied()
                 .next()
                 .expect("attacker has a deployment hex")
         });
@@ -1243,14 +1255,12 @@ fn cycling_units_reparents_the_same_selection_outline() {
 fn rejected_battlefield_click_preserves_pieces_and_the_blink_clock() {
     let game = deployed_battle();
     let battle = game.army_battle().unwrap();
-    let rejected = battle
-        .tiles()
-        .find(|tile| {
-            tile.hex.column() < battle.column_count()
-                && battle.hover_action(tile.hex, game.turn().active_nation) == HoverAction::None
+    let rejected = TacticalHex::all()
+        .find(|&hex| {
+            hex.column() < battle.column_count()
+                && battle.hover_action(hex, game.turn().active_nation) == HoverAction::None
         })
-        .unwrap()
-        .hex;
+        .unwrap();
     let mut app = test_app(game);
     app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
         Duration::from_millis(170),
@@ -1319,7 +1329,6 @@ fn rejected_battlefield_click_preserves_pieces_and_the_blink_clock() {
 fn nearby_move(game: &GameState) -> TacticalHex {
     let origin = game.selected_army_unit().unwrap().hex.unwrap();
     game.selected_army_unit_reachable_hexes()
-        .into_iter()
         .filter(|&hex| {
             game.army_battle()
                 .unwrap()
@@ -1398,7 +1407,7 @@ fn movement_reuses_the_unit_and_projects_the_current_reachability() {
         .resource::<GameSession>()
         .game
         .selected_army_unit_reachable_hexes();
-    let projected: Vec<_> = app
+    let projected = app
         .world()
         .get::<Children>(pieces)
         .unwrap()
@@ -1407,9 +1416,8 @@ fn movement_reuses_the_unit_and_projects_the_current_reachability() {
             app.world()
                 .get::<projection::BattleGuide>(entity)
                 .map(|guide| guide.hex)
-        })
-        .collect();
-    assert_eq!(projected, reachable);
+        });
+    assert!(projected.eq(reachable));
 }
 
 #[test]
@@ -1435,7 +1443,7 @@ fn retreat_modal_blocks_background_input_until_cancelled() -> anyhow::Result<()>
         .single(app.world())?;
     let edges = app
         .world_mut()
-        .query_filtered::<Entity, With<LandBattleEdgeScroll>>()
+        .query_filtered::<Entity, With<TacticalEdgeScroll>>()
         .single(app.world())?;
     app.world_mut()
         .get_mut::<LandBattlefield>(field)

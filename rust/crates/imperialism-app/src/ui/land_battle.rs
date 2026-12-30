@@ -14,10 +14,10 @@ use super::retail::resources::MilitaryUnitKindRetailResources;
 use super::retail::{RetailTextAssets, RetailTree, absolute_node};
 use super::session::{GameSession, TurnNavigation, no_pending_transition, screen_accepts_input};
 #[cfg(test)]
-use super::tactical_viewport::BATTLEFIELD_HEIGHT_PX;
+use super::tactical_viewport::{BATTLEFIELD_HEIGHT_PX, BATTLEFIELD_WIDTH_PX};
 use super::tactical_viewport::{
-    BATTLEFIELD_WIDTH_PX, TACTICAL_TILE_ROW_HEIGHT_PX, TACTICAL_TILE_WIDTH_PX, TacticalViewport,
-    battlefield_cursor_pixel, rect_xywh,
+    TACTICAL_TILE_ROW_HEIGHT_PX, TACTICAL_TILE_WIDTH_PX, TacticalEdgeScroll, TacticalScroll,
+    TacticalViewport, battlefield_click_pixel, battlefield_cursor_pixel, rect_xywh,
 };
 use super::widgets::RetailPictureSwap;
 use super::window::{
@@ -31,7 +31,6 @@ use animation::{
     hide_gliding_units, play_next_battle_event, queue_land_battle_progress,
 };
 use bevy::picking::events::PointerClick;
-use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 use bevy::ui::RelativeCursorPosition;
@@ -63,9 +62,6 @@ const TACTICAL_TRANSPARENT_INDEX: u8 = 0x10;
 struct LandBattleRoot;
 
 #[derive(Component)]
-struct LandBattleEdgeScroll;
-
-#[derive(Component)]
 struct LandBattleView {
     help: Entity,
     target: Entity,
@@ -82,15 +78,18 @@ struct BattlePortrait {
     experience: Entity,
 }
 
+/// The outline and target portrait follow the same hovered hex. Playback
+/// and camera changes alone do not invalidate either widget.
+#[derive(Component, Default, PartialEq)]
+struct BattleHover(Option<TacticalHex>);
+
 #[derive(Component)]
 struct LandBattlefield {
     surface: Entity,
     scenery: Entity,
     pieces: Entity,
-    hover: Entity,
     view_origin_x: i32,
     centered_selection: Option<(ArmyUnitId, Option<TacticalHex>)>,
-    hovered_hex: Option<TacticalHex>,
     playback: Option<BattlePlayback>,
 }
 
@@ -158,6 +157,10 @@ fn playback_idle(field: Single<&LandBattlefield>) -> bool {
     field.playback.is_none()
 }
 
+fn battle_control_accepts_input(entity: Entity) -> impl SystemCondition<()> {
+    super::session::screen_control_accepts_input(entity).and_then(playback_idle)
+}
+
 fn battle_accepts_input() -> impl SystemCondition<()> {
     screen_accepts_input().and_then(playback_idle)
 }
@@ -174,9 +177,9 @@ fn hex_unit_xywh(viewport: &TacticalViewport, hex: TacticalHex) -> (i32, i32, i3
     rect_xywh(viewport.unit_rect(hex.row(), hex.column()))
 }
 
-fn hex_at_pixel(viewport: &TacticalViewport, x: i32, y: i32) -> Option<TacticalHex> {
+fn hex_at_pixel(viewport: &TacticalViewport, point: IVec2) -> Option<TacticalHex> {
     viewport
-        .cell_at(IVec2::new(x, y))
+        .cell_at(point)
         .and_then(|(row, column)| TacticalHex::from_row_column(row, column))
 }
 
@@ -296,7 +299,7 @@ fn bind_land_battle_controls(
 ) -> LandBattleView {
     commands
         .entity(tree.try_find(root, fourcc!("main")).unwrap_or(root))
-        .insert((RelativeCursorPosition::default(), LandBattleEdgeScroll));
+        .insert(TacticalEdgeScroll::default());
     let help = tree.find(root, fourcc!("help"));
     let target = tree.find(root, fourcc!("targ"));
     let done = tree.find(root, fourcc!("done"));
@@ -308,11 +311,11 @@ fn bind_land_battle_controls(
     commands
         .entity(help)
         .remove::<InteractionDisabled>()
-        .observe(show_help.run_if(battle_accepts_input()));
+        .observe(show_help.run_if(battle_control_accepts_input(help)));
     commands
         .entity(target)
         .remove::<InteractionDisabled>()
-        .observe(cycle_land_battle_target.run_if(battle_accepts_input()));
+        .observe(cycle_land_battle_target.run_if(battle_control_accepts_input(target)));
     for (entity, control) in [
         (done, ArmyBattleControl::Done),
         (auto, ArmyBattleControl::Auto),
@@ -338,7 +341,7 @@ fn bind_land_battle_controls(
         commands
             .entity(entity)
             .remove::<InteractionDisabled>()
-            .observe(activate.run_if(battle_accepts_input()));
+            .observe(activate.run_if(battle_control_accepts_input(entity)));
     }
     let field = tree.find(root, fourcc!("DLOG"));
     let layer = |commands: &mut Commands, parent| {
@@ -359,7 +362,9 @@ fn bind_land_battle_controls(
     let scenery = layer(commands, surface);
     let pieces = layer(commands, surface);
     let hover = spawn_hex_outline(commands, surface, Color::WHITE, 5, 0);
-    commands.entity(hover).insert(Visibility::Hidden);
+    commands
+        .entity(hover)
+        .insert((BattleHover::default(), Visibility::Hidden));
     commands
         .entity(field)
         .insert((
@@ -367,10 +372,8 @@ fn bind_land_battle_controls(
                 surface,
                 scenery,
                 pieces,
-                hover,
                 view_origin_x: 0,
                 centered_selection: None,
-                hovered_hex: None,
                 playback: None,
             },
             RelativeCursorPosition::default(),
@@ -632,33 +635,29 @@ fn position_land_battle(
 
 fn track_land_battle_hover(
     session: Res<GameSession>,
-    field: Single<(&RelativeCursorPosition, &mut LandBattlefield)>,
-    mut outlines: Query<(&mut Node, &mut Visibility)>,
+    field: Single<(&RelativeCursorPosition, &LandBattlefield)>,
+    outline: Single<(&mut BattleHover, &mut Node, &mut Visibility)>,
     mut requested: ResMut<RequestedCursor>,
 ) {
-    let (cursor, mut field) = field.into_inner();
+    let (cursor, field) = *field;
+    let (mut hover, mut node, mut visibility) = outline.into_inner();
     let battle = session.game.army_battle();
     let hovered = battle.and_then(|battle| {
-        let (x, y) = battlefield_cursor_pixel(cursor)?;
+        let point = battlefield_cursor_pixel(cursor)?;
         hex_at_pixel(
             &land_viewport(battle.column_count(), field.view_origin_x),
-            x,
-            y,
+            point,
         )
     });
-    if field.hovered_hex == hovered && !session.is_changed() && !requested.is_changed() {
-        return;
-    }
-    if field.hovered_hex != hovered {
-        field.hovered_hex = hovered;
-        let (mut node, mut visibility) =
-            outlines.get_mut(field.hover).expect("bound hover outline");
+    if hover.set_if_neq(BattleHover(hovered)) {
         if let Some(hex) = hovered {
             position_outline(&mut node, hex);
             *visibility = Visibility::Inherited;
         } else {
             *visibility = Visibility::Hidden;
         }
+    } else if !session.is_changed() && !requested.is_changed() {
+        return;
     }
     if let Some(resource) = battle.zip(hovered).and_then(|(battle, hex)| {
         land_battle_cursor_resource_id(battle.hover_action(hex, session.game.turn().active_nation))
@@ -739,14 +738,8 @@ fn project_land_battle_toolbar(
 #[derive(bevy::ecs::system::SystemParam)]
 struct BattlePortraits<'w, 's> {
     view: Single<'w, 's, &'static LandBattleView>,
-    field: Single<
-        'w,
-        's,
-        (
-            Ref<'static, LandBattlefield>,
-            Ref<'static, LandBattleVisuals>,
-        ),
-    >,
+    hover: Single<'w, 's, Ref<'static, BattleHover>>,
+    visuals: Single<'w, 's, Ref<'static, LandBattleVisuals>>,
     images: Query<
         'w,
         's,
@@ -764,9 +757,9 @@ impl BattlePortraits<'_, '_> {
         session: &Res<GameSession>,
         mut picture: impl FnMut(PictureId) -> Handle<Image>,
     ) {
-        let (field, visuals) = &*self.field;
+        let visuals = &self.visuals;
         let refresh = session.is_changed() || visuals.is_added();
-        if !refresh && !field.is_changed() {
+        if !refresh && !self.hover.is_changed() {
             return;
         }
         let Some(battle) = session.game.army_battle() else {
@@ -812,7 +805,7 @@ impl BattlePortraits<'_, '_> {
         }
         draw(
             &self.view.other_portrait,
-            field.hovered_hex.and_then(|hex| battle.unit_at(hex)),
+            self.hover.0.and_then(|hex| battle.unit_at(hex)),
         );
     }
 }
@@ -830,56 +823,22 @@ fn tactical_coat_picture(nation: NationId) -> PictureId {
 }
 
 fn scroll_land_battle(
-    time: Res<Time>,
-    mut last_scroll_tick: Local<Option<u128>>,
-    dialogs: Query<&RelativeCursorPosition, With<LandBattleEdgeScroll>>,
-    mut fields: Query<&mut LandBattlefield>,
+    scroll: TacticalScroll,
+    mut view: Single<&mut LandBattlefield>,
     session: Res<GameSession>,
 ) {
-    let Ok(mut view) = fields.single_mut() else {
-        return;
-    };
-    let Ok(cursor) = dialogs.single() else {
-        return;
-    };
-    let Some(direction) = tactical_edge_scroll_direction(cursor) else {
-        return;
-    };
-    let tick16 = time.elapsed().as_millis() / 16;
-    if last_scroll_tick.is_some_and(|last| last + 3 >= tick16) {
-        return;
+    if let Some(battle) = session.game.army_battle()
+        && let Some(direction) = scroll.step(IVec2::X)
+    {
+        let origin = tactical_scroll_origin(view.view_origin_x, battle.column_count(), direction);
+        if origin != view.view_origin_x {
+            view.view_origin_x = origin;
+        }
     }
-    *last_scroll_tick = Some(tick16);
-    let Some(battle) = session.game.army_battle() else {
-        return;
-    };
-    let origin = tactical_scroll_origin(view.view_origin_x, battle.column_count(), direction);
-    if origin != view.view_origin_x {
-        view.view_origin_x = origin;
-    }
-}
-
-/// `TAmbitApplication::HandleCursor` checks the centered active 640x480 dialog,
-/// not the maximized host window. `TTacticalBattleView::Scroll` accepts only a
-/// pure left or right edge mask; corners include a vertical bit and therefore do
-/// not pan the horizontal tactical viewport.
-fn tactical_edge_scroll_direction(cursor: &RelativeCursorPosition) -> Option<i32> {
-    if !cursor.cursor_over() {
-        return None;
-    }
-    let point = cursor.normalized?;
-    let horizontal = if point.x <= -0.5 + 4.0 / 640.0 {
-        -1
-    } else if point.x >= 0.5 - 4.0 / 640.0 {
-        1
-    } else {
-        return None;
-    };
-    (point.y > -0.5 + 4.0 / 480.0 && point.y < 0.5 - 4.0 / 480.0).then_some(horizontal)
 }
 
 fn tactical_scroll_origin(origin: i32, column_count: i32, direction: i32) -> i32 {
-    let maximum = ((column_count + 1) * TACTICAL_TILE_WIDTH_PX - BATTLEFIELD_WIDTH_PX).max(0);
+    let maximum = land_viewport(column_count, origin).max_origin_x();
     if direction < 0 && origin > 0 {
         origin - TACTICAL_TILE_WIDTH_PX
     } else if direction > 0 && origin < maximum - TACTICAL_TILE_WIDTH_PX {
@@ -916,25 +875,15 @@ impl LandBattleInput<'_, '_> {
     }
 }
 
-fn on_battlefield_click(
-    click: On<PointerClick>,
-    cursors: Query<&RelativeCursorPosition>,
-    mut input: LandBattleInput,
-) {
-    if click.button != PointerButton::Primary {
-        return;
-    }
-    let Ok(cursor) = cursors.get(click.entity) else {
-        return;
-    };
-    let Some((x, y)) = battlefield_cursor_pixel(cursor) else {
+fn on_battlefield_click(click: On<PointerClick>, mut input: LandBattleInput) {
+    let Some(point) = battlefield_click_pixel(&click) else {
         return;
     };
     let Some(battle) = input.session.game.army_battle() else {
         return;
     };
     let map = land_viewport(battle.column_count(), input.field.view_origin_x);
-    if let Some(target) = hex_at_pixel(&map, x, y)
+    if let Some(target) = hex_at_pixel(&map, point)
         && let Ok((_, progress)) = input.session.game.army_action_at(target)
     {
         input.queue(progress);

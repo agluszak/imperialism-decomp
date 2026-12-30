@@ -1791,11 +1791,15 @@ mod tests {
         );
         assert_eq!(battle.current_side(), crate::BattleSide::Attacker);
         assert_eq!(battle.stage(), crate::NavyBattleStage::Deploying);
-        assert_eq!(battle.selected_ship(), Some(attacker_ship));
-        let units: Vec<_> = battle.units().collect();
-        assert_eq!(units[0].tile, -2);
         assert_eq!(
-            units[1].tile, -2,
+            battle.selected_unit().map(|unit| unit.ship),
+            Some(attacker_ship)
+        );
+        let units: Vec<_> = battle.units().collect();
+        assert_eq!(units[0].tile(), None);
+        assert_eq!(
+            units[1].tile(),
+            None,
             "auto-deploy origin 0x29 is row 1 under tile/29, not defender rows 5..=6"
         );
         assert_eq!(battle.battlefield_column_count(), 16);

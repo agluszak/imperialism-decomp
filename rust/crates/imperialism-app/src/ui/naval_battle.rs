@@ -5,19 +5,17 @@
 use super::generated;
 use super::retail::resources::{SHIP_ROSTER_ATLAS, ShipTypeRetailResources};
 use super::retail::{RetailTree, absolute_node};
-use super::session::{GameSession, TurnNavigation};
+use super::session::{GameSession, TurnNavigation, screen_accepts_input};
 #[cfg(test)]
 use super::tactical_viewport::BATTLEFIELD_HEIGHT_PX;
 use super::tactical_viewport::{
-    BATTLEFIELD_WIDTH_PX, TACTICAL_TILE_ROW_HEIGHT_PX, TACTICAL_TILE_WIDTH_PX, TacticalViewport,
-    battlefield_cursor_pixel, rect_xywh,
+    BATTLEFIELD_WIDTH_PX, TACTICAL_TILE_ROW_HEIGHT_PX, TACTICAL_TILE_WIDTH_PX, TacticalEdgeScroll,
+    TacticalScroll, TacticalViewport, battlefield_click_pixel, battlefield_cursor_pixel, rect_xywh,
 };
-use super::window::no_modal;
 use super::{GamePreferences, RetailUiAssets};
 use crate::AppState;
 use crate::media::MusicDirector;
 use bevy::picking::events::PointerClick;
-use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 use bevy::ui::RelativeCursorPosition;
@@ -56,7 +54,6 @@ fn ship_rect(kind: ShipType) -> Rect {
 #[derive(Component)]
 struct NavalBattlefield {
     caption: Entity,
-    dialog: Entity,
     surface: Entity,
     current: Entity,
     target: Entity,
@@ -86,8 +83,8 @@ fn navy_unit_xywh(viewport: &TacticalViewport, tile: i32) -> (i32, i32, i32, i32
     rect_xywh(viewport.unit_rect(row, column))
 }
 
-fn navy_tile_at_pixel(viewport: &TacticalViewport, x: i32, y: i32) -> Option<i32> {
-    let point = IVec2::new(x - BOARD_LEFT, y);
+fn navy_tile_at_pixel(viewport: &TacticalViewport, point: IVec2) -> Option<i32> {
+    let point = point - IVec2::new(BOARD_LEFT, 0);
     let (row, column) = viewport.cell_at(point)?;
     // cell_at clamps to the nearest column for land battles. Here the
     // narrower board has water in both margins that must not issue orders.
@@ -109,7 +106,7 @@ impl Plugin for NavalBattlePlugin {
             Update,
             (
                 synchronize_interactive_navy_battle,
-                scroll_naval_battle.run_if(no_modal),
+                scroll_naval_battle.run_if(screen_accepts_input()),
                 project_naval_battle,
                 project_naval_portraits,
                 animate_naval_battle,
@@ -183,55 +180,28 @@ impl NavalBattleInput<'_, '_> {
     fn apply(&mut self, action: NavalBattleAction) {
         // Auto can initialize an encounter itself. A second activation before
         // the next Update must neither replay a result nor skip the next fight.
-        if self.navigation.transition_pending() {
+        if self.navigation.transition_pending() || self.session.game.navy_battle().is_none() {
             return;
         }
-        let Some(battle) = self.session.game.navy_battle() else {
-            return;
-        };
-        let before = (battle.stage() == NavyBattleStage::Live && action != NavalBattleAction::Auto)
-            .then(|| battle.units().collect::<Vec<_>>());
         let game = &mut self.session.game;
-        let Ok(result) = game.apply_navy_action(action) else {
+        let Ok(progress) = game.apply_navy_action(action) else {
             return;
         };
-        if let Some(result) = result {
+        if let Some(result) = progress.completion {
             finish_naval_battle(game, result, &mut self.navigation, &mut self.music);
-            return;
         }
-        // A click can also trigger reaction fire and automatic moves. Compare
-        // the same initiative records only within this command. Never run the
-        // simulation or draw an extra random number for visual feedback.
-        if let (Some(before), Some(after)) = (before, game.navy_battle()) {
-            for (prev, unit) in before.into_iter().zip(after.units()) {
-                show_ship_damage(
-                    &mut self.commands,
-                    self.field.surface,
-                    prev,
-                    unit,
-                    self.time.elapsed().as_millis(),
-                );
-            }
+        for tile in progress.damaged_tiles {
+            show_ship_damage(
+                &mut self.commands,
+                self.field.surface,
+                tile,
+                self.time.elapsed().as_millis(),
+            );
         }
     }
 }
 
-fn show_ship_damage(
-    commands: &mut Commands,
-    surface: Entity,
-    before: NavyUnitView,
-    after: NavyUnitView,
-    started: u128,
-) {
-    debug_assert_eq!(before.ship, after.ship);
-    if before.tile < 0 || after.secondary_strength >= before.secondary_strength {
-        return;
-    }
-    let tile = if after.tile < 0 {
-        before.tile
-    } else {
-        after.tile
-    };
+fn show_ship_damage(commands: &mut Commands, surface: Entity, tile: i32, started: u128) {
     let (x, y, width, height) = navy_unit_xywh(&TacticalViewport::navy(IVec2::ZERO), tile);
     commands.spawn((
         NavalImpact { started },
@@ -252,7 +222,7 @@ fn bind_naval_battle(
     let dialog = tree.find(root, fourcc!("main"));
     commands
         .entity(dialog)
-        .insert(RelativeCursorPosition::default());
+        .insert(TacticalEdgeScroll::default());
     let caption = tree.find(root, fourcc!("curs"));
     commands
         .entity(caption)
@@ -262,12 +232,15 @@ fn bind_naval_battle(
         (fourcc!("auto"), NavalBattleAction::Auto),
         (fourcc!("retr"), NavalBattleAction::Retreat),
     ] {
+        let entity = tree.find(root, tag);
         commands
-            .entity(tree.find(root, tag))
+            .entity(entity)
             .remove::<InteractionDisabled>()
             .observe(
-                (move |_: On<Activate>, mut input: NavalBattleInput| input.apply(action))
-                    .run_if(no_modal.and_then(resource_exists::<GameSession>)),
+                (move |_: On<Activate>, mut input: NavalBattleInput| input.apply(action)).run_if(
+                    super::session::screen_control_accepts_input(entity)
+                        .and_then(resource_exists::<GameSession>),
+                ),
             );
     }
     let viewport = TacticalViewport::navy(IVec2::ZERO);
@@ -299,7 +272,6 @@ fn bind_naval_battle(
         .insert((
             NavalBattlefield {
                 caption,
-                dialog,
                 surface,
                 current,
                 target,
@@ -310,7 +282,10 @@ fn bind_naval_battle(
             RelativeCursorPosition::default(),
             Pickable::default(),
         ))
-        .observe(on_battlefield_click.run_if(no_modal.and_then(resource_exists::<GameSession>)));
+        .observe(
+            on_battlefield_click
+                .run_if(screen_accepts_input().and_then(resource_exists::<GameSession>)),
+        );
     commands
         .entity(field)
         .entry::<Node>()
@@ -333,6 +308,7 @@ fn project_naval_battle(
     session: Res<GameSession>,
     mut field: Single<&mut NavalBattlefield>,
     mut pieces: Query<(Entity, &NavalPiece, &mut Node)>,
+    mut existing: Local<HashMap<NavalPiece, Entity>>,
     art: Single<&NavalBattleRoot>,
     preferences: Res<GamePreferences>,
     time: Res<Time>,
@@ -343,17 +319,10 @@ fn project_naval_battle(
     let Some(battle) = session.game.navy_battle() else {
         return;
     };
-    let selected = session.game.selected_navy_unit();
-    let reachable = battle.selected_reachable_tiles();
-    // Undeployed ships have no position. On the six-column board the
-    // defender's entire deployment band can lie below the initial viewport.
-    let focus = selected.and_then(|unit| {
-        if unit.tile >= 0 {
-            Some(unit.tile)
-        } else {
-            reachable.first().copied()
-        }
-    });
+    let selected = battle.selected_unit();
+    let mut reachable = battle.selected_reachable_tiles().peekable();
+    // An undeployed defender's entire band can lie below the initial viewport.
+    let focus = selected.and_then(|unit| unit.tile().or_else(|| reachable.peek().copied()));
     if field.focused_tile != focus {
         field.focused_tile = focus;
         if let Some(tile) = focus {
@@ -363,10 +332,7 @@ fn project_naval_battle(
     }
     let surface = field.surface;
     // Reconcile by ship and tile. Scrolling only translates the parent node.
-    let mut existing: HashMap<_, _> = pieces
-        .iter()
-        .map(|(entity, &piece, _)| (piece, entity))
-        .collect();
+    existing.extend(pieces.iter().map(|(entity, &piece, _)| (piece, entity)));
     let map = TacticalViewport::navy(IVec2::ZERO);
     for tile in reachable {
         let guide = NavalPiece::Guide(tile);
@@ -383,12 +349,10 @@ fn project_naval_battle(
         ));
     }
     let selected_ship = selected.map(|unit| unit.ship);
-    for unit in battle
-        .units()
-        .filter(|unit| !unit.destroyed && unit.tile >= 0)
-    {
+    for unit in battle.units() {
+        let Some(tile) = unit.tile() else { continue };
         let piece = NavalPiece::Ship(unit.ship);
-        let (x, y, width, height) = navy_tile_xywh(&map, unit.tile);
+        let (x, y, width, height) = navy_tile_xywh(&map, tile);
         let border = if selected_ship == Some(unit.ship) {
             UiRect::all(px(2))
         } else {
@@ -412,7 +376,6 @@ fn project_naval_battle(
                 .map_unchanged(|node| &mut node.border)
                 .set_if_neq(border);
         } else {
-            let ship = session.game.ship(unit.ship).expect("active ship");
             commands.spawn((
                 piece,
                 ChildOf(surface),
@@ -429,7 +392,7 @@ fn project_naval_battle(
                 },
                 ImageNode {
                     image: art.ships.clone(),
-                    rect: Some(ship_rect(ship.ship_type)),
+                    rect: Some(ship_rect(unit.ship_type)),
                     flip_x: unit.side == BattleSide::Defender,
                     ..default()
                 },
@@ -439,7 +402,7 @@ fn project_naval_battle(
             ));
         }
     }
-    for entity in existing.into_values() {
+    for (_, entity) in existing.drain() {
         commands.entity(entity).despawn();
     }
 }
@@ -457,15 +420,14 @@ fn project_naval_portraits(
         return;
     };
     let hovered = battlefield_cursor_pixel(&cursor)
-        .and_then(|(x, y)| navy_tile_at_pixel(&field.viewport, x, y))
-        .and_then(|tile| battle.units().find(|unit| unit.tile == tile))
-        .map(|unit| unit.ship);
+        .and_then(|point| navy_tile_at_pixel(&field.viewport, point))
+        .and_then(|tile| battle.unit_at(tile));
     for (entity, ship) in [
-        (field.current, battle.selected_ship()),
+        (field.current, battle.selected_unit()),
         (field.target, hovered),
     ] {
         let (portrait, mut visibility) = portraits.get_mut(entity).expect("ship portrait");
-        if let Some(ship) = ship.and_then(|id| session.game.ship(id)) {
+        if let Some(ship) = ship {
             portrait
                 .map_unchanged(|node| &mut node.rect)
                 .set_if_neq(Some(ship_rect(ship.ship_type)));
@@ -507,33 +469,16 @@ fn animate_naval_battle(
 }
 
 fn scroll_naval_battle(
-    time: Res<Time>,
-    mut last_scroll_tick: Local<Option<u128>>,
+    scroll: TacticalScroll,
     mut field: Single<&mut NavalBattlefield>,
-    cursors: Query<&RelativeCursorPosition>,
     session: Res<GameSession>,
 ) {
-    let cursor = cursors.get(field.dialog).expect("tactical dialog");
-    let Some(point) = cursor.normalized.filter(|_| cursor.cursor_over()) else {
-        return;
-    };
-    // Measure the edge of the centered 640x480 tactical dialog. The host
-    // window can be larger or scaled, and corners are not pure vertical pans.
-    if point.x.abs() >= 0.5 - 4.0 / 640.0 || session.game.navy_battle().is_none() {
+    if session.game.navy_battle().is_none() {
         return;
     }
-    let direction = if point.y <= -0.5 + 4.0 / 480.0 {
-        -1
-    } else if point.y >= 0.5 - 4.0 / 480.0 {
-        1
-    } else {
+    let Some(direction) = scroll.step(IVec2::Y) else {
         return;
     };
-    let tick16 = time.elapsed().as_millis() / 16;
-    if last_scroll_tick.is_some_and(|last| last + 3 >= tick16) {
-        return;
-    }
-    *last_scroll_tick = Some(tick16);
     let origin = (field.viewport.origin.y + direction * TACTICAL_TILE_ROW_HEIGHT_PX)
         .clamp(0, field.viewport.max_origin_y());
     if field.viewport.origin.y != origin {
@@ -553,21 +498,10 @@ fn navy_battle_caption(state: &GameState, battle: &PendingNavalBattle) -> String
     format!("{attacker} engages {defender}")
 }
 
-fn on_battlefield_click(
-    click: On<PointerClick>,
-    fields: Query<(&RelativeCursorPosition, &NavalBattlefield)>,
-    mut input: NavalBattleInput,
-) {
-    if click.button != PointerButton::Primary {
-        return;
-    }
-    let Ok((cursor, view)) = fields.get(click.entity) else {
-        return;
-    };
-    let Some((x, y)) = battlefield_cursor_pixel(cursor) else {
-        return;
-    };
-    if let Some(tile) = navy_tile_at_pixel(&view.viewport, x, y) {
+fn on_battlefield_click(click: On<PointerClick>, mut input: NavalBattleInput) {
+    if let Some(point) = battlefield_click_pixel(&click)
+        && let Some(tile) = navy_tile_at_pixel(&input.field.viewport, point)
+    {
         input.apply(NavalBattleAction::Click(tile));
     }
 }
@@ -577,9 +511,6 @@ mod tests {
     use super::super::retail::RetailTag;
     use super::*;
     use crate::ui::test_support::beginning_of_game_parts;
-    use bevy::camera::NormalizedRenderTarget;
-    use bevy::picking::backend::HitData;
-    use bevy::picking::pointer::{Location, PointerId};
     use bevy::state::app::StatesPlugin;
     use indexmap::IndexMap;
     use std::time::Duration;
@@ -688,7 +619,7 @@ mod tests {
                 Update,
                 (
                     synchronize_interactive_navy_battle,
-                    scroll_naval_battle.run_if(no_modal),
+                    scroll_naval_battle.run_if(screen_accepts_input()),
                     project_naval_battle,
                     project_naval_portraits,
                     animate_naval_battle,
@@ -699,6 +630,7 @@ mod tests {
                         in_state(AppState::NavalBattle).and_then(resource_exists::<GameSession>),
                     ),
             );
+        crate::ui::test_support::enable_visibility(&mut app);
         app
     }
 
@@ -765,20 +697,26 @@ mod tests {
         let map = TacticalViewport::navy(IVec2::new(0, 60));
         let tile = 2 * NavyBattle::tile_stride() + 4;
         let (x, y, width, height) = navy_tile_xywh(&map, tile);
-        let center = (BOARD_LEFT + x + width / 2, y + height / 2);
-        assert_eq!(navy_tile_at_pixel(&map, center.0, center.1), Some(tile));
+        let center = IVec2::new(BOARD_LEFT + x + width / 2, y + height / 2);
+        assert_eq!(navy_tile_at_pixel(&map, center), Some(tile));
         let odd = 3 * NavyBattle::tile_stride() + 4;
         let (ox, oy, ow, oh) = navy_tile_xywh(&map, odd);
         assert_eq!(ox, 4 * TACTICAL_TILE_WIDTH_PX + TACTICAL_TILE_WIDTH_PX / 2);
         assert_eq!(oy, 3 * TACTICAL_TILE_ROW_HEIGHT_PX - 60);
         assert_eq!(
-            navy_tile_at_pixel(&map, BOARD_LEFT + ox + ow / 2, oy + oh / 2),
+            navy_tile_at_pixel(&map, IVec2::new(BOARD_LEFT + ox + ow / 2, oy + oh / 2)),
             Some(odd)
         );
-        assert_eq!(navy_tile_at_pixel(&map, BOARD_LEFT - 1, center.1), None);
-        assert_eq!(navy_tile_at_pixel(&map, BOARD_LEFT, oy + oh / 2), None);
         assert_eq!(
-            navy_tile_at_pixel(&map, BOARD_LEFT + BOARD_WIDTH, center.1),
+            navy_tile_at_pixel(&map, IVec2::new(BOARD_LEFT - 1, center.y)),
+            None
+        );
+        assert_eq!(
+            navy_tile_at_pixel(&map, IVec2::new(BOARD_LEFT, oy + oh / 2)),
+            None
+        );
+        assert_eq!(
+            navy_tile_at_pixel(&map, IVec2::new(BOARD_LEFT + BOARD_WIDTH, center.y)),
             None
         );
     }
@@ -797,28 +735,7 @@ mod tests {
             "tile {tile} is outside the visible field"
         );
         app.world_mut()
-            .entity_mut(entity)
-            .insert(RelativeCursorPosition {
-                cursor_over: true,
-                normalized: Some(point.as_vec2() / bounds.as_vec2() - Vec2::splat(0.5)),
-            });
-        app.world_mut().trigger(PointerClick {
-            entity,
-            pointer: Pointer::new(
-                PointerId::Mouse,
-                Location {
-                    target: NormalizedRenderTarget::None {
-                        width: BATTLEFIELD_WIDTH_PX as u32,
-                        height: BATTLEFIELD_HEIGHT_PX as u32,
-                    },
-                    position: point.as_vec2(),
-                },
-            ),
-            button: PointerButton::Primary,
-            hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
-            duration: Duration::ZERO,
-            count: 1,
-        });
+            .trigger(crate::ui::tactical_viewport::click_at_pixel(entity, point));
     }
 
     #[test]
@@ -840,7 +757,10 @@ mod tests {
             .world()
             .resource::<GameSession>()
             .game
-            .selected_navy_unit_reachable_tiles();
+            .navy_battle()
+            .unwrap()
+            .selected_reachable_tiles()
+            .collect::<Vec<_>>();
         assert!(!reachable.is_empty());
         for tile in reachable {
             let (_, y, _, h) = navy_tile_xywh(&viewport, tile);
@@ -861,10 +781,8 @@ mod tests {
             .expect("interactive battle starts on enter")
             .units()
             .filter_map(|unit| {
-                if unit.tile < 0 {
-                    return None;
-                }
-                let (x, y, _, _) = navy_tile_xywh(&TacticalViewport::navy(IVec2::ZERO), unit.tile);
+                let (x, y, _, _) =
+                    navy_tile_xywh(&TacticalViewport::navy(IVec2::ZERO), unit.tile()?);
                 Some((x, y))
             })
             .collect();
@@ -878,8 +796,10 @@ mod tests {
         );
         assert!(
             probe
-                .selected_navy_unit_reachable_tiles()
-                .contains(&(5 * 0x1d)),
+                .navy_battle()
+                .unwrap()
+                .selected_reachable_tiles()
+                .any(|tile| tile == 5 * 0x1d),
             "retail DeployTacticalUnitToTile accepts defender rows tile/29 in 5..=6"
         );
 
@@ -913,11 +833,16 @@ mod tests {
     fn panning_moves_the_surface_and_keeps_deployment_guides() {
         let mut app = test_app(player_naval_battle_state());
         app.update();
-        let (dialog, surface, origin) = app
+        let dialog = app
+            .world_mut()
+            .query_filtered::<Entity, With<TacticalEdgeScroll>>()
+            .single(app.world())
+            .unwrap();
+        let (surface, origin) = app
             .world_mut()
             .query::<&NavalBattlefield>()
             .single(app.world())
-            .map(|field| (field.dialog, field.surface, field.viewport.origin.y))
+            .map(|field| (field.surface, field.viewport.origin.y))
             .unwrap();
         let guides: Vec<_> = app
             .world()
@@ -961,7 +886,7 @@ mod tests {
     }
 
     #[test]
-    fn clicking_a_deployment_tile_places_the_core_selected_ship() {
+    fn deployment_hit_places_the_selected_ship_even_after_the_cursor_leaves() {
         let mut app = test_app(player_naval_battle_state());
         app.update();
         app.update();
@@ -970,16 +895,22 @@ mod tests {
             let session = app.world().resource::<GameSession>();
             let unit = session
                 .game
-                .selected_navy_unit()
+                .navy_battle()
+                .unwrap()
+                .selected_unit()
                 .expect("core selected ship");
-            assert!(unit.tile < 0);
+            assert!(unit.tile().is_none());
             unit.ship
         };
         let destination = app
             .world()
             .resource::<GameSession>()
             .game
-            .selected_navy_unit_reachable_tiles()[0];
+            .navy_battle()
+            .unwrap()
+            .selected_reachable_tiles()
+            .next()
+            .unwrap();
         click_tile(&mut app, destination);
         app.update();
         let after = app
@@ -991,7 +922,7 @@ mod tests {
                 battle
                     .units()
                     .find(|unit| unit.ship == ship)
-                    .map(|unit| unit.tile)
+                    .and_then(NavyUnit::tile)
             })
             .expect("ship still in the battle");
         assert_eq!(after, destination);
@@ -1037,11 +968,16 @@ mod tests {
             click_tile(&mut app, start);
             app.update();
             let game = &app.world().resource::<GameSession>().game;
-            let destination = game.selected_navy_unit_reachable_tiles()[0];
+            let destination = game
+                .navy_battle()
+                .unwrap()
+                .selected_reachable_tiles()
+                .next()
+                .unwrap();
             let mut expected = game.clone();
             assert_eq!(
                 expected.apply_navy_action(NavalBattleAction::Click(destination)),
-                Ok(None)
+                Ok(NavyBattleProgress::default())
             );
             click_tile(&mut app, destination);
             app.update();
@@ -1117,20 +1053,18 @@ mod tests {
                 Some(&Visibility::Inherited)
             );
         }
-        let unit = app
+        let tile = app
             .world()
             .resource::<GameSession>()
             .game
-            .selected_navy_unit()
+            .navy_battle()
+            .unwrap()
+            .selected_unit()
+            .unwrap()
+            .tile()
             .unwrap();
         let now = app.world().resource::<Time>().elapsed().as_millis();
-        let mut commands = app.world_mut().commands();
-        show_ship_damage(&mut commands, surface, unit, unit, now);
-        let damaged = NavyUnitView {
-            secondary_strength: unit.secondary_strength - 1,
-            ..unit
-        };
-        show_ship_damage(&mut commands, surface, unit, damaged, now);
+        show_ship_damage(&mut app.world_mut().commands(), surface, tile, now);
         app.world_mut().flush();
         app.update();
         app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
@@ -1155,16 +1089,25 @@ mod tests {
         app.add_plugins(NavalBattlePlugin);
         app.update();
 
-        let (dialog, surface, origin) = app
+        let dialog = app
+            .world_mut()
+            .query_filtered::<Entity, With<TacticalEdgeScroll>>()
+            .single(app.world())
+            .unwrap();
+        let (surface, origin) = app
             .world_mut()
             .query::<&NavalBattlefield>()
             .single(app.world())
-            .map(|field| (field.dialog, field.surface, field.viewport.origin.y))?;
+            .map(|field| (field.surface, field.viewport.origin.y))?;
         let tile = app
             .world()
             .resource::<GameSession>()
             .game
-            .selected_navy_unit_reachable_tiles()[0];
+            .navy_battle()
+            .unwrap()
+            .selected_reachable_tiles()
+            .next()
+            .unwrap();
         let tick = app.world().resource_ref::<GameSession>().last_changed();
         let modal = app.world_mut().spawn(crate::ui::window::ModalWindow).id();
         app.world_mut()
@@ -1199,7 +1142,7 @@ mod tests {
                 .navy_battle()
                 .unwrap()
                 .units()
-                .any(|unit| unit.tile == tile)
+                .any(|unit| unit.tile() == Some(tile))
         );
         Ok(())
     }

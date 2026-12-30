@@ -47,28 +47,6 @@ impl Battle {
         Ok(idx)
     }
 
-    pub(super) fn selected_unit_reachable_hexes(
-        &self,
-        active_nation: NationId,
-    ) -> Vec<TacticalHex> {
-        let Ok(idx) = self.selected_unit_for_action(active_nation) else {
-            return Vec::new();
-        };
-        if self.live && self.units[idx].tile < 0 {
-            return Vec::new();
-        }
-        (0..TACTICAL_TILE_COUNT as i32)
-            .filter(|&tile| {
-                if self.live {
-                    self.movement.cost(tile) > 0
-                } else {
-                    self.can_deploy(tile)
-                }
-            })
-            .filter_map(TacticalHex::from_index)
-            .collect()
-    }
-
     // TTacticalBattle::DispatchTacticalActionByHoverStateIndex uses the same
     // decision as GetTileCursor. A wall can be walkable at a defender's gun
     // slot, but a legal bombardment takes precedence over movement.

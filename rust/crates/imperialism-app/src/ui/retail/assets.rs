@@ -165,7 +165,11 @@ impl RetailUiAssets<'_> {
     }
 
     fn load_picture(&mut self, key: RetailImageKey) -> Handle<Image> {
-        load_retail_image(
+        // Borrowing either ResMut mutably would mark a cache hit as a change.
+        if let Some(handle) = self.handles.0.get(&key) {
+            return handle.clone();
+        }
+        insert_retail_image(
             key,
             &self.text.retail_assets,
             &mut self.images,
@@ -175,15 +179,12 @@ impl RetailUiAssets<'_> {
     }
 }
 
-fn load_retail_image(
+fn insert_retail_image(
     key: RetailImageKey,
     retail_assets: &RetailAssetsResource,
     images: &mut Assets<Image>,
     picture_handles: &mut RetailPictureHandles,
 ) -> Result<Handle<Image>, RetailPictureError> {
-    if let Some(handle) = picture_handles.0.get(&key) {
-        return Ok(handle.clone());
-    }
     let image = match key {
         RetailImageKey::Opaque(picture_id) => {
             let bytes = retail_assets.assets().picture(picture_id)?;
@@ -248,7 +249,7 @@ fn load_template_image(
     Ok(context.entity.world_scope(|world| {
         world.resource_scope(|world, mut handles: Mut<RetailPictureHandles>| {
             world.resource_scope(|world, mut images: Mut<Assets<Image>>| {
-                load_retail_image(
+                insert_retail_image(
                     key,
                     world.resource::<RetailAssetsResource>(),
                     &mut images,
@@ -270,6 +271,27 @@ mod tests {
     use super::*;
 
     use bevy::ecs::system::SystemState;
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn cached_pictures_leave_images_and_handles_unchanged() -> anyhow::Result<()> {
+        let mut app = crate::ui::test_support::retail_app(crate::AppState::LandBattle)?;
+        let world = app.world_mut();
+        let mut state = SystemState::<RetailUiAssets>::new(world);
+        let pictures = |assets: &mut RetailUiAssets| {
+            [
+                assets.picture(PictureId::new(580)),
+                assets.keyed_picture(PictureId::new(0xee2), 0x10),
+                assets.bottom_left_keyed_picture(PictureId::new(0xee2)),
+            ]
+        };
+        let loaded = pictures(&mut state.get_mut(world).unwrap());
+        let mut assets = state.get_mut(world).unwrap();
+        assert_eq!(pictures(&mut assets), loaded);
+        assert!(!assets.images.is_changed());
+        assert!(!assets.handles.is_changed());
+        Ok(())
+    }
 
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
