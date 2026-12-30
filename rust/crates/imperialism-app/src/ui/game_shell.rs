@@ -1,3 +1,5 @@
+mod flag_menu;
+
 use super::linger::bind_linger_dialog;
 use crate::AppState;
 use crate::RetailAssetsResource;
@@ -8,6 +10,7 @@ use crate::ui::hover_help::HoverHelpText;
 use crate::ui::map_help;
 use crate::ui::query_floater::bind_query_floater_control;
 use crate::ui::retail::{RetailTextAssets, RetailTree};
+use crate::ui::session::screen_accepts_input;
 use crate::ui::strategic_map::{StrategicMapSession, StrategicSelection};
 use bevy::input::{ButtonState, keyboard::KeyboardInput};
 use bevy::input_focus::FocusedInput;
@@ -29,6 +32,7 @@ pub(crate) struct GameShellPlugin;
 impl Plugin for GameShellPlugin {
     fn build(&self, app: &mut App) {
         map_help::register(app);
+        flag_menu::register(app);
         // All navigation routes (map controls, keyboard and screen-to-screen
         // transitions) record the same visit once the destination is entered.
         for (state, screen) in [
@@ -47,8 +51,7 @@ impl Plugin for GameShellPlugin {
             );
         }
         app.add_observer(
-            game_window_key
-                .run_if(super::window::no_modal.and_then(resource_exists::<GameSession>)),
+            game_window_key.run_if(screen_accepts_input().and_then(resource_exists::<GameSession>)),
         );
         app.add_systems(
             Update,
@@ -219,7 +222,22 @@ fn game_window_key(
     }
 }
 
-pub(super) fn open_management_screen(
+pub(super) fn bind_management_control(
+    commands: &mut Commands,
+    entity: Entity,
+    destination: AppState,
+) {
+    let open =
+        move |_: On<Activate>, session: Res<GameSession>, mut next: ResMut<NextState<AppState>>| {
+            open_management_screen(&session, destination, &mut next);
+        };
+    commands
+        .entity(entity)
+        .remove::<InteractionDisabled>()
+        .observe(open.run_if(screen_accepts_input()));
+}
+
+fn open_management_screen(
     session: &GameSession,
     destination: AppState,
     next_state: &mut NextState<AppState>,
@@ -243,33 +261,21 @@ pub(crate) fn bind_native_game_screen_nav(
 ) {
     let query = query_floater.then(|| bind_query_floater_control(commands, root, tree));
     let toolbar = tree.find(root, toolbar_tag);
-    let trade = tree.find(toolbar, TRADE);
-    let transport = tree.find(toolbar, fourcc!("tran"));
-    let city = tree.find(toolbar, fourcc!("city"));
-    let diplomacy = tree.find(toolbar, fourcc!("dipl"));
-    for (entity, destination) in [
-        (trade, AppState::Trade),
-        (transport, AppState::Transport),
-        (city, AppState::City),
-        (diplomacy, AppState::Diplomacy),
+    for (tag, destination) in [
+        (TRADE, AppState::Trade),
+        (fourcc!("tran"), AppState::Transport),
+        (fourcc!("city"), AppState::City),
+        (fourcc!("dipl"), AppState::Diplomacy),
     ] {
+        let entity = tree.find(toolbar, tag);
         if destination == current {
             commands
                 .entity(entity)
                 .insert((Checked, InteractionDisabled));
             continue;
         }
-        commands
-            .entity(entity)
-            .remove::<Checked>()
-            .remove::<InteractionDisabled>()
-            .observe(
-                move |_: On<Activate>,
-                      session: Res<GameSession>,
-                      mut next_state: ResMut<NextState<AppState>>| {
-                    open_management_screen(&session, destination, &mut next_state);
-                },
-            );
+        commands.entity(entity).remove::<Checked>();
+        bind_management_control(commands, entity, destination);
     }
     if let Some(leave_toolbar_tag) = leave_toolbar_tag {
         let toolbar = tree.find(root, leave_toolbar_tag);
@@ -277,17 +283,16 @@ pub(crate) fn bind_native_game_screen_nav(
         commands
             .entity(root)
             .insert(GameNavigation::Management { end: leave });
+        let return_to_map = |_: On<Activate>, mut next: ResMut<NextState<AppState>>| {
+            next.set(AppState::StrategicMap);
+        };
         commands
             .entity(leave)
             .remove::<InteractionDisabled>()
-            .observe(
-                |_: On<Activate>, mut next_state: ResMut<NextState<AppState>>| {
-                    next_state.set(AppState::StrategicMap);
-                },
-            );
+            .observe(return_to_map.run_if(screen_accepts_input()));
     } else if current == AppState::StrategicMap {
         let flag = tree.find(root, fourcc!("Flag"));
-        super::load_save::bind_open_flag_menu(commands, flag);
+        flag_menu::bind_open_control(commands, flag);
         commands.entity(root).insert(GameNavigation::Map {
             flag,
             query: query.expect("the strategic map has a query floater"),

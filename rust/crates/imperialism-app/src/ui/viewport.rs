@@ -15,7 +15,7 @@ pub(crate) struct RetailViewportPlugin;
 
 impl Plugin for RetailViewportPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, (maximize_window, spawn_chrome_backdrop))
+        app.add_systems(Startup, spawn_chrome_backdrop)
             .add_systems(Update, apply_game_resolution)
             .add_systems(PostUpdate, center_retail_views.before(UiSystems::Prepare));
     }
@@ -23,33 +23,37 @@ impl Plugin for RetailViewportPlugin {
 
 fn apply_game_resolution(
     prefs: Res<super::GamePreferences>,
-    primary: Single<&Monitor, With<PrimaryMonitor>>,
-    mut window: Single<&mut Window, With<PrimaryWindow>>,
-    mut applied: Local<Option<bool>>,
+    monitors: Query<(Ref<Monitor>, Ref<PrimaryMonitor>)>,
+    primary: Single<(&mut Window, Ref<PrimaryWindow>)>,
 ) {
-    if *applied == Some(prefs.auto_resolution) {
-        return;
-    }
-    *applied = Some(prefs.auto_resolution);
-    if prefs.auto_resolution {
-        if let Some(mode) = primary
+    let (mut window, marker) = primary.into_inner();
+    let new_window = window.is_added() || marker.is_added();
+    // Both primary markers can move independently of the preference.
+    let mode = if prefs.auto_resolution
+        && let Ok((monitor, marker)) = monitors.single()
+    {
+        if !new_window && !prefs.is_changed() && !monitor.is_changed() && !marker.is_added() {
+            return;
+        }
+        monitor
             .video_modes
             .iter()
             .find(|mode| mode.physical_size == UVec2::new(640, 480) && mode.bit_depth >= 8)
-        {
-            window.mode = WindowMode::Fullscreen(
-                MonitorSelection::Primary,
-                VideoModeSelection::Specific(*mode),
-            );
-        }
+            .map_or(WindowMode::Windowed, |mode| {
+                WindowMode::Fullscreen(
+                    MonitorSelection::Primary,
+                    VideoModeSelection::Specific(*mode),
+                )
+            })
     } else {
-        window.mode = WindowMode::Windowed;
-        window.set_maximized(true);
+        WindowMode::Windowed
+    };
+    if new_window || window.mode != mode {
+        window.mode = mode;
+        if mode == WindowMode::Windowed {
+            window.set_maximized(true);
+        }
     }
-}
-
-fn maximize_window(mut window: Single<&mut Window, With<PrimaryWindow>>) {
-    window.set_maximized(true);
 }
 
 fn spawn_chrome_backdrop(
@@ -111,6 +115,92 @@ fn center_retail_views(
 mod tests {
     use super::*;
     use crate::ui::window::ModalWindow;
+    use bevy::window::VideoMode;
+
+    #[test]
+    fn auto_resolution_follows_the_primary_monitor_and_window() {
+        let mut app = App::new();
+        app.init_resource::<crate::ui::GamePreferences>()
+            .add_systems(Update, apply_game_resolution);
+        let window = app
+            .world_mut()
+            .spawn((Window::default(), PrimaryWindow))
+            .id();
+        let mut windows = app
+            .world_mut()
+            .query_filtered::<&Window, With<PrimaryWindow>>();
+        let mut current_mode = |app: &mut App| {
+            app.update();
+            windows.single(app.world()).unwrap().mode
+        };
+        let mode = VideoMode {
+            physical_size: UVec2::new(640, 480),
+            bit_depth: 32,
+            refresh_rate_millihertz: 60_000,
+        };
+        let fullscreen = WindowMode::Fullscreen(
+            MonitorSelection::Primary,
+            VideoModeSelection::Specific(mode),
+        );
+        let display = Monitor {
+            name: None,
+            physical_height: 1080,
+            physical_width: 1920,
+            physical_position: IVec2::ZERO,
+            refresh_rate_millihertz: None,
+            scale_factor: 1.0,
+            video_modes: Vec::new(),
+        };
+        let first = app
+            .world_mut()
+            .spawn((display.clone(), PrimaryMonitor))
+            .id();
+        let second = app
+            .world_mut()
+            .spawn(Monitor {
+                video_modes: vec![mode],
+                ..display
+            })
+            .id();
+        assert_eq!(current_mode(&mut app), WindowMode::Windowed);
+
+        app.world_mut().entity_mut(first).remove::<PrimaryMonitor>();
+        app.world_mut().entity_mut(second).insert(PrimaryMonitor);
+        assert_eq!(current_mode(&mut app), fullscreen);
+
+        app.world_mut().despawn(window);
+        let window = app
+            .world_mut()
+            .spawn((Window::default(), PrimaryWindow))
+            .id();
+        assert_eq!(current_mode(&mut app), fullscreen);
+
+        app.world_mut()
+            .resource_mut::<crate::ui::GamePreferences>()
+            .auto_resolution = false;
+        assert_eq!(current_mode(&mut app), WindowMode::Windowed);
+        app.world_mut()
+            .resource_mut::<crate::ui::GamePreferences>()
+            .auto_resolution = true;
+        assert_eq!(current_mode(&mut app), fullscreen);
+
+        app.world_mut()
+            .get_mut::<Monitor>(second)
+            .unwrap()
+            .video_modes
+            .clear();
+        assert_eq!(current_mode(&mut app), WindowMode::Windowed);
+        let changed = |app: &App| {
+            app.world()
+                .entity(window)
+                .get_ref::<Window>()
+                .unwrap()
+                .last_changed()
+        };
+        let last = changed(&app);
+        app.update();
+        assert_eq!(changed(&app), last);
+    }
 
     #[test]
     fn center_new_roots_and_resize_without_invalidating_idle_layout() {

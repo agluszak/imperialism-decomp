@@ -1,6 +1,6 @@
 use super::generated;
 use super::retail::RetailTree;
-use super::session::Briefings;
+use super::session::{Briefings, screen_accepts_input};
 use super::window::CaptionedWindowParts;
 use super::{GamePreferences, GameSession, RetailUiAssets};
 use crate::{AppState, RetailAssetsResource};
@@ -78,7 +78,12 @@ pub(crate) fn register(app: &mut App) {
         )
         .add_systems(
             Update,
-            (open_help, bind_added_help, project_map_help).chain(),
+            (
+                open_help.run_if(resource_exists::<HelpRequest>),
+                bind_added_help.run_if(any_match_filter::<Added<PendingMapHelp>>),
+                project_map_help.run_if(any_match_filter::<Changed<MapHelpView>>),
+            )
+                .chain(),
         );
 }
 
@@ -142,13 +147,12 @@ struct PendingMapHelp(HelpSet);
 
 fn open_help(
     mut commands: Commands,
-    request: Option<Res<HelpRequest>>,
+    request: Res<HelpRequest>,
     state: Res<State<AppState>>,
     session: Option<Res<GameSession>>,
     mut briefings: ResMut<Briefings>,
     mut views: Query<&mut MapHelpView>,
 ) {
-    let Some(request) = request else { return };
     commands.remove_resource::<HelpRequest>();
     let turn = session
         .as_ref()
@@ -243,16 +247,7 @@ fn bind_added_help(
         let previous = tree.find(root, fourcc!("prev"));
         let next = tree.find(root, fourcc!("next"));
         let toggle = tree.find(root, fourcc!("togl"));
-        for entity in topics {
-            commands.entity(entity).insert((
-                UiButton,
-                Pickable::default(),
-                Text::default(),
-                TextColor(LINK_BLUE),
-                Underline,
-            ));
-        }
-        for entity in [previous, next] {
+        for entity in topics.into_iter().chain([previous, next]) {
             commands.entity(entity).insert((
                 UiButton,
                 Pickable::default(),
@@ -287,47 +282,11 @@ fn bind_added_help(
             toggle,
         };
 
-        for (index, entity) in topics.into_iter().enumerate() {
-            commands.entity(entity).observe(
-                move |_: On<Activate>, mut views: Query<&mut MapHelpView>| {
-                    let Ok(mut view) = views.get_mut(root) else {
-                        return;
-                    };
-                    if index < view.set.topic_count {
-                        view.topic = Some(index);
-                    }
-                },
-            );
-        }
-        commands.entity(toggle).observe(
-            move |_: On<Activate>, mut views: Query<&mut MapHelpView>| {
-                let Ok(mut view) = views.get_mut(root) else {
-                    return;
-                };
-                view.topic = None;
-            },
+        commands.spawn(
+            Observer::new(on_help_link)
+                .with_entities(topics.into_iter().chain([previous, next, toggle]))
+                .run_if(screen_accepts_input()),
         );
-        for (entity, forward) in [(previous, false), (next, true)] {
-            commands.entity(entity).observe(
-                move |_: On<Activate>,
-                      briefings: Res<Briefings>,
-                      mut views: Query<&mut MapHelpView>| {
-                    let Ok(mut view) = views.get_mut(root) else {
-                        return;
-                    };
-                    let group = if forward {
-                        view.set.next
-                    } else {
-                        view.set.previous
-                    };
-                    // THelpPicture follows the links without marking the page as shown.
-                    if let Some(set) = group.and_then(|id| briefings.0.get(id)) {
-                        view.set = set;
-                        view.topic = None;
-                    }
-                },
-            );
-        }
 
         commands
             .entity(tree.find(root, fourcc!("more")))
@@ -339,20 +298,50 @@ fn bind_added_help(
     }
 }
 
+fn on_help_link(
+    activate: On<Activate>,
+    mut view: Single<&mut MapHelpView>,
+    visibility: Query<&Visibility>,
+    briefings: Res<Briefings>,
+) {
+    // A hidden button can retain keyboard focus. Also check the active page
+    // because several activations may arrive before the next projection.
+    let link = activate.entity;
+    if *visibility.get(link).expect("bound help link") == Visibility::Hidden {
+        return;
+    }
+    if view.topic.is_some() {
+        if link == view.toggle {
+            view.topic = None;
+        }
+        return;
+    }
+    if let Some(index) = view.topics.iter().position(|&entity| entity == link) {
+        if index < view.set.topic_count {
+            view.topic = Some(index);
+        }
+        return;
+    }
+    let group = if link == view.previous {
+        view.set.previous
+    } else if link == view.next {
+        view.set.next
+    } else {
+        return;
+    };
+    // THelpPicture follows the links without marking the page as shown.
+    if let Some(set) = group.and_then(|id| briefings.0.get(id)) {
+        view.set = set;
+    }
+}
+
 fn project_map_help(
-    views: Query<Ref<MapHelpView>>,
+    view: Single<&MapHelpView>,
     assets: Res<RetailAssetsResource>,
     mut texts: Query<&mut Text>,
     mut visibilities: Query<&mut Visibility>,
     mut scrolls: Query<&mut ScrollPosition>,
 ) {
-    let Ok(view_ref) = views.single() else {
-        return;
-    };
-    if !view_ref.is_added() && !view_ref.is_changed() {
-        return;
-    }
-    let view = view_ref.into_inner();
     if let Some(topic) = view.topic {
         let group = view.set.group;
         texts.get_mut(view.subject).expect("bound help subject").0 =
@@ -430,6 +419,43 @@ fn set_text(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn hidden_help_links_cannot_change_a_topic_or_reset_its_scroll() -> anyhow::Result<()> {
+        let mut app = crate::ui::test_support::retail_app(AppState::StrategicMap)?;
+        register(&mut app);
+        spawn(&mut app.world_mut().commands(), AppState::StrategicMap);
+        app.update();
+        let mut views = app.world_mut().query::<&MapHelpView>();
+        let view = views.single(app.world())?;
+        let (topic, toggle, next, scroll) = (view.topics[0], view.toggle, view.next, view.scroll);
+        assert_eq!(view.set.group, 3010);
+
+        app.world_mut().trigger(Activate { entity: topic });
+        app.update();
+        assert_eq!(views.single(app.world())?.topic, Some(0));
+        app.world_mut().get_mut::<ScrollPosition>(scroll).unwrap().y = 24.0;
+        // A button can still receive keyboard activation after it has been hidden.
+        for entity in [topic, next] {
+            assert_eq!(
+                app.world().get::<Visibility>(entity),
+                Some(&Visibility::Hidden)
+            );
+            app.world_mut().trigger(Activate { entity });
+            app.update();
+            let view = views.single(app.world())?;
+            assert_eq!((view.set.group, view.topic), (3010, Some(0)));
+            assert_eq!(app.world().get::<ScrollPosition>(scroll).unwrap().y, 24.0);
+        }
+        for entity in [toggle, next] {
+            app.world_mut().trigger(Activate { entity });
+            app.update();
+        }
+        let view = views.single(app.world())?;
+        assert_eq!((view.set.group, view.topic), (3020, None));
+        Ok(())
+    }
 
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]

@@ -1,15 +1,23 @@
 use super::generated;
-use super::retail::{RetailTree, RetailUiAssets};
-use crate::{AppState, ReturnTo};
+use super::retail::{RetailTextAssets, RetailTree};
+use super::session::screen_accepts_input;
+use crate::AppState;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button};
 use imperialism_formats::{RetailTextStylePreset, StringResourceId, fourcc};
 
 #[derive(Component)]
-struct CreditsRoot {
-    second_page: bool,
+struct CreditsRoot;
+
+#[derive(Component)]
+enum CreditsPage {
+    First([Entity; 2]),
+    Second,
 }
+
+#[derive(Component)]
+struct AdvanceCredits;
 
 pub(crate) struct CreditsPlugin;
 
@@ -19,99 +27,113 @@ impl Plugin for CreditsPlugin {
             OnEnter(AppState::Credits),
             (spawn_credits, bind_credits).chain(),
         )
-        .add_systems(
-            Update,
-            sync_credits_page.run_if(in_state(AppState::Credits)),
-        )
-        .add_systems(OnExit(AppState::Credits), super::session::clear_return_to);
+        .add_systems(Update, advance_credits.run_if(in_state(AppState::Credits)));
     }
 }
 
 fn spawn_credits(mut commands: Commands) {
-    let root = commands.spawn_scene(generated::linger_4175()).id();
-    commands.entity(root).insert((
-        CreditsRoot { second_page: false },
-        DespawnOnExit(AppState::Credits),
-    ));
+    commands
+        .spawn_scene(generated::linger_4175())
+        .insert((CreditsRoot, DespawnOnExit(AppState::Credits)));
 }
 
 fn bind_credits(
     mut commands: Commands,
     root: Single<Entity, Added<CreditsRoot>>,
     tree: RetailTree,
+    assets: RetailTextAssets,
 ) {
+    let view = tree.view(*root);
+    let columns = [fourcc!("cred"), fourcc!("cre2")].map(|tag| view.find(tag));
+    let (font, layout, height, _) = assets.text_style(RetailTextStylePreset::explicit(3, 0, 12, 0));
+    // TCreditsPicture::SetTextFromUiStringResourceId uses flat LoadStringA IDs.
+    for (column, id) in columns.into_iter().zip([0xfb0, 0xfb1]) {
+        commands.entity(column).remove::<TextShadow>().insert((
+            Text::new(assets.string(StringResourceId::new(id))),
+            font.clone(),
+            layout,
+            height,
+            TextColor(assets.palette_color(0x13)),
+        ));
+    }
+    // Multiple activations in one frame must not skip the second page.
+    let advance = |event: On<Activate>, mut commands: Commands| {
+        commands.entity(event.entity).insert(AdvanceCredits);
+    };
     commands
-        .entity(tree.find(*root, fourcc!("main")))
-        .insert(Button)
-        .observe(on_credits_activate)
+        .entity(view.find(fourcc!("main")))
+        .insert((Button, CreditsPage::First(columns)))
+        .observe(advance.run_if(screen_accepts_input()))
         .remove::<InteractionDisabled>();
 }
 
-fn sync_credits_page(
+fn advance_credits(
     mut commands: Commands,
-    roots: Query<(Entity, &CreditsRoot), Changed<CreditsRoot>>,
-    tree: RetailTree,
-    mut assets: RetailUiAssets,
+    request: Single<(Entity, &CreditsPage), With<AdvanceCredits>>,
+    assets: Res<crate::RetailAssetsResource>,
+    mut next: ResMut<NextState<AppState>>,
 ) {
-    for (root, screen) in &roots {
-        fill_credits_page(&mut commands, &mut assets, root, &tree, screen.second_page);
-    }
-}
-
-fn fill_credits_page(
-    commands: &mut Commands,
-    assets: &mut RetailUiAssets,
-    root: Entity,
-    tree: &RetailTree,
-    second_page: bool,
-) {
-    // `TCreditsPicture::SetTextFromUiStringResourceId`: LoadStringA ids 0xfb0..0xfb3.
-    let (left_id, right_id) = if second_page {
-        (0xfb2, 0xfb3)
-    } else {
-        (0xfb0, 0xfb1)
+    let (button, page) = request.into_inner();
+    commands.entity(button).remove::<AdvanceCredits>();
+    let CreditsPage::First(columns) = *page else {
+        next.set(AppState::StrategicMap);
+        return;
     };
-    let (font, layout, line_height, _) =
-        assets.text_style(RetailTextStylePreset::explicit(3, 0, 12, 0));
-    let color = TextColor(assets.palette_color(0x13));
-    let shadow = second_page.then_some(TextShadow {
-        offset: Vec2::ONE,
-        color: assets.palette_color(0xd2),
-    });
-    for (tag, string_id) in [(fourcc!("cred"), left_id), (fourcc!("cre2"), right_id)] {
-        let mut entity = commands.entity(tree.find(root, tag));
-        entity.insert((
-            Text::new(string_from_id(assets, string_id)),
-            font.clone(),
-            layout,
-            line_height,
-            color,
+    for (column, id) in columns.into_iter().zip([0xfb2, 0xfb3]) {
+        commands.entity(column).insert((
+            Text::new(assets.string(StringResourceId::new(id))),
+            TextShadow {
+                offset: Vec2::ONE,
+                color: assets.palette_color(0xd2),
+            },
         ));
-        if let Some(shadow) = shadow {
-            entity.insert(shadow);
-        } else {
-            entity.remove::<TextShadow>();
+    }
+    commands.entity(button).insert(CreditsPage::Second);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn repeated_activation_still_displays_both_pages_before_returning_to_the_map()
+    -> anyhow::Result<()> {
+        let mut app = crate::ui::test_support::retail_app(AppState::Credits)?;
+        crate::ui::insert_game_session_world(
+            app.world_mut(),
+            crate::ui::test_support::beginning_of_game(),
+        );
+        app.add_plugins(CreditsPlugin);
+        app.update();
+        let (button, CreditsPage::First(columns)) = app
+            .world_mut()
+            .query::<(Entity, &CreditsPage)>()
+            .single(app.world())?
+        else {
+            panic!("credits start on the first page");
+        };
+        let columns = *columns;
+        for (page, ids) in [[0xfb0, 0xfb1], [0xfb2, 0xfb3]].into_iter().enumerate() {
+            let assets = app.world().resource::<crate::RetailAssetsResource>();
+            for (column, id) in columns.into_iter().zip(ids) {
+                assert_eq!(
+                    app.world().get::<Text>(column).unwrap().0,
+                    assets.string(StringResourceId::new(id))
+                );
+                assert_eq!(app.world().get::<TextShadow>(column).is_some(), page == 1);
+            }
+            for _ in 0..2 {
+                app.world_mut().trigger(Activate { entity: button });
+            }
+            app.update();
+            app.update();
         }
+        assert_eq!(
+            *app.world().resource::<State<AppState>>().get(),
+            AppState::StrategicMap
+        );
+        assert!(app.world().get_entity(button).is_err());
+        Ok(())
     }
-}
-
-fn string_from_id(assets: &RetailUiAssets, string_id: i16) -> String {
-    // `LoadUiStringResourceById` is LoadStringA(id); the flat id is the final resource id.
-    assets.string(StringResourceId::new(string_id as u16))
-}
-
-fn on_credits_activate(
-    _activate: On<Activate>,
-    mut roots: Query<&mut CreditsRoot>,
-    returning: Res<ReturnTo>,
-    mut next_state: ResMut<NextState<AppState>>,
-) {
-    let Ok(mut root) = roots.single_mut() else {
-        return;
-    };
-    if root.second_page {
-        next_state.set(returning.0);
-        return;
-    }
-    root.second_page = true;
 }

@@ -19,7 +19,8 @@ pub(crate) enum AppState {
     MainMenu,
     RandomSetup,
     ScenarioSetup,
-    LoadSave,
+    LoadGame,
+    SaveGame,
     CitySite,
     TownNaming,
     StrategicMap,
@@ -43,11 +44,6 @@ pub(crate) enum AppState {
     Credits,
     Preferences,
 }
-
-/// Screen restored when leaving an overlay such as Credits, Preferences,
-/// Load/Save.
-#[derive(Resource, Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) struct ReturnTo(pub(crate) AppState);
 
 #[derive(Resource, Clone)]
 pub(crate) struct RetailAssetsResource(RetailAssets);

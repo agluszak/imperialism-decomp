@@ -1,6 +1,7 @@
 use super::GamePreferences;
 use super::strategic_map::StrategicMapSession;
-use crate::{AppState, ReturnTo};
+use super::window::no_modal;
+use crate::AppState;
 use bevy::ecs::system::SystemParam;
 use bevy::ecs::world::World;
 use bevy::prelude::*;
@@ -28,6 +29,25 @@ pub(crate) struct GameCatalog(pub GameData);
 #[derive(Resource, Debug, PartialEq)]
 pub(crate) struct GameSession {
     pub(crate) game: GameState,
+}
+
+/// Preferences and Load can be opened from either menu. Only the flag
+/// menu has a running game to return to.
+pub(super) fn menu_destination(session: Option<&GameSession>) -> AppState {
+    if session.is_some() {
+        AppState::StrategicMap
+    } else {
+        AppState::MainMenu
+    }
+}
+
+/// Controls remain alive until Bevy applies the first requested transition.
+pub(super) fn no_pending_transition(next: Res<NextState<AppState>>) -> bool {
+    matches!(*next, NextState::Unchanged)
+}
+
+pub(super) fn screen_accepts_input() -> impl SystemCondition<()> {
+    no_modal.and_then(no_pending_transition)
 }
 
 /// Saved city-dialog positions. Presentation only; not gameplay.
@@ -204,8 +224,4 @@ impl TurnNavigation<'_, '_> {
         }
         Some(screen)
     }
-}
-
-pub(crate) fn clear_return_to(mut commands: Commands) {
-    commands.remove_resource::<ReturnTo>();
 }

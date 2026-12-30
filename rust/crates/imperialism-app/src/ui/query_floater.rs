@@ -41,7 +41,7 @@ pub(crate) fn bind_query_floater_control(
     commands
         .entity(query)
         .remove::<InteractionDisabled>()
-        .observe(on_open_query_floater);
+        .observe(on_open_query_floater.run_if(super::session::screen_accepts_input()));
     query
 }
 
