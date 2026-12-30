@@ -1,6 +1,5 @@
 use super::*;
 use crate::military::NavalAggressionTable;
-use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
 /// Strategic fleets handed to retail's modal naval battle view.
@@ -254,16 +253,7 @@ impl GameState {
             );
             let in_port = self.is_port_zone(zone);
             for nation in MajorNationId::all() {
-                let ships = self
-                    .ships
-                    .iter()
-                    .filter_map(|(&id, ship)| {
-                        (self.task_force_of_ship(id).is_none()
-                            && ship.location == zone
-                            && ship.nation == nation.nation())
-                        .then_some(id)
-                    })
-                    .collect::<Vec<_>>();
+                let ships: Vec<_> = self.loose_ships_at(zone, nation.nation()).collect();
                 if in_port {
                     let (damaged, ready): (Vec<_>, Vec<_>) = ships.into_iter().partition(|ship| {
                         let ship = self.ship(*ship).expect("unordered ship exists");
@@ -1054,7 +1044,7 @@ impl GameState {
             .filter_map(|(id, ship)| {
                 (ship.nation == nation && !assigned.contains(&id)).then_some(id)
             })
-            .reduce(|candidate, ship| self.finest_ship(ship, candidate));
+            .max_by_key(|&ship| self.flagship_rank(ship));
         if let Some(replacement) = replacement {
             let force = self.task_force_of_ship(replacement);
             self.admirals
@@ -1247,19 +1237,25 @@ impl GameState {
         self.prune_inactive_ships(force);
     }
 
-    fn prune_inactive_ships(&mut self, force: TaskForceId) {
-        let Some(force_state) = self.task_force_mut(force) else {
-            return;
-        };
-        let ships = force_state.ships.clone();
-        let mut kept = IndexMap::new();
-        for (ship, selected) in ships {
-            if selected {
-                kept.insert(ship, true);
-            }
+    /// TTaskForce::FreeAvailables keeps the selected ships in their existing order.
+    pub(super) fn prune_inactive_ships(&mut self, force: TaskForceId) {
+        if let Some(entry) = self.task_force_mut(force) {
+            entry.ships.retain(|_, selected| *selected);
+            self.elect_task_force_flagship(force);
         }
-        force_state.ships = kept;
-        self.elect_task_force_flagship(force);
+    }
+
+    pub(super) fn loose_ships_at(
+        &self,
+        zone: OceanZoneId,
+        nation: NationId,
+    ) -> impl Iterator<Item = ShipId> + '_ {
+        self.ships_in_retail_order().filter_map(move |(id, ship)| {
+            (ship.location == zone
+                && ship.nation == nation
+                && self.task_force_of_ship(id).is_none())
+            .then_some(id)
+        })
     }
 
     pub(super) fn demand_exclusive_task_force(&mut self, ship: ShipId) -> TaskForceId {
@@ -1311,115 +1307,68 @@ impl GameState {
         id
     }
 
+    /// TTaskForce::Add inserts before the first ship in the same or a higher
+    /// toolbar slot. MaxOut visits newest ships first, so ties end up oldest first.
     pub(super) fn reassign_ship_to_force(&mut self, ship: ShipId, force: TaskForceId) {
-        if let Some(previous) = self.task_force_of_ship(ship)
-            && previous != force
-        {
+        if let Some(previous) = self.task_force_of_ship(ship) {
+            if previous == force {
+                return;
+            }
             self.remove_ship_from_force(ship, previous);
         }
-        let Some(force_state) = self.task_force(force) else {
+        let Some(entry) = self.task_force(force) else {
             return;
         };
-        let added = !force_state.ships.contains_key(&ship);
-        if added {
-            self.task_force_mut(force)
-                .expect("task force remains present")
-                .ships
-                .insert(ship, true);
-        }
-        if added {
-            self.consider_task_force_flagship(force, ship);
-        }
+        let slot = |id: &ShipId| NAVY_DESCRIPTORS[self.ships[id].ship_type].toolbar_class;
+        let incoming = slot(&ship);
+        let index = entry
+            .ships
+            .keys()
+            .position(|id| slot(id) >= incoming)
+            .unwrap_or(entry.ships.len());
+        let flagship = entry
+            .flagship
+            .into_iter()
+            .chain([ship])
+            .max_by_key(|&id| self.flagship_rank(id));
+        let entry = &mut self.task_forces[&force];
+        entry.ships.shift_insert(index, ship, true);
+        entry.flagship = flagship;
     }
 
     pub(super) fn remove_ship_from_force(&mut self, ship: ShipId, force: TaskForceId) {
-        let was_flagship = self
-            .task_force(force)
-            .is_some_and(|force| force.flagship == Some(ship));
-        if let Some(force) = self.task_force_mut(force)
-            && force.ships.contains_key(&ship)
-        {
-            force.ships.shift_remove(&ship);
-        }
-        if was_flagship {
-            self.elect_task_force_flagship(force);
-        }
-    }
-
-    fn consider_task_force_flagship(&mut self, force: TaskForceId, ship: ShipId) {
-        let Some(current) = self.task_force(force).and_then(|force| force.flagship) else {
-            if let Some(force) = self.task_force_mut(force) {
-                force.flagship = Some(ship);
+        if let Some(entry) = self.task_force_mut(force) {
+            entry.ships.shift_remove(&ship);
+            if entry.flagship == Some(ship) {
+                self.elect_task_force_flagship(force);
             }
-            return;
-        };
-        let finest = self.finest_ship(ship, current);
-        self.task_force_mut(force)
-            .expect("task force exists")
-            .flagship = Some(finest);
+        }
     }
 
     pub(crate) fn elect_task_force_flagship(&mut self, force: TaskForceId) {
-        let Some(force_state) = self.task_force(force) else {
-            return;
-        };
-        let flagship = force_state
-            .ships
-            .iter()
-            .map(|(&ship, _)| ship)
-            .reduce(|candidate, ship| self.finest_ship(ship, candidate));
-        self.task_force_mut(force)
-            .expect("task force remains present")
-            .flagship = flagship;
+        if let Some(entry) = self.task_force(force) {
+            self.task_forces[&force].flagship = entry
+                .ships
+                .keys()
+                .copied()
+                .max_by_key(|&id| self.flagship_rank(id));
+        }
     }
 
-    fn finest_ship(&self, ship: ShipId, candidate: ShipId) -> ShipId {
-        let ship_admiral = self
+    fn flagship_rank(&self, id: ShipId) -> impl Ord {
+        let admiral = self
             .admirals
             .values()
-            .find(|admiral| admiral.ship == Some(ship));
-        let candidate_admiral = self
-            .admirals
-            .values()
-            .find(|admiral| admiral.ship == Some(candidate));
-        match (ship_admiral, candidate_admiral) {
-            (Some(left), Some(right)) if left.experience != right.experience => {
-                return if left.experience > right.experience {
-                    ship
-                } else {
-                    candidate
-                };
-            }
-            (Some(_), None) => return ship,
-            (None, Some(_)) => return candidate,
-            _ => {}
-        }
-        let ship_state = self.ship(ship).expect("flagship candidate exists");
-        let candidate_state = self.ship(candidate).expect("flagship candidate exists");
-        if ship_state.ship_type != candidate_state.ship_type {
-            return if ship_state.ship_type as u8 > candidate_state.ship_type as u8 {
-                ship
-            } else {
-                candidate
-            };
-        }
-        let ship_bucket = ship_state.experience / 100;
-        let candidate_bucket = candidate_state.experience / 100;
-        if ship_bucket != candidate_bucket {
-            return if ship_bucket > candidate_bucket {
-                ship
-            } else {
-                candidate
-            };
-        }
-        match ship_state.strength.cmp(&candidate_state.strength) {
-            std::cmp::Ordering::Greater => ship,
-            std::cmp::Ordering::Less => candidate,
-            // Retail's head-linked child order made a completely tied late
-            // arrival win. Runtime IDs preserve that creation tie-break without
-            // making task-force membership order a second source of truth.
-            std::cmp::Ordering::Equal => ship.max(candidate),
-        }
+            .find(|admiral| admiral.ship == Some(id));
+        let ship = &self.ships[&id];
+        // Keep the creation-order tie break independent of toolbar ordering.
+        (
+            admiral.map(|a| a.experience),
+            ship.ship_type.retail(),
+            ship.experience / 100,
+            ship.strength,
+            id,
+        )
     }
 
     pub(crate) fn free_task_force(&mut self, force: TaskForceId) {
@@ -1810,16 +1759,12 @@ mod tests {
             state.ships.keys().copied().collect::<Vec<_>>(),
             vec![ships[0], ships[2]]
         );
+        let survivors = state.task_force(force).expect("force survives");
         assert_eq!(
-            state.task_force(force).expect("force survives").ships,
+            survivors.ships().collect::<Vec<_>>(),
             [(ships[2], true), (ships[0], true)]
-                .into_iter()
-                .collect::<IndexMap<_, _>>()
         );
-        assert_eq!(
-            state.task_force(force).expect("force survives").flagship(),
-            Some(ships[2])
-        );
+        assert_eq!(survivors.flagship(), Some(ships[2]));
         assert_eq!(
             state.admirals.values().next().map(|admiral| admiral.ship),
             Some(Some(ships[0]))
