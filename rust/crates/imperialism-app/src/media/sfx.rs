@@ -19,6 +19,10 @@ const SOUND_VOLUME_SCALE: f32 = 100.0;
 #[derive(Component)]
 struct SoundEffect;
 
+/// Per-button clickSoundId. Buttons without an override use the shared UI click.
+#[derive(Component, Clone, Copy)]
+pub(crate) struct ButtonClickSound(pub SoundId);
+
 #[derive(Resource, Default)]
 pub(crate) struct RetailAudioHandles(HashMap<SoundId, Handle<AudioSource>>);
 
@@ -87,14 +91,17 @@ fn play_cached_or_retail_sound(
 
 pub(crate) fn on_picture_button_activate(
     activate: On<Activate>,
-    buttons: Query<(), With<Button>>,
+    buttons: Query<Option<&ButtonClickSound>, With<Button>>,
     mut commands: Commands,
     mut audio: RetailAudioAssets,
 ) {
-    if !buttons.contains(activate.entity) {
+    let Ok(sound) = buttons.get(activate.entity) else {
         return;
-    }
-    audio.play(&mut commands, SoundId::UI_CLICK);
+    };
+    audio.play(
+        &mut commands,
+        sound.map_or(SoundId::UI_CLICK, |sound| sound.0),
+    );
 }
 
 fn audio_source(
@@ -205,6 +212,28 @@ mod tests {
         seed_click(app.world_mut());
         play_click(&mut app, 50);
         assert_eq!(spawned_volumes(app.world_mut()), [0.5]);
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn button_click_override_replaces_the_default_wave() -> anyhow::Result<()> {
+        let mut app = crate::ui::test_support::retail_app(AppState::Diplomacy)?;
+        let world = app.world_mut();
+        let wave = SoundId::new(5000);
+        let button = world.spawn((Button, ButtonClickSound(wave))).id();
+        world.trigger(Activate { entity: button });
+        world.flush();
+        let mut playing = world.query_filtered::<&AudioPlayer, With<SoundEffect>>();
+        let player = playing.single(world)?;
+        assert_eq!(player.0, world.resource::<RetailAudioHandles>().0[&wave]);
+
+        world.entity_mut(button).remove::<ButtonClickSound>();
+        world.trigger(Activate { entity: button });
+        world.flush();
+        let default = &world.resource::<RetailAudioHandles>().0[&SoundId::UI_CLICK];
+        assert_eq!(playing.iter(world).count(), 2);
+        assert!(playing.iter(world).any(|player| &player.0 == default));
+        Ok(())
     }
 
     #[test]

@@ -90,7 +90,27 @@ pub(super) fn spawn_council_map(
     let countries = NationId::all().filter(|&nation| origins[nation].is_some());
     spawn_diplomacy_nation_labels(commands, assets, map, game, countries);
 
-    // DrawVoteNuggets follows DrawNames. Keep province order even for overlapping flags.
+    spawn_vote_flags(commands, assets, map, game, visible_tier);
+}
+
+// DrawVoteNuggets follows DrawNames on both the live ballot and the
+// diplomacy screen. Preserve province order even for overlapping flags.
+pub(super) fn spawn_vote_flags(
+    commands: &mut Commands,
+    assets: &mut RetailUiAssets,
+    map: Entity,
+    game: &GameState,
+    visible_tier: Option<i16>,
+) {
+    if !game
+        .diplomacy()
+        .influence_sides
+        .as_array()
+        .iter()
+        .any(Option::is_some)
+    {
+        return;
+    }
     let flags = vote_flag_atlas(&assets.indexed_picture(PictureId::new(0x244)));
     let image = assets.add_image(flags.to_keyed_image(assets.default_dib_palette(), TRANSPARENT));
     let diplomacy = game.diplomacy();
@@ -131,7 +151,7 @@ pub(super) fn spawn_council_map(
     }
 }
 
-fn country_picture(
+pub(super) fn country_picture(
     owner: impl Fn(TileId) -> Option<NationId>,
     active: NationId,
     load: impl Fn(PictureId) -> IndexedPicture,
