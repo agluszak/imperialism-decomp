@@ -1019,15 +1019,19 @@ mod tests {
         assert_eq!(state.military_units[0].order.code, MilitaryOrderCode::Idle);
         assert_eq!(state.military_units[0].experience, EXPERIENCE_WINNER);
         assert_eq!(state.military_units[1].experience, EXPERIENCE_LOSER);
+        assert_eq!(state.military_units[1].stationed_province, None);
         assert_eq!(
-            state.military_units[2].stationed_province,
+            state.military_units[&mover].stationed_province,
             Some(ProvinceId::new(3))
         );
 
         assert!(state.resume_combat_moves(continuation).is_none());
-        assert_eq!(state.military_units.keys().nth(2).copied(), Some(mover));
         assert_eq!(
-            state.military_units[2].stationed_province,
+            state.military_units.keys().copied().collect::<Vec<_>>(),
+            [attacker, mover]
+        );
+        assert_eq!(
+            state.military_units[&mover].stationed_province,
             Some(ProvinceId::new(4))
         );
         assert_eq!(
