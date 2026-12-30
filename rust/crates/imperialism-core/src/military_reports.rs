@@ -125,6 +125,7 @@ pub enum NavyRosterKind {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NavyRosterRow<'a> {
     pub ship: ShipId,
+    pub order: TaskForceOrder,
     pub name: &'a str,
     pub ship_type: ShipType,
     pub zone_name: &'a str,
@@ -439,6 +440,10 @@ impl GameState {
     ) -> NavyRosterRow<'a> {
         NavyRosterRow {
             ship: id,
+            order: self
+                .task_force_of_ship(id)
+                .and_then(|force| self.task_force(force))
+                .map_or(TaskForceOrder::None, |force| force.order),
             name: &ship.name,
             ship_type: ship.ship_type,
             zone_name: self.zone_display_name(ship.location),
