@@ -70,7 +70,7 @@ impl ResourceKind {
         Self::Oil,
     ];
 
-    pub(crate) const fn is_extractive(self) -> bool {
+    pub const fn is_extractive(self) -> bool {
         matches!(
             self,
             Self::Coal | Self::Iron | Self::Oil | Self::Gems | Self::Gold

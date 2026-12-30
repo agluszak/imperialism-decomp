@@ -852,6 +852,11 @@ impl TaskForceState {
         self.flagship
     }
 
+    /// The current selection flag, or None if this ship left the force.
+    pub fn ship_selected(&self, ship: ShipId) -> Option<bool> {
+        self.ships.get(&ship).copied()
+    }
+
     pub fn ships(&self) -> impl ExactSizeIterator<Item = (ShipId, bool)> + '_ {
         self.ships.iter().map(|(&ship, &selected)| (ship, selected))
     }

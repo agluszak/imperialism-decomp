@@ -16,9 +16,23 @@ struct UnitLine {
 
 #[derive(Component)]
 enum Prompt {
-    Rename(MilitaryUnitId),
+    Rename(NameTarget),
     ConfirmDismissal(ProvinceId),
     CannotUpgrade,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum NameTarget {
+    Unit(MilitaryUnitId),
+    Ship(TaskForceId, ShipId),
+}
+
+pub(super) fn spawn_rename_prompt(commands: &mut Commands, target: NameTarget) {
+    let (modal, _) = spawn_modal_window(commands, generated::mapview_3508());
+    commands.entity(modal).insert((
+        Prompt::Rename(target),
+        DespawnOnExit(AppState::StrategicMap),
+    ));
 }
 
 pub(super) fn register(app: &mut App) {
@@ -43,21 +57,12 @@ pub(super) fn bind_added_garrisons(
 ) {
     for (root, &GarrisonDialog(province)) in &added {
         let model = session.game.garrison_model(province);
-        let mut roster = RosterBuilder::new(&tree, root, &assets, GARRISON_LAYOUT);
+        let mut roster = RosterBuilder::new(&tree, root, GARRISON_LAYOUT);
         for row in model.units {
             let parent = roster.spawn_row_container(&mut commands);
             bind_unit(&mut commands, parent, &mut assets, row);
         }
         roster.bind(&mut commands, root, &tree);
-        for (tag, index) in [
-            (fourcc!("okay"), 0x22),
-            (fourcc!("lcor"), 0x0c),
-            (fourcc!("rcor"), 0x0b),
-        ] {
-            commands
-                .entity(tree.find(root, tag))
-                .insert(HoverHelpText(assets.ui_string(0x2730, index)));
-        }
         // The common roster close handler dismisses this window in either case.
         commands.entity(tree.find(root, fourcc!("okay"))).observe(
             move |_: On<Activate>,
@@ -94,17 +99,6 @@ fn dismiss_units(commands: &mut Commands, game: &mut GameState, province: Provin
         commands.insert_resource(crate::ui::linger::AlternateInteriorMinister);
     }
     game.dismiss_garrison_units(province);
-}
-
-fn rect(x: i32, y: i32, width: i32, height: i32) -> Node {
-    Node {
-        position_type: PositionType::Absolute,
-        left: px(x),
-        top: px(y),
-        width: px(width),
-        height: px(height),
-        ..default()
-    }
 }
 
 // TArmyUnitLine::InstallViews creates the controls for each stationed unit.
@@ -157,10 +151,7 @@ fn bind_unit(
             HoverHelpText(assets.get_string(0x2746, 1)),
         ))
         .observe(move |_: On<Activate>, mut commands: Commands| {
-            let (modal, _) = spawn_modal_window(&mut commands, generated::mapview_3508());
-            commands
-                .entity(modal)
-                .insert((Prompt::Rename(unit), DespawnOnExit(AppState::StrategicMap)));
+            spawn_rename_prompt(&mut commands, NameTarget::Unit(unit));
         })
         .id();
     let order = commands
@@ -180,115 +171,119 @@ fn bind_unit(
     });
 
     if let Some(cost) = row.upgrade {
-        let arms = cost.arms.to_string();
-        let cash = format_currency(i32::from(cost.cash));
-        let hint = if cost.fuel == 0 {
-            assets.fill_brackets(&assets.get_string(0x2746, 2), &[&arms, &cash])
-        } else {
-            assets.fill_brackets(
-                &assets.get_string(0x2746, 6),
-                &[&arms, &cost.fuel.to_string(), &cash],
-            )
-        };
-        commands
-            .spawn((
-                ChildOf(parent),
-                rect(196, 0, 19, 18),
-                crate::ui::retail::RetailTag(fourcc!("upgr")),
-                Button,
-                HoverHelpText(hint),
-                ImageNode {
-                    image: assets.keyed_picture(PictureId::new(0xdae), 0x10),
-                    rect: Some(Rect::new(0., 0., 19., 18.)),
-                    ..default()
-                },
-            ))
-            .observe(
-                move |event: On<Activate>,
-                      mut session: ResMut<GameSession>,
-                      mut commands: Commands,
-                      mut lines: Query<&mut UnitLine>| {
-                    if session.game.upgrade_garrison_unit(unit) {
-                        // TArmyUnitView resets the checked frame to +64 on upgrade.
-                        // Subsequent checkbox transitions still move by frameWidth (63).
-                        if session.game.military_unit(unit).unwrap().order().code()
-                            == MilitaryOrderCode::Idle
-                            && !row.militia
-                        {
-                            lines.get_mut(parent).unwrap().portrait_bias = 1.;
-                        }
-                        commands.entity(event.entity).despawn();
-                    } else {
-                        spawn_linger_dialog(
-                            &mut commands,
-                            Prompt::CannotUpgrade,
-                            AppState::StrategicMap,
-                        );
-                    }
-                },
-            )
-            .observe(
-                |event: On<Add<Pressed>>, mut images: Query<&mut ImageNode>| {
-                    if let Ok(mut image) = images.get_mut(event.entity) {
-                        image.rect = Some(Rect::new(19., 0., 38., 18.));
-                    }
-                },
-            )
-            .observe(
-                |event: On<Remove<Pressed>>, mut images: Query<&mut ImageNode>| {
-                    if let Ok(mut image) = images.get_mut(event.entity) {
-                        image.rect = Some(Rect::new(0., 0., 19., 18.));
-                    }
-                },
-            );
+        spawn_upgrade(commands, parent, assets, unit, cost, ArmyBook::Garrison);
     }
 
     // TArmyUnitView::Draw reads strength and experience from the shared overlay.
-    let strip = assets.keyed_picture(PictureId::new(800), 0x10);
-    let segments = (i32::from(row.strength) / 25 + 1).clamp(1, 20);
-    let y = if segments < 5 {
-        26
-    } else if segments > 14 {
-        10
-    } else {
-        18
-    };
+    spawn_strength_bar(
+        commands,
+        parent,
+        assets,
+        row.strength,
+        500,
+        StrengthBar::Garrison,
+    );
     let experience =
         i32::from(row.experience / 100) * 11 + i32::from(row.experience % 100 >= 50) * 5;
-    for (x, top, width, height, source_y) in [
-        (67, 38, segments * 4 - 1, 7, y),
-        (148, 24, experience, 10, 0),
-    ] {
-        if width > 0 {
-            commands.spawn((
-                ChildOf(parent),
-                rect(x, top, width, height),
-                Pickable::IGNORE,
-                ImageNode {
-                    image: strip.clone(),
-                    rect: Some(Rect::new(
-                        0.,
-                        source_y as f32,
-                        width as f32,
-                        (source_y + height) as f32,
-                    )),
-                    ..default()
-                },
-            ));
-        }
-    }
-    commands.spawn((
-        ChildOf(parent),
-        Node {
-            border: UiRect {
-                top: px(0),
-                ..UiRect::all(px(1))
+    if experience > 0 {
+        commands.spawn((
+            ChildOf(parent),
+            rect(148, 24, experience, 10),
+            Pickable::IGNORE,
+            ImageNode {
+                image: assets.keyed_picture(PictureId::new(800), 0x10),
+                rect: Some(Rect::new(0., 0., experience as f32, 10.)),
+                ..default()
             },
-            ..rect(65, 33, 83, 7)
-        },
-        BorderColor::all(assets.palette_color(0x13)),
-        Pickable::IGNORE,
-    ));
+        ));
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum ArmyBook {
+    Garrison,
+    National,
+}
+
+// TMiniArmyLine and TArmyUnitLine use the same pricing, help, button and failure dialog.
+pub(super) fn spawn_upgrade(
+    commands: &mut Commands,
+    parent: Entity,
+    assets: &mut RetailUiAssets,
+    unit: MilitaryUnitId,
+    cost: GarrisonUpgrade,
+    book: ArmyBook,
+) {
+    let x = match book {
+        ArmyBook::Garrison => 196,
+        ArmyBook::National => 115,
+    };
+    let arms = cost.arms.to_string();
+    let cash = format_currency(i32::from(cost.cash));
+    let hint = if cost.fuel == 0 {
+        assets.fill_brackets(&assets.get_string(0x2746, 2), &[&arms, &cash])
+    } else {
+        assets.fill_brackets(
+            &assets.get_string(0x2746, 6),
+            &[&arms, &cost.fuel.to_string(), &cash],
+        )
+    };
+    commands
+        .spawn((
+            ChildOf(parent),
+            rect(x, 0, 19, 18),
+            crate::ui::retail::RetailTag(fourcc!("upgr")),
+            Button,
+            HoverHelpText(hint),
+            ImageNode {
+                image: assets.keyed_picture(PictureId::new(0xdae), 0x10),
+                rect: Some(Rect::new(0., 0., 19., 18.)),
+                ..default()
+            },
+        ))
+        .observe(
+            move |event: On<Activate>,
+                  mut session: ResMut<GameSession>,
+                  mut commands: Commands,
+                  mut lines: Query<&mut UnitLine>| {
+                let success = match book {
+                    ArmyBook::Garrison => session.game.upgrade_garrison_unit(unit),
+                    ArmyBook::National => session.game.upgrade_army_roster_unit(unit),
+                };
+                if success {
+                    // TArmyUnitView resets the checked frame to +64 on upgrade.
+                    // Subsequent checkbox transitions still move by frameWidth (63).
+                    if let Ok(mut line) = lines.get_mut(parent)
+                        && let Some(upgraded) = session.game.military_unit(unit)
+                        && upgraded.order().code == MilitaryOrderCode::Idle
+                        && upgraded.unit_type().tactical_category() != ArmyUnitCategory::Garrison
+                    {
+                        line.portrait_bias = 1.;
+                    }
+                    commands.entity(event.entity).despawn();
+                } else {
+                    spawn_linger_dialog(
+                        &mut commands,
+                        Prompt::CannotUpgrade,
+                        AppState::StrategicMap,
+                    );
+                }
+            },
+        )
+        .observe(
+            |event: On<Add<Pressed>>, mut images: Query<&mut ImageNode>| {
+                if let Ok(mut image) = images.get_mut(event.entity) {
+                    image.rect = Some(Rect::new(19., 0., 38., 18.));
+                }
+            },
+        )
+        .observe(
+            |event: On<Remove<Pressed>>, mut images: Query<&mut ImageNode>| {
+                if let Ok(mut image) = images.get_mut(event.entity) {
+                    image.rect = Some(Rect::new(0., 0., 19., 18.));
+                }
+            },
+        );
 }
 
 fn project_units(
@@ -303,7 +298,7 @@ fn project_units(
             continue;
         };
         let (image, pressed) = icons.get_mut(line.portrait).expect("garrison portrait");
-        let checked = unit.order().code() == MilitaryOrderCode::Idle
+        let checked = unit.order().code == MilitaryOrderCode::Idle
             && unit.unit_type().tactical_category() != ArmyUnitCategory::Garrison;
         let x = f32::from(unit.unit_type().retail()) * 128.
             + line.portrait_bias
@@ -314,9 +309,9 @@ fn project_units(
         if !line.is_added() && !session.is_changed() {
             continue;
         }
-        let order = match unit.order().code() {
+        let order = match unit.order().code {
             MilitaryOrderCode::Dismiss => assets.get_string(0x2746, 7),
-            code => assets.get_string(0x272c, code.get() as u16),
+            code => assets.get_string(0x272c, code as u16),
         };
         texts
             .get_mut(line.order)
@@ -338,8 +333,20 @@ fn bind_prompt(
 ) {
     for (root, prompt) in &prompts {
         match *prompt {
-            Prompt::Rename(id) => {
-                let Some(unit) = session.game.military_unit(id) else {
+            Prompt::Rename(target) => {
+                let (title, limit, current) = match target {
+                    NameTarget::Unit(id) => (
+                        1,
+                        24,
+                        session.game.military_unit(id).map(|unit| unit.name()),
+                    ),
+                    NameTarget::Ship(_, ship) => (
+                        5,
+                        16,
+                        session.game.ship(ship).map(|ship| ship.name.as_str()),
+                    ),
+                };
+                let Some(current) = current else {
                     commands.entity(root).despawn();
                     continue;
                 };
@@ -348,7 +355,7 @@ fn bind_prompt(
                 let okay = view.find(fourcc!("okay"));
                 let cancel = view.find(fourcc!("cncl"));
                 commands.entity(view.find(fourcc!("titl"))).insert((
-                    Text::new(assets.ui_string(0x2746, 1)),
+                    Text::new(assets.ui_string(0x2746, title)),
                     TextColor(assets.palette_color(0x5c)),
                 ));
                 commands.entity(name).insert((
@@ -356,19 +363,22 @@ fn bind_prompt(
                     SelectAllOnFocus,
                     AutoFocus,
                     EditableText {
-                        max_characters: Some(24),
+                        max_characters: Some(limit),
                         allow_newlines: false,
-                        ..EditableText::new(unit.name())
+                        ..EditableText::new(current)
                     },
                 ));
                 commands.entity(okay).observe(
                     move |_: On<Activate>,
                           fields: Query<&EditableText>,
                           mut session: ResMut<GameSession>| {
-                        session.game.rename_garrison_unit(
-                            id,
-                            &fields.get(name).expect("unit name").value().to_string(),
-                        );
+                        let value = fields.get(name).expect("unit name").value().to_string();
+                        match target {
+                            NameTarget::Unit(id) => session.game.rename_garrison_unit(id, &value),
+                            NameTarget::Ship(force, ship) => {
+                                session.game.rename_task_force_ship(force, ship, &value)
+                            }
+                        }
                     },
                 );
                 dismiss_on_activate(&mut commands, okay, root);
@@ -455,7 +465,7 @@ mod tests {
                 nation,
                 MilitaryUnitKind::Scouts,
                 Some(province),
-                MilitaryOrder::idle([Some(province); 3], [Some(province); 3]),
+                MilitaryOrder::at(MilitaryOrderCode::Idle, Some(province)),
                 nation,
                 0,
                 true,
@@ -520,7 +530,7 @@ mod tests {
                 .military_unit(id)
                 .unwrap()
                 .order()
-                .code(),
+                .code,
             MilitaryOrderCode::Latr
         );
         assert_ne!(world.get::<ImageNode>(portrait).unwrap().rect, initial_icon);
