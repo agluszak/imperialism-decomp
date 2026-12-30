@@ -52,6 +52,7 @@ mod rng;
 mod scenario;
 mod tables;
 mod tactical_battle;
+mod tactical_movement;
 mod tactical_tables;
 mod technology;
 mod territory;

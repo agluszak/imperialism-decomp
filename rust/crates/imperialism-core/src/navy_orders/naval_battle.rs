@@ -2,7 +2,10 @@
 
 use super::*;
 use crate::tactical_battle::hex_distance as navy_hit_distance;
+use crate::tactical_movement::MoveMap;
 use serde::{Deserialize, Serialize};
+
+type NavalMovement = MoveMap<TILE_STRIDE, TILE_COUNT>;
 
 const TILE_COUNT: usize = 0xb4;
 const TILE_STRIDE: i32 = 6;
@@ -112,7 +115,7 @@ enum NavyTurn {
 pub struct NavyBattle {
     units: Vec<NavyUnit>,
     occupants: Vec<Option<usize>>,
-    move_costs: Vec<i16>,
+    movement: NavalMovement,
     turn: NavyTurn,
     round: i32,
     outcome: Option<BattleSide>,
@@ -184,7 +187,7 @@ impl NavyBattle {
         Self {
             units,
             occupants: vec![None; TILE_COUNT],
-            move_costs: vec![-1; TILE_COUNT + 1],
+            movement: NavalMovement::default(),
             turn: NavyTurn::Deploying {
                 side: BattleSide::Defender,
                 selected: None,
@@ -277,7 +280,7 @@ impl NavyBattle {
             return Vec::new();
         }
         (0..TILE_COUNT as i32)
-            .filter(|&tile| self.cost(tile) > 0)
+            .filter(|&tile| self.movement.cost(tile) > 0)
             .collect()
     }
 
@@ -541,7 +544,7 @@ impl NavyBattle {
         let mut destination = self.units[unit].tile;
         let mut best = navy_hit_distance(destination, target_tile);
         for tile in 0..TILE_COUNT as i32 {
-            if self.cost(tile) != -1 {
+            if self.movement.cost(tile) != -1 {
                 let approach = navy_hit_distance(tile, target_tile);
                 if approach < best {
                     destination = tile;
@@ -590,130 +593,44 @@ impl NavyBattle {
                 return Err(InvalidTarget);
             }
             self.compute_reachable(unit);
-            if self.cost(tile) <= 0 {
+            if self.movement.cost(tile) <= 0 {
                 return Err(InvalidTarget);
             }
             self.move_toward(rng, unit, tile);
         }
-        if self.units[unit].state != NavyUnitState::Ready
-            || (!self.units[unit].can_fire && !self.has_adjacent_reachable(unit))
+        let selected = &self.units[unit];
+        if selected.state != NavyUnitState::Ready
+            || (!selected.can_fire
+                && !self
+                    .movement
+                    .can_step(selected.tile, selected.action_points))
         {
             self.turn = NavyTurn::AdvanceAfter(unit);
         }
         Ok(())
     }
 
-    fn has_adjacent_reachable(&self, unit: usize) -> bool {
-        if self.units[unit].tile < 0 {
-            return false;
-        }
-        for neighbor in navy_neighbors(self.units[unit].tile) {
-            if neighbor != -1 {
-                let cost = self.cost(neighbor);
-                if cost != -1 && i32::from(cost) <= self.units[unit].action_points {
-                    return true;
-                }
-            }
-        }
-        false
-    }
-
     fn move_toward(&mut self, rng: &mut RetailCrtRng, unit: usize, target: i32) {
-        let mut path = [0; 12];
-        path[0] = target;
-        let mut step_count = self.build_path(target, 0, self.units[unit].tile, &mut path, rng);
-        if step_count == -1 {
+        let Some(path) = self.movement.path(self.units[unit].tile, target, &[], rng) else {
             return;
-        }
-        if step_count != 0 {
-            let mut stopped = false;
-            while step_count != 0 && !stopped {
-                let from = path[step_count as usize];
-                let to = path[(step_count - 1) as usize];
-                self.move_between(unit, from, to);
-                step_count -= 1;
-                stopped = self.reaction_fire(rng, path[step_count as usize]);
-            }
-        }
-        self.units[unit].action_points -= i32::from(self.cost(path[step_count as usize]));
-        let arrived = path[step_count as usize];
-        let exit_column = (((arrived / 29) & 1) + 2 * (arrived % 29)) / 2;
-        let side = self.units[unit].side;
-        if (side == BattleSide::Defender && exit_column >= self.battlefield_column_count - 1)
-            || (side == BattleSide::Attacker && exit_column == 0)
+        };
+        let arrived = path.follow(|from, to| {
+            self.occupants[from as usize] = None;
+            self.units[unit].tile = to;
+            self.occupants[to as usize] = Some(unit);
+            self.reaction_fire(rng, to)
+        });
+        let mover = &mut self.units[unit];
+        mover.action_points -= i32::from(self.movement.cost(arrived));
+        if mover.side.at_exit(arrived, self.battlefield_column_count)
+            && mover.state != NavyUnitState::Ready
         {
-            let unit_may_leave = self.units[unit].state != NavyUnitState::Ready;
-            if unit_may_leave {
-                self.units[unit].state = NavyUnitState::Retreated;
-                if arrived >= 0 {
-                    self.occupants[arrived as usize] = None;
-                }
-                self.units[unit].tile = -2;
-                self.evaluate_outcome();
-            }
+            mover.state = NavyUnitState::Retreated;
+            self.occupants[arrived as usize] = None;
+            mover.tile = -2;
+            self.evaluate_outcome();
         }
         self.compute_reachable(unit);
-    }
-
-    fn build_path(
-        &mut self,
-        walk: i32,
-        depth: i32,
-        goal: i32,
-        out: &mut [i32; 12],
-        rng: &mut RetailCrtRng,
-    ) -> i32 {
-        if depth < 0 || depth >= out.len() as i32 {
-            return -1;
-        }
-        if walk == goal {
-            out[depth as usize] = walk;
-            return depth;
-        }
-        let walk_cost = self.cost(walk);
-        let neighbors = navy_neighbors(walk);
-        let mut candidates = [0; 6];
-        let mut count = 0;
-        for neighbor in neighbors {
-            let neighbor_cost = self.cost(neighbor);
-            if neighbor_cost != -1 && neighbor_cost < walk_cost {
-                candidates[count] = neighbor;
-                count += 1;
-            }
-        }
-        if count == 0 {
-            return -1;
-        }
-        if count > 1 {
-            for outer in 0..count - 1 {
-                for inner in 1..count {
-                    let next_tile = candidates[inner];
-                    let cur_tile = candidates[outer];
-                    let mut swap = self.cost(next_tile) < self.cost(cur_tile);
-                    if !swap && self.cost(next_tile) == self.cost(cur_tile) {
-                        swap = (rng.next_rand() & 1) != 0;
-                    }
-                    if swap {
-                        candidates[outer] = next_tile;
-                        candidates[inner] = cur_tile;
-                    }
-                }
-            }
-        }
-        for candidate in candidates.iter().take(count) {
-            let found = self.build_path(*candidate, depth + 1, goal, out, rng);
-            if found != -1 {
-                out[depth as usize] = walk;
-                return found;
-            }
-        }
-        -1
-    }
-
-    fn move_between(&mut self, unit: usize, from: i32, to: i32) {
-        self.occupants[from as usize] = None;
-        self.units[unit].tile = to;
-        self.occupants[to as usize] = Some(unit);
     }
 
     fn reaction_fire(&mut self, rng: &mut RetailCrtRng, tile: i32) -> bool {
@@ -742,46 +659,18 @@ impl NavyBattle {
     }
 
     fn compute_reachable(&mut self, unit: usize) {
-        self.move_costs.fill(-1);
-        let start = self.units[unit].tile;
-        if !(0..TILE_COUNT as i32).contains(&start) {
-            return;
-        }
-        self.move_costs[start as usize] = 0;
-        let action_points = self.units[unit].action_points;
-        let costs = self.move_costs_by_direction();
-        for band in (0..=action_points).step_by(10) {
-            for tile in 0..TILE_COUNT as i32 {
-                let cost = self.move_costs[tile as usize];
-                if cost < band as i16 {
-                    continue;
-                }
-                for (direction, neighbor) in navy_neighbors(tile).into_iter().enumerate() {
-                    if neighbor < 0 || self.occupants[neighbor as usize].is_some() {
-                        continue;
-                    }
-                    let step = if self.units[unit].unit_type < 2 {
-                        costs[direction]
-                    } else {
-                        10
-                    };
-                    let next = cost + step;
-                    if next <= action_points as i16
-                        && (self.move_costs[neighbor as usize] == -1
-                            || next < self.move_costs[neighbor as usize])
-                    {
-                        self.move_costs[neighbor as usize] = next;
-                    }
-                }
-            }
-        }
-    }
-
-    fn cost(&self, tile: i32) -> i16 {
-        if !(0..TILE_COUNT as i32).contains(&tile) {
-            return self.move_costs[TILE_COUNT];
-        }
-        self.move_costs[tile as usize]
+        let mover = &self.units[unit];
+        let costs = if mover.unit_type < 2 {
+            self.move_costs_by_direction()
+        } else {
+            [10; 6]
+        };
+        self.movement =
+            NavalMovement::calculate(mover.tile, mover.action_points, |_, dir, neighbors| {
+                self.occupants[neighbors[dir] as usize]
+                    .is_none()
+                    .then_some(costs[dir as usize])
+            });
     }
 
     fn resolve_shot(&mut self, rng: &mut RetailCrtRng, attacker: usize, target_tile: i32) {
@@ -1078,10 +967,6 @@ fn compare_turn_order(a: &NavyUnit, b: &NavyUnit) -> i16 {
     }
 }
 
-fn navy_neighbors(tile: i32) -> [i32; 6] {
-    crate::map_geometry::battle_neighbors(tile, TILE_STRIDE, TILE_COUNT)
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::tests::opposing_forces;
@@ -1127,7 +1012,7 @@ mod tests {
         NavyBattle {
             units,
             occupants,
-            move_costs: vec![-1; TILE_COUNT + 1],
+            movement: NavalMovement::default(),
             turn: NavyTurn::Acting(0),
             round: 0,
             outcome: None,
@@ -1140,8 +1025,14 @@ mod tests {
 
     #[test]
     fn navy_neighbors_use_the_recovered_six_tile_stride() {
-        assert_eq!(navy_neighbors(6), [1, 7, 13, 12, -1, 0]);
-        assert_eq!(navy_neighbors(11), [-1, -1, -1, 17, 10, 5]);
+        assert_eq!(
+            NavalMovement::neighbors(6).into_array(),
+            [1, 7, 13, 12, -1, 0]
+        );
+        assert_eq!(
+            NavalMovement::neighbors(11).into_array(),
+            [-1, -1, -1, 17, 10, 5]
+        );
     }
 
     #[test]
@@ -1183,13 +1074,12 @@ mod tests {
         let mut battle = battle(vec![unit(1, BattleSide::Attacker, 7, 0)]);
         battle.units[0].action_points = 15;
         battle.compute_reachable(0);
-        let costs = &battle.move_costs;
-        let neighbors = navy_neighbors(7);
+        let neighbors = NavalMovement::neighbors(7).into_array();
         for (direction, neighbor) in neighbors.into_iter().enumerate() {
             if neighbor >= 0 {
                 let expected = (MOVE_COSTS[direction] <= 15).then_some(MOVE_COSTS[direction]);
                 assert_eq!(
-                    (costs[neighbor as usize] >= 0).then_some(costs[neighbor as usize]),
+                    (battle.movement.cost(neighbor) >= 0).then_some(battle.movement.cost(neighbor)),
                     expected
                 );
             }
@@ -1215,11 +1105,12 @@ mod tests {
         let mut battle = battle(vec![unit(1, BattleSide::Attacker, 7, 0)]);
         battle.units[0].action_points = 15;
         battle.compute_reachable(0);
-        let neighbor = navy_neighbors(7)
+        let neighbor = NavalMovement::neighbors(7)
+            .into_array()
             .into_iter()
-            .find(|&tile| tile >= 0 && battle.cost(tile) > 0)
+            .find(|&tile| tile >= 0 && battle.movement.cost(tile) > 0)
             .expect("reachable neighbor");
-        let cost = battle.cost(neighbor);
+        let cost = battle.movement.cost(neighbor);
         battle.move_toward(&mut state.rng.crt_rand, 0, neighbor);
         assert_eq!(battle.units[0].tile, neighbor);
         assert_eq!(battle.units[0].action_points, 15 - i32::from(cost));

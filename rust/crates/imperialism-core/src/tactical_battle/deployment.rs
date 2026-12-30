@@ -70,7 +70,7 @@ impl Battle {
                 mine_run: MineRun::None,
                 trench_mask: 0,
             }; TACTICAL_TILE_COUNT],
-            move_costs: [-1; TACTICAL_TILE_COUNT + 1],
+            movement: LandMovement::default(),
             threat: [0; TACTICAL_TILE_COUNT],
             distance_field: [0; TACTICAL_TILE_COUNT],
             units: Vec::new(),
@@ -303,7 +303,7 @@ impl Battle {
     }
 
     fn defender_adjacency(&self, class: TacticalCombatClass, tile: i32) -> i32 {
-        self.neighbors(tile)
+        LandMovement::neighbors(tile)
             .values()
             .filter(|&&neighbor| neighbor != -1)
             .filter_map(|&neighbor| self.tiles[neighbor as usize].occupant)
@@ -330,7 +330,7 @@ impl Battle {
 
     pub(super) fn select_next_deployment(&mut self) {
         self.selected = self.select_next_undeployed(self.current_side);
-        self.clear_move_costs();
+        self.movement = LandMovement::default();
     }
 
     fn select_next_undeployed(&mut self, side: BattleSide) -> Option<usize> {
