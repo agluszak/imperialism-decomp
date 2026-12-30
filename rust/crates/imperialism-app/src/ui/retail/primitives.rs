@@ -14,7 +14,12 @@ pub fn retail_view(name: &'static str) -> impl Scene {
 }
 
 /// Runtime artwork positioned in the parent view's pixel coordinates.
-pub(in crate::ui) fn absolute_node(left: i32, top: i32, width: i32, height: i32) -> Node {
+pub(in crate::ui) fn absolute_node(
+    left: impl ValNum,
+    top: impl ValNum,
+    width: impl ValNum,
+    height: impl ValNum,
+) -> Node {
     Node {
         position_type: PositionType::Absolute,
         left: px(left),

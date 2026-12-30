@@ -1,5 +1,5 @@
 use super::generated;
-use super::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
+use super::retail::{RetailTextAssets, RetailTree, RetailUiAssets, absolute_node};
 use super::window::{bind_dialog_choice, bind_modal_keys, queue_screen_menu, spawn_modal_window};
 use crate::AppState;
 use bevy::prelude::*;
@@ -301,14 +301,7 @@ fn spawn_message_scrollbar(
     let height = bounds.height();
     let bar = commands
         .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(bounds.min.x),
-                top: px(bounds.min.y),
-                width: px(bounds.width()),
-                height: px(height),
-                ..default()
-            },
+            absolute_node(bounds.min.x, bounds.min.y, bounds.width(), height),
             ImageNode::new(strip.clone()).with_rect(Rect::new(0.0, 0.0, 25.0, 300.0)),
             ChildOf(parent),
         ))
@@ -334,14 +327,7 @@ fn spawn_message_scrollbar(
     for (id, top, delta) in [(0xbbb, 0.0, -12.0), (0xbbc, height - 18.0, 12.0)] {
         commands
             .spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(3),
-                    top: px(top),
-                    width: px(18),
-                    height: px(18),
-                    ..default()
-                },
+                absolute_node(3, top, 18, 18),
                 Button,
                 ImageNode::new(assets.picture(PictureId::new(id))),
                 ChildOf(bar),

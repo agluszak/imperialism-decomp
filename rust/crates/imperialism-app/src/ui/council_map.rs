@@ -4,9 +4,9 @@ use super::diplomacy_map::{
     DIPLOMACY_MAP_HEIGHT, DIPLOMACY_MAP_WIDTH, DIPLOMACY_TILE_SCALE, diplomacy_map_owners,
     diplomacy_tile_pixel, is_edge, spawn_diplomacy_nation_labels,
 };
-use super::retail::RetailUiAssets;
 use super::retail::palette::view_mgr_color;
 use super::retail::raster::{IndexedRasterExt, indexed_picture};
+use super::retail::{RetailUiAssets, absolute_node};
 use bevy::prelude::*;
 use imperialism_core::{
     GameState, MajorNationId, MajorNationTable, MapGeometry, MapTopology, NationId, NationTable,
@@ -74,14 +74,7 @@ pub(super) fn spawn_council_map(
         assets.add_image(countries.to_keyed_image(assets.default_dib_palette(), TRANSPARENT));
     let map = commands
         .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(49),
-                top: px(45),
-                width: px(DIPLOMACY_MAP_WIDTH),
-                height: px(DIPLOMACY_MAP_HEIGHT),
-                ..default()
-            },
+            absolute_node(49, 45, DIPLOMACY_MAP_WIDTH, DIPLOMACY_MAP_HEIGHT),
             ImageNode::new(image),
             Pickable::IGNORE,
             ChildOf(parent),
@@ -110,14 +103,7 @@ pub(super) fn spawn_council_map(
         let (row, column) = game.map().geometry().row_column(city);
         let origin = vote_marker_position(diplomacy_tile_pixel(row, column));
         commands.spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(origin.x),
-                top: px(origin.y),
-                width: px(MARKER_WIDTH),
-                height: px(MARKER_HEIGHT),
-                ..default()
-            },
+            absolute_node(origin.x, origin.y, MARKER_WIDTH, MARKER_HEIGHT),
             ImageNode {
                 image: image.clone(),
                 rect: Some(rect),

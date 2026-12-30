@@ -4,7 +4,7 @@ use super::format_currency;
 use super::game_shell::bind_game_status_display;
 use super::generated;
 use super::retail::resources::ResourceKindRetailResources;
-use super::retail::{RetailTextAssets, RetailTree};
+use super::retail::{RetailTextAssets, RetailTree, absolute_node};
 use super::session::{TurnResponse, screen_accepts_input};
 use crate::AppState;
 use bevy::picking::events::PointerClick;
@@ -722,14 +722,7 @@ fn spawn_totals(
     }
     let remaining_y = value_y + 14.0;
     commands.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px(8.0),
-            top: Val::Px(y + remaining_y),
-            width: Val::Px(PAGE_WIDTH - 16.0),
-            height: Val::Px(1.0),
-            ..default()
-        },
+        absolute_node(8, y + remaining_y, PAGE_WIDTH - 16.0, 1),
         BackgroundColor(Color::BLACK),
         Pickable::IGNORE,
         ChildOf(host),
@@ -816,14 +809,7 @@ fn spawn_icon(
     top: f32,
 ) {
     commands.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px(left),
-            top: Val::Px(top),
-            width: Val::Px(ICON_WIDTH),
-            height: Val::Px(ICON_HEIGHT),
-            ..default()
-        },
+        absolute_node(left, top, ICON_WIDTH, ICON_HEIGHT),
         ImageNode {
             image,
             rect,
@@ -850,14 +836,7 @@ fn spawn_text_at(
         layout = TextLayout::justify(Justify::Center);
     }
     commands.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px(left),
-            top: Val::Px(top),
-            width: Val::Px(width),
-            height: Val::Px(LINE_HEIGHT),
-            ..default()
-        },
+        absolute_node(left, top, width, LINE_HEIGHT),
         Text::new(value),
         font,
         layout,

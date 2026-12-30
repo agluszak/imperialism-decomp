@@ -11,7 +11,7 @@ use super::generated;
 use super::hover_help::HoverHelpText;
 use super::linger::{bind_linger_dialog, queue_screen_notice, spawn_linger_dialog};
 use super::retail::raster::IndexedRasterExt;
-use super::retail::{RetailTextAssets, RetailTree, RetailView};
+use super::retail::{RetailTextAssets, RetailTree, RetailView, absolute_node};
 use super::satellite_preview::nation_owner_palette;
 use super::session::{TurnResponse, next_prompt, no_pending_transition, screen_accepts_input};
 use super::window::DialogChoice;
@@ -758,14 +758,7 @@ fn bind_diplomacy_map(
 ) {
     let map = commands
         .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(MAP_LEFT),
-                top: Val::Px(MAP_TOP),
-                width: px(DIPLOMACY_MAP_WIDTH),
-                height: px(DIPLOMACY_MAP_HEIGHT),
-                ..default()
-            },
+            absolute_node(MAP_LEFT, MAP_TOP, DIPLOMACY_MAP_WIDTH, DIPLOMACY_MAP_HEIGHT),
             BackgroundColor(Color::NONE),
             UiButton,
             RelativeCursorPosition::default(),

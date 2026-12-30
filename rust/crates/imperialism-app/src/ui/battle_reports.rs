@@ -292,13 +292,8 @@ fn spawn_battle_report_map(
     let map_entity = commands
         .spawn((
             Node {
-                position_type: PositionType::Absolute,
-                left: px(MAP_LEFT),
-                top: px(MAP_TOP),
-                width: px(MAP_WIDTH),
-                height: px(MAP_HEIGHT),
                 overflow: Overflow::clip(),
-                ..default()
+                ..absolute_node(MAP_LEFT, MAP_TOP, MAP_WIDTH, MAP_HEIGHT)
             },
             ChildOf(main),
         ))
@@ -336,14 +331,7 @@ fn spawn_battle_report_map(
         let point = super::diplomacy_map::diplomacy_tile_pixel(row, column) - IVec2::splat(9);
         let sprite = battle_report_marker_sprite(state, report);
         commands.spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(point.x),
-                top: px(point.y),
-                width: px(MARKER_CELL),
-                height: px(MARKER_CELL),
-                ..default()
-            },
+            absolute_node(point.x, point.y, MARKER_CELL, MARKER_CELL),
             ImageNode {
                 image: marker_atlas.clone(),
                 rect: Some(marker_rect(sprite)),

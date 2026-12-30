@@ -1,7 +1,7 @@
 //! Right-hand civilian command page (`uciv` / `TCivToolbar` + `TCivDescription`).
 
 use super::super::format_currency;
-use super::super::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
+use super::super::retail::{RetailTextAssets, RetailTree, RetailUiAssets, absolute_node};
 use super::map_interaction::StrategicMapSession;
 use super::map_modals::{spawn_civilian_disband, spawn_civilian_roster};
 use super::toolbar::ToolbarWidgets;
@@ -686,14 +686,7 @@ fn spawn_legend_text(
     shadow: Option<TextShadow>,
 ) -> Entity {
     let mut entity = commands.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px(left),
-            top: Val::Px(top),
-            width: Val::Px(width),
-            height: Val::Px(16.0),
-            ..default()
-        },
+        absolute_node(left, top, width, 16),
         Text::new(value),
         font,
         layout,
@@ -717,14 +710,7 @@ fn spawn_atlas_icon(
     source: Vec2,
 ) {
     commands.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px(dest.x),
-            top: Val::Px(dest.y),
-            width: Val::Px(size.x),
-            height: Val::Px(size.y),
-            ..default()
-        },
+        absolute_node(dest.x, dest.y, size.x, size.y),
         ImageNode {
             image: atlas,
             rect: Some(Rect::from_corners(source, source + size)),

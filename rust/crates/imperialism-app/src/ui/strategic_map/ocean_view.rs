@@ -9,7 +9,7 @@ use super::{
 };
 use crate::ui::GameSession;
 use crate::ui::retail::raster::IndexedRasterExt;
-use crate::ui::retail::{RetailTextAssets, RetailTree};
+use crate::ui::retail::{RetailTextAssets, RetailTree, absolute_node};
 use bevy::prelude::*;
 use bevy::text::LineHeight;
 use bevy::ui::RelativeCursorPosition;
@@ -52,14 +52,7 @@ pub(super) fn bind_ocean_view(
         MapHover::default(),
         Visibility::Hidden,
         RelativeCursorPosition::default(),
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(LAND_POS.x),
-            top: px(LAND_POS.y),
-            width: px(VIEWPORT_WIDTH),
-            height: px(VIEWPORT_HEIGHT),
-            ..default()
-        },
+        absolute_node(LAND_POS.x, LAND_POS.y, VIEWPORT_WIDTH, VIEWPORT_HEIGHT),
     ));
     ocean
 }

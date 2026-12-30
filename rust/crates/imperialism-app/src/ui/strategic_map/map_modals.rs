@@ -10,7 +10,7 @@ use crate::ui::retail::resources::CivilianUnitKindRetailResources;
 use crate::ui::retail::resources::EngineerConstructionChoiceRetailResources;
 use crate::ui::retail::resources::ResourceKindRetailResources;
 use crate::ui::retail::resources::ShipTypeRetailResources;
-use crate::ui::retail::{RetailTextAssets, RetailTree};
+use crate::ui::retail::{RetailTextAssets, RetailTree, absolute_node};
 use crate::ui::window::{DialogChoice, bind_modal_keys, dismiss_on_activate, spawn_modal_window};
 use crate::ui::{RetailUiAssets, format_currency};
 use bevy::prelude::*;
@@ -333,14 +333,7 @@ fn bind_engineer_dialog(
     for option in options {
         let option_button = commands
             .spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(17),
-                    top: px(y + 1.0),
-                    width: px(38),
-                    height: px(32),
-                    ..default()
-                },
+                absolute_node(17, y + 1.0, 38, 32),
                 Button,
                 ImageNode::new(assets.picture(option.choice.picture())),
                 ChildOf(dialog),
@@ -381,17 +374,7 @@ fn bind_engineer_dialog(
             .id();
         dismiss_on_activate(commands, option_button, root);
         let label = commands
-            .spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(84),
-                    top: px(y),
-                    width: px(236),
-                    height: px(38),
-                    ..default()
-                },
-                ChildOf(dialog),
-            ))
+            .spawn((absolute_node(84, y, 236, 38), ChildOf(dialog)))
             .id();
         insert_retail_text(
             commands,
@@ -404,14 +387,7 @@ fn bind_engineer_dialog(
     }
     let cancel = commands
         .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(17),
-                top: px(y - 2.0),
-                width: px(61),
-                height: px(24),
-                ..default()
-            },
+            absolute_node(17, y - 2.0, 61, 24),
             Button,
             ImageNode::new(assets.picture(PictureId::new(0x24c4))),
             ChildOf(dialog),
@@ -421,22 +397,12 @@ fn bind_engineer_dialog(
     bind_modal_keys(commands, root, None, Some(cancel));
     let height = y + 30.0;
     let window = tree.find(root, fourcc!("WIND"));
-    commands.entity(window).insert(Node {
-        position_type: PositionType::Absolute,
-        left: px(94),
-        top: px(99),
-        width: px(328),
-        height: px(height + 1.0),
-        ..default()
-    });
-    commands.entity(dialog).insert(Node {
-        position_type: PositionType::Absolute,
-        left: px(0),
-        top: px(1),
-        width: px(328),
-        height: px(height),
-        ..default()
-    });
+    commands
+        .entity(window)
+        .insert(absolute_node(94, 99, 328, height + 1.0));
+    commands
+        .entity(dialog)
+        .insert(absolute_node(0, 1, 328, height));
     spawn_engineer_background(commands, assets, dialog, 0.0, 56.0, PictureId::new(0x1c30));
     let mut background_y = 56.0;
     while background_y < height - 14.0 {
@@ -469,14 +435,7 @@ fn spawn_engineer_background(
     picture: PictureId,
 ) {
     commands.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(0),
-            top: px(top),
-            width: px(328),
-            height: px(height),
-            ..default()
-        },
+        absolute_node(0, top, 328, height),
         ImageNode::new(assets.picture(picture)),
         ZIndex(-1),
         Pickable::IGNORE,
@@ -1459,14 +1418,7 @@ fn spawn_roster_title(
         assets.text_style(RetailTextStylePreset::explicit(3, 0, 12, -2));
     let title = commands
         .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(77.0),
-                top: Val::Px(17.0),
-                width: Val::Px(128.0),
-                height: Val::Px(18.0),
-                ..default()
-            },
+            absolute_node(77.0, 17.0, 128.0, 18.0),
             Text::new(assets.get_string(group, offset)),
             font,
             layout,
