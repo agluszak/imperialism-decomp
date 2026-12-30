@@ -19,5 +19,4 @@ tempfile = "3"
 
 [dev-dependencies]
 anyhow.workspace = true
-imperialism-testkit = { path = "../imperialism-testkit" }
 serde_json.workspace = true

@@ -1,0 +1,114 @@
+//! Civilian work and the tiles affected by each order.
+
+use super::province_index;
+use imperialism_core::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Deserialize)]
+struct ResourceDevelopmentCase {
+    extractive_worker: CivilianUnitId,
+    surface_worker: CivilianUnitId,
+}
+
+#[derive(Debug, Deserialize)]
+struct RailConstructionCase {
+    civilian: CivilianUnitId,
+}
+
+#[derive(Debug, Deserialize)]
+struct IssuedRailSectionCase {
+    civilian: CivilianUnitId,
+    destination: TileId,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct DevelopmentResult {
+    tiles: [TouchedTile; 2],
+}
+
+#[derive(Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct TouchedTile {
+    tile: TileId,
+    owner: i32,
+    adjacency: u8,
+    dev_nibbles: u8,
+    pending: u8,
+    rail_flags: u8,
+    active_flags: u16,
+    province: i32,
+}
+
+fn development_result(state: &GameState, touched: [TileId; 2]) -> DevelopmentResult {
+    let tiles = touched.map(|tile| {
+        let record = &state.map()[tile];
+        let development = &record.development;
+        let pending = MajorNationId::all().fold(0, |mask, nation| {
+            mask | (u8::from(development.resource_visible_to_majors[nation]) << nation.get())
+        });
+        TouchedTile {
+            tile,
+            owner: record
+                .owner_nation
+                .map_or(-1, |owner| i32::from(owner.get())),
+            adjacency: record.transport_links.bits(),
+            dev_nibbles: development.surface.get() | (development.extractive.get() << 4),
+            pending,
+            rail_flags: record.pending_rail_links.bits(),
+            active_flags: record.flags.bits(),
+            province: province_index(record.province),
+        }
+    });
+    DevelopmentResult { tiles }
+}
+
+fn civilian_tile(state: &GameState, worker: CivilianUnitId) -> TileId {
+    state
+        .civilian_unit(worker)
+        .unwrap()
+        .location()
+        .tile()
+        .unwrap()
+}
+
+native!(
+    completed_resource_development,
+    |state, case: ResourceDevelopmentCase| {
+        let workers = [case.extractive_worker, case.surface_worker];
+        let touched = workers.map(|worker| civilian_tile(state, worker));
+        for worker in workers {
+            state.advance_civilian_work(worker);
+        }
+        development_result(state, touched)
+    }
+);
+
+native!(
+    completed_rail_section,
+    |state, case: RailConstructionCase| {
+        let CivilianWorkOrder::LayRail { segment, .. } =
+            state.civilian_unit(case.civilian).unwrap().order()
+        else {
+            panic!("engineer must be laying rail");
+        };
+        let touched = [segment.origin(), segment.destination()];
+        state.advance_civilian_work(case.civilian);
+        development_result(state, touched)
+    }
+);
+
+native!(issued_rail_section, |state, case: IssuedRailSectionCase| {
+    let origin = civilian_tile(state, case.civilian);
+    state
+        .order_rail_construction(case.civilian, case.destination)
+        .unwrap();
+    development_result(state, [origin, case.destination])
+});
+
+native!(
+    [civilians_phase, second_turn_civilians_phase],
+    |state, (): ()| {
+        state.do_civilians();
+    }
+);

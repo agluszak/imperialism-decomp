@@ -14,13 +14,6 @@ reconstruction in `../decomp/`. Run Rust commands from this directory.
 - `imperialism-testkit` reads named semantic captures and runs process-isolated differential
   checks.
 
-Native semantic transitions capture save-backed `before`/`after` (`.imp` plus ephemeral session
-fields), with JSON `case`/`result`, through the C++ `native_transition_oracle` scenario. Domain
-integration tests call `compare_native(case, apply)`, which launches `just native-oracle` into a
-unique output directory and compares against that run's native `result.json` / `captures.json`.
-Retail fixtures live in `../fixtures/retail/`. The Rust game state does not depend on C++ layouts or
-Bevy ECS entities.
-
 Evidence classifications are retained: `retail_fixture_oracle` means Rust agrees with the current C++
 reconstruction from a retail-derived fixture; it is not direct original-executable equivalence.
 `retail_differential` is the classification for behavior checked against the original executable.
@@ -43,11 +36,46 @@ IMPERIALISM_RETAIL_DIR=/path/to/Imperialism cargo test -p imperialism-formats in
 IMPERIALISM_RETAIL_DIR=/path/to/Imperialism cargo test -p imperialism-app --lib -- --ignored
 ```
 
-Native-oracle differential tests are ignored by default (they need Wine/`just native-oracle`):
+## C++ parity tests
+
+The testkit owns one Cargo integration target, with domain modules under
+`crates/imperialism-testkit/tests/native/`. Every case has its own libtest name, game process
+and temporary directory. The regular workspace tests exercise the harness on checked-in
+saves without launching Wine.
+
+For live comparisons, configure the retail installation as described in
+[the reconstruction setup](../decomp/README.md) and build the instrumented executable.
+Rebuild it after changing C++ cases. From here, run the suite, a domain or one case by name.
 
 ```sh
-cargo test -p imperialism-core -- --ignored
+(cd ../decomp && just runtime-test-build)
+cargo test -p imperialism-testkit --test native -- --ignored
+cargo test -p imperialism-testkit --test native -- --ignored diplomacy::
+cargo test -p imperialism-testkit --test native -- --ignored --exact city::city_item_order_increase
 ```
+
+Use the C++ case identifier once. For example, these two fixtures apply the same Rust
+operation. Each is still reported and filtered independently.
+
+```rust
+native!(
+    [rolling_stock, rolling_stock_insufficient_resources],
+    |state, case: NationCase| state.increase_rolling_stock(case.nation)
+);
+```
+
+`native!` calls `compare_native` with that identifier. The testkit runs `just native-oracle`,
+restores the captured `before` save and runtime-only fields, applies the operation and checks
+both its typed result and the complete semantic post-state, including ordered effects and
+RNG streams. Use `()` for JSON null and `EmptyCase` for an empty argument object. Derive
+`Deserialize` for case inputs and `Deserialize, Serialize, PartialEq` for result types.
+Serialization provides paths to mismatches.
+
+For inputs selected during play, see the interactive army battles in `battle.rs`.
+They use `run_native` to read the selected targets and finish with the same
+`NativeTransition::compare` checks. The map and save tests use `oracle!` to run catalogued
+scenarios through `just runtime-run`. To inspect a transition's files outside Cargo, run
+`just native-oracle city_item_order_increase` from `../decomp` and open the printed directory.
 
 ## Normal retail launch
 
