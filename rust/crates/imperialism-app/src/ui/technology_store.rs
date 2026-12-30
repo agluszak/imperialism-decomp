@@ -62,21 +62,6 @@ impl Plugin for TechnologyStorePlugin {
     }
 }
 
-pub(crate) fn bind_open_control(commands: &mut Commands, entity: Entity) {
-    commands
-        .entity(entity)
-        .remove::<InteractionDisabled>()
-        .observe(on_open_technology_store);
-}
-
-fn on_open_technology_store(
-    _activate: On<Activate>,
-    session: Res<GameSession>,
-    mut next_state: ResMut<NextState<AppState>>,
-) {
-    super::game_shell::open_management_screen(&session, AppState::TechnologyStore, &mut next_state);
-}
-
 fn spawn_technology_store(mut commands: Commands) {
     let root = commands.spawn_scene(generated::techstore_2300()).id();
     commands.entity(root).insert((
@@ -510,13 +495,24 @@ mod tests {
             .insert_state(AppState::StrategicMap)
             .insert_resource(GameSession::new(game));
         let control = app.world_mut().spawn_empty().id();
-        app.world_mut()
-            .entity_mut(control)
-            .observe(on_open_technology_store);
+        crate::ui::game_shell::bind_management_control(
+            &mut app.world_mut().commands(),
+            control,
+            AppState::TechnologyStore,
+        );
+        let late = app.world_mut().spawn_empty().id();
+        crate::ui::game_shell::bind_management_control(
+            &mut app.world_mut().commands(),
+            late,
+            AppState::City,
+        );
 
         app.world_mut()
             .commands()
             .trigger(Activate { entity: control });
+        app.world_mut()
+            .commands()
+            .trigger(Activate { entity: late });
         app.world_mut().flush();
         app.update();
 

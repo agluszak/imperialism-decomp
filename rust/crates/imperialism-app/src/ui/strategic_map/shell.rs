@@ -10,7 +10,8 @@ use crate::AppState;
 use crate::ui::GameSession;
 use crate::ui::RetailUiAssets;
 use crate::ui::game_shell::{
-    TurnSummaryNotice, bind_game_status_display, bind_native_game_screen_nav,
+    TurnSummaryNotice, bind_game_status_display, bind_management_control,
+    bind_native_game_screen_nav,
 };
 use crate::ui::generated;
 use crate::ui::hover_help::HoverHelpText;
@@ -208,9 +209,10 @@ fn bind_strategic_map(
         .entity(tree.find(*root, fourcc!("DONE")))
         .remove::<InteractionDisabled>()
         .observe(on_end_turn.run_if(no_modal.and_then(no_pending_messages)));
-    crate::ui::technology_store::bind_open_control(
+    bind_management_control(
         &mut commands,
         tree.find(*root, fourcc!("mmap")),
+        AppState::TechnologyStore,
     );
     commands
         .entity(tree.find(*root, fourcc!("send")))

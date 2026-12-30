@@ -188,7 +188,8 @@ fn start_turn_flow_music(mut music: ResMut<MusicDirector>, time: Option<Res<Time
 
 pub(crate) fn register(app: &mut App) {
     for (state, pool) in [
-        (AppState::LoadSave, TURN_FLOW_POOL),
+        (AppState::LoadGame, TURN_FLOW_POOL),
+        (AppState::SaveGame, TURN_FLOW_POOL),
         (AppState::MainMenu, &[MusicTrack::MAIN_MENU]),
         (AppState::BattleReport, &[MusicTrack::BATTLE_REPORT]),
         (AppState::GameScore, &[MusicTrack::HIGH_SCORE]),

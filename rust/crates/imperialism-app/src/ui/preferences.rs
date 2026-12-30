@@ -4,8 +4,9 @@ use super::hover_help::{HoverHelpText, bind_hover_help_texts};
 use super::query_floater::bind_query_floater_control;
 use super::random_setup::{COUNTRY_NAME_MAX_CHARS, NationNameMode};
 use super::retail::{RetailTree, RetailTwoPicSliderParts};
+use super::session::{GameSession, menu_destination, screen_accepts_input};
+use crate::AppState;
 use crate::media::RetailAudioAssets;
-use crate::{AppState, ReturnTo};
 use bevy::prelude::*;
 use bevy::ui::{Checked, InteractionDisabled};
 use bevy::ui_widgets::{
@@ -251,15 +252,10 @@ pub(crate) struct PreferencesPlugin;
 
 impl Plugin for PreferencesPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<GamePreferences>()
-            .add_systems(
-                OnEnter(AppState::Preferences),
-                (spawn_preferences, bind_preferences).chain(),
-            )
-            .add_systems(
-                OnExit(AppState::Preferences),
-                super::session::clear_return_to,
-            );
+        app.init_resource::<GamePreferences>().add_systems(
+            OnEnter(AppState::Preferences),
+            (spawn_preferences, bind_preferences).chain(),
+        );
     }
 }
 
@@ -295,8 +291,8 @@ fn bind_preferences(
     for (row, &(slot, checkbox_tag, label_tag)) in PREFERENCE_ROWS.iter().enumerate() {
         let checkbox = tree.try_find(root, checkbox_tag);
         // Missing opta/optb: label-only row always uses the "on" caption.
-        let caption_on = checkbox.is_none() || preference_row_is_on(&prefs, row);
-        let caption = preference_caption(&assets, row, caption_on);
+        let enabled = prefs.values[slot] != 0;
+        let caption = preference_caption(&assets, row, checkbox.is_none() || enabled);
         let label = tree.find(root, label_tag);
         commands
             .entity(label)
@@ -305,24 +301,24 @@ fn bind_preferences(
             continue;
         };
         let hover = assets.ui_string(0x2743, row as u16 + 0x26);
+        let update_caption =
+            move |change: On<ValueChange<bool>>,
+                  mut commands: Commands,
+                  mut texts: Query<&mut Text>,
+                  assets: Res<crate::RetailAssetsResource>| {
+                let caption = preference_caption(&assets, row, change.value);
+                if let Ok(mut text) = texts.get_mut(label) {
+                    text.0.clone_from(&caption);
+                }
+                commands.entity(label).insert(AccessibleLabel::new(caption));
+            };
         let mut entity = commands.entity(checkbox);
         entity
             .insert(HoverHelpText(hover))
-            .observe(checkbox_self_update)
-            .observe(
-                move |change: On<ValueChange<bool>>,
-                      mut commands: Commands,
-                      mut texts: Query<&mut Text>,
-                      assets: Res<crate::RetailAssetsResource>| {
-                    let caption = preference_caption(&assets, row, change.value);
-                    if let Ok(mut text) = texts.get_mut(label) {
-                        text.0.clone_from(&caption);
-                    }
-                    commands.entity(label).insert(AccessibleLabel::new(caption));
-                },
-            )
+            .observe(checkbox_self_update.run_if(screen_accepts_input()))
+            .observe(update_caption.run_if(screen_accepts_input()))
             .remove::<InteractionDisabled>();
-        if preference_row_is_on(&prefs, row) {
+        if enabled {
             entity.insert(Checked);
         } else {
             entity.remove::<Checked>();
@@ -347,12 +343,16 @@ fn bind_preferences(
         commands
             .entity(input)
             .insert(SliderValue(f32::from(prefs.values[slot])))
-            .observe(slider_self_update)
+            .observe(slider_self_update.run_if(screen_accepts_input()))
             .remove::<InteractionDisabled>();
         input
     });
-    commands.entity(music).observe(on_music_volume);
-    commands.entity(sound).observe(on_sound_volume);
+    commands
+        .entity(music)
+        .observe(on_music_volume.run_if(screen_accepts_input()));
+    commands
+        .entity(sound)
+        .observe(on_sound_volume.run_if(screen_accepts_input()));
     commands.entity(root).insert(PreferencesView {
         music,
         sound,
@@ -362,7 +362,7 @@ fn bind_preferences(
 
     commands
         .entity(tree.find(root, fourcc!("okay")))
-        .observe(on_preferences_activate)
+        .observe(on_preferences_activate.run_if(screen_accepts_input()))
         .remove::<InteractionDisabled>();
 
     commands
@@ -370,7 +370,7 @@ fn bind_preferences(
         .insert(Text::new(assets.ui_string(0x2763, 0x18)));
     commands
         .entity(tree.find(root, fourcc!("opca")))
-        .observe(radio_self_update);
+        .observe(radio_self_update.run_if(screen_accepts_input()));
     for (tag, index, enabled) in [
         (fourcc!("yess"), 0x16, true),
         (fourcc!("nooo"), 0x17, false),
@@ -411,10 +411,6 @@ fn on_sound_volume(
     sound.p1().play(&mut commands, SoundId::UI_CLICK);
 }
 
-fn preference_row_is_on(prefs: &GamePreferences, row: usize) -> bool {
-    prefs.values[PREFERENCE_ROWS[row].0] != 0
-}
-
 fn preference_caption(assets: &crate::RetailAssetsResource, row: usize, is_on: bool) -> String {
     assets.get_string(0x2743, row as u16 * 2 + 0x10 + u16::from(!is_on))
 }
@@ -425,7 +421,7 @@ fn on_preferences_activate(
     checked: Query<(), With<Checked>>,
     values: Query<&SliderValue>,
     mut prefs: ResMut<GamePreferences>,
-    returning: Res<ReturnTo>,
+    session: Option<Res<GameSession>>,
     directory: Res<SaveDirectory>,
     mut next_state: ResMut<NextState<AppState>>,
 ) {
@@ -440,12 +436,21 @@ fn on_preferences_activate(
         values.get(view.sound).expect("bound sound slider").0 as i16;
     prefs.auto_resolution = checked.contains(view.auto_resolution);
     prefs.persist(&directory.0);
-    next_state.set(returning.0);
+    next_state.set(menu_destination(session.as_deref()));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::retail::RetailTag;
+
+    fn control(world: &mut World, tag: imperialism_formats::FourCc) -> Entity {
+        world
+            .query::<(Entity, &RetailTag)>()
+            .iter(world)
+            .find_map(|(id, found)| (found.0 == tag).then_some(id))
+            .expect("preference control")
+    }
 
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
@@ -503,22 +508,17 @@ mod tests {
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn confirming_preferences_persists_the_checked_resolution_option() -> anyhow::Result<()> {
-        use crate::ui::retail::RetailTag;
+        use crate::ui::{insert_game_session_world, test_support};
+
         let directory = tempfile::tempdir()?;
-        let mut app = crate::ui::test_support::retail_app(AppState::Preferences)?;
+        let mut app = test_support::retail_app(AppState::Preferences)?;
+        insert_game_session_world(app.world_mut(), test_support::beginning_of_game());
         app.add_plugins(PreferencesPlugin)
-            .insert_resource(SaveDirectory(directory.path().to_owned()))
-            .insert_resource(ReturnTo(AppState::MainMenu));
+            .insert_resource(SaveDirectory(directory.path().to_owned()));
         app.update();
         let world = app.world_mut();
         let [group, disabled, okay] =
-            [fourcc!("opca"), fourcc!("nooo"), fourcc!("okay")].map(|tag| {
-                world
-                    .query::<(Entity, &RetailTag)>()
-                    .iter(world)
-                    .find_map(|(id, found)| (found.0 == tag).then_some(id))
-                    .expect("preference control")
-            });
+            [fourcc!("opca"), fourcc!("nooo"), fourcc!("okay")].map(|tag| control(world, tag));
         world.trigger(ValueChange {
             source: group,
             value: disabled,
@@ -529,6 +529,48 @@ mod tests {
         world.trigger(Activate { entity: okay });
         world.flush();
         assert!(!GamePreferences::load(directory.path()).auto_resolution);
+        app.update();
+        assert_eq!(
+            *app.world().resource::<State<AppState>>().get(),
+            AppState::StrategicMap
+        );
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn late_slider_events_cannot_change_confirmed_preferences() -> anyhow::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let mut app = crate::ui::test_support::retail_app(AppState::Preferences)?;
+        app.add_plugins(PreferencesPlugin)
+            .insert_resource(SaveDirectory(directory.path().to_owned()));
+        app.update();
+        let world = app.world_mut();
+        let view = world.query::<&PreferencesView>().single(world)?;
+        let sliders = [view.music, view.sound];
+        let okay = control(world, fourcc!("okay"));
+        world.trigger(Activate { entity: okay });
+        world.flush();
+        let mut previews = world.query::<&PlaybackSettings>();
+        let after_confirmation = previews.iter(world).count();
+        for source in sliders {
+            world.commands().trigger(ValueChange {
+                source,
+                value: 42.0_f32,
+                is_final: true,
+            });
+        }
+        world.flush();
+        let persisted = GamePreferences::load(directory.path());
+        assert_eq!(persisted.music_volume(), 255);
+        assert_eq!(persisted.sound_volume_percent(), 100);
+        assert_eq!(*world.resource::<GamePreferences>(), persisted);
+        assert_eq!(previews.iter(world).count(), after_confirmation);
+        app.update();
+        assert_eq!(
+            *app.world().resource::<State<AppState>>().get(),
+            AppState::MainMenu
+        );
         Ok(())
     }
 
