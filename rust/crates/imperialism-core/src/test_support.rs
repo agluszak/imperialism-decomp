@@ -144,6 +144,8 @@ pub(crate) fn game_state() -> GameState {
             active_nation: NationId::new(0),
             last_turn_alert_tick: 0,
             turn_cooldown_defer_counter: 0,
+            music_poll_count: 0,
+            music_muted: false,
         },
         unit_ids: crate::UnitIdAllocator::default(),
         map: MapMgr::new(
@@ -178,7 +180,6 @@ pub(crate) fn game_state() -> GameState {
         pending: crate::PendingWorkState::default(),
         battle_reports: Vec::new(),
         continuation: crate::turn_flow::TurnContinuation::None,
-        turn_music: Default::default(),
         data: GameData::default(),
     };
     // Town markers must sit on owned land. The turn loop reaches city/transport

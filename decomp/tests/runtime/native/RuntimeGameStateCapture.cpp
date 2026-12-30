@@ -1147,6 +1147,8 @@ JSON_Value* CaptureTurn(const RuntimeRun& run) {
   object.Set("active_nation", g_pSimMgr->activeNationSlot);
   object.Set("selected_nation", run.SelectedNationSlot());
   object.Set("last_turn_alert_tick", g_lastTurnAlertTick);
+  object.Set("music_poll_count", g_randomAudioCuePollCounter);
+  object.Set("music_muted", g_pSimMgr->preferenceValues[3] == 0);
   return object.Release();
 }
 

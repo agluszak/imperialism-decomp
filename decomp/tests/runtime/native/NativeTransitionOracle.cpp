@@ -3,7 +3,9 @@
 #include "RuntimeGameStateCapture.h"
 #include "RuntimeRun.h"
 #include "flows/LoadGameFlow.h"
+#include "game/globals/assets_globals.h"
 #include "game/globals/map_globals.h"
+#include "game/ui_widgets/TSoundPlayer.h"
 #include "scenarios/RuntimeScenario.h"
 #include "scenarios/RuntimeTestFactory.h"
 
@@ -30,6 +32,11 @@ protected:
     }
 
     NativeTransition transition(RunState());
+    // LoadGameFlow skips TViewMgr::SetUpMainMenuScreen. Restore its active
+    // track before seeding so Deal Book requests poll the same playlist.
+    g_pSfxPlaybackSystem->ResetPlayList();
+    g_pSfxPlaybackSystem->AddToPlayList(6);
+    g_pSfxPlaybackSystem->PlayRandomTrack();
     srand(0x1234);
     g_mapGenLcgState = 0x1234;
     g_zoneStatusCodePrngSeed = 0x1234;

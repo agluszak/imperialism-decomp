@@ -96,6 +96,9 @@ pub struct TurnState {
     /// Retail `g_nTurnCooldownDeferCounter006A43C4`. Not stored in `.imp`.
     #[serde(default)]
     pub turn_cooldown_defer_counter: i16,
+    /// Session-local TSoundPlayer state. Retail omits both fields from .imp.
+    pub music_poll_count: u8,
+    pub music_muted: bool,
 }
 
 impl TurnState {
@@ -145,6 +148,8 @@ impl TurnState {
             active_nation,
             last_turn_alert_tick: 0,
             turn_cooldown_defer_counter: 0,
+            music_poll_count: 0,
+            music_muted: false,
         }
     }
 
@@ -314,20 +319,14 @@ impl TurnState {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct TurnMusic {
-    polls: u8,
-    muted: bool,
-}
-
 impl GameState {
     /// Track the current preference for music requests made during turn resolution.
     pub fn set_turn_music_enabled(&mut self, enabled: bool) {
-        self.turn_music.muted = !enabled;
+        self.turn.music_muted = !enabled;
     }
 
     fn select_turn_music_track(&mut self) {
-        if !self.turn_music.muted && self.turn.turn_cooldown_defer_counter < 1 {
+        if !self.turn.music_muted && self.turn.turn_cooldown_defer_counter < 1 {
             self.rng.next_crt_rand();
         }
     }
@@ -337,9 +336,9 @@ impl GameState {
     /// Every fifth request polls the CD and, with no disc playing, selects
     /// from the old playlist before replacing it, even for a single track.
     pub(crate) fn request_diplomacy_music(&mut self) {
-        self.turn_music.polls += 1;
-        if self.turn_music.polls > 4 {
-            self.turn_music.polls = 0;
+        self.turn.music_poll_count += 1;
+        if self.turn.music_poll_count > 4 {
+            self.turn.music_poll_count = 0;
             self.select_turn_music_track();
         }
     }
@@ -844,7 +843,7 @@ mod tests {
         let crate::TurnStop::DiplomacyOffer = state.finish_player_orders(true) else {
             panic!("expected a diplomacy offer stop");
         };
-        assert_eq!(state.turn_music.polls, 1);
+        assert_eq!(state.turn.music_poll_count, 1);
         let DiplomacyPhaseResult::Offer(prompt) = state.diplomacy_phase_result() else {
             panic!("expected a diplomacy offer continuation");
         };

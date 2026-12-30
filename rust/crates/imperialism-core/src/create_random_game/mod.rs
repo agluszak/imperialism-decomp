@@ -232,6 +232,8 @@ pub fn create_random_game(
             active_nation: human_nation.nation(),
             last_turn_alert_tick: 0,
             turn_cooldown_defer_counter: 0,
+            music_poll_count: 0,
+            music_muted: false,
         },
         unit_ids,
         map: world,
@@ -258,7 +260,6 @@ pub fn create_random_game(
         pending,
         battle_reports: Vec::new(),
         continuation: crate::turn_flow::TurnContinuation::None,
-        turn_music: Default::default(),
         data: GameData::default(),
     }
 }
@@ -360,6 +361,8 @@ pub fn create_scenario_game(
             active_nation: human_nation.nation(),
             last_turn_alert_tick: 0,
             turn_cooldown_defer_counter: 0,
+            music_poll_count: 0,
+            music_muted: false,
         },
         unit_ids: UnitIdAllocator::default(),
         map: world,
@@ -387,7 +390,6 @@ pub fn create_scenario_game(
         pending: PendingWorkState::default(),
         battle_reports: Vec::new(),
         continuation: TurnContinuation::None,
-        turn_music: Default::default(),
         data: GameData::default(),
     };
     // Nation reconstruction creates each fixed-map home port context before the scenario
