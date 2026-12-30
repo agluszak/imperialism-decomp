@@ -1,5 +1,5 @@
 use super::generated;
-use super::retail::RetailTree;
+use super::retail::{RetailTree, absolute_node};
 use super::session::{GameSession, TurnNavigation};
 #[cfg(test)]
 use super::tactical_viewport::{BATTLEFIELD_HEIGHT_PX, BATTLEFIELD_WIDTH_PX};
@@ -275,14 +275,7 @@ fn project_naval_battle(
         commands.spawn((
             guide,
             ChildOf(surface),
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(x),
-                top: px(y),
-                width: px(width),
-                height: px(height),
-                ..default()
-            },
+            absolute_node(x, y, width, height),
             BackgroundColor(Color::srgba(1.0, 1.0, 0.2, 0.35)),
             Pickable::IGNORE,
         ));
@@ -317,13 +310,8 @@ fn project_naval_battle(
                 piece,
                 ChildOf(surface),
                 Node {
-                    position_type: PositionType::Absolute,
-                    left: px(x),
-                    top: px(y),
-                    width: px(width),
-                    height: px(height),
                     border,
-                    ..default()
+                    ..absolute_node(x, y, width, height)
                 },
                 BorderColor::all(Color::WHITE),
                 color,
