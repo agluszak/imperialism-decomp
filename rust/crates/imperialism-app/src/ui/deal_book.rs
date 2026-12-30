@@ -7,6 +7,7 @@ use super::hover_help::HoverHelpText;
 use super::retail::resources::ResourceKindRetailResources;
 use super::retail::{RetailTextAssets, RetailTree};
 use super::session::{TurnResponse, screen_accepts_input};
+use super::window::set_window_position;
 use crate::AppState;
 use crate::media::{ButtonClickSound, RetailAudioAssets};
 use bevy::picking::events::PointerClick;
@@ -448,7 +449,19 @@ fn bind_section(
             book,
             minister,
         } => {
-            set_visible(&mut visibilities, sheet, at_home);
+            // TOfferDeskPicture::SwitchToBook moves the sheet offscreen.
+            // Its Enter/Escape actions remain available while reading the book.
+            let position = if at_home {
+                IVec2::new(45, 128)
+            } else {
+                IVec2::splat(2000)
+            };
+            commands
+                .entity(sheet)
+                .entry::<Node>()
+                .and_modify(move |mut node| {
+                    set_window_position(&mut node, position);
+                });
             set_visible(&mut visibilities, minister, at_home);
             set_visible(&mut visibilities, book, !at_home);
             commands.entity(screen.tabs).insert(HoverHelpText(

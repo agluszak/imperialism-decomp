@@ -146,10 +146,14 @@ pub(super) fn bind_added_army_rosters(
             let province = row.province;
             let parent = roster.spawn_row_container(&mut commands);
             commands.entity(parent).insert(Button).observe(
-                move |_: On<Activate>,
+                move |event: On<Activate>,
+                      enabled: EnabledControls,
                       mut map: ResMut<StrategicMapSession>,
                       mut session: ResMut<GameSession>,
                       mut commands: Commands| {
+                    if !enabled.contains(event.entity) {
+                        return;
+                    }
                     map.select_army(&mut session.game, province);
                     commands.entity(root).try_despawn();
                 },
@@ -239,10 +243,14 @@ fn bind_mini_ship(
     let zone = row.location;
     let force = row.force;
     commands.entity(parent).insert(Button).observe(
-        move |_: On<Activate>,
+        move |event: On<Activate>,
+              enabled: EnabledControls,
               mut map: ResMut<StrategicMapSession>,
               mut session: ResMut<GameSession>,
               mut commands: Commands| {
+            if !enabled.contains(event.entity) {
+                return;
+            }
             let game = &mut session.game;
             // TViewMgr::ShowNavyRosterDialogAndApplySelection only opens the
             // orders toolbar for idle ships. Others just reveal their marker.
@@ -317,9 +325,16 @@ fn bind_ship(
             Button,
             ImageNode::new(assets.keyed_picture(PictureId::new(0xdba), 0x10)),
         ))
-        .observe(move |_: On<Activate>, mut session: ResMut<GameSession>| {
-            session.game.toggle_task_force_ship(force, ship);
-        })
+        .observe(
+            move |event: On<Activate>,
+                  enabled: EnabledControls,
+                  mut session: ResMut<GameSession>| {
+                if !enabled.contains(event.entity) {
+                    return;
+                }
+                session.game.toggle_task_force_ship(force, ship);
+            },
+        )
         .id();
     if let Some(admiral) = row.admiral {
         commands.spawn((
@@ -350,9 +365,17 @@ fn bind_ship(
             Button,
             HoverHelpText(assets.get_string(0x2746, 4)),
         ))
-        .observe(move |_: On<Activate>, mut commands: Commands| {
-            garrison::spawn_rename_prompt(&mut commands, garrison::NameTarget::Ship(force, ship));
-        });
+        .observe(
+            move |event: On<Activate>, enabled: EnabledControls, mut commands: Commands| {
+                if !enabled.contains(event.entity) {
+                    return;
+                }
+                garrison::spawn_rename_prompt(
+                    &mut commands,
+                    garrison::NameTarget::Ship(force, ship),
+                );
+            },
+        );
     commands.entity(parent).insert(ShipLine {
         force,
         ship,
@@ -562,6 +585,13 @@ mod tests {
         let next = page.next;
         let line = app.world().get::<ShipLine>(row).unwrap();
         let (portrait, name) = (line.portrait, line.name);
+        // Direct activation, like a keyboard shortcut, bypasses pointer picking.
+        activate(&mut app, portrait);
+        let game = &app.world().resource::<GameSession>().game;
+        assert_eq!(
+            game.task_force(force).unwrap().ship_selected(ship),
+            Some(false)
+        );
         app.world_mut().trigger(Activate { entity: next });
         app.update();
 
