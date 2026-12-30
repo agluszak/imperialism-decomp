@@ -21,7 +21,9 @@ screen tree.
   Rust generator emits scene fragments for controls and static presentation.
   It indexes the nodes in evidence order before linking parents. This preserves
   sibling order even when a child appears first. Duplicate IDs, missing parents
-  and disconnected cycles fail generation.
+  and disconnected cycles fail generation. Group Windows patches by view
+  once when loading evidence. Keep their order within each view and parse
+  additional child nodes with the same parser as the base Windows nodes.
 - `ui/retail` owns image handles, palette and font resolution, scene
   primitives and scoped `RetailTree` lookups.
 - `ui/widgets` owns reusable controls and their input and visual behavior.
@@ -118,9 +120,14 @@ Present the first item in `OnEnter` and the next item in `next_prompt(screen)`
 (the same-screen `OnTransition` schedule). A screen that needs a fresh tree
 on each visit, such as town naming, uses a full transition.
 
-Modal input belongs to the foreground barrier. Menu actions that open a
-second dialog check the foreground again when the command runs, since an
-earlier activation can change the window order in the same frame.
+`spawn_modal_window` puts the screen binding and `DespawnOnExit` on the
+modal barrier. The generated scene is its child, so dismissal and screen exit
+remove the whole dialog. Bind shortcuts and dismissal to the barrier.
+
+Only the foreground barrier accepts modal input. Use `queue_screen_menu`
+for screen menus. It rechecks the foreground when the command runs, since an
+earlier activation can open another menu in the same frame. A prompt opened
+from inside a modal can use `spawn_modal_window` directly.
 
 Use `bind_screen_action` when an activation must see earlier deferred
 widget writes or screen changes. It queues the action and checks that
