@@ -13,13 +13,17 @@ pub(in crate::ui) fn draw_map_image(
     images: &mut Assets<Image>,
     entity: Entity,
     node: Option<&ImageNode>,
-    image: Image,
+    picture: &IndexedPicture,
+    palette: &DibPalette,
+    transparent: Option<u8>,
 ) {
     if let Some(node) = node
         && node.image != bevy::image::TRANSPARENT_IMAGE_HANDLE
     {
-        *images.get_mut(&node.image).expect("live map image") = image;
+        let mut image = images.get_mut(&node.image).expect("live map image");
+        picture.write_image(&mut image, palette, transparent);
     } else {
+        let image = indexed_image(picture, palette, transparent);
         commands
             .entity(entity)
             .insert(ImageNode::new(images.add(image)));
@@ -81,6 +85,8 @@ pub(in crate::ui) trait IndexedRasterExt {
     fn line_bresenham_inclusive(&mut self, start: IVec2, end: IVec2, color: u8);
     fn frame_rect(&mut self, rect: IRect, color: u8);
     fn crop(&self, rect: IRect) -> IndexedPicture;
+    /// Update a private, fixed-size canvas without replacing its pixel buffer.
+    fn write_image(&self, image: &mut Image, palette: &DibPalette, transparent: Option<u8>);
     fn to_image(&self, palette: &DibPalette) -> Image;
     fn to_keyed_image(&self, palette: &DibPalette, transparent: u8) -> Image;
 }
@@ -234,18 +240,31 @@ impl IndexedRasterExt for IndexedPicture {
         picture
     }
 
+    fn write_image(&self, image: &mut Image, palette: &DibPalette, transparent: Option<u8>) {
+        assert_eq!(image.size(), UVec2::new(self.width, self.height));
+        assert_eq!(
+            image.texture_descriptor.format,
+            TextureFormat::Rgba8UnormSrgb
+        );
+        assert_eq!(
+            self.pixels.len(),
+            self.width as usize * self.height as usize
+        );
+        let rgba = image.data.get_or_insert_default();
+        rgba.clear();
+        rgba.reserve(self.pixels.len() * 4);
+        for &index in &self.pixels {
+            let alpha = if transparent == Some(index) { 0 } else { 0xff };
+            palette[index].write_rgba(alpha, rgba);
+        }
+    }
+
     fn to_image(&self, palette: &DibPalette) -> Image {
-        indexed_pixels_to_image(self.width, self.height, &self.pixels, palette, None)
+        indexed_image(self, palette, None)
     }
 
     fn to_keyed_image(&self, palette: &DibPalette, transparent: u8) -> Image {
-        indexed_pixels_to_image(
-            self.width,
-            self.height,
-            &self.pixels,
-            palette,
-            Some(transparent),
-        )
+        indexed_image(self, palette, Some(transparent))
     }
 }
 
@@ -307,35 +326,19 @@ fn clipped_blit(
     })
 }
 
-fn indexed_pixels_to_image(
-    width: u32,
-    height: u32,
-    pixels: &[u8],
-    palette: &DibPalette,
-    transparent: Option<u8>,
-) -> Image {
-    assert_eq!(pixels.len(), width as usize * height as usize);
-    let mut rgba = Vec::with_capacity(pixels.len() * 4);
-    for &palette_index in pixels {
-        let alpha = if transparent == Some(palette_index) {
-            0
-        } else {
-            0xff
-        };
-        palette[palette_index].write_rgba(alpha, &mut rgba);
-    }
-    let mut image = Image::new(
+fn indexed_image(picture: &IndexedPicture, palette: &DibPalette, transparent: Option<u8>) -> Image {
+    let mut image = Image::new_uninit(
         Extent3d {
-            width,
-            height,
+            width: picture.width,
+            height: picture.height,
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
-        rgba,
         TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::default(),
     );
     image.sampler = ImageSampler::nearest();
+    picture.write_image(&mut image, palette, transparent);
     image
 }
 
@@ -349,6 +352,9 @@ mod tests {
         let mut images = Assets::<Image>::default();
         let transparent = bevy::image::TRANSPARENT_IMAGE_HANDLE;
         images.insert(&transparent, Image::transparent()).unwrap();
+        let mut palette = DibPalette::default();
+        palette[1] = imperialism_formats::Rgb::new(1, 2, 3);
+        palette[2] = palette[1];
         for initial in [None, Some(ImageNode::default())] {
             let map = world.spawn_empty().id();
             draw_map_image(
@@ -356,21 +362,40 @@ mod tests {
                 &mut images,
                 map,
                 initial.as_ref(),
-                Image::default(),
+                &indexed_picture(2, 1, 0),
+                &palette,
+                None,
             );
             world.flush();
             let node = world.get::<ImageNode>(map).unwrap().clone();
             assert_ne!(node.image, transparent);
-            let next = Image {
-                data: Some(vec![1, 2, 3, 4]),
-                ..default()
+            let pixels = |images: &Assets<Image>| {
+                images
+                    .get(&node.image)
+                    .unwrap()
+                    .data
+                    .as_ref()
+                    .unwrap()
+                    .as_ptr()
             };
-            draw_map_image(&mut world.commands(), &mut images, map, Some(&node), next);
+            let original = pixels(&images);
+            let mut next = indexed_picture(2, 1, 1);
+            next.pixels[1] = 2;
+            draw_map_image(
+                &mut world.commands(),
+                &mut images,
+                map,
+                Some(&node),
+                &next,
+                &palette,
+                Some(2),
+            );
             world.flush();
             assert_eq!(world.get::<ImageNode>(map).unwrap().image, node.image);
+            assert_eq!(pixels(&images), original);
             assert_eq!(
                 images.get(&node.image).unwrap().data.as_deref(),
-                Some(&[1, 2, 3, 4][..])
+                Some(&[1, 2, 3, 255, 1, 2, 3, 0][..])
             );
             assert_eq!(
                 images.get(&transparent).unwrap().data,

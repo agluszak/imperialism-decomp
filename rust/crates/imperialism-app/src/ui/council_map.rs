@@ -1,16 +1,15 @@
 //! Council of Governors country textures and vote markers in retail draw order.
 
 use super::diplomacy_map::{
-    DIPLOMACY_MAP_HEIGHT, DIPLOMACY_MAP_WIDTH, DIPLOMACY_TILE_SCALE, diplomacy_map_owners,
-    diplomacy_tile_pixel, is_edge, spawn_diplomacy_nation_labels,
+    DIPLOMACY_MAP_HEIGHT, DIPLOMACY_MAP_WIDTH, diplomacy_map_owners, diplomacy_tile_pixel, is_edge,
+    map_bands, spawn_diplomacy_nation_labels,
 };
 use super::retail::palette::view_mgr_color;
 use super::retail::raster::{IndexedRasterExt, indexed_picture};
 use super::retail::{RetailUiAssets, absolute_node};
 use bevy::prelude::*;
 use imperialism_core::{
-    GameState, MajorNationId, MajorNationTable, MapGeometry, MapTopology, NationId, NationTable,
-    ProvinceId, TileId,
+    GameState, MajorNationId, MajorNationTable, NationId, NationTable, ProvinceId, TileId,
 };
 use imperialism_formats::{IndexedPicture, PictureId};
 
@@ -65,11 +64,13 @@ pub(super) fn spawn_council_map(
     game: &mut GameState,
     visible_tier: Option<i16>,
 ) {
-    let (countries, origins) = country_picture(
-        diplomacy_map_owners(game),
-        game.turn().active_nation,
-        |id| assets.indexed_picture(id),
-    );
+    let (countries, origins) = {
+        let owner = diplomacy_map_owners(game);
+        let bands: Vec<_> = map_bands(&owner).collect();
+        country_picture(&bands, owner, game.turn().active_nation, |id| {
+            assets.indexed_picture(id)
+        })
+    };
     let image =
         assets.add_image(countries.to_keyed_image(assets.default_dib_palette(), TRANSPARENT));
     let map = commands
@@ -138,47 +139,42 @@ pub(super) fn spawn_vote_flags(
 }
 
 pub(super) fn country_picture(
+    bands: &[(NationId, IRect)],
     owner: impl Fn(TileId) -> Option<NationId>,
     active: NationId,
-    load: impl Fn(PictureId) -> IndexedPicture,
+    mut load: impl FnMut(PictureId) -> IndexedPicture,
 ) -> (IndexedPicture, NationTable<Option<IVec2>>) {
     let mut picture = indexed_picture(DIPLOMACY_MAP_WIDTH, DIPLOMACY_MAP_HEIGHT, TRANSPARENT);
-    let map = MapGeometry::new(MapTopology::Bounded);
-    let owned_tiles = || {
-        TileId::all().filter_map(|tile| {
-            let country = owner(tile)?;
-            let (row, column) = map.row_column(tile);
-            Some((country, diplomacy_tile_pixel(row, column)))
-        })
-    };
     let mut origins = NationTable::<Option<IVec2>>::default();
-    for (country, point) in owned_tiles() {
-        origins[country] = Some(origins[country].map_or(point, |min| min.min(point)));
+    for &(country, bounds) in bands {
+        origins[country] = Some(origins[country].map_or(bounds.min, |min| min.min(bounds.min)));
     }
 
-    let majors =
-        MajorNationTable::from_fn(|nation| load(PictureId::new(600 + i16::from(nation.get()))));
-    let minor = load(PictureId::new(699));
-    for (country, origin) in owned_tiles() {
-        let texture = MajorNationId::from_nation(country).map_or(&minor, |id| &majors[id]);
+    let mut majors = MajorNationTable::<Option<IndexedPicture>>::default();
+    let mut minor = None;
+    for &(country, bounds) in bands {
+        let texture = match MajorNationId::from_nation(country) {
+            Some(id) => {
+                majors[id].get_or_insert_with(|| load(PictureId::new(600 + i16::from(id.get()))))
+            }
+            None => minor.get_or_insert_with(|| load(PictureId::new(699))),
+        };
         let start = origins[country].expect("nonempty country mask");
         let border = if country == active {
             WHITE
         } else {
             view_mgr_color(0x3f)
         };
-        for y in origin.y..origin.y + DIPLOMACY_TILE_SCALE {
-            for x in origin.x..(origin.x + DIPLOMACY_TILE_SCALE).min(DIPLOMACY_MAP_WIDTH) {
-                let point = IVec2::new(x, y);
-                let color = if is_edge(x, y, |tile| owner(tile) == Some(country)) {
+        for y in bounds.min.y..bounds.max.y {
+            for x in bounds.min.x..bounds.max.x {
+                let color = if is_edge(bounds, x, y, |tile| owner(tile) == Some(country)) {
                     border
                 } else {
                     // FillRegionWithPict reads a bottom-up DIB from the bounding box origin.
-                    let offset = point - start;
-                    let row = texture.height as usize - 1 - offset.y as usize;
-                    texture.pixels[row * texture.width as usize + offset.x as usize]
+                    let row = texture.height as usize - 1 - (y - start.y) as usize;
+                    texture.pixels[row * texture.width as usize + (x - start.x) as usize]
                 };
-                picture.put(point, color);
+                picture.put(IVec2::new(x, y), color);
             }
         }
     }
@@ -228,19 +224,20 @@ mod tests {
     fn country_masks_sample_bottom_up_and_frame_only_the_active_country_in_white() {
         let major = NationId::new(3);
         let minor = NationId::new(8);
-        let (picture, origins) = country_picture(
-            |tile| match tile.get() {
-                1 => Some(major),
-                2 => Some(minor),
-                _ => None,
-            },
-            major,
-            |id| {
+        let owner = |tile: TileId| match tile.get() {
+            1 => Some(major),
+            2 => Some(minor),
+            _ => None,
+        };
+        let mut loaded = Vec::new();
+        let (picture, origins) =
+            country_picture(&map_bands(owner).collect::<Vec<_>>(), owner, major, |id| {
+                loaded.push(id.get());
                 let mut texture = indexed_picture(5, 5, 7);
                 texture.put(IVec2::new(1, 3), (id.get() - 600) as u8);
                 texture
-            },
-        );
+            });
+        assert_eq!(loaded, [603, 699]);
         assert_eq!(origins[major], Some(IVec2::new(5, 0)));
         assert_eq!(origins[minor], Some(IVec2::new(10, 0)));
         let row = &picture.pixels[DIPLOMACY_MAP_WIDTH as usize..];

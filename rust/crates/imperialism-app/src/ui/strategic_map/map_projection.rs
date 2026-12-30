@@ -101,6 +101,7 @@ pub(super) enum OceanCell {
     BoundedBlank { origin: IVec2 },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct OceanProjection {
     geometry: MapGeometry,
     origin: IVec2,
@@ -119,16 +120,8 @@ impl OceanProjection {
         }
     }
 
-    pub(super) fn visible_cells(&self) -> Vec<OceanCell> {
-        let mut cells = Vec::with_capacity(28 * 33);
-        for row_delta in 0..28 {
-            for column_delta in 0..=32 {
-                if let Some(cell) = self.cell(row_delta, column_delta) {
-                    cells.push(cell);
-                }
-            }
-        }
-        cells
+    pub(super) fn visible_cells(&self) -> impl Iterator<Item = OceanCell> + '_ {
+        (0..28).flat_map(move |row| (0..=32).filter_map(move |column| self.cell(row, column)))
     }
 
     pub(super) fn tile_origin(&self, tile: TileId) -> Option<IVec2> {

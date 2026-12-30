@@ -217,7 +217,7 @@ pub(in crate::ui::city) fn render_university(
         );
     }
     let image = ui.images.get(view.details).expect("details");
-    assets.replace_image(&image.image, picture.to_image(assets.default_dib_palette()));
+    assets.redraw(&image.image, &picture, None);
 }
 
 #[test]

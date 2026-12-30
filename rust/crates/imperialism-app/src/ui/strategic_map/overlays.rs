@@ -4,7 +4,7 @@ use imperialism_formats::*;
 
 use crate::ui::retail::raster::IndexedRasterExt;
 
-use super::{RIVER_MASK_TRANSPARENT_INDEX, StrategicMapSprites, TILE_SIZE};
+use super::{RIVER_MASK_TRANSPARENT_INDEX, StrategicTerrainArt, TILE_SIZE};
 
 pub(super) const RESOURCE_ICON_WIDTH: i32 = 0x14;
 pub(super) const RESOURCE_ICON_HEIGHT: i32 = 0x18;
@@ -70,7 +70,7 @@ pub(super) fn compose_strategic_improvements(
     state: &GameState,
     tile: TileId,
     city_overlay_visible: bool,
-    sprites: StrategicMapSprites<'_>,
+    sprites: &StrategicTerrainArt,
     surface: &mut IndexedPicture,
 ) {
     let tile_state = state.map()[tile];
@@ -81,20 +81,20 @@ pub(super) fn compose_strategic_improvements(
         && city_overlay_visible
         && let Some(offset) = city_marker_offset(state, tile)
     {
-        blit_improvement_sprite(sprites.improvements, offset, surface);
+        blit_improvement_sprite(&sprites.improvements, offset, surface);
     }
 
     if flags & 0x14 != 0
         && flags & 1 == 0
         && let Some(offset) = transport_marker_offset(flags, town_transport_linked(state, tile))
     {
-        blit_improvement_sprite(sprites.improvements, offset, surface);
+        blit_improvement_sprite(&sprites.improvements, offset, surface);
     }
 
     if !city_or_town {
         compose_strategic_resource_indicators(state, tile, sprites, surface);
     } else if let Some(offset) = fort_marker_offset(state, tile) {
-        blit_improvement_sprite(sprites.improvements, offset, surface);
+        blit_improvement_sprite(&sprites.improvements, offset, surface);
     }
 }
 
@@ -136,14 +136,14 @@ pub(super) fn compose_strategic_activity_overlay(
 pub(super) fn compose_strategic_order_overlay(
     state: &GameState,
     tile: TileId,
-    sprites: StrategicMapSprites<'_>,
+    sprites: &StrategicTerrainArt,
     surface: &mut IndexedPicture,
 ) {
     let tile_state = state.map()[tile];
     if tile_state.per_tile_visited > 0 {
         let source_x = (i32::from(tile_state.per_tile_visited) - 1) * TILE_SIZE;
         surface.blit_keyed(
-            sprites.order_markers,
+            &sprites.order_markers,
             IRect::new(source_x, 0, source_x + TILE_SIZE, TILE_SIZE),
             IVec2::ZERO,
             RIVER_MASK_TRANSPARENT_INDEX,
@@ -275,7 +275,7 @@ fn blit_improvement_sprite(pictures: &[IndexedPicture], offset: u16, surface: &m
 fn compose_strategic_resource_indicators(
     state: &GameState,
     tile: TileId,
-    sprites: StrategicMapSprites<'_>,
+    sprites: &StrategicTerrainArt,
     surface: &mut IndexedPicture,
 ) {
     let tile_state = state.map()[tile];
@@ -287,7 +287,7 @@ fn compose_strategic_resource_indicators(
     if let Some(resource) = first.filter(resource_is_prospectable) {
         if extractive != 0 {
             blit_resource_overlay(
-                sprites.resource_overlays,
+                &sprites.resource_overlays,
                 resource,
                 extractive,
                 2,
@@ -295,13 +295,13 @@ fn compose_strategic_resource_indicators(
                 surface,
             );
         } else if resource_visible_to_active_nation(state, tile) {
-            blit_resource_icon(sprites.resource_icons, resource, 0, 0, surface);
+            blit_resource_icon(&sprites.resource_icons, resource, 0, 0, surface);
         }
     } else if surface_level != 0
         && let Some(resource) = first
     {
         blit_resource_overlay(
-            sprites.resource_overlays,
+            &sprites.resource_overlays,
             resource,
             surface_level,
             0x1b,
@@ -313,7 +313,7 @@ fn compose_strategic_resource_indicators(
     if let Some(resource) = second.filter(resource_is_prospectable) {
         if extractive != 0 {
             blit_resource_overlay(
-                sprites.resource_overlays,
+                &sprites.resource_overlays,
                 resource,
                 extractive,
                 2,
@@ -321,7 +321,7 @@ fn compose_strategic_resource_indicators(
                 surface,
             );
         } else if resource_visible_to_active_nation(state, tile) {
-            blit_resource_icon(sprites.resource_icons, resource, 0, 0x1c, surface);
+            blit_resource_icon(&sprites.resource_icons, resource, 0, 0x1c, surface);
         }
     }
 
@@ -330,7 +330,7 @@ fn compose_strategic_resource_indicators(
         && surface_level != 0
     {
         blit_resource_overlay(
-            sprites.resource_overlays,
+            &sprites.resource_overlays,
             ResourceKind::Livestock,
             surface_level,
             0x1b,

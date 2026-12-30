@@ -3,8 +3,8 @@ use super::RetailUiAssets;
 use super::council_map::{CouncilVoteFlag, country_picture, spawn_vote_flags};
 use super::cursor::{RequestedCursor, request_arrow_cursor, request_turn_event_cursor};
 use super::diplomacy_map::{
-    DIPLOMACY_MAP_HEIGHT, DIPLOMACY_MAP_WIDTH, TileInk, compose_diplomacy_map,
-    diplomacy_map_owners, nation_at_normalized,
+    DIPLOMACY_MAP_HEIGHT, DIPLOMACY_MAP_WIDTH, TileInk, diplomacy_map_owners, map_bands,
+    nation_at_normalized, paint_bands,
 };
 use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_management_nav};
@@ -13,7 +13,6 @@ use super::hover_help::HoverHelpText;
 use super::linger::{
     Minister, MinisterHeading, bind_linger_dialog, queue_screen_notice, spawn_linger_dialog,
 };
-use super::retail::raster::IndexedRasterExt;
 use super::retail::resources::ResourceKindRetailResources;
 use super::retail::{RetailTextAssets, RetailTree, RetailView, absolute_node};
 use super::session::{TurnResponse, next_prompt, no_pending_transition, screen_accepts_input};
@@ -62,54 +61,17 @@ const TREATY_LABEL_CENTERS: [(f32, f32); 7] = [
     (386.0, 63.0),
 ];
 
-#[derive(Clone, Copy)]
-enum DiplomacyRelationshipNotch {
-    Hostile,
-    VeryUnfriendly,
-    Unfriendly,
-    Reserved,
-    Neutral,
-    Friendly,
-    VeryFriendly,
-    Allied,
-    Devoted,
-}
-
-impl DiplomacyRelationshipNotch {
-    fn from_standing(standing: i16) -> Self {
-        if standing <= 0x14 {
-            Self::Hostile
-        } else if standing <= 0x31 {
-            Self::VeryUnfriendly
-        } else if standing <= 0x4f {
-            Self::Unfriendly
-        } else if standing <= 0x64 {
-            Self::Reserved
-        } else if standing <= 0x87 {
-            Self::Neutral
-        } else if standing <= 0xaa {
-            Self::Friendly
-        } else if standing <= 0xcd {
-            Self::VeryFriendly
-        } else if standing <= 0xf0 {
-            Self::Allied
-        } else {
-            Self::Devoted
-        }
-    }
-
-    fn palette(self) -> u8 {
-        match self {
-            Self::Hostile => 0x20,
-            Self::VeryUnfriendly => 0x2d,
-            Self::Unfriendly => 0x30,
-            Self::Reserved => 0x2e,
-            Self::Neutral => 0x27,
-            Self::Friendly => 0x24,
-            Self::VeryFriendly => 0x26,
-            Self::Allied => 0x18,
-            Self::Devoted => 0x14,
-        }
+fn standing_palette(standing: i16) -> u8 {
+    match standing {
+        ..=0x14 => 0x20, // hostile
+        0x15..=0x31 => 0x2d,
+        0x32..=0x4f => 0x30,
+        0x50..=0x64 => 0x2e,
+        0x65..=0x87 => 0x27, // neutral
+        0x88..=0xaa => 0x24,
+        0xab..=0xcd => 0x26,
+        0xce..=0xf0 => 0x18,
+        0xf1.. => 0x14, // devoted
     }
 }
 
@@ -207,6 +169,18 @@ impl DiplomacyMode {
             Self::Trade(_) => DiplomacyTopic::Trade,
             Self::Council => DiplomacyTopic::Council,
             Self::Offers => DiplomacyTopic::Offers,
+        }
+    }
+
+    /// The order panels reuse the corresponding information overlay, including
+    /// its mission markers. The selected radio only changes the next order.
+    fn overlay(self) -> DiplomacyInformationOverlay {
+        match self {
+            Self::Information { overlay } => overlay,
+            Self::Grant(_) => DiplomacyInformationOverlay::RelationshipNotch,
+            Self::Treaty(_) => DiplomacyInformationOverlay::RelationshipType,
+            Self::Trade(_) => DiplomacyInformationOverlay::Trade,
+            Self::Council | Self::Offers => DiplomacyInformationOverlay::Owner,
         }
     }
 
@@ -317,11 +291,18 @@ struct DiplomacyLetter {
     reject: Entity,
 }
 
-/// Cache only the visual input to the raster. Hit tests always use current owners.
+/// Keep only the rendered geometry and the per-country palette. Picking
+/// always reads live owners, even while the old image is still on screen.
 #[derive(Component, Default)]
 struct DiplomacyMapPicture {
-    texture_frame: Option<NationId>,
-    colors: Vec<TileInk>,
+    bands: Vec<(NationId, IRect)>,
+    paint: Option<MapPaint>,
+}
+
+#[derive(PartialEq, Eq)]
+struct MapPaint {
+    framed: NationId,
+    fills: Option<NationTable<u8>>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1123,21 +1104,18 @@ fn on_diplomacy_map_click(
     click: On<PointerClick>,
     keys: Res<ButtonInput<KeyCode>>,
     mut audio: RetailAudioAssets,
-    maps: Query<&RelativeCursorPosition, With<DiplomacyMapPicture>>,
     screen: Single<&mut DiplomacyScreen>,
     mut session: ResMut<GameSession>,
     mut commands: Commands,
 ) {
-    let Ok(cursor) = maps.get(click.entity) else {
+    if click.original_event_target() != click.entity {
         return;
-    };
-    if !cursor.cursor_over() {
-        return;
-    };
-    let Some(normalized) = cursor.normalized else {
-        return;
-    };
-    let Some(target) = nation_at_normalized(&session.game, normalized) else {
+    }
+    let Some(target) = click
+        .hit
+        .position
+        .and_then(|position| nation_at_normalized(&session.game, position.truncate()))
+    else {
         return;
     };
     let source = session.active_major_nation();
@@ -1210,11 +1188,7 @@ fn sync_diplomacy_map_cursor(
     session: Res<GameSession>,
     mut requested: ResMut<RequestedCursor>,
 ) {
-    let Ok(screen) = screens.single() else {
-        request_arrow_cursor(&mut requested);
-        return;
-    };
-    let Ok(cursor) = maps.single() else {
+    let (Ok(screen), Ok(cursor)) = (screens.single(), maps.single()) else {
         request_arrow_cursor(&mut requested);
         return;
     };
@@ -1222,22 +1196,20 @@ fn sync_diplomacy_map_cursor(
         request_arrow_cursor(&mut requested);
         return;
     }
-    let Some(normalized) = cursor.normalized else {
-        request_turn_event_cursor(&mut requested, DIPLOMACY_IDLE_CURSOR);
-        return;
-    };
-    let source = session.active_major_nation();
-    let Some(target) = nation_at_normalized(&session.game, normalized) else {
-        request_turn_event_cursor(&mut requested, DIPLOMACY_IDLE_CURSOR);
-        return;
-    };
+    let target = cursor
+        .normalized
+        .and_then(|point| nation_at_normalized(&session.game, point));
     let action = screen.map_action();
-    let valid = session
-        .game
-        .player_diplomacy_map_action_is_valid(source, target, action);
+    let valid = target.is_some_and(|target| {
+        session.game.player_diplomacy_map_action_is_valid(
+            session.active_major_nation(),
+            target,
+            action,
+        )
+    });
     request_turn_event_cursor(
         &mut requested,
-        diplomacy_map_cursor_resource_id(true, action, screen.mode.cursor_offset(), valid),
+        diplomacy_map_cursor_resource_id(action, screen.mode.cursor_offset(), valid),
     );
 }
 
@@ -1247,12 +1219,11 @@ fn reset_diplomacy_cursor(mut requested: ResMut<RequestedCursor>) {
 
 /// `TDiplomacyMapView::HandleCursorHoverSelectionByChildHitTestAndFallback` cursor id.
 fn diplomacy_map_cursor_resource_id(
-    nation_hit: bool,
     action: DiplomacyMapAction,
     row_offset: usize,
     valid: bool,
 ) -> u16 {
-    if !nation_hit || !valid {
+    if !valid {
         return DIPLOMACY_IDLE_CURSOR;
     }
     let mut resource_id = DIPLOMACY_CURSOR_BY_ACTION[action];
@@ -1728,27 +1699,15 @@ fn sync_diplomacy_information(
     let framed_economy = MajorNationId::from_nation(screen.framed_nation)
         .and_then(|major| state.nations().try_major(major))
         .map(|major| &major.economy);
-    let show_compat = !matches!(
-        screen.mode,
-        DiplomacyMode::Information {
-            overlay: DiplomacyInformationOverlay::Owner,
-        } | DiplomacyMode::Council
-            | DiplomacyMode::Offers
-    );
-    let show_trade_orders = matches!(
-        screen.mode,
-        DiplomacyMode::Information {
-            overlay: DiplomacyInformationOverlay::Trade,
-        } | DiplomacyMode::Trade(_)
-    );
+    let overlay = screen.mode.overlay();
     for (icon, image, mut node, mut visibility) in &mut icons {
         let trade_policy = framed.trade_policy_by_nation[icon.nation];
-        let colony_boycott = show_trade_orders
+        let colony_boycott = overlay == DiplomacyInformationOverlay::Trade
             && framed_economy.is_some_and(|economy| economy.colony_boycott_flags[icon.nation] != 0);
         let (atlas_offset, left_offset, top_offset) = match icon.kind {
             DiplomacyNationIconKind::Compatibility => {
                 let level = state.diplomacy().mission_levels[screen.framed_nation][icon.nation];
-                let atlas_offset = if !show_compat {
+                let atlas_offset = if overlay == DiplomacyInformationOverlay::Owner {
                     None
                 } else {
                     match level {
@@ -1760,32 +1719,26 @@ fn sync_diplomacy_information(
                 (atlas_offset, 0.0, -8.0)
             }
             DiplomacyNationIconKind::Order => {
-                let atlas_offset = match screen.mode {
-                    DiplomacyMode::Information {
-                        overlay: DiplomacyInformationOverlay::RelationshipType,
+                let atlas_offset = match overlay {
+                    DiplomacyInformationOverlay::RelationshipType => {
+                        framed_economy.and_then(|economy| {
+                            economy.diplomacy_policy_by_nation[icon.nation]
+                                .map(diplomacy_policy_icon_offset)
+                        })
                     }
-                    | DiplomacyMode::Treaty(_) => framed_economy.and_then(|economy| {
-                        economy.diplomacy_policy_by_nation[icon.nation]
-                            .and_then(diplomacy_policy_icon_offset)
-                    }),
-                    DiplomacyMode::Information {
-                        overlay: DiplomacyInformationOverlay::Trade,
+                    DiplomacyInformationOverlay::Trade
+                        if trade_policy == TradePolicyScore::BOYCOTT && colony_boycott =>
+                    {
+                        Some(0x190)
                     }
-                    | DiplomacyMode::Trade(_) => {
-                        if trade_policy == TradePolicyScore::BOYCOTT && colony_boycott {
-                            Some(0x190)
-                        } else {
-                            trade_policy_icon_offset(trade_policy)
-                        }
+                    DiplomacyInformationOverlay::Trade => trade_policy_icon_offset(trade_policy),
+                    DiplomacyInformationOverlay::RelationshipNotch => {
+                        framed_economy.and_then(|economy| {
+                            economy.diplomacy_grants_by_nation[icon.nation]
+                                .and_then(diplomacy_grant_icon_offset)
+                        })
                     }
-                    DiplomacyMode::Information {
-                        overlay: DiplomacyInformationOverlay::RelationshipNotch,
-                    }
-                    | DiplomacyMode::Grant(_) => framed_economy.and_then(|economy| {
-                        economy.diplomacy_grants_by_nation[icon.nation]
-                            .and_then(diplomacy_grant_icon_offset)
-                    }),
-                    _ => None,
+                    DiplomacyInformationOverlay::Owner => None,
                 };
                 (atlas_offset, 0.0, 8.0)
             }
@@ -1808,8 +1761,9 @@ fn sync_diplomacy_information(
             continue;
         };
         let (row, column) = state.map().geometry().row_column(anchor);
-        let left = px(f32::from(column) * 5.0 - 8.0 + left_offset);
-        let top = px(f32::from(row) * 5.0 + top_offset);
+        let scale = super::diplomacy_map::DIPLOMACY_TILE_SCALE as f32;
+        let left = px(f32::from(column) * scale - 8.0 + left_offset);
+        let top = px(f32::from(row) * scale + top_offset);
         if (node.left, node.top) != (left, top) {
             node.left = left;
             node.top = top;
@@ -1837,49 +1791,50 @@ fn render_diplomacy_map(
     let (entity, mut map, image_node) = map.into_inner();
     let state = &session.game;
     let framed = screen.framed_nation;
-    let fills = match screen.mode {
-        DiplomacyMode::Information {
-            overlay: DiplomacyInformationOverlay::RelationshipNotch,
-        }
-        | DiplomacyMode::Grant(_) => Some(NationTable::from_fn(|nation| {
-            DiplomacyRelationshipNotch::from_standing(state.diplomacy_standing(framed, nation))
-                .palette()
+    let fills = match screen.mode.overlay() {
+        DiplomacyInformationOverlay::RelationshipNotch => Some(NationTable::from_fn(|nation| {
+            standing_palette(state.diplomacy_standing(framed, nation))
         })),
-        DiplomacyMode::Information {
-            overlay: DiplomacyInformationOverlay::RelationshipType,
-        }
-        | DiplomacyMode::Treaty(_) => Some(NationTable::from_fn(|nation| {
+        DiplomacyInformationOverlay::RelationshipType => Some(NationTable::from_fn(|nation| {
             diplomacy_relationship_fill(state, framed, nation)
         })),
-        _ => None,
+        DiplomacyInformationOverlay::Owner | DiplomacyInformationOverlay::Trade => None,
     };
+    let paint = MapPaint { framed, fills };
     let owner = diplomacy_map_owners(state);
-    let picture = if let Some(fills) = fills {
-        let colors = || {
-            TileId::all().map(|tile| match owner(tile) {
-                Some(id) if id == framed => TileInk::Framed(fills[id]),
-                Some(id) => TileInk::Fill(fills[id]),
-                None => TileInk::Empty,
-            })
-        };
-        if map.colors.iter().copied().eq(colors()) {
-            return;
-        }
-        map.texture_frame = None;
-        map.colors.clear();
-        map.colors.extend(colors());
-        compose_diplomacy_map(|tile| map.colors[usize::from(tile.get())])
+    // Radio changes do not affect borders. A session change can affect them,
+    // but submitting a grant or changing a subsidy usually leaves them alone.
+    if map.paint.is_none()
+        || (session.is_changed() && !map.bands.iter().copied().eq(map_bands(&owner)))
+    {
+        map.bands.clear();
+        map.bands.extend(map_bands(&owner));
+    } else if map.paint.as_ref() == Some(&paint) {
+        return;
+    }
+    let picture = if let Some(fills) = &paint.fills {
+        let colors = map.bands.iter().map(|&(id, bounds)| {
+            let ink = if id == framed {
+                TileInk::Framed(fills[id])
+            } else {
+                TileInk::Fill(fills[id])
+            };
+            (ink, bounds)
+        });
+        paint_bands(colors, |tile| owner(tile) == Some(framed))
     } else {
-        // A letter can change borders. Merely switching radios never does.
-        if !session.is_changed() && map.texture_frame == Some(framed) {
-            return;
-        }
-        map.texture_frame = Some(framed);
-        map.colors.clear();
-        country_picture(owner, framed, |id| assets.indexed_picture(id)).0
+        country_picture(&map.bands, owner, framed, |id| assets.indexed_picture(id)).0
     };
-    let image = picture.to_keyed_image(assets.default_dib_palette(), 0x10);
-    super::retail::raster::draw_map_image(&mut commands, &mut images, entity, image_node, image);
+    map.paint = Some(paint);
+    super::retail::raster::draw_map_image(
+        &mut commands,
+        &mut images,
+        entity,
+        image_node,
+        &picture,
+        assets.default_dib_palette(),
+        Some(0x10),
+    );
 }
 
 // TInfoPanelView::Draw reports political status on its own line. Colonies
@@ -1949,8 +1904,8 @@ fn diplomacy_grant_icon_offset(grant: DiplomacyGrant) -> Option<usize> {
     Some((if grant.recurring { 17 + row } else { 13 + row }) * 16)
 }
 
-fn diplomacy_policy_icon_offset(policy: DiplomacyPolicy) -> Option<usize> {
-    Some(match policy {
+fn diplomacy_policy_icon_offset(policy: DiplomacyPolicy) -> usize {
+    match policy {
         DiplomacyPolicy::JoinEmpire | DiplomacyPolicy::JoinEmpireWithWarEntanglements => 0x40,
         DiplomacyPolicy::Alliance => 0x30,
         DiplomacyPolicy::NonAggressionPact => 0x20,
@@ -1958,7 +1913,7 @@ fn diplomacy_policy_icon_offset(policy: DiplomacyPolicy) -> Option<usize> {
         DiplomacyPolicy::DeclareWar => 0x10,
         DiplomacyPolicy::BuildConsulate => 0x150,
         DiplomacyPolicy::BuildEmbassy => 0x160,
-    })
+    }
 }
 
 fn trade_policy_icon_offset(policy: TradePolicyScore) -> Option<usize> {
@@ -2107,16 +2062,32 @@ mod tests {
 
     #[test]
     fn idle_cursor_when_the_pointer_is_not_over_a_nation() {
+        let mut parts = fixture_parts();
+        parts.map[TileId::new(0)].owner_nation = None;
+        let game = GameState::from_parts(parts);
+        let mut app = App::new();
+        app.world_mut().spawn(DiplomacyScreen::open(&game));
+        app.world_mut().spawn((
+            DiplomacyMapPicture::default(),
+            RelativeCursorPosition {
+                cursor_over: true,
+                normalized: Some(Vec2::splat(-0.5)),
+            },
+        ));
+        app.insert_resource(GameSession::new(game))
+            .init_resource::<RequestedCursor>()
+            .add_systems(Update, sync_diplomacy_map_cursor);
+        app.update();
         assert_eq!(
-            diplomacy_map_cursor_resource_id(false, DiplomacyMapAction::DeclareWar, 0, true),
-            DIPLOMACY_IDLE_CURSOR
+            *app.world().resource::<RequestedCursor>(),
+            RequestedCursor::TurnEvent(DIPLOMACY_IDLE_CURSOR)
         );
     }
 
     #[test]
     fn invalid_target_uses_the_idle_diplomacy_cursor() {
         assert_eq!(
-            diplomacy_map_cursor_resource_id(true, DiplomacyMapAction::Alliance, 0, false),
+            diplomacy_map_cursor_resource_id(DiplomacyMapAction::Alliance, 0, false),
             DIPLOMACY_IDLE_CURSOR
         );
     }
@@ -2124,15 +2095,15 @@ mod tests {
     #[test]
     fn inspect_and_treaty_actions_use_the_retail_cursor_ids() {
         assert_eq!(
-            diplomacy_map_cursor_resource_id(true, DiplomacyMapAction::InspectNation, 0, true),
+            diplomacy_map_cursor_resource_id(DiplomacyMapAction::InspectNation, 0, true),
             0x3f3
         );
         assert_eq!(
-            diplomacy_map_cursor_resource_id(true, DiplomacyMapAction::DeclareWar, 0, true),
+            diplomacy_map_cursor_resource_id(DiplomacyMapAction::DeclareWar, 0, true),
             0x405
         );
         assert_eq!(
-            diplomacy_map_cursor_resource_id(true, DiplomacyMapAction::BuildEmbassy, 0, true),
+            diplomacy_map_cursor_resource_id(DiplomacyMapAction::BuildEmbassy, 0, true),
             0x41a
         );
     }
@@ -2140,15 +2111,15 @@ mod tests {
     #[test]
     fn grant_and_subsidy_rows_offset_the_base_cursor_id() {
         assert_eq!(
-            diplomacy_map_cursor_resource_id(true, DiplomacyMapAction::OneTimeGrant, 3, true),
+            diplomacy_map_cursor_resource_id(DiplomacyMapAction::OneTimeGrant, 3, true),
             0x414
         );
         assert_eq!(
-            diplomacy_map_cursor_resource_id(true, DiplomacyMapAction::RecurringGrant, 1, true),
+            diplomacy_map_cursor_resource_id(DiplomacyMapAction::RecurringGrant, 1, true),
             0x416
         );
         assert_eq!(
-            diplomacy_map_cursor_resource_id(true, DiplomacyMapAction::TradeSubsidy, 2, true),
+            diplomacy_map_cursor_resource_id(DiplomacyMapAction::TradeSubsidy, 2, true),
             0x40b
         );
     }
@@ -2639,12 +2610,6 @@ mod tests {
     }
 
     fn click_nation(world: &mut World, target: NationId) -> anyhow::Result<()> {
-        use bevy::camera::NormalizedRenderTarget;
-        use bevy::picking::backend::HitData;
-        use bevy::picking::events::Pointer;
-        use bevy::picking::pointer::{Location, PointerButton, PointerId};
-        use std::time::Duration;
-
         let game = &world.resource::<GameSession>().game;
         let tile = TileId::all()
             .find(|&tile| game.map()[tile].owner_nation == Some(TileOwnerTag::from_nation(target)))
@@ -2657,30 +2622,11 @@ mod tests {
             .query_filtered::<Entity, With<DiplomacyMapPicture>>()
             .single(world)?;
         world.init_resource::<ButtonInput<KeyCode>>();
-        *world.get_mut::<RelativeCursorPosition>(map).unwrap() = RelativeCursorPosition {
-            cursor_over: true,
-            normalized: Some(
-                point / Vec2::new(DIPLOMACY_MAP_WIDTH as f32, DIPLOMACY_MAP_HEIGHT as f32)
-                    - Vec2::splat(0.5),
-            ),
-        };
-        world.trigger(PointerClick {
-            entity: map,
-            pointer: Pointer::new(
-                PointerId::Mouse,
-                Location {
-                    target: NormalizedRenderTarget::None {
-                        width: 640,
-                        height: 480,
-                    },
-                    position: Vec2::ZERO,
-                },
-            ),
-            button: PointerButton::Primary,
-            hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
-            duration: Duration::ZERO,
-            count: 1,
-        });
+        let normalized = point / Vec2::new(DIPLOMACY_MAP_WIDTH as f32, DIPLOMACY_MAP_HEIGHT as f32)
+            - Vec2::splat(0.5);
+        // Delivery can occur after the pointer has moved off the original target.
+        *world.get_mut::<RelativeCursorPosition>(map).unwrap() = RelativeCursorPosition::default();
+        world.trigger(crate::ui::test_support::primary_click(map, normalized));
         Ok(())
     }
 
@@ -2824,8 +2770,6 @@ mod tests {
         let tile = TileId::new(0);
         parts.map[tile].owner_nation = None;
         let (mut app, _) = diplomacy_app(GameState::from_parts(parts))?;
-        let treaties = tagged(&mut app, fourcc!("trtt"));
-        activate(&mut app, treaties);
         let mut maps = app
             .world_mut()
             .query_filtered::<Entity, With<DiplomacyMapPicture>>();
@@ -2838,7 +2782,16 @@ mod tests {
                 .unwrap()
                 .last_changed()
         };
+        // An unrelated simulation change should leave the country textures
+        // untouched, just as selecting another treaty leaves the fills alone.
+        let textured = map_tick(&app);
+        app.world_mut().resource_mut::<GameSession>().set_changed();
+        app.update();
+        assert_eq!(map_tick(&app), textured);
+        let treaties = tagged(&mut app, fourcc!("trtt"));
+        activate(&mut app, treaties);
         let before = map_tick(&app);
+        assert_ne!(before, textured);
         let (root, &screen) = app
             .world_mut()
             .query::<(Entity, &DiplomacyScreen)>()

@@ -2,14 +2,14 @@ use super::generated;
 use super::hover_help::bind_hover_help_texts;
 use super::retail::palette::view_mgr_color;
 use super::retail::{RetailTextAssets, RetailTree, retail_built_text_style, retail_text_shadow};
-use super::satellite_preview::SatellitePreview;
+use super::satellite_preview::SetupMap;
 use super::session::{GameCatalog, TurnNavigation, no_pending_transition};
 use crate::{AppState, RandomGameNamesResource, RetailAssetsResource};
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
-use bevy::ui::{InteractionDisabled, RelativeCursorPosition};
+use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button};
-use imperialism_core::{MajorNationId, MapMgr, create_scenario_game};
+use imperialism_core::{MapMgr, create_scenario_game};
 use imperialism_formats::{RetailTextStylePreset, ScenarioInfo, fourcc};
 
 // TTextList draws only complete 16-pixel rows in Startup 1503's list.
@@ -44,36 +44,21 @@ struct ScenarioChoice {
 /// into the game, and the chooser drops the other visited scenarios on exit.
 struct LoadedScenario {
     map: MapMgr,
-    preview: SatellitePreview,
-    nation: MajorNationId,
-}
-
-impl LoadedScenario {
-    fn select_nation(&mut self, nation: MajorNationId) {
-        self.nation = nation;
-        self.preview.enhance(nation.nation());
-    }
+    preview: SetupMap,
 }
 
 impl ScenarioChoice {
     fn show_default_nation(&mut self, retail: &RetailAssetsResource) {
         let nation = self.info.preview_nation;
         if let Some(loaded) = &mut self.loaded {
-            if loaded.nation != nation {
-                loaded.select_nation(nation);
-            }
+            loaded.preview.select(nation);
         } else {
             let map = retail
                 .assets()
                 .scenario_map(self.info.scenario)
                 .expect("installed scenario map");
-            let mut preview = SatellitePreview::compose(|tile| map[tile].owner_nation);
-            preview.enhance(nation.nation());
-            self.loaded = Some(LoadedScenario {
-                map,
-                preview,
-                nation,
-            });
+            let preview = SetupMap::new(|tile| map[tile].owner_nation, nation);
+            self.loaded = Some(LoadedScenario { map, preview });
         }
     }
 }
@@ -186,6 +171,7 @@ fn bind_scenario_setup(
     }
     commands
         .entity(map)
+        .insert(ImageNode::default())
         .remove::<InteractionDisabled>()
         .observe(on_map_click.run_if(no_pending_transition));
     commands
@@ -221,7 +207,7 @@ fn on_scenario_row(
         && choice
             .loaded
             .as_ref()
-            .is_some_and(|loaded| loaded.nation == choice.info.preview_nation)
+            .is_some_and(|loaded| loaded.preview.nation() == choice.info.preview_nation)
     {
         return;
     }
@@ -259,37 +245,31 @@ fn scenario_row(title: String, index: usize) -> impl Scene {
     }
 }
 
-fn on_map_click(
-    click: On<PointerClick>,
-    cursors: Query<&RelativeCursorPosition>,
-    mut view: Single<&mut ScenarioSetupView>,
-) {
-    let cursor = cursors
-        .get(click.entity)
-        .expect("bound scenario map cursor");
+fn on_map_click(click: On<PointerClick>, mut view: Single<&mut ScenarioSetupView>) {
+    if click.original_event_target() != click.entity {
+        return;
+    }
     let index = view.selected;
     let choice = &view.choices[index];
     let loaded = choice.loaded.as_ref().expect("selected scenario");
-    if let Some(position) = cursor.normalized.filter(|_| cursor.cursor_over())
-        && let Some(nation) = loaded.preview.major_nation_at(position)
-        && nation != loaded.nation
+    if let Some(hit) = click.hit.position
+        && let Some(nation) = loaded.preview.choice_at(hit.truncate())
         && choice.info.difficulty_by_nation[nation].is_some()
     {
         view.choices[index]
             .loaded
             .as_mut()
             .expect("selected scenario")
-            .select_nation(nation);
+            .preview
+            .select(nation);
     }
 }
 
 fn render_scenario_setup(
-    mut commands: Commands,
     view: Single<&ScenarioSetupView>,
-    retail: Res<RetailAssetsResource>,
-    mut images: ResMut<Assets<Image>>,
+    mut retail: super::RetailUiAssets,
     mut texts: Query<&mut Text>,
-    nodes: Query<&ImageNode>,
+    mut nodes: Query<&mut ImageNode>,
     mut rows: Query<(&ScenarioRow, &mut BackgroundColor)>,
 ) {
     for (row, mut background) in &mut rows {
@@ -308,7 +288,7 @@ fn render_scenario_setup(
         (view.scenario_description, &info.description),
         (
             view.nation_description,
-            &info.nation_descriptions[loaded.nation],
+            &info.nation_descriptions[loaded.preview.nation()],
         ),
     ] {
         let mut text = texts.get_mut(entity).expect("bound scenario description");
@@ -316,13 +296,8 @@ fn render_scenario_setup(
             text.0.clone_from(value);
         }
     }
-    super::retail::raster::draw_map_image(
-        &mut commands,
-        &mut images,
-        view.map,
-        nodes.get(view.map).ok(),
-        loaded.preview.to_image(retail.default_dib_palette()),
-    );
+    let map = nodes.get_mut(view.map).expect("bound scenario map");
+    loaded.preview.draw(map, &mut retail);
 }
 
 fn on_start_scenario(
@@ -335,7 +310,8 @@ fn on_start_scenario(
 ) {
     let index = view.selected;
     let choice = &mut view.choices[index];
-    let LoadedScenario { map, nation, .. } = choice.loaded.take().expect("selected scenario");
+    let LoadedScenario { map, preview } = choice.loaded.take().expect("selected scenario");
+    let nation = preview.nation();
     let difficulty = choice.info.difficulty_by_nation[nation]
         .expect("scenario chooser only permits available nations");
     let scenario = choice.info.scenario;
@@ -363,12 +339,6 @@ fn on_exit_scenario_setup(_activate: On<Activate>, mut next_state: ResMut<NextSt
 mod tests {
     use super::super::satellite_preview::{OWNER_MAP_HEIGHT, OWNER_MAP_WIDTH};
     use super::*;
-    use bevy::camera::NormalizedRenderTarget;
-    use bevy::picking::backend::HitData;
-    use bevy::picking::events::Pointer;
-    use bevy::picking::pointer::{Location, PointerButton, PointerId};
-    use std::time::Duration;
-
     fn scenario_app() -> anyhow::Result<App> {
         let mut app = crate::ui::test_support::retail_app(AppState::ScenarioSetup)?;
         let names = app
@@ -416,36 +386,14 @@ mod tests {
                         (x as f32 + 0.5) / OWNER_MAP_WIDTH as f32 - 0.5,
                         (y as f32 + 0.5) / OWNER_MAP_HEIGHT as f32 - 0.5,
                     );
-                    let nation = loaded.preview.major_nation_at(position)?;
-                    (nation != loaded.nation
-                        && choice.info.difficulty_by_nation[nation].is_some() == available)
+                    let nation = loaded.preview.choice_at(position)?;
+                    (choice.info.difficulty_by_nation[nation].is_some() == available)
                         .then_some(position)
                 })
             })
             .expect("another nation matching the requested availability");
-        *app.world_mut()
-            .get_mut::<RelativeCursorPosition>(map)
-            .unwrap() = RelativeCursorPosition {
-            cursor_over: true,
-            normalized: Some(position),
-        };
-        app.world_mut().trigger(PointerClick {
-            entity: map,
-            pointer: Pointer::new(
-                PointerId::Mouse,
-                Location {
-                    target: NormalizedRenderTarget::None {
-                        width: 324,
-                        height: 180,
-                    },
-                    position: Vec2::ZERO,
-                },
-            ),
-            button: PointerButton::Primary,
-            hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
-            duration: Duration::ZERO,
-            count: 1,
-        });
+        app.world_mut()
+            .trigger(crate::ui::test_support::primary_click(map, position));
         app.update();
         Ok(())
     }
@@ -480,14 +428,14 @@ mod tests {
         let view = views.single(app.world())?;
         assert_eq!(view.selected, 1);
         let retained = view.choices[0].loaded.as_ref().unwrap();
-        assert_ne!(retained.nation, default_nation);
+        assert_ne!(retained.preview.nation(), default_nation);
         let tiles = retained.map.tiles.as_ptr();
         app.world_mut().trigger(Activate { entity: first });
         app.update();
         let view = views.single(app.world())?;
         let restored = view.choices[0].loaded.as_ref().unwrap();
         assert_eq!(restored.map.tiles.as_ptr(), tiles);
-        assert_eq!(restored.nation, default_nation);
+        assert_eq!(restored.preview.nation(), default_nation);
         assert_eq!(map_pixels(app.world(), &image), initial);
 
         let exit = control(&mut app, fourcc!("exit"));
@@ -598,7 +546,12 @@ mod tests {
         assert_eq!(version(app.world()), after);
         let (_, view) = views.single(app.world())?;
         assert_eq!(
-            view.choices[view.selected].loaded.as_ref().unwrap().nation,
+            view.choices[view.selected]
+                .loaded
+                .as_ref()
+                .unwrap()
+                .preview
+                .nation(),
             initial_nation
         );
         assert_eq!(map_pixels(app.world(), &image), first);

@@ -21,9 +21,7 @@ use bevy::text::{EditableText, EditableTextFilter, LineHeight, TextCursorStyle, 
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button, SelectAllOnFocus, TextInput};
 use bevy::window::PrimaryWindow;
-use imperialism_core::{
-    GameState, NationId, RetailCrtRng, RetailLcg, RngState, TileId, TileOwnerTag,
-};
+use imperialism_core::{GameState, RetailCrtRng, RetailLcg, RngState};
 use imperialism_formats::{
     FourCc, LoadGameError, NUMBERED_SAVE_SLOT_COUNT, OverwritePolicy, PictureId,
     RetailTextStylePreset, SAVE_LABEL_MAX_CHARS, SaveDirectoryListing, SaveFileError, SavePreview,
@@ -234,7 +232,7 @@ fn bind_load_save(
             .expect("saving requires an active game")
             .into_inner()
             .game;
-        satellite_preview(
+        SatellitePreview::selected(
             |tile| game.map()[tile].owner_nation,
             game.turn().active_nation,
         )
@@ -459,7 +457,7 @@ fn sync_load_selection(
         .get_mut(&image.image)
         .expect("screen-owned map image") = match preview {
         Some(data) if let Some(selected) = data.active_nation() => {
-            satellite_preview(|tile| data.owner_at(tile), selected)
+            SatellitePreview::selected(|tile| data.owner_at(tile), selected)
                 .to_image(assets.default_dib_palette())
         }
         _ => Image::transparent(),
@@ -497,15 +495,6 @@ fn populate_slots(
             ));
         }
     }
-}
-
-fn satellite_preview(
-    owners: impl Fn(TileId) -> Option<TileOwnerTag>,
-    selected_nation: NationId,
-) -> SatellitePreview {
-    let mut preview = SatellitePreview::compose(owners);
-    preview.enhance(selected_nation);
-    preview
 }
 
 fn on_cancel(

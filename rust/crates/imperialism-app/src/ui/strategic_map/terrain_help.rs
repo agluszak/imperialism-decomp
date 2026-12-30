@@ -313,15 +313,14 @@ fn render_terrain(
 
     // TLonelyTileView::Draw (0x00505b60). Only the first preview in
     // detailed mode uses the composed map tile instead of the raw sprite.
-    let sprites = art.sprites();
-    let bare = &sprites.terrain[frame_for_offset(unadorned_terrain_offset(game.map()[help.tile]))];
+    let bare = &art.terrain[frame_for_offset(unadorned_terrain_offset(game.map()[help.tile]))];
     let image = bare.to_image(assets.default_dib_palette());
     let right = assets.add_image(image);
     let left = match map.view {
         StrategicView::Overview(_) => right.clone(),
         StrategicView::Detailed { origin } => {
             let picture =
-                compose_strategic_tile(game, origin, help.tile, map.selection.civilian(), sprites);
+                compose_strategic_tile(game, origin, help.tile, map.selection.civilian(), &art);
             let image = picture.to_image(assets.default_dib_palette());
             assets.add_image(image)
         }

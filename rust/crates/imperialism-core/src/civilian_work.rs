@@ -28,6 +28,14 @@ pub enum CivilianWorkOrder {
     PurchaseLand { source: TileId, turns: i16 },
 }
 
+impl CivilianUnitState {
+    /// Compare units sharing a tile. The preferred nation's front unit
+    /// precedes the other owners, whose relative stack order is preserved.
+    pub fn stack_priority_for(&self, preferred: NationId) -> impl Ord + use<> {
+        (self.owner_nation != preferred, self.stack_depth)
+    }
+}
+
 impl CivilianWorkOrder {
     pub fn is_selectable(&self) -> bool {
         matches!(self, Self::Idle | Self::Sleep | Self::Later)
@@ -920,8 +928,8 @@ impl GameState {
         nation: NationId,
     ) -> Option<(CivilianUnitId, &CivilianUnitState)> {
         self.civilians_on_tile(tile)
+            .min_by_key(|(_, unit)| unit.stack_priority_for(nation))
             .filter(|(_, unit)| unit.owner_nation == nation)
-            .min_by_key(|(_, unit)| unit.stack_depth)
     }
 
     /// `TCivMgr::ResetCycle` only brings back units deferred with Later.
