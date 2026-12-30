@@ -21,7 +21,9 @@ screen tree.
   Rust generator emits scene fragments for controls and static presentation.
   It indexes the nodes in evidence order before linking parents. This preserves
   sibling order even when a child appears first. Duplicate IDs, missing parents
-  and disconnected cycles fail generation.
+  and disconnected cycles fail generation. Group Windows patches by view
+  once when loading evidence. Keep their order within each view and parse
+  additional child nodes with the same parser as the base Windows nodes.
 - `ui/retail` owns image handles, palette and font resolution, scene
   primitives and scoped `RetailTree` lookups.
 - `ui/widgets` owns reusable controls and their input and visual behavior.
@@ -76,17 +78,26 @@ these are behavior, not reasons to introduce a general widget framework.
 Passive visual children should not acquire mirror components and their own
 projection systems.
 
+For a fixed list or a two-sided report, attach the rows to their panels
+in display order and call `bind_paged_rows` after spawning them. It reads
+`Children` once the rows exist, derives the last page from the longer side,
+and changes visibility only on outgoing and incoming rows. A panel must
+contain only rows. The deal book builds a new spread on a tab switch and
+owns its page state separately.
+
 Locally shown children use `Visibility::Inherited` so hiding a container
 also hides its controls. A picture button whose idle artwork is blank keeps
 its hit target visible and changes only the image alpha on press. Test this
 with pointer events through Bevy layout and picking, including release and
-disabled behavior.
+disabled behavior. When replacing a two-picture button's artwork, insert
+`RetailPictureSwap` and let its observer choose the frame from the button's
+current pressed and checked state.
 
 Keyboard shortcuts and held arrows can bypass Bevy picking. Use
 `EnabledControls` to check local visibility, inherited visibility and
 `InteractionDisabled`. Screen actions also use `screen_control_accepts_input`
-to respect open modals and pending transitions. The modal's own shortcuts
-must remain active while the screen underneath is blocked.
+to respect open modals and pending transitions. Use `window_control_accepts_input`
+for controls inside a modal so only the foreground window accepts input.
 
 ## City buildings
 
@@ -132,9 +143,14 @@ Present the first item in `OnEnter` and the next item in `next_prompt(screen)`
 (the same-screen `OnTransition` schedule). A screen that needs a fresh tree
 on each visit, such as town naming, uses a full transition.
 
-Modal input belongs to the foreground barrier. Menu actions that open a
-second dialog check the foreground again when the command runs, since an
-earlier activation can change the window order in the same frame.
+`spawn_modal_window` puts the screen binding and `DespawnOnExit` on the
+modal barrier. The generated scene is its child, so dismissal and screen exit
+remove the whole dialog. Bind shortcuts and dismissal to the barrier.
+
+Only the foreground barrier accepts modal input. Use `queue_screen_menu`
+for screen menus. It rechecks the foreground when the command runs, since an
+earlier activation can open another menu in the same frame. A prompt opened
+from inside a modal can use `spawn_modal_window` directly.
 
 Use `bind_screen_action` when an activation must see earlier deferred
 widget writes or screen changes. It queues the action and checks that
@@ -149,6 +165,19 @@ Generated BSN owns `Node`/`Children` hierarchy, retail placement and
 static assets. Reusable scene fragments and Parts may contribute children,
 but codegen must merge those children with recovered ones into one hierarchy.
 `ChildOf` is the runtime hierarchy and lifetime owner.
+
+The generator shares repeated controls through private Bevy `SceneList`
+functions. It compares ordered child declarations after applying platform
+patches and resolving artwork. A helper stays in its scene family unless
+several families use it, as with the management toolbar. The armory and
+university pass each quantity counter's tag to their respective helpers.
+Each call creates fresh children under the original parent, preserving tag
+scope and drawing order.
+
+Use `@absolute_bounds` to patch pixel bounds inside a scene while retaining
+the widget's clipping, padding and alignment. Use `absolute_node` when
+spawning a complete `Node` directly. A centered caption uses its resolved
+line height to adjust only the top inset.
 
 Use a compact scoped tag-to-domain table for repeated recovered controls
 sharing semantics. Do not generate a typed public field for every retail node,

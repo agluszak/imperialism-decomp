@@ -10,6 +10,7 @@ use super::map_projection::DetailedMapProjection;
 use super::{StrategicMapSession, StrategicView};
 use super::{TILE_SIZE, VIEWPORT_HEIGHT, VIEWPORT_WIDTH};
 use crate::RetailAssetsResource;
+use crate::ui::retail::absolute_node;
 use crate::ui::retail::raster::{IndexedRasterExt, indexed_picture};
 use crate::ui::retail::resources::CivilianUnitKindRetailResources;
 use bevy::prelude::*;
@@ -209,13 +210,8 @@ pub(super) fn bind_strategic_units(commands: &mut Commands, map: Entity) {
     commands.spawn((
         StrategicUnitLayer,
         Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px(0.0),
-            top: Val::Px(0.0),
-            width: Val::Px(VIEWPORT_WIDTH as f32),
-            height: Val::Px(VIEWPORT_HEIGHT as f32),
             overflow: Overflow::clip(),
-            ..default()
+            ..absolute_node(0, 0, VIEWPORT_WIDTH, VIEWPORT_HEIGHT)
         },
         Pickable::IGNORE,
         ChildOf(map),
@@ -730,15 +726,8 @@ impl ProjectedUnit {
             self.sprite,
             StrategicUnitSprite::Civilian { framed: true, .. }
         ));
-        let size = px(TILE_SIZE + 2 * margin);
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(position.x - margin),
-            top: px(position.y - margin),
-            width: size,
-            height: size,
-            ..default()
-        }
+        let size = TILE_SIZE + 2 * margin;
+        absolute_node(position.x - margin, position.y - margin, size, size)
     }
 }
 

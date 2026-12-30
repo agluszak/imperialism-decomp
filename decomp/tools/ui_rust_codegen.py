@@ -8,6 +8,7 @@ import csv
 import json
 import re
 import subprocess
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from enum import Enum, auto
 from pathlib import Path
@@ -81,38 +82,6 @@ class WindowPresentation:
         )
 
 
-@dataclass(frozen=True)
-class StaticPicture:
-    picture: int
-
-
-@dataclass(frozen=True)
-class PictureSwap:
-    idle: int
-    active: int
-
-
-@dataclass(frozen=True)
-class PressedOverlay:
-    picture: int
-
-
-@dataclass(frozen=True)
-class CheckboxPictures:
-    unchecked: int
-    checked: int
-
-
-@dataclass(frozen=True)
-class MadnessPictures:
-    base: int
-
-
-PictureBehavior = (
-    StaticPicture | PictureSwap | PressedOverlay | CheckboxPictures | MadnessPictures
-)
-
-
 class PictureBehaviorKind(Enum):
     STATIC = auto()
     SWAP = auto()
@@ -152,7 +121,8 @@ CONTROL_RULES = {
 }
 
 
-@dataclass
+# Node IDs are scoped to a view. Keep resolved nodes distinct across views.
+@dataclass(eq=False)
 class Node:
     node_id: str
     type_code: str
@@ -170,8 +140,8 @@ class Node:
     max_chars: int | None = None
     window: WindowPresentation | None = None
     slider: tuple[int, int, int, int] | None = None
-    picture_behavior: PictureBehavior | None = None
     children: list[Node] = field(default_factory=list)
+    show_idle_picture: bool = False
 
 
 def _rust_enum_variant(value: str) -> str:
@@ -248,6 +218,14 @@ def _load_node_class_substitutions(rows: list[dict[str, Any]]) -> dict[tuple[str
     return substitutions
 
 
+def _patches_by_view(rows: list[dict] | None) -> dict[UiResourceKey, list[dict]]:
+    patches: dict[UiResourceKey, list[dict]] = {}
+    for row in rows or ():
+        key = UiResourceKey.parse(row["view"])
+        patches.setdefault(key, []).append(row)
+    return patches
+
+
 def _load_evidence(root: Path) -> dict[str, Any]:
     with (root / PICTURES_PATH).open(encoding="utf-8", newline="") as stream:
         picture_ids = {int(row["resource_id"]) for row in csv.DictReader(stream)}
@@ -277,9 +255,9 @@ def _load_evidence(root: Path) -> dict[str, Any]:
         "overrides": overrides, "win_names": sorted(set(win_names)),
         "subs": {k: v["windows_class"] for k, v in (deltas.get("class_substitutions") or {}).items()},
         "node_class_subs": _load_node_class_substitutions(node_sub_rows),
-        "property_patches": deltas.get("node_property_patches") or [],
-        "child_patches": deltas.get("windows_child_nodes") or [],
-        "slider_patches": deltas.get("two_pic_slider_instances") or [],
+        "property_patches": _patches_by_view(deltas.get("node_property_patches")),
+        "child_patches": _patches_by_view(deltas.get("windows_child_nodes")),
+        "slider_patches": _patches_by_view(deltas.get("two_pic_slider_instances")),
         "windows_views": win_yaml.get("views") or {},
         "city_buildings": deltas.get("city_buildings"),
         "city_building_actions": deltas.get("city_building_actions"),
@@ -376,13 +354,10 @@ def _parse_mac_node(row: dict, key: UiResourceKey, ev: dict[str, Any]) -> Node:
         text,
         max_chars,
         window,
-        picture_behavior=_classify_picture_behavior(
-            picture_id, class_name, type_code, ev["pictures"]
-        ),
     )
 
 
-def _parse_windows_node(raw: dict, defaults: dict, picture_ids: set[int]) -> Node:
+def _parse_windows_node(raw: dict, defaults: dict) -> Node:
     family = raw.get("family", {})
     picture_id = int(family["picture_id"]) if "picture_id" in family else None
     text = None
@@ -404,7 +379,6 @@ def _parse_windows_node(raw: dict, defaults: dict, picture_ids: set[int]) -> Nod
         text=text,
         max_chars=int(family["max_chars"]) if "max_chars" in family else None,
         window=WindowPresentation.from_mapping(family["window"]) if family.get("window") else None,
-        picture_behavior=_classify_picture_behavior(picture_id, raw["class"], raw["type"], picture_ids),
     )
 
 
@@ -418,7 +392,7 @@ def _index_nodes(nodes: list[Node]) -> dict[str, Node]:
 
 
 def _apply_patches(flat: dict[str, Node], key: UiResourceKey, ev: dict[str, Any]) -> None:
-    for row in ev["overrides"].get(key, []):
+    for row in ev["overrides"].get(key, ()):
         node = flat[row["node_id"]]
         if "enabled" in row:
             node.enabled = int(row["enabled"])
@@ -426,15 +400,13 @@ def _apply_patches(flat: dict[str, Node], key: UiResourceKey, ev: dict[str, Any]
             node.insets = tuple(int(v) for v in row["content_insets"])
         if "text_source" in row and node.text:
             node.text = replace(node.text, value="")
-    for patch in ev["property_patches"]:
-        if UiResourceKey.parse(patch["view"]) != key:
-            continue
+    for patch in ev["property_patches"].get(key, ()):
         node = flat[_node_id(patch["node"])]
         props = patch["properties"]
         if props.get("show_idle_picture"):
-            if not isinstance(node.picture_behavior, PressedOverlay):
+            if node.class_name != "TPictureButton" or node.picture_id is None:
                 raise ValueError(f"{key} {node.tag} has no pressed overlay to show")
-            node.picture_behavior = StaticPicture(node.picture_behavior.picture)
+            node.show_idle_picture = True
         if "text" in props:
             text = props["text"]
             value = node.text.value if node.text else ""
@@ -446,40 +418,17 @@ def _apply_patches(flat: dict[str, Node], key: UiResourceKey, ev: dict[str, Any]
             x, y, w, h = node.geometry
             d = int(props["geometry"]["top"])
             node.geometry = (x, y + d, w, h - d)
-    for patch in ev["child_patches"]:
-        if UiResourceKey.parse(patch["view"]) != key:
-            continue
+    for patch in ev["child_patches"].get(key, ()):
         parent_id = _node_id(patch["parent"]["node"])
-        fam = patch["family"]
-        child_text = fam.get("text")
-        text = _text_from_windows_child(child_text) if isinstance(child_text, dict) else None
         node_id = f"windows:{parent_id}:{patch['tag']}"
-        picture_id = int(fam["picture_id"]) if "picture_id" in fam else None
         if node_id in flat:
             raise ValueError(f"duplicate node {node_id} in {key.text()}")
-        flat[node_id] = Node(
-            node_id,
-            patch["type"],
-            patch["tag"],
-            patch["class"],
-            parent_id,
-            tuple(int(v) for v in patch["geometry"]),
-            1,
-            1,
-            1,
-            tuple(int(v) for v in fam["content_insets"])
-            if "content_insets" in fam
-            else None,
-            picture_id,
-            None,
-            text,
-            picture_behavior=_classify_picture_behavior(
-                picture_id, patch["class"], patch["type"], ev["pictures"]
-            ),
-        )
-    for patch in ev["slider_patches"]:
-        if UiResourceKey.parse(patch["view"]) != key:
-            continue
+        child_text = patch["family"].get("text")
+        if isinstance(child_text, dict) and "point_size" not in child_text:
+            raise ValueError(f"{key.text()}/{node_id}: missing child text point_size")
+        raw = {**patch, "id": node_id, "parent": parent_id}
+        flat[node_id] = _parse_windows_node(raw, {})
+    for patch in ev["slider_patches"].get(key, ()):
         node = flat[_node_id(patch["node"])]
         off = patch["off_string"]
         node.slider = (int(patch["picture_base"]), int(patch["scale"]), int(off["group"]), int(off["index"]))
@@ -523,49 +472,31 @@ def resolve_scenes(evidence: dict[str, Any]) -> list[tuple[str, str, Node]]:
     for name in evidence["win_names"]:
         view = evidence["windows_views"][name]
         defaults = view.get("defaults", {})
-        nodes = [_parse_windows_node(row, defaults, evidence["pictures"]) for row in view["nodes"]]
+        nodes = [_parse_windows_node(row, defaults) for row in view["nodes"]]
         scenes.append((name, name, _build_tree(_index_nodes(nodes))))
     return scenes
 
 
-def _classify_picture_behavior(
-    picture_id: int | None,
-    class_name: str,
-    type_code: str,
-    picture_ids: set[int],
-) -> PictureBehavior | None:
-    if picture_id is None:
-        return None
-    rule = CONTROL_RULES.get(class_name)
-    kind = rule.picture if rule else PictureBehaviorKind.STATIC
-    if kind is PictureBehaviorKind.PRESSED_OVERLAY:
-        return PressedOverlay(picture_id)
-    if kind is PictureBehaviorKind.CHECKBOX or type_code == "chkb":
-        unchecked, checked = picture_id & ~1, picture_id | 1
-        return CheckboxPictures(unchecked, checked if checked in picture_ids else unchecked)
-    if kind is PictureBehaviorKind.SWAP:
-        active = picture_id + 1
-        return PictureSwap(picture_id, active if active in picture_ids else picture_id)
-    if kind is PictureBehaviorKind.MADNESS:
-        return MadnessPictures(picture_id)
-    return StaticPicture(picture_id)
-
-
-def _emit_picture_art(node: Node) -> list[str]:
-    behavior = node.picture_behavior
-    if behavior is None:
+def _emit_picture_art(
+    node: Node, picture_ids: set[int], kind: PictureBehaviorKind = PictureBehaviorKind.STATIC,
+) -> list[str]:
+    picture = node.picture_id
+    if picture is None:
         return []
-    if isinstance(behavior, StaticPicture):
-        return [f"@retail_picture({behavior.picture})"]
-    if isinstance(behavior, PictureSwap):
-        return [f"@retail_picture_swap({behavior.idle}, {behavior.active})"]
-    if isinstance(behavior, PressedOverlay):
-        # `TPictureButton::HiliteState` toggles visibility on the pressed overlay;
-        # adjacent picture IDs are different controls (transport return vs query).
-        return [f"@retail_pressed_overlay({behavior.picture})"]
-    if isinstance(behavior, CheckboxPictures):
-        return [f"@retail_picture_swap({behavior.unchecked}, {behavior.checked})"]
-    return [f"@retail_madness_picture({behavior.base})"]
+    if kind is PictureBehaviorKind.PRESSED_OVERLAY:
+        # TPictureButton toggles a single overlay. The adjacent picture may
+        # belong to a different button, as on the transport screen.
+        return [f"@retail_pressed_overlay({picture})"]
+    if kind is PictureBehaviorKind.CHECKBOX or node.type_code == "chkb":
+        idle = picture & ~1
+    elif kind is PictureBehaviorKind.SWAP:
+        idle = picture
+    elif kind is PictureBehaviorKind.MADNESS:
+        return [f"@retail_madness_picture({picture})"]
+    else:
+        return [f"@retail_picture({picture})"]
+    active = idle + 1 if idle + 1 in picture_ids else idle
+    return [f"@retail_picture_swap({idle}, {active})"]
 
 
 CAPTIONED_FLOATING_WINDOW = WindowPresentation(
@@ -599,34 +530,31 @@ def _emit_text_lines(node: Node) -> list[str]:
     if text is None:
         return []
     font = text.font_family or 1
+    color = "None" if text.color_index is None else f"Some(0x{int(text.color_index):x})"
+    style = f"{font}, {text.face_flags}, {text.point_size}, {text.alignment}, {color}"
+    value = _rust_str(text.value)
     if node.type_code == "edit":
         limit = node.max_chars
         limit_arg = "None" if limit is None or limit < 0 else f"Some({limit})"
-        lines = [
-            "@retail_edit_field()",
-            f"@retail_editable_text({_rust_str(text.value)}, {limit_arg})",
-        ]
+        content = f"@retail_edit_field({value}, {limit_arg})"
     else:
-        lines = [f"Text({_rust_str(text.value)})"]
-    color = "None" if text.color_index is None else f"Some(0x{int(text.color_index):x})"
-    lines.append(
-        f"@retail_text_style({font}, {text.face_flags}, {text.point_size}, {text.alignment}, {color})"
-    )
+        content = f"Text({value})"
+    if text.center_vertically:
+        top = node.insets[1] if node.insets else 0
+        lines = [content, f"@retail_centered_text_style({style}, {node.geometry[3]}, {top})"]
+    elif node.type_code == "edit":
+        lines = [content, f"@retail_text_style({style})"]
+    else:
+        lines = [f"@retail_label({value}, {style})"]
     if text.shadow_color_index is not None:
         lines.append(
             f"@retail_text_shadow(0x{int(text.shadow_color_index):x}, "
             f"{text.shadow_offset[0]}, {text.shadow_offset[1]})"
         )
-    if text.center_vertically:
-        inset_top = node.insets[1] if node.insets else 0
-        lines.append(
-            f"@retail_centered_text_padding({font}, {text.face_flags}, "
-            f"{text.point_size}, {node.geometry[3]}, {inset_top})"
-        )
     return lines
 
 
-def _emit_components(node: Node) -> list[str]:
+def _emit_components(node: Node, picture_ids: set[int]) -> list[str]:
     cls = node.class_name
     text = _emit_text_lines(node)
     disabled = [] if node.enabled and node.input_gate else ["InteractionDisabled"]
@@ -645,7 +573,8 @@ def _emit_components(node: Node) -> list[str]:
             lines.append("Checked")
         lines.extend(disabled)
         if cls != "TRadioText":
-            lines.extend(_emit_picture_art(node))
+            kind = PictureBehaviorKind.STATIC if node.show_idle_picture else rule.picture
+            lines.extend(_emit_picture_art(node, picture_ids, kind))
     elif cls == "TPageCorner":
         side = {"lcor": "Left", "rcor": "Right"}.get(node.tag)
         if side is None:
@@ -675,45 +604,117 @@ def _emit_components(node: Node) -> list[str]:
         base, scale, group, index = _require_slider(node)
         lines = [f"@retail_two_pic_slider({base}, {scale}, {group}, {index})", *disabled]
     elif cls == "TTransportPicture":
-        lines = [*_emit_picture_art(node), *disabled]
+        lines = [*_emit_picture_art(node, picture_ids), *disabled]
     elif node.type_code in ("edit", "nmbr"):
         return [*text, *disabled]
     elif node.type_code in CONTAINER_TYPES or node.type_code == "stat":
         return text
     elif node.type_code == "pict":
-        if node.picture_behavior is None:
+        if node.picture_id is None:
             raise ValueError(f"picture node {node.tag!r} missing picture_id")
-        lines = _emit_picture_art(node)
+        lines = _emit_picture_art(node, picture_ids)
     else:
         raise ValueError(f"unsupported node class {cls} type={node.type_code!r} tag={node.tag!r}")
     return [*lines, *text]
 
 
-def _emit_node(node: Node, indent: int) -> list[str]:
-    pad, x, y, w, h = " " * indent, *node.geometry
-    lines = [f"{pad}@retail_node(fourcc!({_rust_str(node.tag)}), {x}, {y}, {w}, {h})"]
-    ins = node.insets or (0, 0, 0, 0)
-    if any(ins):
-        lines += [f"{pad}Node {{ padding: UiRect {{ left: px({ins[0]}), top: px({ins[1]}), "
-                  f"right: px({ins[2]}), bottom: px({ins[3]}) }} }}"]
-    lines.extend(pad + line for line in _emit_components(node))
+def _emit_children(
+    node: Node, picture_ids: set[int], shared: dict[Node, str], *, quantity: bool = False,
+) -> tuple[str, ...]:
+    lines = []
+    for index, child in enumerate(node.children):
+        if index:
+            lines[-1] += " --"
+        tag = "counter" if quantity and index == 0 else None
+        lines.extend(_emit_node(child, picture_ids, shared, tag))
+    return tuple(lines)
+
+
+def _shared_lists(
+    families: dict[str, list[tuple[str, str, Node]]], picture_ids: set[int],
+) -> tuple[dict[Node, str], dict[str, list[str]]]:
+    # Compare ordered BSN after platform patches and picture resolution. The
+    # armory and university have an individually tagged counter in each row.
+    groups: dict[tuple[str, bool, tuple[str, ...]], list[tuple[str, Node]]] = {}
+    for family, scenes in families.items():
+        pending = [root for _, _, root in reversed(scenes)]
+        while pending:
+            node = pending.pop()
+            pending.extend(reversed(node.children))
+            if len(node.children) < 2:
+                continue
+            match node.children:
+                case [
+                    Node(class_name="TPicture", children=[Node(tag="numb", children=[])]),
+                    Node(tag="minu", children=[]),
+                    Node(tag="plus", children=[]),
+                ]:
+                    quantity = True
+                case _ if all(not child.children for child in node.children):
+                    quantity = False
+                case _:
+                    continue
+            children = _emit_children(node, picture_ids, {}, quantity=quantity)
+            groups.setdefault((node.class_name, quantity, children), []).append((family, node))
+
+    calls = {}
+    definitions: dict[str, list[str]] = {}
+    variants: Counter[str] = Counter()
+    for (cls, quantity, children), uses in groups.items():
+        if len(uses) < 2:
+            continue
+        owners = {family for family, _ in uses}
+        module = owners.pop() if len(owners) == 1 else "mod"
+        stem = "quantity_controls" if quantity else re.sub(
+            r"(?<!^)(?=[A-Z])", "_", cls.removeprefix("T")
+        ).lower()
+        variants[stem] += 1
+        name = f"{stem}_{variants[stem]}"
+        parameter = "counter: FourCc" if quantity else ""
+        body = definitions.setdefault(module, [])
+        body += ["#[rustfmt::skip]", f"fn {name}({parameter}) -> impl SceneList {{", "    bsn_list! {"]
+        body.extend(f"        {line}" for line in children)
+        body += ["    }", "}", ""]
+        for _, node in uses:
+            argument = f"fourcc!({_rust_str(node.children[0].tag)})" if quantity else ""
+            calls[node] = f"{name}({argument})"
+    return calls, definitions
+
+
+def _emit_node(
+    node: Node, picture_ids: set[int], shared: dict[Node, str], tag: str | None = None,
+) -> list[str]:
+    x, y, w, h = node.geometry
+    tag = tag or f"fourcc!({_rust_str(node.tag)})"
+    lines = [f"@retail_node({tag}, {x}, {y}, {w}, {h})"]
+    if node.insets and any(node.insets):
+        left, top, right, bottom = node.insets
+        lines[0] += f" @retail_padding({left}, {top}, {right}, {bottom})"
+    for component in _emit_components(node, picture_ids):
+        if len(lines[-1]) + len(component) < 88:
+            lines[-1] += f" {component}"
+        else:
+            lines.append(component)
+
     if node.class_name in ATOMIC_CLASSES and node.children:
         raise ValueError(f"{node.tag}: atomic class {node.class_name} cannot have children")
     if node.class_name == "TTransportPicture":
-        gauge_fn = "transport_capacity_gauge" if node.tag == "tota" else "transport_allocation_gauge"
-        opening, closing = f"@{gauge_fn}({x}, bsn_list! {{", "})"
+        gauge = "transport_capacity_gauge" if node.tag == "tota" else "transport_allocation_gauge"
+        prefix = f"@{gauge}({x}, "
     elif _is_captioned_floating_window(node):
-        opening, closing = "@captioned_window(bsn_list! {", "})"
+        prefix = "@captioned_window("
     elif node.children:
-        opening, closing = "Children [", "]"
+        prefix = ""
     else:
         return lines
-    lines.append(pad + opening)
-    for index, child in enumerate(node.children):
-        if index:
-            lines.append(f"{pad}    --")
-        lines.extend(_emit_node(child, indent + 4))
-    lines.append(pad + closing)
+
+    if call := shared.get(node):
+        lines.append(f"{prefix}{call})" if prefix else f"Children [{{{call}}}]")
+    else:
+        children = _emit_children(node, picture_ids, shared)
+        lines.append(f"{prefix}bsn_list! {{" if prefix else "Children [")
+        lines.extend(f"    {line}" for line in children)
+        lines.append("})" if prefix else "]")
     return lines
 
 
@@ -734,42 +735,47 @@ def _scene_family(view_name: str) -> str:
     }.get(stem, stem)
 
 
-def _render_family(scenes: list[tuple[str, str, Node]]) -> str:
-    header = (
-        "// @generated by tools.ui_rust_codegen. Do not edit by hand.\n"
-        "use super::super::hover_help::hover_help_bar;\n"
-        "use super::super::retail::*;\n"
-        "use super::super::widgets::*;\n"
-        "use super::super::window::captioned_window;\n"
-        "use bevy::prelude::*;\n"
-        "use bevy::ui::{Checked, InteractionDisabled, RelativeCursorPosition};\n"
-        "use bevy::ui_widgets::{Button, Checkbox, RadioButton, RadioGroup, ScrollArea};\n"
-        "use imperialism_formats::fourcc;\n\n"
-    )
-    body = []
+def _render_family(
+    scenes: list[tuple[str, str, Node]], picture_ids: set[int],
+    shared: dict[Node, str], definitions: list[str],
+) -> str:
+    body = [
+        "// @generated by tools.ui_rust_codegen. Do not edit by hand.",
+        "use super::*;",
+        "",
+    ]
     for fn, view_name, root in scenes:
-        body += ["#[rustfmt::skip]", f"pub fn {fn}() -> impl Scene {{", "    bsn! {"]
+        body += ["#[rustfmt::skip]", f"pub fn {fn}() -> impl Scene {{"]
         if _is_captioned_floating_window(root):
-            body.append(f"        RetailScene({_rust_str(view_name)})")
-            body.extend(_emit_node(root, 8))
+            body += ["    bsn! {", f"        RetailScene({_rust_str(view_name)})"]
+            closing = "    }"
         else:
-            body.append(f"        @retail_view({_rust_str(view_name)})")
-            body.append("        Children [")
-            body.extend(_emit_node(root, 12))
-            body.append("        ]")
-        body += ["    }", "}", ""]
-    return header + "\n".join(body)
+            body.append(f"    retail_view({_rust_str(view_name)}, bsn! {{")
+            closing = "    })"
+        body.extend(f"        {line}" for line in _emit_node(root, picture_ids, shared))
+        body += [closing, "}", ""]
+    return "\n".join(body + definitions)
 
 
-def render(scenes: list[tuple[str, str, Node]]) -> dict[str, str]:
+def render(scenes: list[tuple[str, str, Node]], picture_ids: set[int]) -> dict[str, str]:
     families: dict[str, list[tuple[str, str, Node]]] = {}
     for scene in scenes:
         families.setdefault(_scene_family(scene[1]), []).append(scene)
 
+    shared, definitions = _shared_lists(families, picture_ids)
     family_names = sorted(families)
     index_lines = [
         "// @generated by tools.ui_rust_codegen. Do not edit by hand.",
         "#![allow(dead_code, clippy::identity_op, unused_imports)]",
+        "",
+        "use super::hover_help::hover_help_bar;",
+        "use super::retail::*;",
+        "use super::widgets::*;",
+        "use super::window::captioned_window;",
+        "use bevy::prelude::*;",
+        "use bevy::ui::{Checked, InteractionDisabled, RelativeCursorPosition};",
+        "use bevy::ui_widgets::{Button, Checkbox, RadioButton, RadioGroup, ScrollArea};",
+        "use imperialism_formats::{FourCc, fourcc};",
         "",
     ]
     for family in family_names:
@@ -781,11 +787,12 @@ def render(scenes: list[tuple[str, str, Node]]) -> dict[str, str]:
         ["", "pub const LOGICAL_RESOLUTION: [u32; 2] = [640, 480];", ""]
     )
 
+    index_lines.extend(definitions.get("mod", []))
     outputs = {"mod.rs": "\n".join(index_lines)}
-    outputs.update(
-        (f"{family}.rs", _render_family(families[family]))
-        for family in family_names
-    )
+    for family in family_names:
+        outputs[f"{family}.rs"] = _render_family(
+            families[family], picture_ids, shared, definitions.get(family, [])
+        )
     return outputs
 
 
@@ -852,10 +859,14 @@ def _load_city_building_actions(section: object, buildings_view: UiResourceKey) 
         if set(raw_row) != expected_fields:
             raise ValueError(f"{row_context}: malformed city building action")
         picture_id = int(raw_row["picture_id"])
-        group = (picture_id - 15000) // 10
-        level = (picture_id % 10) // 3 + 1
+        group, offset = divmod(picture_id - 15000, 10)
+        level = offset // 3 + 1
         slot = str(raw_row["slot"])
-        if group >= len(slots_by_group) or slot != slots_by_group[group] or int(raw_row["level"]) != level:
+        if (
+            not 0 <= group < len(slots_by_group)
+            or slot != slots_by_group[group]
+            or int(raw_row["level"]) != level
+        ):
             raise ValueError(f"{row_context}: slot or level does not match picture id")
         frame_count = int(raw_row["frame_count"])
         if not 0 < frame_count <= 255:
@@ -931,26 +942,11 @@ def render_city_building_layout(evidence: dict[str, Any]) -> str:
     for action in actions:
         x, y = action["origin"]
         w, h = action["frame_size"]
-        compact = (
+        lines.append(
             f"    action(CityFacilitySlot::{_rust_enum_variant(action['slot'])}, "
             f"{action['level']}, {action['picture_id']}, {action['frame_count']}, "
             f"{x}, {y}, {w}, {h}),"
         )
-        if len(compact) <= 72:
-            lines.append(compact)
-            continue
-        lines.extend([
-            "    action(",
-            f"        CityFacilitySlot::{_rust_enum_variant(action['slot'])},",
-            f"        {action['level']},",
-            f"        {action['picture_id']},",
-            f"        {action['frame_count']},",
-            f"        {x},",
-            f"        {y},",
-            f"        {w},",
-            f"        {h},",
-            "    ),",
-        ])
     lines.extend(["];", ""])
     source = "\n".join(lines)
     return subprocess.run(
@@ -965,7 +961,7 @@ def render_city_building_layout(evidence: dict[str, Any]) -> str:
 def generate(root: Path) -> dict[Path, str]:
     evidence = _load_evidence(root)
     out_dir = resolve_repo_path(root, RUST_OUT_DIR)
-    scenes = render(resolve_scenes(evidence))
+    scenes = render(resolve_scenes(evidence), evidence["pictures"])
     outputs = {out_dir / name: source for name, source in scenes.items()}
     outputs[resolve_repo_path(root, RUST_CITY_LAYOUT_OUT)] = render_city_building_layout(evidence)
     return outputs

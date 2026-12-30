@@ -3,8 +3,8 @@
 
 use super::super::GameSession;
 use super::super::RetailUiAssets;
-use super::super::retail::RetailTree;
 use super::super::retail::raster::{IndexedRasterExt, indexed_picture};
+use super::super::retail::{RetailTree, absolute_node};
 use super::map_interaction::{StrategicMapSession, StrategicView};
 use crate::RetailAssetsResource;
 use crate::ui::retail::palette::view_mgr_color;
@@ -85,13 +85,8 @@ pub(crate) fn bind_minimap(
             .spawn((
                 minimap,
                 Node {
-                    position_type: PositionType::Absolute,
-                    left: px(FRAME_X),
-                    top: px(FRAME_Y),
-                    width: px(FRAME_WIDTH),
-                    height: px(FRAME_HEIGHT),
                     overflow: Overflow::clip(),
-                    ..default()
+                    ..absolute_node(FRAME_X, FRAME_Y, FRAME_WIDTH, FRAME_HEIGHT)
                 },
                 ImageNode::new(image),
                 RelativeCursorPosition::default(),

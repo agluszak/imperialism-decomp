@@ -1,11 +1,10 @@
 use super::GameSession;
 use super::format_currency;
-use super::game_shell::{bind_game_status_display, bind_native_game_screen_nav};
+use super::game_shell::{bind_game_status_display, bind_management_nav};
 use super::generated;
 use super::hover_help::HoverHelpText;
 use super::retail::resources::ResourceKindRetailResources;
 use super::retail::{RetailTextAssets, RetailTree};
-use super::set_child_visible;
 use super::widgets::transport_gauge::{
     TRANSPORT_GAUGE_FULL_PALETTE, TRANSPORT_GAUGE_PARTIAL_PALETTE,
 };
@@ -93,7 +92,13 @@ fn bind_transport_screen(
     assets: RetailTextAssets,
     mut session: ResMut<GameSession>,
 ) {
-    bind_native_game_screen_nav(&mut commands, *root, &tree, &assets, AppState::Transport);
+    bind_management_nav(
+        &mut commands,
+        *root,
+        &tree,
+        ManagementScreen::Transport,
+        |i| assets.get_string(0x2730, i),
+    );
 
     let nation = session.active_major_nation();
     session.game.rebuild_nation_resource_yields(nation);
@@ -162,19 +167,17 @@ fn render_transport(
     };
     for row in &view.rows {
         let status = session.game.transport_row_status(nation, row.allocation);
+        let limit = row.gauge.parts.limit.zip(status.limit());
         // A step only reallocates current yields. Supply, requirements and
         // stock (and therefore the help and gauge chrome) stay fixed here.
         if view.is_added() {
             let help = transport_hover_text(&assets, row, status);
             commands.entity(row.row).insert(HoverHelpText(help));
-            if status.available == 0 {
-                commands.entity(row.row).insert(Visibility::Hidden);
-            }
-            set_allocation_gauge_visibility(
+            bind_allocation_visibility(
                 &mut commands,
-                row.gauge.parts,
+                row.row,
                 status.available,
-                status.limit().is_some(),
+                limit.map(|(entity, _)| entity),
             );
         }
         // Filling or freeing the last transport slot can change other rows.
@@ -207,7 +210,7 @@ fn render_transport(
             &mut nodes,
             &mut texts,
         );
-        if let Some((entity, limit)) = row.gauge.parts.limit.zip(status.limit()) {
+        if let Some((entity, limit)) = limit {
             color(entity, status.allocated >= limit);
         }
     }
@@ -236,23 +239,18 @@ fn write_gauge(
         .set_if_neq(Text::new(format!("{current}  /  {total}")));
 }
 
-fn set_allocation_gauge_visibility(
+// The track and fill inherit the row. The optional marker starts hidden.
+fn bind_allocation_visibility(
     commands: &mut Commands,
-    parts: TransportGaugeParts,
-    total: i16,
-    has_limit: bool,
+    row: Entity,
+    available: i16,
+    limit: Option<Entity>,
 ) {
-    let (visible, limit_visible) = allocation_gauge_visibility(total, has_limit);
-    set_child_visible(commands, parts.track, visible);
-    set_child_visible(commands, parts.fill, visible);
-    if let Some(limit) = parts.limit {
-        set_child_visible(commands, limit, limit_visible);
+    if available == 0 {
+        commands.entity(row).insert(Visibility::Hidden);
+    } else if let Some(limit) = limit {
+        commands.entity(limit).insert(Visibility::Inherited);
     }
-}
-
-const fn allocation_gauge_visibility(total: i16, has_limit: bool) -> (bool, bool) {
-    let chrome = total > 0;
-    (chrome, chrome && has_limit)
 }
 
 fn transport_hover_text(
@@ -304,37 +302,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_nonempty_gauge_stays_hidden_until_its_row_is_shown() {
+    fn allocation_gauge_inherits_its_row_and_only_shows_applicable_limits() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins);
         crate::ui::test_support::enable_visibility(&mut app);
         let world = app.world_mut();
-        let row = world.spawn(Visibility::Hidden).id();
-        let children = [(); 3].map(|_| world.spawn((Node::default(), ChildOf(row))).id());
-        let [track, fill, limit] = children;
-        let parts = TransportGaugeParts {
-            track,
-            fill,
-            limit: Some(limit),
-        };
-        set_allocation_gauge_visibility(&mut world.commands(), parts, 5, true);
-        app.update();
+        let parent = world.spawn(Visibility::Hidden).id();
+        let rows = [(0, true), (5, false), (5, true)].map(|(available, has_limit)| {
+            let row = world.spawn((Node::default(), ChildOf(parent))).id();
+            let children = [(); 3].map(|_| world.spawn((Node::default(), ChildOf(row))).id());
+            let limit = children[2];
+            world.entity_mut(limit).insert(Visibility::Hidden);
+            bind_allocation_visibility(
+                &mut world.commands(),
+                row,
+                available,
+                has_limit.then_some(limit),
+            );
+            children
+        });
         let visible = |app: &App| {
-            children.map(|id| app.world().get::<InheritedVisibility>(id).unwrap().get())
+            rows.map(|children| {
+                children.map(|id| app.world().get::<InheritedVisibility>(id).unwrap().get())
+            })
         };
-        assert_eq!(visible(&app), [false; 3]);
+        app.update();
+        assert_eq!(visible(&app), [[false; 3]; 3]);
         app.world_mut()
-            .entity_mut(row)
+            .entity_mut(parent)
             .insert(Visibility::Inherited);
         app.update();
-        assert_eq!(visible(&app), [true; 3]);
-    }
-
-    #[test]
-    fn zero_total_allocation_gauge_hides_all_chrome() {
-        assert_eq!(allocation_gauge_visibility(0, true), (false, false));
-        assert_eq!(allocation_gauge_visibility(10, true), (true, true));
-        assert_eq!(allocation_gauge_visibility(10, false), (true, false));
+        assert_eq!(visible(&app), [[false; 3], [true, true, false], [true; 3]]);
     }
 
     #[test]

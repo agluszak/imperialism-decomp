@@ -3,7 +3,7 @@
 
 use super::game_shell::GameNavigation;
 use super::generated;
-use super::retail::{RetailTextAssets, RetailTree};
+use super::retail::{RetailTextAssets, RetailTree, absolute_node};
 use super::session::{GameSession, TurnResponse};
 use crate::AppState;
 use crate::media::RetailAudioAssets;
@@ -113,14 +113,9 @@ fn populate_stories(
         let column = commands
             .spawn((
                 Node {
-                    position_type: PositionType::Absolute,
-                    left: px(left),
-                    top: px(80),
-                    width: px(188),
-                    height: px(396),
                     overflow: Overflow::scroll_y(),
                     flex_direction: FlexDirection::Column,
-                    ..default()
+                    ..absolute_node(left, 80, 188, 396)
                 },
                 // Keep the original text sizes and let the reader scroll
                 // whenever the three selected stories exceed the paper.

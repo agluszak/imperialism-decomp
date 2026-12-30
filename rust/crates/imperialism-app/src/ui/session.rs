@@ -64,19 +64,20 @@ pub(super) struct ScreenAction {
     pub entity: Entity,
 }
 
+pub(super) fn enqueue_screen_action(press: On<Activate>, mut commands: Commands) {
+    commands.trigger(ScreenAction {
+        entity: press.entity,
+    });
+}
+
 pub(super) fn bind_screen_action<M: 'static>(
     commands: &mut Commands,
     entity: Entity,
     action: impl IntoObserverSystem<ScreenAction, M>,
 ) {
-    let enqueue = |press: On<Activate>, mut commands: Commands| {
-        commands.trigger(ScreenAction {
-            entity: press.entity,
-        });
-    };
     commands
         .entity(entity)
-        .observe(enqueue.run_if(screen_accepts_input()))
+        .observe(enqueue_screen_action.run_if(screen_accepts_input()))
         .observe(action.run_if(screen_control_accepts_input(entity)));
 }
 

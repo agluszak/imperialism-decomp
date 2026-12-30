@@ -658,10 +658,18 @@ mod tests {
             .world_mut()
             .query_filtered::<Entity, With<crate::ui::window::ModalWindow>>()
             .single(app.world())?;
-        let dismiss = app
+        let (dismiss, cancel) = app
             .world_mut()
-            .run_system_once(move |tree: RetailTree| tree.find(modal, fourcc!("okay")))
+            .run_system_once(move |tree: RetailTree| {
+                let view = tree.view(modal);
+                (view.find(fourcc!("okay")), view.find(fourcc!("cncl")))
+            })
             .unwrap();
+        assert_eq!(
+            app.world().get::<Visibility>(cancel),
+            Some(&Visibility::Hidden)
+        );
+        assert!(app.world().get::<InteractionDisabled>(cancel).is_some());
         app.world_mut().trigger(ToggleChecked { entity: stop });
         for entity in [accept, reject, minister, help, dismiss] {
             app.world_mut().trigger(Activate { entity });

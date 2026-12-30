@@ -7,7 +7,7 @@ use super::diplomacy_map::{
     diplomacy_map_owners, nation_at_normalized,
 };
 use super::format_currency;
-use super::game_shell::{bind_game_status_display, bind_native_game_screen_nav};
+use super::game_shell::{bind_game_status_display, bind_management_nav};
 use super::generated;
 use super::hover_help::HoverHelpText;
 use super::linger::{
@@ -15,7 +15,7 @@ use super::linger::{
 };
 use super::retail::raster::IndexedRasterExt;
 use super::retail::resources::ResourceKindRetailResources;
-use super::retail::{RetailTextAssets, RetailTree, RetailView};
+use super::retail::{RetailTextAssets, RetailTree, RetailView, absolute_node};
 use super::session::{TurnResponse, next_prompt, no_pending_transition, screen_accepts_input};
 use super::window::DialogChoice;
 use crate::AppState;
@@ -742,7 +742,9 @@ fn bind_diplomacy_controls(
             .entity(main)
             .insert(ImageNode::new(assets.picture(PictureId::new(8400))));
     } else {
-        bind_native_game_screen_nav(commands, root, tree, assets, AppState::Diplomacy);
+        bind_management_nav(commands, root, tree, ManagementScreen::Diplomacy, |i| {
+            assets.get_string(0x2730, i)
+        });
     }
 
     let view = tree.view(main);
@@ -863,14 +865,7 @@ fn bind_diplomacy_map(
 ) {
     let map = commands
         .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(MAP_LEFT),
-                top: Val::Px(MAP_TOP),
-                width: px(DIPLOMACY_MAP_WIDTH),
-                height: px(DIPLOMACY_MAP_HEIGHT),
-                ..default()
-            },
+            absolute_node(MAP_LEFT, MAP_TOP, DIPLOMACY_MAP_WIDTH, DIPLOMACY_MAP_HEIGHT),
             BackgroundColor(Color::NONE),
             Pickable::default(),
             RelativeCursorPosition::default(),

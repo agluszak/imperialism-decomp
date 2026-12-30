@@ -30,15 +30,14 @@ pub(in crate::ui::city) fn open_city_construction_dialog(
 
 impl BuildingChangeDialog {
     pub(in crate::ui::city) fn open(self, commands: &mut Commands) {
-        let (modal, _) = match self {
+        match self {
             Self::PowerPlant | Self::Construction(_) => {
-                spawn_modal_window(commands, generated::citydlog_9220())
+                spawn_modal_window(commands, generated::citydlog_9220(), self, AppState::City);
             }
-            Self::Expansion(_) => spawn_modal_window(commands, generated::citydlog_9221()),
-        };
-        commands
-            .entity(modal)
-            .insert((self, DespawnOnExit(AppState::City)));
+            Self::Expansion(_) => {
+                spawn_modal_window(commands, generated::citydlog_9221(), self, AppState::City);
+            }
+        }
     }
 
     fn apply(self, mut session: ResMut<GameSession>, accept: bool) {

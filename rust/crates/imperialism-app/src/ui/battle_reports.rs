@@ -9,14 +9,12 @@ use super::satellite_preview::nation_owner_palette;
 use super::session::{
     GameSession, ScreenAction, TurnResponse, bind_screen_action, screen_accepts_input,
 };
-use super::window::{
-    bind_modal_keys, dismiss_on_activate, spawn_modal_window, window_accepts_input,
-};
+use super::widgets::{bind_paged_rows, set_control_visible};
+use super::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};
 use crate::{AppState, RetailAssetsResource};
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
-use bevy::ui_widgets::Activate;
 use imperialism_core::*;
 use imperialism_formats::{PictureId, RetailTextStylePreset, fourcc};
 
@@ -77,13 +75,7 @@ impl BattleReportView {
     }
 }
 
-#[derive(Component)]
-struct BattleReportDetailView {
-    page: usize,
-    page_panel: Entity,
-    pagf_panel: Entity,
-    lcor: Entity,
-    rcor: Entity,
+struct DetailArt {
     army_atlas: Handle<Image>,
     navy_atlas: Handle<Image>,
     merc_atlas: Handle<Image>,
@@ -104,7 +96,7 @@ impl Plugin for BattleReportPlugin {
                 render_battle_report,
                 super::diplomacy_map::layout_diplomacy_nation_label_entities,
                 blink_selected_battle_report_marker,
-                (bind_detail, render_detail).chain(),
+                bind_detail,
             )
                 .run_if(in_state(AppState::BattleReport).and_then(resource_exists::<GameSession>)),
         );
@@ -253,20 +245,7 @@ fn render_battle_report(
         (view.next, view.selected + 1 < count),
         (view.info, view.has_details(&session.game)),
     ] {
-        set_report_control(&mut commands, entity, visible);
-    }
-}
-
-fn set_report_control(commands: &mut Commands, entity: Entity, visible: bool) {
-    if visible {
-        commands
-            .entity(entity)
-            .insert(Visibility::Inherited)
-            .remove::<InteractionDisabled>();
-    } else {
-        commands
-            .entity(entity)
-            .insert((Visibility::Hidden, InteractionDisabled));
+        set_control_visible(&mut commands, entity, visible);
     }
 }
 
@@ -286,13 +265,8 @@ fn spawn_battle_report_map(
     let map_entity = commands
         .spawn((
             Node {
-                position_type: PositionType::Absolute,
-                left: px(MAP_LEFT),
-                top: px(MAP_TOP),
-                width: px(MAP_WIDTH),
-                height: px(MAP_HEIGHT),
                 overflow: Overflow::clip(),
-                ..default()
+                ..absolute_node(MAP_LEFT, MAP_TOP, MAP_WIDTH, MAP_HEIGHT)
             },
             ChildOf(main),
         ))
@@ -330,14 +304,7 @@ fn spawn_battle_report_map(
         let point = super::diplomacy_map::diplomacy_tile_pixel(row, column) - IVec2::splat(9);
         let sprite = battle_report_marker_sprite(state, report);
         commands.spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(point.x),
-                top: px(point.y),
-                width: px(MARKER_CELL),
-                height: px(MARKER_CELL),
-                ..default()
-            },
+            absolute_node(point.x, point.y, MARKER_CELL, MARKER_CELL),
             ImageNode {
                 image: marker_atlas.clone(),
                 rect: Some(marker_rect(sprite)),
@@ -628,13 +595,14 @@ fn on_battle_report_detail(
     if !view.has_details(&session.game) {
         return;
     }
-    let (modal, _window) = spawn_modal_window(&mut commands, generated::diplo_1352());
-    commands.entity(modal).insert((
+    spawn_modal_window(
+        &mut commands,
+        generated::diplo_1352(),
         DetailBookRoot {
             report: view.selected,
         },
-        DespawnOnExit(AppState::BattleReport),
-    ));
+        AppState::BattleReport,
+    );
 }
 
 /// The book stays on the engagement for which it was opened.
@@ -654,28 +622,10 @@ fn bind_detail(
     let report = &session.game.battle_reports()[book.report];
     let page_panel = tree.find(root, fourcc!("page"));
     let pagf_panel = tree.find(root, fourcc!("pagf"));
-    let lcor = tree.find(root, fourcc!("lcor"));
-    let rcor = tree.find(root, fourcc!("rcor"));
     let okay = tree.find(root, fourcc!("okay"));
     dismiss_on_activate(&mut commands, okay, root);
     bind_modal_keys(&mut commands, root, Some(okay), None);
-    for (entity, previous) in [(lcor, true), (rcor, false)] {
-        let page =
-            move |_: On<Activate>,
-                  session: Res<GameSession>,
-                  book: Single<(&DetailBookRoot, &mut BattleReportDetailView)>| {
-                let (book, mut detail) = book.into_inner();
-                let report = &session.game.battle_reports()[book.report];
-                if previous && detail.page > 1 {
-                    detail.page -= 1;
-                } else if !previous && detail.page < detail_page_count(report) {
-                    detail.page += 1;
-                }
-            };
-        commands
-            .entity(entity)
-            .observe(page.run_if(window_accepts_input(root)));
-    }
+
     let (font, layout, line_height, _) = assets.text_style(RetailTextStylePreset::built(14, 1));
     let text_color = assets.palette_color(0x28);
     let shadow_color = assets.palette_color(0xd2);
@@ -709,80 +659,42 @@ fn bind_detail(
             },
         ));
     }
-    let army_atlas = assets.keyed_picture(PictureId::new(ARMY_CHECKBOX_ATLAS), KEYED_TRANSPARENT);
-    let navy_atlas = assets.keyed_picture(SHIP_ROSTER_ATLAS, KEYED_TRANSPARENT);
-    let merc_atlas = assets.keyed_picture(PictureId::new(MERC_CHECKBOX_ATLAS), KEYED_TRANSPARENT);
-    let experience_strip =
-        assets.keyed_picture(PictureId::new(EXPERIENCE_STRIP), KEYED_TRANSPARENT);
-    commands.entity(root).insert(BattleReportDetailView {
-        page: 1,
-        page_panel,
-        pagf_panel,
-        lcor,
-        rcor,
-        army_atlas,
-        navy_atlas,
-        merc_atlas,
-        experience_strip,
-    });
-}
-
-fn detail_page_count(report: &BattleReport) -> usize {
-    report
-        .sides
-        .iter()
-        .map(|(_, side)| side.children.len().div_ceil(DETAIL_ROWS_PER_PAGE))
-        .max()
-        .unwrap_or(1)
-        .max(1)
-}
-
-fn render_detail(
-    mut commands: Commands,
-    session: Res<GameSession>,
-    book: Single<(&DetailBookRoot, &BattleReportDetailView), Changed<BattleReportDetailView>>,
-    mut assets: super::RetailUiAssets,
-) {
-    let (book, detail) = book.into_inner();
-    let report = &session.game.battle_reports()[book.report];
-    let page = detail.page;
-    let skip = page.saturating_sub(1) * DETAIL_ROWS_PER_PAGE;
+    let mut atlas = |id| assets.keyed_picture(PictureId::new(id), KEYED_TRANSPARENT);
+    let art = DetailArt {
+        army_atlas: atlas(ARMY_CHECKBOX_ATLAS),
+        navy_atlas: atlas(SHIP_ROSTER_ATLAS.get()),
+        merc_atlas: atlas(MERC_CHECKBOX_ATLAS),
+        experience_strip: atlas(EXPERIENCE_STRIP),
+    };
     for (panel, side) in [
-        (detail.page_panel, BattleReportSideSlot::Left),
-        (detail.pagf_panel, BattleReportSideSlot::Right),
+        (page_panel, BattleReportSideSlot::Left),
+        (pagf_panel, BattleReportSideSlot::Right),
     ] {
-        commands.entity(panel).despawn_children();
-        for (index, row) in report.sides[side]
-            .children
-            .iter()
-            .skip(skip)
-            .take(DETAIL_ROWS_PER_PAGE)
-            .enumerate()
-        {
+        for (index, row) in report.sides[side].children.iter().enumerate() {
             spawn_detail_row(
                 &mut commands,
                 &mut assets,
                 &session.game,
-                detail,
+                &art,
                 panel,
                 index,
                 row,
             );
         }
     }
-    for (entity, visible) in [
-        (detail.lcor, page > 1),
-        (detail.rcor, page < detail_page_count(report)),
-    ] {
-        set_report_control(&mut commands, entity, visible);
-    }
+    bind_paged_rows(
+        &mut commands,
+        root,
+        [page_panel, pagf_panel],
+        DETAIL_ROWS_PER_PAGE,
+    );
 }
 
 fn spawn_detail_row(
     commands: &mut Commands,
     assets: &mut super::RetailUiAssets,
     state: &GameState,
-    detail: &BattleReportDetailView,
+    detail: &DetailArt,
     panel: Entity,
     index: usize,
     row: &BattleReportUnit,
@@ -791,7 +703,7 @@ fn spawn_detail_row(
         .spawn((
             absolute_node(
                 0,
-                index as i32 * DETAIL_ROW_HEIGHT,
+                (index % DETAIL_ROWS_PER_PAGE) as i32 * DETAIL_ROW_HEIGHT,
                 DETAIL_ROW_WIDTH,
                 DETAIL_ROW_HEIGHT,
             ),
@@ -870,7 +782,7 @@ fn stock_bar_source(bucket: i32) -> (i32, i32, i32, i32) {
 fn spawn_army_detail_row(
     parent: &mut ChildSpawnerCommands,
     assets: &RetailTextAssets,
-    detail: &BattleReportDetailView,
+    detail: &DetailArt,
     row: &BattleReportUnit,
 ) {
     let resource = match row.kind {
@@ -925,7 +837,7 @@ fn spawn_army_detail_row(
 fn spawn_navy_detail_row(
     parent: &mut ChildSpawnerCommands,
     assets: &RetailTextAssets,
-    detail: &BattleReportDetailView,
+    detail: &DetailArt,
     row: &BattleReportUnit,
 ) {
     let ship = match row.kind {
@@ -984,7 +896,7 @@ fn navy_type_name(assets: &RetailAssetsResource, ship: ShipType) -> String {
 fn spawn_merchant_detail_row(
     parent: &mut ChildSpawnerCommands,
     assets: &RetailTextAssets,
-    detail: &BattleReportDetailView,
+    detail: &DetailArt,
     row: &BattleReportUnit,
 ) {
     let resource = match row.kind {
@@ -1228,6 +1140,7 @@ mod tests {
     use super::*;
     use crate::ui::test_support::beginning_of_game;
     use bevy::ecs::system::RunSystemOnce;
+    use bevy::ui_widgets::Activate;
 
     #[test]
     fn stock_bar_source_switches_strips_and_caps_width() {
@@ -1358,10 +1271,55 @@ mod tests {
 
     #[test]
     fn detail_page_count_uses_six_rows_per_page() {
-        assert_eq!(
-            detail_page_count(&land_report(NationId::new(1), NationId::new(2), 13)),
-            3
+        use crate::ui::{retail::stub_picture, test_support};
+
+        let mut app = test_support::scene_app();
+        let mut fonts = Assets::default();
+        app.insert_resource(crate::fonts::load_test_fonts(&mut fonts))
+            .insert_resource(fonts);
+        app.init_resource::<NextState<AppState>>();
+        for id in [4071, 4070, 4424, 4423] {
+            stub_picture(&mut app, id);
+        }
+        let root = app
+            .world_mut()
+            .spawn_scene(generated::diplo_1352())
+            .unwrap()
+            .id();
+        let [left, right, next] = app
+            .world_mut()
+            .run_system_once(move |tree: RetailTree| {
+                [fourcc!("page"), fourcc!("pagf"), fourcc!("rcor")].map(|tag| tree.find(root, tag))
+            })
+            .unwrap();
+        for (panel, count) in [(left, 1), (right, 13)] {
+            for _ in 0..count {
+                app.world_mut().spawn((Node::default(), ChildOf(panel)));
+            }
+        }
+        bind_paged_rows(
+            &mut app.world_mut().commands(),
+            root,
+            [left, right],
+            DETAIL_ROWS_PER_PAGE,
         );
+        app.update();
+        let visible = |world: &World, panel| {
+            world
+                .get::<Children>(panel)
+                .unwrap()
+                .iter()
+                .filter(|&row| world.get::<InheritedVisibility>(row).unwrap().get())
+                .count()
+        };
+        for expected in [[1, 6], [0, 6], [0, 1], [0, 1]] {
+            assert_eq!(
+                [left, right].map(|panel| visible(app.world(), panel)),
+                expected
+            );
+            app.world_mut().trigger(Activate { entity: next });
+            app.update();
+        }
     }
 
     #[test]
@@ -1613,24 +1571,18 @@ mod tests {
         assert_eq!(text(view.enemy_admiral), "Original opponent");
         assert_eq!(text(view.enemy_ships), "Imported summary");
 
-        let (root, book, detail) = app
+        let (root, book) = app
             .world_mut()
-            .query::<(Entity, &DetailBookRoot, &BattleReportDetailView)>()
+            .query::<(Entity, &DetailBookRoot)>()
             .single(app.world())?;
         assert_eq!(book.report, 1);
-        assert_eq!(
-            app.world()
-                .get::<Children>(detail.page_panel)
-                .unwrap()
-                .len(),
-            1
-        );
-        let [left, right] = app
+        let [page, left, right] = app
             .world_mut()
             .run_system_once(move |tree: RetailTree| {
-                [fourcc!("natL"), fourcc!("natR")].map(|tag| tree.find(root, tag))
+                [fourcc!("page"), fourcc!("natL"), fourcc!("natR")].map(|tag| tree.find(root, tag))
             })
             .unwrap();
+        assert_eq!(app.world().get::<Children>(page).unwrap().len(), 1);
         assert_eq!(app.world().get::<Text>(left).unwrap().0, "");
         assert_eq!(
             app.world().get::<Text>(right).unwrap().0,
@@ -1652,19 +1604,25 @@ mod tests {
             .unwrap();
         app.world_mut().trigger(Activate { entity: info });
         app.update();
-        let mut books = app.world_mut().query::<(Entity, &BattleReportDetailView)>();
-        let (modal, book) = books.single(app.world())?;
-        let corner = book.rcor;
-        let done = app
+        let modal = app
             .world_mut()
-            .run_system_once(move |tree: RetailTree| tree.find(modal, fourcc!("okay")))
+            .query_filtered::<Entity, With<DetailBookRoot>>()
+            .single(app.world())?;
+        let [corner, done] = app
+            .world_mut()
+            .run_system_once(move |tree: RetailTree| {
+                [fourcc!("rcor"), fourcc!("okay")].map(|tag| tree.find(modal, tag))
+            })
             .unwrap();
         app.world_mut().trigger(Activate { entity: corner });
         app.world_mut().trigger(Activate { entity: next });
         app.world_mut().trigger(Activate { entity: close });
         app.update();
         assert_eq!(views.single(app.world())?.1.selected, 0);
-        assert_eq!(books.single(app.world())?.1.page, 2);
+        assert_eq!(
+            app.world().get::<Visibility>(corner),
+            Some(&Visibility::Hidden)
+        );
 
         app.world_mut().trigger(Activate { entity: done });
         app.update();
@@ -1697,15 +1655,21 @@ mod tests {
             .info;
         app.world_mut().trigger(Activate { entity: info });
         app.update();
-        let (modal, book) = app
+        let modal = app
             .world_mut()
-            .query::<(Entity, &BattleReportDetailView)>()
+            .query_filtered::<Entity, With<DetailBookRoot>>()
             .single(app.world())?;
-        let (panel, next) = (book.page_panel, book.rcor);
-        let [name, flag] = app
+        let [name, flag, panel, previous, next] = app
             .world_mut()
             .run_system_once(move |tree: RetailTree| {
-                [fourcc!("natL"), fourcc!("flgL")].map(|tag| tree.find(modal, tag))
+                [
+                    fourcc!("natL"),
+                    fourcc!("flgL"),
+                    fourcc!("page"),
+                    fourcc!("lcor"),
+                    fourcc!("rcor"),
+                ]
+                .map(|tag| tree.find(modal, tag))
             })
             .unwrap();
         let headers = |world: &World| {
@@ -1718,18 +1682,28 @@ mod tests {
                     .last_changed(),
             )
         };
-        assert_eq!(app.world().get::<Children>(panel).unwrap().len(), 6);
+        let rows = app.world().get::<Children>(panel).unwrap().to_vec();
+        assert_eq!(rows.len(), 7);
+        let visible = |world: &World| {
+            rows.iter()
+                .copied()
+                .filter(|&entity| world.get::<InheritedVisibility>(entity).unwrap().get())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(visible(app.world()), rows[..6]);
         assert!(!app.world().get::<Text>(name).unwrap().0.is_empty());
         let before = headers(app.world());
-        app.world_mut().trigger(Activate { entity: next });
-        app.update();
-        let rows = app.world().get::<Children>(panel).unwrap();
-        assert_eq!(rows.len(), 1);
-        let last_row = rows[0];
-        app.world_mut().trigger(Activate { entity: next });
-        app.update();
-        assert_eq!(app.world().get::<Children>(panel).unwrap()[0], last_row);
-        assert_eq!(headers(app.world()), before);
+        for (button, expected) in [
+            (next, &rows[6..]),
+            (next, &rows[6..]),
+            (previous, &rows[..6]),
+        ] {
+            app.world_mut().trigger(Activate { entity: button });
+            app.update();
+            assert_eq!(visible(app.world()), expected);
+            assert_eq!(&app.world().get::<Children>(panel).unwrap()[..], &rows);
+            assert_eq!(headers(app.world()), before);
+        }
         Ok(())
     }
 

@@ -1,6 +1,7 @@
 use super::building_layout_generated::{CITY_BUILDING_ACTIONS, CITY_BUILDINGS};
 use super::generated;
 use super::*;
+use crate::ui::retail::absolute_node;
 use crate::ui::retail::raster::IndexedRasterExt;
 use crate::ui::widgets::PlacardParts;
 
@@ -261,21 +262,16 @@ pub(in crate::ui::city) fn bind_city_screen(
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
 ) {
-    bind_native_game_screen_nav(&mut commands, *root, &tree, &assets, AppState::City);
+    bind_management_nav(&mut commands, *root, &tree, ManagementScreen::City, |i| {
+        assets.get_string(0x2730, i)
+    });
 
     let nation = session.active_major_nation();
     bind_game_status_display(&mut commands, &assets, *root, &tree);
     // `TCityProductionView::Draw` composites the 640x480 backdrop before facility blits.
     let main = tree.find(*root, fourcc!("main"));
     commands.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px(0.0),
-            top: Val::Px(0.0),
-            width: Val::Px(640.0),
-            height: Val::Px(480.0),
-            ..default()
-        },
+        absolute_node(0, 0, CITY_WIDTH, CITY_HEIGHT),
         ImageNode::new(assets.picture(PictureId::new(6000))),
         Pickable::IGNORE,
         ZIndex(-1),
@@ -417,14 +413,7 @@ fn spawn_city_buildings(
             warn!("city building mask {mask_picture} has no usable silhouette");
             continue;
         };
-        let node = Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px(visual.origin[0] as f32),
-            top: Val::Px(visual.origin[1] as f32),
-            width: Val::Px(mask.width as f32),
-            height: Val::Px(mask.height as f32),
-            ..default()
-        };
+        let node = absolute_node(visual.origin[0], visual.origin[1], mask.width, mask.height);
         let outline = if level == 0
             && visual.slot.is_capacity_center()
             && city_oil_industry_unlocked(state, nation, visual.slot)
@@ -552,14 +541,12 @@ fn spawn_city_building_actions(
         let frame_width = action.frame_size[0] as f32;
         let frame_height = action.frame_size[1] as f32;
         commands.spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(action.origin[0] as f32),
-                top: Val::Px(action.origin[1] as f32),
-                width: Val::Px(frame_width),
-                height: Val::Px(frame_height),
-                ..default()
-            },
+            absolute_node(
+                action.origin[0],
+                action.origin[1],
+                frame_width,
+                frame_height,
+            ),
             ImageNode {
                 image: handle,
                 rect: Some(Rect::new(0.0, 0.0, frame_width, frame_height)),
