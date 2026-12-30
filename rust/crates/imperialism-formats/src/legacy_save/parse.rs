@@ -1,4 +1,5 @@
 use super::LoadGameError::{InvalidRecord, Truncated};
+use super::layout::{Field, ShortList};
 use super::model::*;
 use super::*;
 use crate::legacy_stream::LegacyStream;
@@ -29,15 +30,18 @@ impl LegacySaveV62 {
 
         let simulation = read_simulation(&mut stream)?;
         let animator_idle_frequency = stream.read_le_i32();
-        let market = read_trade_market(&mut stream);
-        let diplomacy = read_diplomacy_state(&mut stream);
+        let market = TradeMarketState {
+            rows: TradeCommodityTable::from_fn(|_| read_trade_market_row(&mut stream)),
+        };
+        let market_history = Field::read(&mut stream);
+        let diplomacy = LegacyDiplomacyState::read(&mut stream);
         let technology = read_technology_state(&mut stream);
         let map = read_map(&mut stream).ok_or(Truncated)?;
         if TileId::try_new(map.view_origin_tile as u16).is_none() {
             return Err(InvalidRecord("map view origin"));
         }
-        let ocean = read_ocean(&mut stream);
-        let navy = read_navy(&mut stream);
+        let ocean = LegacyOceanState::read(&mut stream);
+        let navy = LegacyNavyState::read(&mut stream);
         let army_reports = read_army_reports(&mut stream);
         if stream.is_truncated() {
             return Err(Truncated);
@@ -72,7 +76,7 @@ impl LegacySaveV62 {
         for nation in MAJOR_NATION_COUNT..NATION_COUNT {
             if simulation.nation_availability[nation] != 0 {
                 let id = MinorNationId::new(nation as u8);
-                minor_nations.insert(id, read_minor_record(&mut stream));
+                minor_nations.insert(id, LegacyMinorState::read(&mut stream));
             }
         }
 
@@ -109,6 +113,7 @@ impl LegacySaveV62 {
             simulation,
             animator_idle_frequency,
             market,
+            market_history,
             diplomacy,
             technology,
             map,
@@ -212,8 +217,9 @@ fn read_great_power_record(
     stream: &mut LegacyStream<'_>,
     foreign_policy_id: i16,
 ) -> LoadResult<LegacyGreatPowerState> {
-    let country = read_country_base(stream);
-    let (prefix, minister_presence_mask) = read_great_power_prefix(stream);
+    let country = LegacyCountryBase::read(stream);
+    let prefix = LegacyGreatPowerPrefix::read(stream);
+    let minister_presence_mask = stream.read_u8();
     Ok(LegacyGreatPowerState {
         country,
         prefix,
@@ -231,7 +237,8 @@ fn read_auto_great_power_record(
     archive: &mut Vec<Option<String>>,
 ) -> LoadResult<LegacyAutoGreatPowerState> {
     let great_power = read_great_power_record(stream, foreign_policy_id)?;
-    let (auto_prefix, mission_count) = read_auto_great_power_prefix(stream);
+    let auto_prefix = LegacyAutoGreatPowerPrefix::read(stream);
+    let mission_count = stream.read_list_count(13);
     let mut missions: Vec<_> = (0..mission_count)
         .map(|_| read_mfc_mission(stream, archive))
         .collect::<LoadResult<_>>()?;
@@ -254,26 +261,9 @@ fn read_auto_great_power_record(
     })
 }
 
-fn read_minor_record(stream: &mut LegacyStream<'_>) -> LegacyMinorState {
-    LegacyMinorState {
-        country: read_country_base(stream),
-        need_current_by_type: read_be_short_array(stream),
-        trade_offers_by_resource: read_be_short_array(stream),
-        grant_amounts_by_resource: read_be_short_array(stream),
-        diplomacy_thresholds: read_short_array(stream),
-        diplomacy_policy_fields: read_short_array(stream),
-        diplomacy_save_fields: read_be_short_array(stream),
-        diplomacy_save_extension: if stream.save_version >= 0x3a {
-            read_be_short_array(stream)
-        } else {
-            [0; NATION_COUNT]
-        },
-    }
-}
-
 fn read_help_manager(stream: &mut LegacyStream<'_>) -> LoadResult<HelpIndex> {
     HelpIndex::from_records(
-        read_fixed_record_list(stream),
+        LegacyFixedRecordList::read(stream),
         if stream.save_version >= 0x2b {
             read_be_short_array(stream)
         } else {
@@ -287,14 +277,7 @@ fn read_help_manager(stream: &mut LegacyStream<'_>) -> LoadResult<HelpIndex> {
     )
 }
 
-fn read_trade_market(stream: &mut LegacyStream<'_>) -> LegacyTradeMarketState {
-    LegacyTradeMarketState {
-        rows: std::array::from_fn(|_| read_trade_market_row(stream)),
-        history: std::array::from_fn(|_| read_fixed_record_list(stream)),
-    }
-}
-
-pub(super) fn read_trade_market_row(stream: &mut LegacyStream<'_>) -> LegacyTradeMarketRow {
+pub(super) fn read_trade_market_row(stream: &mut LegacyStream<'_>) -> TradeMarketRow {
     // Before v39 TTradeMgr wrote the native, padded 160-byte rows.
     let native = stream.save_version < 0x27;
     let read_offers = if native {
@@ -302,42 +285,22 @@ pub(super) fn read_trade_market_row(stream: &mut LegacyStream<'_>) -> LegacyTrad
     } else {
         read_be_short_array
     };
-    let row = LegacyTradeMarketRow {
-        previous_price: stream.read_le_i16(),
-        price: stream.read_le_i16(),
-        request_count: stream.read_le_i16(),
-        offer_count: stream.read_le_i16(),
+    let row = TradeMarketRow {
+        previous_price: i32::from(stream.read_le_i16()),
+        price: i32::from(stream.read_le_i16()),
+        request_count: i32::from(stream.read_le_i16()),
+        offer_count: i32::from(stream.read_le_i16()),
         adjusted_offer_count: f64::from_le_bytes(stream.read_array()),
-        amount_offered: stream.read_le_i16(),
-        base_price: stream.read_le_i16(),
-        current_offer_by_nation: read_offers(stream),
-        accumulated_offer_by_nation: read_offers(stream),
-        maximum_offer_by_nation: read_offers(stream),
+        amount_offered: i32::from(stream.read_le_i16()),
+        base_price: i32::from(stream.read_le_i16()),
+        current_offer_by_nation: NationTable::from_array(read_offers(stream)),
+        accumulated_offer_by_nation: NationTable::from_array(read_offers(stream)),
+        maximum_offer_by_nation: NationTable::from_array(read_offers(stream)),
     };
     if native {
         stream.skip(2);
     }
     row
-}
-
-pub(super) fn read_diplomacy_state(stream: &mut LegacyStream<'_>) -> LegacyDiplomacyState {
-    LegacyDiplomacyState {
-        relation_standing_scores: read_be_short_array(stream),
-        relation_propagation_matrix: read_be_short_array(stream),
-        relation_turn_stamp_matrix: if stream.save_version >= 0x2f {
-            read_be_short_array(stream)
-        } else {
-            [-1; NATION_COUNT * NATION_COUNT]
-        },
-        relation_code_matrix: read_be_short_array(stream),
-        pending_policy_code_matrix: std::array::from_fn(|_| stream.read_i8()),
-        last_diplomatic_effort_turn: stream.read_le_i16(),
-        relation_side_effect_matrix: read_be_short_array(stream),
-        congress_leadership: read_be_short_array(stream),
-        congress_support: read_be_short_array(stream),
-        special_relation_source_slots: read_be_short_array(stream),
-        special_relation_target_slots: read_be_short_array(stream),
-    }
 }
 
 pub(super) fn read_technology_state(stream: &mut LegacyStream<'_>) -> LegacyTechnologyState {
@@ -401,199 +364,11 @@ fn read_map(stream: &mut LegacyStream<'_>) -> Option<LegacyMapState> {
     })
 }
 
-fn read_ocean(stream: &mut LegacyStream<'_>) -> LegacyOceanState {
-    LegacyOceanState {
-        zones: stream.read_short_list(13, read_zone),
-        port_zones: stream.read_short_list(15, |stream| LegacyPortZone {
-            zone: read_zone(stream),
-            port_tile_index: stream.read_le_i16(),
-        }),
-        route_segments: stream
-            .read_short_list(16, |stream| std::array::from_fn(|_| stream.read_le_i32())),
-    }
-}
-
-fn read_zone(stream: &mut LegacyStream<'_>) -> LegacyZone {
-    LegacyZone {
-        display_name: stream.read_mfc_string(),
-        status_code: stream.read_le_i16(),
-        tile_or_terrain_id: stream.read_le_i32(),
-        seed_nation_id: stream.read_le_i16(),
-        active_tile_index: stream.read_le_i16(),
-        context_ordinal: stream.read_le_i16(),
-    }
-}
-
-fn read_navy(stream: &mut LegacyStream<'_>) -> LegacyNavyState {
-    let mut ships = stream.read_short_list(19, read_ship);
-    // TSortedList inserts each deserialized ship at the head.
-    ships.reverse();
-    LegacyNavyState {
-        ships,
-        admirals: stream.read_short_list(7, read_admiral),
-        task_forces: stream.read_short_list(19, read_task_force),
-    }
-}
-
-fn read_ship(stream: &mut LegacyStream<'_>) -> LegacyShip {
-    LegacyShip {
-        ship_type: stream.read_le_i16(),
-        aggression: stream.read_le_i32(),
-        nation: stream.read_le_i16(),
-        name: stream.read_mfc_string(),
-        strength: stream.read_le_i16(),
-        selection: stream.read_le_i32(),
-        experience: stream.read_le_i16(),
-        zone_ordinal: stream.read_le_i16(),
-    }
-}
-
-fn read_admiral(stream: &mut LegacyStream<'_>) -> LegacyAdmiral {
-    LegacyAdmiral {
-        nation: stream.read_le_i16(),
-        name: stream.read_mfc_string(),
-        experience: stream.read_le_i16(),
-        ship_index: stream.read_le_i16(),
-    }
-}
-
-fn read_task_force(stream: &mut LegacyStream<'_>) -> LegacyTaskForce {
-    LegacyTaskForce {
-        aggression: stream.read_le_i32(),
-        order: stream.read_le_i32(),
-        target_ordinal: stream.read_le_i16(),
-        location_ordinal: stream.read_le_i16(),
-        nation: stream.read_le_i16(),
-        defeated: stream.read_u8(),
-        ingot_tile: stream.read_le_i16(),
-        ships: stream.read_short_list(4, read_short_array),
-    }
-}
-
-fn read_report_text(stream: &mut LegacyStream<'_>, width: usize) -> String {
-    let len = if stream.save_version < 0x2c {
-        usize::from(stream.read_le_u16())
-    } else {
-        width
-    };
-    fixed_text(stream.read_bytes(len).unwrap_or_default())
-}
-
 pub(super) fn read_army_reports(stream: &mut LegacyStream<'_>) -> Vec<LegacyBattleReport> {
     if stream.save_version < 0x25 {
         return Vec::new();
     }
-    let (report_bytes, child_bytes) = if stream.save_version < 0x2c {
-        (22, 12)
-    } else {
-        (588, 42)
-    };
-    stream.read_short_list(report_bytes, |stream| LegacyBattleReport {
-        participant_index: stream.read_u8(),
-        displayed_participant: stream.read_u8(),
-        kind: stream.read_le_i32(),
-        node_id: stream.read_le_i16(),
-        sides: std::array::from_fn(|_| LegacyBattleReportSide {
-            nation: stream.read_u8(),
-            name: read_report_text(stream, 0x20),
-            overlay: read_report_text(stream, 0xff),
-            children: stream.read_short_list(child_bytes, |stream| LegacyBattleReportChild {
-                resource_type: stream.read_le_i16(),
-                stock_or_required: stream.read_le_i16(),
-                name: read_report_text(stream, 0x20),
-                strength_bucket: stream.read_le_i16(),
-                detail_identity: stream.read_le_u32(),
-            }),
-        }),
-    })
-}
-
-fn read_country_base(stream: &mut LegacyStream<'_>) -> LegacyCountryBase {
-    LegacyCountryBase {
-        identity: stream.read_mfc_string(),
-        alternate_identity: stream.read_mfc_string(),
-        nation_slot: stream.read_le_i16(),
-        encoded_country_status: stream.read_le_i16(),
-        unit_name_ordinal_by_type: read_be_short_array(stream),
-        unit_name_counter: stream.read_le_i16(),
-        treasury: stream.read_le_i32(),
-        home_tile: stream.read_le_i32(),
-        overlay_anchor_tile: stream.read_le_i32(),
-        need_level_by_nation: read_be_short_array(stream),
-        military_units: {
-            // TSortedList::ReadFrom is a retail no-op; the count follows immediately.
-            let count = stream.read_list_count(if stream.save_version < 0x2e { 36 } else { 40 });
-            (0..count).map(|_| read_military_unit(stream)).collect()
-        },
-        // TLongintList::NoOpReadFrom is likewise a no-op.
-        owned_regions: read_longint_list(stream),
-    }
-}
-
-fn read_military_unit(stream: &mut LegacyStream<'_>) -> LegacyMilitaryUnit {
-    LegacyMilitaryUnit {
-        unit_type: stream.read_le_i16(),
-        stationed_province: stream.read_le_i16(),
-        order_target: stream.read_le_i16(),
-        owner_nation: stream.read_le_i16(),
-        roster_id: stream.read_le_i16(),
-        registered: stream.read_u8(),
-        order: stream.read_le_i32(),
-        persistent_id: stream.read_le_i32_since(0x2e),
-        name: stream.read_mfc_string(),
-        order_target_tiles: read_be_short_array(stream),
-        order_target_mirrors: read_be_short_array(stream),
-        strength: stream.read_le_i16(),
-        era: stream.read_le_i16(),
-        experience: stream.read_le_i16(),
-        battle_flags: stream.read_le_i16(),
-    }
-}
-
-fn read_great_power_prefix(stream: &mut LegacyStream<'_>) -> (LegacyGreatPowerPrefix, u8) {
-    let prefix = LegacyGreatPowerPrefix {
-        diplomacy_eligible: stream.read_u8(),
-        capacities: read_short_array(stream),
-        grant_total_cost: if stream.save_version >= 0x3e {
-            stream.read_le_i32()
-        } else {
-            i32::from(stream.read_le_u16())
-        },
-        unfilled_trade_offer_count: stream.read_le_i16(),
-        diplomacy_policy_by_nation: read_be_short_array(stream),
-        diplomacy_grant_by_nation: read_be_short_array(stream),
-        need_current_by_type: read_be_short_array(stream),
-        need_target_by_type: read_be_short_array(stream),
-        relation_delta_current: read_be_short_array(stream),
-        purchased_items_by_resource: read_be_short_array(stream),
-        item_potentials: read_be_short_array(stream),
-        unfilled_trade_turns_by_resource: read_be_short_array(stream),
-        transported_items_by_resource: read_be_short_array(stream),
-        remembered_trade_offers_by_resource: read_be_short_array(stream),
-        budget_pool_base: stream.read_le_i32(),
-        budget_pool_delta: stream.read_le_i32(),
-        aid_allocation_by_minor_nation: std::array::from_fn(|_| {
-            std::array::from_fn(|_| stream.read_be_i32())
-        }),
-        pending_action_status: std::array::from_fn(|_| stream.read_i8()),
-        pending_action_payload_by_action: read_be_short_array(stream),
-        turn_event_queue: read_fixed_record_list(stream),
-        proposal_queue: read_fixed_record_list(stream),
-        diplomacy_tracked_slots: std::array::from_fn(|_| read_fixed_record_list(stream)),
-    };
-    let minister_presence_mask = stream.read_u8();
-    (prefix, minister_presence_mask)
-}
-
-fn read_fixed_record_list(stream: &mut LegacyStream<'_>) -> LegacyFixedRecordList {
-    let record_size = stream.read_le_u16();
-    let width = usize::from(record_size);
-    LegacyFixedRecordList {
-        record_size,
-        records: (0..stream.read_list_count(width))
-            .map_while(|_| stream.read_bytes(width).map(<[u8]>::to_vec))
-            .collect(),
-    }
+    <Vec<_> as Field<ShortList>>::read(stream)
 }
 
 fn read_great_power_ministers(
@@ -603,8 +378,8 @@ fn read_great_power_ministers(
 ) -> LegacyGreatPowerMinisters {
     LegacyGreatPowerMinisters {
         foreign: (presence_mask & 1 != 0).then(|| read_foreign_minister(stream, foreign_policy_id)),
-        interior: (presence_mask & 2 != 0).then(|| read_interior_minister(stream)),
-        defense: (presence_mask & 4 != 0).then(|| read_defense_minister(stream)),
+        interior: (presence_mask & 2 != 0).then(|| LegacyInteriorMinisterState::read(stream)),
+        defense: (presence_mask & 4 != 0).then(|| LegacyDefenseMinisterState::read(stream)),
     }
 }
 
@@ -624,62 +399,9 @@ fn read_foreign_minister(
     }
 }
 
-fn read_interior_minister(stream: &mut LegacyStream<'_>) -> LegacyInteriorMinisterState {
-    LegacyInteriorMinisterState {
-        skill_index: stream.read_le_i16(),
-        scalar_prefix: read_short_array(stream),
-        trailing_table: read_be_short_array(stream),
-        order_scalars: read_short_array(stream),
-        order_metrics: read_be_short_array(stream),
-        deferred_labor_shortfall: stream.read_le_i16(),
-        order_short_table: read_be_short_array(stream),
-        order_type_tables: std::array::from_fn(|_| read_be_short_array(stream)),
-        temporarily_reserved_ship_arms: stream.read_le_i16(),
-        integer_lists: std::array::from_fn(|_| read_longint_list(stream)),
-        civilian_order_demand_by_resource: read_be_short_array(stream),
-    }
-}
-
-fn read_defense_minister(stream: &mut LegacyStream<'_>) -> LegacyDefenseMinisterState {
-    LegacyDefenseMinisterState {
-        skill_index: stream.read_le_i16(),
-        scalar_fields: read_short_array(stream),
-        recruit_order_count_by_type: read_be_short_array(stream),
-        order_weight_by_type: read_be_short_array(stream),
-        thresholds: read_short_array(stream),
-    }
-}
-
-fn read_longint_list(stream: &mut LegacyStream<'_>) -> Vec<i32> {
-    let count = stream.read_list_count(4);
-    (0..count).map(|_| stream.read_le_i32()).collect()
-}
-
 fn read_city(stream: &mut LegacyStream<'_>) -> LoadResult<LegacyCityState> {
     Ok(LegacyCityState {
-        power_plant_upgrade_queued: stream.read_u8(),
-        low_production: stream.read_u8(),
-        low_stock: stream.read_u8(),
-        production_flags: stream.read_array(),
-        food_substitution_count: stream.read_le_i16(),
-        starvation_population_loss: stream.read_le_i16(),
-        serialized_state: stream.read_le_i16(),
-        phase_counter: stream.read_le_i16(),
-        power_available: stream.read_le_i16(),
-        military_recruit_count_by_kind: read_be_short_array(stream),
-        civilian_recruit_count_by_kind: read_be_short_array(stream),
-        order_count_by_type: read_be_short_array(stream),
-        stockpile: read_be_short_array(stream),
-        production_orders: read_be_short_array(stream),
-        production_accum: read_be_short_array(stream),
-        unmet_resource_retries: read_be_short_array(stream),
-        reserved_by_type: read_be_short_array(stream),
-        production_current: read_be_short_array(stream),
-        production_progress: read_be_short_array(stream),
-        consumed_production_input_by_type: read_be_short_array(stream),
-        rolling_item_production_score: stream.read_le_i32_since(0x28),
-        population: read_population(stream),
-        orders: read_city_orders(stream),
+        production: LegacyCityProduction::read(stream),
         // TTaskList's inherited TSortedList stream hook is a no-op.
         tasks: (0..stream.read_list_count(9))
             .map(|_| {
@@ -719,91 +441,12 @@ fn read_city_transport_requests(
         .collect())
 }
 
-fn read_city_orders(stream: &mut LegacyStream<'_>) -> LegacyCityOrders {
-    // ICity constructs these 47 concrete orders in this exact pointer-list order.
-    LegacyCityOrders {
-        food_processing: read_production_order(stream),
-        items: std::array::from_fn(|_| read_item_order(stream)),
-        training: std::array::from_fn(|_| read_production_order(stream)),
-        military_recruitment: std::array::from_fn(|_| read_unit_order(stream)),
-        civilian_recruitment: std::array::from_fn(|_| read_unit_order(stream)),
-        ships: std::array::from_fn(|_| read_production_order(stream)),
-        transport_capacity: read_item_order(stream),
-        power_plant: read_power_plant_order(stream),
-        expansions: std::array::from_fn(|_| read_item_order(stream)),
-        population_growth: read_production_order(stream),
-    }
-}
-
-fn read_production_order(stream: &mut LegacyStream<'_>) -> LegacyProductionOrder {
-    // TProductionOrder::ReadFrom reads the saved constructor value and then
-    // overwrites the same field with the authoritative serialized value below.
-    stream.skip(2);
-    LegacyProductionOrder {
-        quantity: stream.read_le_i16(),
-        limiting_constraint: stream.read_le_i16(),
-        resource_type_index: stream.read_le_i16(),
-        tracking_slots: read_short_array(stream),
-        accumulated_value: stream.read_le_i32(),
-    }
-}
-
-pub(super) fn read_item_order(stream: &mut LegacyStream<'_>) -> LegacyItemOrder {
-    LegacyItemOrder {
-        order: read_production_order(stream),
-        requested_quantity: stream.read_le_i16(),
-        primary_input_resource_id: stream.read_le_i16(),
-        secondary_input_resource_id: stream.read_le_i16(),
-        production_slot: stream.read_le_i16(),
-    }
-}
-
-fn read_unit_order(stream: &mut LegacyStream<'_>) -> LegacyUnitOrder {
-    LegacyUnitOrder {
-        order: read_production_order(stream),
-        primary_input_resource_id: stream.read_le_i16(),
-        secondary_input_resource_id: stream.read_le_i16(),
-        primary_input_per_unit: stream.read_le_i16(),
-        secondary_input_per_unit: stream.read_le_i16(),
-        cash_cost_per_unit: stream.read_le_i16(),
-        workforce_mode: stream.read_le_i16(),
-        specialist_mode: stream.read_u8(),
-    }
-}
-
-fn read_power_plant_order(stream: &mut LegacyStream<'_>) -> LegacyPowerPlantOrder {
-    LegacyPowerPlantOrder {
-        order: read_production_order(stream),
-        desired_quantity: stream.read_le_i16(),
-    }
-}
-
-fn read_population(stream: &mut LegacyStream<'_>) -> LegacyPopulationState {
-    LegacyPopulationState {
-        count: stream.read_le_i16(),
-        strength: stream.read_le_i16(),
-        extra: stream.read_le_i16(),
-        phase_value: stream.read_le_i16(),
-        // TPopulationMgr persists this block raw, unlike TCity's swapped arrays.
-        predicted_need_by_resource: read_short_array(stream),
-        count_float_bits: stream.read_le_u32(),
-        baseline_labor: read_short_array(stream),
-        production_labor: read_short_array(stream),
-        pending_labor_delta: read_short_array(stream),
-    }
-}
-
 fn read_great_power_post_city(
     stream: &mut LegacyStream<'_>,
 ) -> LoadResult<LegacyGreatPowerPostCity> {
-    let civilian_bytes = if stream.save_version < 0x2e { 17 } else { 21 };
     Ok(LegacyGreatPowerPostCity {
-        towns: (0..stream.read_list_count(76))
-            .map(|_| read_town(stream))
-            .collect(),
-        civilian_units: (0..stream.read_list_count(civilian_bytes))
-            .map(|_| read_civilian_unit(stream))
-            .collect(),
+        towns: <Vec<_> as Field>::read(stream),
+        civilian_units: <Vec<_> as Field>::read(stream),
         candidate_nation_flags: stream.read_array(),
         diplomacy_budget_base: stream.read_le_i32(),
         escalation_counter: stream.read_i8(),
@@ -827,47 +470,6 @@ fn read_great_power_post_city(
         },
         military_expenses: stream.read_le_i32_since(0x35),
     })
-}
-
-fn read_town(stream: &mut LegacyStream<'_>) -> LegacyTown {
-    LegacyTown {
-        name: town_name::decode(stream.read_array()),
-        tile_index: stream.read_le_i16(),
-        opaque_fields: read_short_array(stream),
-        created_turn: stream.read_le_i16(),
-        owner_nation: stream.read_le_i16(),
-        resource_yield_by_type: read_be_short_array(stream),
-        transport_linked: stream.read_u8(),
-        enabled: stream.read_u8(),
-        has_adjacent_city: stream.read_u8(),
-        active: stream.read_u8(),
-    }
-}
-
-fn read_civilian_unit(stream: &mut LegacyStream<'_>) -> LegacyCivilianUnit {
-    LegacyCivilianUnit {
-        unit_type: stream.read_le_i16(),
-        tile_index: stream.read_le_i16(),
-        order_target: stream.read_le_i16(),
-        owner_nation: stream.read_le_i16(),
-        roster_id: stream.read_le_i16(),
-        registered: stream.read_u8(),
-        order: stream.read_le_i32(),
-        persistent_id: stream.read_le_i32_since(0x2e),
-        remaining_turns: stream.read_le_i16(),
-    }
-}
-
-fn read_auto_great_power_prefix(
-    stream: &mut LegacyStream<'_>,
-) -> (LegacyAutoGreatPowerPrefix, u32) {
-    let prefix = LegacyAutoGreatPowerPrefix {
-        action_metric_by_quarter: read_be_short_array(stream),
-        map_node_state_flags: stream.read_array(),
-        port_zone_state_flags: stream.read_array(),
-    };
-    let mission_count = stream.read_list_count(13);
-    (prefix, mission_count)
 }
 
 fn read_mfc_mission(

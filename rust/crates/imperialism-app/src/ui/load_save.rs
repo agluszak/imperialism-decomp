@@ -21,12 +21,14 @@ use bevy::text::{EditableText, EditableTextFilter, LineHeight, TextCursorStyle, 
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button, SelectAllOnFocus, TextInput};
 use bevy::window::PrimaryWindow;
-use imperialism_core::{GameState, NationId, TileId, TileOwnerTag};
+use imperialism_core::{
+    GameState, NationId, RetailCrtRng, RetailLcg, RngState, TileId, TileOwnerTag,
+};
 use imperialism_formats::{
-    FourCc, LegacyGameStateContext, LoadGameError, NUMBERED_SAVE_SLOT_COUNT, OverwritePolicy,
-    PictureId, RetailTextStylePreset, SAVE_LABEL_MAX_CHARS, SaveDirectoryListing, SaveFileError,
-    SavePreview, SaveSlot, fourcc, list_save_slots, load_game_from_path, retail_save_path,
-    write_game_state, write_save_file,
+    FourCc, LoadGameError, NUMBERED_SAVE_SLOT_COUNT, OverwritePolicy, PictureId,
+    RetailTextStylePreset, SAVE_LABEL_MAX_CHARS, SaveDirectoryListing, SaveFileError, SavePreview,
+    SaveSlot, fourcc, list_save_slots, load_game_from_path, retail_save_path, write_game_state,
+    write_save_file,
 };
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -115,19 +117,14 @@ impl Plugin for LoadSavePlugin {
 /// global seeded by `TSimMgr::ISimMgr` via `srand(time(0))`; the map LCG is BSS-zero
 /// until map generation; the zone LCG starts as `GetTickCountDiv16()`. A later load
 /// leaves whatever the process currently has.
-fn runtime_context_for_load(existing: Option<&GameState>) -> LegacyGameStateContext {
+fn rng_for_load(existing: Option<&GameState>) -> RngState {
     if let Some(state) = existing {
-        let rng = state.rng();
-        return LegacyGameStateContext {
-            crt_rand_state: rng.crt_rand.state(),
-            map_generation_lcg: rng.map_generation.state(),
-            zone_status_lcg: rng.zone_status.state(),
-        };
+        return *state.rng();
     }
-    LegacyGameStateContext {
-        crt_rand_state: clock_derived_crt_seed(),
-        map_generation_lcg: 0,
-        zone_status_lcg: tick_derived_zone_seed(),
+    RngState {
+        crt_rand: RetailCrtRng::from_state(clock_derived_crt_seed()),
+        map_generation: RetailLcg::from_state(0),
+        zone_status: RetailLcg::from_state(tick_derived_zone_seed()),
     }
 }
 
@@ -614,7 +611,7 @@ fn apply_load(
     if !path.is_file() {
         return;
     }
-    match load_game_from_path(&path, runtime_context_for_load(existing)) {
+    match load_game_from_path(&path, rng_for_load(existing)) {
         Ok(loaded) => {
             let destination = loaded_game_destination(&loaded.game);
             commands.queue(move |world: &mut World| restore_game(world, loaded));
@@ -1103,7 +1100,7 @@ mod tests {
 
         let bytes = std::fs::read(retail_save_path(directory.path(), SaveSlot::Numbered(0)))
             .expect("Enter from the name field writes the selected save slot");
-        let loaded = load_game_from_bytes(&bytes, runtime_context_for_load(Some(&game))).unwrap();
+        let loaded = load_game_from_bytes(&bytes, rng_for_load(Some(&game))).unwrap();
         assert_eq!(loaded.game, reloaded_fixture_state());
         assert_ne!(loaded.help_index, HelpIndex::default());
         assert_eq!(loaded.help_index, app.world().resource::<Briefings>().0);
@@ -1201,7 +1198,7 @@ mod tests {
         save_fixture(dir.path(), SaveSlot::Numbered(0), &session, "Second");
         let loaded = load_game_from_path(
             retail_save_path(dir.path(), SaveSlot::Numbered(0)),
-            runtime_context_for_load(Some(&original)),
+            rng_for_load(Some(&original)),
         )
         .unwrap();
         assert_eq!(loaded.game, reloaded_fixture_state());
@@ -1268,7 +1265,7 @@ mod tests {
         save_fixture(dir.path(), SaveSlot::Numbered(0), &session, "England");
         let loaded = load_game_from_path(
             retail_save_path(dir.path(), SaveSlot::Numbered(0)),
-            runtime_context_for_load(Some(&original)),
+            rng_for_load(Some(&original)),
         )
         .unwrap();
         assert_eq!(loaded.game.rng(), original.rng());
@@ -1282,7 +1279,7 @@ mod tests {
         save_fixture(dir.path(), SaveSlot::Numbered(0), &session, "England");
         let loaded = load_game_from_path(
             retail_save_path(dir.path(), SaveSlot::Numbered(0)),
-            runtime_context_for_load(None),
+            rng_for_load(None),
         )
         .unwrap();
         assert_eq!(

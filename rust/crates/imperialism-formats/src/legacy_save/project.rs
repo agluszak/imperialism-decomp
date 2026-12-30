@@ -431,7 +431,7 @@ fn requested_city_order(order: &LegacyItemOrder) -> LoadResult<RequestedCityOrde
     Ok(RequestedCityOrderState {
         progress: production_progress(&order.order)?,
         requested_quantity: order.requested_quantity,
-        tracking_by_resource: ResourceTable::from_array(order.order.tracking_slots),
+        tracking_by_resource: order.order.tracking_slots,
         accumulated_value: order.order.accumulated_value,
     })
 }
@@ -439,28 +439,25 @@ fn requested_city_order(order: &LegacyItemOrder) -> LoadResult<RequestedCityOrde
 impl LegacyCityOrders {
     fn city_orders(&self) -> LoadResult<CityOrders> {
         Ok(CityOrders {
-            items: ItemOrderTable::from_array(try_map(
-                self.items.each_ref(),
-                requested_city_order,
-            )?),
-            civilian_recruitment: CivilianUnitTable::from_array(try_map(
-                self.civilian_recruitment.each_ref(),
-                |order| production_progress(&order.order),
-            )?),
-            military_recruitment: MilitaryRecruitOrderTable::from_array(try_map(
-                self.military_recruitment.each_ref(),
-                |order| {
+            items: ItemOrderTable::try_from_fn(|item| requested_city_order(&self.items[item]))?,
+            civilian_recruitment: CivilianUnitTable::try_from_fn(|kind| {
+                production_progress(&self.civilian_recruitment[kind].order)
+            })?,
+            military_recruitment: MilitaryRecruitOrderTable::try_from_fn(
+                |category| -> LoadResult<_> {
+                    let order = &self.military_recruitment[category].order;
                     Ok(MilitaryRecruitOrderState {
-                        unit_kind: u8::try_from(order.order.resource_type_index)
+                        unit_kind: u8::try_from(order.resource_type_index)
                             .ok()
                             .and_then(MilitaryUnitKind::from_index)
                             .ok_or(InvalidRecord("military recruitment unit kind"))?,
-                        progress: production_progress(&order.order)?,
+                        progress: production_progress(order)?,
                     })
                 },
-            )?),
-            ships: ShipOrderTable::from_array(try_map(self.ships.each_ref(), |order| {
-                let tracking = ResourceTable::from_array(order.tracking_slots);
+            )?,
+            ships: ShipOrderTable::try_from_fn(|slot| -> LoadResult<_> {
+                let order = &self.ships[slot];
+                let tracking = &order.tracking_slots;
                 Ok(ShipOrderState {
                     ship_type: u8::try_from(order.resource_type_index)
                         .ok()
@@ -476,15 +473,13 @@ impl LegacyCityOrders {
                         fuel: tracking[ResourceKind::Fuel],
                     },
                 })
-            })?),
-            training: TrainingOrderTable::from_array(try_map(
-                self.training.each_ref(),
-                production_progress,
-            )?),
-            expansions: ExpansionOrderTable::from_array(try_map(
-                self.expansions.each_ref(),
-                requested_city_order,
-            )?),
+            })?,
+            training: TrainingOrderTable::try_from_fn(|level| {
+                production_progress(&self.training[level])
+            })?,
+            expansions: ExpansionOrderTable::try_from_fn(|slot| {
+                requested_city_order(&self.expansions[slot])
+            })?,
             food_processing: production_progress(&self.food_processing)?,
             power_plant: PowerPlantOrderState {
                 progress: production_progress(&self.power_plant.order)?,
@@ -498,14 +493,15 @@ impl LegacyCityOrders {
 
 impl LegacyCityState {
     fn city_state(&self) -> LoadResult<CityState> {
-        let strike_phase = StrikePhase::from_retail(self.population.phase_value)
+        let production = &self.production;
+        let strike_phase = StrikePhase::from_retail(production.population.phase_value)
             .ok_or(InvalidRecord("population strike phase"))?;
         let accumulator =
-            PopulationAccumulator::new(f32::from_bits(self.population.count_float_bits))
+            PopulationAccumulator::new(f32::from_bits(production.population.count_float_bits))
                 .ok_or(InvalidRecord("population accumulator"))?;
 
         Ok(CityState {
-            orders: self.orders.city_orders()?,
+            orders: production.orders.city_orders()?,
             tasks: self
                 .tasks
                 .iter()
@@ -525,42 +521,36 @@ impl LegacyCityState {
                     })
                 })
                 .collect::<LoadResult<_>>()?,
-            power_plant_upgrade_queued: self.power_plant_upgrade_queued != 0,
-            food_substitution_count: self.food_substitution_count,
-            starvation_population_loss: self.starvation_population_loss,
-            serialized_state: self.serialized_state,
-            phase_counter: self.phase_counter,
-            military_recruit_count_by_kind: MilitaryUnitTable::from_array(
-                self.military_recruit_count_by_kind,
-            ),
-            civilian_recruit_count_by_kind: CivilianUnitTable::from_array(
-                self.civilian_recruit_count_by_kind,
-            ),
-            ship_order_count_by_type: ShipTypeTable::from_array(self.order_count_by_type),
-            rolling_item_production_score: self.rolling_item_production_score,
-            low_production: self.low_production != 0,
-            low_stock: self.low_stock != 0,
-            reserved_by_type: ResourceTable::from_array(self.reserved_by_type),
-            power_available: self.power_available,
-            stockpile: Stockpile::from_table(ResourceTable::from_array(self.stockpile)),
-            production_orders: ProductionTable::from_array(self.production_orders),
-            production_accum: ProductionTable::from_array(self.production_accum),
+            power_plant_upgrade_queued: production.power_plant_upgrade_queued != 0,
+            food_substitution_count: production.food_substitution_count,
+            starvation_population_loss: production.starvation_population_loss,
+            serialized_state: production.serialized_state,
+            phase_counter: production.phase_counter,
+            military_recruit_count_by_kind: production.military_recruit_count_by_kind,
+            civilian_recruit_count_by_kind: production.civilian_recruit_count_by_kind,
+            ship_order_count_by_type: production.order_count_by_type,
+            rolling_item_production_score: production.rolling_item_production_score,
+            low_production: production.low_production != 0,
+            low_stock: production.low_stock != 0,
+            reserved_by_type: production.reserved_by_type,
+            power_available: production.power_available,
+            stockpile: Stockpile::from_table(production.stockpile),
+            production_orders: production.production_orders,
+            production_accum: production.production_accum,
             // This constructed cache is not persisted by TCity::ReadFrom.
             population_growth_penalty_ticks: 0,
-            unmet_resource_retries: ResourceTable::from_array(self.unmet_resource_retries),
-            consumed_production_input_by_type: ResourceTable::from_array(
-                self.consumed_production_input_by_type,
-            ),
+            unmet_resource_retries: production.unmet_resource_retries,
+            consumed_production_input_by_type: production.consumed_production_input_by_type,
             population: PopulationState::new(
-                self.population.count,
+                production.population.count,
                 accumulator,
-                self.population.strength,
-                self.population.extra,
+                production.population.strength,
+                production.population.extra,
                 strike_phase,
-                LaborPool::from(self.population.baseline_labor),
-                LaborPool::from(self.population.production_labor),
-                LaborPool::from(self.population.pending_labor_delta),
-                ResourceTable::from_array(self.population.predicted_need_by_resource),
+                LaborPool::from(production.population.baseline_labor),
+                LaborPool::from(production.population.production_labor),
+                LaborPool::from(production.population.pending_labor_delta),
+                production.population.predicted_need_by_resource,
             ),
         })
     }
@@ -667,28 +657,6 @@ pub(super) fn province_table(
         .try_into()
         .map_err(|_| InvalidRecord("province count"))?;
     Ok(ProvinceTable::from_array(entries))
-}
-
-fn trade_market_state(market: &LegacyTradeMarketState) -> TradeMarketState {
-    TradeMarketState {
-        rows: TradeCommodityTable::from_array(std::array::from_fn(|index| {
-            let row = &market.rows[index];
-            TradeMarketRow {
-                previous_price: i32::from(row.previous_price),
-                price: i32::from(row.price),
-                base_price: i32::from(row.base_price),
-                request_count: i32::from(row.request_count),
-                offer_count: i32::from(row.offer_count),
-                amount_offered: i32::from(row.amount_offered),
-                adjusted_offer_count: row.adjusted_offer_count,
-                current_offer_by_nation: NationTable::from_array(row.current_offer_by_nation),
-                accumulated_offer_by_nation: NationTable::from_array(
-                    row.accumulated_offer_by_nation,
-                ),
-                maximum_offer_by_nation: NationTable::from_array(row.maximum_offer_by_nation),
-            }
-        })),
-    }
 }
 
 fn nation_pair_table<T: Copy>(
@@ -844,25 +812,21 @@ impl LegacySaveV62 {
                 return ProductionTable::default();
             };
             city_windows_from_retail(
-                city.production_flags,
-                city.production_current,
-                city.production_progress,
+                city.production.production_flags,
+                city.production.production_current,
+                city.production.production_progress,
             )
         })
     }
 
-    /// Projects persistable save fields into construction parts. Runtime-only RNG and
-    /// selection state must be supplied because the retail stream does not contain them.
-    pub fn game_state_parts(
-        &self,
-        context: LegacyGameStateContext,
-    ) -> Result<GameStateParts, LoadGameError> {
-        self.project(context).map(|(parts, _)| parts)
+    /// Retail saves omit the RNG streams, so loading preserves the supplied runtime state.
+    pub fn game_state_parts(&self, rng: RngState) -> Result<GameStateParts, LoadGameError> {
+        self.project(rng).map(|(parts, _)| parts)
     }
 
     pub(super) fn project(
         &self,
-        context: LegacyGameStateContext,
+        rng: RngState,
     ) -> Result<(GameStateParts, Vec<BattleReportText>), LoadGameError> {
         let difficulty = Difficulty::try_from(self.simulation.difficulty)
             .map_err(|_| LoadGameError::InvalidDifficulty(self.simulation.difficulty))?;
@@ -909,9 +873,7 @@ impl LegacySaveV62 {
                             needs_naming: false,
                             created_turn: town.created_turn,
                             owner_nation: nation_id_from_retail_i16(town.owner_nation)?,
-                            resource_yield_by_type: ResourceTable::from_array(
-                                town.resource_yield_by_type,
-                            ),
+                            resource_yield_by_type: town.resource_yield_by_type,
                             transport_linked: town.transport_linked != 0,
                             enabled: town.enabled,
                             has_adjacent_city: town.has_adjacent_city,
@@ -934,9 +896,7 @@ impl LegacySaveV62 {
                     )?,
                     province_targets: ai_province_targets(&auto.auto_prefix.map_node_state_flags)?,
                     trade: AiTradeState {
-                        temporary_processed_stock: ProcessedTradeCommodityTable::from_array(
-                            auto.auto_prefix.action_metric_by_quarter,
-                        ),
+                        temporary_processed_stock: auto.auto_prefix.action_metric_by_quarter,
                     },
                 }),
                 LegacyMajorNationState::Other(_) => None,
@@ -1033,12 +993,8 @@ impl LegacySaveV62 {
             unit_ids: UnitIdAllocator::from_retail(persistent_unit_id_counter),
             map,
             ocean,
-            rng: RngState {
-                crt_rand: RetailCrtRng::from_state(context.crt_rand_state),
-                map_generation: RetailLcg::from_state(context.map_generation_lcg),
-                zone_status: RetailLcg::from_state(context.zone_status_lcg),
-            },
-            market: trade_market_state(&self.market),
+            rng,
+            market: self.market.clone(),
             technology: technology_state(&self.technology)?,
             diplomacy: diplomacy_state(&self.diplomacy)?,
             nations: Nations::new(majors, minors),
@@ -1057,8 +1013,8 @@ impl LegacySaveV62 {
         Ok((parts, report_text))
     }
 
-    pub fn game_state(&self, context: LegacyGameStateContext) -> Result<GameState, LoadGameError> {
-        self.game_state_parts(context).map(GameState::from_parts)
+    pub fn game_state(&self, rng: RngState) -> Result<GameState, LoadGameError> {
+        self.game_state_parts(rng).map(GameState::from_parts)
     }
 }
 
@@ -1254,7 +1210,7 @@ fn foreign_trade_state(minister: &LegacyForeignMinisterState) -> LoadResult<Fore
 }
 
 fn pending_ship(minister: &LegacyInteriorMinisterState) -> LoadResult<Option<ShipType>> {
-    Ok(match minister.order_scalars[1] {
+    Ok(match minister.pending_ship {
         0 => None,
         1 => Some(ShipType::Trader),
         2 => Some(ShipType::Indiaman),
@@ -1264,9 +1220,9 @@ fn pending_ship(minister: &LegacyInteriorMinisterState) -> LoadResult<Option<Shi
 
 fn minor_trade_state(nation: &LegacyMinorState) -> LoadResult<MinorTradeState> {
     Ok(MinorTradeState {
-        current_supply: ResourceTable::from_array(nation.need_current_by_type),
-        offers: ResourceTable::from_array(nation.trade_offers_by_resource),
-        grant_deltas: ResourceTable::from_array(nation.grant_amounts_by_resource),
+        current_supply: nation.need_current_by_type,
+        offers: nation.trade_offers_by_resource,
+        grant_deltas: nation.grant_amounts_by_resource,
         thresholds: MinorTradeThresholds {
             primary_manufactured_price: nation.diplomacy_thresholds[0],
             secondary_manufactured_price: nation.diplomacy_thresholds[1],
@@ -1284,7 +1240,7 @@ fn minor_trade_state(nation: &LegacyMinorState) -> LoadResult<MinorTradeState> {
         )?,
         primary_request_fulfilled: nation.diplomacy_policy_fields[2],
         secondary_request_fulfilled: nation.diplomacy_policy_fields[3],
-        independent_resource_counts: ResourceTable::from_array(nation.diplomacy_save_extension),
+        independent_resource_counts: nation.diplomacy_save_extension,
     })
 }
 
@@ -1328,20 +1284,14 @@ fn great_power_state(
         diplomacy_grants_by_nation: diplomacy_grants_from_retail_entries(
             prefix.diplomacy_grant_by_nation,
         ),
-        need_current_by_type: ResourceTable::from_array(prefix.need_current_by_type),
-        need_target_by_type: ResourceTable::from_array(prefix.need_target_by_type),
-        relation_delta_current: ResourceTable::from_array(prefix.relation_delta_current),
-        purchased_items_by_resource: ResourceTable::from_array(prefix.purchased_items_by_resource),
-        item_potentials: ResourceTable::from_array(prefix.item_potentials),
-        unfilled_trade_turns_by_resource: ResourceTable::from_array(
-            prefix.unfilled_trade_turns_by_resource,
-        ),
-        transported_items_by_resource: ResourceTable::from_array(
-            prefix.transported_items_by_resource,
-        ),
-        remembered_trade_offers_by_resource: ResourceTable::from_array(
-            prefix.remembered_trade_offers_by_resource,
-        ),
+        need_current_by_type: prefix.need_current_by_type,
+        need_target_by_type: prefix.need_target_by_type,
+        relation_delta_current: prefix.relation_delta_current,
+        purchased_items_by_resource: prefix.purchased_items_by_resource,
+        item_potentials: prefix.item_potentials,
+        unfilled_trade_turns_by_resource: prefix.unfilled_trade_turns_by_resource,
+        transported_items_by_resource: prefix.transported_items_by_resource,
+        remembered_trade_offers_by_resource: prefix.remembered_trade_offers_by_resource,
         deal_book: deal_book_state(&prefix.diplomacy_tracked_slots)?,
         pending_ship: interior.map(pending_ship).transpose()?.flatten(),
         interior_civilian: Box::new(
@@ -1351,9 +1301,7 @@ fn great_power_state(
                 .unwrap_or_default(),
         ),
         aid_allocation_by_minor_nation: MinorNationTable::from_array(
-            prefix
-                .aid_allocation_by_minor_nation
-                .map(ResourceTable::from_array),
+            prefix.aid_allocation_by_minor_nation,
         ),
         budget_pool_base: prefix.budget_pool_base,
         budget_pool_delta: prefix.budget_pool_delta,
@@ -1383,7 +1331,9 @@ fn great_power_state(
 fn interior_civilian_state(
     minister: &LegacyInteriorMinisterState,
 ) -> LoadResult<InteriorCivilianState> {
-    let pending_recruitment = match minister.order_scalars[3] {
+    // The retail save omits the allocation and temporary stocks. Start with their defaults.
+    let mut state = InteriorCivilianState::default();
+    state.pending_recruitment = match minister.pending_recruitment {
         -1 => None,
         value => Some(
             u8::try_from(value)
@@ -1392,28 +1342,8 @@ fn interior_civilian_state(
                 .ok_or(InvalidRecord("pending civilian recruitment kind"))?,
         ),
     };
-    let resource_order_metrics =
-        ResourceTable::from_array(std::array::from_fn(|index| minister.order_metrics[index]));
-    let city_order_demand = AiCityOrderDemand::from_parts(
-        TrainingOrderTable::from_array(std::array::from_fn(|index| {
-            minister.order_metrics[23 + index]
-        })),
-        MilitaryRecruitOrderTable::from_array(std::array::from_fn(|index| {
-            minister.order_metrics[25 + index]
-        })),
-        CivilianUnitTable::from_array(std::array::from_fn(|index| {
-            minister.order_metrics[34 + index]
-        })),
-        ShipOrderTable::from_array(std::array::from_fn(|index| {
-            minister.order_metrics[43 + index]
-        })),
-        minister.order_metrics[51],
-        ExpansionOrderTable::from_array(std::array::from_fn(|index| {
-            minister.order_metrics[53 + index]
-        })),
-        minister.order_metrics[60],
-    );
-    let pending_development_actions = minister.integer_lists[2]
+    state.pending_development_actions = minister
+        .pending_development_actions
         .iter()
         .map(|&value| {
             Ok(match value {
@@ -1429,23 +1359,25 @@ fn interior_civilian_state(
             })
         })
         .collect::<LoadResult<_>>()?;
-    Ok(InteriorCivilianState::from_parts(
-        pending_recruitment,
-        optional_tile_id(i32::from(minister.order_scalars[6]))?,
-        resource_order_metrics,
-        city_order_demand,
-        minister.deferred_labor_shortfall,
-        ProductionTable::from_array(minister.order_short_table),
-        minister.temporarily_reserved_ship_arms,
-        ResourceTable::from_array(minister.order_type_tables[0]),
-        ResourceTable::from_array(minister.order_type_tables[1]),
-        ResourceTable::from_array(minister.order_type_tables[2]),
-        ResourceTable::from_array(minister.civilian_order_demand_by_resource),
-        // Retail constructs this transient table as zero and does not deserialize it.
-        // The city-and-transport phase rebuilds it only after this loaded-save turn slice.
-        0,
-        pending_development_actions,
-    ))
+    state.railhead_target = optional_tile_id(i32::from(minister.railhead_target))?;
+    state.resource_order_metrics = minister.resource_order_metrics;
+    state.city_order_demand = AiCityOrderDemand {
+        training: minister.training,
+        military_recruitment: minister.military_recruitment,
+        civilian_recruitment: minister.civilian_recruitment,
+        ships: minister.ships,
+        transport_capacity: minister.transport_capacity,
+        expansions: minister.expansions,
+        population_growth: minister.population_growth,
+    };
+    state.deferred_labor_shortfall = minister.deferred_labor_shortfall;
+    state.production_deficit_by_slot = minister.production_deficit_by_slot;
+    state.temporarily_reserved_ship_arms = minister.temporarily_reserved_ship_arms;
+    state.railhead_priority_by_resource = minister.railhead_priority_by_resource;
+    state.exterior_need_by_resource = minister.exterior_need_by_resource;
+    state.historical_need_by_resource = minister.historical_need_by_resource;
+    state.civilian_order_demand_by_resource = minister.civilian_order_demand_by_resource;
+    Ok(state)
 }
 
 fn pending_action_from_retail(status: i8, payload: i16) -> PendingActionState {
@@ -1584,8 +1516,7 @@ fn country_common(country: &LegacyCountryBase) -> LoadResult<NationCommonState> 
         ),
     );
     common.overlay_anchor_tile = optional_tile_id(country.overlay_anchor_tile)?;
-    common.unit_name_ordinal_by_type =
-        MilitaryUnitTable::from_array(country.unit_name_ordinal_by_type);
+    common.unit_name_ordinal_by_type = country.unit_name_ordinal_by_type;
     common.unit_name_counter = country.unit_name_counter;
     Ok(common)
 }

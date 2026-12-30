@@ -1,6 +1,7 @@
 mod conversions;
 mod from_game_state;
 mod help;
+mod layout;
 mod model;
 mod parse;
 mod project;
@@ -16,13 +17,13 @@ mod tests;
 
 use imperialism_core::{
     BattleReportSideTable, GameState, MajorNationId, MajorNationTable, MinorNationId,
-    ProductionTable, TileId,
+    ProductionTable, TileId, TradeCommodity, TradeMarketState,
 };
 use indexmap::IndexMap;
 use model::{
     LegacyDiplomacyState, LegacyMajorNationState, LegacyMapState, LegacyMinorState,
     LegacyNavyState, LegacyOceanState, LegacySaveHeader, LegacySimulationPrefix,
-    LegacyTechnologyState, LegacyTradeMarketState,
+    LegacyTechnologyState,
 };
 
 /// TAnimator::Install schedules an update every two 16 ms idle ticks.
@@ -32,7 +33,7 @@ const SAVE_LABEL_LENGTH: usize = 0x20;
 const ACTIVE_NATION_NAME_LENGTH: usize = 0x20;
 const RESOURCE_KIND_COUNT: usize = 23;
 const CITY_PRODUCTION_SLOT_COUNT: usize = 16;
-const TRADE_CATEGORY_COUNT: usize = 17;
+const TRADE_CATEGORY_COUNT: usize = TradeCommodity::LENGTH;
 const TERRAIN_TILE_SERIALIZED_SIZE: usize = 0x24;
 const PROVINCE_COUNT: usize = 0x180;
 const PROVINCE_FIXED_SERIALIZED_SIZE: usize = 0xa4;
@@ -55,7 +56,8 @@ pub struct LegacySaveV62 {
     header: LegacySaveHeader,
     simulation: LegacySimulationPrefix,
     animator_idle_frequency: i32,
-    market: LegacyTradeMarketState,
+    market: TradeMarketState,
+    market_history: [model::LegacyFixedRecordList; TRADE_CATEGORY_COUNT],
     diplomacy: LegacyDiplomacyState,
     technology: LegacyTechnologyState,
     map: LegacyMapState,
@@ -65,14 +67,6 @@ pub struct LegacySaveV62 {
     major_nations: IndexMap<MajorNationId, LegacyMajorNationState>,
     minor_nations: IndexMap<MinorNationId, LegacyMinorState>,
     help: HelpIndex,
-}
-
-/// Runtime-only state that the retail save format does not persist.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct LegacyGameStateContext {
-    pub crt_rand_state: u32,
-    pub map_generation_lcg: u32,
-    pub zone_status_lcg: u32,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

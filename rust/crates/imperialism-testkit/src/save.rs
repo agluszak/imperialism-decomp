@@ -6,7 +6,7 @@ use imperialism_core::{
     ProvinceTable, RngState, ScenarioMapId, Technology, TurnContinuation, TurnState,
     UnitIdAllocator,
 };
-use imperialism_formats::{LegacyGameStateContext, LegacySaveV62};
+use imperialism_formats::LegacySaveV62;
 use serde::Deserialize;
 use serde::de::Error;
 
@@ -98,15 +98,10 @@ fn restore(
     ephemeral: EphemeralGameState,
 ) -> Result<imperialism_core::GameStateParts> {
     let save = LegacySaveV62::parse(bytes)?;
-    let mut parts = save.game_state_parts(LegacyGameStateContext {
-        crt_rand_state: ephemeral.rng.crt_rand.state(),
-        map_generation_lcg: ephemeral.rng.map_generation.state(),
-        zone_status_lcg: ephemeral.rng.zone_status.state(),
-    })?;
+    let mut parts = save.game_state_parts(ephemeral.rng)?;
     // CaptureTurn omits the scenario's asset set, which is stored in the save.
     parts.turn = ephemeral.turn.into_core(parts.turn.selected_asset_set);
     parts.unit_ids = ephemeral.unit_ids;
-    parts.rng = ephemeral.rng;
     parts.news = ephemeral.news;
     parts.pending = ephemeral.pending;
     parts.diplomacy.last_processed_nation = ephemeral.last_processed_nation;

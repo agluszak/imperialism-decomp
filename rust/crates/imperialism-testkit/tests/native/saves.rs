@@ -1,15 +1,11 @@
-use imperialism_formats::{LegacyGameStateContext, LegacySaveV62};
+use imperialism_formats::LegacySaveV62;
 use imperialism_testkit::{assert_game_state_eq, run_runtime};
 
 fn compare_load(scenario: &str, bytes: &[u8]) -> anyhow::Result<()> {
     let runtime = run_runtime(scenario)?;
     let expected = runtime.save_backed_game_state("game_state")?;
     let save = LegacySaveV62::parse(bytes)?;
-    let mut actual = save.game_state(LegacyGameStateContext {
-        crt_rand_state: expected.rng().crt_rand.state(),
-        map_generation_lcg: expected.rng().map_generation.state(),
-        zone_status_lcg: expected.rng().zone_status.state(),
-    })?;
+    let mut actual = save.game_state(*expected.rng())?;
 
     // Reproduce the strategic-map entry that the runtime oracle completed before capture:
     // retail selects the first idle civilian, prepares its targets, and centers on it.
