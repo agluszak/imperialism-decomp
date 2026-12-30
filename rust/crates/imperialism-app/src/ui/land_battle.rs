@@ -8,9 +8,9 @@ use super::cursor::{RequestedCursor, request_arrow_cursor, request_turn_event_cu
 use super::generated;
 use super::hover_help::{HoverHelpText, bind_hover_help_texts};
 use super::linger::{bind_linger_dialog, spawn_linger_dialog};
-use super::retail::{RetailPictureSwap, RetailTree, absolute_node};
-use super::retail_palette::view_mgr_color;
-use super::retail_resources::MilitaryUnitKindRetailResources;
+use super::retail::palette::view_mgr_color;
+use super::retail::resources::MilitaryUnitKindRetailResources;
+use super::retail::{RetailTextAssets, RetailTree, absolute_node};
 use super::session::{GameSession, TurnNavigation, no_pending_transition, screen_accepts_input};
 #[cfg(test)]
 use super::tactical_viewport::BATTLEFIELD_HEIGHT_PX;
@@ -18,6 +18,7 @@ use super::tactical_viewport::{
     BATTLEFIELD_WIDTH_PX, TACTICAL_TILE_ROW_HEIGHT_PX, TACTICAL_TILE_WIDTH_PX, TacticalViewport,
     battlefield_cursor_pixel, rect_xywh,
 };
+use super::widgets::RetailPictureSwap;
 use super::window::{
     bind_modal_keys, dismiss_on_activate, no_modal, set_window_position, spawn_modal_window,
 };
@@ -536,22 +537,15 @@ fn bind_land_battle_retreat_prompt(
     mut commands: Commands,
     prompts: Query<Entity, Added<LandBattleRetreatPrompt>>,
     tree: RetailTree,
-    mut assets: RetailUiAssets,
+    assets: RetailTextAssets,
 ) {
     for root in &prompts {
         let linger = bind_linger_dialog(&mut commands, root, &tree);
         let body = assets.ui_string(0x273d, 0x32);
-        linger.set_body(&mut commands, &mut assets, body);
-        commands
-            .entity(linger.okay)
-            .remove::<InteractionDisabled>()
-            .observe(
-                on_confirm_land_battle_retreat
-                    .run_if(no_pending_transition.and_then(playback_idle)),
-            );
-        commands
-            .entity(linger.cancel)
-            .remove::<InteractionDisabled>();
+        linger.set_confirmation_body(&mut commands, &assets, body);
+        commands.entity(linger.okay).observe(
+            on_confirm_land_battle_retreat.run_if(no_pending_transition.and_then(playback_idle)),
+        );
     }
 }
 

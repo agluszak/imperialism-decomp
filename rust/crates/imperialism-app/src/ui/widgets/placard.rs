@@ -2,9 +2,7 @@
 //!
 //! Structure only: screens write caption via bind-time child handles.
 
-use super::retail::{
-    retail_built_text_style, retail_picture, retail_text_color, retail_text_shadow,
-};
+use crate::ui::retail::{retail_built_text_style, retail_picture, retail_text_shadow};
 use bevy::prelude::*;
 
 const SYSTEM_10PT_HEIGHT: f32 = 12.0;
@@ -68,8 +66,7 @@ fn placard_scene(
             #Caption
             Node { position_type: PositionType::Absolute, left: {left}, right: {right}, top: {top}, width: {width}, height: {height} }
             Text("")
-            @retail_built_text_style(10, align)
-            @retail_text_color(0x28)
+            @retail_built_text_style(10, align, 0x28)
             @retail_text_shadow(0, 1, 1)
             Pickable::IGNORE
         ]

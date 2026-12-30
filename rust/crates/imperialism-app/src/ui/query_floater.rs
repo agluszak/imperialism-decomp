@@ -181,8 +181,7 @@ fn bind_notices(
         };
         let controls = bind_linger_dialog(&mut commands, root, &tree);
         controls.set_minister(&mut commands, &mut assets, turn.active_nation, minister);
-        controls.set_body(&mut commands, &mut assets, text);
-        commands.entity(controls.cancel).insert(Visibility::Hidden);
+        controls.set_notice_body(&mut commands, &assets, text);
     }
 }
 

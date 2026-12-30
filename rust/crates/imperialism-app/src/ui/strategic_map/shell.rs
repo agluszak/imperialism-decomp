@@ -16,9 +16,10 @@ use crate::ui::game_shell::{
 use crate::ui::generated;
 use crate::ui::hover_help::HoverHelpText;
 use crate::ui::linger::spawn_linger_dialog;
-use crate::ui::retail::{RetailPictureSwap, RetailTree};
+use crate::ui::retail::RetailTree;
 use crate::ui::session::TurnNavigation;
 use crate::ui::turn_messages::no_pending_messages;
+use crate::ui::widgets::RetailPictureSwap;
 use crate::ui::window::no_modal;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
@@ -332,6 +333,25 @@ fn bind_strategic_map_management_pictures(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::{insert_game_session_world, test_support::beginning_of_game};
+    use bevy::ecs::system::RunSystemOnce;
+
+    #[test]
+    fn edge_scroll_changes_the_camera_without_marking_gameplay_changed() {
+        let mut world = World::new();
+        insert_game_session_world(&mut world, beginning_of_game());
+        world.init_resource::<Time>();
+        let mut window = Window::default();
+        window.set_cursor_position(Some(Vec2::new(window.width() - 1.0, 100.0)));
+        world.spawn((window, PrimaryWindow));
+        let before = world.resource::<StrategicMapSession>().view;
+        world.clear_trackers();
+
+        world.run_system_once(scroll_strategic_map).unwrap();
+
+        assert_ne!(world.resource::<StrategicMapSession>().view, before);
+        assert!(!world.is_resource_changed::<GameSession>());
+    }
 
     #[test]
     fn end_turn_only_accepts_one_activation_before_the_screen_changes() {

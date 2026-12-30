@@ -1,8 +1,8 @@
 use imperialism_core::*;
 use imperialism_formats::IndexedPicture;
 
-use crate::ui::retail_palette::major_nation_palette;
-use crate::ui::retail_raster::IndexedRasterExt;
+use crate::ui::retail::palette::major_nation_palette;
+use crate::ui::retail::raster::IndexedRasterExt;
 
 pub(super) const CITY_BORDER_PALETTE: u8 = 0x13;
 pub(super) const MINOR_NATION_BORDER_PALETTE: u8 = 0x0a;

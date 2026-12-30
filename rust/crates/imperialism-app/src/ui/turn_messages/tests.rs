@@ -1,4 +1,5 @@
 use crate::ui::{self, retail::RetailTag, test_support, window::ModalWindow};
+use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Activate;
 use imperialism_core::{
     GameStateParts, MajorNationId, ManagementScreen, MinorNationId, Nations, PhaseCode, TileId,
@@ -295,6 +296,7 @@ fn production_waits_for_earlier_modal_then_dismisses_once() -> anyhow::Result<()
         app.world().get::<Visibility>(cancel),
         Some(&Visibility::Hidden)
     );
+    assert!(app.world().get::<InteractionDisabled>(cancel).is_some());
     assert!(app.world().get::<InteractionDisabled>(okay).is_none());
     app.world_mut().trigger(Activate { entity: okay });
     app.update();

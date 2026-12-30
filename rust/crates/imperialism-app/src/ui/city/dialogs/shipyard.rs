@@ -1,6 +1,6 @@
 use super::*;
-use crate::ui::retail::RetailPictureSwap;
-use crate::ui::retail_raster::IndexedRasterExt;
+use crate::ui::retail::raster::IndexedRasterExt;
+use crate::ui::widgets::RetailPictureSwap;
 
 // Recovered TShipyardView row overlay offsets (left nudge for queue icon placement).
 const SHIPYARD_ROW_CONTROLS: [(FourCc, FourCc, i32); 8] = [
@@ -65,8 +65,7 @@ pub(in crate::ui::city) fn bind_shipyard(
                 root,
                 tree,
                 CityOrderId::Ship(slot),
-                order_tag,
-                button_tag,
+                (order_tag, button_tag),
                 available,
                 move |view: Mut<ShipyardUi>| {
                     view.map_unchanged(|v| &mut v.selected).set_if_neq(slot);

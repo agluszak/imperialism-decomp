@@ -4,7 +4,7 @@
 //! [`TransportGaugeParts`] and private track/fill/limit entities in one BSN scope,
 //! then merge recovered sibling controls through [`SceneList`] composition.
 
-use super::retail::retail_background_color;
+use crate::ui::retail::retail_background_color;
 use bevy::ecs::template::OptionTemplate;
 use bevy::prelude::*;
 use bevy::scene::SceneList;

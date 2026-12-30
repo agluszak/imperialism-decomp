@@ -1,16 +1,17 @@
 use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_native_game_screen_nav};
 use super::generated;
-use super::retail::{RetailTree, RetailUiAssets, placard_text_layout};
-use super::retail_resources::{
+use super::retail::resources::{
     CityFacilityRetailResources, CivilianUnitKindRetailResources, MilitaryUnitKindRetailResources,
     ResourceKindRetailResources, ShipTypeRetailResources,
 };
+use super::retail::{RetailTree, RetailUiAssets};
+use super::widgets::placard_text_layout;
 use super::window::{
     CaptionedWindow, CaptionedWindowParts, bind_captioned_close, bind_modal_keys,
     dismiss_on_activate, set_window_position, spawn_modal_window, window_position,
 };
-use super::{CityWindows, GameSession};
+use super::{CityWindows, GameSession, set_child_visible};
 use crate::{AppState, RetailAssetsResource};
 use bevy::ecs::system::SystemParam;
 use bevy::log::warn;
@@ -65,7 +66,7 @@ impl CityUi<'_, '_> {
             .get_mut(entity)
             .expect("vis")
             .set_if_neq(if visible {
-                Visibility::Visible
+                Visibility::Inherited
             } else {
                 Visibility::Hidden
             });
@@ -140,8 +141,8 @@ impl Plugin for CityPlugin {
 #[test]
 #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
 fn city_orders_keep_dialog_labels_and_artwork_alive() -> anyhow::Result<()> {
-    use crate::ui::retail::{AmountBarParts, Step};
     use crate::ui::test_support;
+    use crate::ui::widgets::{AmountBarParts, Step};
     use bevy::ecs::system::RunSystemOnce;
     let mut app = test_support::retail_app(AppState::City)?;
     crate::ui::insert_game_session_world(app.world_mut(), test_support::beginning_of_game());
@@ -212,5 +213,92 @@ fn city_orders_keep_dialog_labels_and_artwork_alive() -> anyhow::Result<()> {
     );
     assert_eq!(before, labels(app.world_mut()));
     assert_eq!(images_before, app.world().resource::<Assets<Image>>().len());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires IMPERIALISM_RETAIL_DIR with the English installation"]
+fn generated_city_dialogs_bind_and_leave_text_unchanged_on_idle_frames() -> anyhow::Result<()> {
+    use crate::ui::{insert_game_session_world, test_support, widgets::Step};
+    use bevy::ecs::system::RunSystemOnce;
+
+    let mut app = test_support::retail_app(AppState::City)?;
+    insert_game_session_world(app.world_mut(), test_support::beginning_of_game());
+    let nation = app.world().resource::<GameSession>().active_major_nation();
+    for (_, position) in &mut app.world_mut().resource_mut::<CityWindows>().0[nation] {
+        *position = Some(CityWindowPosition { left: 0, top: 0 });
+    }
+    app.add_plugins(CityPlugin);
+    app.update();
+
+    let mut dialogs = app.world_mut().query::<(Entity, &CityBuildingDialog)>();
+    assert_eq!(dialogs.iter(app.world()).count(), CityFacilitySlot::COUNT);
+    let mut dialog = |slot| {
+        dialogs
+            .iter(app.world())
+            .find_map(|(entity, dialog)| (dialog.slot == slot).then_some(entity))
+            .expect("restored city dialog")
+    };
+    let university = dialog(CityFacilitySlot::University);
+    let mill = dialog(CityFacilitySlot::LumberMill);
+    let (levels, quantity, increase) = app
+        .world_mut()
+        .run_system_once(move |tree: RetailTree| {
+            let levels = [fourcc!("fix2"), fourcc!("fix3"), fourcc!("fix4")]
+                .map(|tag| tree.find(university, tag));
+            let row = tree.view(tree.find(mill, fourcc!("lumb")));
+            (levels, row.find(fourcc!("move")), row.find(fourcc!("rght")))
+        })
+        .unwrap();
+    for (entity, caption) in levels.into_iter().zip(["Level 1", "Level 2", "Level 3"]) {
+        assert_eq!(app.world().get::<Text>(entity).unwrap().0, caption);
+    }
+
+    let ticks = app
+        .world_mut()
+        .query::<(Entity, Ref<Text>)>()
+        .iter(app.world())
+        .map(|(id, text)| (id, text.last_changed()))
+        .collect::<Vec<_>>();
+    app.update();
+    for (id, before) in ticks {
+        let text = app.world().entity(id).get_ref::<Text>().unwrap();
+        assert_eq!(
+            before,
+            text.last_changed(),
+            "idle dialog text was rewritten: {}",
+            text.0
+        );
+    }
+
+    let order = CityOrderId::Item(ManufacturedItem::Lumber);
+    let amount = |app: &App| {
+        app.world()
+            .resource::<GameSession>()
+            .game
+            .city_order_quantity(nation, order)
+    };
+    let initial = amount(&app);
+    app.world_mut().entity_mut(mill).insert(Visibility::Hidden);
+    app.update();
+    assert!(
+        !app.world()
+            .get::<InheritedVisibility>(increase)
+            .unwrap()
+            .get()
+    );
+    app.world_mut().trigger(Step { entity: increase });
+    assert_eq!(amount(&app), initial);
+    app.world_mut()
+        .entity_mut(mill)
+        .insert(Visibility::Inherited);
+    app.update();
+    app.world_mut().trigger(Step { entity: increase });
+    app.update();
+    assert_eq!(amount(&app), initial + 1);
+    assert_eq!(
+        app.world().get::<Text>(quantity).unwrap().0,
+        (initial + 1).to_string()
+    );
     Ok(())
 }
