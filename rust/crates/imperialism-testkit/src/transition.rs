@@ -53,9 +53,27 @@ impl<C, R: PartialEq + Serialize> NativeTransition<C, R> {
         let result = apply(&mut self.before, self.case);
         assert_capture_eq("result", &self.result, &result)
             .with_context(|| format!("native case {}", self.name))?;
-        assert_game_state_eq(&GameState::from_parts(self.after), &self.before)
+        compare_post_state(self.after, &self.before)
             .with_context(|| format!("native case {} post-state", self.name))
     }
+}
+
+fn compare_post_state(mut native: GameStateParts, actual: &GameState) -> Result<()> {
+    // Retail writes localized strings during combat. Headless Rust operations
+    // leave fresh sides pending until the client opens the report. Compare all
+    // already captured strings and every gameplay field, including naval orders.
+    for (expected, observed) in native
+        .battle_reports
+        .iter_mut()
+        .zip(actual.battle_reports())
+    {
+        for (slot, side) in &mut expected.sides {
+            if observed.sides[slot].caption.is_none() {
+                side.caption = None;
+            }
+        }
+    }
+    assert_game_state_eq(&GameState::from_parts(native), actual)
 }
 
 #[cfg(test)]
@@ -157,6 +175,47 @@ mod tests {
     }
 
     #[test]
+    fn only_pending_localization_is_excluded_from_combat_replay() -> Result<()> {
+        use imperialism_core::{
+            BattleReport, BattleReportCaption, BattleReportKind, BattleReportSide,
+            BattleReportSideSlot::{Left, Right},
+            BattleReportSideTable, NationId, OceanZoneId, TaskForceOrder,
+        };
+
+        let mut native = sample(SAVE)?.after;
+        native.battle_reports = vec![BattleReport {
+            participant: Some(Left),
+            displayed_side: Left,
+            kind: BattleReportKind::SeaBattle(OceanZoneId::new(0)),
+            sides: BattleReportSideTable::from_array([0, 1].map(|id| BattleReportSide {
+                nation: NationId::new(id),
+                children: Vec::new(),
+                task_force_order: Some(TaskForceOrder::Patrol),
+                caption: Some(BattleReportCaption {
+                    name: format!("Fleet {id}"),
+                    overlay: String::new(),
+                }),
+            })),
+        }];
+        let mut actual = native.clone();
+        actual.battle_reports[0].sides[Left].caption = None;
+        let pending = GameState::from_parts(actual.clone());
+        // Direct save comparisons retain the full persisted report.
+        assert!(assert_game_state_eq(&GameState::from_parts(native.clone()), &pending).is_err());
+        compare_post_state(native.clone(), &pending)?;
+
+        actual.battle_reports[0].sides[Left].task_force_order = Some(TaskForceOrder::Sail);
+        let error =
+            compare_post_state(native.clone(), &GameState::from_parts(actual.clone())).unwrap_err();
+        assert!(error.to_string().contains("task_force_order"), "{error}");
+        actual.battle_reports[0].sides[Left].task_force_order = Some(TaskForceOrder::Patrol);
+        actual.battle_reports[0].sides[Right].caption = Some(BattleReportCaption::default());
+        let error = compare_post_state(native, &GameState::from_parts(actual)).unwrap_err();
+        assert!(error.to_string().contains("caption"), "{error}");
+        Ok(())
+    }
+
+    #[test]
     fn catches_a_changed_asset_set_in_the_post_save() -> Result<()> {
         use imperialism_formats::LegacySaveV62;
 
@@ -166,7 +225,6 @@ mod tests {
             &GameState::from_parts(after),
             imperialism_core::TileId::new(0),
             &Default::default(),
-            &[],
             &Default::default(),
             Default::default(),
             "changed asset set",
