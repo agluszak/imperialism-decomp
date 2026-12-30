@@ -1445,10 +1445,14 @@ fn retreat_modal_blocks_background_input_until_cancelled() -> anyhow::Result<()>
         .world_mut()
         .query_filtered::<Entity, With<TacticalEdgeScroll>>()
         .single(app.world())?;
-    app.world_mut()
-        .get_mut::<LandBattlefield>(field)
+    // Keep the selected hex inside the field so only the modal blocks
+    // this otherwise valid order. Dismissing it restores edge scrolling.
+    let origin = app
+        .world()
+        .get::<LandBattlefield>(field)
         .unwrap()
-        .view_origin_x = 50;
+        .view_origin_x;
+    assert!(origin >= TACTICAL_TILE_WIDTH_PX);
     app.world_mut()
         .entity_mut(edges)
         .insert(RelativeCursorPosition {
@@ -1478,7 +1482,7 @@ fn retreat_modal_blocks_background_input_until_cancelled() -> anyhow::Result<()>
                 .get::<LandBattlefield>(field)
                 .unwrap()
                 .view_origin_x,
-            50
+            origin
         );
     }
     assert!(app.world().resource::<GameSession>().game == game);
@@ -1494,7 +1498,7 @@ fn retreat_modal_blocks_background_input_until_cancelled() -> anyhow::Result<()>
             .get::<LandBattlefield>(field)
             .unwrap()
             .view_origin_x,
-        0
+        origin - TACTICAL_TILE_WIDTH_PX
     );
     game.apply_army_control(ArmyBattleControl::Done).unwrap();
     app.world_mut()

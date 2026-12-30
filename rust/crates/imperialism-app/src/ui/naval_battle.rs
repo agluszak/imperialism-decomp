@@ -721,7 +721,7 @@ mod tests {
         );
     }
 
-    fn click_tile(app: &mut App, tile: i32) {
+    fn tile_click(app: &mut App, tile: i32) -> PointerClick {
         let (entity, field) = app
             .world_mut()
             .query::<(Entity, &NavalBattlefield)>()
@@ -734,8 +734,12 @@ mod tests {
             IRect::from_corners(IVec2::ZERO, bounds).contains(point),
             "tile {tile} is outside the visible field"
         );
-        app.world_mut()
-            .trigger(crate::ui::tactical_viewport::click_at_pixel(entity, point));
+        crate::ui::tactical_viewport::click_at_pixel(entity, point)
+    }
+
+    fn click_tile(app: &mut App, tile: i32) {
+        let click = tile_click(app, tile);
+        app.world_mut().trigger(click);
     }
 
     #[test]
@@ -1020,7 +1024,27 @@ mod tests {
         app.add_plugins(NavalBattlePlugin)
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
         app.update();
-        click_tile(&mut app, 145);
+        let click = tile_click(&mut app, 145);
+        let field_entity = click.entity;
+        let normalized = click.hit.position.unwrap().truncate();
+        app.world_mut().trigger(click);
+        app.update();
+        // Deployment follows the hit, but the target portrait follows hover.
+        let target = app
+            .world()
+            .get::<NavalBattlefield>(field_entity)
+            .unwrap()
+            .target;
+        assert_eq!(
+            app.world().get::<Visibility>(target),
+            Some(&Visibility::Hidden)
+        );
+        app.world_mut()
+            .entity_mut(field_entity)
+            .insert(RelativeCursorPosition {
+                cursor_over: true,
+                normalized: Some(normalized),
+            });
         app.update();
         let field = app
             .world_mut()
