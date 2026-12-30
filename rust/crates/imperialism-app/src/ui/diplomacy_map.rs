@@ -202,22 +202,49 @@ pub(super) enum TileInk {
     Framed(u8),
 }
 
-pub(super) fn compose_diplomacy_map(ink: impl Fn(TileId) -> TileInk) -> IndexedPicture {
-    let mut picture = indexed_picture(DIPLOMACY_MAP_WIDTH, DIPLOMACY_MAP_HEIGHT, OFF_MAP);
+/// Merge adjacent tiles with equal paint into one clipped strip. Each tile
+/// is queried once, including at a change of owner or the end of a row.
+pub(super) fn map_bands<T: Eq + Copy>(
+    paint: impl Fn(TileId) -> Option<T>,
+) -> impl Iterator<Item = (T, IRect)> {
     let map = MapGeometry::new(MapTopology::Bounded);
-    for tile in TileId::all() {
-        let color = ink(tile);
+    let mut tiles = TileId::all().map(move |id| (id, paint(id))).peekable();
+    std::iter::from_fn(move || {
+        let (first, color) = tiles.find_map(|(id, paint)| Some((id, paint?)))?;
+        let (row, column) = map.row_column(first);
+        let start = diplomacy_tile_pixel(row, column);
+        let mut end = start + IVec2::splat(DIPLOMACY_TILE_SCALE);
+        while tiles
+            .next_if(|&(id, other)| other == Some(color) && map.row_column(id).0 == row)
+            .is_some()
+        {
+            end.x += DIPLOMACY_TILE_SCALE;
+        }
+        end.x = end.x.min(DIPLOMACY_MAP_WIDTH);
+        Some((color, IRect::from_corners(start, end)))
+    })
+}
+
+pub(super) fn compose_diplomacy_map(ink: impl Fn(TileId) -> TileInk) -> IndexedPicture {
+    paint_bands(map_bands(|tile| Some(ink(tile))), |tile| {
+        matches!(ink(tile), TileInk::Framed(_))
+    })
+}
+
+pub(super) fn paint_bands(
+    bands: impl Iterator<Item = (TileInk, IRect)>,
+    framed: impl Fn(TileId) -> bool,
+) -> IndexedPicture {
+    let mut picture = indexed_picture(DIPLOMACY_MAP_WIDTH, DIPLOMACY_MAP_HEIGHT, OFF_MAP);
+    for (color, bounds) in bands {
         let (TileInk::Fill(index) | TileInk::Framed(index)) = color else {
             continue;
         };
-        let (row, column) = map.row_column(tile);
-        let origin = diplomacy_tile_pixel(row, column);
-        let bounds = IRect::from_corners(origin, origin + IVec2::splat(DIPLOMACY_TILE_SCALE));
         picture.fill_rect(bounds, index);
         if matches!(color, TileInk::Framed(_)) {
             for y in bounds.min.y..bounds.max.y {
-                for x in bounds.min.x..bounds.max.x.min(DIPLOMACY_MAP_WIDTH) {
-                    if is_edge(x, y, |id| matches!(ink(id), TileInk::Framed(_))) {
+                for x in bounds.min.x..bounds.max.x {
+                    if is_edge(bounds, x, y, &framed) {
                         picture.put(IVec2::new(x, y), SELECTION_OUTLINE);
                     }
                 }
@@ -227,10 +254,14 @@ pub(super) fn compose_diplomacy_map(ink: impl Fn(TileId) -> TileInk) -> IndexedP
     picture
 }
 
-pub(super) fn is_edge(x: i32, y: i32, inside: impl Fn(TileId) -> bool) -> bool {
-    [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]
-        .into_iter()
-        .any(|(nx, ny)| !tile_at_pixel(nx, ny).is_some_and(&inside))
+/// Within a solid strip only a pixel on its perimeter can have a neighbor
+/// outside the region. Above and below may be offset by the odd-row shift.
+pub(super) fn is_edge(bounds: IRect, x: i32, y: i32, inside: impl Fn(TileId) -> bool) -> bool {
+    let outside = |x, y| !tile_at_pixel(x, y).is_some_and(&inside);
+    (x == bounds.min.x && outside(x - 1, y))
+        || (x + 1 == bounds.max.x && outside(x + 1, y))
+        || (y == bounds.min.y && outside(x, y - 1))
+        || (y + 1 == bounds.max.y && outside(x, y + 1))
 }
 
 fn resolve_label_y(
@@ -389,6 +420,50 @@ mod tests {
             }
         }
         assert_eq!(tile_at_pixel(DIPLOMACY_MAP_WIDTH, 5), None);
+    }
+
+    #[test]
+    fn strips_preserve_the_clipped_region_outline_across_row_offsets_and_gaps() {
+        let map = MapGeometry::new(MapTopology::Bounded);
+        let inside = |tile| {
+            let (row, column) = map.row_column(tile);
+            row < 3 && !(row == 1 && column == 2)
+        };
+        let reads = std::cell::Cell::new(0);
+        let bands: Vec<_> = map_bands(|tile| {
+            reads.set(reads.get() + 1);
+            inside(tile).then_some(TileInk::Framed(0x24))
+        })
+        .collect();
+        assert_eq!(reads.get(), STRATEGIC_TILE_COUNT);
+        let rects: Vec<_> = bands.iter().map(|(_, rect)| *rect).collect();
+        assert_eq!(
+            rects,
+            [
+                IRect::new(0, 0, 540, 5),
+                IRect::new(2, 5, 12, 10),
+                IRect::new(17, 5, 540, 10),
+                IRect::new(0, 10, 540, 15),
+            ]
+        );
+        let picture = paint_bands(bands.into_iter(), inside);
+        let owned = |x, y| tile_at_pixel(x, y).is_some_and(inside);
+        for y in 0..16 {
+            for x in 0..DIPLOMACY_MAP_WIDTH {
+                let expected = if !owned(x, y) {
+                    OFF_MAP
+                } else if owned(x - 1, y) && owned(x + 1, y) && owned(x, y - 1) && owned(x, y + 1) {
+                    0x24
+                } else {
+                    SELECTION_OUTLINE
+                };
+                assert_eq!(
+                    picture.pixels[(y * DIPLOMACY_MAP_WIDTH + x) as usize],
+                    expected,
+                    "pixel ({x}, {y})"
+                );
+            }
+        }
     }
 
     #[test]

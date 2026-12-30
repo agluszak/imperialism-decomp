@@ -2,7 +2,7 @@ use crate::ui::generated;
 use crate::ui::hover_help::bind_hover_help_texts;
 use crate::ui::random_setup_map;
 use crate::ui::retail::{RetailTree, RetailUiAssets, retail_built_text_style, retail_text_shadow};
-use crate::ui::satellite_preview::SatellitePreview;
+use crate::ui::satellite_preview::SetupMap;
 use crate::ui::session::{
     GameCatalog, ScreenAction, TurnNavigation, bind_screen_action, screen_accepts_input,
 };
@@ -82,17 +82,15 @@ impl RandomGameSetup {
             self.clock_seed,
             marker_rng,
         );
-        let mut surface = SatellitePreview::compose(|tile| generated.owner(tile));
-        surface.enhance(nation.nation());
-        RandomSetupPreview {
-            generated,
-            nation,
-            surface,
-        }
+        let map = SetupMap::new(|tile| generated.owner(tile), nation);
+        RandomSetupPreview { generated, map }
     }
 
     fn regenerate(&self, preview: &mut RandomSetupPreview) {
-        *preview = self.generate(preview.nation, RetailCrtRng::from_state(self.clock_seed));
+        *preview = self.generate(
+            preview.map.nation(),
+            RetailCrtRng::from_state(self.clock_seed),
+        );
     }
 }
 
@@ -100,8 +98,7 @@ impl RandomGameSetup {
 #[derive(Resource)]
 pub(super) struct RandomSetupPreview {
     generated: imperialism_core::RandomSetupPreview,
-    pub(super) nation: MajorNationId,
-    pub(super) surface: SatellitePreview,
+    pub(super) map: SetupMap,
 }
 
 impl FromWorld for RandomSetupPreview {
@@ -409,7 +406,7 @@ fn accept_random_setup(
 
     // TSetupRandomMapPicture resolves duplicate names before PickGender.
     let localized = &start.names.0.localized_nation_names;
-    let selected = start.preview.nation.nation();
+    let selected = start.preview.map.nation().nation();
     let setup = &start.setup;
     let country = if setup.name_mode == NationNameMode::Historical
         && NationId::all().any(|id| id != selected && localized[id] == setup.country_name)
@@ -507,7 +504,7 @@ impl RandomStart<'_, '_> {
         }
         let game = create_random_game(
             &preview.generated,
-            preview.nation,
+            preview.map.nation(),
             setup.difficulty,
             &game_name,
             name_mode == NationNameMode::Historical,
@@ -755,7 +752,7 @@ mod tests {
             .init_resource::<RandomSetupPreview>()
             .add_systems(Update, bind_country_form_dialog);
         let world = app.world_mut();
-        let nation = world.resource::<RandomSetupPreview>().nation.nation();
+        let nation = world.resource::<RandomSetupPreview>().map.nation().nation();
         let mut commands = world.commands();
         let root = spawn_modal_window(
             &mut commands,
@@ -814,7 +811,7 @@ mod tests {
         .init_resource::<RandomSetupPreview>();
         let preview = app.world().resource::<RandomSetupPreview>();
         let initial_preview = preview.generated.clone();
-        let nation = preview.nation;
+        let nation = preview.map.nation();
         let globe = app
             .world_mut()
             .spawn_empty()
@@ -827,7 +824,7 @@ mod tests {
         );
         let preview = app.world().resource::<RandomSetupPreview>();
         assert_ne!(preview.generated, initial_preview);
-        assert_eq!(preview.nation, nation);
+        assert_eq!(preview.map.nation(), nation);
         app.world_mut().trigger(ScreenAction { entity: globe });
         assert_eq!(
             app.world().resource::<RandomGameSetup>().planet_seed,

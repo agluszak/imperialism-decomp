@@ -155,7 +155,6 @@ fn bind_strategic_map(
     tree: RetailTree,
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
-    map: Res<StrategicMapSession>,
     unit_rows: UnitRowParts,
 ) {
     bind_map_nav(&mut commands, *root, &tree, |i| {
@@ -177,10 +176,13 @@ fn bind_strategic_map(
     commands
         .entity(tree.find(*root, fourcc!("send")))
         .insert(Visibility::Hidden);
-    let land = bind_map_layers(&mut commands, *root, &tree, &mut assets, &session, &map);
-    commands.entity(land).observe(on_strategic_map_click);
+    let land = bind_map_layers(&mut commands, *root, &tree, ZIndex(3));
     let ocean = bind_ocean_view(&mut commands, &assets, *root, &tree, &session);
-    commands.entity(ocean).observe(on_strategic_map_click);
+    for canvas in [land, ocean] {
+        commands
+            .entity(canvas)
+            .observe(on_strategic_map_click.run_if(crate::ui::session::screen_accepts_input()));
+    }
     bind_toolbars(&mut commands, *root, &tree, &mut assets, &unit_rows);
     bind_game_status_display(&mut commands, &assets, *root, &tree);
     commands

@@ -2,8 +2,7 @@
 //! `TMacViewMgr` owner-color atlas.
 
 use super::super::GameSession;
-use super::super::RetailUiAssets;
-use super::super::retail::raster::{IndexedRasterExt, indexed_picture};
+use super::super::retail::raster::{IndexedRasterExt, draw_map_image, indexed_picture};
 use super::super::retail::{RetailTree, absolute_node};
 use super::map_interaction::{StrategicMapSession, StrategicView};
 use crate::RetailAssetsResource;
@@ -19,11 +18,11 @@ const FRAME_X: i32 = 4;
 const FRAME_Y: i32 = 0x31;
 const FRAME_WIDTH: i32 = 0x71;
 const FRAME_HEIGHT: i32 = 0x41;
-const ATLAS_WIDTH: usize = 0xd8;
-const ATLAS_HEIGHT: usize = 0x78;
-const ATLAS_SEAM: i32 = 0xd7;
-const MAP_COLUMNS: i32 = 108;
-const MAP_ROWS: i32 = 60;
+const MAP_COLUMNS: i32 = STRATEGIC_MAP_WIDTH as i32;
+const MAP_ROWS: i32 = STRATEGIC_MAP_HEIGHT as i32;
+const ATLAS_WIDTH: usize = STRATEGIC_MAP_WIDTH as usize * 2;
+const ATLAS_HEIGHT: usize = STRATEGIC_MAP_HEIGHT as usize * 2;
+const ATLAS_SEAM: i32 = ATLAS_WIDTH as i32 - 1;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct ViewportMarker {
@@ -47,15 +46,23 @@ const MARKER_PALETTE: u8 = 0x13;
 #[cfg(test)]
 const WHITE_RGBA: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
 
+/// The drag drives change detection independently of the pixels it produces.
+#[derive(Component, Default)]
+#[require(MiniMapSurface)]
+pub(super) struct MiniMap {
+    drag_pixel: Option<(i32, i32)>,
+}
+
 #[derive(Component)]
-pub(crate) struct MiniMap {
+pub(super) struct MiniMapSurface {
     // TMacViewMgr::GenerateMiniMap paints the world once. TMiniMapView::Draw
     // samples this atlas without painting the viewport marker into it.
     // The unsmoothed input is one palette index per tile. The atlas's edge
     // filter can overwrite all four pixels of a tile, so compare inputs here.
     colors: Box<[u8]>,
     atlas: IndexedPicture,
-    drag_pixel: Option<(i32, i32)>,
+    frame: IndexedPicture,
+    view: Option<(StrategicView, MapTopology)>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -65,85 +72,75 @@ struct MiniMapWindow {
     vertical_clip_offset: i32,
 }
 
-pub(crate) fn bind_minimap(
-    commands: &mut Commands,
-    root: Entity,
-    tree: &RetailTree,
-    assets: &mut RetailUiAssets,
-    session: &GameSession,
-    origin: TileId,
-) {
+pub(super) fn bind_minimap(commands: &mut Commands, root: Entity, tree: &RetailTree) {
     let toolbar = tree.find(root, TOOL_TAG);
-    let minimap = MiniMap::new(&session.game);
-    let image = assets.add_image(minimap.draw(
-        &session.game,
-        StrategicView::Detailed { origin },
-        assets.default_dib_palette(),
-    ));
-    commands.entity(toolbar).with_children(|parent| {
-        parent
-            .spawn((
-                minimap,
-                Node {
-                    overflow: Overflow::clip(),
-                    ..absolute_node(FRAME_X, FRAME_Y, FRAME_WIDTH, FRAME_HEIGHT)
-                },
-                ImageNode::new(image),
-                RelativeCursorPosition::default(),
-                Pickable::default(),
-            ))
-            .observe(on_minimap_press)
-            .observe(on_minimap_drag)
-            .observe(on_minimap_click)
-            .observe(on_minimap_drag_end);
-    });
+    commands
+        .spawn((
+            MiniMap::default(),
+            Node {
+                overflow: Overflow::clip(),
+                ..absolute_node(FRAME_X, FRAME_Y, FRAME_WIDTH, FRAME_HEIGHT)
+            },
+            RelativeCursorPosition::default(),
+            Pickable::default(),
+            ChildOf(toolbar),
+        ))
+        .observe(on_minimap_press.run_if(crate::ui::session::screen_accepts_input()))
+        .observe(on_minimap_drag)
+        .observe(
+            (|e: On<PointerClick>| (e.entity, e.button, e.hit.position.map(Vec3::truncate)))
+                .pipe(commit_minimap),
+        )
+        .observe((|e: On<PointerDragEnd>| (e.entity, e.button, None)).pipe(commit_minimap));
 }
 
-pub(crate) fn sync_minimap(
+type MiniMapCanvas<'a> = (
+    Entity,
+    Ref<'a, MiniMap>,
+    &'a mut MiniMapSurface,
+    Option<&'a ImageNode>,
+);
+
+pub(super) fn sync_minimap(
+    mut commands: Commands,
     session: Res<GameSession>,
     map: Res<StrategicMapSession>,
     mut images: ResMut<Assets<Image>>,
     retail_assets: Res<RetailAssetsResource>,
-    mut minimaps: Query<(&mut MiniMap, &ImageNode)>,
-    mut last_view: Local<Option<(StrategicView, MapTopology)>>,
+    mut minimaps: Query<MiniMapCanvas<'_>>,
 ) {
     let game = &session.game;
-    let view = (map.view, game.map().topology);
-    let view_changed = last_view.replace(view) != Some(view);
-    for (mut minimap, image_node) in &mut minimaps {
-        // The binding already drew the initial window and atlas.
-        if minimap.is_added()
-            && !minimap.is_changed_after(minimap.added())
-            && !map.is_changed_after(minimap.added())
-            && !session.is_changed_after(minimap.added())
+    for (entity, input, mut surface, node) in &mut minimaps {
+        // A new canvas samples the live view (including ocean zoom) on its
+        // first update. Panning only samples the existing ownership atlas.
+        let repainted = (surface.is_added() || session.is_changed()) && surface.refresh_atlas(game);
+        if !repainted
+            && !input.is_changed()
+            && surface.view == Some((map.view, game.map().topology))
         {
             continue;
         }
-        // Orders and toolbar edits can change the session without changing
-        // a single minimap color. Panning only samples the existing atlas.
-        if session.is_changed()
-            && session.is_changed_after(minimap.added())
-            && !minimap.matches_colors(game)
-        {
-            minimap.repaint_atlas(game);
-        }
-        if !view_changed && !minimap.is_changed() {
-            continue;
-        }
-        if let Some(mut image) = images.get_mut(&image_node.image) {
-            *image = minimap.draw(game, map.view, retail_assets.default_dib_palette());
-        }
+        let picture = surface.draw(game, map.view, input.drag_pixel);
+        draw_map_image(
+            &mut commands,
+            &mut images,
+            entity,
+            node,
+            picture,
+            retail_assets.default_dib_palette(),
+            None,
+        );
     }
 }
 
-fn on_minimap_press(
-    press: On<PointerPress>,
-    mut minimaps: Query<(&RelativeCursorPosition, &mut MiniMap)>,
-) {
+fn on_minimap_press(press: On<PointerPress>, mut minimaps: Query<&mut MiniMap>) {
     if press.button == PointerButton::Primary
-        && let Ok((cursor, mut minimap)) = minimaps.get_mut(press.entity)
+        && let Ok(mut minimap) = minimaps.get_mut(press.entity)
     {
-        minimap.drag_pixel = cursor_pixel(cursor);
+        minimap.drag_pixel = press
+            .hit
+            .position
+            .map(|point| minimap_pixel(point.truncate()));
     }
 }
 
@@ -153,59 +150,63 @@ fn on_minimap_drag(
 ) {
     if drag.button == PointerButton::Primary
         && let Ok((cursor, mut minimap)) = minimaps.get_mut(drag.entity)
-        && let Some(pixel) = cursor_pixel(cursor)
+        && minimap.drag_pixel.is_some()
+        && cursor.cursor_over()
+        && let Some(pixel) = cursor.normalized.map(minimap_pixel)
         && minimap.drag_pixel != Some(pixel)
     {
         minimap.drag_pixel = Some(pixel);
     }
 }
 
-fn on_minimap_click(
-    click: On<PointerClick>,
+fn commit_minimap(
+    In((entity, button, hit)): In<(Entity, PointerButton, Option<Vec2>)>,
     session: Res<GameSession>,
     mut map: ResMut<StrategicMapSession>,
     mut minimaps: Query<(&RelativeCursorPosition, &mut MiniMap)>,
 ) {
-    if click.button == PointerButton::Primary
-        && let Ok((cursor, mut minimap)) = minimaps.get_mut(click.entity)
-        && minimap.drag_pixel.is_some()
+    // A drag released over its own target emits both Click and DragEnd.
+    // Only the first event can consume the pending drag.
+    if button == PointerButton::Primary
+        && let Ok((cursor, mut minimap)) = minimaps.get_mut(entity)
+        && let Some(last) = minimap.drag_pixel
     {
-        minimap.commit(cursor, &session.game, &mut map.view);
+        minimap.drag_pixel = None;
+        // DragEnd has no hit when the pointer leaves the minimap.
+        let pixel = hit.or(cursor.normalized).map(minimap_pixel).unwrap_or(last);
+        let (window, marker) = active_minimap_view(&session.game, map.view);
+        let (column, row) =
+            minimap_release_cell(pixel, window.source_column, window.source_row, marker);
+        let mut view = map.view;
+        view.set_upper_left(&session.game, IVec2::new(column, row));
+        if view != map.view {
+            map.view = view;
+        }
     }
 }
 
-fn on_minimap_drag_end(
-    drag: On<PointerDragEnd>,
-    session: Res<GameSession>,
-    mut map: ResMut<StrategicMapSession>,
-    mut minimaps: Query<(&RelativeCursorPosition, &mut MiniMap)>,
-) {
-    if drag.button == PointerButton::Primary
-        && let Ok((cursor, mut minimap)) = minimaps.get_mut(drag.entity)
-        && minimap.drag_pixel.is_some()
-    {
-        minimap.commit(cursor, &session.game, &mut map.view);
-    }
-}
-
-impl MiniMap {
-    fn new(game: &GameState) -> Self {
-        let mut map = Self {
+impl Default for MiniMapSurface {
+    fn default() -> Self {
+        Self {
             colors: vec![0; STRATEGIC_TILE_COUNT].into_boxed_slice(),
             atlas: indexed_picture(ATLAS_WIDTH as i32, ATLAS_HEIGHT as i32, 0),
-            drag_pixel: None,
-        };
-        map.repaint_atlas(game);
-        map
+            frame: indexed_picture(FRAME_WIDTH, FRAME_HEIGHT, 0),
+            view: None,
+        }
     }
+}
 
-    fn matches_colors(&self, game: &GameState) -> bool {
-        minimap_colors(game).eq(self.colors.iter().copied())
-    }
-
-    fn repaint_atlas(&mut self, game: &GameState) {
+impl MiniMapSurface {
+    fn refresh_atlas(&mut self, game: &GameState) -> bool {
+        let mut changed = false;
         for (pixel, color) in self.colors.iter_mut().zip(minimap_colors(game)) {
-            *pixel = color;
+            if *pixel != color {
+                *pixel = color;
+                changed = true;
+            }
+        }
+        if !changed {
+            return false;
         }
         // Each tile expands to a 2x2 square. At a corner, only the horizontal
         // and vertical neighbors outside that square can differ from its color.
@@ -215,7 +216,7 @@ impl MiniMap {
                 let index = y / 2 * MAP_COLUMNS as usize + x / 2;
                 let center = self.colors[index];
                 *pixel = center;
-                if (2..114).contains(&y) && (1..215).contains(&x) {
+                if (2..114).contains(&y) && (1..ATLAS_WIDTH - 1).contains(&x) {
                     let vertical = if y % 2 == 0 {
                         index - MAP_COLUMNS as usize
                     } else {
@@ -227,14 +228,20 @@ impl MiniMap {
                 }
             }
         }
+        true
     }
 
-    fn draw(&self, game: &GameState, view: StrategicView, palette: &DibPalette) -> Image {
+    fn draw(
+        &mut self,
+        game: &GameState,
+        view: StrategicView,
+        drag_pixel: Option<(i32, i32)>,
+    ) -> &IndexedPicture {
+        self.view = Some((view, game.map().topology));
         let (window, marker) = active_minimap_view(game, view);
-        let mut picture = indexed_picture(FRAME_WIDTH, FRAME_HEIGHT, 0);
-        blit_minimap_window(&self.atlas, window, game.map().topology, &mut picture);
-        let (x, y) = viewport_marker(window, self.drag_pixel, marker);
-        picture.frame_rect(
+        blit_minimap_window(&self.atlas, window, game.map().topology, &mut self.frame);
+        let (x, y) = viewport_marker(window, drag_pixel, marker);
+        self.frame.frame_rect(
             IRect::new(
                 x,
                 y,
@@ -243,23 +250,7 @@ impl MiniMap {
             ),
             MARKER_PALETTE,
         );
-        picture.to_image(palette)
-    }
-
-    fn commit(
-        &mut self,
-        cursor: &RelativeCursorPosition,
-        game: &GameState,
-        view: &mut StrategicView,
-    ) {
-        let Some(last) = self.drag_pixel.take() else {
-            return;
-        };
-        let pixel = cursor_pixel_unclamped(cursor).unwrap_or(last);
-        let (window, marker) = active_minimap_view(game, *view);
-        let (column, row) =
-            minimap_release_cell(pixel, window.source_column, window.source_row, marker);
-        view.set_upper_left(game, IVec2::new(column, row));
+        &self.frame
     }
 }
 
@@ -278,21 +269,11 @@ fn active_minimap_view(game: &GameState, view: StrategicView) -> (MiniMapWindow,
     (minimap_window(origin, marker), marker)
 }
 
-fn cursor_pixel(cursor: &RelativeCursorPosition) -> Option<(i32, i32)> {
-    let (x, y) = cursor_pixel_unclamped(cursor).filter(|_| cursor.cursor_over())?;
-    if (0..FRAME_WIDTH).contains(&x) && (0..FRAME_HEIGHT).contains(&y) {
-        Some((x, y))
-    } else {
-        None
-    }
-}
-
-fn cursor_pixel_unclamped(cursor: &RelativeCursorPosition) -> Option<(i32, i32)> {
-    let position = cursor.normalized?;
-    Some((
+fn minimap_pixel(position: Vec2) -> (i32, i32) {
+    (
         ((position.x + 0.5) * FRAME_WIDTH as f32).floor() as i32,
         ((position.y + 0.5) * FRAME_HEIGHT as f32).floor() as i32,
-    ))
+    )
 }
 
 fn minimap_colors(game: &GameState) -> impl Iterator<Item = u8> + '_ {
@@ -329,7 +310,7 @@ fn minimap_window(origin: TileId, marker: ViewportMarker) -> MiniMapWindow {
     } else {
         let visible_rows = (FRAME_HEIGHT + 1) / 2;
         if source_row + visible_rows > MAP_ROWS {
-            vertical_clip_offset = (source_row + visible_rows) * 2 - 120;
+            vertical_clip_offset = (source_row + visible_rows) * 2 - ATLAS_HEIGHT as i32;
             source_row = MAP_ROWS - visible_rows;
         }
     }
@@ -346,42 +327,24 @@ fn blit_minimap_window(
     topology: MapTopology,
     destination: &mut IndexedPicture,
 ) {
-    let src_left = window.source_column * 2;
-    let src_top = window.source_row * 2;
-    let src_right = src_left + FRAME_WIDTH;
-    let src_bottom = src_top + FRAME_HEIGHT;
-    let overflow = src_right - ATLAS_SEAM;
-    if overflow <= 0 {
-        destination.copy_rect(
-            atlas,
-            IRect::new(src_left, src_top, src_right, src_bottom),
-            IVec2::ZERO,
-        );
-        return;
-    }
-
-    let first_dest_right = ATLAS_SEAM - src_left;
-    if !topology.wraps_horizontally() && first_dest_right <= FRAME_WIDTH / 2 {
-        destination.fill_rect(IRect::new(0, 0, first_dest_right, FRAME_HEIGHT), 0);
-    } else {
-        destination.copy_rect(
-            atlas,
-            IRect::new(src_left, src_top, ATLAS_SEAM, src_bottom),
-            IVec2::ZERO,
-        );
-    }
-    let second_dest_left = FRAME_WIDTH - overflow;
-    if !topology.wraps_horizontally() && overflow <= FRAME_WIDTH / 2 {
-        destination.fill_rect(
-            IRect::new(second_dest_left, 0, FRAME_WIDTH, FRAME_HEIGHT),
-            0,
-        );
-    } else {
-        destination.copy_rect(
-            atlas,
-            IRect::new(0, src_top, overflow, src_bottom),
-            IVec2::new(second_dest_left, 0),
-        );
+    let left = window.source_column * 2;
+    let top = window.source_row * 2;
+    let first = (ATLAS_SEAM - left).min(FRAME_WIDTH);
+    // Retail splits the window at column 215. On bounded maps the shorter
+    // span is blank. Both paths overwrite the previous frame, marker included.
+    for (source, x, width) in [(left, 0, first), (0, first, FRAME_WIDTH - first)] {
+        if width == 0 {
+            continue;
+        }
+        if !topology.wraps_horizontally() && width <= FRAME_WIDTH / 2 {
+            destination.fill_rect(IRect::new(x, 0, x + width, FRAME_HEIGHT), 0);
+        } else {
+            destination.copy_rect(
+                atlas,
+                IRect::new(source, top, source + width, top + FRAME_HEIGHT),
+                IVec2::new(x, 0),
+            );
+        }
     }
 }
 
@@ -426,6 +389,126 @@ mod tests {
         beginning_of_game_with(strategic_map_beginning_context())
     }
 
+    fn minimap_surface(game: &GameState) -> MiniMapSurface {
+        let mut surface = MiniMapSurface::default();
+        surface.refresh_atlas(game);
+        surface
+    }
+
+    fn bind_test_minimap(world: &mut World) -> Entity {
+        use crate::ui::retail::RetailTag;
+        use bevy::ecs::system::RunSystemOnce;
+        let root = world.spawn(Node::default()).id();
+        world.spawn((Node::default(), RetailTag(TOOL_TAG), ChildOf(root)));
+        world
+            .run_system_once(move |mut commands: Commands, tree: RetailTree| {
+                bind_minimap(&mut commands, root, &tree);
+            })
+            .unwrap();
+        world
+            .query_filtered::<Entity, With<MiniMap>>()
+            .single(world)
+            .unwrap()
+    }
+
+    #[test]
+    fn click_and_drag_end_consume_one_release_and_ignore_other_buttons() {
+        let mut world = World::new();
+        world.init_resource::<NextState<crate::AppState>>();
+        let game = fixture_state();
+        let origin = TileId::new(20 * 108 + 40);
+        let target = game.map().viewport_origin_from_upper_left(42, 23);
+        world.insert_resource(GameSession::new(game));
+        world.insert_resource(StrategicMapSession::from_origin(origin));
+        let entity = bind_test_minimap(&mut world);
+        let position = Vec2::new(60.5, 40.5);
+        // A later cursor position must not replace the original release hit.
+        world.entity_mut(entity).insert(RelativeCursorPosition {
+            normalized: Some(Vec2::ZERO),
+            cursor_over: true,
+        });
+        let click = crate::ui::test_support::primary_click(
+            entity,
+            position / Vec2::new(113., 65.) - Vec2::splat(0.5),
+        );
+        world.trigger(PointerPress {
+            entity,
+            pointer: click.pointer.clone(),
+            button: PointerButton::Primary,
+            hit: click.hit.clone(),
+            count: 1,
+        });
+        let drag_end = PointerDragEnd {
+            entity,
+            pointer: click.pointer.clone(),
+            button: PointerButton::Primary,
+            distance: Vec2::ONE,
+        };
+        world.trigger(PointerDragEnd {
+            button: PointerButton::Secondary,
+            ..drag_end.clone()
+        });
+        let view = |world: &World| world.resource::<StrategicMapSession>().view;
+        assert_eq!(view(&world), StrategicView::Detailed { origin });
+        world.trigger(click);
+        assert_eq!(view(&world), StrategicView::Detailed { origin: target });
+        world.trigger(drag_end);
+        assert_eq!(view(&world), StrategicView::Detailed { origin: target });
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn first_frame_uses_live_zoom_and_panning_reuses_both_pixel_buffers() -> anyhow::Result<()> {
+        let mut app = App::new();
+        let game = fixture_state();
+        let mut map = StrategicMapSession::from_origin(TileId::new(20 * 108 + 40));
+        map.view.toggle_zoom(&game);
+        let archives = crate::ui::test_support::retail_archives()?;
+        let expected = minimap_surface(&game)
+            .draw(&game, map.view, None)
+            .to_image(archives.default_dib_palette());
+        app.insert_resource(GameSession::new(game))
+            .insert_resource(map)
+            .insert_resource(archives)
+            .init_resource::<Assets<Image>>()
+            .add_systems(Update, sync_minimap);
+        let entity = bind_test_minimap(app.world_mut());
+        app.update();
+        let image = app.world().get::<ImageNode>(entity).unwrap().image.clone();
+        let pixels = |app: &App| {
+            let frame = &app.world().get::<MiniMapSurface>(entity).unwrap().frame;
+            let rgba = &app
+                .world()
+                .resource::<Assets<Image>>()
+                .get(&image)
+                .unwrap()
+                .data;
+            (
+                frame.pixels.as_ptr(),
+                rgba.as_ref().unwrap().as_ptr(),
+                *rgba == expected.data,
+            )
+        };
+        let (indexed, rgba, matches) = pixels(&app);
+        assert!(matches);
+        let painted = app.world().resource_ref::<Assets<Image>>().last_changed();
+        app.world_mut().resource_mut::<GameSession>().set_changed();
+        app.update();
+        assert_eq!(
+            app.world().resource_ref::<Assets<Image>>().last_changed(),
+            painted
+        );
+        map.view.scroll(
+            &app.world().resource::<GameSession>().game,
+            super::super::MapEdges::RIGHT,
+        );
+        app.insert_resource(map);
+        app.update();
+        assert_eq!(app.world().get::<ImageNode>(entity).unwrap().image, image);
+        assert_eq!(pixels(&app), (indexed, rgba, false));
+        Ok(())
+    }
+
     fn pixel(image: &Image, x: i32, y: i32) -> [u8; 4] {
         let start = ((y * FRAME_WIDTH + x) as usize) * 4;
         image
@@ -439,24 +522,52 @@ mod tests {
     #[test]
     fn dragging_in_both_views_keeps_the_atlas_free_of_marker_pixels() {
         let game = fixture_state();
-        let mut minimap = MiniMap::new(&game);
+        let mut minimap = minimap_surface(&game);
         let palette = nation_preview_palette();
         let mut view = StrategicView::Detailed {
             origin: TileId::new(20 * 108 + 40),
         };
         for marker in [DETAILED_MARKER, OCEAN_MARKER] {
-            let resting = minimap.draw(&game, view, &palette);
-            minimap.drag_pixel = Some((0, 0));
-            let dragged = minimap.draw(&game, view, &palette);
+            let resting = minimap.draw(&game, view, None).to_image(&palette);
+            let dragged = minimap.draw(&game, view, Some((0, 0))).to_image(&palette);
             // Only the bottom and right sides of the box intersect the frame.
             assert_eq!(pixel(&dragged, marker.half_width, 0), WHITE_RGBA);
             assert_eq!(pixel(&dragged, 0, marker.half_height), WHITE_RGBA);
             assert_ne!(pixel(&dragged, 0, 0), WHITE_RGBA);
-            minimap.drag_pixel = None;
-            assert_eq!(minimap.draw(&game, view, &palette).data, resting.data);
+            assert_eq!(
+                minimap.draw(&game, view, None).to_image(&palette).data,
+                resting.data
+            );
             view.toggle_zoom(&game);
         }
         assert!(!minimap.atlas.pixels.contains(&MARKER_PALETTE));
+    }
+
+    #[test]
+    fn both_sides_of_the_seam_replace_every_pixel_of_a_reused_frame() {
+        let atlas = indexed_picture(ATLAS_WIDTH as i32, ATLAS_HEIGHT as i32, 7);
+        let mut frame = indexed_picture(FRAME_WIDTH, FRAME_HEIGHT, MARKER_PALETTE);
+        for source_column in [0, 60, 90] {
+            let window = MiniMapWindow {
+                source_column,
+                source_row: 0,
+                vertical_clip_offset: 0,
+            };
+            for topology in [MapTopology::Bounded, MapTopology::Wrapping] {
+                frame.pixels.fill(MARKER_PALETTE);
+                blit_minimap_window(&atlas, window, topology, &mut frame);
+                for (i, &color) in frame.pixels.iter().enumerate() {
+                    let x = i % FRAME_WIDTH as usize;
+                    let blank = topology == MapTopology::Bounded
+                        && match source_column {
+                            60 => x >= 95,
+                            90 => x < 35,
+                            _ => false,
+                        };
+                    assert_eq!(color, if blank { 0 } else { 7 });
+                }
+            }
+        }
     }
 
     #[test]
@@ -521,7 +632,9 @@ mod tests {
             origin: view_origin,
         };
         let (window, _) = active_minimap_view(&state, view);
-        let image = MiniMap::new(&state).draw(&state, view, &palette);
+        let image = minimap_surface(&state)
+            .draw(&state, view, None)
+            .to_image(&palette);
         assert_eq!(viewport_marker(window, None, DETAILED_MARKER), (47, 24));
         let sample = |x, y| pixel(&image, x, y);
         assert_eq!(sample(47, 24), WHITE_RGBA);
@@ -575,7 +688,7 @@ mod tests {
         let sea = parts.map.geometry().tile(10, 40).unwrap();
         parts.map[sea].owner_nation = Some(TileOwnerTag::new(0x17));
         let state = GameState::from_parts(parts);
-        let atlas = MiniMap::new(&state).atlas;
+        let atlas = minimap_surface(&state).atlas;
         assert_eq!(atlas.pixels[20 * ATLAS_WIDTH + 20], view_mgr_color(0x3e));
         assert_eq!(atlas.pixels[20 * ATLAS_WIDTH + 80], view_mgr_color(0x32));
         assert_eq!(atlas_owner_palette(Some(TileOwnerTag::new(0))), Some(0x15));
@@ -591,10 +704,10 @@ mod tests {
     #[test]
     fn unrelated_orders_leave_the_palette_unchanged_and_ownership_changes_repaint_in_place() {
         let game = fixture_state();
-        let mut minimap = MiniMap::new(&game);
+        let mut minimap = minimap_surface(&game);
         let mut parts = beginning_of_game_parts_with(strategic_map_beginning_context());
         parts.civilian_units.clear();
-        assert!(minimap.matches_colors(&GameState::from_parts(parts)));
+        assert!(!minimap.refresh_atlas(&GameState::from_parts(parts)));
         let mut parts = beginning_of_game_parts_with(strategic_map_beginning_context());
         let tile = TileId::new(0);
         parts.map[tile].owner_nation = if parts.map[tile].owner_nation.is_some() {
@@ -603,17 +716,16 @@ mod tests {
             Some(TileOwnerTag::new(0))
         };
         let changed = GameState::from_parts(parts);
-        assert!(!minimap.matches_colors(&changed));
         let buffer = minimap.atlas.pixels.as_ptr();
-        minimap.repaint_atlas(&changed);
+        assert!(minimap.refresh_atlas(&changed));
         assert_eq!(minimap.atlas.pixels.as_ptr(), buffer);
-        assert!(minimap.matches_colors(&changed));
+        assert!(!minimap.refresh_atlas(&changed));
         assert_eq!(minimap.atlas.pixels[0], minimap.colors[0]);
     }
 
     #[test]
     fn compact_source_matches_the_expanded_retail_edge_filter_at_every_pixel() {
-        let minimap = MiniMap::new(&fixture_state());
+        let minimap = minimap_surface(&fixture_state());
         let pixel = |x: usize, y: usize| minimap.colors[y / 2 * MAP_COLUMNS as usize + x / 2];
         for y in 0..ATLAS_HEIGHT {
             for x in 0..ATLAS_WIDTH {
@@ -643,7 +755,7 @@ mod tests {
     #[test]
     fn beginning_of_game_atlas_paints_nations_and_ocean_fill() {
         let state = fixture_state();
-        let minimap = MiniMap::new(&state);
+        let mut minimap = minimap_surface(&state);
         let atlas = &minimap.atlas;
         assert!(atlas.pixels.contains(&view_mgr_color(0x32)));
         assert!(atlas.pixels.iter().any(|&pixel| {
@@ -665,13 +777,15 @@ mod tests {
         let (mx, my) = viewport_marker(window, None, DETAILED_MARKER);
         assert!((0..FRAME_WIDTH).contains(&(mx + MARKER_WIDTH * 2)));
         assert!((0..FRAME_HEIGHT).contains(&(my + MARKER_HEIGHT * 2)) || my < 0);
-        let image = minimap.draw(
-            &state,
-            StrategicView::Detailed {
-                origin: view_origin,
-            },
-            &nation_preview_palette(),
-        );
+        let image = minimap
+            .draw(
+                &state,
+                StrategicView::Detailed {
+                    origin: view_origin,
+                },
+                None,
+            )
+            .to_image(&nation_preview_palette());
         let sample = |x, y| pixel(&image, x, y);
         let marker_x = mx.clamp(0, FRAME_WIDTH - 1);
         let marker_y = my.clamp(0, FRAME_HEIGHT - 1);

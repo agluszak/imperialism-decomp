@@ -3,12 +3,11 @@ use crate::ui::generated;
 use crate::ui::hover_help::bind_hover_help_texts;
 use crate::ui::linger::{Minister, bind_linger_dialog, spawn_linger_dialog};
 use crate::ui::query_floater::bind_query_floater_control;
-use crate::ui::retail::raster::IndexedRasterExt;
 use crate::ui::retail::{RetailTextAssets, RetailTree};
 use crate::ui::session::{TurnResponse, screen_accepts_input};
 use crate::ui::strategic_map::{
-    MapHover, StrategicBaseTerrainCanvas, bind_map_layers, draw_city_site_selection,
-    empty_selection, project_map_layers, strategic_base_terrain_tile_at_cursor,
+    MapHover, StrategicBaseTerrainCanvas, bind_map_layers, project_map_layers,
+    sync_strategic_selection,
 };
 use crate::ui::widgets::ResourceDialog;
 use crate::ui::window::{dismiss_on_activate, no_modal, spawn_modal_window};
@@ -61,9 +60,6 @@ fn city_site_coat_picture(nation: MajorNationId) -> PictureId {
 #[derive(Component)]
 struct NewCityDialogRoot(CapitalSite);
 
-#[derive(Component, Default)]
-struct CitySiteHover(Option<TileId>);
-
 #[derive(Component)]
 struct CitySiteRoot;
 
@@ -79,7 +75,7 @@ impl Plugin for CitySitePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             OnEnter(AppState::CitySite),
-            (enter_city_site, bind_city_site, bind_site_overlay).chain(),
+            (enter_city_site, bind_city_site).chain(),
         )
         .add_systems(
             Update,
@@ -87,7 +83,11 @@ impl Plugin for CitySitePlugin {
                 bind_city_site_intro.run_if(any_match_filter::<Added<CitySiteIntro>>),
                 bind_new_city_dialog.run_if(any_match_filter::<Added<NewCityDialogRoot>>),
                 bind_city_site_notice.run_if(any_match_filter::<Added<CitySiteNotice>>),
-                sync_city_site_hover.run_if(no_modal),
+                (
+                    sync_city_site_hover.run_if(no_modal),
+                    sync_strategic_selection,
+                )
+                    .chain(),
                 project_map_layers(),
             )
                 .run_if(in_state(AppState::CitySite)),
@@ -106,16 +106,13 @@ fn bind_city_site(
     mut commands: Commands,
     root: Single<Entity, Added<CitySiteRoot>>,
     tree: RetailTree,
-    mut assets: RetailUiAssets,
-    session: Res<GameSession>,
-    map: Res<StrategicMapSession>,
+    assets: Res<RetailAssetsResource>,
 ) {
     let root = *root;
     bind_city_site_controls(&mut commands, root, &tree, &assets);
-    let map_entity = bind_map_layers(&mut commands, root, &tree, &mut assets, &session, &map);
+    let map = bind_map_layers(&mut commands, root, &tree, ZIndex(-1));
     commands
-        .entity(map_entity)
-        .insert(CitySiteHover::default())
+        .entity(map)
         .observe(on_city_site_map_click.run_if(screen_accepts_input()));
     spawn_linger_dialog(&mut commands, CitySiteIntro, AppState::CitySite);
 }
@@ -179,44 +176,22 @@ fn bind_city_site_intro(
     );
 }
 
-fn bind_site_overlay(mut overlay: Single<(&mut ZIndex, &mut Visibility), With<MapHover>>) {
-    // Retail paints the site outline over terrain and under the unit sprites.
-    *overlay.0 = ZIndex(-1);
-    *overlay.1 = Visibility::Hidden;
-}
-
 fn sync_city_site_hover(
     session: Res<GameSession>,
     map: Res<StrategicMapSession>,
-    retail_assets: Res<RetailAssetsResource>,
-    mut images: ResMut<Assets<Image>>,
-    canvas: Single<(Ref<RelativeCursorPosition>, &mut CitySiteHover)>,
-    overlay: Single<(&ImageNode, &mut Visibility), With<MapHover>>,
+    cursor: Single<Ref<RelativeCursorPosition>, With<StrategicBaseTerrainCanvas>>,
+    mut hover: Single<&mut MapHover>,
 ) {
-    let (cursor, mut hover) = canvas.into_inner();
-    let projection_changed = hover.is_added() || session.is_changed() || map.is_changed();
-    if !projection_changed && !cursor.is_changed() {
+    if !session.is_changed() && !map.is_changed() && !cursor.is_changed() && !hover.is_added() {
         return;
     }
-    let (outline, mut visibility) = overlay.into_inner();
     let nation = session.active_major_nation();
-    let origin = map.view.detailed_origin(&session.game);
-    let highlighted = strategic_base_terrain_tile_at_cursor(&session.game, origin, &cursor)
+    let highlighted = cursor
+        .normalized
+        .filter(|_| cursor.cursor_over())
+        .and_then(|pos| map.view.tile_at(&session.game, pos))
         .filter(|&tile| highlights_city_site_candidate(&session.game, nation, tile));
-    if hover.0 == highlighted && !projection_changed {
-        return;
-    }
-    hover.0 = highlighted;
-    let Some(tile) = highlighted else {
-        visibility.set_if_neq(Visibility::Hidden);
-        return;
-    };
-
-    let mut surface = empty_selection();
-    draw_city_site_selection(&session.game, origin, nation, tile, &mut surface);
-    *images.get_mut(&outline.image).expect("bound city outline") =
-        surface.to_keyed_image(retail_assets.default_dib_palette(), 0);
-    visibility.set_if_neq(Visibility::Inherited);
+    hover.set_if_neq(MapHover::city_site(&session.game, nation, highlighted));
 }
 
 fn highlights_city_site_candidate(state: &GameState, nation: MajorNationId, tile: TileId) -> bool {
@@ -233,15 +208,17 @@ fn on_city_site_map_click(
     click: On<PointerClick>,
     session: Res<GameSession>,
     map: Res<StrategicMapSession>,
-    maps: Query<&RelativeCursorPosition, With<StrategicBaseTerrainCanvas>>,
     mut commands: Commands,
     assets: Res<RetailAssetsResource>,
 ) {
-    let cursor = maps
-        .get(click.entity)
-        .expect("city-site map click is bound on the strategic canvas");
-    let origin = map.view.detailed_origin(&session.game);
-    let Some(tile) = strategic_base_terrain_tile_at_cursor(&session.game, origin, cursor) else {
+    if click.original_event_target() != click.entity {
+        return;
+    }
+    let Some(tile) = click
+        .hit
+        .position
+        .and_then(|hit| map.view.tile_at(&session.game, hit.truncate()))
+    else {
         return;
     };
     let nation = session.active_major_nation();
@@ -398,7 +375,7 @@ mod tests {
 
         let canvas = app
             .world_mut()
-            .query_filtered::<Entity, With<CitySiteHover>>()
+            .query_filtered::<Entity, With<StrategicBaseTerrainCanvas>>()
             .single(app.world())?;
         let overlay = app
             .world_mut()
@@ -428,9 +405,10 @@ mod tests {
             normalized: Some(Vec2::new(-0.41, -0.43)),
         };
         app.update();
-        assert_eq!(
-            app.world().get::<CitySiteHover>(canvas).unwrap().0,
-            Some(origin)
+        let game = &app.world().resource::<GameSession>().game;
+        assert!(
+            app.world().get::<MapHover>(overlay).unwrap()
+                == &MapHover::city_site(game, nation, Some(origin))
         );
         assert_eq!(
             app.world().get::<Visibility>(overlay),

@@ -131,11 +131,17 @@ impl RetailUiAssets<'_> {
         self.images.add(image)
     }
 
-    pub fn replace_image(&mut self, handle: &Handle<Image>, image: Image) {
-        *self
+    pub fn redraw(
+        &mut self,
+        handle: &Handle<Image>,
+        picture: &IndexedPicture,
+        transparent: Option<u8>,
+    ) {
+        let mut image = self
             .images
             .get_mut(handle)
-            .expect("application-owned image handle remains loaded") = image;
+            .expect("application-owned image");
+        picture.write_image(&mut image, self.text.default_dib_palette(), transparent);
     }
 
     pub fn picture(&mut self, picture_id: PictureId) -> Handle<Image> {

@@ -1,14 +1,14 @@
 //! `TWorldView::HandleMapClickByInteractionMode` (0x005964b0).
 
-use super::map_interaction::{StrategicMapSession, StrategicView};
+use super::map_interaction::StrategicMapSession;
+#[cfg(test)]
+use super::map_interaction::StrategicView;
 use super::map_modals::{
     spawn_army_report, spawn_civilian_report, spawn_developer_purchase,
     spawn_engineer_construction, spawn_fleet_report, spawn_garrison, spawn_navy_roster,
 };
-use super::ocean_view::{OceanMapCanvas, ocean_tile_at_cursor};
-use super::{
-    CivilianHighlight, MapHover, StrategicBaseTerrainCanvas, strategic_base_terrain_tile_at_cursor,
-};
+use super::ocean_view::OceanMapCanvas;
+use super::{MapHover, StrategicBaseTerrainCanvas, TileHighlight};
 use crate::media::RetailAudioAssets;
 use crate::ui::GameSession;
 use crate::ui::cursor::{RequestedCursor, request_arrow_cursor, request_turn_event_cursor};
@@ -92,24 +92,11 @@ fn map_click(button: PointerButton, keys: &ButtonInput<KeyCode>) -> Option<MapCl
 
 type MapCanvas = Or<(With<StrategicBaseTerrainCanvas>, With<OceanMapCanvas>)>;
 
-fn tile_at_cursor(
-    game: &GameState,
-    view: StrategicView,
-    cursor: &RelativeCursorPosition,
-) -> Option<TileId> {
-    match view {
-        StrategicView::Detailed { origin } => {
-            strategic_base_terrain_tile_at_cursor(game, origin, cursor)
-        }
-        StrategicView::Overview(viewport) => ocean_tile_at_cursor(game, cursor, &viewport),
-    }
-}
-
 pub(super) fn on_strategic_map_click(
     click: On<PointerPress>,
     keys: Res<ButtonInput<KeyCode>>,
     mut commands: Commands,
-    canvases: Query<(&RelativeCursorPosition, Has<OceanMapCanvas>), MapCanvas>,
+    canvases: Query<Has<OceanMapCanvas>, MapCanvas>,
     mut session: ResMut<GameSession>,
     mut map: ResMut<StrategicMapSession>,
     mut audio: RetailAudioAssets,
@@ -117,13 +104,16 @@ pub(super) fn on_strategic_map_click(
     let Some(action) = map_click(click.button, &keys) else {
         return;
     };
-    let Ok((cursor, overview)) = canvases.get(click.entity) else {
-        return;
-    };
-    if overview != map.view.is_overview() {
+    if click.original_event_target() != click.entity
+        || canvases.get(click.entity).ok() != Some(map.view.is_overview())
+    {
         return;
     }
-    let Some(tile) = tile_at_cursor(&session.game, map.view, cursor) else {
+    let Some(tile) = click
+        .hit
+        .position
+        .and_then(|hit| map.view.tile_at(&session.game, hit.truncate()))
+    else {
         return;
     };
     let mut next = *map;
@@ -226,7 +216,7 @@ pub(super) fn sync_strategic_map_cursor(
     session: Res<GameSession>,
     map: Res<StrategicMapSession>,
     canvases: Query<(&Visibility, Ref<RelativeCursorPosition>), MapCanvas>,
-    mut overlays: Query<(&mut MapHover, Has<OceanMapCanvas>)>,
+    mut overlay: Single<&mut MapHover>,
     mut requested: ResMut<RequestedCursor>,
 ) {
     // Bevy samples only visible nodes in PreUpdate. Both canvases occupy the
@@ -243,13 +233,12 @@ pub(super) fn sync_strategic_map_cursor(
     {
         return;
     }
-    let tile = tile_at_cursor(&session.game, map.view, &cursor);
+    let tile = cursor
+        .normalized
+        .filter(|_| cursor.cursor_over())
+        .and_then(|pos| map.view.tile_at(&session.game, pos));
     let (token, highlight) = map_hover(&session.game, map.selection, tile);
-    for (mut overlay, overview) in &mut overlays {
-        if overview == map.view.is_overview() {
-            overlay.set_if_neq(MapHover(highlight));
-        }
-    }
+    overlay.set_if_neq(MapHover(highlight));
     if token == 0 || token == 0x3e7 {
         request_arrow_cursor(&mut requested);
     } else {
@@ -261,7 +250,7 @@ fn map_hover(
     game: &GameState,
     selection: StrategicSelection,
     tile: Option<TileId>,
-) -> (u16, Option<CivilianHighlight>) {
+) -> (u16, Option<TileHighlight>) {
     let Some(tile) = tile else { return (0, None) };
     match game.strategic_map_action(selection, tile) {
         StrategicMapAction::Army(action) => (army_cursor_token(action), None),
@@ -269,7 +258,7 @@ fn map_hover(
         StrategicMapAction::Civilian(action) => {
             let highlight = selection
                 .civilian()
-                .and_then(|_| CivilianHighlight::for_action(game, tile, action));
+                .and_then(|_| TileHighlight::for_action(game, tile, action));
             (civilian_cursor_token(action), highlight)
         }
     }
@@ -319,7 +308,7 @@ mod tests {
             .init_resource::<RequestedCursor>()
             .add_systems(Update, sync_strategic_map_cursor);
         app.world_mut().spawn((
-            StrategicBaseTerrainCanvas,
+            StrategicBaseTerrainCanvas::default(),
             Visibility::Visible,
             RelativeCursorPosition {
                 cursor_over: true,

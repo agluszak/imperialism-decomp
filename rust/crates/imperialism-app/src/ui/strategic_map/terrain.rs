@@ -73,16 +73,18 @@ pub(super) fn unadorned_terrain_offset(tile: TileState) -> u16 {
     BASE_LAND_OFFSETS[subtype][variant]
 }
 
-pub(super) fn compose_strategic_base_tile(
-    state: &GameState,
-    view_origin: TileId,
-    tile: TileId,
-    terrain_pictures: &[IndexedPicture],
-    river_masks: &[IndexedPicture],
-) -> IndexedPicture {
-    let tile_state = state.map()[tile];
-    if uses_bounded_seam_frame(state, view_origin, tile) {
-        return terrain_pictures[frame_for_offset(0xc80)].clone();
+pub(super) fn paint_base(
+    tile_state: TileState,
+    seam: bool,
+    art: &super::StrategicTerrainArt,
+    picture: &mut IndexedPicture,
+) {
+    let terrain_pictures = &art.terrain;
+    if seam {
+        picture
+            .pixels
+            .copy_from_slice(&terrain_pictures[frame_for_offset(0xc80)].pixels);
+        return;
     }
 
     let rendering = tile_state.rendering;
@@ -96,7 +98,9 @@ pub(super) fn compose_strategic_base_tile(
     } else {
         unadorned_terrain_offset(tile_state)
     };
-    let mut picture = terrain_pictures[frame_for_offset(base_offset)].clone();
+    picture
+        .pixels
+        .copy_from_slice(&terrain_pictures[frame_for_offset(base_offset)].pixels);
 
     if tile_state.terrain != TerrainKind::Water {
         let subtype = usize::try_from(tile_state.gate)
@@ -121,9 +125,8 @@ pub(super) fn compose_strategic_base_tile(
     if tile_state.terrain == TerrainKind::Water && rendering.coast_or_secondary_mask != 0 {
         compose_water_coast_corners(rendering, terrain_pictures, &mut picture.pixels);
     } else if let Some(river_sprite) = rendering.river_sprite {
-        compose_river(river_sprite, river_masks, &mut picture);
+        compose_river(river_sprite, &art.river_masks, picture);
     }
-    picture
 }
 
 pub(super) fn uses_bounded_seam_frame(

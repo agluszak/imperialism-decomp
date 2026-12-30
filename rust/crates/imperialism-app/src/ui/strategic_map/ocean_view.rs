@@ -1,14 +1,14 @@
 //! Bevy projection for the retail `DOOG` alternate strategic view.
 
-use super::map_interaction::{OceanViewport, StrategicMapSession, StrategicView};
+use super::map_interaction::{StrategicMapSession, StrategicView};
 use super::map_projection::{OCEAN_CELL_SIZE, OceanProjection};
-use super::ocean_raster::{OceanRenderAssets, compose_ocean_raster};
+use super::ocean_raster::{OceanRaster, OceanRenderAssets};
 use super::{
     MAP_SELECTION_PALETTE_INDEX, MapHover, StrategicBaseTerrainCanvas, VIEWPORT_HEIGHT,
-    VIEWPORT_WIDTH, viewport_point,
+    VIEWPORT_WIDTH,
 };
 use crate::ui::GameSession;
-use crate::ui::retail::raster::IndexedRasterExt;
+use crate::ui::retail::raster::draw_map_image;
 use crate::ui::retail::{RetailTextAssets, RetailTree, absolute_node};
 use bevy::prelude::*;
 use bevy::text::LineHeight;
@@ -20,6 +20,7 @@ const LAND_POS: Vec2 = Vec2::new(5.0, 0x1b as f32);
 
 #[derive(Component)]
 pub(super) struct OceanMapCanvas {
+    last_view: Option<OceanProjection>,
     labels: Vec<OceanLabel>,
     // The target tile and up to six engineer neighbors.
     frames: [Entity; 7],
@@ -48,8 +49,11 @@ pub(super) fn bind_ocean_view(
     );
     let labels = spawn_ocean_labels(commands, assets, ocean, session);
     commands.entity(ocean).insert((
-        OceanMapCanvas { labels, frames },
-        MapHover::default(),
+        OceanMapCanvas {
+            labels,
+            frames,
+            last_view: None,
+        },
         Visibility::Hidden,
         RelativeCursorPosition::default(),
         absolute_node(LAND_POS.x, LAND_POS.y, VIEWPORT_WIDTH, VIEWPORT_HEIGHT),
@@ -104,12 +108,7 @@ pub(super) fn sync_ocean_view_frames(
     sea.set_if_neq(sea_visibility);
 }
 
-type OceanCanvas<'a> = (
-    Entity,
-    Ref<'a, OceanMapCanvas>,
-    Ref<'a, MapHover>,
-    Option<&'a ImageNode>,
-);
+type OceanCanvas<'a> = (Entity, &'a mut OceanMapCanvas, Option<&'a ImageNode>);
 
 pub(super) fn sync_ocean_canvas(
     mut commands: Commands,
@@ -118,8 +117,9 @@ pub(super) fn sync_ocean_canvas(
     retail: Res<crate::RetailAssetsResource>,
     mut images: ResMut<Assets<Image>>,
     mut art: Local<Option<OceanRenderAssets>>,
-    mut last_view: Local<Option<(OceanViewport, MapGeometry)>>,
+    mut raster: Local<OceanRaster>,
     canvas: Single<OceanCanvas<'_>>,
+    hover: Single<Ref<MapHover>>,
     mut widgets: Query<(&mut Node, &mut Visibility)>,
 ) {
     // Scenario picture libraries supply the active-nation ship frames.
@@ -129,29 +129,27 @@ pub(super) fn sync_ocean_canvas(
     let StrategicView::Overview(ocean) = map.view else {
         return;
     };
-    let (entity, canvas, hover, image) = canvas.into_inner();
-    let geometry = session.game.map().geometry();
-    let moved =
-        last_view.replace((ocean, geometry)) != Some((ocean, geometry)) || canvas.is_added();
-    if !moved && !session.is_changed() && !hover.is_changed() {
-        return;
-    }
-    let projection = OceanProjection::new(geometry, &ocean);
+    let (entity, mut canvas, image) = canvas.into_inner();
+    let hover = hover.into_inner();
+    let projection = OceanProjection::new(session.game.map().geometry(), &ocean);
+    let moved = canvas.last_view != Some(projection);
     // Hover and tool selection do not affect the raster. Decode the overview
     // art and allocate its image only when the player first zooms out.
-    if moved || session.is_changed() {
+    if moved || session.is_changed() || retail.is_changed() {
         let art = art.get_or_insert_with(|| OceanRenderAssets::load(&retail));
-        let picture = compose_ocean_raster(&session.game, &projection, art);
-        let frame = picture.to_image(retail.default_dib_palette());
-        if let Some(node) = image {
-            *images.get_mut(&node.image).expect("bound overview image") = frame;
-        } else {
-            commands
-                .entity(entity)
-                .insert(ImageNode::new(images.add(frame)));
-        }
+        let picture = raster.paint(&session.game, &projection, art);
+        draw_map_image(
+            &mut commands,
+            &mut images,
+            entity,
+            image,
+            picture,
+            retail.default_dib_palette(),
+            None,
+        );
     }
     if moved {
+        canvas.last_view = Some(projection);
         for label in &canvas.labels {
             label.place(&projection, &mut widgets);
         }
@@ -300,21 +298,10 @@ fn spawn_ocean_label(
     }
 }
 
-pub(crate) fn ocean_tile_at_cursor(
-    state: &GameState,
-    cursor: &RelativeCursorPosition,
-    ocean: &OceanViewport,
-) -> Option<TileId> {
-    cursor
-        .normalized
-        .filter(|_| cursor.cursor_over())
-        .and_then(|position| {
-            OceanProjection::new(state.map().geometry(), ocean).tile_at(viewport_point(position))
-        })
-}
-
 #[cfg(test)]
 mod tests {
+    use super::super::map_interaction::OceanViewport;
+    use super::super::viewport_point;
     use super::*;
     use crate::ui::test_support::{
         beginning_of_game_parts_with, beginning_of_game_with, strategic_map_beginning_context,
@@ -381,7 +368,7 @@ mod tests {
             .world_mut()
             .spawn((
                 ChildOf(root),
-                StrategicBaseTerrainCanvas,
+                StrategicBaseTerrainCanvas::default(),
                 Visibility::Inherited,
                 cursor(sea_point),
             ))
@@ -393,10 +380,10 @@ mod tests {
                 ChildOf(root),
                 OceanMapCanvas {
                     labels: Vec::new(),
+                    last_view: None,
                     frames: [Entity::PLACEHOLDER; 7],
                 },
                 RelativeCursorPosition::default(),
-                MapHover::default(),
                 Visibility::Hidden,
             ))
             .id();
@@ -433,7 +420,7 @@ mod tests {
                 RequestedCursor::TurnEvent(1011)
             );
         };
-        assert_hover(&app, sea);
+        assert_hover(&app, overlay);
         assert!(app.world().get::<InheritedVisibility>(sea).unwrap().get());
 
         // Only the overview received the latest mouse movement.
@@ -493,6 +480,17 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(!labels.is_empty());
         let image = app.world().get::<ImageNode>(ocean).unwrap().image.clone();
+        let pixel_buffer = |app: &App| {
+            app.world()
+                .resource::<Assets<Image>>()
+                .get(&image)
+                .unwrap()
+                .data
+                .as_ref()
+                .unwrap()
+                .as_ptr()
+        };
+        let initial_buffer = pixel_buffer(&app);
         let image_tick = |app: &App| app.world().resource_ref::<Assets<Image>>().last_changed();
         let widget_ticks = |app: &App, entity: Entity| {
             let item = app.world().entity(entity);
@@ -545,6 +543,7 @@ mod tests {
             });
         app.update();
         assert_eq!(app.world().get::<ImageNode>(ocean).unwrap().image, image);
+        assert_eq!(pixel_buffer(&app), initial_buffer);
         assert_ne!(image_tick(&app), first.0);
         assert_ne!(label_ticks(&app), first.1);
         Ok(())

@@ -1,12 +1,12 @@
 //! Retail `TOceanDialog::Draw` indexed-pixel compositor.
 
+use super::ViewportPixels;
 use super::map_projection::{OCEAN_CELL_SIZE, OceanCell, OceanProjection, ProjectedTile};
-use super::{VIEWPORT_HEIGHT, VIEWPORT_WIDTH};
 use bevy::prelude::{IRect, IVec2};
 use imperialism_core::*;
 use imperialism_formats::{IndexedPicture, PictureId};
 
-use crate::ui::retail::raster::{IndexedRasterExt, indexed_picture};
+use crate::ui::retail::raster::IndexedRasterExt;
 
 const OCEAN_FILL: u8 = 0x1a;
 const BOUNDED_MAP_BLANK: u8 = 0x16;
@@ -53,17 +53,29 @@ impl OceanRenderAssets {
     }
 }
 
-pub(super) fn compose_ocean_raster(
-    state: &GameState,
-    projection: &OceanProjection,
-    assets: &OceanRenderAssets,
-) -> IndexedPicture {
-    let cells = projection.visible_cells();
-    let mut picture = draw_base_ownership_and_borders(state, &cells);
-    draw_improvements(&mut picture, state, &cells, assets);
-    draw_unit_overlays(&mut picture, state, projection, assets);
-    draw_routes(&mut picture, state, projection);
-    picture
+/// Borders and improvements use the same cell positions in separate passes.
+#[derive(Default)]
+pub(super) struct OceanRaster {
+    pixels: ViewportPixels,
+    cells: Vec<OceanCell>,
+}
+
+impl OceanRaster {
+    pub(super) fn paint(
+        &mut self,
+        state: &GameState,
+        projection: &OceanProjection,
+        assets: &OceanRenderAssets,
+    ) -> &IndexedPicture {
+        self.cells.clear();
+        self.cells.extend(projection.visible_cells());
+        let picture = &mut self.pixels.0;
+        draw_base_ownership_and_borders(picture, state, &self.cells);
+        draw_improvements(picture, state, &self.cells, assets);
+        draw_unit_overlays(picture, state, projection, assets);
+        draw_routes(picture, state, projection);
+        picture
+    }
 }
 
 fn ocean_cell(x: i32, y: i32) -> IRect {
@@ -84,8 +96,12 @@ fn blit_ocean_sprite(
     );
 }
 
-fn draw_base_ownership_and_borders(state: &GameState, cells: &[OceanCell]) -> IndexedPicture {
-    let mut picture = indexed_picture(VIEWPORT_WIDTH as i32, VIEWPORT_HEIGHT as i32, OCEAN_FILL);
+fn draw_base_ownership_and_borders(
+    picture: &mut IndexedPicture,
+    state: &GameState,
+    cells: &[OceanCell],
+) {
+    picture.pixels.fill(OCEAN_FILL);
     for &cell in cells {
         match cell {
             OceanCell::BoundedBlank { origin } => {
@@ -107,13 +123,12 @@ fn draw_base_ownership_and_borders(state: &GameState, cells: &[OceanCell]) -> In
                         owner,
                         tile_state.province,
                         water,
-                        &mut picture,
+                        picture,
                     );
                 }
             }
         }
     }
-    picture
 }
 
 fn ocean_owner(owner: Option<TileOwnerTag>) -> usize {
@@ -477,7 +492,9 @@ fn draw_lower_edge(
 #[cfg(test)]
 mod tests {
     use super::super::map_interaction::OceanViewport;
+    use super::super::{VIEWPORT_HEIGHT, VIEWPORT_WIDTH};
     use super::*;
+    use crate::ui::retail::raster::indexed_picture;
     use crate::ui::test_support::{beginning_of_game_parts_with, strategic_map_beginning_context};
 
     fn pixel(picture: &IndexedPicture, x: usize, y: usize) -> u8 {
@@ -485,8 +502,12 @@ mod tests {
     }
 
     fn render_base(state: &GameState, ocean: &OceanViewport) -> IndexedPicture {
-        let cells = OceanProjection::new(state.map().geometry(), ocean).visible_cells();
-        draw_base_ownership_and_borders(state, &cells)
+        let cells: Vec<_> = OceanProjection::new(state.map().geometry(), ocean)
+            .visible_cells()
+            .collect();
+        let mut pixels = ViewportPixels::default();
+        draw_base_ownership_and_borders(&mut pixels.0, state, &cells);
+        pixels.0
     }
 
     fn clear_map(parts: &mut GameStateParts) {
@@ -608,7 +629,7 @@ mod tests {
         let projection = OceanProjection::new(parts.map.geometry(), &ocean);
 
         assert_eq!(projection.tile_origin(tile), None);
-        assert!(projection.visible_cells().iter().any(|cell| matches!(
+        assert!(projection.visible_cells().any(|cell| matches!(
             cell,
             OceanCell::BoundedBlank { origin }
                 if origin.x + OCEAN_CELL_SIZE > VIEWPORT_WIDTH as i32

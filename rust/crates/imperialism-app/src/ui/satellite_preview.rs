@@ -12,6 +12,50 @@ pub(crate) const OWNER_MAP_HEIGHT: usize = 180;
 const OFF_MAP_PALETTE: u8 = 0x10;
 const SELECTED_EDGE_PALETTE: u8 = 0x13;
 
+/// Both setup screens start the game with the nation outlined on the map.
+/// A selection changes the border mask in place, without rebuilding the world.
+pub(super) struct SetupMap {
+    selected: MajorNationId,
+    surface: SatellitePreview,
+}
+
+impl SetupMap {
+    pub(super) fn new(
+        owner_at: impl Fn(TileId) -> Option<TileOwnerTag>,
+        selected: MajorNationId,
+    ) -> Self {
+        Self {
+            selected,
+            surface: SatellitePreview::selected(owner_at, selected.nation()),
+        }
+    }
+
+    pub(super) fn nation(&self) -> MajorNationId {
+        self.selected
+    }
+
+    pub(super) fn choice_at(&self, position: Vec2) -> Option<MajorNationId> {
+        self.surface
+            .major_nation_at(position)
+            .filter(|&nation| nation != self.selected)
+    }
+
+    pub(super) fn select(&mut self, nation: MajorNationId) {
+        if self.selected != nation {
+            self.selected = nation;
+            self.surface.enhance(nation.nation());
+        }
+    }
+
+    pub(super) fn draw(&self, mut node: Mut<ImageNode>, assets: &mut super::RetailUiAssets) {
+        if node.image == bevy::image::TRANSPARENT_IMAGE_HANDLE {
+            node.image = assets.add_image(self.surface.to_image(assets.default_dib_palette()));
+        } else {
+            assets.redraw(&node.image, &self.surface.picture, Some(OFF_MAP_PALETTE));
+        }
+    }
+}
+
 pub(crate) struct SatellitePreview {
     picture: IndexedPicture,
 }
@@ -29,7 +73,16 @@ impl Default for SatellitePreview {
 }
 
 impl SatellitePreview {
-    pub(crate) fn compose(owner_at: impl Fn(TileId) -> Option<TileOwnerTag>) -> Self {
+    pub(super) fn selected(
+        owner_at: impl Fn(TileId) -> Option<TileOwnerTag>,
+        nation: NationId,
+    ) -> Self {
+        let mut map = Self::compose(owner_at);
+        map.enhance(nation);
+        map
+    }
+
+    pub(super) fn compose(owner_at: impl Fn(TileId) -> Option<TileOwnerTag>) -> Self {
         Self::compose_with_fill(owner_at, nation_owner_palette)
     }
 
@@ -100,7 +153,7 @@ impl SatellitePreview {
         map
     }
 
-    pub(crate) fn major_nation_at(&self, normalized_position: Vec2) -> Option<MajorNationId> {
+    fn major_nation_at(&self, normalized_position: Vec2) -> Option<MajorNationId> {
         let column = ((normalized_position.x + 0.5) * OWNER_MAP_WIDTH as f32).floor();
         let row = ((normalized_position.y + 0.5) * OWNER_MAP_HEIGHT as f32).floor();
         if !(0.0..OWNER_MAP_WIDTH as f32).contains(&column)
@@ -134,7 +187,7 @@ impl SatellitePreview {
 
     /// Repaint only the border mask. Neither border color belongs to a major
     /// nation, so another selection can reuse the same pixels for hit tests.
-    pub(crate) fn enhance(&mut self, selected_nation: NationId) {
+    fn enhance(&mut self, selected_nation: NationId) {
         let selected_palette = view_mgr_color(i16::from(selected_nation.get()));
         for row in 1..OWNER_MAP_HEIGHT - 1 {
             for column in 1..OWNER_MAP_WIDTH - 1 {

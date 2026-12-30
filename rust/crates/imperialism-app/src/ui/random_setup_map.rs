@@ -6,7 +6,6 @@ use crate::AppState;
 use bevy::math::Rect;
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
-use bevy::ui::RelativeCursorPosition;
 use imperialism_formats::{PictureId, fourcc};
 
 const FIRST_MAJOR_NATION_COAT_PICTURE: PictureId = PictureId::new(0x11c6);
@@ -71,60 +70,45 @@ pub(super) fn bind_random_setup_map(
 
 fn render_map_preview(
     preview: Res<RandomSetupPreview>,
-    view: Single<Ref<RandomSetupMapView>>,
+    view: Single<&RandomSetupMapView>,
     mut pictures: RetailUiAssets,
     mut nodes: Query<&mut ImageNode>,
 ) {
-    let image = preview.surface.to_image(pictures.default_dib_palette());
-    let mut map = nodes.get_mut(view.map).expect("bound random map");
-    if view.is_added() {
-        map.image = pictures.add_image(image);
-    } else {
-        pictures.replace_image(&map.image, image);
-    }
-
-    let left = f32::from(preview.nation.get()) * FLAG_WIDTH;
+    let map = nodes.get_mut(view.map).expect("bound random map");
+    preview.map.draw(map, &mut pictures);
+    let nation = preview.map.nation();
+    let left = f32::from(nation.get()) * FLAG_WIDTH;
     let rect = Some(Rect::new(left, 0.0, left + FLAG_WIDTH, FLAG_HEIGHT));
     let mut flag = nodes.get_mut(view.flag).expect("bound nation flag");
     if flag.rect != rect {
         flag.rect = rect;
-        let picture = FIRST_MAJOR_NATION_COAT_PICTURE.offset(i16::from(preview.nation.get()));
+        let picture = FIRST_MAJOR_NATION_COAT_PICTURE.offset(i16::from(nation.get()));
         nodes.get_mut(view.coat).expect("bound coat of arms").image = pictures.picture(picture);
     }
 }
 
-fn on_map_preview_click(
-    click: On<PointerClick>,
-    cursors: Query<&RelativeCursorPosition>,
-    mut commands: Commands,
-) {
-    let cursor = cursors.get(click.entity).expect("bound random map cursor");
-    if let Some(position) = cursor.normalized.filter(|_| cursor.cursor_over()) {
-        // Keep the click position, but hit test after any earlier globe action.
+fn on_map_preview_click(click: On<PointerClick>, mut commands: Commands) {
+    if click.original_event_target() == click.entity
+        && let Some(hit) = click.hit.position
+    {
+        // Use the event coordinates against the surface left by earlier globe actions.
         commands.trigger(SelectMapNation {
             entity: click.entity,
-            position,
+            position: hit.truncate(),
         });
     }
 }
 
 fn select_map_nation(click: On<SelectMapNation>, mut preview: ResMut<RandomSetupPreview>) {
-    if let Some(nation) = preview.surface.major_nation_at(click.position)
-        && nation != preview.nation
-    {
-        preview.nation = nation;
-        preview.surface.enhance(nation.nation());
+    if let Some(nation) = preview.map.choice_at(click.position) {
+        preview.map.select(nation);
     }
 }
 
 #[test]
 #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
 fn map_click_uses_original_position_on_replaced_surface() -> anyhow::Result<()> {
-    use crate::ui::satellite_preview::SatellitePreview;
-    use bevy::camera::NormalizedRenderTarget;
-    use bevy::picking::backend::HitData;
-    use bevy::picking::events::Pointer;
-    use bevy::picking::pointer::{Location, PointerButton, PointerId};
+    use crate::ui::satellite_preview::SetupMap;
     use imperialism_core::{MajorNationId, TileOwnerTag};
 
     let mut app = crate::ui::test_support::retail_app(AppState::RandomSetup)?;
@@ -139,41 +123,21 @@ fn map_click_uses_original_position_on_replaced_surface() -> anyhow::Result<()> 
     let world = app.world_mut();
     let map = world.query::<&RandomSetupMapView>().single(world)?.map;
     let preview = world.resource::<RandomSetupPreview>();
-    let original_hit = preview.surface.major_nation_at(Vec2::ZERO);
+    let original_hit = preview.map.choice_at(Vec2::ZERO);
+    let selected = preview.map.nation();
     let next = MajorNationId::all()
-        .find(|&nation| nation != preview.nation && Some(nation) != original_hit)
+        .find(|&nation| nation != selected && Some(nation) != original_hit)
         .unwrap();
-    *world.get_mut::<RelativeCursorPosition>(map).unwrap() = RelativeCursorPosition {
-        cursor_over: true,
-        normalized: Some(Vec2::ZERO),
-    };
-
-    world.commands().queue(move |world: &mut World| {
-        world.resource_mut::<RandomSetupPreview>().surface =
-            SatellitePreview::compose(|_| Some(TileOwnerTag::from_nation(next.nation())));
-    });
-    world.trigger(PointerClick {
-        entity: map,
-        pointer: Pointer::new(
-            PointerId::Mouse,
-            Location {
-                target: NormalizedRenderTarget::None {
-                    width: 324,
-                    height: 180,
-                },
-                position: Vec2::ZERO,
-            },
-        ),
-        button: PointerButton::Primary,
-        hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
-        duration: std::time::Duration::ZERO,
-        count: 1,
-    });
+    // The cursor can leave the canvas before a queued click is handled.
     world
-        .get_mut::<RelativeCursorPosition>(map)
-        .unwrap()
-        .normalized = None;
+        .entity_mut(map)
+        .remove::<bevy::ui::RelativeCursorPosition>();
+    world.commands().queue(move |world: &mut World| {
+        world.resource_mut::<RandomSetupPreview>().map =
+            SetupMap::new(|_| Some(TileOwnerTag::from_nation(next.nation())), selected);
+    });
+    world.trigger(crate::ui::test_support::primary_click(map, Vec2::ZERO));
     world.flush();
-    assert_eq!(world.resource::<RandomSetupPreview>().nation, next);
+    assert_eq!(world.resource::<RandomSetupPreview>().map.nation(), next);
     Ok(())
 }
