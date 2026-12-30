@@ -109,8 +109,9 @@ Keyboard shortcuts and held arrows can bypass Bevy picking. Use
 `EnabledControls` to check local visibility, inherited visibility and
 `InteractionDisabled`. Screen actions also use `screen_control_accepts_input`
 to respect open modals, pending transitions and notices queued for the
-current screen. Use `window_control_accepts_input` for controls inside a
-modal so only the foreground window accepts input.
+current screen. Use `bind_window_action` for menu buttons and window controls.
+It checks eligibility at activation and again in command order so a notice,
+page turn or pending transition can block a queued action.
 
 ## City buildings
 
