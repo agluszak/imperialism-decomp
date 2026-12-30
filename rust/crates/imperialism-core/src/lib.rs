@@ -148,7 +148,7 @@ pub use military::{
 pub use military_reports::{
     ArmyReportModel, ArmyRosterModel, ArmyRosterRow, EnemyFleetReport, EnemyFleetSource,
     FleetAuthority, FleetReportKind, FleetReportModel, FriendlyFleetReport, GarrisonModel,
-    GarrisonRow, NavyRosterKind, NavyRosterRow,
+    GarrisonRow, GarrisonUpgrade, NavyRosterKind, NavyRosterRow,
 };
 pub use nation_economy::{
     ForeignTradeBid, ForeignTradeState, GreatPowerState, MinorTradeState, MinorTradeThresholds,

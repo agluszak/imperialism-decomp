@@ -1,5 +1,7 @@
 //! Map-triggered recovered report/roster/garrison dialogs.
 
+mod garrison;
+
 use super::map_interaction::StrategicMapSession;
 use crate::AppState;
 use crate::media::RetailAudioAssets;
@@ -41,7 +43,7 @@ const CIVILIAN_LAYOUT: RosterLayout = RosterLayout {
 const GARRISON_LAYOUT: RosterLayout = RosterLayout {
     rows_per_column: 6,
     height: 49.0,
-    padding: 2.0,
+    padding: 0.0,
 };
 const MINI_ROSTER_LAYOUT: RosterLayout = RosterLayout {
     rows_per_column: 8,
@@ -86,6 +88,7 @@ struct FleetReportDialog(FleetReportKind);
 struct NavyRosterDialog(NavyRosterKind);
 
 pub(super) fn register(app: &mut App) {
+    garrison::register(app);
     app.add_systems(
         Update,
         (
@@ -93,7 +96,7 @@ pub(super) fn register(app: &mut App) {
             bind_added_civilian_ledgers,
             bind_added_civilian_modals,
             bind_added_army_reports,
-            bind_added_garrisons,
+            garrison::bind_added_garrisons,
             bind_added_army_rosters,
             bind_added_fleet_reports,
             bind_added_navy_rosters,
@@ -755,42 +758,6 @@ fn bind_added_army_reports(
     }
 }
 
-fn bind_added_garrisons(
-    mut commands: Commands,
-    added: Query<(Entity, &GarrisonDialog), Added<GarrisonDialog>>,
-    tree: RetailTree,
-    assets: RetailTextAssets,
-    session: Res<GameSession>,
-) {
-    for (root, GarrisonDialog(province)) in &added {
-        let model = session.game.garrison_model(*province);
-        let mut roster = RosterBuilder::new(&tree, root, &assets, GARRISON_LAYOUT);
-        for row in model.units {
-            let kind = garrison_order_text(&assets, row.order);
-            let row_entity = roster.spawn_row(&mut commands, format!("{}\n{kind}", row.name));
-            if !row.militia {
-                let unit = row.unit;
-                commands.entity(row_entity).insert(Button).observe(
-                    move |activate: On<Activate>,
-                          mut texts: Query<&mut Text>,
-                          mut session: ResMut<GameSession>,
-                          assets: Res<crate::RetailAssetsResource>| {
-                        session.game.toggle_garrison_unit_ready(unit);
-                        let Some(state) = session.game.military_unit(unit) else {
-                            return;
-                        };
-                        let kind = garrison_order_text(&assets, state.order().code);
-                        if let Ok(mut text) = texts.get_mut(activate.entity) {
-                            text.0 = format!("{}\n{kind}", state.name());
-                        }
-                    },
-                );
-            }
-        }
-        roster.bind(&mut commands, root, &tree);
-    }
-}
-
 fn bind_added_army_rosters(
     mut commands: Commands,
     added: Query<Entity, Added<ArmyRosterDialog>>,
@@ -1230,6 +1197,18 @@ impl RosterBuilder {
     }
 
     fn spawn_row(&mut self, commands: &mut Commands, text: String) -> Entity {
+        let entity = self.spawn_row_container(commands);
+        commands.entity(entity).insert((
+            Text::new(text),
+            self.font.clone(),
+            self.text_layout,
+            self.line_height,
+            TextColor(Color::BLACK),
+        ));
+        entity
+    }
+
+    fn spawn_row_container(&mut self, commands: &mut Commands) -> Entity {
         let index = self.rows.len();
         let column = index / self.layout.rows_per_column;
         let row = index % self.layout.rows_per_column;
@@ -1244,11 +1223,6 @@ impl RosterBuilder {
                     padding: UiRect::all(px(self.layout.padding)),
                     ..default()
                 },
-                Text::new(text),
-                self.font.clone(),
-                self.text_layout,
-                self.line_height,
-                TextColor(Color::BLACK),
                 if column < COLUMNS_PER_PAGE {
                     Visibility::Inherited
                 } else {
@@ -1403,10 +1377,6 @@ fn spawn_roster_title(
         ))
         .id();
     commands.entity(dialog).add_child(title);
-}
-
-fn garrison_order_text(assets: &crate::RetailAssetsResource, order: MilitaryOrderCode) -> String {
-    assets.get_string(0x272c, order as u16)
 }
 
 fn navy_roster_type_label(assets: &crate::RetailAssetsResource, ship_type: ShipType) -> String {
