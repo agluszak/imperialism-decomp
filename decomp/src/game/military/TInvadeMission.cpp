@@ -243,7 +243,7 @@ float TInvadeMission::ValueOf(TMilitaryUnit* candidateUnit) {
   }
 
   if (!IsArmyMission()) {
-    delta *= 0.1f;
+    delta *= 0.1;
   }
   return delta;
 }

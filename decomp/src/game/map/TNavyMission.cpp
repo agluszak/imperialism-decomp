@@ -180,15 +180,13 @@ float TNavyMission::ComputeSeaZoneImportance(TZone* zone) {
 
   for (TZone* port = TZone::GetFirstPort(); port != 0; port = port->GetNextPort()) {
     if (port->primaryNeighbors[0] == zone) {
-      if (port->GetPortOwnerNation() == nationId) {
-        importance *= 1.5f;
-      } else {
-        importance *= 1.25f;
-      }
+      importance *= (port->GetPortOwnerNation() == nationId)
+                        ? g_PortZoneFriendlyMissionScoreMultiplier
+                        : g_PortZoneForeignMissionScoreMultiplier;
     }
   }
 
-  return importance / 5000.0f;
+  return importance / g_fMissionScoreNormalizationDivisor;
 }
 
 // FUNCTION: IMPERIALISM 0x00536b30
