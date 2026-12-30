@@ -3,6 +3,7 @@
 #include "game/assets/TAssetMgr.h"
 #include "game/core/global_data_tables.h"
 #include "game/military/TGarrisonView.h"
+#include "game/military_ui/TArmyCheckBox.h"
 #include "game/turn_event_codes.h"
 #include "game/ui_core/TView.h"
 #include "game/ui_core/TWindow.h"
@@ -55,6 +56,30 @@ RuntimeActionResult ArmyBookScreen::ShowProvince(short province) {
 bool ArmyBookScreen::HasUnitSpritePage() const {
   TGarrisonView* garrison = GarrisonPage();
   return garrison != 0 && garrison->primaryUnitAtlas != 0;
+}
+
+RuntimeActionResult ArmyBookScreen::ToggleIdleUnitCheckBoxTwice() {
+  TGarrisonView* page = GarrisonPage();
+  POSITION row = page != 0 && page->childList != 0 ? page->childList->GetHeadPosition() : 0;
+  while (row != 0) {
+    TView* unit = page->childList->GetNext(row);
+    TArmyCheckBox* box = static_cast<TArmyCheckBox*>(unit->FindSubView(kControlTagChec));
+    if (box == 0 || !box->IsEnabled() || !box->IsOn()) {
+      continue;
+    }
+
+    // Send only the checkbox command. The separate order command would change the garrison.
+    box->HandleEvent(kControlCommandHiliteToggle, box, 0);
+    if (box->IsOn()) {
+      return RuntimeActionResult::Failure("the idle unit stayed checked");
+    }
+    box->HandleEvent(kControlCommandHiliteToggle, box, 0);
+    if (!box->IsOn()) {
+      return RuntimeActionResult::Failure("the unchecked unit could not be checked again");
+    }
+    return RuntimeActionResult::Success();
+  }
+  return RuntimeActionResult::Failure("the garrison has no checked idle unit");
 }
 
 RuntimeActionResult ArmyBookScreen::Close() {

@@ -64,6 +64,7 @@ protected:
     RT_DO("open the army book", armyBook.Open());
     RT_DO("show the capital garrison", armyBook.ShowProvince(capitalProvince));
     RT_REQUIRE(armyBook.HasUnitSpritePage());
+    RT_DO("uncheck and recheck an idle unit", armyBook.ToggleIdleUnitCheckBoxTwice());
     RT_DO("close the army book", armyBook.Close());
     RT_REQUIRE(OwnershipIsUnchanged());
 
