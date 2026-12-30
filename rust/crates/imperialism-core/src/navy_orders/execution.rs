@@ -95,70 +95,52 @@ impl GameState {
     }
 
     pub(crate) fn give_navy_mission_orders(&mut self, mission: MissionId) {
-        let Some(navy) = self.missions[&mission].data.navy() else {
+        let entry = &mut self.missions[&mission];
+        let nation = entry.nation;
+        let Some(navy) = entry.data.navy_mut() else {
             return;
         };
-        let nation = self.missions[&mission].nation;
         let selection = navy.state;
         let target = navy.target_zone;
-        let mut port = navy.resolved_port_zone;
-        let ships: Vec<ShipId> = navy.ships.keys().copied().collect();
-        let kind = navy_action_kind(&self.missions[&mission].data);
-        if let Some(navy) = self.missions[&mission].data.navy_mut() {
-            for selected in navy.ships.values_mut() {
-                *selected = false;
-            }
+        let mut destination = navy.destination();
+        let ships: Vec<_> = navy.ships.keys().copied().collect();
+        for selected in navy.ships.values_mut() {
+            *selected = false;
         }
         if selection == NavyMissionSelection::AssembleAtPort
-            && port.is_none()
+            && destination.is_none()
             && let Some(target) = target
         {
-            port = if matches!(self.missions[&mission].data, MissionData::ControlSeaZone(_)) {
+            destination = if matches!(entry.data, MissionData::ControlSeaZone(_)) {
                 self.control_sea_port_zone(target, nation)
             } else {
                 self.safest_nearby_zone(target, nation)
             };
-            if let Some(navy) = self.missions[&mission].data.navy_mut() {
-                navy.resolved_port_zone = port;
-            }
+            self.missions[&mission]
+                .data
+                .navy_mut()
+                .expect("navy mission")
+                .resolved_port_zone = destination;
         }
+        let Some(destination) = destination else {
+            return;
+        };
         if ships.is_empty() {
             return;
         }
-
+        self.consolidate_mission_ships_to(&ships, destination);
+        let Some(force) = self.combine_force_at(mission, nation, &ships, destination) else {
+            return;
+        };
         match selection {
-            NavyMissionSelection::ExecuteAtTarget => {
-                if let Some(target) = target {
-                    self.consolidate_mission_ships_to(&ships, target);
-                    let force = self.combine_force_at(mission, nation, &ships, target);
-                    if let Some(force) = force {
-                        self.give_navy_action_orders(force, nation, kind);
-                    }
-                }
-            }
+            NavyMissionSelection::ExecuteAtTarget => self.give_navy_action_orders(force, mission),
             NavyMissionSelection::EvadeAtTarget => {
-                if let Some(target) = target {
-                    self.consolidate_mission_ships_to(&ships, target);
-                    let force = self.combine_force_at(mission, nation, &ships, target);
-                    if let Some(force) = force {
-                        self.task_force_mut(force)
-                            .expect("mission task force exists")
-                            .order = TaskForceOrder::Evade;
-                    }
-                }
+                self.task_forces[&force].order = TaskForceOrder::Evade;
             }
             NavyMissionSelection::AssembleAtPort => {
-                if let Some(port) = port {
-                    self.consolidate_mission_ships_to(&ships, port);
-                    let force = self.combine_force_at(mission, nation, &ships, port);
-                    if let Some(force) = force {
-                        let force = self
-                            .task_force_mut(force)
-                            .expect("mission task force exists");
-                        force.aggression = NavalAggression::Cautious;
-                        force.order = TaskForceOrder::Patrol;
-                    }
-                }
+                let force = &mut self.task_forces[&force];
+                force.aggression = NavalAggression::Cautious;
+                force.order = TaskForceOrder::Patrol;
             }
         }
     }
@@ -175,24 +157,23 @@ impl GameState {
     }
 
     pub(crate) fn assign_unassigned_ships_to_navy_missions(&mut self, nation: NationId) {
-        while let Some(mission_id) = self.missions.iter().find_map(|(&id, mission)| {
-            (mission.nation == nation && !mission.held && mission.data.navy().is_some())
-                .then_some(id)
-        }) {
-            let assigned = assigned_navy_ships(&self.missions);
-            let Some(ship) = self.ships.iter().find_map(|(&id, ship)| {
-                (ship.nation == nation && !assigned.contains(&id)).then_some(id)
-            }) else {
-                break;
-            };
-            if let Some(navy) = self
-                .missions
-                .get_mut(&mission_id)
-                .and_then(|mission| mission.data.navy_mut())
-            {
-                navy.ships.insert(ship, false);
-            } else {
-                break;
+        let assigned: std::collections::HashSet<_> = self
+            .missions
+            .values()
+            .filter_map(|mission| mission.data.navy())
+            .flat_map(|navy| navy.ships.keys().copied())
+            .collect();
+        // Assigning a ship never changes which mission is first in the queue.
+        if let Some(navy) = self
+            .missions
+            .values_mut()
+            .filter(|mission| mission.nation == nation && !mission.held)
+            .find_map(|mission| mission.data.navy_mut())
+        {
+            for (&id, ship) in &self.ships {
+                if ship.nation == nation && !assigned.contains(&id) {
+                    navy.ships.insert(id, false);
+                }
             }
         }
     }
@@ -1154,49 +1135,34 @@ impl GameState {
         force
     }
 
-    fn give_navy_action_orders(
-        &mut self,
-        force: TaskForceId,
-        nation: NationId,
-        kind: NavyActionKind,
-    ) {
-        match kind {
-            NavyActionKind::ControlSeaZone => {
-                let location = self
-                    .task_force(force)
-                    .expect("navy action force exists")
-                    .location;
-                self.task_force_mut(force)
-                    .expect("navy action force exists")
-                    .aggression = NavalAggression::Balanced;
-                let blockade = self.control_sea_blockade_port(nation, location);
+    fn give_navy_action_orders(&mut self, force: TaskForceId, mission: MissionId) {
+        let mission = &self.missions[&mission];
+        let nation = mission.nation;
+        match &mission.data {
+            MissionData::ControlSeaZone(_) => {
+                self.task_forces[&force].aggression = NavalAggression::Balanced;
+                let blockade =
+                    self.control_sea_blockade_port(nation, self.task_forces[&force].location);
+                let force = &mut self.task_forces[&force];
                 if let Some(port) = blockade {
-                    let force = self
-                        .task_force_mut(force)
-                        .expect("navy action force exists");
                     force.order = TaskForceOrder::Blockade;
                     force.target = TaskForceTarget::Zone(port);
                 } else {
-                    self.task_force_mut(force)
-                        .expect("navy action force exists")
-                        .order = TaskForceOrder::Patrol;
+                    force.order = TaskForceOrder::Patrol;
                 }
             }
-            NavyActionKind::BlockadePort { port_zone } => {
-                let force = self
-                    .task_force_mut(force)
-                    .expect("navy action force exists");
+            MissionData::BlockadePort { port_zone, .. } => {
+                let force = &mut self.task_forces[&force];
                 force.order = TaskForceOrder::Blockade;
-                force.target = TaskForceTarget::Zone(port_zone);
+                force.target = TaskForceTarget::Zone(*port_zone);
             }
-            NavyActionKind::Beachhead { target_province } => {
+            MissionData::Invade { attack, .. } => {
+                let target_province = attack.target_province;
                 let Some(owner) = self.map.provinces[target_province].owner() else {
                     return;
                 };
                 if self.war_stamp_stale(nation, owner) {
-                    let force = self
-                        .task_force_mut(force)
-                        .expect("navy action force exists");
+                    let force = &mut self.task_forces[&force];
                     force.order = TaskForceOrder::Marines;
                     force.target = TaskForceTarget::Province(target_province);
                     return;
@@ -1213,7 +1179,7 @@ impl GameState {
                     self.post_policy(major, owner, DiplomacyPolicy::DeclareWar);
                 }
             }
-            NavyActionKind::Base => {}
+            _ => {}
         }
     }
 

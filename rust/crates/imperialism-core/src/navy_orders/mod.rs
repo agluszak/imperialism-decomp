@@ -318,14 +318,15 @@ impl GameState {
     }
 }
 
-fn assigned_navy_ships(missions: &IndexMap<MissionId, MissionState>) -> Vec<ShipId> {
-    let mut assigned = Vec::new();
-    for mission in missions.values() {
-        if let Some(navy) = mission.data.navy() {
-            assigned.extend(navy.ships.keys().copied());
+impl NavyMissionState {
+    pub(crate) fn destination(&self) -> Option<OceanZoneId> {
+        match self.state {
+            NavyMissionSelection::AssembleAtPort => self.resolved_port_zone,
+            NavyMissionSelection::EvadeAtTarget | NavyMissionSelection::ExecuteAtTarget => {
+                self.target_zone
+            }
         }
     }
-    assigned
 }
 
 const NAVY_CONTROL_PROFILE: NavyPriorityTable<i16> = NavyPriorityTable::from_array([40, 40, 20, 0]);
@@ -349,46 +350,15 @@ fn hop_distance(distances: &[i16], zone: OceanZoneId) -> i16 {
 fn accumulate_ship_categories(
     ship: &ShipState,
     vector: &mut NavyPriorityTable<f32>,
-    enabled: &IndustryCapabilityTable<bool>,
+    baselines: &NavyPriorityTable<i32>,
+    strength_scale: f32,
 ) {
-    let max_strength = ship_stock_cap(ship.ship_type);
-    if max_strength == 0 {
-        return;
-    }
-    let baselines = navy_category_baselines(enabled);
-    let scale = f32::from(ship.strength) / f32::from(max_strength);
-    vector[NavyPriorityComponent::Resolve] +=
-        ship_priority_contribution(ship, NavyPriorityComponent::Resolve, &baselines) as f32 * scale;
-    vector[NavyPriorityComponent::Strength] +=
-        ship_priority_contribution(ship, NavyPriorityComponent::Strength, &baselines) as f32
-            * scale;
-    vector[NavyPriorityComponent::Descriptor] +=
-        ship_priority_contribution(ship, NavyPriorityComponent::Descriptor, &baselines) as f32
-            * scale;
-    vector[NavyPriorityComponent::Industry] +=
-        ship_priority_contribution(ship, NavyPriorityComponent::Industry, &baselines) as f32;
-}
-
-#[derive(Clone, Copy)]
-enum NavyActionKind {
-    ControlSeaZone,
-    BlockadePort { port_zone: OceanZoneId },
-    Beachhead { target_province: ProvinceId },
-    Base,
-}
-
-fn navy_action_kind(data: &MissionData) -> NavyActionKind {
-    match data {
-        MissionData::ControlSeaZone(_) => NavyActionKind::ControlSeaZone,
-        MissionData::BlockadePort { port_zone, .. } => NavyActionKind::BlockadePort {
-            port_zone: *port_zone,
-        },
-        MissionData::Beachhead(_) => NavyActionKind::Base,
-        MissionData::Invade { attack, .. } => NavyActionKind::Beachhead {
-            target_province: attack.target_province,
-        },
-        MissionData::Escort(_) | MissionData::ScatteredShips(_) => NavyActionKind::Base,
-        MissionData::AttackProvince(_) | MissionData::DefendProvince { .. } => NavyActionKind::Base,
+    for component in NavyPriorityComponent::ALL {
+        let score = ship_priority_contribution(ship, component, baselines) as f32;
+        vector[component] += match component {
+            NavyPriorityComponent::Industry => score,
+            _ => score * strength_scale,
+        };
     }
 }
 
