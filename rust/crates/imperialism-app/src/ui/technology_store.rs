@@ -54,7 +54,9 @@ impl TechnologyStoreView {
 struct TechnologyHistoryRoot(Technology);
 
 #[derive(Component)]
-struct TechnologyNoticeRoot;
+struct TechnologyNoticeRoot {
+    cost: i32,
+}
 
 pub(crate) struct TechnologyStorePlugin;
 
@@ -284,10 +286,10 @@ fn on_technology_action(
             caption.0 = offer_text(offer, &assets);
             *help = purchase_help(offer, &assets).expect("a toggle returns a purchase or refund");
         }
-        Err(TechnologyResearchRejection::InsufficientFunds) => {
+        Err(TechnologyResearchRejection::InsufficientFunds { cost }) => {
             spawn_linger_dialog(
                 &mut commands,
-                TechnologyNoticeRoot,
+                TechnologyNoticeRoot { cost },
                 AppState::TechnologyStore,
             );
         }
@@ -337,7 +339,7 @@ fn render_technology_page(
 fn bind_technology_modals(
     mut commands: Commands,
     histories: Query<(Entity, &TechnologyHistoryRoot), Added<TechnologyHistoryRoot>>,
-    notices: Query<Entity, Added<TechnologyNoticeRoot>>,
+    notices: Query<(Entity, &TechnologyNoticeRoot), Added<TechnologyNoticeRoot>>,
     tree: RetailTree,
     mut assets: RetailUiAssets,
 ) {
@@ -380,9 +382,12 @@ fn bind_technology_modals(
         bind_modal_keys(&mut commands, root, Some(okay), None);
         commands.entity(root).remove::<TechnologyHistoryRoot>();
     }
-    for root in &notices {
+    for (root, notice) in &notices {
         let linger = bind_linger_dialog(&mut commands, root, &tree);
-        let body = assets.ui_string(0x2745, 4);
+        let body = assets.fill_brackets(
+            &assets.get_string(0x2745, 8),
+            &[&format_currency(notice.cost)],
+        );
         linger.set_notice(&mut commands, &assets, "", body);
     }
 }
@@ -425,7 +430,7 @@ mod tests {
     use super::*;
 
     use crate::ui::{self, test_support, window::ModalWindow};
-    use imperialism_core::{GameState, MajorNationId, TechnologyResearchStatus};
+    use imperialism_core::{GameState, MajorNationId, Nations, TechnologyResearchStatus};
 
     fn button(app: &mut App, tech: Technology, action: TechnologyAction) -> Option<Entity> {
         app.world_mut()
@@ -501,6 +506,39 @@ mod tests {
             Some(&Visibility::Hidden)
         );
         assert!(app.world().resource::<GameSession>().game == game);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn unaffordable_research_shows_the_price_without_charging() -> anyhow::Result<()> {
+        let mut parts = test_support::beginning_of_game_parts();
+        let nation = MajorNationId::from_nation(parts.turn.active_nation).unwrap();
+        let mut major = parts.nations.major(nation).clone();
+        major.common.treasury = 999;
+        major.economy.diplomacy_budget_base = 0;
+        parts.nations = Nations::new([(nation, major)], indexmap::IndexMap::new());
+        let tech = Technology::CottonGin;
+        parts.technology.global_unlocks_by_technology[tech] = true;
+        parts.technology.research_status_by_nation[nation][tech] =
+            TechnologyResearchStatus::NotStarted;
+        let game = GameState::from_parts(parts);
+        let mut app = test_support::retail_app(AppState::TechnologyStore)?;
+        ui::insert_game_session_world(app.world_mut(), game.clone());
+        app.add_plugins(TechnologyStorePlugin);
+        app.update();
+
+        let entity = button(&mut app, tech, TechnologyAction::Purchase).unwrap();
+        app.world_mut().trigger(Activate { entity });
+        app.update();
+
+        assert_eq!(app.world().resource::<GameSession>().game, game);
+        assert_eq!(app.world().get::<Text>(entity).unwrap().0, "$1,000");
+        let assets = app.world().resource::<RetailAssetsResource>();
+        let expected = assets.fill_brackets(&assets.get_string(0x2745, 8), &["$1,000"]);
+        assert!(expected.contains("$1,000"));
+        let mut labels = app.world_mut().query_filtered::<&Text, With<Label>>();
+        assert!(labels.iter(app.world()).any(|text| text.0 == expected));
         Ok(())
     }
 

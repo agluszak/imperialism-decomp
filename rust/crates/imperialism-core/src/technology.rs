@@ -225,7 +225,7 @@ pub enum TechnologyResearchRejection {
     Locked,
     MissingPrerequisite,
     AlreadyResearched,
-    InsufficientFunds,
+    InsufficientFunds { cost: i32 },
 }
 
 /// Global technology milestones and the city capabilities of every major nation.
@@ -487,7 +487,7 @@ impl GameState {
                         .economy
                         .available_diplomacy_budget(major.common.treasury)
                 {
-                    return Err(Reject::InsufficientFunds);
+                    return Err(Reject::InsufficientFunds { cost });
                 }
                 self.purchase_technology(nation, technology);
                 Ok(TechnologyOffer::Pending)
@@ -1324,7 +1324,7 @@ mod tests {
 
         assert_eq!(
             state.toggle_technology_research(nation, technology),
-            Err(TechnologyResearchRejection::InsufficientFunds)
+            Err(TechnologyResearchRejection::InsufficientFunds { cost: 1_000 })
         );
         assert_eq!(state.nations.major(nation).common.treasury, 999);
     }
