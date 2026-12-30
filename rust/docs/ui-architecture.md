@@ -55,6 +55,16 @@ selection, window positions and other presentation state have a distinct
 screen-local resource/component owner. Hover, press, focus and slider state
 belong to the widget.
 
+Trade, Transport and the Technology Store submit input through
+`ManagementOrders`. It selects the active nation and marks the session
+changed only when core accepts an edit that changes the game. A rejection
+can still produce feedback such as the insufficient funds notice.
+The screens read the session to render, including after orders issued
+outside a button handler. On entering Trade, core refreshes capacity before
+recalling orders. Its borrowed `TradeBoard` shares one bid count across
+the rows of a render. Each edit checks the live ledger again, so a sale
+quantity event cannot replace a newer bid.
+
 Read the editor or checked controls when a form is accepted. A save editor
 owns its slot. A load confirmation keeps the slot selected when it opened.
 

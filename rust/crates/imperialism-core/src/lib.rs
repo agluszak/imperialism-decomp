@@ -207,7 +207,7 @@ pub use technology::{
 pub use territory::{
     CountryStatus, FortLevel, FortLevelTable, ProvinceDevelopmentStage, ProvinceState,
 };
-pub use trade::PlayerTradeOrder;
+pub use trade::{PlayerTradeOrder, TradeBoard, TradeOrderEdit, TradeRowStatus};
 pub use trade_phase::{PendingTradeOffer, TradeAdvice, TradeProgress, TradeSession};
 pub use transport::{TransportAllocation, TransportRowStatus};
 pub use turn_advice::{CityGap, ManagementScreen, TurnAdvice};
