@@ -63,7 +63,7 @@ impl GameState {
                 self.add_ship_to_force(ship, id);
             } else {
                 let first = &self.ships[&ship];
-                force = Some(self.create_task_force(first.location, first.nation, ship));
+                force = Some(self.create_force_from_loose_ship(first.location, first.nation, ship));
             }
         }
         force
@@ -90,10 +90,24 @@ impl GameState {
         let state = self.ship(ship).expect("exclusive task-force ship exists");
         let location = state.location;
         let nation = state.nation;
-        self.create_task_force(location, nation, ship)
+        self.create_force_from_loose_ship(location, nation, ship)
     }
 
+    /// The first ship of a mission, like its companions, may already be
+    /// assigned. Detach it and update its old flagship before transferring it.
     pub(super) fn create_task_force(
+        &mut self,
+        location: OceanZoneId,
+        nation: NationId,
+        ship: ShipId,
+    ) -> TaskForceId {
+        if let Some(previous) = self.task_force_of_ship(ship) {
+            self.remove_ship_from_force(ship, previous);
+        }
+        self.create_force_from_loose_ship(location, nation, ship)
+    }
+
+    fn create_force_from_loose_ship(
         &mut self,
         location: OceanZoneId,
         nation: NationId,

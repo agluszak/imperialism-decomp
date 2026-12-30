@@ -1855,6 +1855,53 @@ fn report_ids_preserve_their_province_or_zone() {
 }
 
 #[test]
+fn merchant_report_rows_keep_their_ship_or_commodity_identity_on_load() {
+    let mut save = parse_fixture(RETAIL_FIXTURE);
+    let row = |resource_type, detail_identity| LegacyBattleReportChild {
+        resource_type,
+        stock_or_required: 1,
+        name: String::new(),
+        strength_bucket: 0,
+        detail_identity,
+    };
+    save.army_reports = vec![LegacyBattleReport {
+        participant_index: 0,
+        displayed_participant: 0,
+        kind: 2,
+        node_id: 0,
+        sides: [0, 1].map(|nation| LegacyBattleReportSide {
+            nation,
+            name: String::new(),
+            overlay: String::new(),
+            children: if nation == 0 {
+                vec![row(3, BATTLE_REPORT_NAVY_IDENTITY)]
+            } else {
+                vec![
+                    row(1, BATTLE_REPORT_RUPT_IDENTITY),
+                    row(1, BATTLE_REPORT_MERC_IDENTITY),
+                    row(1, BATTLE_REPORT_ITEM_IDENTITY),
+                ]
+            },
+        }),
+    }];
+    let loaded = load_game_from_bytes(&save.to_bytes(), game_context()).unwrap();
+    let sides = &loaded.game.battle_reports()[0].sides;
+    assert_eq!(
+        sides[BattleReportSideSlot::Left].children[0].kind,
+        BattleReportUnitKind::Ship(ShipType::Frigate)
+    );
+    let goods = BattleReportUnitKind::Resource(ResourceKind::Wool);
+    assert_eq!(
+        sides[BattleReportSideSlot::Right]
+            .children
+            .iter()
+            .map(|row| row.kind)
+            .collect::<Vec<_>>(),
+        [goods, BattleReportUnitKind::Ship(ShipType::Trader), goods]
+    );
+}
+
+#[test]
 fn retained_battle_report_sides_keep_captions_through_load_and_resave() {
     let mut save = parse_fixture(RETAIL_FIXTURE);
     let report = |kind, node_id, label: &str| LegacyBattleReport {
