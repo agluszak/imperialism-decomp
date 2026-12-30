@@ -59,7 +59,7 @@ impl TownState {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct CityState {
     pub orders: CityOrders,
     pub tasks: Vec<CityTaskState>,
@@ -137,31 +137,7 @@ impl CityState {
 
     /// A protectorate keeps its nation slot but has no productive city.
     pub fn inactive() -> Self {
-        Self {
-            orders: CityOrders::default(),
-            tasks: Vec::new(),
-            transport_requests: Vec::new(),
-            power_plant_upgrade_queued: false,
-            food_substitution_count: 0,
-            starvation_population_loss: 0,
-            serialized_state: 0,
-            phase_counter: 0,
-            military_recruit_count_by_kind: MilitaryUnitTable::default(),
-            civilian_recruit_count_by_kind: CivilianUnitTable::default(),
-            ship_order_count_by_type: ShipTypeTable::default(),
-            rolling_item_production_score: 0,
-            low_production: false,
-            low_stock: false,
-            reserved_by_type: ResourceTable::default(),
-            power_available: 0,
-            stockpile: Stockpile::default(),
-            production_orders: ProductionTable::default(),
-            production_accum: ProductionTable::default(),
-            population_growth_penalty_ticks: 0,
-            unmet_resource_retries: ResourceTable::default(),
-            consumed_production_input_by_type: ResourceTable::default(),
-            population: PopulationState::from_labor(LaborPool::default()),
-        }
+        Self::default()
     }
 }
 
