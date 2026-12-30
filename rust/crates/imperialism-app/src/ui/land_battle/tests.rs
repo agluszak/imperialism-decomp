@@ -235,8 +235,7 @@ fn bind_test_visuals(
 fn help_and_unfinished_actions_ignore_prior_sea_reports() {
     for participant in [None, Some(BattleReportSideSlot::Left)] {
         let report = BattleReport {
-            kind: BattleReportKind::SeaBattle,
-            location: BattleReportLocation::Zone(OceanZoneId::new(0)),
+            kind: BattleReportKind::SeaBattle(OceanZoneId::new(0)),
             participant,
             displayed_side: BattleReportSideSlot::Left,
             sides: BattleReportSideTable::from_array([0, 1].map(|index| BattleReportSide {

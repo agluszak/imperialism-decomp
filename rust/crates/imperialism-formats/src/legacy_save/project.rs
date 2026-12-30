@@ -1605,12 +1605,7 @@ fn country_common(country: &LegacyCountryBase) -> LoadResult<NationCommonState> 
 }
 
 fn battle_report(report: &LegacyBattleReport) -> Option<(BattleReport, BattleReportText)> {
-    let kind = BattleReportKind::from_retail(report.kind)?;
-    let location = if kind.is_land() {
-        BattleReportLocation::Province(ProvinceId::try_new(report.node_id as u16)?)
-    } else {
-        BattleReportLocation::Zone(OceanZoneId::new(report.node_id as u16))
-    };
+    let kind = battle_report_kind_from_retail(report.kind, report.node_id)?;
     let text =
         BattleReportText::from_array(report.sides.each_ref().map(|side| BattleReportSideText {
             name: side.name.clone(),
@@ -1621,7 +1616,6 @@ fn battle_report(report: &LegacyBattleReport) -> Option<(BattleReport, BattleRep
         displayed_side: BattleReportSideSlot::from_retail(report.displayed_participant)
             .unwrap_or(BattleReportSideSlot::Left),
         kind,
-        location,
         sides: BattleReportSideTable::from_array([
             battle_report_side(&report.sides[0], kind)?,
             battle_report_side(&report.sides[1], kind)?,
@@ -1641,15 +1635,13 @@ fn battle_report_side(
             let value = u8::try_from(child.resource_type).ok()?;
             Some(BattleReportUnit {
                 kind: match kind {
-                    BattleReportKind::LandBattle
-                    | BattleReportKind::PreemptedLandBattle
-                    | BattleReportKind::UncontestedTakeover => {
+                    BattleReportKind::Land(..) => {
                         BattleReportUnitKind::Military(MilitaryUnitKind::from_index(value)?)
                     }
-                    BattleReportKind::SeaBattle => {
+                    BattleReportKind::SeaBattle(_) => {
                         BattleReportUnitKind::Ship(ShipType::from_index(value)?)
                     }
-                    BattleReportKind::MerchantInterception => {
+                    BattleReportKind::MerchantInterception(_) => {
                         BattleReportUnitKind::Resource(ResourceKind::from_index(value)?)
                     }
                 },

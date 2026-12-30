@@ -358,8 +358,8 @@ mod tests {
     fn loaded_report_captions_survive_a_resave_but_expire_when_orders_are_accepted() {
         use crate::ui::{BattleReportPresentation, GamePreferences, test_support};
         use imperialism_core::{
-            BattleReport, BattleReportKind, BattleReportLocation, BattleReportSide,
-            BattleReportSideSlot, BattleReportSideTable, GameState, ProvinceId,
+            BattleReport, BattleReportKind, BattleReportSide, BattleReportSideSlot,
+            BattleReportSideTable, GameState, LandBattleOutcome, ProvinceId,
         };
         use imperialism_formats::{BattleReportSideText, BattleReportText};
 
@@ -367,8 +367,7 @@ mod tests {
         parts.battle_reports = vec![BattleReport {
             participant: Some(BattleReportSideSlot::Left),
             displayed_side: BattleReportSideSlot::Left,
-            kind: BattleReportKind::LandBattle,
-            location: BattleReportLocation::Province(ProvinceId::new(21)),
+            kind: BattleReportKind::Land(ProvinceId::new(21), LandBattleOutcome::Fought),
             sides: BattleReportSideTable::from_array([0, 1].map(|id| BattleReportSide {
                 nation: NationId::new(id),
                 children: vec![],

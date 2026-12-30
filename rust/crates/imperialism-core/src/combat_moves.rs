@@ -116,7 +116,7 @@ impl GameState {
         // `ApplyPostBattleStackOutcomeAndGrowUnitMeters` (0x004a5ca0) builds the land
         // battle record before redistributing stacks.
         self.append_land_battle_report(
-            BattleReportKind::LandBattle,
+            LandBattleOutcome::Fought,
             battle.province,
             battle.attacker_nation,
             battle.defender_nation,
@@ -293,7 +293,7 @@ impl GameState {
             // builds a preempted report (`sideWonFlag=0`) then relocates the stack.
             let defender = cached_owner.expect("preempted stack has a province owner");
             self.append_land_battle_report(
-                BattleReportKind::PreemptedLandBattle,
+                LandBattleOutcome::Preempted,
                 stack.dest,
                 stack.owner,
                 defender,
@@ -317,7 +317,7 @@ impl GameState {
 
         let defender = cached_owner.expect("uncontested takeover has a province owner");
         self.append_land_battle_report(
-            BattleReportKind::UncontestedTakeover,
+            LandBattleOutcome::UncontestedTakeover,
             stack.dest,
             stack.owner,
             defender,
