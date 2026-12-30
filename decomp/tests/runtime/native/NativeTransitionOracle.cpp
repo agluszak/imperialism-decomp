@@ -40,6 +40,7 @@ protected:
       return;
     }
 
+    RunState().SetCapture("native_case", json_value_init_string(nativeCase->name));
     RuntimeActionResult result = nativeCase->run(transition);
     if (!result.Succeeded()) {
       FailScenarioText((LPCSTR)result.FailureMessage());
