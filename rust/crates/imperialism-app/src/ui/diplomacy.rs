@@ -10,7 +10,9 @@ use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_native_game_screen_nav};
 use super::generated;
 use super::hover_help::HoverHelpText;
-use super::linger::{Minister, MinisterHeading, bind_linger_dialog, queue_screen_notice, spawn_linger_dialog};
+use super::linger::{
+    Minister, MinisterHeading, bind_linger_dialog, queue_screen_notice, spawn_linger_dialog,
+};
 use super::retail::raster::IndexedRasterExt;
 use super::retail::resources::ResourceKindRetailResources;
 use super::retail::{RetailTextAssets, RetailTree, RetailView};
