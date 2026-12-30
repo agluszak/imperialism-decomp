@@ -259,8 +259,11 @@ impl Battle {
         if self.sides[side].units.len() > free {
             self.prune_to(side, free);
         }
-        retail_sort(&mut self.sides[side].units, rng, |a, b| {
-            compare_deploy_priority(&self.units[a], &self.units[b])
+        const PRIORITY: TacticalCombatClassTable<i16> =
+            TacticalCombatClassTable::from_array([1, 0, 2, 0, 0]);
+        let priority = |idx: usize| PRIORITY[AI_CLASS[self.units[idx].unit_type]];
+        rng.sort_by(&mut self.sides[side].units, |a, b| {
+            priority(b).cmp(&priority(a))
         });
         for index in 0..self.sides[side].units.len() {
             let idx = self.sides[side].units[index];
@@ -368,8 +371,19 @@ impl Battle {
         self.retire_undeployed(BattleSide::Attacker);
         self.retire_undeployed(BattleSide::Defender);
 
-        retail_sort(&mut self.records, rng, |a, b| {
-            compare_turn_order(&self.units[a], &self.units[b])
+        let initiative = |idx: usize| {
+            let unit = &self.units[idx];
+            (
+                unit.base_action_points(),
+                unit.quality,
+                unit.initiative_roll,
+            )
+        };
+        rng.sort_by(&mut self.records, |a, b| {
+            // Different units with tied rolls compare as greater in retail.
+            initiative(b)
+                .cmp(&initiative(a))
+                .then(std::cmp::Ordering::Greater)
         });
         self.selected = self.records.last().copied();
         self.live = true;
@@ -470,106 +484,5 @@ fn classify_city_gate_terrain(state: &GameState, province: ProvinceId) -> i32 {
         1
     } else {
         0
-    }
-}
-
-fn compare_deploy_priority(a: &TacUnit, b: &TacUnit) -> i16 {
-    const PRIORITY: TacticalCombatClassTable<i16> =
-        TacticalCombatClassTable::from_array([1, 0, 2, 0, 0]);
-    let priority_a = PRIORITY[AI_CLASS[a.unit_type]];
-    let priority_b = PRIORITY[AI_CLASS[b.unit_type]];
-    if priority_a < priority_b {
-        1
-    } else {
-        -i16::from(priority_a != priority_b)
-    }
-}
-
-fn compare_turn_order(a: &TacUnit, b: &TacUnit) -> i16 {
-    let ap_a = a.base_action_points();
-    let ap_b = b.base_action_points();
-    if ap_b < ap_a {
-        return -1;
-    }
-    if ap_b > ap_a {
-        return 1;
-    }
-    if b.quality < a.quality {
-        return -1;
-    }
-    if b.quality > a.quality {
-        return 1;
-    }
-    i16::from(a.initiative_roll <= b.initiative_roll) * 2 - 1
-}
-
-fn retail_sort(list: &mut [usize], rng: &mut RetailCrtRng, cmp: impl Fn(usize, usize) -> i16) {
-    if !list.is_empty() {
-        // TSortedList comparators return 0 for the same object; without that, Hoare
-        // partition can return `hi` unchanged and QuickSort(lo, hi) never shrinks.
-        retail_quicksort(list, 1, list.len() as i32, rng, &|a, b| {
-            if a == b { 0 } else { cmp(a, b) }
-        });
-    }
-}
-
-fn retail_quicksort(
-    list: &mut [usize],
-    lo: i32,
-    hi: i32,
-    rng: &mut RetailCrtRng,
-    cmp: &impl Fn(usize, usize) -> i16,
-) {
-    if lo < hi {
-        let pivot = retail_partition(list, lo, hi, rng, cmp);
-        retail_quicksort(list, lo, pivot, rng, cmp);
-        retail_quicksort(list, pivot + 1, hi, rng, cmp);
-    }
-}
-
-fn retail_partition(
-    list: &mut [usize],
-    lo: i32,
-    hi: i32,
-    rng: &mut RetailCrtRng,
-    cmp: &impl Fn(usize, usize) -> i16,
-) -> i32 {
-    let mut pivot_ordinal = lo;
-    if lo != hi {
-        pivot_ordinal = rng.next_rand() % (hi - lo).abs() + lo;
-    }
-    list.swap((lo - 1) as usize, (pivot_ordinal - 1) as usize);
-    retail_partition_core(list, lo, hi, cmp)
-}
-
-fn retail_partition_core(
-    list: &mut [usize],
-    lo: i32,
-    hi: i32,
-    cmp: &impl Fn(usize, usize) -> i16,
-) -> i32 {
-    if lo >= hi {
-        return hi;
-    }
-    let pivot = list[(lo - 1) as usize];
-    let mut below = lo - 1;
-    let mut above = hi + 1;
-    loop {
-        loop {
-            above -= 1;
-            if cmp(pivot, list[(above - 1) as usize]) > -1 {
-                break;
-            }
-        }
-        loop {
-            below += 1;
-            if cmp(pivot, list[(below - 1) as usize]) < 1 {
-                break;
-            }
-        }
-        if above <= below {
-            return above;
-        }
-        list.swap((below - 1) as usize, (above - 1) as usize);
     }
 }

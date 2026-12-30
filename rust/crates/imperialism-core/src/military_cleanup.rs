@@ -613,7 +613,14 @@ impl GameState {
             .iter()
             .filter_map(|(&id, mission)| (mission.nation == nation).then_some(id))
             .collect();
-        retail_sort_missions(&mut sorted_ids, &self.missions, &mut self.rng);
+        self.rng.crt_rand.sort_by(&mut sorted_ids, |a, b| {
+            let (left, right) = (&self.missions[&a], &self.missions[&b]);
+            left.state.cmp(&right.state).then_with(|| {
+                mission_efficiency(right)
+                    .partial_cmp(&mission_efficiency(left))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+        });
         // Group the nation queues stably, ranking only the nation being reassessed.
         self.missions.sort_by_cached_key(|id, mission| {
             (
@@ -1054,80 +1061,6 @@ fn normalized_industry_action_cost(
         NavyPriorityComponent::Industry => {
             i32::from(ship_order_costs(ship_type).arms) * 100 / baseline
         }
-    }
-}
-
-fn retail_sort_missions(
-    ids: &mut [MissionId],
-    missions: &indexmap::IndexMap<MissionId, MissionState>,
-    rng: &mut RngState,
-) {
-    fn compare(left: &MissionState, right: &MissionState) -> i16 {
-        if right.state < left.state {
-            return 1;
-        }
-        if left.state < right.state {
-            return -1;
-        }
-        let left_ratio = mission_efficiency(left);
-        let right_ratio = mission_efficiency(right);
-        if left_ratio < right_ratio {
-            1
-        } else if right_ratio < left_ratio {
-            -1
-        } else {
-            0
-        }
-    }
-
-    fn partition(
-        ids: &mut [MissionId],
-        missions: &indexmap::IndexMap<MissionId, MissionState>,
-        lo: i32,
-        hi: i32,
-        rng: &mut RngState,
-    ) -> i32 {
-        let pivot_ordinal = rng.next_crt_rand() % (hi - lo).abs() + lo;
-        ids.swap((lo - 1) as usize, (pivot_ordinal - 1) as usize);
-        let pivot = ids[(lo - 1) as usize];
-        let mut below = lo - 1;
-        let mut above = hi + 1;
-        loop {
-            loop {
-                above -= 1;
-                if compare(&missions[&pivot], &missions[&ids[(above - 1) as usize]]) > -1 {
-                    break;
-                }
-            }
-            loop {
-                below += 1;
-                if compare(&missions[&pivot], &missions[&ids[(below - 1) as usize]]) < 1 {
-                    break;
-                }
-            }
-            if above <= below {
-                return above;
-            }
-            ids.swap((below - 1) as usize, (above - 1) as usize);
-        }
-    }
-
-    fn quick_sort(
-        ids: &mut [MissionId],
-        missions: &indexmap::IndexMap<MissionId, MissionState>,
-        lo: i32,
-        hi: i32,
-        rng: &mut RngState,
-    ) {
-        if lo < hi {
-            let pivot = partition(ids, missions, lo, hi, rng);
-            quick_sort(ids, missions, lo, pivot, rng);
-            quick_sort(ids, missions, pivot + 1, hi, rng);
-        }
-    }
-
-    if !ids.is_empty() {
-        quick_sort(ids, missions, 1, ids.len() as i32, rng);
     }
 }
 
