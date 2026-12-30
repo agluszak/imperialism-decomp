@@ -11,9 +11,8 @@ mod tree;
 #[cfg(test)]
 pub(super) use assets::stub_picture;
 pub(super) use assets::{
-    RetailPictureHandles, RetailTextAssets, RetailUiAssets, apply_index_transparency,
-    load_template_picture, load_template_transparent_picture, select_map_art,
-    template_palette_color,
+    RetailPictureHandles, RetailTextAssets, RetailUiAssets, load_template_picture,
+    load_template_transparent_picture, select_map_art, template_palette_color,
 };
 pub(super) use primitives::{
     absolute_bounds, absolute_node, retail_background_color, retail_node, retail_padding,

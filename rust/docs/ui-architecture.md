@@ -99,6 +99,20 @@ Keyboard shortcuts and held arrows can bypass Bevy picking. Use
 to respect open modals and pending transitions. Use `window_control_accepts_input`
 for controls inside a modal so only the foreground window accepts input.
 
+## City buildings
+
+The city canvas keeps the recovered draw order, hit masks and sprite
+entities together. Hover reads the current cursor. A click uses the
+position from Bevy's hit event and tests the same masks in reverse draw
+order. A hidden building can still be a construction site. Resolve the
+clicked slot against the live windows and foreground modal when applying
+the request, so one facility opens at most one production window.
+
+Use the retail picture cache for static sprites. A building's color key
+comes from the bottom-left palette index. Animation strips depend on
+neighboring buildings, so apply their overlaps to the indexed pixels
+before creating the screen's image.
+
 ## Strategic map orders
 
 `StrategicMapSession` owns the camera and the current `StrategicSelection`.
