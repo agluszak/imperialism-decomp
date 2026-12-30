@@ -25,7 +25,13 @@ pub enum RetailPictureError {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 enum RetailImageKey {
     Opaque(PictureId),
-    Transparent(PictureId, u8),
+    Transparent(PictureId, ColorKey),
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+enum ColorKey {
+    Index(u8),
+    BottomLeft,
 }
 
 #[derive(Resource, Default)]
@@ -82,30 +88,6 @@ pub(crate) struct RetailUiAssets<'w> {
         Option<Res<'w, crate::ui::linger::AlternateInteriorMinister>>,
 }
 
-pub fn apply_index_transparency(image: &mut Image, indexed: &IndexedPicture, index: u8) -> bool {
-    let width = image.width() as usize;
-    let height = image.height() as usize;
-    let Some(pixels) = image.data.as_mut() else {
-        return false;
-    };
-    if width == 0
-        || height == 0
-        || indexed.width as usize != width
-        || indexed.height as usize != height
-        || pixels.len() != width * height * 4
-        || indexed.pixels.len() != width * height
-    {
-        return false;
-    }
-    let (rgba, _) = pixels.as_chunks_mut::<4>();
-    for (pixel, &palette_index) in rgba.iter_mut().zip(&indexed.pixels) {
-        if palette_index == index {
-            pixel[3] = 0;
-        }
-    }
-    true
-}
-
 impl RetailAssetsResource {
     pub(crate) fn fill_brackets(&self, template: &str, args: &[&str]) -> String {
         self.assets().language().fill_brackets(template, args)
@@ -156,52 +138,34 @@ impl RetailUiAssets<'_> {
             .expect("application-owned image handle remains loaded") = image;
     }
 
-    /// Soft-fail picture load for cases where retail itself tolerates a missing bitmap.
-    fn try_picture(&mut self, picture_id: PictureId) -> Result<Handle<Image>, RetailPictureError> {
-        load_retail_image(
-            RetailImageKey::Opaque(picture_id),
-            &self.text.retail_assets,
-            &mut self.images,
-            &mut self.handles,
-        )
-    }
-
     pub fn picture(&mut self, picture_id: PictureId) -> Handle<Image> {
-        self.try_picture(picture_id)
-            .unwrap_or_else(|error| panic!("retail picture {picture_id} must load: {error}"))
+        self.load_picture(RetailImageKey::Opaque(picture_id))
     }
 
-    pub fn transformed_picture(
-        &mut self,
-        picture_id: PictureId,
-        transform: impl FnOnce(&mut Image),
-    ) -> Handle<Image> {
-        let handle = self.picture(picture_id);
-        let mut image = self
-            .images
-            .get(&handle)
-            .expect("picture handle was just resolved")
-            .clone();
-        transform(&mut image);
-        self.images.add(image)
+    pub fn keyed_picture(&mut self, picture_id: PictureId, index: u8) -> Handle<Image> {
+        self.load_picture(RetailImageKey::Transparent(
+            picture_id,
+            ColorKey::Index(index),
+        ))
     }
 
-    pub fn keyed_picture(
-        &mut self,
-        picture_id: PictureId,
-        transparent_palette_index: u8,
-    ) -> Handle<Image> {
+    /// The retail building sprites use the first pixel of the bottom row
+    /// as their key. Resolve it only on a cache miss, from the same DIB.
+    pub fn bottom_left_keyed_picture(&mut self, picture_id: PictureId) -> Handle<Image> {
+        self.load_picture(RetailImageKey::Transparent(
+            picture_id,
+            ColorKey::BottomLeft,
+        ))
+    }
+
+    fn load_picture(&mut self, key: RetailImageKey) -> Handle<Image> {
         load_retail_image(
-            RetailImageKey::Transparent(picture_id, transparent_palette_index),
+            key,
             &self.text.retail_assets,
             &mut self.images,
             &mut self.handles,
         )
-        .unwrap_or_else(|error| {
-            panic!(
-                "retail keyed picture {picture_id}/{transparent_palette_index} must load: {error}"
-            )
-        })
+        .unwrap_or_else(|error| panic!("retail picture {key:?} must load: {error}"))
     }
 }
 
@@ -219,13 +183,17 @@ fn load_retail_image(
             let bytes = retail_assets.assets().picture(picture_id)?;
             decode_retail_picture(picture_id, &bytes)?
         }
-        RetailImageKey::Transparent(picture_id, palette_index) => {
+        RetailImageKey::Transparent(picture_id, color_key) => {
             // Decode the indexed DIB once into the UI image instead of applying an
             // alpha mask to Bevy's BMP decoder output. The latter has a distinct
             // scanline layout for some retail DIBs, so its index rows can diverge
             // from the visible RGBA rows (notably atlas 0xee2).
             let indexed = retail_assets.assets().indexed_picture(picture_id)?;
-            indexed.to_keyed_image(retail_assets.assets().default_dib_palette(), palette_index)
+            let index = match color_key {
+                ColorKey::Index(index) => index,
+                ColorKey::BottomLeft => indexed.bottom_left_index(),
+            };
+            indexed.to_keyed_image(retail_assets.assets().default_dib_palette(), index)
         }
     };
     let handle = images.add(image);
@@ -260,7 +228,7 @@ pub(in crate::ui) fn load_template_transparent_picture(
 ) -> bevy::ecs::error::Result<Handle<Image>> {
     load_template_image(
         context,
-        RetailImageKey::Transparent(picture_id, palette_index),
+        RetailImageKey::Transparent(picture_id, ColorKey::Index(palette_index)),
     )
 }
 
@@ -296,7 +264,6 @@ mod tests {
     use super::*;
 
     use bevy::ecs::system::SystemState;
-    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
@@ -329,23 +296,20 @@ mod tests {
     fn index_transparency_does_not_key_an_equal_rgb_entry() {
         let indexed = IndexedPicture {
             width: 2,
-            height: 1,
-            pixels: vec![0x10, 0x11],
+            height: 2,
+            pixels: vec![0x11, 0x10, 0x10, 0x11],
         };
-        let mut image = Image::new(
-            Extent3d {
-                width: 2,
-                height: 1,
-                depth_or_array_layers: 1,
-            },
-            TextureDimension::D2,
-            vec![0xff, 0, 0xff, 0xff, 0xff, 0, 0xff, 0xff],
-            TextureFormat::Rgba8UnormSrgb,
-            RenderAssetUsages::default(),
-        );
-
-        assert!(apply_index_transparency(&mut image, &indexed, 0x10));
-        assert_eq!(image.data.as_ref().unwrap()[3], 0);
-        assert_eq!(image.data.as_ref().unwrap()[7], 0xff);
+        // All palette entries have identical RGB. The selected index alone
+        // controls transparency, including when it comes from the bottom row.
+        let image = indexed.to_keyed_image(&DibPalette::default(), indexed.bottom_left_index());
+        let alpha: Vec<_> = image
+            .data
+            .unwrap()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| p[3])
+            .collect();
+        assert_eq!(alpha, [0xff, 0, 0, 0xff]);
     }
 }

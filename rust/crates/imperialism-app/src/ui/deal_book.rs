@@ -1199,9 +1199,6 @@ mod tests {
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn history_and_tab_images_survive_paging_hover_and_category_changes() -> anyhow::Result<()> {
         use crate::ui::{insert_game_session_world, test_support};
-        use bevy::camera::NormalizedRenderTarget;
-        use bevy::picking::backend::HitData;
-        use bevy::picking::pointer::{Location, PointerId};
         let mut parts = test_support::beginning_of_game_parts();
         let majors = MajorNationTable::from_fn(|nation| {
             let mut major = parts.nations.major(nation).clone();
@@ -1265,28 +1262,8 @@ mod tests {
         assert_eq!(overlay(&app), Some(tab_band(1)));
 
         // The click hit, rather than the previous hover, selects the tab.
-        app.world_mut().trigger(PointerClick {
-            entity: tabs,
-            pointer: Pointer::new(
-                PointerId::Mouse,
-                Location {
-                    target: NormalizedRenderTarget::None {
-                        width: 640,
-                        height: 480,
-                    },
-                    position: Vec2::ZERO,
-                },
-            ),
-            button: PointerButton::Primary,
-            hit: HitData::new(
-                Entity::PLACEHOLDER,
-                0.0,
-                Some(Vec3::new(0.0, -0.49, 0.0)),
-                None,
-            ),
-            duration: std::time::Duration::ZERO,
-            count: 1,
-        });
+        app.world_mut()
+            .trigger(test_support::primary_click(tabs, Vec2::new(0.0, -0.49)));
         app.world_mut()
             .entity_mut(tabs)
             .insert(RelativeCursorPosition::default());

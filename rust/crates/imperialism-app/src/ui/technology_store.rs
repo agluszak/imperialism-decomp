@@ -2,19 +2,19 @@ use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_management_nav};
 use super::generated;
 use super::hover_help::HoverHelpText;
-use super::linger::{bind_linger_dialog, spawn_linger_dialog};
+use super::linger::{bind_linger_dialog, queue_screen_notice};
 use super::map_help;
 use super::retail::resources::TechnologyRetailResources;
 use super::retail::{
     RetailTextAssets, RetailTree, RetailUiAssets, absolute_bounds, retail_text_style,
 };
-use super::session::{GameSession, screen_accepts_input};
+use super::session::{GameSession, ScreenAction, bind_screen_action};
 use super::widgets::{EnabledControls, bind_paged_rows, retail_picture_swap};
-use super::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};
+use super::window::{bind_modal_keys, dismiss_on_activate, queue_screen_menu};
 use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
-use bevy::ui_widgets::{Activate, Button};
+use bevy::ui_widgets::Button;
 use imperialism_core::{
     ManagementScreen, Technology, TechnologyOffer, TechnologyResearchRejection,
 };
@@ -25,13 +25,10 @@ const TECHNOLOGIES_PER_PAGE: usize = 6;
 #[derive(Component)]
 struct TechnologyStoreRoot;
 
-#[derive(Component)]
-struct TechnologyRow(Technology);
-
-#[derive(Component, PartialEq, Eq)]
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
 enum TechnologyAction {
-    Purchase,
-    History,
+    Purchase(Technology),
+    History(Technology),
 }
 
 #[derive(Component)]
@@ -44,16 +41,14 @@ pub(crate) struct TechnologyStorePlugin;
 
 impl Plugin for TechnologyStorePlugin {
     fn build(&self, app: &mut App) {
-        app.add_observer(
-            on_technology_action.run_if(
-                in_state(AppState::TechnologyStore)
-                    .and_then(resource_exists::<GameSession>)
-                    .and_then(screen_accepts_input()),
-            ),
-        )
-        .add_systems(
+        app.add_systems(
             OnEnter(AppState::TechnologyStore),
-            (spawn_technology_store, bind_technology_store).chain(),
+            (
+                spawn_technology_store,
+                bind_technology_store,
+                bind_technology_buttons,
+            )
+                .chain(),
         )
         .add_systems(
             Update,
@@ -87,10 +82,9 @@ fn bind_technology_store(
         |i| assets.get_string(0x2730, i),
     );
     bind_game_status_display(&mut commands, &assets, root, &tree);
-    commands
-        .entity(tree.find(root, fourcc!("quer")))
-        .remove::<InteractionDisabled>()
-        .observe(on_technology_help.run_if(screen_accepts_input()));
+    let help = tree.find(root, fourcc!("quer"));
+    commands.entity(help).remove::<InteractionDisabled>();
+    bind_screen_action(&mut commands, help, on_technology_help);
 
     let page = tree.find(root, fourcc!("page"));
     nodes
@@ -108,9 +102,7 @@ fn bind_technology_store(
         let y = (index % TECHNOLOGIES_PER_PAGE) as f32 * 63.0;
         let year = 1815 + i32::from(research.scheduled_unlock_turn_by_technology[technology]) / 4;
         let scene = technology_row_scene(&assets, y, technology, year, offer);
-        commands
-            .spawn_scene(scene)
-            .insert((ChildOf(page), TechnologyRow(technology)));
+        commands.spawn_scene(scene).insert(ChildOf(page));
     }
     bind_paged_rows(&mut commands, root, [page], TECHNOLOGIES_PER_PAGE);
 }
@@ -144,7 +136,7 @@ fn technology_row_scene(
     let purchase = purchase_help(offer, assets).map(|help| {
         bsn! {
             Button
-            template(|_context| Ok(TechnologyAction::Purchase))
+            template(move |_context| Ok(TechnologyAction::Purchase(technology)))
             template(move |_context| Ok(help.clone()))
             @retail_picture_swap(0x08ff, 0x0900)
         }
@@ -154,7 +146,7 @@ fn technology_row_scene(
         Children [
             @absolute_bounds(0, 0, 64, 63)
             Button
-            template(|_context| Ok(TechnologyAction::History))
+            template(move |_context| Ok(TechnologyAction::History(technology)))
             template(move |_context| Ok(history_help.clone()))
             @retail_picture_swap(picture, active_picture)
             --
@@ -172,35 +164,44 @@ fn technology_row_scene(
     }
 }
 
+fn bind_technology_buttons(
+    mut commands: Commands,
+    buttons: Query<Entity, Added<TechnologyAction>>,
+) {
+    for button in &buttons {
+        bind_screen_action(&mut commands, button, on_technology_action);
+    }
+}
+
 fn on_technology_action(
-    activate: On<Activate>,
+    activate: On<ScreenAction>,
+    If(mut session): If<ResMut<GameSession>>,
     buttons: Query<(&TechnologyAction, &ChildOf)>,
-    rows: Query<(&TechnologyRow, &Visibility)>,
-    enabled: EnabledControls,
+    rows: EnabledControls,
     mut purchases: Query<(&mut Text, &mut HoverHelpText)>,
-    mut session: ResMut<GameSession>,
     assets: Res<RetailAssetsResource>,
     mut commands: Commands,
 ) {
-    let Ok((action, parent)) = buttons.get(activate.entity) else {
-        return;
-    };
+    let (&action, parent) = buttons
+        .get(activate.entity)
+        .expect("bound technology button");
     // A turn updates the row immediately. Inherited visibility on its
     // focused button may still belong to the previous frame.
-    let (&TechnologyRow(technology), visibility) =
-        rows.get(parent.parent()).expect("technology row");
-    if *visibility == Visibility::Hidden || !enabled.contains(activate.entity) {
+    if !rows.contains(parent.parent()) {
         return;
     }
-    if matches!(action, TechnologyAction::History) {
-        spawn_modal_window(
-            &mut commands,
-            generated::techstore_2370(),
-            TechnologyHistoryRoot(technology),
-            AppState::TechnologyStore,
-        );
-        return;
-    }
+    let technology = match action {
+        TechnologyAction::History(technology) => {
+            queue_screen_menu(
+                &mut commands,
+                generated::techstore_2370(),
+                TechnologyHistoryRoot(technology),
+                AppState::TechnologyStore,
+            );
+            return;
+        }
+        TechnologyAction::Purchase(technology) => technology,
+    };
     let (mut caption, mut help) = purchases.get_mut(activate.entity).expect("research button");
     let nation = session.active_major_nation();
     // Rejecting a purchase leaves gameplay and every displayed row unchanged.
@@ -215,7 +216,7 @@ fn on_technology_action(
             *help = purchase_help(offer, &assets).expect("a toggle returns a purchase or refund");
         }
         Err(TechnologyResearchRejection::InsufficientFunds) => {
-            spawn_linger_dialog(
+            queue_screen_notice(
                 &mut commands,
                 TechnologyNoticeRoot,
                 AppState::TechnologyStore,
@@ -307,7 +308,7 @@ fn offer_text(offer: TechnologyOffer, assets: &RetailAssetsResource) -> String {
     }
 }
 
-fn on_technology_help(_activate: On<Activate>, mut commands: Commands) {
+fn on_technology_help(_activate: On<ScreenAction>, mut commands: Commands) {
     map_help::spawn_technology(&mut commands);
 }
 
@@ -318,17 +319,22 @@ mod tests {
     use crate::ui::{self, test_support, window::ModalWindow};
     use bevy::ecs::system::RunSystemOnce;
     use bevy::ui::Pressed;
+    use bevy::ui_widgets::Activate;
     use imperialism_core::{GameState, MajorNationId, TechnologyResearchStatus};
 
-    fn button(app: &mut App, tech: Technology, action: TechnologyAction) -> Option<Entity> {
+    fn store_app(game: &GameState) -> anyhow::Result<App> {
+        let mut app = test_support::retail_app(AppState::TechnologyStore)?;
+        ui::insert_game_session_world(app.world_mut(), game.clone());
+        app.add_plugins(TechnologyStorePlugin);
+        app.update();
+        Ok(app)
+    }
+
+    fn button(app: &mut App, action: TechnologyAction) -> Option<Entity> {
         app.world_mut()
-            .query::<(Entity, &TechnologyAction, &ChildOf)>()
+            .query::<(Entity, &TechnologyAction)>()
             .iter(app.world())
-            .find(|(_, kind, parent)| {
-                **kind == action
-                    && app.world().get::<TechnologyRow>(parent.parent()).unwrap().0 == tech
-            })
-            .map(|(id, _, _)| id)
+            .find_map(|(id, kind)| (*kind == action).then_some(id))
     }
 
     #[test]
@@ -343,12 +349,9 @@ mod tests {
         parts.technology.research_status_by_nation[nation][tech] =
             TechnologyResearchStatus::NotStarted;
         let game = GameState::from_parts(parts);
-        let mut app = test_support::retail_app(AppState::TechnologyStore)?;
-        ui::insert_game_session_world(app.world_mut(), game.clone());
-        app.add_plugins(TechnologyStorePlugin);
-        app.update();
-        let purchase = button(&mut app, tech, TechnologyAction::Purchase).unwrap();
-        let history = button(&mut app, tech, TechnologyAction::History).unwrap();
+        let mut app = store_app(&game)?;
+        let purchase = button(&mut app, TechnologyAction::Purchase(tech)).unwrap();
+        let history = button(&mut app, TechnologyAction::History(tech)).unwrap();
         let row = app.world().get::<ChildOf>(purchase).unwrap().parent();
         let root = app
             .world_mut()
@@ -383,6 +386,15 @@ mod tests {
             app.world().get::<Visibility>(row),
             Some(&Visibility::Inherited)
         );
+        for (disabled, entity) in [(row, purchase), (history, history), (purchase, purchase)] {
+            let world = app.world_mut();
+            world.entity_mut(disabled).insert(InteractionDisabled);
+            world.trigger(Activate { entity });
+            world.flush();
+            assert!(modals.iter(world).next().is_none());
+            assert_eq!(world.resource::<GameSession>().game, game);
+            world.entity_mut(disabled).remove::<InteractionDisabled>();
+        }
         for entity in [history, purchase] {
             let idle = app.world().get::<ImageNode>(entity).unwrap().image.clone();
             app.world_mut().entity_mut(entity).insert(Pressed);
@@ -421,6 +433,62 @@ mod tests {
 
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn history_and_funds_notices_block_same_flush_refunds_and_page_turns() -> anyhow::Result<()> {
+        let mut parts = test_support::beginning_of_game_parts();
+        let nation = MajorNationId::from_nation(parts.turn.active_nation).unwrap();
+        let expensive = Technology::InternalCombustion;
+        let pending = Technology::ImprovedRangeFinding;
+        for tech in Technology::all() {
+            parts.technology.global_unlocks_by_technology[tech] = true;
+            parts.technology.research_status_by_nation[nation][tech] =
+                TechnologyResearchStatus::Researched;
+        }
+        let status = &mut parts.technology.research_status_by_nation[nation];
+        status[expensive] = TechnologyResearchStatus::NotStarted;
+        status[pending] = TechnologyResearchStatus::Pending;
+        let mut game = GameState::from_parts(parts);
+        assert_eq!(
+            game.toggle_technology_research(nation, expensive),
+            Err(TechnologyResearchRejection::InsufficientFunds)
+        );
+        let mut app = store_app(&game)?;
+
+        let history = button(&mut app, TechnologyAction::History(expensive)).unwrap();
+        let buy = button(&mut app, TechnologyAction::Purchase(expensive)).unwrap();
+        let refund = button(&mut app, TechnologyAction::Purchase(pending)).unwrap();
+        let next = app
+            .world_mut()
+            .run_system_once(
+                |tree: RetailTree, root: Single<Entity, With<TechnologyStoreRoot>>| {
+                    tree.find(*root, fourcc!("rcor"))
+                },
+            )
+            .unwrap();
+        let mut pages = app.world_mut().query::<&ui::widgets::PageIndex>();
+        let mut modals = app
+            .world_mut()
+            .query_filtered::<Entity, With<ModalWindow>>();
+        for open in [history, buy] {
+            // The second press must not stack a dialog. Refunding would change
+            // the treasury and turning the page would hide the active controls.
+            for entity in [open, open, refund, next] {
+                app.world_mut().trigger(Activate { entity });
+            }
+            app.update();
+            let modal = modals.single(app.world())?;
+            assert_eq!(
+                app.world().get::<TechnologyNoticeRoot>(modal).is_some(),
+                open == buy
+            );
+            assert_eq!(pages.single(app.world())?.0, 0);
+            assert_eq!(app.world().resource::<GameSession>().game, game);
+            app.world_mut().despawn(modal);
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn only_the_activated_research_button_changes_on_purchase_and_refund() -> anyhow::Result<()> {
         let mut parts = test_support::beginning_of_game_parts();
         let nation = MajorNationId::from_nation(parts.turn.active_nation).unwrap();
@@ -436,11 +504,8 @@ mod tests {
             research.completion_year_by_nation[nation][technology] = 0;
         }
         let game = GameState::from_parts(parts);
-        let mut app = test_support::retail_app(AppState::TechnologyStore)?;
-        ui::insert_game_session_world(app.world_mut(), game.clone());
-        app.add_plugins(TechnologyStorePlugin);
-        app.update();
-        let mut find = |tech| button(&mut app, tech, TechnologyAction::Purchase);
+        let mut app = store_app(&game)?;
+        let mut find = |tech| button(&mut app, TechnologyAction::Purchase(tech));
         let selected = find(Technology::CottonGin).unwrap();
         let other = find(Technology::SeedDrill).unwrap();
         assert_eq!(find(Technology::SpinningJenny), None);
@@ -530,22 +595,25 @@ mod tests {
             .add_plugins(TechnologyStorePlugin);
         let row = app
             .world_mut()
-            .spawn((
-                TechnologyRow(Technology::HighPressureSteamEngine),
-                Visibility::Inherited,
-            ))
+            .spawn((Visibility::Inherited, InheritedVisibility::VISIBLE))
             .id();
         let purchase = app
             .world_mut()
             .spawn((
                 ChildOf(row),
-                TechnologyAction::Purchase,
+                TechnologyAction::Purchase(Technology::HighPressureSteamEngine),
+                Visibility::Inherited,
+                InheritedVisibility::VISIBLE,
                 Text::new("$1,000"),
                 HoverHelpText("Purchase".to_owned()),
             ))
             .id();
 
+        app.world_mut()
+            .run_system_once(bind_technology_buttons)
+            .unwrap();
         app.world_mut().trigger(Activate { entity: purchase });
+        app.world_mut().flush();
         assert_eq!(app.world().get::<Text>(purchase).unwrap().0, "$1,000");
         assert_eq!(
             app.world().get::<HoverHelpText>(purchase).unwrap().0,

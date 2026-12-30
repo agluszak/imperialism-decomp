@@ -3,17 +3,21 @@ use super::format_currency;
 use super::game_shell::bind_game_status_display;
 use super::generated;
 use super::hover_help::bind_hover_help_texts;
-use super::linger::{bind_linger_dialog, spawn_linger_dialog};
+use super::linger::{bind_linger_dialog, queue_screen_notice};
 use super::retail::resources::ResourceKindRetailResources;
 use super::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
-use super::session::{Briefings, GameSession, TurnResponse, next_prompt, screen_accepts_input};
+use super::session::{
+    Briefings, GameSession, ScreenAction, TurnResponse, bind_screen_action, next_prompt,
+    screen_control_accepts_input,
+};
+use super::widgets::RetailPictureSwap;
 use crate::AppState;
 use bevy::input_focus::AutoFocus;
 use bevy::input_focus::tab_navigation::TabIndex;
 use bevy::prelude::*;
 use bevy::text::{EditableText, EditableTextFilter, TextCursorStyle};
 use bevy::ui::{Checked, InteractionDisabled};
-use bevy::ui_widgets::{Activate, SelectAllOnFocus, TextInput, checkbox_self_update};
+use bevy::ui_widgets::{SelectAllOnFocus, TextInput, checkbox_self_update};
 use imperialism_core::*;
 use imperialism_formats::fourcc;
 
@@ -23,11 +27,12 @@ const OFFER_STRING_GROUP: u16 = 0x2740;
 struct OfferSheetRoot;
 
 #[derive(Component)]
+struct InvalidQuantity;
+
+#[derive(Component)]
 struct OfferSheetView {
     offer: Entity,
     advice: Entity,
-    /// Reserved until the dialog is spawned and owns input.
-    pending_notice: Option<Entity>,
     no_offer: Entity,
     merchant_capacity: Entity,
     amount: Entity,
@@ -55,7 +60,7 @@ impl Plugin for OfferSheetPlugin {
         )
         .add_systems(
             Update,
-            (bind_invalid_quantity, sync_stop_buying_mark).run_if(in_state(AppState::OfferSheet)),
+            bind_invalid_quantity.run_if(any_match_filter::<Added<InvalidQuantity>>),
         );
     }
 }
@@ -71,16 +76,18 @@ fn bind_offer_sheet(
     mut commands: Commands,
     root: Single<Entity, Added<OfferSheetRoot>>,
     tree: RetailTree,
+    images: Query<&ImageNode>,
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
 ) {
     let root = *root;
     bind_offer_book(&mut commands, root, &tree, &mut assets, &session);
-    commands.entity(tree.find(root, fourcc!("quer"))).observe(
-        (|_: On<Activate>, mut commands: Commands| {
+    bind_screen_action(
+        &mut commands,
+        tree.find(root, fourcc!("quer")),
+        |_: On<ScreenAction>, mut commands: Commands| {
             super::map_help::spawn(&mut commands, AppState::OfferSheet);
-        })
-        .run_if(screen_accepts_input()),
+        },
     );
     bind_hover_help_texts(
         &mut commands,
@@ -103,27 +110,34 @@ fn bind_offer_sheet(
             .entity(tree.find(root, tag))
             .insert(Text::new(assets.ui_string(OFFER_STRING_GROUP, offset)));
     }
-    commands
-        .entity(tree.find(root, fourcc!("ForM")))
-        .remove::<InteractionDisabled>()
-        .observe(
-            (|_: On<Activate>, mut briefings: ResMut<Briefings>| briefings.0.cycle_trade_advice())
-                .pipe(render_advice)
-                .run_if(offer_accepts_input()),
-        );
+    let minister = tree.find(root, fourcc!("ForM"));
+    commands.entity(minister).remove::<InteractionDisabled>();
+    bind_screen_action(
+        &mut commands,
+        minister,
+        (|_: On<ScreenAction>, mut briefings: ResMut<Briefings>| briefings.0.cycle_trade_advice())
+            .pipe(render_advice),
+    );
     let accept = tree.find(root, fourcc!("acce"));
     let reject = tree.find(root, fourcc!("reje"));
     let purc = tree.find(root, fourcc!("purc"));
-    let nomo = tree.find(root, fourcc!("nomo"));
+    let stop_buying = tree.find(root, fourcc!("nomo"));
     commands.entity(accept).remove::<InteractionDisabled>();
     commands.entity(reject).remove::<InteractionDisabled>();
     bind_offer_answer(&mut commands, accept, true);
     bind_offer_answer(&mut commands, reject, false);
     super::window::bind_modal_keys(&mut commands, root, Some(accept), Some(reject));
+    // TToggleButton::Select shows the recovered picture only when selected.
+    // Keep the unchecked hit area available to Bevy picking.
+    let mark = images.get(stop_buying).expect("bound stop-buying mark");
     commands
-        .entity(nomo)
-        .remove::<(Checked, InteractionDisabled)>()
-        .observe(checkbox_self_update.run_if(screen_accepts_input()));
+        .entity(stop_buying)
+        .remove::<InteractionDisabled>()
+        .insert(RetailPictureSwap {
+            idle: bevy::image::TRANSPARENT_IMAGE_HANDLE,
+            active: mark.image.clone(),
+        })
+        .observe(checkbox_self_update.run_if(screen_control_accepts_input(stop_buying)));
     commands.entity(purc).remove::<Text>().insert((
         TextInput,
         TabIndex(0),
@@ -135,17 +149,12 @@ fn bind_offer_sheet(
     commands.entity(root).insert(OfferSheetView {
         offer: tree.find(root, fourcc!("offe")),
         advice: tree.find(root, fourcc!("info")),
-        pending_notice: None,
         no_offer: tree.find(root, fourcc!("noof")),
         merchant_capacity: tree.find(root, fourcc!("mCap")),
         amount: purc,
         icon: tree.find(root, fourcc!("icon")),
-        stop_buying: nomo,
+        stop_buying,
     });
-}
-
-fn offer_accepts_input() -> impl SystemCondition<()> {
-    screen_accepts_input().and_then(|view: Single<&OfferSheetView>| view.pending_notice.is_none())
 }
 
 fn render_advice(
@@ -161,19 +170,6 @@ fn render_advice(
         &session.game,
         briefings.0.trade_advice_detail_level(),
     );
-}
-
-fn sync_stop_buying_mark(
-    view: Single<&OfferSheetView>,
-    mut marks: Query<(&mut ImageNode, Has<Checked>)>,
-) {
-    // TToggleButton::Select hides the mark, but its hit target stays active.
-    let (image, marked) = marks
-        .get_mut(view.stop_buying)
-        .expect("bound stop-buying mark");
-    image
-        .map_unchanged(|node| &mut node.color)
-        .set_if_neq(if marked { Color::WHITE } else { Color::NONE });
 }
 
 fn render_offer_sheet(
@@ -316,8 +312,8 @@ fn purchase_quantity(input: &str, offered: i16) -> Option<i16> {
 }
 
 fn bind_offer_answer(commands: &mut Commands, button: Entity, accept: bool) {
-    let answer = move |_: On<Activate>,
-                       mut view: Single<&mut OfferSheetView>,
+    let answer = move |_: On<ScreenAction>,
+                       view: Single<&OfferSheetView>,
                        amounts: Query<&EditableText>,
                        stop_buying: Query<Has<Checked>>,
                        turn: TurnResponse,
@@ -329,8 +325,7 @@ fn bind_offer_answer(commands: &mut Commands, button: Entity, accept: bool) {
             let input = amounts.get(view.amount).expect("bound offer quantity");
             let Some(amount) = purchase_quantity(&input.value().to_string(), purchase_limit(offer))
             else {
-                view.pending_notice =
-                    Some(spawn_linger_dialog(&mut commands, (), AppState::OfferSheet));
+                queue_screen_notice(&mut commands, InvalidQuantity, AppState::OfferSheet);
                 return;
             };
             amount
@@ -342,22 +337,17 @@ fn bind_offer_answer(commands: &mut Commands, button: Entity, accept: bool) {
             .expect("bound stop-buying checkbox");
         turn.answer(|game| game.answer_trade_offer(amount, stop_buying));
     };
-    commands
-        .entity(button)
-        .observe(answer.run_if(offer_accepts_input()));
+    bind_screen_action(commands, button, answer);
 }
 
 fn bind_invalid_quantity(
     mut commands: Commands,
+    notice: Single<Entity, Added<InvalidQuantity>>,
     session: Res<GameSession>,
-    mut view: Single<&mut OfferSheetView, Changed<OfferSheetView>>,
     tree: RetailTree,
     assets: RetailTextAssets,
 ) {
-    let Some(notice) = view.pending_notice else {
-        return;
-    };
-    let linger = bind_linger_dialog(&mut commands, notice, &tree);
+    let linger = bind_linger_dialog(&mut commands, *notice, &tree);
     let offer = session
         .game
         .pending_trade_offer()
@@ -371,7 +361,6 @@ fn bind_invalid_quantity(
         assets.get_string(OFFER_STRING_GROUP, 0x10)
     };
     linger.set_notice_body(&mut commands, &assets, body);
-    view.pending_notice = None;
 }
 
 #[cfg(test)]
@@ -379,9 +368,10 @@ mod tests {
     use super::super::retail::RetailTag;
     use super::*;
     use crate::ui::test_support::beginning_of_game_parts;
+    use bevy::ui_widgets::{Activate, CheckboxPlugin, ToggleChecked, ValueChange};
     use indexmap::IndexMap;
 
-    fn fixture_state() -> GameState {
+    fn offer_sheet_app() -> anyhow::Result<(App, GameState)> {
         let mut parts = beginning_of_game_parts();
         let buyer =
             MajorNationId::from_nation(parts.turn.active_nation).expect("active nation is a major");
@@ -407,7 +397,13 @@ mod tests {
             major
         });
         parts.nations = Nations::new(majors, IndexMap::new());
-        GameState::from_parts(parts)
+        let mut state = GameState::from_parts(parts);
+        assert!(matches!(state.begin_trade_phase(), TradeProgress::Offer(_)));
+        let mut app = crate::ui::test_support::retail_app(AppState::OfferSheet)?;
+        crate::ui::insert_game_session_world(app.world_mut(), state.clone());
+        app.add_plugins((CheckboxPlugin, OfferSheetPlugin, crate::ui::DealBookPlugin));
+        app.update();
+        Ok((app, state))
     }
 
     fn control(app: &mut App, tag: imperialism_formats::FourCc) -> Entity {
@@ -422,24 +418,14 @@ mod tests {
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn browse_trade_book_and_return_to_an_edited_offer() -> anyhow::Result<()> {
-        use bevy::camera::NormalizedRenderTarget;
         use bevy::input::{
             ButtonState,
             keyboard::{Key, KeyboardInput},
         };
         use bevy::input_focus::FocusedInput;
-        use bevy::picking::backend::HitData;
-        use bevy::picking::events::{Pointer, PointerClick};
-        use bevy::picking::pointer::{Location, PointerButton, PointerId};
-        use bevy::ui_widgets::ValueChange;
 
-        let mut state = fixture_state();
-        assert!(matches!(state.begin_trade_phase(), TradeProgress::Offer(_)));
-        let mut app = crate::ui::test_support::retail_app(AppState::OfferSheet)?;
-        crate::ui::insert_game_session_world(app.world_mut(), state.clone());
+        let (mut app, mut state) = offer_sheet_app()?;
         let window = app.world_mut().spawn(Window::default()).id();
-        app.add_plugins((OfferSheetPlugin, crate::ui::DealBookPlugin));
-        app.update();
         let [sheet, book, tabs, done, amount, stop, title, sold, bought] = [
             fourcc!("shee"),
             fourcc!("book"),
@@ -454,7 +440,10 @@ mod tests {
         .map(|tag| control(&mut app, tag));
         let world = app.world_mut();
         assert_eq!(world.get::<Visibility>(book), Some(&Visibility::Hidden));
-        assert_eq!(world.get::<ImageNode>(stop).unwrap().color, Color::NONE);
+        assert_eq!(
+            world.get::<ImageNode>(stop).unwrap().image,
+            bevy::image::TRANSPARENT_IMAGE_HANDLE
+        );
         world.entity_mut(amount).insert(EditableText::new("1"));
         world.trigger(ValueChange {
             source: stop,
@@ -463,23 +452,10 @@ mod tests {
         });
         let select = |world: &mut World, row: f32| {
             let y = (25. * row + 12.) / 423. - 0.5;
-            world.trigger(PointerClick {
-                entity: tabs,
-                pointer: Pointer::new(
-                    PointerId::Mouse,
-                    Location {
-                        target: NormalizedRenderTarget::None {
-                            width: 31,
-                            height: 423,
-                        },
-                        position: Vec2::ZERO,
-                    },
-                ),
-                button: PointerButton::Primary,
-                hit: HitData::new(Entity::PLACEHOLDER, 0., Some(Vec3::new(0., y, 0.)), None),
-                duration: std::time::Duration::ZERO,
-                count: 1,
-            });
+            world.trigger(crate::ui::test_support::primary_click(
+                tabs,
+                Vec2::new(0.0, y),
+            ));
         };
         select(world, 0.);
         app.update();
@@ -509,7 +485,10 @@ mod tests {
             "1"
         );
         assert!(world.get::<Checked>(stop).is_some());
-        assert_eq!(world.get::<ImageNode>(stop).unwrap().color, Color::WHITE);
+        assert_eq!(
+            world.get::<ImageNode>(stop).unwrap().image,
+            world.get::<RetailPictureSwap>(stop).unwrap().active
+        );
         assert_eq!(world.resource::<GameSession>().game, state);
 
         // TOfferDeskPicture::DoKeyEvent still answers the offer from the book.
@@ -528,10 +507,7 @@ mod tests {
         app.update();
         state.answer_trade_offer(0, true);
         let world = app.world();
-        assert_eq!(
-            world.resource::<GameSession>().game.pending_trade_offer(),
-            state.pending_trade_offer()
-        );
+        assert_eq!(world.resource::<GameSession>().game, state);
         assert_eq!(world.get::<Visibility>(book), Some(&Visibility::Hidden));
         Ok(())
     }
@@ -561,13 +537,45 @@ mod tests {
 
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn stop_buying_checkbox_toggles_the_mark_and_clears_the_bid_on_purchase() -> anyhow::Result<()>
+    {
+        let (mut app, mut state) = offer_sheet_app()?;
+        let stop = control(&mut app, fourcc!("nomo"));
+        let accept = control(&mut app, fourcc!("acce"));
+        let world = app.world_mut();
+        let mark_visible = |world: &World| {
+            world.get::<ImageNode>(stop).unwrap().image != bevy::image::TRANSPARENT_IMAGE_HANDLE
+        };
+        assert!(!mark_visible(world));
+        for checked in [true, false, true] {
+            world.trigger(ToggleChecked { entity: stop });
+            world.flush();
+            assert_eq!(world.get::<Checked>(stop).is_some(), checked);
+            assert_eq!(mark_visible(world), checked);
+        }
+        let offer = state.pending_trade_offer().unwrap();
+        let buyer = MajorNationId::from_nation(offer.buyer).unwrap();
+        assert_eq!(
+            state.player_trade_order(buyer, offer.commodity),
+            PlayerTradeOrder::Buy
+        );
+        world.trigger(Activate { entity: accept });
+        world.trigger(Activate { entity: accept });
+        world.flush();
+        state.answer_trade_offer(purchase_limit(offer), true);
+        let game = &world.resource::<GameSession>().game;
+        assert_eq!(
+            game.player_trade_order(buyer, offer.commodity),
+            PlayerTradeOrder::None
+        );
+        assert_eq!(*game, state);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn minister_cycles_advice_without_touching_the_purchase() -> anyhow::Result<()> {
-        let mut state = fixture_state();
-        assert!(matches!(state.begin_trade_phase(), TradeProgress::Offer(_)));
-        let mut app = crate::ui::test_support::retail_app(AppState::OfferSheet)?;
-        crate::ui::insert_game_session_world(app.world_mut(), state.clone());
-        app.add_plugins(OfferSheetPlugin);
-        app.update();
+        let (mut app, state) = offer_sheet_app()?;
         let view = app
             .world_mut()
             .query::<&OfferSheetView>()
@@ -588,7 +596,7 @@ mod tests {
         app.world_mut()
             .entity_mut(amount)
             .insert(EditableText::new("1"));
-        app.world_mut().entity_mut(stop).insert(Checked);
+        app.world_mut().trigger(ToggleChecked { entity: stop });
         app.world_mut().resource_mut::<GameSession>().set_changed();
         app.update();
         for (expected, justify) in [
@@ -626,15 +634,11 @@ mod tests {
     fn invalid_quantity_owns_input_until_dismissed_and_preserves_the_edit() -> anyhow::Result<()> {
         use bevy::ecs::system::RunSystemOnce;
 
-        let mut state = fixture_state();
-        assert!(matches!(state.begin_trade_phase(), TradeProgress::Offer(_)));
-        let mut app = crate::ui::test_support::retail_app(AppState::OfferSheet)?;
-        crate::ui::insert_game_session_world(app.world_mut(), state.clone());
-        app.add_plugins(OfferSheetPlugin);
-        app.update();
+        let (mut app, mut state) = offer_sheet_app()?;
         let accept = control(&mut app, fourcc!("acce"));
         let reject = control(&mut app, fourcc!("reje"));
         let minister = control(&mut app, fourcc!("ForM"));
+        let help = control(&mut app, fourcc!("quer"));
         let input = control(&mut app, fourcc!("purc"));
         let stop = control(&mut app, fourcc!("nomo"));
         let level = app
@@ -645,8 +649,8 @@ mod tests {
         app.world_mut()
             .entity_mut(input)
             .insert(EditableText::new("-1"));
-        app.world_mut().entity_mut(stop).insert(Checked);
-        for entity in [accept, accept, reject, minister] {
+        app.world_mut().trigger(ToggleChecked { entity: stop });
+        for entity in [accept, accept, reject, minister, help] {
             app.world_mut().trigger(Activate { entity });
         }
         app.update();
@@ -666,7 +670,8 @@ mod tests {
             Some(&Visibility::Hidden)
         );
         assert!(app.world().get::<InteractionDisabled>(cancel).is_some());
-        for entity in [accept, reject, minister, dismiss] {
+        app.world_mut().trigger(ToggleChecked { entity: stop });
+        for entity in [accept, reject, minister, help, dismiss] {
             app.world_mut().trigger(Activate { entity });
         }
         app.update();
@@ -689,35 +694,28 @@ mod tests {
         );
         assert!(app.world().get::<Checked>(stop).is_some());
         app.world_mut().trigger(Activate { entity: reject });
+        app.world_mut().flush();
         state.answer_trade_offer(0, true);
-        assert_eq!(
-            app.world()
-                .resource::<GameSession>()
-                .game
-                .pending_trade_offer(),
-            state.pending_trade_offer()
-        );
+        assert_eq!(app.world().resource::<GameSession>().game, state);
         Ok(())
     }
 
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn repeated_activation_cannot_answer_an_unseen_offer() -> anyhow::Result<()> {
-        let mut state = fixture_state();
-        assert!(matches!(state.begin_trade_phase(), TradeProgress::Offer(_)));
-        let mut app = crate::ui::test_support::retail_app(AppState::OfferSheet)?;
-        crate::ui::insert_game_session_world(app.world_mut(), state.clone());
-        app.add_plugins(OfferSheetPlugin);
-        app.update();
+        let (mut app, mut state) = offer_sheet_app()?;
         let reject = control(&mut app, fourcc!("reje"));
         let quantity = control(&mut app, fourcc!("purc"));
         let stop = control(&mut app, fourcc!("nomo"));
         app.world_mut()
             .entity_mut(quantity)
             .insert(EditableText::new("0"));
-        app.world_mut().entity_mut(stop).insert(Checked);
-        let pending = |world: &World| world.resource::<GameSession>().game.pending_trade_offer();
-        let initial = pending(app.world()).unwrap();
+        let initial = state.pending_trade_offer().unwrap();
+        app.world_mut().trigger(ValueChange {
+            source: stop,
+            value: true,
+            is_final: true,
+        });
         state.answer_trade_offer(0, true);
         app.world_mut().trigger(Activate { entity: reject });
         let next = state
@@ -725,7 +723,8 @@ mod tests {
             .expect("fixture has a second commodity");
         assert_ne!(initial.commodity, next.commodity);
         app.world_mut().trigger(Activate { entity: reject });
-        assert_eq!(pending(app.world()), Some(next));
+        app.world_mut().flush();
+        assert_eq!(app.world().resource::<GameSession>().game, state);
         // AI sellers may make further offers. Compare each pair of activations
         // to exactly one core reply, including the final one that closes the sheet.
         while let Some(offer) = state.pending_trade_offer() {
@@ -736,13 +735,14 @@ mod tests {
                     .unwrap()
                     .value()
                     .to_string(),
-                offer.amount.to_string()
+                purchase_limit(offer).to_string()
             );
             assert!(app.world().get::<Checked>(stop).is_none());
             state.answer_trade_offer(0, false);
             app.world_mut().trigger(Activate { entity: reject });
             app.world_mut().trigger(Activate { entity: reject });
-            assert_eq!(pending(app.world()), state.pending_trade_offer());
+            app.world_mut().flush();
+            assert_eq!(app.world().resource::<GameSession>().game, state);
         }
         Ok(())
     }

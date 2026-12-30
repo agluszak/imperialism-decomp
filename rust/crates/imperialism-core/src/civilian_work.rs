@@ -442,7 +442,7 @@ impl GameState {
             return Vec::new();
         };
         let owner = Some(TileOwnerTag::from_nation(nation.nation()));
-        let connected = self.resource_connection_map(nation).map(|(map, _)| map);
+        let connected = self.resource_connection_map(nation);
         let mut depot = ResourceTable::<i16>::default();
         let mut port = ResourceTable::<i16>::default();
         for id in self

@@ -5,6 +5,7 @@
 
 use super::set_control_visible;
 use crate::ui::retail::RetailTree;
+use crate::ui::session::{ScreenAction, enqueue_screen_action};
 use crate::ui::window::window_control_accepts_input;
 use bevy::picking::PickingSystems;
 use bevy::picking::backend::{HitData, PointerHits};
@@ -12,7 +13,7 @@ use bevy::prelude::*;
 use bevy::ui::ComputedNode;
 use bevy::ui::InteractionDisabled;
 use bevy::ui::picking_backend::ui_picking;
-use bevy::ui_widgets::{Activate, Button};
+use bevy::ui_widgets::Button;
 use imperialism_formats::fourcc;
 
 /// The row entities already live in the recovered panels' Children, in order.
@@ -56,7 +57,7 @@ fn bind_corners<const N: usize>(
     commands.entity(root).insert(PageIndex::default());
     show_corners(&mut commands, 0);
     for (button, step) in [(previous, -1), (next, 1)] {
-        let turn = move |_: On<Activate>,
+        let turn = move |_: On<ScreenAction>,
                          mut books: Query<&mut PageIndex>,
                          children: Query<&Children>,
                          mut visibility: Query<&mut Visibility>,
@@ -87,9 +88,12 @@ fn bind_corners<const N: usize>(
             show_corners(&mut commands, target);
         };
         // Some scenes supply a TPageCorner or a picture swap, others just artwork.
+        // An earlier press may have opened a modal in this same command flush.
+        // Check the window both on activation and when the page turn is applied.
         commands
             .entity(button)
             .insert(Button)
+            .observe(enqueue_screen_action.run_if(window_control_accepts_input(root, button)))
             .observe(turn.run_if(window_control_accepts_input(root, button)));
     }
 }
