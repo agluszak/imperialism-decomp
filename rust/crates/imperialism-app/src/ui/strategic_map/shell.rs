@@ -217,6 +217,7 @@ fn on_end_turn(
     mut reports: ResMut<crate::ui::BattleReportPresentation>,
 ) {
     turn.answer(|game| {
+        game.set_turn_music_enabled(preferences.music_volume() != 0);
         let stop = game.finish_player_orders(preferences.turn_alerts_enabled());
         // A warning leaves the current reports available. Only accepted
         // orders begin a new batch, even when the page count stays the same.

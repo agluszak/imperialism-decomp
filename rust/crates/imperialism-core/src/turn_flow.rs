@@ -314,7 +314,36 @@ impl TurnState {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct TurnMusic {
+    polls: u8,
+    muted: bool,
+}
+
 impl GameState {
+    /// Track the current preference for music requests made during turn resolution.
+    pub fn set_turn_music_enabled(&mut self, enabled: bool) {
+        self.turn_music.muted = !enabled;
+    }
+
+    fn select_turn_music_track(&mut self) {
+        if !self.turn_music.muted && self.turn.turn_cooldown_defer_counter < 1 {
+            self.rng.next_crt_rand();
+        }
+    }
+
+    /// TSoundPlayer::SetActiveAudioCueAndResetQueue (0x593a10). During
+    /// uninterrupted turn resolution the previous track is still fading.
+    /// Every fifth request polls the CD and, with no disc playing, selects
+    /// from the old playlist before replacing it, even for a single track.
+    pub(crate) fn request_diplomacy_music(&mut self) {
+        self.turn_music.polls += 1;
+        if self.turn_music.polls > 4 {
+            self.turn_music.polls = 0;
+            self.select_turn_music_track();
+        }
+    }
+
     /// Retail `TSimMgr::ReadFrom` discards the serialized turn phase, enters phase 4,
     /// and immediately advances to the strategic map.
     pub fn resume_retail_save_on_strategic_map(&mut self) {
@@ -372,9 +401,8 @@ impl GameState {
         if let Some((unit, _)) = self.first_idle_civilian(self.turn.active_nation) {
             self.activate_civilian_selection(unit);
         }
-        if music_enabled && self.turn.turn_cooldown_defer_counter < 1 {
-            self.rng.next_crt_rand();
-        }
+        self.set_turn_music_enabled(music_enabled);
+        self.select_turn_music_track();
         TurnStop::PlayerOrders
     }
 
@@ -560,6 +588,7 @@ impl GameState {
                 PhaseCode::DEAL_BOOK => {
                     self.turn.phase = PhaseCode::QUARTER_GATE;
                     if self.event_eligible(self.turn.active_nation) {
+                        self.request_diplomacy_music();
                         self.continuation = TurnContinuation::DealBook;
                     }
                 }
@@ -731,6 +760,44 @@ mod tests {
     }
 
     #[test]
+    fn deal_book_polls_music_once_per_opening_and_draws_every_fifth_request() {
+        let mut state = game_state();
+        let mut expected = state.rng;
+        for request in 1..=10 {
+            state.turn.phase = PhaseCode::DEAL_BOOK;
+            state.continuation = super::TurnContinuation::None;
+            assert_eq!(state.advance_turn(), TurnStop::DealBook);
+            assert_eq!(state.advance_turn(), TurnStop::DealBook);
+            if request % 5 == 0 {
+                expected.next_crt_rand();
+            }
+            assert_eq!(state.rng.crt_rand, expected.crt_rand, "request {request}");
+        }
+    }
+
+    #[test]
+    fn blocked_track_selection_still_resets_the_playlist_poll_counter() {
+        for (enabled, cooldown) in [(false, 0), (true, 1)] {
+            let mut state = game_state();
+            let mut expected = state.rng;
+            state.set_turn_music_enabled(enabled);
+            state.turn.turn_cooldown_defer_counter = cooldown;
+            for _ in 0..5 {
+                state.request_diplomacy_music();
+            }
+            state.set_turn_music_enabled(true);
+            state.turn.turn_cooldown_defer_counter = 0;
+            for _ in 0..4 {
+                state.request_diplomacy_music();
+            }
+            assert_eq!(state.rng.crt_rand, expected.crt_rand);
+            state.request_diplomacy_music();
+            expected.next_crt_rand();
+            assert_eq!(state.rng.crt_rand, expected.crt_rand);
+        }
+    }
+
+    #[test]
     fn closing_the_turn_deal_book_enters_the_quarter_gate() {
         let mut state = game_state();
         seed_town_tiles(&mut state);
@@ -777,6 +844,7 @@ mod tests {
         let crate::TurnStop::DiplomacyOffer = state.finish_player_orders(true) else {
             panic!("expected a diplomacy offer stop");
         };
+        assert_eq!(state.turn_music.polls, 1);
         let DiplomacyPhaseResult::Offer(prompt) = state.diplomacy_phase_result() else {
             panic!("expected a diplomacy offer continuation");
         };

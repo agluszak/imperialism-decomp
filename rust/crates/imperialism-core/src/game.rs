@@ -57,6 +57,9 @@ pub struct GameState {
     /// Live interruptible-phase resume state. Not written to `.imp`.
     #[serde(default)]
     pub(crate) continuation: crate::turn_flow::TurnContinuation,
+    /// Session-local playlist state. Retail does not write it to the save.
+    #[serde(skip)]
+    pub(crate) turn_music: crate::turn_flow::TurnMusic,
     /// Immutable catalogs for this session. Restored from retail data on load.
     #[serde(skip)]
     pub(crate) data: GameData,
@@ -124,6 +127,7 @@ impl GameState {
             pending: parts.pending,
             battle_reports: parts.battle_reports,
             continuation: parts.continuation,
+            turn_music: Default::default(),
             data: GameData::default(),
         };
         for force in state.task_forces.keys().copied().collect::<Vec<_>>() {

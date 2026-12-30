@@ -53,6 +53,14 @@ impl GameState {
     /// need the source and policy from the pending proposal.
     pub fn do_diplomacy(&mut self) {
         self.apply_diplomacy_inter_nation_states();
+        // The standalone diplomacy map opens once, before the first reply.
+        if MajorNationId::all().any(|nation| {
+            self.nations.major_is_present(nation)
+                && self.nations.majors[&nation].economy.diplomacy_eligible
+                && !self.pending.nations[nation].proposals.is_empty()
+        }) {
+            self.request_diplomacy_music();
+        }
         self.continuation = self.reply_to_diplomacy_offers_from(0, 0);
     }
 

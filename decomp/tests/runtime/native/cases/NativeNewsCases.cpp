@@ -13,6 +13,7 @@
 #include "game/ui_core/TLanguageMgr.h"
 #include "game/ui_screens/TNewsMgr.h"
 #include "game/ui_screens/TSimMgr.h"
+#include "game/ui_widgets/TSoundPlayer.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,6 +24,15 @@ namespace {
 const int kNewsTemplateCount = 360;
 const int kNewsRowBytes = 24;
 const int kNewsTableBytes = kNewsTemplateCount * kNewsRowBytes;
+
+void StartTurnSequence() {
+  // Loading directly skips TViewMgr::SetUpMainMenuScreen. Restore its active
+  // track so Deal Book requests poll the playlist as they do after menu load.
+  g_pSfxPlaybackSystem->ResetPlayList();
+  g_pSfxPlaybackSystem->AddToPlayList(6);
+  g_pSfxPlaybackSystem->PlayRandomTrack();
+  srand(0x1234);
+}
 
 unsigned int ByteSwapNewsDword(unsigned int value) {
   return ((value & 0x000000ffU) << 24) | ((value & 0x0000ff00U) << 8) |
@@ -171,9 +181,7 @@ RuntimeActionResult RunSecondTurnSequence(NativeTransition& transition) {
     return started;
   }
 
-  // Deterministic CRT seed so retail-vs-recomp differentials see identical
-  // rand() streams across the whole turn sequence.
-  srand(0x1234);
+  StartTurnSequence();
   int stepCount = 0;
   while (g_pSimMgr->turnStateCode != kGamePhaseCouncil && stepCount < 32) {
     g_pSimMgr->AdvanceGlobalTurnStateMachine();
@@ -237,9 +245,7 @@ RuntimeActionResult RunConsecutiveTurnSequence(NativeTransition& transition) {
     return started;
   }
 
-  // Deterministic CRT seed so retail-vs-recomp differentials see identical
-  // rand() streams across the whole turn sequence.
-  srand(0x1234);
+  StartTurnSequence();
   JsonArray stops;
   JsonArray rngStates;
   JsonArray economicTurns;
