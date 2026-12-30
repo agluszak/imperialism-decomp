@@ -194,7 +194,7 @@ void TTown::CalculateCityResources() {
     for (short resource = 0; resource < kResourceKindCount; ++resource) {
       short amount = static_cast<short>(
           g_pGlobalMapState->GetAmountOf(tileIndex, static_cast<char>(resource)));
-      if (amount != 0 && g_abResourceTypeUsesHighNibbleFlag[tile->gateFlag] != 0) {
+      if (amount != 0 && g_abGateFlagQualifies[tile->gateFlag] != 0) {
         short capability = g_pTechMgr->capabilityValueByNationAndResource[ownerNation][resource];
         amount = static_cast<short>(g_abUniversityRequirementLevelById[resource][capability]);
       }

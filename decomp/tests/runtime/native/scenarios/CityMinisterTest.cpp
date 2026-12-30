@@ -3,12 +3,17 @@
 #include "RuntimeTestFactory.h"
 
 #include "game/city/TCity.h"
+#include "game/city/TTown.h"
 #include "game/city_ui/TCityInteriorMinister.h"
+#include "game/civilian_domain_types.h"
 #include "game/globals/nation_globals.h"
 #include "game/globals/shared_globals.h"
+#include "game/globals/tactical_ui_globals.h"
 #include "game/globals/trade_ui_globals.h"
+#include "game/map/TMapMgr.h"
 #include "game/nation/TForeignMinister.h"
 #include "game/nation/TGreatPower.h"
+#include "game/tactical_ui/TTechMgr.h"
 #include "game/ui_screens/TSimMgr.h"
 #include "game/ui_widgets/TTradeMgr.h"
 
@@ -81,6 +86,44 @@ protected:
       RT_REQUIRE_EQ(before + 1, buyer->purchasedItemsByResource[kResourceTimber]);
       minister->ReplyToTradeOffer(19, 11, 101, kResourceTimber);
       RT_REQUIRE_EQ(before + 1, buyer->purchasedItemsByResource[kResourceTimber]);
+    }
+
+    {
+      // Nation 5 starts with no miner. Its city minister requests one for coal,
+      // even though the map's company filter has no civilian entry for coal.
+      TGreatPower* owner = g_apNationStates[5];
+      RT_REQUIRE_NOT_NULL(owner);
+      TCityInteriorMinister* minister = owner->interiorMinister;
+      RT_REQUIRE_NOT_NULL(minister);
+      g_pTechMgr->universityRecruitmentAvailabilityByNation[5]
+          .availableByCategory[kCivilianUnitMiner] = 1;
+      memset(minister->civilianOrderDemandByResourceType, 0,
+             sizeof(minister->civilianOrderDemandByResourceType));
+      minister->civilianOrderDemandByResourceType[kResourceCoal] = 4;
+      minister->pendingRecruitmentCommandIndex = -1;
+      minister->ShopForCivilians();
+      RT_REQUIRE_EQ(kCivilianUnitMiner, minister->pendingRecruitmentCommandIndex);
+    }
+
+    {
+      // Only the center tile changes. Gate 2 uses the owner's technology (four
+      // cotton), while gate 4 uses the tile's development level (one cotton).
+      TCity* city = g_apNationStates[0]->city;
+      RT_REQUIRE_NOT_NULL(city);
+      RT_REQUIRE_NOT_NULL(city->homeTownMarker);
+      TTown town;
+      town.ITown("Cotton", city->HomeTownTileId(), true, 0);
+      TTerrainStateRecord& tile = g_pGlobalMapState->terrainStateTable[town.tileIndex];
+      tile.ownerNationTag = 0;
+      tile.resourceTypeByEdge[0] = kResourceCotton;
+      tile.developmentClassNibbles = 0;
+      g_pTechMgr->capabilityValueByNationAndResource[0][kResourceCotton] = 3;
+      tile.gateFlag = 2;
+      town.CalculateCityResources();
+      short upgraded = town.resourceYieldByType[kResourceCotton];
+      tile.gateFlag = 4;
+      town.CalculateCityResources();
+      RT_REQUIRE_EQ(upgraded - 3, town.resourceYieldByType[kResourceCotton]);
     }
 
     RT_PASS();
