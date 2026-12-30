@@ -5,9 +5,9 @@ use super::hover_help::HoverHelpText;
 use super::linger::{bind_linger_dialog, spawn_linger_dialog};
 use super::map_help;
 use super::retail::resources::TechnologyRetailResources;
-use super::retail::{RetailTree, RetailUiAssets, retail_text_style};
+use super::retail::{RetailTextAssets, RetailTree, RetailUiAssets, retail_text_style};
 use super::session::{GameSession, screen_accepts_input};
-use super::widgets::RetailPictureSwap;
+use super::widgets::retail_picture_swap;
 use super::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};
 use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
@@ -91,7 +91,7 @@ fn bind_technology_store(
     mut commands: Commands,
     root: Single<Entity, Added<TechnologyStoreRoot>>,
     tree: RetailTree,
-    mut assets: RetailUiAssets,
+    assets: RetailTextAssets,
     session: Res<GameSession>,
     mut nodes: Query<&mut Node>,
 ) {
@@ -140,7 +140,7 @@ fn bind_technology_store(
     for (index, (technology, offer)) in offers.enumerate() {
         let y = (index % TECHNOLOGIES_PER_PAGE) as f32 * 63.0;
         let year = 1815 + i32::from(research.scheduled_unlock_turn_by_technology[technology]) / 4;
-        let scene = technology_row_scene(&mut assets, y, technology, year, offer);
+        let scene = technology_row_scene(&assets, y, technology, year, offer);
         commands
             .spawn_scene(scene)
             .insert((ChildOf(page), TechnologyRow(technology)));
@@ -153,13 +153,13 @@ fn bind_technology_store(
 }
 
 fn technology_row_scene(
-    assets: &mut RetailUiAssets,
+    assets: &RetailAssetsResource,
     y: f32,
     technology: Technology,
     year: i32,
     offer: TechnologyOffer,
 ) -> impl Scene + use<> {
-    let [picture, active_picture] = technology.store_pictures().map(|id| assets.picture(id));
+    let [picture, active_picture] = technology.store_pictures().map(PictureId::get);
     let name = format!("{}\n{year}", assets.string(technology.name_string()));
     let description = assets.string(technology.description_string());
     let history_help = HoverHelpText(assets.ui_string(0x274f, 8));
@@ -170,27 +170,14 @@ fn technology_row_scene(
         TechnologyOffer::Researched { .. } => (186, 0, 63),
         TechnologyOffer::Available { .. } | TechnologyOffer::Pending => (186, 18, 24),
     };
-    let purchase_pictures = purchase_help(offer, assets).map(|help| {
-        (
-            assets.picture(PictureId::new(0x08ff)),
-            assets.picture(PictureId::new(0x0900)),
-            help,
-        )
-    });
-    let purchase = purchase_pictures.map(|(idle, active, help)| {
-        let image = idle.clone();
+    let purchase = purchase_help(offer, assets).map(|help| {
         bsn! {
             Button
             template(|_context| Ok(TechnologyAction::Purchase))
             template(move |_context| Ok(help.clone()))
-            template(move |_context| Ok(ImageNode::new(image.clone())))
-            template(move |_context| Ok(RetailPictureSwap {
-                idle: idle.clone(),
-                active: active.clone(),
-            }))
+            @retail_picture_swap(0x08ff, 0x0900)
         }
     });
-    let history_picture = picture.clone();
     bsn! {
         Node {
             position_type: PositionType::Absolute,
@@ -207,11 +194,7 @@ fn technology_row_scene(
             Button
             template(|_context| Ok(TechnologyAction::History))
             template(move |_context| Ok(history_help.clone()))
-            template(move |_context| Ok(ImageNode::new(history_picture.clone())))
-            template(move |_context| Ok(RetailPictureSwap {
-                idle: picture.clone(),
-                active: active_picture.clone(),
-            }))
+            @retail_picture_swap(picture, active_picture)
             --
             Node {
                 position_type: PositionType::Absolute,
@@ -425,6 +408,7 @@ mod tests {
     use super::*;
 
     use crate::ui::{self, test_support, window::ModalWindow};
+    use bevy::ui::Pressed;
     use imperialism_core::{GameState, MajorNationId, TechnologyResearchStatus};
 
     fn button(app: &mut App, tech: Technology, action: TechnologyAction) -> Option<Entity> {
@@ -481,6 +465,13 @@ mod tests {
             app.world().get::<Visibility>(row),
             Some(&Visibility::Inherited)
         );
+        for entity in [history, purchase] {
+            let idle = app.world().get::<ImageNode>(entity).unwrap().image.clone();
+            app.world_mut().entity_mut(entity).insert(Pressed);
+            assert_ne!(app.world().get::<ImageNode>(entity).unwrap().image, idle);
+            app.world_mut().entity_mut(entity).remove::<Pressed>();
+            assert_eq!(app.world().get::<ImageNode>(entity).unwrap().image, idle);
+        }
         app.world_mut().trigger(Activate { entity: history });
         app.update();
         let modal = modals.single(app.world())?;
