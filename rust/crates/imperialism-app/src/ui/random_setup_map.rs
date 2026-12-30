@@ -1,7 +1,7 @@
 use super::RetailUiAssets;
 use super::random_setup::RandomSetupPreview;
 use super::retail::RetailTree;
-use super::session::screen_accepts_input;
+use super::session::{screen_accepts_input, screen_control_accepts_input};
 use crate::AppState;
 use bevy::math::Rect;
 use bevy::picking::events::PointerClick;
@@ -20,6 +20,12 @@ struct RandomSetupMapView {
     map: Entity,
     coat: Entity,
     flag: Entity,
+}
+
+#[derive(EntityEvent)]
+struct SelectMapNation {
+    entity: Entity,
+    position: Vec2,
 }
 
 pub(crate) struct MapPreviewPlugin;
@@ -54,7 +60,8 @@ pub(super) fn bind_random_setup_map(
     commands
         .entity(map)
         .insert(ImageNode::default())
-        .observe(on_map_preview_click.run_if(screen_accepts_input()));
+        .observe(on_map_preview_click.run_if(screen_accepts_input()))
+        .observe(select_map_nation.run_if(screen_control_accepts_input(map)));
     let atlas = assets.keyed_picture(FLAG_ATLAS_PICTURE, OFF_MAP_PALETTE);
     commands.entity(flag).insert(ImageNode::new(atlas));
     commands
@@ -89,14 +96,84 @@ fn render_map_preview(
 fn on_map_preview_click(
     click: On<PointerClick>,
     cursors: Query<&RelativeCursorPosition>,
-    mut preview: ResMut<RandomSetupPreview>,
+    mut commands: Commands,
 ) {
     let cursor = cursors.get(click.entity).expect("bound random map cursor");
-    if let Some(position) = cursor.normalized.filter(|_| cursor.cursor_over())
-        && let Some(nation) = preview.surface.major_nation_at(position)
+    if let Some(position) = cursor.normalized.filter(|_| cursor.cursor_over()) {
+        // Keep the click position, but hit test after any earlier globe action.
+        commands.trigger(SelectMapNation {
+            entity: click.entity,
+            position,
+        });
+    }
+}
+
+fn select_map_nation(click: On<SelectMapNation>, mut preview: ResMut<RandomSetupPreview>) {
+    if let Some(nation) = preview.surface.major_nation_at(click.position)
         && nation != preview.nation
     {
         preview.nation = nation;
         preview.surface.enhance(nation.nation());
     }
+}
+
+#[test]
+#[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+fn map_click_uses_original_position_on_replaced_surface() -> anyhow::Result<()> {
+    use crate::ui::satellite_preview::SatellitePreview;
+    use bevy::camera::NormalizedRenderTarget;
+    use bevy::picking::backend::HitData;
+    use bevy::picking::events::Pointer;
+    use bevy::picking::pointer::{Location, PointerButton, PointerId};
+    use imperialism_core::{MajorNationId, TileOwnerTag};
+
+    let mut app = crate::ui::test_support::retail_app(AppState::RandomSetup)?;
+    let names = app
+        .world()
+        .resource::<crate::RetailAssetsResource>()
+        .assets()
+        .random_game_names()?;
+    app.insert_resource(crate::RandomGameNamesResource(names))
+        .add_plugins(super::random_setup::RandomSetupPlugin);
+    app.update();
+    let world = app.world_mut();
+    let map = world.query::<&RandomSetupMapView>().single(world)?.map;
+    let preview = world.resource::<RandomSetupPreview>();
+    let original_hit = preview.surface.major_nation_at(Vec2::ZERO);
+    let next = MajorNationId::all()
+        .find(|&nation| nation != preview.nation && Some(nation) != original_hit)
+        .unwrap();
+    *world.get_mut::<RelativeCursorPosition>(map).unwrap() = RelativeCursorPosition {
+        cursor_over: true,
+        normalized: Some(Vec2::ZERO),
+    };
+
+    world.commands().queue(move |world: &mut World| {
+        world.resource_mut::<RandomSetupPreview>().surface =
+            SatellitePreview::compose(|_| Some(TileOwnerTag::from_nation(next.nation())));
+    });
+    world.trigger(PointerClick {
+        entity: map,
+        pointer: Pointer::new(
+            PointerId::Mouse,
+            Location {
+                target: NormalizedRenderTarget::None {
+                    width: 324,
+                    height: 180,
+                },
+                position: Vec2::ZERO,
+            },
+        ),
+        button: PointerButton::Primary,
+        hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
+        duration: std::time::Duration::ZERO,
+        count: 1,
+    });
+    world
+        .get_mut::<RelativeCursorPosition>(map)
+        .unwrap()
+        .normalized = None;
+    world.flush();
+    assert_eq!(world.resource::<RandomSetupPreview>().nation, next);
+    Ok(())
 }

@@ -16,8 +16,8 @@ pub(crate) use scenario_map::decode_scenario_map;
 mod tests;
 
 use imperialism_core::{
-    BattleReportSideTable, GameState, MajorNationId, MajorNationTable, MinorNationId,
-    ProductionTable, TileId, TradeCommodity, TradeMarketState,
+    GameState, MajorNationId, MajorNationTable, MinorNationId, ProductionTable, TileId,
+    TradeCommodity, TradeMarketState,
 };
 use indexmap::IndexMap;
 use model::{
@@ -41,15 +41,20 @@ const SCENARIO_NAME_HEADER_BYTES: usize = 2;
 const SCENARIO_NAME_BYTES: usize = 0x20;
 const AI_ZONE_TARGET_CAPACITY: usize = 0x70;
 
+/// Town names and save labels share the retail single-byte character set.
+pub fn is_save_text_character(ch: char) -> bool {
+    !ch.is_control() && crate::windows_1252::byte_for(ch).is_some()
+}
+
 pub use help::{HelpIndex, HelpSet};
 pub use model::SavePreview;
-pub use town_name::{TOWN_NAME_LENGTH, is_town_name_character, normalize_town_name};
+pub use town_name::{TOWN_NAME_LENGTH, normalize_town_name};
 type LoadResult<T> = Result<T, LoadGameError>;
 pub use slots::{
     LoadGameError, NUMBERED_SAVE_SLOT_COUNT, OverwritePolicy, SAVE_FORMAT_VERSION,
     SAVE_LABEL_MAX_CHARS, SAVE_MAGIC, SaveDirectoryListing, SaveFileError, SaveHeaderInfo,
-    SaveSlot, list_save_slots, load_game_from_bytes, load_game_from_path, normalize_save_label,
-    peek_save_header, retail_save_path, write_game_state, write_save_file,
+    SaveSlot, list_save_labels, list_save_slots, load_game_from_bytes, load_game_from_path,
+    normalize_save_label, peek_save_header, retail_save_path, write_game_state, write_save_file,
 };
 
 pub struct LegacySaveV62 {
@@ -77,14 +82,6 @@ pub struct CityWindowPosition {
 
 pub type CityWindowLayout = MajorNationTable<ProductionTable<Option<CityWindowPosition>>>;
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct BattleReportSideText {
-    pub name: String,
-    pub overlay: String,
-}
-
-pub type BattleReportText = BattleReportSideTable<BattleReportSideText>;
-
 /// Presentation settings stored alongside the simulation prefix.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SavedSettings {
@@ -108,7 +105,6 @@ pub struct LoadedGame {
     pub game: GameState,
     pub map_view_origin: TileId,
     pub city_windows: CityWindowLayout,
-    pub battle_report_text: Vec<BattleReportText>,
     pub help_index: HelpIndex,
 }
 

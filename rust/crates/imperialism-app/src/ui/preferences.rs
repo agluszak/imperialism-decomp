@@ -4,14 +4,16 @@ use super::hover_help::{HoverHelpText, bind_hover_help_texts};
 use super::query_floater::bind_query_floater_control;
 use super::random_setup::{COUNTRY_NAME_MAX_CHARS, NationNameMode};
 use super::retail::RetailTree;
-use super::session::{GameSession, menu_destination, screen_accepts_input};
+use super::session::{
+    GameSession, ScreenAction, bind_screen_action, menu_destination, screen_control_accepts_input,
+};
 use super::widgets::RetailTwoPicSliderParts;
 use crate::AppState;
 use crate::media::RetailAudioAssets;
 use bevy::prelude::*;
 use bevy::ui::{Checked, InteractionDisabled};
 use bevy::ui_widgets::{
-    Activate, SliderValue, ValueChange, checkbox_self_update, radio_self_update, slider_self_update,
+    SliderValue, ValueChange, checkbox_self_update, radio_self_update, slider_self_update,
 };
 use enum_map::{Enum, EnumMap};
 use imperialism_core::Difficulty;
@@ -249,6 +251,12 @@ struct PreferencesView {
     checkboxes: Vec<(Entity, PreferenceSlot)>,
 }
 
+#[derive(EntityEvent)]
+struct PreviewVolume {
+    entity: Entity,
+    slot: PreferenceSlot,
+}
+
 pub(crate) struct PreferencesPlugin;
 
 impl Plugin for PreferencesPlugin {
@@ -316,8 +324,8 @@ fn bind_preferences(
         let mut entity = commands.entity(checkbox);
         entity
             .insert(HoverHelpText(hover))
-            .observe(checkbox_self_update.run_if(screen_accepts_input()))
-            .observe(update_caption.run_if(screen_accepts_input()))
+            .observe(checkbox_self_update.run_if(screen_control_accepts_input(checkbox)))
+            .observe(update_caption.run_if(screen_control_accepts_input(checkbox)))
             .remove::<InteractionDisabled>();
         if enabled {
             entity.insert(Checked);
@@ -341,19 +349,25 @@ fn bind_preferences(
             .entity(slider_root)
             .insert(HoverHelpText(assets.ui_string(0x2743, hover)))
             .remove::<InteractionDisabled>();
+        let change_volume = move |change: On<ValueChange<f32>>, mut commands: Commands| {
+            let preview = slot == PreferenceSlot::MusicVolume || change.is_final;
+            // Keep the live preview in command order with the widget write and OK.
+            slider_self_update(change, commands.reborrow());
+            if preview {
+                commands.trigger(PreviewVolume {
+                    entity: input,
+                    slot,
+                });
+            }
+        };
         commands
             .entity(input)
             .insert(SliderValue(f32::from(prefs.values[slot])))
-            .observe(slider_self_update.run_if(screen_accepts_input()))
+            .observe(change_volume.run_if(screen_control_accepts_input(input)))
+            .observe(on_volume_preview.run_if(screen_control_accepts_input(input)))
             .remove::<InteractionDisabled>();
         input
     });
-    commands
-        .entity(music)
-        .observe(on_music_volume.run_if(screen_accepts_input()));
-    commands
-        .entity(sound)
-        .observe(on_sound_volume.run_if(screen_accepts_input()));
     commands.entity(root).insert(PreferencesView {
         music,
         sound,
@@ -361,17 +375,17 @@ fn bind_preferences(
         checkboxes,
     });
 
-    commands
-        .entity(tree.find(root, fourcc!("okay")))
-        .observe(on_preferences_activate.run_if(screen_accepts_input()))
-        .remove::<InteractionDisabled>();
+    let okay = tree.find(root, fourcc!("okay"));
+    commands.entity(okay).remove::<InteractionDisabled>();
+    bind_screen_action(&mut commands, okay, on_preferences_activate);
 
     commands
         .entity(tree.find(root, fourcc!("tpca")))
         .insert(Text::new(assets.ui_string(0x2763, 0x18)));
+    let resolution = tree.find(root, fourcc!("opca"));
     commands
-        .entity(tree.find(root, fourcc!("opca")))
-        .observe(radio_self_update.run_if(screen_accepts_input()));
+        .entity(resolution)
+        .observe(radio_self_update.run_if(screen_control_accepts_input(resolution)));
     for (tag, index, enabled) in [
         (fourcc!("yess"), 0x16, true),
         (fourcc!("nooo"), 0x17, false),
@@ -389,27 +403,22 @@ fn bind_preferences(
     }
 }
 
-fn on_music_volume(change: On<ValueChange<f32>>, prefs: ResMut<GamePreferences>) {
-    prefs
-        .map_unchanged(|prefs| &mut prefs.values[PreferenceSlot::MusicVolume])
-        .set_if_neq(change.value as i16);
-}
-
-fn on_sound_volume(
-    change: On<ValueChange<f32>>,
+fn on_volume_preview(
+    preview: On<PreviewVolume>,
+    values: Query<&SliderValue>,
     mut commands: Commands,
     mut sound: ParamSet<(ResMut<GamePreferences>, RetailAudioAssets)>,
 ) {
-    if !change.is_final {
-        return;
-    }
+    let value = values.get(preview.entity).expect("bound volume slider").0;
     // Playback reads the volume from preferences. Finish the write before
     // accessing that same resource through RetailAudioAssets.
     sound
         .p0()
-        .map_unchanged(|prefs| &mut prefs.values[PreferenceSlot::SoundVolume])
-        .set_if_neq(change.value as i16);
-    sound.p1().play(&mut commands, SoundId::UI_CLICK);
+        .map_unchanged(|prefs| &mut prefs.values[preview.slot])
+        .set_if_neq(value as i16);
+    if preview.slot == PreferenceSlot::SoundVolume {
+        sound.p1().play(&mut commands, SoundId::UI_CLICK);
+    }
 }
 
 fn preference_caption(assets: &crate::RetailAssetsResource, row: usize, is_on: bool) -> String {
@@ -417,7 +426,7 @@ fn preference_caption(assets: &crate::RetailAssetsResource, row: usize, is_on: b
 }
 
 fn on_preferences_activate(
-    _activate: On<Activate>,
+    _activate: On<ScreenAction>,
     view: Single<&PreferencesView>,
     checked: Query<(), With<Checked>>,
     values: Query<&SliderValue>,
@@ -444,6 +453,7 @@ fn on_preferences_activate(
 mod tests {
     use super::*;
     use crate::ui::retail::RetailTag;
+    use bevy::ui_widgets::Activate;
 
     fn control(world: &mut World, tag: imperialism_formats::FourCc) -> Entity {
         world
@@ -535,6 +545,63 @@ mod tests {
             *app.world().resource::<State<AppState>>().get(),
             AppState::StrategicMap
         );
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn confirmation_saves_only_changes_before_okay_in_the_same_flush() -> anyhow::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let mut app = crate::ui::test_support::retail_app(AppState::Preferences)?;
+        app.add_plugins(PreferencesPlugin)
+            .insert_resource(SaveDirectory(directory.path().to_owned()));
+        app.update();
+        let world = app.world_mut();
+        let [help, group, disabled, okay] = [
+            fourcc!("optd"),
+            fourcc!("opca"),
+            fourcc!("nooo"),
+            fourcc!("okay"),
+        ]
+        .map(|tag| control(world, tag));
+        let view = world.query::<&PreferencesView>().single(world)?;
+        let (music, sound) = (view.music, view.sound);
+
+        world.trigger(ValueChange {
+            source: help,
+            value: true,
+            is_final: true,
+        });
+        world.trigger(ValueChange {
+            source: group,
+            value: disabled,
+            is_final: true,
+        });
+        for (source, value) in [(music, 128.0_f32), (sound, 25.0)] {
+            world.trigger(ValueChange {
+                source,
+                value,
+                is_final: false,
+            });
+        }
+        world.trigger(Activate { entity: okay });
+        for source in [music, sound] {
+            world.trigger(ValueChange {
+                source,
+                value: 42.0_f32,
+                is_final: true,
+            });
+        }
+        world.flush();
+
+        let persisted = GamePreferences::load(directory.path());
+        assert!(persisted.automatic_help());
+        assert!(!persisted.auto_resolution);
+        assert_eq!(persisted.music_volume(), 128);
+        assert_eq!(persisted.sound_volume_percent(), 25);
+        assert_eq!(*world.resource::<GamePreferences>(), persisted);
+        // Only the OK button clicked. The late slider release must stay silent.
+        assert_eq!(world.query::<&PlaybackSettings>().iter(world).count(), 1);
         Ok(())
     }
 

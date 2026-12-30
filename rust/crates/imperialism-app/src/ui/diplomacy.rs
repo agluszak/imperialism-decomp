@@ -9,11 +9,12 @@ use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_native_game_screen_nav};
 use super::generated;
 use super::hover_help::HoverHelpText;
-use super::linger::{bind_linger_dialog, spawn_linger_dialog};
+use super::linger::{bind_linger_dialog, queue_screen_notice, spawn_linger_dialog};
 use super::retail::raster::IndexedRasterExt;
 use super::retail::{RetailTextAssets, RetailTree, RetailView};
 use super::satellite_preview::nation_owner_palette;
 use super::session::{TurnResponse, next_prompt, no_pending_transition, screen_accepts_input};
+use super::window::DialogChoice;
 use crate::AppState;
 use crate::RetailAssetsResource;
 use bevy::input::{ButtonState, keyboard::KeyboardInput};
@@ -1023,7 +1024,7 @@ fn on_diplomacy_map_click(
                 .toggle_player_diplomacy_policy(source, target, policy, false)
             {
                 PlayerDiplomacyOrderResult::NeedsEntanglementConfirmation => {
-                    spawn_linger_dialog(
+                    queue_screen_notice(
                         &mut commands,
                         DiplomacyNotice::ConfirmEntanglement { target, policy },
                         AppState::Diplomacy,
@@ -1048,7 +1049,7 @@ fn on_diplomacy_map_click(
         ),
     };
     if let Some(rejection) = rejection {
-        spawn_linger_dialog(
+        queue_screen_notice(
             &mut commands,
             DiplomacyNotice::Rejected(rejection),
             AppState::Diplomacy,
@@ -1153,20 +1154,21 @@ fn bind_diplomacy_notice(
             linger.set_title(&mut commands, &assets, assets.get_string(0x275d, 5));
             let body = diplomacy_entanglement_body(&session.game, &assets, target, policy);
             linger.set_confirmation_body(&mut commands, &assets, body);
-            let accept =
-                move |_: On<Activate>, mut session: ResMut<GameSession>, mut commands: Commands| {
-                    let source = session.active_major_nation();
-                    let result = session
-                        .game
-                        .toggle_player_diplomacy_policy(source, target, policy, true);
-                    if let Some(rejection) = player_diplomacy_rejection(result) {
-                        spawn_linger_dialog(
-                            &mut commands,
-                            DiplomacyNotice::Rejected(rejection),
-                            AppState::Diplomacy,
-                        );
-                    }
-                };
+            let accept = move |_: On<DialogChoice>,
+                               mut session: ResMut<GameSession>,
+                               mut commands: Commands| {
+                let source = session.active_major_nation();
+                let result = session
+                    .game
+                    .toggle_player_diplomacy_policy(source, target, policy, true);
+                if let Some(rejection) = player_diplomacy_rejection(result) {
+                    spawn_linger_dialog(
+                        &mut commands,
+                        DiplomacyNotice::Rejected(rejection),
+                        AppState::Diplomacy,
+                    );
+                }
+            };
             commands
                 .entity(linger.okay)
                 .observe(accept.run_if(no_pending_transition));
@@ -2173,6 +2175,78 @@ mod tests {
 
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn only_the_first_foreground_choice_can_confirm_an_alliance() -> anyhow::Result<()> {
+        use crate::ui::window::ModalWindow;
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut parts = fixture_parts();
+        let player = parts.turn.active_nation;
+        let source = MajorNationId::from_nation(player).unwrap();
+        let mut others = MajorNationId::all()
+            .map(MajorNationId::nation)
+            .filter(|&nation| nation != player);
+        let target = others.next().unwrap();
+        let enemy = others.next().unwrap();
+        parts.diplomacy.mission_levels[player][target] = DiplomaticMissionLevel::Embassy;
+        parts.diplomacy.relationships[target][enemy] = DiplomaticRelationship::War;
+        parts.diplomacy.relationships[enemy][target] = DiplomaticRelationship::War;
+        let mut game = GameState::from_parts(parts);
+        let policy = DiplomacyPolicy::Alliance;
+        assert_eq!(
+            game.toggle_player_diplomacy_policy(source, target, policy, false),
+            PlayerDiplomacyOrderResult::NeedsEntanglementConfirmation
+        );
+        let (mut app, _) = diplomacy_app(game)?;
+        let order = |app: &App| {
+            app.world()
+                .resource::<GameSession>()
+                .game
+                .nations()
+                .major(source)
+                .economy
+                .diplomacy_policy_by_nation[target]
+        };
+        for accept in [false, true] {
+            for _ in 0..2 {
+                queue_screen_notice(
+                    &mut app.world_mut().commands(),
+                    DiplomacyNotice::ConfirmEntanglement { target, policy },
+                    AppState::Diplomacy,
+                );
+            }
+            app.world_mut().flush();
+            app.update();
+            let root = app
+                .world_mut()
+                .query_filtered::<Entity, With<ModalWindow>>()
+                .single(app.world())?;
+            let [okay, cancel] = app
+                .world_mut()
+                .run_system_once(move |tree: RetailTree| {
+                    [fourcc!("okay"), fourcc!("cncl")].map(|tag| tree.find(root, tag))
+                })
+                .unwrap();
+
+            let cover = app.world_mut().spawn(ModalWindow).id();
+            app.world_mut().trigger(Activate { entity: okay });
+            app.world_mut().flush();
+            assert!(app.world().get_entity(root).is_ok());
+            assert_eq!(order(&app), None);
+            app.world_mut().despawn(cover);
+
+            // A second confirmation would toggle the just-posted alliance off.
+            for entity in [if accept { okay } else { cancel }, okay] {
+                app.world_mut().trigger(Activate { entity });
+            }
+            app.world_mut().flush();
+            assert!(app.world().get_entity(root).is_err());
+            assert_eq!(order(&app), accept.then_some(policy));
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn minister_notice_blocks_topic_changes_until_dismissed() -> anyhow::Result<()> {
         use bevy::ecs::system::RunSystemOnce;
 
@@ -2190,10 +2264,14 @@ mod tests {
         assert!(app.world().get::<DiplomacyNotice>(modal).is_none());
         activate(&mut app, treaties);
         assert_eq!(screens.single(app.world())?.mode, initial);
-        let okay = app
+        let [okay, cancel] = app
             .world_mut()
-            .run_system_once(move |tree: RetailTree| tree.find(modal, fourcc!("okay")))
+            .run_system_once(move |tree: RetailTree| {
+                [fourcc!("okay"), fourcc!("cncl")].map(|tag| tree.find(modal, tag))
+            })
             .unwrap();
+        activate(&mut app, cancel);
+        assert!(app.world().get_entity(modal).is_ok());
         activate(&mut app, okay);
         activate(&mut app, treaties);
         assert_eq!(

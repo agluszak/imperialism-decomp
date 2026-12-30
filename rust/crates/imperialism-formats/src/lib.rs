@@ -19,13 +19,13 @@ mod windows_1252;
 
 pub use color::{DibPalette, Rgb};
 pub use legacy_save::{
-    ANIMATOR_IDLE_FREQUENCY, BattleReportSideText, BattleReportText, CityWindowLayout,
-    CityWindowPosition, HelpIndex, HelpSet, LegacySaveV62, LoadGameError, LoadedGame,
-    NUMBERED_SAVE_SLOT_COUNT, OverwritePolicy, SAVE_FORMAT_VERSION, SAVE_LABEL_MAX_CHARS,
-    SAVE_MAGIC, SaveDirectoryListing, SaveFileError, SaveHeaderInfo, SavePreview, SaveSlot,
-    SavedSettings, TOWN_NAME_LENGTH, is_town_name_character, list_save_slots, load_game_from_bytes,
-    load_game_from_path, normalize_save_label, normalize_town_name, peek_save_header,
-    retail_save_path, write_game_state, write_save_file,
+    ANIMATOR_IDLE_FREQUENCY, CityWindowLayout, CityWindowPosition, HelpIndex, HelpSet,
+    LegacySaveV62, LoadGameError, LoadedGame, NUMBERED_SAVE_SLOT_COUNT, OverwritePolicy,
+    SAVE_FORMAT_VERSION, SAVE_LABEL_MAX_CHARS, SAVE_MAGIC, SaveDirectoryListing, SaveFileError,
+    SaveHeaderInfo, SavePreview, SaveSlot, SavedSettings, TOWN_NAME_LENGTH, is_save_text_character,
+    list_save_labels, list_save_slots, load_game_from_bytes, load_game_from_path,
+    normalize_save_label, normalize_town_name, peek_save_header, retail_save_path,
+    write_game_state, write_save_file,
 };
 pub use media::{MovieId, MusicTrack, SoundId};
 pub use retail_assets::{LanguageTable, NewsTable, RetailAssetError, RetailAssets};

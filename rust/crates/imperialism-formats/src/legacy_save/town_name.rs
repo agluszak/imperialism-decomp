@@ -3,13 +3,9 @@
 
 pub const TOWN_NAME_LENGTH: usize = 16;
 
-pub fn is_town_name_character(ch: char) -> bool {
-    !ch.is_control() && crate::windows_1252::byte_for(ch).is_some()
-}
-
 pub fn normalize_town_name(name: &str) -> String {
     name.chars()
-        .filter(|&ch| is_town_name_character(ch))
+        .filter(|&ch| super::is_save_text_character(ch))
         .take(TOWN_NAME_LENGTH)
         .collect()
 }

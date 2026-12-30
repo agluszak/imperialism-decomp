@@ -242,6 +242,7 @@ fn help_and_unfinished_actions_ignore_prior_sea_reports() {
                 nation: NationId::new(index),
                 children: vec![],
                 task_force_order: None,
+                caption: None,
             })),
         };
         let mut app = test_app(battle_fixture(vec![report], None));

@@ -2,14 +2,15 @@ use super::GamePreferences;
 use super::strategic_map::StrategicMapSession;
 use super::window::no_modal;
 use crate::AppState;
-use bevy::ecs::system::SystemParam;
+use bevy::ecs::system::{IntoObserverSystem, SystemParam};
 use bevy::ecs::world::World;
 use bevy::prelude::*;
+use bevy::ui_widgets::Activate;
 use imperialism_core::{
     GameData, GameState, MajorNationId, PhaseCode, TileId, TurnStop, capital_selection_view_origin,
     enter_strategic_map_without_capital_selection, requires_capital_site_selection,
 };
-use imperialism_formats::{BattleReportText, CityWindowLayout, HelpIndex, LoadedGame};
+use imperialism_formats::{CityWindowLayout, HelpIndex, LoadedGame};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Only live setup draws a fresh seed. Core operations accept an explicit
@@ -56,13 +57,32 @@ pub(super) fn screen_control_accepts_input(entity: Entity) -> impl SystemConditi
         .and_then(move |controls: super::widgets::EnabledControls| controls.contains(entity))
 }
 
+/// A button press applied in command order, after earlier controls have
+/// installed their editors, changed the foreground window or left the screen.
+#[derive(EntityEvent)]
+pub(super) struct ScreenAction {
+    pub entity: Entity,
+}
+
+pub(super) fn bind_screen_action<M: 'static>(
+    commands: &mut Commands,
+    entity: Entity,
+    action: impl IntoObserverSystem<ScreenAction, M>,
+) {
+    let enqueue = |press: On<Activate>, mut commands: Commands| {
+        commands.trigger(ScreenAction {
+            entity: press.entity,
+        });
+    };
+    commands
+        .entity(entity)
+        .observe(enqueue.run_if(screen_accepts_input()))
+        .observe(action.run_if(screen_control_accepts_input(entity)));
+}
+
 /// Saved city-dialog positions. Presentation only; not gameplay.
 #[derive(Resource, Debug, Default, PartialEq)]
 pub(crate) struct CityWindows(pub CityWindowLayout);
-
-/// Captured battle-report strings for the current post-combat book.
-#[derive(Resource, Debug, Default, PartialEq)]
-pub(crate) struct BattleReportPresentation(pub Vec<BattleReportText>);
 
 /// Retail minister briefing selection and reading history, saved with the game.
 #[derive(Resource, Debug, Default, PartialEq)]
@@ -106,7 +126,6 @@ fn install_session(world: &mut World, loaded: LoadedGame) {
     world.insert_resource(StrategicMapSession::from_origin(loaded.map_view_origin));
     world.insert_resource(CityWindows(loaded.city_windows));
     world.insert_resource(Briefings(loaded.help_index));
-    world.insert_resource(BattleReportPresentation(loaded.battle_report_text));
 }
 
 #[cfg(test)]
@@ -120,7 +139,6 @@ pub(crate) fn remove_game_session(commands: &mut Commands) {
     commands.remove_resource::<StrategicMapSession>();
     commands.remove_resource::<CityWindows>();
     commands.insert_resource(Briefings::default());
-    commands.remove_resource::<BattleReportPresentation>();
 }
 
 fn new_session(world: &mut World, game: GameState, map_view_origin: TileId) {
@@ -141,7 +159,6 @@ fn new_session(world: &mut World, game: GameState, map_view_origin: TileId) {
             game,
             map_view_origin,
             city_windows: CityWindowLayout::default(),
-            battle_report_text: Vec::new(),
             help_index: HelpIndex::default(),
         },
     );
