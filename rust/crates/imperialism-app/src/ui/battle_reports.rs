@@ -3,6 +3,7 @@
 use super::diplomacy_map::{TileInk, compose_diplomacy_map};
 use super::generated;
 use super::retail::raster::IndexedRasterExt;
+use super::retail::resources::{SHIP_ROSTER_ATLAS, ShipTypeRetailResources};
 use super::retail::{RetailTextAssets, RetailTree, absolute_node};
 use super::satellite_preview::nation_owner_palette;
 use super::session::{
@@ -29,7 +30,6 @@ const DETAIL_ROW_WIDTH: i32 = 236;
 const DETAIL_ROW_HEIGHT: i32 = 49;
 const DETAIL_ROWS_PER_PAGE: usize = 6;
 const ARMY_CHECKBOX_ATLAS: i16 = 0xdb8;
-const NAVY_CHECKBOX_ATLAS: i16 = 0xdba;
 const MERC_CHECKBOX_ATLAS: i16 = 0xdbb;
 const EXPERIENCE_STRIP: i16 = 800;
 /// Retail's blit selects palette index `0x10` as transparent; `0x24` is the blitter flags.
@@ -37,9 +37,6 @@ const KEYED_TRANSPARENT: u8 = 0x10;
 const COMMODITY_ICON_BASE: i16 = 700;
 const COMMODITY_ICON_WIDTH: i32 = 32;
 const COMMODITY_ICON_HEIGHT: i32 = 23;
-const SHIP_ATLAS_OFFSETS: [i16; 14] = [
-    0, 0, 0, 0, 0xa0, 0, 0, 0x140, 0x1e0, 0x280, 0, 0x320, 0x3c0, 0x460,
-];
 const MERCHANT_ATLAS_SLOTS: [i16; 14] = [0, 0, 1, 0, 0, 2, 3, 0, 0, 0, 4, 0, 0, 0];
 
 #[derive(Component)]
@@ -425,18 +422,14 @@ fn battle_report_location_text(
         }
         BattleReportKind::Land(id, _) => {
             let province = &state.map().provinces[id];
+            // TBattleReportView uses the current province owner. The retail
+            // template has annotated fields such as "[1: provinceName]".
             let owner = province
-                .city_tile()
-                .and_then(|tile| state.map()[tile].owner_nation)
-                .and_then(TileOwnerTag::nation)
-                .and_then(|nation| state.nation(nation))
-                .map(|nation| nation.display_name.as_str())
-                .unwrap_or("");
-            assets
-                .get_string(0x273d, 7)
-                .replace("[1]", &province.name)
-                .replace("[2]", owner)
-                + " "
+                .owner()
+                .and_then(|nation| state.nations().display_name(nation))
+                .map(|name| assets.assets().language().plain_country_name(name))
+                .unwrap_or_default();
+            assets.fill_brackets(&assets.get_string(0x273d, 7), &[&province.name, owner]) + " "
         }
     }
 }
@@ -717,7 +710,7 @@ fn bind_detail(
         ));
     }
     let army_atlas = assets.keyed_picture(PictureId::new(ARMY_CHECKBOX_ATLAS), KEYED_TRANSPARENT);
-    let navy_atlas = assets.keyed_picture(PictureId::new(NAVY_CHECKBOX_ATLAS), KEYED_TRANSPARENT);
+    let navy_atlas = assets.keyed_picture(SHIP_ROSTER_ATLAS, KEYED_TRANSPARENT);
     let merc_atlas = assets.keyed_picture(PictureId::new(MERC_CHECKBOX_ATLAS), KEYED_TRANSPARENT);
     let experience_strip =
         assets.keyed_picture(PictureId::new(EXPERIENCE_STRIP), KEYED_TRANSPARENT);
@@ -939,9 +932,7 @@ fn spawn_navy_detail_row(
         BattleReportUnitKind::Ship(ship) => ship,
         _ => ShipType::NoShip,
     };
-    let retail = usize::from(ship.retail());
-    // SetState(1): ON frame sits 80px after the type's atlas base.
-    let offset = i32::from(SHIP_ATLAS_OFFSETS.get(retail).copied().unwrap_or(0)) + 80;
+    let offset = i32::from(ship.roster_ship_offset(true));
     spawn_detail_image(parent, &detail.navy_atlas, (0, 0), (offset, 0, 80, 45));
     spawn_detail_label(
         parent,
@@ -1448,6 +1439,32 @@ mod tests {
                 .unwrap()
                 .0
         })
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn land_report_resolves_the_province_and_country_in_the_location_caption() -> anyhow::Result<()>
+    {
+        let mut app = report_app()?;
+        let view = app
+            .world_mut()
+            .query::<&BattleReportView>()
+            .single(app.world())?;
+        let text = &app.world().get::<Text>(view.location).unwrap().0;
+        let game = &app.world().resource::<GameSession>().game;
+        let province = &game.map().provinces[ProvinceId::new(21)];
+        let name = game
+            .nations()
+            .display_name(province.owner().unwrap())
+            .unwrap();
+        let assets = app.world().resource::<RetailAssetsResource>();
+        let country = assets.assets().language().plain_country_name(name);
+        assert!(
+            text.contains(&province.name) && text.contains(country),
+            "{text}"
+        );
+        assert!(!text.contains('['), "{text}");
+        Ok(())
     }
 
     #[test]

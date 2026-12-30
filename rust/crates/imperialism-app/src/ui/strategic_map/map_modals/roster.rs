@@ -2,6 +2,7 @@
 use super::super::units::fleet_atlas_picture_id;
 use super::*;
 use crate::ui::hover_help::HoverHelpText;
+use crate::ui::retail::resources::SHIP_ROSTER_ATLAS;
 use bevy::text::FontSource;
 use bevy::ui::Pressed;
 use imperialism_formats::resolve_retail_text_style;
@@ -240,8 +241,7 @@ fn bind_mini_ship(
     row: NavyRosterRow<'_>,
     width: &impl Fn(char) -> f32,
 ) {
-    let zone = row.location;
-    let force = row.force;
+    let ship = row.ship;
     commands.entity(parent).insert(Button).observe(
         move |event: On<Activate>,
               enabled: EnabledControls,
@@ -252,19 +252,17 @@ fn bind_mini_ship(
                 return;
             }
             let game = &mut session.game;
-            // TViewMgr::ShowNavyRosterDialogAndApplySelection only opens the
-            // orders toolbar for idle ships. Others just reveal their marker.
-            if let Some(entry) = force
-                .and_then(|id| game.task_force(id))
-                .filter(|force| force.order != TaskForceOrder::None)
-            {
-                map.select(game, StrategicSelection::None);
-                if let Some(marker) = entry.order_marker {
-                    map.view.center_on(game, marker);
+            // The order badge is a snapshot. A ship can leave its force while
+            // this book is open, so resolve its current orders on activation.
+            match game.select_navy_roster_ship(map.selection.navy(), ship) {
+                Some(NavyRosterTarget::Focus(focus)) => map.select_navy(game, focus),
+                Some(NavyRosterTarget::Order(marker)) => {
+                    map.select(game, StrategicSelection::None);
+                    if let Some(tile) = marker {
+                        map.view.center_on(game, tile);
+                    }
                 }
-            } else {
-                let force = game.demand_task_force_for_zone(zone, game.turn().active_nation);
-                map.select_navy(game, zone, force);
+                None => {}
             }
             commands.entity(root).try_despawn();
         },
@@ -280,16 +278,12 @@ fn bind_mini_ship(
         Pickable::IGNORE,
         label(assets, truncate(&name, 90., width), SHIP_NAME),
     ));
-    let order = row
-        .force
-        .and_then(|force| game.task_force(force))
-        .map(|force| force.order);
-    let badge = match order {
-        Some(TaskForceOrder::Sail) => Some(4),
-        Some(TaskForceOrder::Patrol | TaskForceOrder::Transit) => Some(5),
-        Some(TaskForceOrder::Marines) => Some(6),
-        Some(TaskForceOrder::Blockade) => Some(2),
-        Some(TaskForceOrder::Escort) => Some(3),
+    let badge = match row.order {
+        TaskForceOrder::Sail => Some(4),
+        TaskForceOrder::Patrol | TaskForceOrder::Transit => Some(5),
+        TaskForceOrder::Marines => Some(6),
+        TaskForceOrder::Blockade => Some(2),
+        TaskForceOrder::Escort => Some(3),
         _ => None,
     };
     let admiral = row.admiral.map(|_| 7 + game.turn().active_nation.get());
@@ -323,7 +317,7 @@ fn bind_ship(
             ChildOf(parent),
             rect(0, 0, 80, 45),
             Button,
-            ImageNode::new(assets.keyed_picture(PictureId::new(0xdba), 0x10)),
+            ImageNode::new(assets.keyed_picture(SHIP_ROSTER_ATLAS, 0x10)),
         ))
         .observe(
             move |event: On<Activate>,
@@ -400,11 +394,8 @@ fn project_ships(
             .task_force(line.force)
             .and_then(|force| force.ship_selected(line.ship))
             .unwrap_or(false);
-        // g_ShipRosterAtlasHorizontalOffsetByResourceType repeats each 80px frame twice.
         let (image, pressed) = icons.get_mut(line.portrait).expect("ship portrait");
-        let offset = [0, 0, 0, 0, 160, 0, 0, 320, 480, 640, 0, 800, 960, 1120]
-            [usize::from(ship.ship_type.retail())];
-        let x = offset as f32 + if selected || pressed { 80. } else { 0. };
+        let x = f32::from(ship.ship_type.roster_ship_offset(selected || pressed));
         image
             .map_unchanged(|node| &mut node.rect)
             .set_if_neq(Some(Rect::new(x, 0., x + 80., 44.)));
@@ -494,6 +485,35 @@ mod tests {
         app.update();
         let world = app.world_mut();
         world.query::<&PagedRows>().single(world).unwrap().rows[index]
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn national_roster_resolves_ship_membership_when_activated() -> anyhow::Result<()> {
+        let (parts, force, ship) = fleet();
+        let game = GameState::from_parts(parts);
+        let zone = game.ship(ship).unwrap().location;
+        let mut app = test_support::retail_app(AppState::StrategicMap)?;
+        insert_game_session_world(app.world_mut(), game);
+        app.add_systems(Update, bind_added_navy_rosters);
+        for cancel_before_activation in [false, true] {
+            let entity = open_national_book_at(&mut app, ship);
+            if cancel_before_activation {
+                app.world_mut()
+                    .resource_mut::<GameSession>()
+                    .game
+                    .cancel_task_force(force);
+            }
+            activate(&mut app, entity);
+            let selection = app.world().resource::<StrategicMapSession>().selection;
+            let selected = selection.navy_force().expect("ship assembled for orders");
+            let game = &app.world().resource::<GameSession>().game;
+            assert_eq!(selected != force, cancel_before_activation);
+            let fleet = game.task_force(selected).expect("live fleet");
+            assert_eq!(fleet.location, zone);
+            assert!(fleet.ships().any(|(id, _)| id == ship));
+        }
+        Ok(())
     }
 
     #[test]

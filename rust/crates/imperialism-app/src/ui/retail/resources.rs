@@ -4,7 +4,7 @@
 
 use imperialism_core::{
     CityFacilitySlot, CivilianUnitKind, CivilianUnitTable, EngineerConstructionChoice, FortLevel,
-    MilitaryUnitKind, ResourceKind, ShipType, Technology, TechnologyTable,
+    MilitaryUnitKind, ResourceKind, ShipType, ShipTypeTable, Technology, TechnologyTable,
 };
 use imperialism_formats::{PictureId, SoundId, StringGroup, StringResourceId};
 
@@ -27,7 +27,10 @@ const MILITARY_UNIT_DESCRIPTIONS: StringGroup = StringGroup::new(0x2750);
 const NAVY_ROSTER_STATUS: StringGroup = StringGroup::new(0x2760);
 
 /// Sparse retail status-label indices for the navy roster (`0x2760`).
-const NAVY_ROSTER_STATUS_INDEX: [i16; 14] = [-1, -1, -1, 0, 1, -1, -1, 2, 3, 4, -1, 5, 6, 7];
+const NAVY_ROSTER_STATUS_INDEX: ShipTypeTable<i16> =
+    ShipTypeTable::from_array([-1, -1, -1, 0, 1, -1, -1, 2, 3, 4, -1, 5, 6, 7]);
+
+pub(crate) const SHIP_ROSTER_ATLAS: PictureId = PictureId::new(0xdba);
 
 const SHIP_DETAIL_PICTURES: PictureId = PictureId::new(0x266a);
 const MATERIAL_PICTURES: PictureId = PictureId::new(700);
@@ -61,6 +64,7 @@ pub(crate) trait ShipTypeRetailResources {
     fn detail_picture(self) -> PictureId;
     fn navy_toolbar_picture(self) -> PictureId;
     fn navy_roster_status_string(self) -> Option<StringResourceId>;
+    fn roster_ship_offset(self, selected: bool) -> i16;
 }
 
 impl ShipTypeRetailResources for ShipType {
@@ -85,8 +89,14 @@ impl ShipTypeRetailResources for ShipType {
     }
 
     fn navy_roster_status_string(self) -> Option<StringResourceId> {
-        let index = NAVY_ROSTER_STATUS_INDEX[usize::from(self.retail())];
+        let index = NAVY_ROSTER_STATUS_INDEX[self];
         (index >= 0).then(|| NAVY_ROSTER_STATUS.offset(index as u16))
+    }
+
+    fn roster_ship_offset(self, selected: bool) -> i16 {
+        // g_ShipRosterAtlasHorizontalOffsetByResourceType uses the status order,
+        // with a grey and a full-colour 80px frame for each of the eight warships.
+        NAVY_ROSTER_STATUS_INDEX[self].max(0) * 160 + i16::from(selected) * 80
     }
 }
 
