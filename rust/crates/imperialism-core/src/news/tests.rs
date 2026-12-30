@@ -334,3 +334,32 @@ fn the_battle_draw_depends_on_space_even_when_its_template_is_missing() {
     assert!(game.news.pages[READER].is_none());
     assert_eq!(game.rng, expected);
 }
+
+#[test]
+fn usage_history_requires_a_tick_for_every_template() {
+    let news = NewsState::default();
+    let mut value = serde_json::to_value(&news).unwrap();
+    assert_eq!(
+        serde_json::from_value::<NewsState>(value.clone()).unwrap(),
+        news
+    );
+    for length in [NEWS_TEMPLATE_COUNT - 1, NEWS_TEMPLATE_COUNT + 1] {
+        value["last_used_turn_by_nation_and_template"][0] = serde_json::json!(vec![0; length]);
+        assert!(serde_json::from_value::<NewsState>(value.clone()).is_err());
+    }
+}
+
+#[test]
+fn invalid_miscellaneous_codes_do_not_suppress_valid_events() {
+    let mut game = one_reader(vec![-1003]);
+    game.pending.newspaper_events = [i32::MAX, 3]
+        .map(|story_code| PendingNewspaperEvent::Miscellaneous {
+            audience: None,
+            story_code,
+        })
+        .into();
+    game.construct_newspaper_pages();
+    let page = game.news.pages[READER].as_ref().unwrap();
+    assert_eq!(page.stories[0][0].as_ref().unwrap().story_id, -1003);
+    assert!(page.stories[1][0].is_none());
+}

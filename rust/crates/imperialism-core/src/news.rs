@@ -135,7 +135,8 @@ const PAGE_SIDE: usize = 3;
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct NewsState {
     pub pages: MajorNationTable<Option<NewsPage>>,
-    pub last_used_turn_by_nation_and_template: MajorNationTable<Vec<i16>>,
+    #[serde(with = "template_history")]
+    pub last_used_turn_by_nation_and_template: MajorNationTable<Box<[i16; NEWS_TEMPLATE_COUNT]>>,
     /// Ordered notifications for the active player's fresh issue only.
     #[serde(skip)]
     pub rewards: Vec<TurnReward>,
@@ -146,10 +147,45 @@ impl Default for NewsState {
         Self {
             pages: MajorNationTable::default(),
             last_used_turn_by_nation_and_template: MajorNationTable::from_fn(|_| {
-                vec![0; NEWS_TEMPLATE_COUNT]
+                Box::new([0; NEWS_TEMPLATE_COUNT])
             }),
             rewards: Vec::new(),
         }
+    }
+}
+
+/// Preserve the existing sequence representation while requiring a history
+/// slot for every physical row, including duplicate story IDs.
+mod template_history {
+    use super::*;
+    use serde::{Deserializer, Serializer};
+
+    type History = MajorNationTable<Box<[i16; NEWS_TEMPLATE_COUNT]>>;
+
+    pub(super) fn serialize<S: Serializer>(
+        history: &History,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        history
+            .as_array()
+            .each_ref()
+            .map(|row| row.as_slice())
+            .serialize(serializer)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<History, D::Error> {
+        let rows = <[Box<[i16]>; MAJOR_NATION_COUNT]>::deserialize(deserializer)?;
+        if let Some(row) = rows.iter().find(|row| row.len() != NEWS_TEMPLATE_COUNT) {
+            return Err(serde::de::Error::invalid_length(
+                row.len(),
+                &"one usage tick per newspaper template",
+            ));
+        }
+        Ok(MajorNationTable::from_array(rows.map(|row| {
+            row.try_into().expect("validated template count")
+        })))
     }
 }
 
@@ -376,7 +412,7 @@ impl GameState {
                 &self.nations,
                 self.turn.economic_turn,
                 templates.story_ids(),
-                &mut self.news.last_used_turn_by_nation_and_template[nation],
+                self.news.last_used_turn_by_nation_and_template[nation].as_mut(),
                 &mut self.rng,
             );
             page.finish()
@@ -513,6 +549,9 @@ impl IssueEvents {
                 audience,
                 story_code,
             } => {
+                let Some(id) = (-1000_i32).checked_sub(story_code) else {
+                    return;
+                };
                 // World stories use the retail subject sentinel as a wrapping shift.
                 let subject = audience.map_or(999, |id| u32::from(id.get()));
                 let stories = match audience {
@@ -520,7 +559,7 @@ impl IssueEvents {
                     None => &mut self.world,
                 };
                 stories.extend(templates.event(
-                    -1000 - story_code,
+                    id,
                     nation_mask_arg(1i32.wrapping_shl(subject)),
                     NewsArgument::Empty,
                 ));
@@ -575,7 +614,7 @@ impl PageBuilder {
         nations: &Nations,
         turn: i32,
         ids: &[i32],
-        ticks: &mut [i16],
+        ticks: &mut [i16; NEWS_TEMPLATE_COUNT],
         rng: &mut RngState,
     ) {
         // A feature requires a second live power for the companion draw.
