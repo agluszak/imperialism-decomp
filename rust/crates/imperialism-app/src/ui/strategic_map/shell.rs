@@ -14,8 +14,7 @@ use crate::ui::generated;
 use crate::ui::hover_help::HoverHelpText;
 use crate::ui::linger::spawn_linger_dialog;
 use crate::ui::retail::RetailTree;
-use crate::ui::session::TurnResponse;
-use crate::ui::turn_messages::no_pending_messages;
+use crate::ui::session::{ScreenAction, TurnResponse, bind_screen_action};
 use crate::ui::widgets::RetailPictureSwap;
 use crate::ui::window::no_modal;
 use bevy::prelude::*;
@@ -169,11 +168,12 @@ fn bind_strategic_map(
         &tree,
         session.game.turn(),
     );
+    let end = tree.find(*root, fourcc!("DONE"));
     commands
-        .entity(tree.find(*root, fourcc!("DONE")))
+        .entity(end)
         .insert(HoverHelpText(assets.get_string(0x2730, 0x11)))
-        .remove::<InteractionDisabled>()
-        .observe(on_end_turn.run_if(no_modal.and_then(no_pending_messages)));
+        .remove::<InteractionDisabled>();
+    bind_screen_action(&mut commands, end, on_end_turn);
     commands
         .entity(tree.find(*root, fourcc!("send")))
         .insert(Visibility::Hidden);
@@ -191,7 +191,7 @@ fn bind_strategic_map(
 }
 
 fn on_end_turn(
-    _activate: On<Activate>,
+    _: On<ScreenAction>,
     turn: TurnResponse,
     preferences: Res<crate::ui::GamePreferences>,
 ) {
@@ -409,6 +409,19 @@ mod tests {
         Ok(())
     }
 
+    fn end_turn_control(world: &mut World) -> Entity {
+        let entity = world
+            .spawn((
+                DespawnOnExit(AppState::StrategicMap),
+                Visibility::Inherited,
+                InheritedVisibility::VISIBLE,
+            ))
+            .id();
+        bind_screen_action(&mut world.commands(), entity, on_end_turn);
+        world.flush();
+        entity
+    }
+
     #[test]
     fn end_turn_only_accepts_one_activation_before_the_screen_changes() {
         let mut app = App::new();
@@ -419,14 +432,16 @@ mod tests {
             app.world_mut(),
             crate::ui::test_support::beginning_of_game(),
         );
-        let entity = app.world_mut().spawn_empty().observe(on_end_turn).id();
+        let entity = end_turn_control(app.world_mut());
         app.world_mut().trigger(Activate { entity });
+        app.world_mut().flush();
         assert!(matches!(
             app.world().resource::<NextState<AppState>>(),
             NextState::Pending(_)
         ));
         let after = app.world().resource::<GameSession>().game.clone();
         app.world_mut().trigger(Activate { entity });
+        app.world_mut().flush();
         assert_eq!(app.world().resource::<GameSession>().game, after);
     }
 
@@ -446,11 +461,7 @@ mod tests {
             .insert_state(AppState::StrategicMap)
             .init_resource::<GamePreferences>();
         crate::ui::insert_game_session_world(app.world_mut(), expected.clone());
-        let end = app
-            .world_mut()
-            .spawn(DespawnOnExit(AppState::StrategicMap))
-            .observe(on_end_turn.run_if(no_modal.and_then(no_pending_messages)))
-            .id();
+        let end = end_turn_control(app.world_mut());
         app.update();
         assert!(matches!(
             expected.finish_player_orders(true),
@@ -511,7 +522,7 @@ mod tests {
             .init_resource::<GamePreferences>()
             .insert_resource(crate::ui::GameCatalog(game.game_data().clone()));
         crate::ui::restore_game(app.world_mut(), loaded);
-        let entity = app.world_mut().spawn_empty().observe(on_end_turn).id();
+        let entity = end_turn_control(app.world_mut());
         app.world_mut().trigger(Activate { entity });
         app.world_mut().flush();
         assert!(

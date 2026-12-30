@@ -194,7 +194,7 @@ impl GameState {
     /// `TSimMgr::NameCapitals` (0x581c00) renames the province at each country's
     /// home tile. The great power's separate FrogCity town keeps its own name.
     pub(crate) fn name_capitals(&mut self) {
-        let Some((prefix, suffix)) = &self.data.capital_name_affixes else {
+        let Some((prefix, suffix)) = self.data.capital_name_affixes.as_deref() else {
             return;
         };
         for (nation, country) in self.nations.common_states() {

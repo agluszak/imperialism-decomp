@@ -48,7 +48,11 @@ pub(super) fn no_pending_transition(next: Res<NextState<AppState>>) -> bool {
 }
 
 pub(super) fn screen_accepts_input() -> impl SystemCondition<()> {
-    no_modal.and_then(no_pending_transition)
+    // There may be no modal between the dismissal of a notice and the
+    // presentation of the next one. Its queue still owns input for this screen.
+    no_modal
+        .and_then(no_pending_transition)
+        .and_then(super::turn_messages::no_pending_messages)
 }
 
 /// A screen control can be activated directly, without a pointer hit.

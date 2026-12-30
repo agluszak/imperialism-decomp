@@ -46,12 +46,20 @@ pub(super) struct PendingTurnMessages(VecDeque<Message>);
 
 /// The queue can contain an alert before its modal has been spawned.
 pub(super) fn no_pending_messages(
-    screen: Res<State<AppState>>,
+    screen: Option<Res<State<AppState>>>,
     pending: Query<(&DespawnOnExit<AppState>, &PendingTurnMessages)>,
 ) -> bool {
-    !pending
-        .iter()
-        .any(|(owner, queue)| owner.0 == *screen.get() && !queue.0.is_empty())
+    screen.is_none_or(|screen| {
+        !pending
+            .iter()
+            .any(|(owner, queue)| queue.is_pending_for(owner, *screen.get()))
+    })
+}
+
+impl PendingTurnMessages {
+    fn is_pending_for(&self, owner: &DespawnOnExit<AppState>, screen: AppState) -> bool {
+        owner.0 == screen && !self.0.is_empty()
+    }
 }
 
 enum Message {
@@ -183,7 +191,7 @@ fn show_next(
     // update can append another notice before deferred commands are applied.
     let Some((owner, mut pending)) = pending
         .iter_mut()
-        .find(|(owner, queue)| owner.0 == *screen.get() && !queue.0.is_empty())
+        .find(|(owner, queue)| queue.is_pending_for(owner, *screen.get()))
     else {
         return;
     };
