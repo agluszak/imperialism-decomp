@@ -443,7 +443,7 @@ void TCityInteriorMinister::FillOrders() {
 void TCityInteriorMinister::DetermineTradeBid(TCity* city) {
   if (orderMetricTable[0] != 0 || orderMetricTable[1] != 0) {
     bool roll = (rand() % 100) >= 75;
-    greatPower->foreignMinister->PleaseBuy(0, roll);
+    greatPower->foreignMinister->PleaseBuy(roll, orderMetricTable[0]);
   }
 
   for (short i = 2; i <= 6; ++i) {
@@ -2151,19 +2151,18 @@ void TCityInteriorMinister::ChooseAndMarkNextCityProductionCommand() {
   if (!hasOilTechnology) {
     orderShortTableDC[6] = -1;
   }
+  // Each swap changes which later comparisons need a random tie break.
   for (short destination = 0; destination < 6; ++destination) {
-    short best = destination;
     for (short candidate = static_cast<short>(destination + 1); candidate < kMajorNationCount;
          ++candidate) {
       short candidateScore = orderShortTableDC[priorityOrder[candidate]];
-      short bestScore = orderShortTableDC[priorityOrder[best]];
+      short bestScore = orderShortTableDC[priorityOrder[destination]];
       if (candidateScore > bestScore || (candidateScore == bestScore && (rand() & 1) != 0)) {
-        best = candidate;
+        short saved = priorityOrder[destination];
+        priorityOrder[destination] = priorityOrder[candidate];
+        priorityOrder[candidate] = saved;
       }
     }
-    short saved = priorityOrder[destination];
-    priorityOrder[destination] = priorityOrder[best];
-    priorityOrder[best] = saved;
   }
 
   short commandSlot;
