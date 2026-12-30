@@ -109,10 +109,13 @@ fn adjacent_major_frontiers(map: &MapMgr) -> Vec<(ProvinceId, ProvinceId, Nation
 }
 
 fn two_land_battles_state() -> GameState {
-    two_land_battles_with_reports(Vec::new())
+    battle_fixture(Vec::new(), None)
 }
 
-fn two_land_battles_with_reports(reports: Vec<BattleReport>) -> GameState {
+fn battle_fixture(
+    reports: Vec<BattleReport>,
+    reinforcement: Option<MilitaryUnitKind>,
+) -> GameState {
     let mut parts = beginning_of_game_parts();
     parts.battle_reports = reports;
     let frontiers = adjacent_major_frontiers(&parts.map);
@@ -142,30 +145,27 @@ fn two_land_battles_with_reports(reports: Vec<BattleReport>) -> GameState {
     parts.diplomacy.relationship_turns[second.2][second.3] = None;
     parts.diplomacy.relationship_turns[second.3][second.2] = None;
 
-    let next = parts.unit_ids.current();
-    parts.unit_ids = UnitIdAllocator::from_retail(next + 4);
-    parts.military_units.insert(
-        MilitaryUnitId::from_serialized(next + 1),
-        redeploy_unit(first.2, MilitaryUnitKind::Regulars, first.0, first.1, 500),
-    );
-    parts.military_units.insert(
-        MilitaryUnitId::from_serialized(next + 2),
-        garrison_unit(first.3, MilitaryUnitKind::Militia, first.1, 100),
-    );
-    parts.military_units.insert(
-        MilitaryUnitId::from_serialized(next + 3),
-        redeploy_unit(
-            second.2,
+    let mut next = parts.unit_ids.current();
+    let mut add = |unit| {
+        next += 1;
+        parts
+            .military_units
+            .insert(MilitaryUnitId::from_serialized(next), unit);
+    };
+    for (from, to, attacker, defender) in [first, second] {
+        add(redeploy_unit(
+            attacker,
             MilitaryUnitKind::Regulars,
-            second.0,
-            second.1,
+            from,
+            to,
             500,
-        ),
-    );
-    parts.military_units.insert(
-        MilitaryUnitId::from_serialized(next + 4),
-        garrison_unit(second.3, MilitaryUnitKind::Militia, second.1, 100),
-    );
+        ));
+        add(garrison_unit(defender, MilitaryUnitKind::Militia, to, 100));
+    }
+    if let Some(kind) = reinforcement {
+        add(redeploy_unit(first.2, kind, first.0, first.1, 500));
+    }
+    parts.unit_ids = UnitIdAllocator::from_retail(next);
 
     parts.turn = TurnState::new(
         parts.turn.scenario_map,
@@ -207,17 +207,17 @@ fn test_app(state: GameState) -> App {
                 synchronize_interactive_army_battle,
                 bind_test_visuals,
                 position_land_battle,
-                scroll_land_battle.run_if(no_modal),
+                scroll_land_battle.run_if(battle_accepts_input()),
                 track_land_battle_hover.run_if(no_modal),
                 project_land_battle,
                 animate_land_battle_selection,
                 |mut portraits: BattlePortraits, session: Res<GameSession>| {
                     portraits.project(&session, |_| default());
                 },
-                finish_land_battle_animations,
+                finish_land_battle_animations.run_if(no_modal),
                 advance_tactical_glides,
                 hide_gliding_units,
-                land_battle_keyboard.run_if(no_modal),
+                land_battle_keyboard.run_if(battle_accepts_input()),
             )
                 .chain()
                 .run_if(in_state(AppState::LandBattle).and_then(resource_exists::<GameSession>)),
@@ -252,7 +252,7 @@ fn help_and_unfinished_actions_ignore_prior_sea_reports() {
                 task_force_order: None,
             })),
         };
-        let mut app = test_app(two_land_battles_with_reports(vec![report]));
+        let mut app = test_app(battle_fixture(vec![report], None));
         app.update();
         let original = app.world().resource_ref::<MusicDirector>().last_changed();
         for key in [KeyCode::KeyH, KeyCode::KeyD] {
@@ -448,17 +448,15 @@ fn animation_defers_only_the_report_after_an_unwatched_followup() {
     let field = app
         .world_mut()
         .run_system_once(
-            |mut commands: Commands,
-             mut session: ResMut<GameSession>,
+            |mut session: ResMut<GameSession>,
              mut navigation: TurnNavigation,
              mut music: ResMut<MusicDirector>,
-             field: Single<Entity, With<LandBattlefield>>| {
-                let entity = *field;
+             field: Single<(Entity, &mut LandBattlefield)>| {
+                let (entity, mut field) = field.into_inner();
                 let stop = session.game.auto_resolve_land_battle();
                 assert_eq!(stop, TurnStop::LandBattle);
                 queue_land_battle_progress(
-                    &mut commands,
-                    entity,
+                    &mut field,
                     ArmyBattleProgress {
                         completion: Some(TacticalResult { stop, winner: None }),
                         events: vec![ArmyBattleEvent::Rally],
@@ -481,15 +479,13 @@ fn animation_defers_only_the_report_after_an_unwatched_followup() {
         world.resource::<State<AppState>>().get(),
         &AppState::LandBattle
     );
-    assert!(world.get::<LandBattleAnimationQueue>(field).is_some());
-    assert_eq!(
-        world.get::<LandBattleDestination>(field).unwrap().0,
-        AppState::BattleReport
-    );
-
-    app.world_mut()
-        .entity_mut(field)
-        .remove::<LandBattleAnimationQueue>();
+    let mut field = app.world_mut().get_mut::<LandBattlefield>(field).unwrap();
+    let queue = field
+        .playback
+        .as_mut()
+        .expect("playing the committed result");
+    assert_eq!(queue.destination, Some(AppState::BattleReport));
+    assert_eq!(queue.events.next(), Some(ArmyBattleEvent::Rally));
     app.update();
     app.update();
     assert_eq!(
@@ -689,26 +685,33 @@ fn multi_step_glide_keeps_the_intermediate_sprite_during_reaction_fire() {
         .iter(app.world())
         .find_map(|(entity, unit)| (unit.id == mover.id).then_some(entity))
         .unwrap();
-    let queue = app
+    let field = app
         .world_mut()
-        .spawn(LandBattleAnimationQueue {
-            events: vec![
-                ArmyBattleEvent::Attack {
-                    attacker: reactor.id,
-                    unit_type: reactor.unit_type,
-                    target: middle,
-                    fort_target: false,
-                },
-                ArmyBattleEvent::Move {
-                    unit: mover.id,
-                    unit_type: mover.unit_type,
-                    from: middle,
-                    to: end,
-                },
-            ]
-            .into_iter(),
-        })
-        .id();
+        .query_filtered::<Entity, With<LandBattlefield>>()
+        .single(app.world())
+        .unwrap();
+    let playback = BattlePlayback {
+        destination: None,
+        events: vec![
+            ArmyBattleEvent::Attack {
+                attacker: reactor.id,
+                unit_type: reactor.unit_type,
+                target: middle,
+                fort_target: false,
+            },
+            ArmyBattleEvent::Move {
+                unit: mover.id,
+                unit_type: mover.unit_type,
+                from: middle,
+                to: end,
+            },
+        ]
+        .into_iter(),
+    };
+    app.world_mut()
+        .get_mut::<LandBattlefield>(field)
+        .unwrap()
+        .playback = Some(playback);
     let glide = |from, to, frame| {
         (
             LandBattleGlide {
@@ -732,7 +735,10 @@ fn multi_step_glide_keeps_the_intermediate_sprite_during_reaction_fire() {
     // The effect consumes the attack, leaving the next move in the queue.
     let pop = |app: &mut App| {
         app.world_mut()
-            .get_mut::<LandBattleAnimationQueue>(queue)
+            .get_mut::<LandBattlefield>(field)
+            .unwrap()
+            .playback
+            .as_mut()
             .unwrap()
             .events
             .next()
@@ -890,7 +896,10 @@ fn click_hex(app: &mut App, destination: TacticalHex) {
 }
 
 fn deployed_battle() -> GameState {
-    let mut game = two_land_battles_state();
+    deploy(two_land_battles_state())
+}
+
+fn deploy(mut game: GameState) -> GameState {
     game.ensure_army_battle();
     while game.army_battle().unwrap().stage() == ArmyBattleStage::Deploying {
         let target = game
@@ -942,8 +951,11 @@ fn retail_result_shows_both_sides_before_the_next_battle() -> anyhow::Result<()>
     assert!(app.world().get_entity(prompt).is_err());
     let queue = app
         .world_mut()
-        .query::<&LandBattleAnimationQueue>()
-        .single(app.world())?;
+        .query::<&LandBattlefield>()
+        .single(app.world())?
+        .playback
+        .as_ref()
+        .expect("result playback");
     assert!(matches!(
         queue.events.as_slice().last(),
         Some(ArmyBattleEvent::Result(_))
@@ -1065,6 +1077,43 @@ fn battlefield_pointer_click_places_the_core_selected_unit() {
 }
 
 #[test]
+fn cycling_units_reparents_the_same_selection_outline() {
+    let mut app = test_app(deploy(battle_fixture(
+        Vec::new(),
+        Some(MilitaryUnitKind::Regulars),
+    )));
+    app.update();
+    let outline = |app: &mut App| {
+        let (outline, parent) = app
+            .world_mut()
+            .query_filtered::<(Entity, &ChildOf), With<projection::LandBattleSelection>>()
+            .single(app.world())
+            .unwrap();
+        let unit = app.world().get::<LandBattleUnit>(parent.parent()).unwrap();
+        let selected = app
+            .world()
+            .resource::<GameSession>()
+            .game
+            .selected_army_unit()
+            .unwrap();
+        assert_eq!(unit.id, selected.id);
+        (outline, unit.id)
+    };
+    let (initial, first) = outline(&mut app);
+    let done = app
+        .world_mut()
+        .query::<&LandBattleView>()
+        .single(app.world())
+        .unwrap()
+        .done;
+    app.world_mut().trigger(Activate { entity: done });
+    app.update();
+    let (retained, second) = outline(&mut app);
+    assert_ne!(first, second);
+    assert_eq!(initial, retained);
+}
+
+#[test]
 fn rejected_battlefield_click_preserves_pieces_and_the_blink_clock() {
     let game = deployed_battle();
     let battle = game.army_battle().unwrap();
@@ -1141,12 +1190,9 @@ fn rejected_battlefield_click_preserves_pieces_and_the_blink_clock() {
     );
 }
 
-#[test]
-fn movement_reuses_the_unit_and_projects_the_current_reachability() {
-    let game = deployed_battle();
-    let selected = game.selected_army_unit().unwrap();
-    let destination = game
-        .selected_army_unit_reachable_hexes()
+fn nearby_move(game: &GameState) -> TacticalHex {
+    let origin = game.selected_army_unit().unwrap().hex.unwrap();
+    game.selected_army_unit_reachable_hexes()
         .into_iter()
         .filter(|&hex| {
             game.army_battle()
@@ -1154,11 +1200,47 @@ fn movement_reuses_the_unit_and_projects_the_current_reachability() {
                 .hover_action(hex, game.turn().active_nation)
                 == HoverAction::Move
         })
-        .min_by_key(|hex| {
-            let origin = selected.hex.unwrap();
-            (hex.column() - origin.column()).abs() + (hex.row() - origin.row()).abs()
-        })
-        .expect("nearby reachable hex");
+        .min_by_key(|hex| (hex.column() - origin.column()).abs() + (hex.row() - origin.row()).abs())
+        .expect("nearby reachable hex")
+}
+
+#[test]
+fn a_second_control_cannot_replace_movement_before_commands_flush() {
+    let mut expected = deployed_battle();
+    let destination = nearby_move(&expected);
+    let mut app = test_app(expected.clone());
+    app.update();
+    let (_, progress) = expected.army_action_at(destination).unwrap();
+    assert!(matches!(
+        progress.events.first(),
+        Some(ArmyBattleEvent::Move { .. })
+    ));
+    let done = app
+        .world_mut()
+        .query::<&LandBattleView>()
+        .single(app.world())
+        .unwrap()
+        .done;
+    click_hex(&mut app, destination);
+    app.world_mut().trigger(Activate { entity: done });
+    app.world_mut().flush();
+    assert_eq!(app.world().resource::<GameSession>().game, expected);
+    let field = app
+        .world_mut()
+        .query::<&LandBattlefield>()
+        .single(app.world())
+        .unwrap();
+    assert_eq!(
+        field.playback.as_ref().unwrap().events.as_slice(),
+        progress.events
+    );
+}
+
+#[test]
+fn movement_reuses_the_unit_and_projects_the_current_reachability() {
+    let game = deployed_battle();
+    let selected = game.selected_army_unit().unwrap();
+    let destination = nearby_move(&game);
     let mut app = test_app(game);
     app.update();
     let (root, sprite) = app
