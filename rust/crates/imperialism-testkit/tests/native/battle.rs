@@ -75,7 +75,14 @@ fn enter_battle(state: &mut GameState) {
         .do_combat_moves()
         .expect("hostile stack creates a battle");
     state.enter_land_battle(continuation);
-    differential::auto_deploy_army_battle(state);
+    state.ensure_army_battle();
+    assert_eq!(
+        state
+            .apply_army_control(ArmyBattleControl::Auto)
+            .unwrap()
+            .completion,
+        None
+    );
 }
 
 fn snapshot(state: &GameState) -> differential::ArmyBattleSnapshot {

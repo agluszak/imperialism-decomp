@@ -381,6 +381,37 @@ fn interactive_battle_waits_for_local_deployment() {
 }
 
 #[test]
+fn automatic_deployment_returns_command_to_the_human_on_either_side() {
+    for side in [BattleSide::Attacker, BattleSide::Defender] {
+        let (mut state, _, _) = pending_regulars_vs_militia();
+        if side == BattleSide::Defender {
+            state.turn.active_nation = state.pending_land_battle().unwrap().defender_nation;
+        }
+        let battle = state.ensure_army_battle();
+        assert_eq!(battle.active_side(), side);
+        assert_eq!(battle.stage(), ArmyBattleStage::Deploying);
+        let progress = state.apply_army_control(ArmyBattleControl::Auto).unwrap();
+        assert_eq!(progress.completion, None);
+        let battle = state.army_battle().unwrap();
+        assert_eq!(battle.stage(), ArmyBattleStage::Live);
+        assert_eq!(battle.active_side(), side);
+        assert!(battle.units().all(|unit| unit.hex.is_some()));
+        assert!(
+            battle
+                .inner
+                .selected_unit_is_controlled(state.turn.active_nation)
+        );
+        // Choosing Auto again in combat now resolves the encounter.
+        let result = state.apply_army_control(ArmyBattleControl::Auto).unwrap();
+        assert!(result.completion.is_some());
+        assert!(matches!(
+            result.events.last(),
+            Some(ArmyBattleEvent::Result(_))
+        ));
+    }
+}
+
+#[test]
 fn deployment_done_keeps_core_selection_on_an_undeployed_unit() {
     let (mut state, attacker, _) = pending_regulars_vs_militia();
     state.ensure_army_battle();

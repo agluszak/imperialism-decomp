@@ -489,20 +489,6 @@ const fn empty_i32_grid() -> [i32; TACTICAL_TILE_COUNT] {
 
 impl GameState {
     #[cfg(feature = "oracle")]
-    pub(crate) fn auto_deploy_army_battle_for_differential(&mut self) {
-        self.ensure_army_battle();
-        let active = self.turn.active_nation;
-        let (battle, rng) = self.army_battle_mut().expect("live army battle");
-        while !battle.live {
-            battle.auto_deploy_current(rng);
-        }
-        for side in battle.sides.values_mut() {
-            side.auto_play = side.nation != active;
-        }
-        assert!(!battle.pump(Some(active), rng));
-    }
-
-    #[cfg(feature = "oracle")]
     pub(crate) fn army_battle_differential_snapshot(
         &self,
     ) -> Option<crate::differential::ArmyBattleSnapshot> {
@@ -596,6 +582,7 @@ impl GameState {
     pub fn auto_resolve_land_battle(&mut self) -> TurnStop {
         if let Some((battle, rng)) = self.army_battle_mut() {
             if !battle.live {
+                battle.sides[battle.current_side].auto_play = true;
                 battle.auto_deploy_current(rng);
             } else if battle.outcome == BattleOutcome::InProgress {
                 battle.advance_auto_pulse(rng);
@@ -752,6 +739,8 @@ impl GameState {
                 battle.finish_action();
                 return Ok(self.pump_army_battle());
             }
+            // TArmyPlayer::ProceedAfterBattleIntroAccepted assigns positions.
+            // Only Auto during live play hands command to the AI.
             Auto if !battle.live => battle.auto_deploy_current(rng),
             Retreat if !battle.live => battle.handover_deployment(rng),
             Auto | Retreat => {
@@ -801,7 +790,6 @@ impl Battle {
     }
 
     fn auto_deploy_current(&mut self, rng: &mut RetailCrtRng) {
-        self.sides[self.current_side].auto_play = true;
         self.auto_deploy(rng, self.current_side);
         self.handover_deployment(rng);
     }
