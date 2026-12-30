@@ -11,8 +11,8 @@ use bevy::ui::widget::NodeImageMode;
 use bevy::ui_widgets::Activate;
 use imperialism_core::*;
 use imperialism_formats::{
-    FourCc, MovieId, RetailTextStylePreset, empty_high_score_table, fourcc, insert_high_score,
-    read_scores_dat, write_scores_dat,
+    FourCc, MovieId, OverwritePolicy, RetailTextStylePreset, SaveFileError, empty_high_score_table,
+    fourcc, insert_high_score, read_scores_dat, write_save_file, write_scores_dat,
 };
 use std::time::Duration;
 
@@ -75,13 +75,10 @@ fn spawn_opening_cinematic(
             .nations()
             .display_name(nation.nation())
             .unwrap_or_default();
-        if let Err(error) =
-            persist_high_score(&save_dir.0, game.generate_game_score(nation).total, name)
+        let path = save_dir.scores_path(retail.assets().root());
+        if let Err(error) = persist_high_score(&path, game.generate_game_score(nation).total, name)
         {
-            warn!(
-                "could not save high score in {}: {error}",
-                save_dir.0.display()
-            );
+            warn!("could not save high score in {}: {error}", path.display());
         }
     }
     let path = retail.assets().movie_path(movie_id);
@@ -288,16 +285,14 @@ fn on_game_score_close(
     navigation.apply(&mut session.game, stop);
 }
 
-fn persist_high_score(directory: &std::path::Path, score: i32, name: &str) -> std::io::Result<()> {
-    let path = directory.join("scores.dat");
-    let mut table = match std::fs::read(&path) {
+fn persist_high_score(path: &std::path::Path, score: i32, name: &str) -> Result<(), SaveFileError> {
+    let mut table = match std::fs::read(path) {
         Ok(bytes) => read_scores_dat(&bytes),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => empty_high_score_table(),
-        Err(error) => return Err(error),
+        Err(error) => return Err(error.into()),
     };
     if insert_high_score(&mut table, score, name).is_some() {
-        std::fs::create_dir_all(directory)?;
-        std::fs::write(&path, write_scores_dat(&table))?;
+        write_save_file(path, &write_scores_dat(&table), OverwritePolicy::Replace)?;
     }
     Ok(())
 }
@@ -318,11 +313,12 @@ mod tests {
     fn first_win_creates_score_directory_and_ties_preserve_order() {
         let temp = tempfile::tempdir().unwrap();
         let directory = temp.path().join("saves");
-        persist_high_score(&directory, 0, "Empty").unwrap();
+        let path = directory.join("scores.dat");
+        persist_high_score(&path, 0, "Empty").unwrap();
         assert!(!directory.exists());
-        persist_high_score(&directory, 110, "First").unwrap();
-        persist_high_score(&directory, 110, "Second").unwrap();
-        let table = read_scores_dat(&std::fs::read(directory.join("scores.dat")).unwrap());
+        persist_high_score(&path, 110, "First").unwrap();
+        persist_high_score(&path, 110, "Second").unwrap();
+        let table = read_scores_dat(&std::fs::read(path).unwrap());
         assert_eq!(table[0].name, "First");
         assert_eq!(table[1].name, "Second");
         assert_eq!(table[2].score, 0);

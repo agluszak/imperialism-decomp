@@ -160,6 +160,19 @@ pub enum ArmyBattleEvent {
         target: TacticalHex,
     },
     Rally,
+    Result(ArmyBattleSummary),
+}
+
+/// The view shows this encounter's losses before the next stack can fight
+/// over the same province. Only destroyed units count toward the two totals.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ArmyBattleSummary {
+    pub province: ProvinceId,
+    pub attacker: NationId,
+    pub defender: NationId,
+    pub winner: NationId,
+    pub attacker_losses: usize,
+    pub defender_losses: usize,
 }
 
 /// Outcome of this encounter, before resuming the turn can resolve more battles.
@@ -774,15 +787,12 @@ impl GameState {
 
     fn pump_army_battle(&mut self, mut battle: Box<ArmyBattle>) -> ArmyBattleProgress {
         if battle.inner.pump_until_active_input(self) {
+            let summary = battle.inner.summary();
+            battle.inner.events.push(ArmyBattleEvent::Result(summary));
             battle.inner.commit_outcome(self);
-            let winner = match battle.inner.outcome {
-                BattleOutcome::AttackerWon => Some(battle.nation(BattleSide::Attacker)),
-                BattleOutcome::DefenderWon => Some(battle.nation(BattleSide::Defender)),
-                BattleOutcome::InProgress => None,
-            };
             ArmyBattleProgress {
                 completion: Some(TacticalResult {
-                    winner,
+                    winner: Some(summary.winner),
                     stop: self.resume_after_land_battle(),
                 }),
                 events: battle.inner.events,
@@ -903,6 +913,30 @@ impl Battle {
         self.action_in_progress = true;
         self.advance_turn_step(state, false);
         false
+    }
+
+    /// TTacticalBattle::CheckForVictory reads recordList before ApplyChanges.
+    fn summary(&self) -> ArmyBattleSummary {
+        let mut losses = BattleSideTable::<usize>::default();
+        for &idx in &self.records {
+            let unit = &self.units[idx];
+            if unit.state == TacticalUnitState::Destroyed {
+                losses[unit.side] += 1;
+            }
+        }
+        let winning_side = match self.outcome {
+            BattleOutcome::AttackerWon => BattleSide::Attacker,
+            BattleOutcome::DefenderWon => BattleSide::Defender,
+            BattleOutcome::InProgress => unreachable!("only a terminal battle has a summary"),
+        };
+        ArmyBattleSummary {
+            province: self.battle_site,
+            attacker: self.sides[BattleSide::Attacker].nation,
+            defender: self.sides[BattleSide::Defender].nation,
+            winner: self.sides[winning_side].nation,
+            attacker_losses: losses[BattleSide::Attacker],
+            defender_losses: losses[BattleSide::Defender],
+        }
     }
 
     fn commit_outcome(&mut self, state: &mut GameState) {

@@ -9,6 +9,19 @@ use crate::AppState;
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
 use imperialism_formats::{HighScoreTable, RetailTextStylePreset, fourcc, read_scores_dat};
+use std::path::{Path, PathBuf};
+
+impl SaveDirectory {
+    /// TAssetMgr uses Data/scores.dat. A separate --save-dir keeps test
+    /// games isolated from the installed leaderboard as well as the slots.
+    pub(super) fn scores_path(&self, installation: &Path) -> PathBuf {
+        if self.0 == installation.join("Save") {
+            installation.join("Data/scores.dat")
+        } else {
+            self.0.join("scores.dat")
+        }
+    }
+}
 
 #[derive(Component)]
 struct HighScoreRoot;
@@ -40,7 +53,9 @@ fn bind(
     commands
         .entity(tree.find(*root, fourcc!("labl")))
         .insert(Pickable::IGNORE);
-    let Some(bytes) = directory.and_then(|dir| std::fs::read(dir.0.join("scores.dat")).ok()) else {
+    let Some(bytes) =
+        directory.and_then(|dir| std::fs::read(dir.scores_path(assets.assets().root())).ok())
+    else {
         return;
     };
     let (font, layout, height, _) = assets.text_style(RetailTextStylePreset::built(24, -2));
@@ -100,6 +115,15 @@ fn close(_: On<Activate>, session: Option<ResMut<GameSession>>, mut navigation: 
 mod tests {
     use super::*;
     use imperialism_formats::empty_high_score_table;
+
+    #[test]
+    fn a_separate_save_directory_keeps_the_installed_scores_untouched() {
+        let root = Path::new("Imperialism");
+        let installed = SaveDirectory(root.join("Save"));
+        let custom = SaveDirectory(root.join("test"));
+        assert_eq!(installed.scores_path(root), root.join("Data/scores.dat"));
+        assert_eq!(custom.scores_path(root), root.join("test/scores.dat"));
+    }
 
     #[test]
     fn score_cells_end_at_first_nonpositive_entry() {

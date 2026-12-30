@@ -189,8 +189,8 @@ pub use tables::{
 };
 pub use tactical_battle::{
     ArmyAction, ArmyActionRejection, ArmyBattle, ArmyBattleEvent, ArmyBattleProgress,
-    ArmyBattleStage, ArmyTargetCycle, ArmyTileView, ArmyUnitId, ArmyUnitView, BattleSide,
-    HoverAction, MoveResult, TacticalHex, TacticalResult,
+    ArmyBattleStage, ArmyBattleSummary, ArmyTargetCycle, ArmyTileView, ArmyUnitId, ArmyUnitView,
+    BattleSide, HoverAction, MoveResult, TacticalHex, TacticalResult,
 };
 pub use technology::{
     CivilianTerrainAccess, Technology, TechnologyOffer, TechnologyResearchRejection,
