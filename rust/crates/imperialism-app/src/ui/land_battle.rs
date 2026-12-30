@@ -5,6 +5,7 @@ mod tests;
 
 use super::RetailUiAssets;
 use super::cursor::{RequestedCursor, request_arrow_cursor, request_turn_event_cursor};
+use super::fill_brackets;
 use super::generated;
 use super::hover_help::{HoverHelpText, bind_hover_help_texts};
 use super::linger::{bind_linger_dialog, spawn_linger_dialog};
@@ -18,7 +19,9 @@ use super::tactical_viewport::{
     BATTLEFIELD_WIDTH_PX, TACTICAL_TILE_ROW_HEIGHT_PX, TACTICAL_TILE_WIDTH_PX, TacticalViewport,
     battlefield_cursor_pixel, rect_xywh,
 };
-use super::window::no_modal;
+use super::window::{
+    bind_modal_keys, dismiss_on_activate, no_modal, set_window_position, spawn_modal_window,
+};
 use crate::AppState;
 use crate::media::MusicDirector;
 use animation::{
@@ -32,7 +35,7 @@ use bevy::ui::InteractionDisabled;
 use bevy::ui::RelativeCursorPosition;
 use bevy::ui_widgets::Activate;
 use imperialism_core::*;
-use imperialism_formats::{PictureId, SoundId, fourcc};
+use imperialism_formats::{PictureId, RetailTextStylePreset, SoundId, fourcc};
 use projection::{
     animate_land_battle_selection, position_outline, project_land_battle, spawn_hex_outline,
 };
@@ -158,6 +161,9 @@ struct LandBattleUnit {
 struct LandBattleRetreatPrompt;
 
 #[derive(Component)]
+struct LandBattleResult(ArmyBattleSummary);
+
+#[derive(Component)]
 struct LandBattleEffect {
     base_picture: PictureId,
     frame_count: u8,
@@ -235,7 +241,8 @@ impl Plugin for LandBattlePlugin {
                 project_land_battle_portraits,
                 animate_land_battle_selection,
                 finish_land_battle_animations,
-                play_next_battle_event,
+                play_next_battle_event.run_if(no_modal),
+                bind_land_battle_result,
                 (advance_tactical_glides, advance_tactical_effects),
                 hide_gliding_units,
                 land_battle_keyboard.run_if(no_modal),
@@ -433,6 +440,110 @@ fn bind_land_battle_controls(
         current_portrait: portrait(tree.find(root, fourcc!("curr")), -10),
         other_portrait: portrait(tree.find(root, fourcc!("tpic")), -11),
     }
+}
+
+/// TTacticalBattle::CheckForVictory uses the defender's name even when
+/// resolving later stacks has already transferred ownership of the province.
+fn bind_land_battle_result(
+    result: Single<(Entity, &LandBattleResult), Added<LandBattleResult>>,
+    mut commands: Commands,
+    tree: RetailTree,
+    mut assets: RetailUiAssets,
+    session: Res<GameSession>,
+) {
+    let (root, result) = result.into_inner();
+    let summary = result.0;
+    let game = &session.game;
+    let player = game.turn().active_nation;
+    let won = summary.winner == player;
+    let view = tree.view(root);
+    // TTacticalAdiosPicture::DoPostCreate centers all three labels and
+    // positions the window via TViewMgr::GetTopLeftFor's tactical bounds.
+    commands
+        .entity(view.find(fourcc!("WIND")))
+        .entry::<Node>()
+        .and_modify(|mut node| {
+            if let (Val::Px(width), Val::Px(height)) = (node.width, node.height) {
+                let size = IVec2::new(width as i32, height as i32);
+                set_window_position(
+                    &mut node,
+                    IVec2::new(5, 30) + (IVec2::new(630, 448) - size) / 2,
+                );
+            }
+        });
+    let picture = PictureId::new(if won { 0xeed } else { 0xefb }).offset(i16::from(player.get()));
+    commands
+        .entity(view.find(fourcc!("DLOG")))
+        .insert(ImageNode::new(assets.picture(picture)));
+
+    let title = match (player == summary.attacker, won) {
+        (true, true) => 3,
+        (true, false) => 1,
+        (false, true) => 6,
+        (false, false) => 4,
+    };
+    let name = |nation| game.nations().display_name(nation).unwrap_or_default();
+    let location = fill_brackets(
+        &assets.get_string(0x273d, 7),
+        &[
+            &game.map().provinces[summary.province].name,
+            name(summary.defender),
+        ],
+    );
+    let casualties = |nation, count: usize| {
+        let index = match count {
+            0 => 0x26,
+            1 => 0x25,
+            _ => 0x24,
+        };
+        fill_brackets(
+            &assets.get_string(0x273d, index),
+            &[name(nation), &count.to_string()],
+        )
+    };
+    let info = format!(
+        "{}\n\n{}",
+        casualties(summary.attacker, summary.attacker_losses),
+        casualties(summary.defender, summary.defender_losses)
+    );
+    let frame = view.find(fourcc!("info"));
+    commands
+        .entity(frame)
+        .entry::<Node>()
+        .and_modify(|mut node| {
+            node.align_items = AlignItems::Center;
+        });
+    let body = commands
+        .spawn((
+            ChildOf(frame),
+            Node {
+                width: percent(100),
+                ..default()
+            },
+            Pickable::IGNORE,
+        ))
+        .id();
+    for (field, text, size) in [
+        (
+            view.find(fourcc!("titl")),
+            assets.get_string(0x273d, title),
+            12,
+        ),
+        (view.find(fourcc!("loca")), location, 10),
+        (body, info, 10),
+    ] {
+        let (font, layout, height, _) = assets.text_style(RetailTextStylePreset::built(size, 1));
+        commands.entity(field).insert((
+            Text::new(text),
+            font,
+            layout,
+            height,
+            TextColor(assets.palette_color(0)),
+        ));
+    }
+    let okay = view.find(fourcc!("okay"));
+    dismiss_on_activate(&mut commands, okay, root);
+    bind_modal_keys(&mut commands, root, Some(okay), None);
 }
 
 fn bind_land_battle_retreat_prompt(

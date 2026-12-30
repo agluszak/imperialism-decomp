@@ -903,6 +903,93 @@ fn deployed_battle() -> GameState {
     game
 }
 
+fn retail_battle_app(game: GameState) -> anyhow::Result<App> {
+    let mut app = crate::ui::test_support::retail_app(AppState::LandBattle)?;
+    crate::ui::insert_game_session_world(app.world_mut(), game);
+    app.world_mut()
+        .resource_mut::<crate::ui::GamePreferences>()
+        .set_tactical_battles_enabled(true);
+    app.init_resource::<ButtonInput<KeyCode>>()
+        .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            Duration::from_millis(100),
+        ))
+        .add_plugins(LandBattlePlugin);
+    app.update();
+    Ok(app)
+}
+
+#[test]
+#[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+fn retail_result_shows_both_sides_before_the_next_battle() -> anyhow::Result<()> {
+    let mut app = retail_battle_app(deployed_battle())?;
+    let retreat = app
+        .world_mut()
+        .query::<&LandBattleView>()
+        .single(app.world())?
+        .retreat;
+    app.world_mut().trigger(Activate { entity: retreat });
+    app.update();
+    let prompt = app
+        .world_mut()
+        .query_filtered::<Entity, With<LandBattleRetreatPrompt>>()
+        .single(app.world())?;
+    let confirm = app
+        .world_mut()
+        .run_system_once(move |tree: RetailTree| tree.find(prompt, fourcc!("okay")))
+        .unwrap();
+    app.world_mut().trigger(Activate { entity: confirm });
+    app.world_mut().flush();
+    assert!(app.world().get_entity(prompt).is_err());
+    let queue = app
+        .world_mut()
+        .query::<&LandBattleAnimationQueue>()
+        .single(app.world())?;
+    assert!(matches!(
+        queue.events.as_slice().last(),
+        Some(ArmyBattleEvent::Result(_))
+    ));
+    // At most six frames per attack, plus a tick to dispatch each event.
+    let ticks = 7 * queue.events.len();
+    let mut results = app.world_mut().query::<(Entity, &LandBattleResult)>();
+    for _ in 0..ticks {
+        app.update();
+        if results.single(app.world()).is_ok() {
+            break;
+        }
+    }
+    app.update();
+    let (modal, result) = results.single(app.world()).expect("result waits for OK");
+    let summary = result.0;
+    let mut texts = app.world_mut().query::<&Text>();
+    let game = &app.world().resource::<GameSession>().game;
+    assert!(game.pending_land_battle().is_some());
+    assert!(game.army_battle().is_none());
+    assert_eq!(summary.winner, summary.defender);
+    let (attacker, defender) = texts
+        .iter(app.world())
+        .find_map(|text| text.split_once("\n\n"))
+        .expect("one casualty line per side");
+    assert!(attacker.contains(game.nations().display_name(summary.attacker).unwrap()));
+    assert!(defender.contains(game.nations().display_name(summary.defender).unwrap()));
+    let okay = app
+        .world_mut()
+        .run_system_once(move |tree: RetailTree| tree.find(modal, fourcc!("okay")))
+        .unwrap();
+    assert!(app.world().get::<InteractionDisabled>(okay).is_none());
+    app.world_mut().trigger(Activate { entity: okay });
+    app.update();
+    app.update();
+    assert!(results.iter(app.world()).next().is_none());
+    assert!(
+        app.world()
+            .resource::<GameSession>()
+            .game
+            .army_battle()
+            .is_some()
+    );
+    Ok(())
+}
+
 #[test]
 fn finishing_by_keyboard_or_pointer_cues_only_the_completed_encounter() {
     let mut before_finish = deployed_battle();
@@ -1120,16 +1207,9 @@ fn movement_reuses_the_unit_and_projects_the_current_reachability() {
 #[test]
 #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
 fn retreat_modal_blocks_background_input_until_cancelled() -> anyhow::Result<()> {
-    let mut app = crate::ui::test_support::retail_app(AppState::LandBattle)?;
     let mut game = deployed_battle();
     let selected = game.selected_army_unit().unwrap().hex.unwrap();
-    crate::ui::insert_game_session_world(app.world_mut(), game.clone());
-    app.init_resource::<ButtonInput<KeyCode>>()
-        .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
-            Duration::from_millis(100),
-        ))
-        .add_plugins(LandBattlePlugin);
-    app.update();
+    let mut app = retail_battle_app(game.clone())?;
     let [retreat, done, auto, target, help] = app
         .world_mut()
         .query::<&LandBattleView>()

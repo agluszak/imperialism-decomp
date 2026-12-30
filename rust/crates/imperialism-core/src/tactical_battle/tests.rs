@@ -706,6 +706,28 @@ fn done_advances_to_exactly_the_next_unit() {
 }
 
 #[test]
+fn summary_counts_destroyed_records_and_excludes_retreats_and_reserves() {
+    let mut battle = battle();
+    battle.sides[BattleSide::Defender].nation = NationId::new(1);
+    battle.units = vec![
+        unit(25, BattleSide::Attacker),
+        unit(26, BattleSide::Attacker),
+        unit(27, BattleSide::Defender),
+        unit(28, BattleSide::Defender),
+        unit(29, BattleSide::Defender),
+    ];
+    battle.records = vec![0, 1, 2, 3];
+    battle.units[0].state = TacticalUnitState::Retreated;
+    for i in [1, 2, 4] {
+        battle.units[i].state = TacticalUnitState::Destroyed;
+    }
+    battle.evaluate_outcome();
+    let result = battle.summary();
+    assert_eq!(result.winner, result.defender);
+    assert_eq!((result.attacker_losses, result.defender_losses), (1, 1));
+}
+
+#[test]
 fn retreat_uses_the_tactical_players_retreat_stance() {
     let (mut state, _, _) = pending_regulars_vs_militia();
     deploy_local_side(&mut state);
@@ -725,6 +747,12 @@ fn retreat_uses_the_tactical_players_retreat_stance() {
     let winner = report.sides[report.participant.expect("battle report has a winner")].nation;
     assert_ne!(winner, active_nation);
     assert_eq!(stop.completion.unwrap().winner, Some(winner));
+    let Some(ArmyBattleEvent::Result(summary)) = stop.events.last() else {
+        panic!("the result dialog follows the final action");
+    };
+    assert_eq!(summary.winner, winner);
+    assert_eq!(summary.attacker, active_nation);
+    assert_eq!(summary.defender, winner);
     assert_eq!(
         state.retreat_from_army_battle(),
         Err(ArmyActionRejection::NoLiveBattle)

@@ -292,6 +292,16 @@ pub(super) fn play_next_battle_event(
             ArmyBattleEvent::Rally => {
                 audio.play(&mut commands, SoundId::new(0x3aae));
             }
+            ArmyBattleEvent::Result(summary) => {
+                let (modal, _) = spawn_modal_window(&mut commands, generated::tactical_3821());
+                commands.entity(modal).insert((
+                    LandBattleResult(summary),
+                    DespawnOnExit(AppState::LandBattle),
+                ));
+                // Retain the queue until dismissal to block both the next
+                // encounter and navigation to the post-combat report.
+                return;
+            }
         }
     }
     commands
