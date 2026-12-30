@@ -203,34 +203,18 @@ pub(crate) fn push_unit(
     dest: Option<u16>,
 ) -> MilitaryUnitId {
     let id = state.unit_ids.next_military();
-    let province = ProvinceId::new(province);
-    let path = [Some(province); 3];
-    let order = match dest {
-        Some(dest) => MilitaryOrder::retail(
-            MilitaryOrderCode::Redeploy,
-            Some(ProvinceId::new(dest)),
-            path,
-            path,
-        ),
-        None => MilitaryOrder::idle(path, path),
-    };
-    state.military_units.insert(
-        id,
-        MilitaryUnitState::new(
-            NationId::new(nation),
-            kind,
-            Some(province),
-            order,
-            NationId::new(nation),
-            0,
-            true,
-            String::new(),
-            400,
-            kind.spawn_era(),
-            0,
-            0,
-        ),
+    let mut unit = MilitaryUnitState::spawn(
+        NationId::new(nation),
+        kind,
+        Some(ProvinceId::new(province)),
+        MilitaryOrderCode::Idle,
     );
+    unit.strength = 400;
+    if let Some(dest) = dest {
+        unit.order
+            .set(MilitaryOrderCode::Redeploy, Some(ProvinceId::new(dest)));
+    }
+    state.military_units.insert(id, unit);
     id
 }
 

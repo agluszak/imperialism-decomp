@@ -821,7 +821,7 @@ mod tests {
                     nation,
                     MilitaryUnitKind::Minutemen,
                     Some(province),
-                    MilitaryOrder::idle([None; 3], [None; 3]),
+                    MilitaryOrder::default(),
                     nation,
                     0,
                     true,

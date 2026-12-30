@@ -15,7 +15,7 @@ fn idle_unit(unit: &MilitaryUnitState) -> MilitaryUnitState {
         unit.nation(),
         unit.unit_type(),
         stationed,
-        MilitaryOrder::idle([stationed; 3], [stationed; 3]),
+        MilitaryOrder::at(MilitaryOrderCode::Idle, stationed),
         unit.owner_nation(),
         unit.roster_id(),
         unit.registered(),
@@ -38,12 +38,10 @@ fn redeploy_unit(
         nation,
         kind,
         Some(from),
-        MilitaryOrder::retail(
-            MilitaryOrderCode::Redeploy,
-            Some(to),
-            [Some(to); 3],
-            [Some(to); 3],
-        ),
+        MilitaryOrder {
+            target: Some(to),
+            ..MilitaryOrder::at(MilitaryOrderCode::Redeploy, Some(to))
+        },
         nation,
         0,
         true,
@@ -66,12 +64,7 @@ fn garrison_unit(
         kind,
         Some(province),
         // Sleeping infantry provides layered cover on an unfortified field.
-        MilitaryOrder::retail(
-            MilitaryOrderCode::Sleep,
-            None,
-            [Some(province); 3],
-            [Some(province); 3],
-        ),
+        MilitaryOrder::at(MilitaryOrderCode::Sleep, Some(province)),
         nation,
         0,
         true,

@@ -154,18 +154,11 @@ impl LegacyCountryBase {
                     u8::try_from(unit.unit_type).map_err(|_| InvalidRecord("unit type"))?,
                 )
                 .ok_or(InvalidRecord("military unit type"))?;
-                let targets = try_map(unit.order_target_tiles, optional_province_id)?;
-                let target_mirrors = try_map(unit.order_target_mirrors, optional_province_id)?;
-                let target = optional_province_id(unit.order_target)?;
-                let order = if unit.order == 0 && target.is_none() {
-                    MilitaryOrder::idle(targets, target_mirrors)
-                } else {
-                    MilitaryOrder::retail(
-                        MilitaryOrderCode::from_retail(unit.order),
-                        target,
-                        targets,
-                        target_mirrors,
-                    )
+                let order = MilitaryOrder {
+                    targets: try_map(unit.order_target_tiles, optional_province_id)?,
+                    target_mirrors: try_map(unit.order_target_mirrors, optional_province_id)?,
+                    target: optional_province_id(unit.order_target)?,
+                    code: MilitaryOrderCode::try_from(unit.order).map_err(InvalidRecord)?,
                 };
                 let state = MilitaryUnitState::new(
                     nation,

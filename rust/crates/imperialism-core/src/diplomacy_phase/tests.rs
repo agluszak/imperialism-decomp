@@ -854,7 +854,7 @@ fn ai_rejects_peace_when_the_enemy_capitol_is_threatened() {
             nation(2),
             MilitaryUnitKind::Regulars,
             Some(ProvinceId::new(1)),
-            MilitaryOrder::idle([None; 3], [None; 3]),
+            MilitaryOrder::default(),
             nation(2),
             0,
             false,

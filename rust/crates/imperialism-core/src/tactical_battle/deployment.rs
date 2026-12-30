@@ -139,7 +139,7 @@ impl Battle {
             morale: i32::from(unit.strength),
             quality: unit.experience / 100,
             sap_target: -1,
-            provides_cover: unit.order.code() == MilitaryOrderCode::Sleep
+            provides_cover: unit.order.code == MilitaryOrderCode::Sleep
                 && AI_CLASS[unit_type] == TacticalCombatClass::Infantry,
             side,
             initiative_roll,

@@ -215,7 +215,7 @@ mod tests {
                 attacker,
                 MilitaryUnitKind::Regulars,
                 Some(province),
-                MilitaryOrder::idle([None; 3], [None; 3]),
+                MilitaryOrder::default(),
                 attacker,
                 0,
                 true,

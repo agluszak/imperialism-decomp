@@ -1,7 +1,6 @@
 //! Military maintenance and order-preparation (`TSimMgr::DoMilitary`).
 
 use crate::city::UNIVERSITY_REQUIREMENT_LEVEL_BY_RETAIL_ID;
-use crate::combat_moves::set_unit_order;
 use crate::military::{ActionClassScores, PROVINCE_UNIT_ORDER_WEIGHT, accumulate_unit_priority};
 use crate::*;
 
@@ -161,7 +160,7 @@ impl GameState {
                 continue;
             };
             if unit.stationed_province() != Some(province) {
-                set_unit_order(unit, MilitaryOrderCode::Redeploy, Some(province));
+                unit.order.set(MilitaryOrderCode::Redeploy, Some(province));
             }
         }
     }
@@ -177,7 +176,7 @@ impl GameState {
                 continue;
             };
             if unit.stationed_province() == Some(present) {
-                set_unit_order(unit, MilitaryOrderCode::Redeploy, Some(target));
+                unit.order.set(MilitaryOrderCode::Redeploy, Some(target));
             }
         }
     }
@@ -293,30 +292,11 @@ impl GameState {
         order_code: MilitaryOrderCode,
     ) {
         let id = self.unit_ids.next_military();
-        let order = if order_code == MilitaryOrderCode::Idle {
-            MilitaryOrder::idle([province; 3], [province; 3])
-        } else {
-            MilitaryOrder::retail(order_code, None, [province; 3], [province; 3])
-        };
-        let name = if unit_type.tactical_category() == ArmyUnitCategory::Generals {
-            crate::mapped_flavor_text::generate_ethnic_name(&mut self.rng.zone_status, nation)
-        } else {
-            String::new()
-        };
-        let unit = MilitaryUnitState::new(
-            nation,
-            unit_type,
-            province,
-            order,
-            nation,
-            0,
-            true,
-            name,
-            500,
-            unit_type.spawn_era(),
-            0,
-            0,
-        );
+        let mut unit = MilitaryUnitState::spawn(nation, unit_type, province, order_code);
+        if unit_type.tactical_category() == ArmyUnitCategory::Generals {
+            unit.name =
+                crate::mapped_flavor_text::generate_ethnic_name(&mut self.rng.zone_status, nation);
+        }
         self.military_units.insert(id, unit);
     }
 
@@ -443,7 +423,7 @@ mod tests {
         assert_eq!(unit.nation, nation);
         assert_eq!(unit.unit_type, MilitaryUnitKind::Minutemen);
         assert_eq!(unit.stationed_province, Some(province));
-        assert_eq!(unit.order.code(), MilitaryOrderCode::Sleep);
+        assert_eq!(unit.order.code, MilitaryOrderCode::Sleep);
         assert_eq!(unit.strength, 500);
         assert_eq!(
             state.nations.majors[&MajorNationId::new(0)]
@@ -463,19 +443,11 @@ mod tests {
         let id = state.unit_ids.next_military();
         state.military_units.insert(
             id,
-            MilitaryUnitState::new(
+            MilitaryUnitState::spawn(
                 nation.nation(),
                 MilitaryUnitKind::Minutemen,
                 Some(away),
-                MilitaryOrder::idle([Some(away); 3], [Some(away); 3]),
-                nation.nation(),
-                0,
-                true,
-                String::new(),
-                500,
-                MilitaryEra::First,
-                0,
-                0,
+                MilitaryOrderCode::Idle,
             ),
         );
         let mission = state.object_ids.mission();
@@ -501,10 +473,10 @@ mod tests {
         let _ = state.do_military();
 
         assert_eq!(
-            state.military_units[&id].order().code(),
+            state.military_units[&id].order.code,
             MilitaryOrderCode::Redeploy
         );
-        assert_eq!(state.military_units[&id].order().target(), Some(hold));
+        assert_eq!(state.military_units[&id].order.target, Some(hold));
     }
 
     fn set_owned_province(state: &mut GameState, province: u16, owner: u8, adjacent: &[u16]) {
@@ -543,7 +515,7 @@ mod tests {
                 nation,
                 MilitaryUnitKind::Armor,
                 Some(province),
-                MilitaryOrder::idle([Some(province); 3], [Some(province); 3]),
+                MilitaryOrder::at(MilitaryOrderCode::Idle, Some(province)),
                 nation,
                 0,
                 true,
