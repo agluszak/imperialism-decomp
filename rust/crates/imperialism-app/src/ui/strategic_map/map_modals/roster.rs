@@ -4,7 +4,6 @@ use super::*;
 use crate::ui::hover_help::HoverHelpText;
 use crate::ui::retail::resources::SHIP_ROSTER_ATLAS;
 use bevy::text::FontSource;
-use bevy::ui::Pressed;
 use imperialism_formats::resolve_retail_text_style;
 
 #[derive(Component)]
@@ -16,11 +15,7 @@ struct ShipLine {
 }
 
 pub(super) fn register(app: &mut App) {
-    app.add_systems(
-        Update,
-        project_ships
-            .run_if(in_state(AppState::StrategicMap).and_then(any_match_filter::<With<ShipLine>>)),
-    );
+    app.add_systems(Update, project_ships.run_if(roster_changed::<ShipLine>()));
 }
 
 pub(super) enum StrengthBar {
@@ -624,6 +619,27 @@ mod tests {
             Some(false)
         );
         app.world_mut().despawn(cover);
+
+        // A press and release change only the portrait, even with no game writes.
+        let game_tick = app.world().resource_ref::<GameSession>().last_changed();
+        let portrait_frame = |app: &App| {
+            let image = app.world().entity(portrait).get_ref::<ImageNode>().unwrap();
+            (image.rect.unwrap().min.x, image.last_changed())
+        };
+        app.world_mut().entity_mut(portrait).insert(Pressed);
+        app.update();
+        let held = portrait_frame(&app);
+        assert_eq!(held.0, 80.);
+        app.update();
+        assert_eq!(portrait_frame(&app), held);
+        app.world_mut().entity_mut(portrait).remove::<Pressed>();
+        app.update();
+        assert_eq!(portrait_frame(&app).0, 0.);
+        assert_eq!(
+            app.world().resource_ref::<GameSession>().last_changed(),
+            game_tick
+        );
+
         // Selection may have changed since the observer was bound.
         app.world_mut()
             .resource_mut::<GameSession>()

@@ -11,8 +11,8 @@ use imperialism_formats::{RetailAssets, RetailCursor};
 #[derive(Resource)]
 struct TurnEventCursors([CursorIcon; RetailAssets::TURN_EVENT_CURSOR_COUNT]);
 
-/// Windows `SetCursor` request for the current hover.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Resource)]
+/// Windows `SetCursor` request owned by the active view.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Component)]
 pub(crate) enum RequestedCursor {
     #[default]
     Arrow,
@@ -23,29 +23,8 @@ pub(crate) struct CursorPlugin;
 
 impl Plugin for CursorPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<RequestedCursor>()
-            .add_systems(Startup, load_turn_event_cursors)
-            .add_systems(
-                PostUpdate,
-                (suppress_modal_cursor, apply_requested_cursor).chain(),
-            );
-    }
-}
-
-pub(crate) fn request_turn_event_cursor(requested: &mut ResMut<RequestedCursor>, resource_id: u16) {
-    requested.set_if_neq(RequestedCursor::TurnEvent(resource_id));
-}
-
-pub(crate) fn request_arrow_cursor(requested: &mut ResMut<RequestedCursor>) {
-    requested.set_if_neq(RequestedCursor::Arrow);
-}
-
-fn suppress_modal_cursor(
-    modals: Query<(), With<ModalWindow>>,
-    mut requested: ResMut<RequestedCursor>,
-) {
-    if !modals.is_empty() {
-        request_arrow_cursor(&mut requested);
+        app.add_systems(Startup, load_turn_event_cursors)
+            .add_systems(PostUpdate, apply_requested_cursor);
     }
 }
 
@@ -83,25 +62,65 @@ fn cursor_icon(images: &mut Assets<Image>, cursor: &RetailCursor) -> CursorIcon 
     }))
 }
 
+/// A modal only masks the underlying request. Closing it restores the
+/// cursor even if neither the pointer nor the game changed.
 fn apply_requested_cursor(
     mut commands: Commands,
-    requested: Res<RequestedCursor>,
+    requested: Option<Single<&RequestedCursor>>,
+    modals: Query<(), With<ModalWindow>>,
     cursors: Res<TurnEventCursors>,
-    window: Single<Entity, With<PrimaryWindow>>,
+    window: Single<(Entity, Option<&CursorIcon>), With<PrimaryWindow>>,
 ) {
-    if !requested.is_changed() {
-        return;
-    }
-    let icon = match *requested {
-        RequestedCursor::Arrow => CursorIcon::System(SystemCursorIcon::Default),
-        RequestedCursor::TurnEvent(resource_id) => {
+    let (entity, current) = *window;
+    let icon = match requested.as_deref() {
+        Some(RequestedCursor::TurnEvent(resource_id)) if modals.is_empty() => {
             let index = usize::from(
                 resource_id
                     .checked_sub(RetailAssets::TURN_EVENT_CURSOR_BASE)
                     .expect("turn-event cursor ids are 1000..=1053"),
             );
-            cursors.0[index].clone()
+            &cursors.0[index]
         }
+        _ => &CursorIcon::System(SystemCursorIcon::Default),
     };
-    commands.entity(*window).insert(icon);
+    if current != Some(icon) {
+        commands.entity(entity).insert(icon.clone());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nested_modals_mask_the_screen_cursor_until_the_last_one_closes() {
+        let mut app = App::new();
+        let event = CursorIcon::System(SystemCursorIcon::Crosshair);
+        let arrow = CursorIcon::System(SystemCursorIcon::Default);
+        app.insert_resource(TurnEventCursors(std::array::from_fn(|_| event.clone())))
+            .add_systems(PostUpdate, apply_requested_cursor);
+        let window = app
+            .world_mut()
+            .spawn((PrimaryWindow, Window::default()))
+            .id();
+        let screen = app.world_mut().spawn(RequestedCursor::TurnEvent(1011)).id();
+        let check = |app: &mut App, expected: &CursorIcon| {
+            app.update();
+            let icon = app.world().entity(window).get_ref::<CursorIcon>().unwrap();
+            assert_eq!(&*icon, expected);
+            icon.last_changed()
+        };
+        let initial = check(&mut app, &event);
+        assert_eq!(check(&mut app, &event), initial);
+        let menu = app.world_mut().spawn(ModalWindow).id();
+        let masked = check(&mut app, &arrow);
+        let prompt = app.world_mut().spawn(ModalWindow).id();
+        assert_eq!(check(&mut app, &arrow), masked);
+        app.world_mut().despawn(prompt);
+        assert_eq!(check(&mut app, &arrow), masked);
+        app.world_mut().despawn(menu);
+        check(&mut app, &event);
+        app.world_mut().despawn(screen);
+        check(&mut app, &arrow);
+    }
 }

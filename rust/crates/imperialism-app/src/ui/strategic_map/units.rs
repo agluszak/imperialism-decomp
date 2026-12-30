@@ -100,7 +100,6 @@ enum StrategicUnitSprite {
     Civilian {
         kind: CivilianUnitKind,
         pose: CivilianPose,
-        frame: u8,
         owner_badge: Option<u8>,
     },
     Army {
@@ -118,17 +117,13 @@ enum StrategicUnitSprite {
 
 #[derive(Component)]
 pub(super) struct CivilianWorkAnimation {
-    kind: CivilianUnitKind,
-    frames: Box<[Handle<Image>]>,
     step: usize,
     timer: Timer,
 }
 
 impl CivilianWorkAnimation {
-    fn new(kind: CivilianUnitKind, image: impl FnMut(u8) -> Handle<Image>) -> Self {
+    fn new(kind: CivilianUnitKind) -> Self {
         Self {
-            kind,
-            frames: (0..=WORK_SEQUENCES[kind].last_frame()).map(image).collect(),
             step: 0,
             timer: Timer::new(
                 ANIMATOR_TICK * WORK_SEQUENCES[kind].ticks,
@@ -137,17 +132,21 @@ impl CivilianWorkAnimation {
         }
     }
 
-    fn advance(&mut self, delta: Duration, mut draw: impl FnMut() -> i32) -> Option<u8> {
+    fn advance(
+        &mut self,
+        kind: CivilianUnitKind,
+        delta: Duration,
+        mut draw: impl FnMut() -> i32,
+    ) -> Option<u8> {
         if !self.timer.tick(delta).just_finished() {
             return None;
         }
-        let frames = WORK_SEQUENCES[self.kind].frames;
+        let frames = WORK_SEQUENCES[kind].frames;
         let old = frames[self.step];
         for _ in 0..self.timer.times_finished_this_tick() {
             self.step += 1;
             // A rancher draws only when attempting to leave the first frame.
-            if self.step == frames.len()
-                || (self.kind == CivilianUnitKind::Rancher && draw() % 100 < 50)
+            if self.step == frames.len() || (kind == CivilianUnitKind::Rancher && draw() % 100 < 50)
             {
                 self.step = 0;
             }
@@ -195,7 +194,8 @@ pub(super) struct StrategicUnitLayer;
 /// The current ship technology determines which fleet atlas is valid.
 #[derive(Resource)]
 pub(in crate::ui) struct StrategicUnitSprites {
-    civilians: HashMap<(CivilianUnitKind, CivilianPose), Vec<IndexedPicture>>,
+    civilians: HashMap<(CivilianUnitKind, CivilianPose), IndexedPicture>,
+    work_frames: HashMap<CivilianUnitKind, Box<[Handle<Image>]>>,
     army_counts: [IndexedPicture; 4],
     selected_army_counts: [IndexedPicture; 4],
     owner_flags: IndexedPicture,
@@ -328,18 +328,7 @@ fn spawn_unit(
         ..
     } = unit.sprite
     {
-        // Bind the short sequence once. Ticks only swap handles and never
-        // borrow the image store or the shared sprite cache for writing.
-        entity.insert(CivilianWorkAnimation::new(kind, |frame| {
-            let sprite = StrategicUnitSprite::Civilian {
-                kind,
-                pose: CivilianPose::Animated,
-                frame,
-                owner_badge: None,
-            };
-            unit_sprite_image(sprites, assets, sprite)
-                .expect("animation pictures load as a complete sequence")
-        }));
+        entity.insert(CivilianWorkAnimation::new(kind));
     }
     if let Some(selection) = selection {
         entity.insert(selection);
@@ -370,15 +359,19 @@ pub(super) fn animate_civilian_work(
     time: Res<Time>,
     mut session: ResMut<GameSession>,
     layers: Query<&Children, With<StrategicUnitLayer>>,
-    mut units: Query<(&mut CivilianWorkAnimation, &mut ImageNode)>,
+    sprites: Res<StrategicUnitSprites>,
+    mut units: Query<(&ProjectedUnit, &mut CivilianWorkAnimation, &mut ImageNode)>,
 ) {
     // Visit workers in registration order to preserve their shared RNG draws.
     for children in &layers {
         for child in children {
-            let Ok((mut animation, mut image)) = units.get_mut(*child) else {
+            let Ok((unit, mut animation, mut image)) = units.get_mut(*child) else {
                 continue;
             };
-            let Some(frame) = animation.advance(time.delta(), || {
+            let StrategicUnitSprite::Civilian { kind, .. } = unit.sprite else {
+                continue;
+            };
+            let Some(frame) = animation.advance(kind, time.delta(), || {
                 // A draw changes the shared CRT stream but no displayed game fact.
                 // Keep any earlier gameplay change marked for the map renderers.
                 session
@@ -390,7 +383,7 @@ pub(super) fn animate_civilian_work(
             };
             image
                 .image
-                .clone_from(&animation.frames[usize::from(frame)]);
+                .clone_from(&sprites.work_frames[&kind][usize::from(frame)]);
         }
     }
 }
@@ -404,16 +397,19 @@ impl FromWorld for StrategicUnitSprites {
                 CivilianPose::Idle,
                 CivilianPose::Selected,
                 CivilianPose::Working,
-                CivilianPose::Animated,
             ] {
-                if let Some(pictures) = load_civilian_pictures(assets, kind, pose) {
-                    civilians.insert((kind, pose), pictures);
+                if let Ok(picture) = assets
+                    .try_indexed_picture(civilian_picture_id(kind, pose))
+                    .or_else(|_| assets.try_indexed_picture(WORK_SEQUENCES[kind].first))
+                {
+                    civilians.insert((kind, pose), first_tile_frame(picture));
                 }
             }
         }
         let fleet_atlas_id = fleet_atlas_picture_id(&world.resource::<GameSession>().game);
         Self {
             civilians,
+            work_frames: HashMap::new(),
             army_counts: ARMY_COUNT_PICTURE_IDS.map(|id| assets.indexed_picture(id)),
             selected_army_counts: SELECTED_ARMY_COUNT_PICTURE_IDS
                 .map(|id| assets.indexed_picture(id)),
@@ -436,30 +432,21 @@ impl StrategicUnitSprites {
     }
 }
 
-fn load_civilian_pictures(
-    assets: &RetailAssetsResource,
-    kind: CivilianUnitKind,
-    pose: CivilianPose,
-) -> Option<Vec<IndexedPicture>> {
-    let picture_id = civilian_picture_id(kind, pose);
-    if pose == CivilianPose::Animated {
-        let last = WORK_SEQUENCES[kind].last_frame();
-        return (0..=last)
-            .map(|frame| {
-                assets
-                    .try_indexed_picture(picture_id.offset(i16::from(frame)))
-                    .ok()
-                    .map(first_tile_frame)
-            })
-            .collect();
-    }
-    if let Ok(picture) = assets.try_indexed_picture(picture_id) {
-        return Some(vec![first_tile_frame(picture)]);
-    }
-    assets
-        .try_indexed_picture(civilian_picture_id(kind, CivilianPose::Animated))
-        .ok()
-        .map(|picture| vec![first_tile_frame(picture)])
+/// Decode work art only when this profession starts animating. All its
+/// workers share the images but retain independent timers and RNG draws.
+fn load_work_frames(assets: &mut RetailUiAssets, kind: CivilianUnitKind) -> Box<[Handle<Image>]> {
+    let sequence = &WORK_SEQUENCES[kind];
+    (0..=sequence.last_frame())
+        .map(|frame| {
+            let picture = assets
+                .try_indexed_picture(sequence.first.offset(i16::from(frame)))
+                .ok()?;
+            let image = first_tile_frame(picture)
+                .to_keyed_image(assets.default_dib_palette(), UNIT_TRANSPARENT_INDEX);
+            Some(assets.add_image(image))
+        })
+        .collect::<Option<Box<[_]>>>()
+        .unwrap_or_default()
 }
 
 /// TMapMgr::GetUnitOffset selects a static 64-pixel frame for the ledger.
@@ -518,6 +505,19 @@ fn unit_sprite_image(
     assets: &mut RetailUiAssets,
     sprite: StrategicUnitSprite,
 ) -> Option<Handle<Image>> {
+    if let StrategicUnitSprite::Civilian {
+        kind,
+        pose: CivilianPose::Animated,
+        ..
+    } = sprite
+    {
+        return sprites
+            .work_frames
+            .entry(kind)
+            .or_insert_with(|| load_work_frames(assets, kind))
+            .first()
+            .cloned();
+    }
     if let Some(handle) = sprites.composed.get(&sprite) {
         return Some(handle.clone());
     }
@@ -536,13 +536,9 @@ fn compose_unit_sprite(
         StrategicUnitSprite::Civilian {
             kind,
             pose,
-            frame,
             owner_badge,
         } => {
-            let picture = sprites
-                .civilians
-                .get(&(kind, pose))?
-                .get(usize::from(frame))?;
+            let picture = sprites.civilians.get(&(kind, pose))?;
             let Some(slot) = owner_badge else {
                 return Some(Cow::Borrowed(picture));
             };
@@ -844,7 +840,6 @@ fn civilian_sprite(
     StrategicUnitSprite::Civilian {
         kind: unit.unit_type(),
         pose: civilian_pose(unit.order(), foreign, selected),
-        frame: 0,
         owner_badge: foreign
             .then(|| owner_flag_slot(Some(TileOwnerTag::from_nation(unit.owner_nation())))),
     }
@@ -1035,7 +1030,8 @@ mod tests {
     #[test]
     fn rancher_draws_from_the_shared_crt_stream_only_on_attempts_to_leave_frame_zero() {
         let mut game = fixture_state();
-        let mut animation = CivilianWorkAnimation::new(CivilianUnitKind::Rancher, |_| default());
+        let kind = CivilianUnitKind::Rancher;
+        let mut animation = CivilianWorkAnimation::new(kind);
         // TCivAnimation2::Tick with srand(1). The third interval returns from
         // frame one without consuming the next gameplay draw.
         for (frame, state) in [
@@ -1054,12 +1050,12 @@ mod tests {
         ] {
             let before = *game.rng();
             assert_eq!(
-                animation.advance(Duration::from_millis(479), || game
+                animation.advance(kind, Duration::from_millis(479), || game
                     .next_civilian_animation_rand()),
                 None
             );
             assert_eq!(*game.rng(), before);
-            animation.advance(Duration::from_millis(1), || {
+            animation.advance(kind, Duration::from_millis(1), || {
                 game.next_civilian_animation_rand()
             });
             assert_eq!(animation.step, frame);
@@ -1071,7 +1067,7 @@ mod tests {
     fn every_work_sequence_loops_through_only_its_own_atlas_frames() {
         for kind in (0..CivilianUnitKind::LENGTH).map(CivilianUnitKind::from_usize) {
             let sequence = &WORK_SEQUENCES[kind];
-            let mut animation = CivilianWorkAnimation::new(kind, |_| default());
+            let mut animation = CivilianWorkAnimation::new(kind);
             let mut image = 0;
             let mut draws = 0;
             for expected in sequence
@@ -1081,7 +1077,7 @@ mod tests {
                 .skip(1)
                 .take(sequence.frames.len())
             {
-                if let Some(frame) = animation.advance(ANIMATOR_TICK * sequence.ticks, || {
+                if let Some(frame) = animation.advance(kind, ANIMATOR_TICK * sequence.ticks, || {
                     draws += 1;
                     50
                 }) {
@@ -1255,6 +1251,12 @@ mod tests {
         assert_ne!(app.world().get::<Node>(worker).unwrap().left, left);
         assert_eq!(rng(&app), 1);
         let frame_zero = app.world().get::<ImageNode>(worker).unwrap().image.clone();
+        let sprites = app.world().resource::<StrategicUnitSprites>();
+        assert_eq!(sprites.work_frames.len(), 1);
+        assert_eq!(
+            sprites.work_frames[&CivilianUnitKind::Rancher][0],
+            frame_zero
+        );
         let bound_images = app.world().resource_ref::<Assets<Image>>().last_changed();
         app.update();
         assert_eq!(rng(&app), 2_745_024);
@@ -1289,6 +1291,17 @@ mod tests {
             app.update();
         }
         assert_eq!(workers.iter(app.world()).count(), 0);
+        assert_eq!(rng(&app), 3_357_800_067);
+
+        // A fresh worker timer reuses the same decoded sequence after zooming in.
+        app.insert_resource(StrategicView::Detailed { origin });
+        app.update();
+        let restarted = workers.single(app.world())?;
+        assert_ne!(restarted, worker);
+        assert_eq!(
+            app.world().get::<ImageNode>(restarted).unwrap().image,
+            frame_zero
+        );
         assert_eq!(rng(&app), 3_357_800_067);
         Ok(())
     }
@@ -1342,7 +1355,6 @@ mod tests {
         let outlined = StrategicUnitSprite::Civilian {
             kind: CivilianUnitKind::Engineer,
             pose: CivilianPose::Selected,
-            frame: 0,
             owner_badge: None,
         };
         assert_eq!(
@@ -1351,7 +1363,6 @@ mod tests {
                 StrategicUnitSprite::Civilian {
                     kind: CivilianUnitKind::Engineer,
                     pose: CivilianPose::Idle,
-                    frame: 0,
                     owner_badge: None,
                 },
                 Some(outlined),
@@ -1692,6 +1703,7 @@ mod tests {
         };
         let sprites = StrategicUnitSprites {
             civilians: HashMap::new(),
+            work_frames: HashMap::new(),
             army_counts: std::array::from_fn(|_| count.clone()),
             selected_army_counts: std::array::from_fn(|_| count.clone()),
             owner_flags: flags,
@@ -1734,6 +1746,7 @@ mod tests {
         marker.pixels[0] = 5;
         let sprites = StrategicUnitSprites {
             civilians: HashMap::new(),
+            work_frames: HashMap::new(),
             army_counts: std::array::from_fn(|_| count.clone()),
             selected_army_counts: std::array::from_fn(|_| count.clone()),
             owner_flags: indexed_picture(9, 6, UNIT_TRANSPARENT_INDEX),
@@ -1790,6 +1803,7 @@ mod tests {
         marker.pixels[0] = 5;
         let sprites = StrategicUnitSprites {
             civilians: HashMap::new(),
+            work_frames: HashMap::new(),
             army_counts: std::array::from_fn(|_| normal.clone()),
             selected_army_counts: std::array::from_fn(|_| selected.clone()),
             owner_flags: indexed_picture(9, 6, UNIT_TRANSPARENT_INDEX),
@@ -1839,12 +1853,10 @@ mod tests {
             pixels: vec![5; (TILE_SIZE * TILE_SIZE) as usize],
         };
         let mut civilians = HashMap::new();
-        civilians.insert(
-            (CivilianUnitKind::Engineer, CivilianPose::Idle),
-            vec![civilian],
-        );
+        civilians.insert((CivilianUnitKind::Engineer, CivilianPose::Idle), civilian);
         let sprites = StrategicUnitSprites {
             civilians,
+            work_frames: HashMap::new(),
             army_counts: std::array::from_fn(|_| indexed_picture(1, 1, 0)),
             selected_army_counts: std::array::from_fn(|_| indexed_picture(1, 1, 0)),
             owner_flags: indexed_picture(9, 6, 6),
@@ -1860,7 +1872,6 @@ mod tests {
             StrategicUnitSprite::Civilian {
                 kind: CivilianUnitKind::Engineer,
                 pose: CivilianPose::Idle,
-                frame: 0,
                 owner_badge: Some(0),
             },
         )
@@ -1942,6 +1953,7 @@ mod tests {
     fn selected_navy_can_render_the_nineteenth_ocean_atlas_frame() {
         let sprites = StrategicUnitSprites {
             civilians: HashMap::new(),
+            work_frames: HashMap::new(),
             army_counts: std::array::from_fn(|_| indexed_picture(1, 1, 0)),
             selected_army_counts: std::array::from_fn(|_| indexed_picture(1, 1, 0)),
             owner_flags: indexed_picture(1, 1, 0),

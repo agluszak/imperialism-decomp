@@ -26,7 +26,7 @@ use crate::ui::window::{
 use crate::ui::{RetailUiAssets, format_currency};
 use bevy::ecs::system::IntoObserverSystem;
 use bevy::prelude::*;
-use bevy::ui::InteractionDisabled;
+use bevy::ui::{InteractionDisabled, Pressed};
 #[cfg(test)]
 use bevy::ui_widgets::Activate;
 use bevy::ui_widgets::Button;
@@ -81,6 +81,19 @@ pub(super) fn register(app: &mut App) {
     // Only the two interactive roster views require ongoing projection.
     garrison::register(app);
     roster::register(app);
+}
+
+// Rows display live orders and membership. A portrait press can change
+// the displayed frame without changing the game, including on release.
+fn roster_changed<Line: Component>() -> impl SystemCondition<()> {
+    in_state(AppState::StrategicMap)
+        .and_then(any_with_component::<Line>)
+        .and_then(
+            resource_exists_and_changed::<GameSession>
+                .or_eager(any_match_filter::<Added<Line>>)
+                .or_eager(any_match_filter::<Added<Pressed>>)
+                .or_eager(any_component_removed::<Pressed>),
+        )
 }
 
 // Bind each recovered scene immediately after its spawn commands. The

@@ -185,7 +185,6 @@ fn test_app(state: GameState) -> App {
         .insert_resource(preferences)
         .insert_resource(GameSession::new(state))
         .init_resource::<MusicDirector>()
-        .init_resource::<RequestedCursor>()
         .init_resource::<ButtonInput<KeyCode>>()
         .insert_state(AppState::LandBattle)
         .add_systems(
@@ -367,6 +366,9 @@ fn idle_hover_and_pan_keep_the_battle_entities() {
         .get_mut::<LandBattlefield>(field)
         .unwrap()
         .view_origin_x = origin + 50;
+    app.update();
+    // Refreshing game data without a selection change must not undo the pan.
+    app.world_mut().resource_mut::<GameSession>().set_changed();
     app.update();
     let after = node_left_top(app.world().get::<Node>(hover).unwrap());
     assert_eq!(after.0, before.0 + 50);
@@ -913,6 +915,9 @@ fn click_hex(app: &mut App, destination: TacticalHex) {
             .get_mut::<LandBattlefield>(field)
             .unwrap()
             .view_origin_x = map.origin.x;
+        app.world_mut()
+            .run_system_once(position_land_battle)
+            .unwrap();
     }
     let point = cell(&map);
     assert!(
@@ -1252,6 +1257,31 @@ fn cycling_units_reparents_the_same_selection_outline() {
     let (retained, second) = outline(&mut app);
     assert_ne!(first, second);
     assert_eq!(initial, retained);
+}
+
+#[test]
+fn rejected_deployment_does_not_invalidate_the_board() {
+    let mut app = test_app(two_land_battles_state());
+    app.update();
+    let game = &app.world().resource::<GameSession>().game;
+    let battle = game.army_battle().unwrap();
+    assert_eq!(battle.stage(), ArmyBattleStage::Deploying);
+    let rejected = TacticalHex::all()
+        .find(|&hex| {
+            hex.column() < battle.column_count()
+                && !matches!(
+                    battle.hover_action(hex, game.turn().active_nation),
+                    HoverAction::Deploy | HoverAction::Undeploy
+                )
+        })
+        .unwrap();
+    let tick = app.world().resource_ref::<GameSession>().last_changed();
+    click_hex(&mut app, rejected);
+    app.update();
+    assert_eq!(
+        app.world().resource_ref::<GameSession>().last_changed(),
+        tick
+    );
 }
 
 #[test]

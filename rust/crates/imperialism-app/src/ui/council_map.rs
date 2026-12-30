@@ -21,38 +21,49 @@ const FLAG_HEIGHT: i32 = 6;
 const MARKER_WIDTH: i32 = FLAG_WIDTH + 3;
 const MARKER_HEIGHT: i32 = FLAG_HEIGHT + 3;
 
+/// Only unsettled votes need to be updated. The ballot owns the side and tier.
 #[derive(Component)]
-pub(super) struct CouncilVoteFlag {
+pub(super) struct BallotFlag(ProvinceId);
+
+fn vote_appearance(
     side: MajorNationId,
     tier: Option<i16>,
-}
-
-impl CouncilVoteFlag {
-    fn appearance(&self, visible_tier: Option<i16>) -> (Visibility, Rect) {
-        let (visibility, highlighted) = match (visible_tier, self.tier) {
-            (Some(current), Some(tier)) if tier > current => (Visibility::Hidden, false),
-            (Some(current), Some(tier)) if tier == current => (Visibility::Inherited, true),
-            _ => (Visibility::Inherited, false),
-        };
-        let origin = marker_origin(self.side, highlighted);
-        let size = IVec2::new(MARKER_WIDTH, MARKER_HEIGHT);
-        (
-            visibility,
-            Rect::from_corners(origin.as_vec2(), (origin + size).as_vec2()),
-        )
-    }
+    visible_tier: Option<i16>,
+) -> (Visibility, Rect) {
+    let (visibility, highlighted) = match (visible_tier, tier) {
+        (Some(current), Some(tier)) if tier > current => (Visibility::Hidden, false),
+        (Some(current), Some(tier)) if tier == current => (Visibility::Inherited, true),
+        _ => (Visibility::Inherited, false),
+    };
+    let origin = marker_origin(side, highlighted);
+    let size = IVec2::new(MARKER_WIDTH, MARKER_HEIGHT);
+    (
+        visibility,
+        Rect::from_corners(origin.as_vec2(), (origin + size).as_vec2()),
+    )
 }
 
 pub(super) fn update_council_vote_flags(
     In(tier): In<Option<i16>>,
-    mut flags: Query<(&CouncilVoteFlag, &mut Visibility, &mut ImageNode)>,
+    mut commands: Commands,
+    session: Res<super::GameSession>,
+    mut flags: Query<(Entity, &BallotFlag, &mut Visibility, &mut ImageNode)>,
 ) {
-    let Some(tier) = tier else { return };
-    for (flag, mut visibility, mut image) in &mut flags {
-        let (next, rect) = flag.appearance(Some(tier));
+    let Some(current) = tier else { return };
+    let ballot = session.game.diplomacy();
+    for (entity, flag, mut visibility, image) in &mut flags {
+        let tier = ballot.council_vote_tiers[flag.0];
+        if tier.is_some_and(|tier| tier > current) {
+            continue;
+        }
+        let side = ballot.influence_sides[flag.0].expect("voting province");
+        let (next, rect) = vote_appearance(side, tier, Some(current));
         visibility.set_if_neq(next);
-        if image.rect != Some(rect) {
-            image.rect = Some(rect);
+        image
+            .map_unchanged(|node| &mut node.rect)
+            .set_if_neq(Some(rect));
+        if tier.is_none_or(|tier| tier < current) {
+            commands.entity(entity).remove::<BallotFlag>();
         }
     }
 }
@@ -116,14 +127,11 @@ pub(super) fn spawn_vote_flags(
         let (Some(_), Some(city)) = (region.owner(), region.city_tile()) else {
             continue;
         };
-        let flag = CouncilVoteFlag {
-            side,
-            tier: diplomacy.council_vote_tiers[province],
-        };
-        let (visibility, rect) = flag.appearance(visible_tier);
+        let tier = diplomacy.council_vote_tiers[province];
+        let (visibility, rect) = vote_appearance(side, tier, visible_tier);
         let (row, column) = game.map().geometry().row_column(city);
         let origin = vote_marker_position(diplomacy_tile_pixel(row, column));
-        commands.spawn((
+        let mut flag = commands.spawn((
             absolute_node(origin.x, origin.y, MARKER_WIDTH, MARKER_HEIGHT),
             ImageNode {
                 image: image.clone(),
@@ -131,10 +139,14 @@ pub(super) fn spawn_vote_flags(
                 ..default()
             },
             visibility,
-            flag,
             Pickable::IGNORE,
             ChildOf(map),
         ));
+        if let (Some(tier), Some(current)) = (tier, visible_tier)
+            && tier >= current
+        {
+            flag.insert(BallotFlag(province));
+        }
     }
 }
 
@@ -271,15 +283,12 @@ mod tests {
 
     #[test]
     fn vote_reveals_at_its_tier_and_settles_on_the_next_tick_or_results_screen() {
-        let vote = CouncilVoteFlag {
-            side: MajorNationId::new(2),
-            tier: Some(5),
-        };
+        let vote = |current| vote_appearance(MajorNationId::new(2), Some(5), current);
         let normal = Rect::new(24., 0., 36., 9.);
         let highlight = Rect::new(24., 9., 36., 18.);
-        assert_eq!(vote.appearance(Some(4)), (Visibility::Hidden, normal));
-        assert_eq!(vote.appearance(Some(5)), (Visibility::Inherited, highlight));
-        assert_eq!(vote.appearance(Some(6)), (Visibility::Inherited, normal));
-        assert_eq!(vote.appearance(None), (Visibility::Inherited, normal));
+        assert_eq!(vote(Some(4)), (Visibility::Hidden, normal));
+        assert_eq!(vote(Some(5)), (Visibility::Inherited, highlight));
+        assert_eq!(vote(Some(6)), (Visibility::Inherited, normal));
+        assert_eq!(vote(None), (Visibility::Inherited, normal));
     }
 }

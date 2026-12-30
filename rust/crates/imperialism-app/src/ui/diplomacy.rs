@@ -1,7 +1,7 @@
 use super::GameSession;
 use super::RetailUiAssets;
-use super::council_map::{CouncilVoteFlag, country_picture, spawn_vote_flags};
-use super::cursor::{RequestedCursor, request_arrow_cursor, request_turn_event_cursor};
+use super::council_map::{country_picture, spawn_vote_flags};
+use super::cursor::RequestedCursor;
 use super::diplomacy_map::{
     DIPLOMACY_MAP_HEIGHT, DIPLOMACY_MAP_WIDTH, TileInk, diplomacy_map_owners, map_bands,
     nation_at_normalized, paint_bands,
@@ -276,6 +276,7 @@ struct DiplomacyPanel {
 
 #[derive(Component)]
 struct DiplomacyView {
+    vote_layer: Entity,
     panels: EnumMap<DiplomacyTopic, DiplomacyPanel>,
     map_key: Entity,
     map_key_labels: Vec<(DiplomacyInformationOverlay, Entity)>,
@@ -294,6 +295,7 @@ struct DiplomacyLetter {
 /// Keep only the rendered geometry and the per-country palette. Picking
 /// always reads live owners, even while the old image is still on screen.
 #[derive(Component, Default)]
+#[require(RequestedCursor)]
 struct DiplomacyMapPicture {
     bands: Vec<(NationId, IRect)>,
     paint: Option<MapPaint>,
@@ -376,7 +378,6 @@ impl Plugin for DiplomacyPlugin {
             )
                 .run_if(in_state(AppState::Diplomacy)),
         )
-        .add_systems(OnExit(AppState::Diplomacy), reset_diplomacy_cursor)
         .add_observer(
             diplomacy_offer_key
                 .run_if(in_state(AppState::Diplomacy).and_then(screen_accepts_input())),
@@ -777,7 +778,7 @@ fn bind_diplomacy_controls(
         }
     }
 
-    bind_diplomacy_map(commands, main, assets, game);
+    let vote_layer = bind_diplomacy_map(commands, main, assets, game);
     let map_key = tree.find(information, fourcc!("mkey"));
     let map_keys = enum_map! {
         DiplomacyInformationOverlay::Owner => assets.picture(PictureId::new(0x1393)),
@@ -788,6 +789,7 @@ fn bind_diplomacy_controls(
     let map_key_labels = bind_diplomacy_map_key(commands, tree, assets, game, map_key);
 
     DiplomacyView {
+        vote_layer,
         panels,
         map_key,
         map_key_labels,
@@ -841,7 +843,7 @@ fn bind_diplomacy_map(
     main: Entity,
     assets: &mut RetailUiAssets,
     game: &mut GameState,
-) {
+) -> Entity {
     let map = commands
         .spawn((
             absolute_node(MAP_LEFT, MAP_TOP, DIPLOMACY_MAP_WIDTH, DIPLOMACY_MAP_HEIGHT),
@@ -864,9 +866,19 @@ fn bind_diplomacy_map(
         game,
         NationId::all(),
     );
-    spawn_vote_flags(commands, assets, map, game, None);
+    // Previous votes are a snapshot. Switching topics hides or reveals
+    // the whole overlay without revisiting individual provinces.
+    let votes = commands
+        .spawn((
+            absolute_node(0, 0, DIPLOMACY_MAP_WIDTH, DIPLOMACY_MAP_HEIGHT),
+            Pickable::IGNORE,
+            ChildOf(map),
+        ))
+        .id();
+    spawn_vote_flags(commands, assets, votes, game, None);
     let icon_atlas = assets.keyed_picture(PictureId::new(802), 0x10);
     spawn_diplomacy_map_icons(commands, map, icon_atlas, game.nations());
+    votes
 }
 
 fn bind_offer_text(commands: &mut Commands, assets: &RetailTextAssets, prop: Entity) -> Entity {
@@ -1201,17 +1213,16 @@ fn player_diplomacy_rejection(
 }
 
 fn sync_diplomacy_map_cursor(
-    maps: Query<&RelativeCursorPosition, With<DiplomacyMapPicture>>,
-    screens: Query<&DiplomacyScreen>,
+    map: Single<(Ref<RelativeCursorPosition>, &mut RequestedCursor), With<DiplomacyMapPicture>>,
+    screen: Single<Ref<DiplomacyScreen>>,
     session: Res<GameSession>,
-    mut requested: ResMut<RequestedCursor>,
 ) {
-    let (Ok(screen), Ok(cursor)) = (screens.single(), maps.single()) else {
-        request_arrow_cursor(&mut requested);
+    let (cursor, mut requested) = map.into_inner();
+    if !cursor.is_changed() && !screen.is_changed() && !session.is_changed() {
         return;
-    };
+    }
     if !cursor.cursor_over() {
-        request_arrow_cursor(&mut requested);
+        requested.set_if_neq(RequestedCursor::Arrow);
         return;
     }
     let target = cursor
@@ -1225,14 +1236,8 @@ fn sync_diplomacy_map_cursor(
             action,
         )
     });
-    request_turn_event_cursor(
-        &mut requested,
-        diplomacy_map_cursor_resource_id(action, screen.mode.cursor_offset(), valid),
-    );
-}
-
-fn reset_diplomacy_cursor(mut requested: ResMut<RequestedCursor>) {
-    request_arrow_cursor(&mut requested);
+    let id = diplomacy_map_cursor_resource_id(action, screen.mode.cursor_offset(), valid);
+    requested.set_if_neq(RequestedCursor::TurnEvent(id));
 }
 
 /// `TDiplomacyMapView::HandleCursorHoverSelectionByChildHitTestAndFallback` cursor id.
@@ -1621,18 +1626,15 @@ fn render_diplomacy_chrome(
     mut images: Query<&mut ImageNode>,
     mut visibilities: Query<&mut Visibility>,
     radios: Query<(Entity, &DiplomacyRadio, Has<Checked>)>,
-    vote_flags: Query<Entity, With<CouncilVoteFlag>>,
 ) {
-    for flag in &vote_flags {
-        visibilities
-            .get_mut(flag)
-            .expect("bound vote flag")
-            .set_if_neq(if screen.mode == DiplomacyMode::Council {
-                Visibility::Inherited
-            } else {
-                Visibility::Hidden
-            });
-    }
+    visibilities
+        .get_mut(view.vote_layer)
+        .expect("bound vote overlay")
+        .set_if_neq(if screen.mode == DiplomacyMode::Council {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
     for (topic, panel) in &view.panels {
         let node = nodes
             .get_mut(panel.entity)
@@ -2083,19 +2085,21 @@ mod tests {
         let game = GameState::from_parts(parts);
         let mut app = App::new();
         app.world_mut().spawn(DiplomacyScreen::open(&game));
-        app.world_mut().spawn((
-            DiplomacyMapPicture::default(),
-            RelativeCursorPosition {
-                cursor_over: true,
-                normalized: Some(Vec2::splat(-0.5)),
-            },
-        ));
+        let map = app
+            .world_mut()
+            .spawn((
+                DiplomacyMapPicture::default(),
+                RelativeCursorPosition {
+                    cursor_over: true,
+                    normalized: Some(Vec2::splat(-0.5)),
+                },
+            ))
+            .id();
         app.insert_resource(GameSession::new(game))
-            .init_resource::<RequestedCursor>()
             .add_systems(Update, sync_diplomacy_map_cursor);
         app.update();
         assert_eq!(
-            *app.world().resource::<RequestedCursor>(),
+            *app.world().get::<RequestedCursor>(map).unwrap(),
             RequestedCursor::TurnEvent(DIPLOMACY_IDLE_CURSOR)
         );
     }
@@ -2778,16 +2782,22 @@ mod tests {
         parts.diplomacy.influence_sides[province] = Some(MajorNationId::new(3));
         parts.diplomacy.council_vote_tiers[province] = Some(6);
         let (mut app, _) = diplomacy_app(GameState::from_parts(parts))?;
-        let mut flags = app
+        let layer = app
             .world_mut()
-            .query_filtered::<&Visibility, With<CouncilVoteFlag>>();
-        assert_eq!(flags.single(app.world())?, &Visibility::Hidden);
+            .query::<&DiplomacyView>()
+            .single(app.world())?
+            .vote_layer;
+        let [flag] = **app.world().get::<Children>(layer).unwrap() else {
+            panic!("one province voted");
+        };
+        let visible = |app: &App| app.world().get::<InheritedVisibility>(flag).unwrap().get();
+        assert!(!visible(&app));
         let council = tagged(&mut app, fourcc!("cout"));
         activate(&mut app, council);
-        assert_eq!(flags.single(app.world())?, &Visibility::Inherited);
+        assert!(visible(&app));
         let info = tagged(&mut app, fourcc!("inft"));
         activate(&mut app, info);
-        assert_eq!(flags.single(app.world())?, &Visibility::Hidden);
+        assert!(!visible(&app));
         Ok(())
     }
 

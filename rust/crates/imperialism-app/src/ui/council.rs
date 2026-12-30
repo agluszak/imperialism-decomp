@@ -2,7 +2,7 @@
 //! share the same scene, but only the first screen animates the ballot.
 
 use super::council_map::{spawn_council_map, update_council_vote_flags};
-use super::cursor::{RequestedCursor, request_arrow_cursor, request_turn_event_cursor};
+use super::cursor::RequestedCursor;
 use super::diplomacy_map::layout_diplomacy_nation_label_entities;
 use super::game_shell::GameNavigation;
 use super::generated;
@@ -152,7 +152,10 @@ fn bind_council(
         for &entity in &stats {
             commands.entity(entity).insert(Visibility::Hidden);
         }
-        commands.entity(*root).insert(CouncilTicker::new(game));
+        // TCouncilView holds turnEventCursors[26] for the life of the ballot.
+        commands
+            .entity(*root)
+            .insert((CouncilTicker::new(game), RequestedCursor::TurnEvent(1026)));
     }
     // Score/Restart replace the End command after a result movie.
     commands.entity(*root).insert((
@@ -291,21 +294,11 @@ fn bind_candidate(
     ));
 }
 
-fn tick_ballot(
-    time: Res<Time>,
-    ticker: Single<&mut CouncilTicker>,
-    mut cursor: ResMut<RequestedCursor>,
-) -> Option<i16> {
+fn tick_ballot(time: Res<Time>, ticker: Single<&mut CouncilTicker>) -> Option<i16> {
     let mut ticker = ticker.into_inner();
     let advanced = ticker.timer.tick(time.delta()).just_finished();
     if advanced {
         ticker.tier += 1;
-    }
-    // TCouncilView::AdjustCursor holds turnEventCursors[26] until the last tick.
-    if ticker.tier < ticker.finish {
-        request_turn_event_cursor(&mut cursor, 1026);
-    } else {
-        request_arrow_cursor(&mut cursor);
     }
     advanced.then_some(ticker.tier)
 }
@@ -321,7 +314,9 @@ fn finish_ballot(
     if ticker.tier < ticker.finish {
         return;
     }
-    commands.entity(root).remove::<CouncilTicker>();
+    commands
+        .entity(root)
+        .remove::<(CouncilTicker, RequestedCursor)>();
     match session.game.council_stage().expect("council continuation") {
         CouncilStage::Vote => reveal_stats(&mut commands, controls, &mut audio),
         CouncilStage::Decided => {
@@ -394,6 +389,7 @@ mod tests {
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn retail_council_reveals_votes_before_offering_the_player_victory() -> anyhow::Result<()> {
+        use crate::ui::council_map::BallotFlag;
         use crate::ui::retail::RetailTag;
         use bevy::time::TimeUpdateStrategy;
         use imperialism_core::ProvinceId;
@@ -402,11 +398,15 @@ mod tests {
         let player = MajorNationId::from_nation(parts.turn.active_nation).unwrap();
         let opponent = MajorNationId::all().find(|&id| id != player).unwrap();
         let province = ProvinceId::all()
-            .find(|&id| parts.map.provinces[id].city_tile().is_some())
+            .find(|&id| {
+                let region = &parts.map.provinces[id];
+                region.owner().is_some() && region.city_tile().is_some()
+            })
             .unwrap();
         parts.diplomacy.congress.chairman = Some(player);
         parts.diplomacy.congress.chairman_support = 1;
         parts.diplomacy.congress.counterpart = Some(opponent);
+        parts.diplomacy.influence_sides = Default::default();
         parts.diplomacy.influence_sides[province] = Some(player);
         parts.diplomacy.council_vote_tiers[province] = Some(2);
         parts.diplomacy.last_processed_nation = Some(player);
@@ -420,8 +420,19 @@ mod tests {
         ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
         register(&mut app);
         app.update();
+        let flag = app
+            .world_mut()
+            .query_filtered::<Entity, With<BallotFlag>>()
+            .single(app.world())?;
+        let frame = |app: &App| app.world().get::<ImageNode>(flag).unwrap().rect.unwrap();
+        let normal = frame(&app);
         assert_eq!(
-            *app.world().resource::<RequestedCursor>(),
+            app.world().get::<Visibility>(flag),
+            Some(&Visibility::Hidden)
+        );
+        let mut cursors = app.world_mut().query::<&RequestedCursor>();
+        assert_eq!(
+            *cursors.single(app.world())?,
             RequestedCursor::TurnEvent(1026)
         );
         let controls = app
@@ -442,19 +453,20 @@ mod tests {
             .query_filtered::<Entity, With<ModalWindow>>();
         // A directly activated End cannot bypass voting or its pending decision.
         app.world_mut().trigger(Activate { entity: end });
-        for _ in 0..3 {
+        for tier in 1..=3 {
             app.update();
             assert!(dialogs.iter(app.world()).next().is_none());
+            let visible = app.world().get::<Visibility>(flag) == Some(&Visibility::Inherited);
+            assert_eq!(visible, tier >= 2);
+            assert_eq!(frame(&app) != normal, tier == 2);
         }
+        assert!(app.world().get::<BallotFlag>(flag).is_none());
         app.update();
         let prompt = dialogs.single(app.world())?;
         app.world_mut().trigger(Activate { entity: end });
         app.world_mut().flush();
         assert_eq!(dialogs.single(app.world())?, prompt);
-        assert_eq!(
-            *app.world().resource::<RequestedCursor>(),
-            RequestedCursor::Arrow
-        );
+        assert!(cursors.iter(app.world()).next().is_none());
         let cancel = app
             .world_mut()
             .query::<(Entity, &RetailTag)>()
