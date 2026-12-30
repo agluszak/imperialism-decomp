@@ -38,17 +38,15 @@ const ARMORY_ROW_CONTROLS: [(FourCc, FourCc); 8] = [
 
 const TRAINING_ORDER_TAGS: [FourCc; 2] = [fourcc!("trai"), fourcc!("prof")];
 
-const ARMORY_FIREPOWER: [i16; 30] = [
-    5, 5, 10, 12, 7, 15, 10, 16, 7, 10, 15, 17, 10, 20, 17, 30, 10, 15, 22, 25, 22, 45, 25, 50, 0,
-    0, 0, 0, 0, 0,
-];
-const ARMORY_ACTION_POINTS: [i16; 30] = [
-    4, 6, 4, 4, 11, 9, 5, 3, 4, 6, 4, 4, 11, 9, 6, 3, 5, 7, 5, 4, 11, 9, 8, 3, 4, 4, 5, 9, 9, 9,
-];
-const ARMORY_RANGE: [i16; 30] = [
-    5, 5, 5, 5, 3, 3, 9, 11, 8, 8, 8, 8, 5, 5, 12, 14, 10, 10, 10, 10, 10, 12, 15, 17, 5, 8, 10, 0,
-    0, 0,
-];
+/// TArmoryView::SetUnit scales firepower and action points for display.
+fn armory_ratings(unit: MilitaryUnitKind) -> [i32; 3] {
+    [
+        (unit.base_attack_power() * 0.1) as i32,
+        unit.base_action_points() / 10,
+        unit.base_firing_range(),
+    ]
+}
+
 const ARMORY_STATIC: [bool; 30] = [
     true, true, true, true, false, false, false, false, true, true, true, true, false, false,
     false, false, true, true, true, true, true, false, false, false, true, true, true, false,
@@ -348,10 +346,11 @@ pub(in crate::ui::city) fn render_armory(
     for (entity, cost) in view.costs.into_iter().zip(costs) {
         ui.text(entity, cost);
     }
+    let [firepower, movement, range] = armory_ratings(order.unit_kind);
     let stats = [
-        ARMORY_FIREPOWER[unit_index].to_string(),
-        ARMORY_ACTION_POINTS[unit_index].to_string(),
-        ARMORY_RANGE[unit_index].to_string(),
+        firepower.to_string(),
+        movement.to_string(),
+        range.to_string(),
         static_text,
     ];
     for (entity, value) in view.stats.into_iter().zip(stats) {
@@ -369,6 +368,48 @@ pub(in crate::ui::city) fn render_armory(
 mod tests {
     use super::*;
     use crate::ui::test_support::beginning_of_game;
+
+    #[test]
+    fn armory_ratings_match_every_recovered_unit_row() {
+        // TArmoryView::SetUnit, including fractional ratings truncated in the display.
+        let expected = [
+            [5, 4, 5],
+            [5, 6, 5],
+            [10, 4, 5],
+            [12, 4, 5],
+            [7, 11, 3],
+            [15, 9, 3],
+            [10, 5, 9],
+            [16, 3, 11],
+            [7, 4, 8],
+            [10, 6, 8],
+            [15, 4, 8],
+            [17, 4, 8],
+            [10, 11, 5],
+            [20, 9, 5],
+            [17, 6, 12],
+            [30, 3, 14],
+            [10, 5, 10],
+            [15, 7, 10],
+            [22, 5, 10],
+            [25, 4, 10],
+            [22, 11, 10],
+            [45, 9, 12],
+            [25, 8, 15],
+            [50, 3, 17],
+            [0, 4, 5],
+            [0, 4, 8],
+            [0, 5, 10],
+            [0, 9, 0],
+            [0, 9, 0],
+            [0, 9, 0],
+        ];
+        assert_eq!(expected.len(), MilitaryUnitKind::LENGTH);
+        for (index, row) in expected.into_iter().enumerate() {
+            let unit = MilitaryUnitKind::from_usize(index);
+            assert_eq!(armory_ratings(unit), row, "{unit:?}");
+        }
+    }
 
     #[test]
     fn beginning_armory_rows_use_the_retail_unit_picture_sequence() {
