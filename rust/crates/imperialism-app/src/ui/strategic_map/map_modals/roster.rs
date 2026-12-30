@@ -457,6 +457,22 @@ mod tests {
         (parts, force, ship)
     }
 
+    fn open_national_book_at(app: &mut App, ship: ShipId) -> Entity {
+        let index = app
+            .world()
+            .resource::<GameSession>()
+            .game
+            .navy_roster_rows(NavyRosterKind::Nation)
+            .iter()
+            .position(|row| row.ship == ship)
+            .unwrap();
+        spawn_navy_roster(&mut app.world_mut().commands(), NavyRosterKind::Nation);
+        app.world_mut().flush();
+        app.update();
+        let world = app.world_mut();
+        world.query::<&PagedRows>().single(world).unwrap().rows[index]
+    }
+
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn national_navy_book_shows_orders_and_visits_the_patrol_marker() -> anyhow::Result<()> {
@@ -475,22 +491,33 @@ mod tests {
                 ship: Some(ship),
             },
         );
+        let loose = parts.object_ids.ship();
+        let mut frigate = parts.ships[&ship].clone();
+        frigate.name = "Loose ship".into();
+        parts.ships.insert(loose, frigate);
         let mut app = test_support::retail_app(AppState::StrategicMap)?;
         let game = GameState::from_parts(parts);
-        let index = game
-            .navy_roster_rows(NavyRosterKind::Nation)
-            .iter()
-            .position(|row| row.ship == ship)
-            .unwrap();
+        let queued = game.task_force(force).unwrap().clone();
         insert_game_session_world(app.world_mut(), game);
         app.insert_resource(StrategicMapSession::from_origin(TileId::new(1)));
         super::super::register(&mut app);
         app.update();
-        spawn_navy_roster(&mut app.world_mut().commands(), NavyRosterKind::Nation);
-        app.world_mut().flush();
-        app.update();
+
+        // Selecting another ship in the same zone must leave the patrol intact.
+        let row = open_national_book_at(&mut app, loose);
+        activate(&mut app, row);
+        let map = app.world().resource::<StrategicMapSession>();
+        let editable = map.selection.navy_force().expect("loose ship selected");
+        let game = &app.world().resource::<GameSession>().game;
+        assert_ne!(editable, force);
+        assert_eq!(
+            game.task_force(editable).unwrap().ship_selected(loose),
+            Some(true)
+        );
+        assert_eq!(game.task_force(force), Some(&queued));
+
+        let row = open_national_book_at(&mut app, ship);
         let world = app.world_mut();
-        let row = world.query::<&PagedRows>().single(world)?.rows[index];
         let badges = world
             .query::<(&ChildOf, &ImageNode)>()
             .iter(world)
