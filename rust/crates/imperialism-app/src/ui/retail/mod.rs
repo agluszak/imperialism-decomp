@@ -16,10 +16,11 @@ pub(super) use assets::{
     template_palette_color,
 };
 pub(super) use primitives::{
-    absolute_node, retail_background_color, retail_node, retail_picture, retail_view,
+    absolute_node, retail_background_color, retail_node, retail_padding, retail_picture,
+    retail_view,
 };
 pub(super) use text::{
     RetailBaseline, align_baselines, retail_built_text_style, retail_centered_text_padding,
-    retail_edit_field, retail_editable_text, retail_text_shadow, retail_text_style,
+    retail_edit_field, retail_editable_text, retail_label, retail_text_shadow, retail_text_style,
 };
 pub(super) use tree::{RetailScene, RetailTag, RetailTree, RetailView};

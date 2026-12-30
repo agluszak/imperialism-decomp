@@ -152,6 +152,13 @@ static assets. Reusable scene fragments and Parts may contribute children,
 but codegen must merge those children with recovered ones into one hierarchy.
 `ChildOf` is the runtime hierarchy and lifetime owner.
 
+The generator shares repeated groups of leaf controls through private Bevy
+`SceneList` functions within a scene family. It compares the ordered BSN after
+applying platform patches and resolving control artwork. Each call creates
+fresh children under the original parent. Keep parent tags, bounds and
+widget composition at the call site so controls retain their lookup scope
+and drawing order.
+
 Use a compact scoped tag-to-domain table for repeated recovered controls
 sharing semantics. Do not generate a typed public field for every retail node,
 invent a selector registry, dynamic binder, generalized `Binding<T>` graph,

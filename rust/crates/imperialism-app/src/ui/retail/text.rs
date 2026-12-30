@@ -10,6 +10,20 @@ use imperialism_formats::{
     resolve_retail_text_style,
 };
 
+pub fn retail_label(
+    value: &'static str,
+    family: i32,
+    face: i32,
+    size: i32,
+    alignment: i32,
+    color: Option<u8>,
+) -> impl Scene {
+    bsn! {
+        Text(value)
+        @retail_text_style(family, face, size, alignment, color)
+    }
+}
+
 /// A missing palette index uses literal black, independently of the active palette.
 pub fn retail_text_style(
     font_family: i32,
@@ -181,6 +195,38 @@ mod tests {
 
     use crate::ui::test_support::scene_app;
     use bevy::text::{FontSize, FontSource};
+
+    #[test]
+    fn centering_a_label_preserves_geometry_and_other_insets() {
+        use crate::ui::hover_help::hover_help_bar;
+        use crate::ui::retail::{retail_node, retail_padding};
+        use imperialism_formats::fourcc;
+
+        let mut app = scene_app();
+        let mut fonts = Assets::<Font>::default();
+        app.insert_resource(crate::fonts::load_test_fonts(&mut fonts));
+        let entity = app
+            .world_mut()
+            .spawn_scene(bsn! {
+                @retail_node(fourcc!("text"), 13, 14, 48, 25)
+                @retail_padding(2, 3, 5, 7)
+                // A hover bar supplies a default Text that the recovered label patches.
+                @hover_help_bar()
+                @retail_label("Cost", 1, 0, 12, -1, None)
+                @retail_centered_text_padding(1, 0, 12, 25, 3)
+            })
+            .unwrap();
+        let node = entity.get::<Node>().unwrap();
+        assert_eq!(
+            [node.left, node.top, node.width, node.height],
+            [13, 14, 48, 25].map(px)
+        );
+        // A 15-pixel line centered in 25 pixels adds five to the top inset.
+        assert_eq!(node.padding, UiRect::px(2., 5., 8., 7.));
+        assert_eq!(entity.get::<Text>().unwrap().0, "Cost");
+        assert_eq!(entity.get::<TextLayout>().unwrap().justify, Justify::Right);
+        assert_eq!(entity.get::<LineHeight>(), Some(&LineHeight::Px(15.)));
+    }
 
     #[test]
     fn retail_edit_field_receives_focused_keyboard_input() {

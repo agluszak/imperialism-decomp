@@ -8,6 +8,7 @@ import csv
 import json
 import re
 import subprocess
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from enum import Enum, auto
 from pathlib import Path
@@ -520,19 +521,18 @@ def _emit_text_lines(node: Node) -> list[str]:
     if text is None:
         return []
     font = text.font_family or 1
+    color = "None" if text.color_index is None else f"Some(0x{int(text.color_index):x})"
+    style = f"{font}, {text.face_flags}, {text.point_size}, {text.alignment}, {color}"
     if node.type_code == "edit":
         limit = node.max_chars
         limit_arg = "None" if limit is None or limit < 0 else f"Some({limit})"
         lines = [
             "@retail_edit_field()",
             f"@retail_editable_text({_rust_str(text.value)}, {limit_arg})",
+            f"@retail_text_style({style})",
         ]
     else:
-        lines = [f"Text({_rust_str(text.value)})"]
-    color = "None" if text.color_index is None else f"Some(0x{int(text.color_index):x})"
-    lines.append(
-        f"@retail_text_style({font}, {text.face_flags}, {text.point_size}, {text.alignment}, {color})"
-    )
+        lines = [f"@retail_label({_rust_str(text.value)}, {style})"]
     if text.shadow_color_index is not None:
         lines.append(
             f"@retail_text_shadow(0x{int(text.shadow_color_index):x}, "
@@ -610,31 +610,79 @@ def _emit_components(node: Node, picture_ids: set[int]) -> list[str]:
     return [*lines, *text]
 
 
-def _emit_node(node: Node, indent: int, picture_ids: set[int]) -> list[str]:
-    pad, x, y, w, h = " " * indent, *node.geometry
-    lines = [f"{pad}@retail_node(fourcc!({_rust_str(node.tag)}), {x}, {y}, {w}, {h})"]
-    ins = node.insets or (0, 0, 0, 0)
-    if any(ins):
-        lines += [f"{pad}Node {{ padding: UiRect {{ left: px({ins[0]}), top: px({ins[1]}), "
-                  f"right: px({ins[2]}), bottom: px({ins[3]}) }} }}"]
-    lines.extend(pad + line for line in _emit_components(node, picture_ids))
+# Keep matches local to a scene family and a recovered parent class.
+ChildList = tuple[str, tuple[str, ...]]
+
+
+def _emit_children(
+    node: Node, picture_ids: set[int], shared: dict[ChildList, str],
+) -> tuple[str, ...]:
+    lines = []
+    for child in node.children:
+        if lines:
+            lines[-1] += " --"
+        lines.extend(_emit_node(child, picture_ids, shared))
+    return tuple(lines)
+
+
+def _shared_lists(
+    scenes: list[tuple[str, str, Node]], picture_ids: set[int],
+) -> dict[ChildList, str]:
+    # Compare complete, ordered BSN after platform patches and picture resolution.
+    # Limit extraction to groups of at least three leaves so short groups stay
+    # readable inline and a shared list never depends on another shared list.
+    counts: Counter[ChildList] = Counter()
+    pending = [root for _, _, root in reversed(scenes)]
+    while pending:
+        node = pending.pop()
+        pending.extend(reversed(node.children))
+        if len(node.children) >= 3 and all(not child.children for child in node.children):
+            counts[node.class_name, _emit_children(node, picture_ids, {})] += 1
+
+    variants: Counter[str] = Counter()
+    shared = {}
+    for key, count in counts.items():
+        if count > 1:
+            stem = re.sub(r"(?<!^)(?=[A-Z])", "_", key[0].removeprefix("T")).lower()
+            variants[stem] += 1
+            shared[key] = f"{stem}_{variants[stem]}"
+    return shared
+
+
+def _emit_node(
+    node: Node, picture_ids: set[int], shared: dict[ChildList, str],
+) -> list[str]:
+    x, y, w, h = node.geometry
+    lines = [f"@retail_node(fourcc!({_rust_str(node.tag)}), {x}, {y}, {w}, {h})"]
+    if node.insets and any(node.insets):
+        left, top, right, bottom = node.insets
+        lines[0] += f" @retail_padding({left}, {top}, {right}, {bottom})"
+    for component in _emit_components(node, picture_ids):
+        if len(lines[-1]) + len(component) < 88:
+            lines[-1] += f" {component}"
+        else:
+            lines.append(component)
+
     if node.class_name in ATOMIC_CLASSES and node.children:
         raise ValueError(f"{node.tag}: atomic class {node.class_name} cannot have children")
     if node.class_name == "TTransportPicture":
-        gauge_fn = "transport_capacity_gauge" if node.tag == "tota" else "transport_allocation_gauge"
-        opening, closing = f"@{gauge_fn}({x}, bsn_list! {{", "})"
+        gauge = "transport_capacity_gauge" if node.tag == "tota" else "transport_allocation_gauge"
+        prefix = f"@{gauge}({x}, "
     elif _is_captioned_floating_window(node):
-        opening, closing = "@captioned_window(bsn_list! {", "})"
+        prefix = "@captioned_window("
     elif node.children:
-        opening, closing = "Children [", "]"
+        prefix = ""
     else:
         return lines
-    lines.append(pad + opening)
-    for index, child in enumerate(node.children):
-        if index:
-            lines.append(f"{pad}    --")
-        lines.extend(_emit_node(child, indent + 4, picture_ids))
-    lines.append(pad + closing)
+
+    children = _emit_children(node, picture_ids, shared)
+    helper = shared.get((node.class_name, children))
+    if helper:
+        lines.append(f"{prefix}{helper}())" if prefix else f"Children [{{{helper}()}}]")
+    else:
+        lines.append(f"{prefix}bsn_list! {{" if prefix else "Children [")
+        lines.extend(f"    {line}" for line in children)
+        lines.append("})" if prefix else "]")
     return lines
 
 
@@ -656,30 +704,27 @@ def _scene_family(view_name: str) -> str:
 
 
 def _render_family(scenes: list[tuple[str, str, Node]], picture_ids: set[int]) -> str:
-    header = (
-        "// @generated by tools.ui_rust_codegen. Do not edit by hand.\n"
-        "use super::super::hover_help::hover_help_bar;\n"
-        "use super::super::retail::*;\n"
-        "use super::super::widgets::*;\n"
-        "use super::super::window::captioned_window;\n"
-        "use bevy::prelude::*;\n"
-        "use bevy::ui::{Checked, InteractionDisabled, RelativeCursorPosition};\n"
-        "use bevy::ui_widgets::{Button, Checkbox, RadioButton, RadioGroup, ScrollArea};\n"
-        "use imperialism_formats::fourcc;\n\n"
-    )
-    body = []
+    shared = _shared_lists(scenes, picture_ids)
+    body = [
+        "// @generated by tools.ui_rust_codegen. Do not edit by hand.",
+        "use super::*;",
+        "",
+    ]
     for fn, view_name, root in scenes:
-        body += ["#[rustfmt::skip]", f"pub fn {fn}() -> impl Scene {{", "    bsn! {"]
+        body += ["#[rustfmt::skip]", f"pub fn {fn}() -> impl Scene {{"]
         if _is_captioned_floating_window(root):
-            body.append(f"        RetailScene({_rust_str(view_name)})")
-            body.extend(_emit_node(root, 8, picture_ids))
+            body += ["    bsn! {", f"        RetailScene({_rust_str(view_name)})"]
+            closing = "    }"
         else:
-            body.append(f"        @retail_view({_rust_str(view_name)})")
-            body.append("        Children [")
-            body.extend(_emit_node(root, 12, picture_ids))
-            body.append("        ]")
+            body.append(f"    retail_view({_rust_str(view_name)}, bsn! {{")
+            closing = "    })"
+        body.extend(f"        {line}" for line in _emit_node(root, picture_ids, shared))
+        body += [closing, "}", ""]
+    for (_, children), name in shared.items():
+        body += ["#[rustfmt::skip]", f"fn {name}() -> impl SceneList {{", "    bsn_list! {"]
+        body.extend(f"        {line}" for line in children)
         body += ["    }", "}", ""]
-    return header + "\n".join(body)
+    return "\n".join(body)
 
 
 def render(scenes: list[tuple[str, str, Node]], picture_ids: set[int]) -> dict[str, str]:
@@ -691,6 +736,15 @@ def render(scenes: list[tuple[str, str, Node]], picture_ids: set[int]) -> dict[s
     index_lines = [
         "// @generated by tools.ui_rust_codegen. Do not edit by hand.",
         "#![allow(dead_code, clippy::identity_op, unused_imports)]",
+        "",
+        "use super::hover_help::hover_help_bar;",
+        "use super::retail::*;",
+        "use super::widgets::*;",
+        "use super::window::captioned_window;",
+        "use bevy::prelude::*;",
+        "use bevy::ui::{Checked, InteractionDisabled, RelativeCursorPosition};",
+        "use bevy::ui_widgets::{Button, Checkbox, RadioButton, RadioGroup, ScrollArea};",
+        "use imperialism_formats::fourcc;",
         "",
     ]
     for family in family_names:

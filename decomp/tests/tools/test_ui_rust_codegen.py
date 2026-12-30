@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from tools.ui_resources import UiResourceKey
@@ -11,6 +12,7 @@ from tools.ui_rust_codegen import (
     TextPresentation,
     _apply_patches,
     _build_tree,
+    _emit_components,
     _emit_node,
     _index_nodes,
     _is_captioned_floating_window,
@@ -22,6 +24,7 @@ from tools.ui_rust_codegen import (
     _require_slider,
     generate,
     is_current,
+    render,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -91,8 +94,8 @@ class UiRustCodegenTests(unittest.TestCase):
         self.assertEqual((button.state, button.enabled, button.input_gate), (0, 1, 0))
         self.assertEqual(button.parent_id, "dialog")
         self.assertEqual(button.picture_id, 9410)
-        self.assertIn("@retail_picture_swap(9410, 9411)", _emit_node(button, 0, {9410, 9411}))
-        self.assertIn("@retail_picture_swap(9410, 9410)", _emit_node(button, 0, {9410}))
+        self.assertIn("@retail_picture_swap(9410, 9411)", _emit_components(button, {9410, 9411}))
+        self.assertIn("@retail_picture_swap(9410, 9410)", _emit_components(button, {9410}))
 
     def test_present_picture_button_uses_the_enabled_override(self) -> None:
         button = _parse_mac_node(
@@ -105,7 +108,7 @@ class UiRustCodegenTests(unittest.TestCase):
             {"subs": {}, "node_class_subs": {}},
         )
         self.assertEqual(button.enabled, 1)
-        lines = _emit_node(button, 0, {4024, 4025})
+        lines = _emit_components(button, {4024, 4025})
         self.assertIn("@retail_pressed_overlay(4024)", lines)
         self.assertNotIn("InteractionDisabled", lines)
 
@@ -114,7 +117,7 @@ class UiRustCodegenTests(unittest.TestCase):
             "0x0001", "chkb", "flag", "TCzechBox", None, (0, 0, 16, 16),
             1, 1, 0, control_state=1, picture_id=801,
         )
-        lines = _emit_node(checkbox, 0, {800})
+        lines = _emit_components(checkbox, {800})
         self.assertIn("Checkbox", lines)
         self.assertIn("Checked", lines)
         self.assertIn("InteractionDisabled", lines)
@@ -125,9 +128,9 @@ class UiRustCodegenTests(unittest.TestCase):
             "0x0001", "nmbr", "fuel", "TPictureNumberText", None, (89, 214, 36, 17),
             1, 0, 1, text=TextPresentation("", 3, 0, 10, 1, color_index=0),
         )
-        lines = _emit_node(number, 0, set())
+        lines = _emit_components(number, set())
         self.assertIn("Button", lines)
-        self.assertIn('Text("")', lines)
+        self.assertIn('@retail_label("", 3, 0, 10, 1, Some(0x0))', lines)
         self.assertEqual(lines.count("InteractionDisabled"), 1)
 
     def test_text_style_preserves_palette_zero_and_default_black(self) -> None:
@@ -137,8 +140,8 @@ class UiRustCodegenTests(unittest.TestCase):
                     "0x0001", "stat", "text", "TStaticText", None, (0, 0, 24, 10),
                     1, 1, 1, text=TextPresentation("", 1, 0, 10, 1, color_index=color),
                 )
-                lines = _emit_node(label, 0, set())
-                self.assertIn(f"@retail_text_style(1, 0, 10, 1, {expected})", lines)
+                lines = _emit_components(label, set())
+                self.assertIn(f'@retail_label("", 1, 0, 10, 1, {expected})', lines)
 
     def test_siblings_stay_separate_in_children_and_scene_lists(self) -> None:
         window = Node(
@@ -154,22 +157,63 @@ class UiRustCodegenTests(unittest.TestCase):
             panel,
             Node("5", "view", "info", "TInfoBarText", "1", (0, 40, 80, 10), 1, 1, 1),
         ]
-        self.assertEqual(_emit_node(window, 0, set()), [
+        self.assertEqual(_emit_node(window, set(), {}), [
             '@retail_node(fourcc!("WIND"), 0, 0, 100, 50)',
             '@captioned_window(bsn_list! {',
             '    @retail_node(fourcc!("main"), 1, 2, 80, 40)',
             '    Children [',
-            '        @retail_node(fourcc!("okay"), 0, 0, 20, 10)',
-            '        Button',
-            '        --',
-            '        @retail_node(fourcc!("cncl"), 20, 0, 20, 10)',
-            '        Button',
-            '    ]',
-            '    --',
-            '    @retail_node(fourcc!("info"), 0, 40, 80, 10)',
-            '    @hover_help_bar()',
+            '        @retail_node(fourcc!("okay"), 0, 0, 20, 10) Button --',
+            '        @retail_node(fourcc!("cncl"), 20, 0, 20, 10) Button',
+            '    ] --',
+            '    @retail_node(fourcc!("info"), 0, 40, 80, 10) @hover_help_bar()',
             '})',
         ])
+
+    def test_only_identical_ordered_controls_share_a_scene_list(self) -> None:
+        row = Node("1", "clus", "row1", "TTradeCluster", None, (1, 2, 60, 20), 1, 1, 1)
+        button = Node("2", "pict", "okay", "TClickZone", "1", (1, 0, 10, 10), 1, 1, 1, picture_id=5)
+        row.children = [button, replace(button, node_id="3", tag="next"),
+                        replace(button, node_id="4", tag="back")]
+        second = replace(row, node_id="other", tag="row2", geometry=(1, 22, 60, 20), children=[
+            replace(child, node_id=f"other{i}", parent_id="other")
+            for i, child in enumerate(row.children)
+        ])
+
+        def render_rows(other: Node) -> str:
+            scenes = [("first", "Trade.rsrc:1", row), ("second", "Trade.rsrc:2", other)]
+            return render(scenes, {5, 6})["trade.rs"]
+
+        shared = render_rows(second)
+        self.assertEqual(shared.count("-> impl SceneList"), 1)
+        self.assertEqual(shared.count("Children [{trade_cluster_1()}]"), 2)
+        self.assertIn('retail_view("Trade.rsrc:1", bsn! {', shared)
+        self.assertIn('fourcc!("row1"), 1, 2, 60, 20', shared)
+        self.assertIn('fourcc!("row2"), 1, 22, 60, 20', shared)
+        self.assertLess(shared.index('"okay"'), shared.index('"next"'))
+        self.assertLess(shared.index('"next"'), shared.index('"back"'))
+        for changed in [
+            list(reversed(row.children)),
+            [replace(button, geometry=(2, 0, 10, 10)), *row.children[1:]],
+            [replace(button, input_gate=0), *row.children[1:]],
+            [replace(button, picture_id=6), *row.children[1:]],
+            [replace(button, insets=(1, 0, 0, 0)), *row.children[1:]],
+        ]:
+            with self.subTest(changed=changed):
+                source = render_rows(replace(second, children=changed))
+                self.assertNotIn("-> impl SceneList", source)
+
+    def test_transport_shares_controls_inside_each_gauge(self) -> None:
+        row = Node("1", "pict", "fish", "TTransportPicture", None, (70, 5, 224, 30), 1, 1, 1)
+        row.children = [
+            Node(tag, "cntl", tag, "TControl", "1", (0, 0, 1, 1), 1, 1, 1)
+            for tag in ("left", "rght", "valu")
+        ]
+        other = replace(row, tag="wood", geometry=(325, 5, 224, 30))
+        scenes = [("a", "Transport.rsrc:1", row), ("b", "Transport.rsrc:2", other)]
+        source = render(scenes, set())["transport.rs"]
+        self.assertEqual(source.count("bsn_list!"), 1)
+        for x in (70, 325):
+            self.assertIn(f"@transport_allocation_gauge({x}, transport_picture_1())", source)
 
     def test_control_class_type_and_catalog_select_the_picture_widget(self) -> None:
         pictures = {801, 1111, 4020, 4024, 4025}
@@ -187,18 +231,17 @@ class UiRustCodegenTests(unittest.TestCase):
                 node = Node(
                     "1", code, "test", cls, None, (0, 0, 10, 10), 1, 1, 1, picture_id=picture,
                 )
-                self.assertEqual(_emit_node(node, 0, pictures)[2:], [expected])
+                self.assertEqual(_emit_components(node, pictures)[1:], [expected])
 
     def test_picture_button_keeps_its_hit_area_when_idle(self) -> None:
         button = Node(
             "1", "pict", "DONE", "TPictureButton", None, (4, 453, 112, 19), 1, 1, 1,
             picture_id=1011,
         )
-        self.assertEqual(_emit_node(button, 0, {1011, 1012}), [
-            '@retail_node(fourcc!("DONE"), 4, 453, 112, 19)',
-            'Button',
-            '@retail_pressed_overlay(1011)',
-        ])
+        self.assertEqual(
+            " ".join(_emit_node(button, {1011, 1012}, {})),
+            '@retail_node(fourcc!("DONE"), 4, 453, 112, 19) Button @retail_pressed_overlay(1011)',
+        )
 
     def test_missing_slider_and_picture_fail_generation(self) -> None:
         slider = Node(

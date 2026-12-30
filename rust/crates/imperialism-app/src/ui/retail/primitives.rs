@@ -3,13 +3,14 @@ use crate::ui::viewport::RetailCanvas;
 use bevy::prelude::*;
 use imperialism_formats::{FourCc, PictureId};
 
-pub fn retail_view(name: &'static str) -> impl Scene {
+pub fn retail_view(name: &'static str, root: impl Scene) -> impl Scene {
     // TView clips each child's paint rectangle to its parent content bounds.
     bsn! {
         RetailCanvas
         Name(name)
         RetailScene(name)
         Pickable
+        Children [@{root}]
     }
 }
 
@@ -41,6 +42,20 @@ pub fn retail_node(tag: FourCc, x: i32, y: i32, width: i32, height: i32) -> impl
             overflow: Overflow::clip(),
         }
         template(move |_context| Ok(RetailTag(tag)))
+    }
+}
+
+/// Insets in recovered rectangle order. Later patches can still adjust individual sides.
+pub fn retail_padding(left: i32, top: i32, right: i32, bottom: i32) -> impl Scene {
+    bsn! {
+        Node {
+            padding: UiRect {
+                left: px(left),
+                top: px(top),
+                right: px(right),
+                bottom: px(bottom),
+            },
+        }
     }
 }
 
