@@ -116,44 +116,37 @@ enum StrategicUnitSprite {
     },
 }
 
-#[derive(Component)]
+#[derive(Component, Default)]
 pub(super) struct CivilianWorkAnimation {
     step: usize,
-    timer: Timer,
+    ticks: u32,
 }
 
 impl CivilianWorkAnimation {
-    fn new(kind: CivilianUnitKind) -> Self {
-        Self {
-            step: 0,
-            timer: Timer::new(
-                ANIMATOR_TICK * WORK_SEQUENCES[kind].ticks,
-                TimerMode::Repeating,
-            ),
+    /// `TCivAnimation2::Tick`.
+    fn tick(&mut self, kind: CivilianUnitKind, draw: impl FnOnce() -> i32) {
+        self.ticks += 1;
+        if self.ticks < WORK_SEQUENCES[kind].ticks {
+            return;
+        }
+        self.ticks = 0;
+        self.step += 1;
+        // A rancher draws only when attempting to leave the first frame.
+        if self.step == WORK_SEQUENCES[kind].frames.len()
+            || (kind == CivilianUnitKind::Rancher && draw() % 100 < 50)
+        {
+            self.step = 0;
         }
     }
+}
 
-    fn advance(
-        &mut self,
-        kind: CivilianUnitKind,
-        delta: Duration,
-        mut draw: impl FnMut() -> i32,
-    ) -> Option<u8> {
-        if !self.timer.tick(delta).just_finished() {
-            return None;
-        }
-        let frames = WORK_SEQUENCES[kind].frames;
-        let old = frames[self.step];
-        for _ in 0..self.timer.times_finished_this_tick() {
-            self.step += 1;
-            // A rancher draws only when attempting to leave the first frame.
-            if self.step == frames.len() || (kind == CivilianUnitKind::Rancher && draw() % 100 < 50)
-            {
-                self.step = 0;
-            }
-        }
-        let frame = frames[self.step];
-        (frame != old).then_some(frame)
+/// The one clock of `TAnimator::DoIdle`. All animations advance together on
+/// each of its ticks, however many ticks a rendered frame spans.
+pub(super) struct AnimatorClock(Timer);
+
+impl Default for AnimatorClock {
+    fn default() -> Self {
+        Self(Timer::new(ANIMATOR_TICK, TimerMode::Repeating))
     }
 }
 
@@ -324,12 +317,11 @@ fn spawn_unit(
         ChildOf(layer),
     ));
     if let StrategicUnitSprite::Civilian {
-        kind,
         pose: CivilianPose::Animated,
         ..
     } = unit.sprite
     {
-        entity.insert(CivilianWorkAnimation::new(kind));
+        entity.insert(CivilianWorkAnimation::default());
     }
     if let Some(selection) = selection {
         entity.insert(selection);
@@ -356,30 +348,43 @@ pub(super) fn animate_strategic_selection(
     }
 }
 
+/// Workers draw from the random stream that they share with the simulation, so
+/// their order must not depend on how the elapsed time falls into frames. Each
+/// tick visits every worker in registration order, like `TAnimator::DoIdle`.
 pub(super) fn animate_civilian_work(
     time: Res<Time>,
+    mut clock: Local<AnimatorClock>,
     mut session: ResMut<GameSession>,
     layers: Query<&Children, With<StrategicUnitLayer>>,
-    sprites: Res<StrategicUnitSprites>,
-    mut units: Query<(&ProjectedUnit, &mut CivilianWorkAnimation, &mut ImageNode)>,
+    mut units: Query<(&ProjectedUnit, &mut CivilianWorkAnimation)>,
 ) {
-    // Visit workers in registration order to preserve their shared RNG draws.
-    for children in &layers {
-        for child in children {
-            let Ok((unit, mut animation, mut image)) = units.get_mut(*child) else {
-                continue;
-            };
-            let StrategicUnitSprite::Civilian { kind, .. } = unit.sprite else {
-                continue;
-            };
-            let Some(frame) = animation.advance(kind, time.delta(), || {
-                session.next_civilian_animation_rand()
-            }) else {
-                continue;
-            };
-            image
-                .image
-                .clone_from(&sprites.work_frames[&kind][usize::from(frame)]);
+    clock.0.tick(time.delta());
+    for _ in 0..clock.0.times_finished_this_tick() {
+        for &child in layers.iter().flatten() {
+            if let Ok((unit, mut animation)) = units.get_mut(child)
+                && let StrategicUnitSprite::Civilian { kind, .. } = unit.sprite
+            {
+                animation.tick(kind, || session.next_civilian_animation_rand());
+            }
+        }
+    }
+}
+
+pub(super) fn show_civilian_work(
+    sprites: Res<StrategicUnitSprites>,
+    mut units: Query<
+        (&ProjectedUnit, &CivilianWorkAnimation, &mut ImageNode),
+        Changed<CivilianWorkAnimation>,
+    >,
+) {
+    for (unit, animation, mut image) in &mut units {
+        let StrategicUnitSprite::Civilian { kind, .. } = unit.sprite else {
+            continue;
+        };
+        let frame = WORK_SEQUENCES[kind].frames[animation.step];
+        let handle = &sprites.work_frames[&kind][usize::from(frame)];
+        if image.image != *handle {
+            image.image.clone_from(handle);
         }
     }
 }
@@ -1024,10 +1029,78 @@ mod tests {
     }
 
     #[test]
+    fn workers_share_one_clock_whatever_the_frame_rate() {
+        // Two ranchers at frame zero, four and two ticks before their next step.
+        // TCivAnimation2::Tick with srand(1).
+        let play = |frames: &[u64]| {
+            let mut world = World::new();
+            world.insert_resource(GameSession::new(fixture_state()));
+            world.init_resource::<Time>();
+            let layer = world.spawn(StrategicUnitLayer).id();
+            let unit = fixture_state().civilian_units().next().unwrap().0;
+            let workers = [11, 13].map(|ticks| {
+                let sprite = StrategicUnitSprite::Civilian {
+                    kind: CivilianUnitKind::Rancher,
+                    pose: CivilianPose::Animated,
+                    owner_badge: None,
+                };
+                let identity = StrategicUnitIdentity::Civilian(unit);
+                world
+                    .spawn((
+                        ProjectedUnit { identity, sprite },
+                        CivilianWorkAnimation { step: 0, ticks },
+                        ChildOf(layer),
+                    ))
+                    .id()
+            });
+            for &millis in frames {
+                world
+                    .resource_mut::<Time>()
+                    .advance_by(Duration::from_millis(millis));
+                world.run_system_cached(animate_civilian_work).unwrap();
+            }
+            let steps = workers.map(|worker| {
+                let animation = world.get::<CivilianWorkAnimation>(worker).unwrap();
+                (animation.step, animation.ticks)
+            });
+            let rng = *world.resource::<GameSession>().game().rng();
+            (steps, rng.crt_rand.state())
+        };
+        let expected = play(&[16; 36]);
+        assert_eq!(expected.1, 415_139_642);
+        for frames in [&[160, 224, 192][..], &[96, 64, 224, 192], &[576]] {
+            assert_eq!(play(frames), expected);
+        }
+    }
+
+    #[test]
+    fn every_work_sequence_loops_through_only_its_own_atlas_frames() {
+        for kind in (0..CivilianUnitKind::LENGTH).map(CivilianUnitKind::from_usize) {
+            let sequence = &WORK_SEQUENCES[kind];
+            let mut animation = CivilianWorkAnimation::default();
+            let mut draws = 0;
+            for expected in (0..sequence.frames.len())
+                .cycle()
+                .skip(1)
+                .take(sequence.frames.len())
+            {
+                for _ in 0..sequence.ticks {
+                    animation.tick(kind, || {
+                        draws += 1;
+                        50
+                    });
+                }
+                assert_eq!(animation.step, expected, "{kind:?}");
+            }
+            assert_eq!(draws, i32::from(kind == CivilianUnitKind::Rancher));
+        }
+    }
+
+    #[test]
     fn rancher_draws_from_the_shared_crt_stream_only_on_attempts_to_leave_frame_zero() {
         let mut game = fixture_state();
         let kind = CivilianUnitKind::Rancher;
-        let mut animation = CivilianWorkAnimation::new(kind);
+        let mut animation = CivilianWorkAnimation::default();
         // TCivAnimation2::Tick with srand(1). The third interval returns from
         // frame one without consuming the next gameplay draw.
         for (frame, state) in [
@@ -1045,44 +1118,13 @@ mod tests {
             (0, 1_924_036_713),
         ] {
             let before = *game.rng();
-            assert_eq!(
-                animation.advance(kind, Duration::from_millis(479), || game
-                    .next_civilian_animation_rand()),
-                None
-            );
+            for _ in 0..14 {
+                animation.tick(kind, || game.next_civilian_animation_rand());
+            }
             assert_eq!(*game.rng(), before);
-            animation.advance(kind, Duration::from_millis(1), || {
-                game.next_civilian_animation_rand()
-            });
+            animation.tick(kind, || game.next_civilian_animation_rand());
             assert_eq!(animation.step, frame);
             assert_eq!(game.rng().crt_rand.state(), state);
-        }
-    }
-
-    #[test]
-    fn every_work_sequence_loops_through_only_its_own_atlas_frames() {
-        for kind in (0..CivilianUnitKind::LENGTH).map(CivilianUnitKind::from_usize) {
-            let sequence = &WORK_SEQUENCES[kind];
-            let mut animation = CivilianWorkAnimation::new(kind);
-            let mut image = 0;
-            let mut draws = 0;
-            for expected in sequence
-                .frames
-                .iter()
-                .cycle()
-                .skip(1)
-                .take(sequence.frames.len())
-            {
-                if let Some(frame) = animation.advance(kind, ANIMATOR_TICK * sequence.ticks, || {
-                    draws += 1;
-                    50
-                }) {
-                    image = frame;
-                }
-                assert_eq!(image, *expected, "{kind:?}");
-            }
-            assert_eq!(animation.step, 0);
-            assert_eq!(draws, i32::from(kind == CivilianUnitKind::Rancher));
         }
     }
 
