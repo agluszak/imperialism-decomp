@@ -302,7 +302,7 @@ impl GameState {
     fn navy_vector(&self, matches: impl Fn(&ShipState) -> bool) -> NavyPriorityTable<f32> {
         let mut vector = NavyPriorityTable::default();
         let baselines = navy_category_baselines(&self.technology.industry_enabled_by_slot);
-        for ship in self.ships.values().filter(|ship| matches(ship)) {
+        for (_, ship) in self.navy.ships().filter(|(_, ship)| matches(ship)) {
             accumulate_ship_categories(ship, &mut vector, &baselines, 1.0);
         }
         vector
@@ -349,7 +349,7 @@ mod tests {
         state.insert_ship(frigate(owner, port, NavalAggression::Cautious));
         state.insert_ship(frigate(owner, sea, NavalAggression::Cautious));
         let damaged = state.insert_ship(frigate(owner, port, NavalAggression::Cautious));
-        state.ships[&damaged].strength -= 1;
+        state.navy[damaged].strength -= 1;
         assert_eq!(state.port_defense_score(NationId::new(0), port), 176.6);
     }
 
@@ -359,7 +359,7 @@ mod tests {
         let nation = NationId::new(0);
         state.nations.majors[&MajorNationId::new(0)].auto = Some(AutoGreatPowerState::default());
         state.ocean.zones = vec![ZoneKind::Zone(zone(Vec::new()))];
-        state.ships.insert(
+        state.navy.insert_ship(
             ShipId::new(0),
             ShipState {
                 ship_type: ShipType::Frigate,
@@ -410,7 +410,7 @@ mod tests {
         state.nations.majors[&MajorNationId::new(0)].auto = Some(AutoGreatPowerState::default());
         state.diplomacy.relationships[nation][hostile] = DiplomaticRelationship::War;
         state.ocean.zones = vec![ZoneKind::Zone(zone(Vec::new()))];
-        state.ships.insert(
+        state.navy.insert_ship(
             ShipId::new(0),
             ShipState {
                 ship_type: ShipType::Frigate,

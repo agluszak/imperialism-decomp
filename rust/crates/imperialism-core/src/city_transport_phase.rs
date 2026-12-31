@@ -873,8 +873,8 @@ mod tests {
 
         state.produce_units_and_apply_rewards(nation);
 
-        assert_eq!(state.ships.len(), 1);
-        let (ship_id, ship) = state.ships.first().expect("ship was created");
+        assert_eq!(state.navy.ships().len(), 1);
+        let (ship_id, ship) = state.navy.ships().next().expect("ship was created");
         assert_eq!(ship.ship_type, ShipType::ShipOfTheLine);
         assert_eq!(ship.location, OceanZoneId::new(1));
         assert_eq!(ship.nation, nation.nation());
@@ -883,10 +883,10 @@ mod tests {
             state.nations.city(nation).ship_order_count_by_type[ShipType::ShipOfTheLine],
             1
         );
-        assert_eq!(state.admirals.len(), 1);
-        let (_, admiral) = state.admirals.first().expect("admiral was created");
+        assert_eq!(state.navy.admirals().len(), 1);
+        let (_, admiral) = state.navy.admirals().next().expect("admiral was created");
         assert_eq!(admiral.nation, nation.nation());
-        assert_eq!(admiral.ship, Some(*ship_id));
+        assert_eq!(admiral.ship, Some(ship_id));
         assert_eq!(
             state.pending.nations[nation].turn_summary,
             [
@@ -922,7 +922,13 @@ mod tests {
         state.produce_units_and_apply_rewards(nation);
 
         assert_eq!(
-            state.ships.first().expect("ship was created").1.ship_type,
+            state
+                .navy
+                .ships()
+                .next()
+                .expect("ship was created")
+                .1
+                .ship_type,
             ShipType::Ironclad
         );
         assert_eq!(

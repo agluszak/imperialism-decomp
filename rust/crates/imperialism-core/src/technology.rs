@@ -889,6 +889,7 @@ impl GameState {
             let gain = (score / survivors.len() as i32) as i16;
             for ship in survivors {
                 let experience = &mut self
+                    .navy
                     .ship_mut(ship)
                     .expect("surviving ship exists")
                     .experience;

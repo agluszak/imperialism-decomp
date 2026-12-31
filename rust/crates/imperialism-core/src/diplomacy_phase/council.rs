@@ -286,8 +286,9 @@ impl GameState {
                 })
                 .sum::<i32>()
                 + self
-                    .ships
-                    .values()
+                    .navy
+                    .ships()
+                    .map(|(_, ship)| ship)
                     .filter(|ship| ship.nation == nation.nation())
                     .map(|ship| {
                         NAVY_POWER_WEIGHT[ship.ship_type] * (i32::from(ship.experience) / 100 + 10)

@@ -276,7 +276,7 @@ mod tests {
             game.free_player_ships(fleet),
             Navy(Some(NavyFocus::Zone(zone)))
         );
-        assert!(game.task_forces.is_empty());
+        assert_eq!(game.task_forces().len(), 0);
 
         // Waking units moves on only when nothing is selected.
         assert_eq!(game.wake_civilians(Army(province)), None);

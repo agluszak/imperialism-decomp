@@ -1072,8 +1072,8 @@ fn peace_offer_from_human_to_ai(fleet_owner: NationId) -> GameState {
     state.nations.majors[&major(1)] = computer_major();
     state.diplomacy.relationships[nation(0)][nation(1)] = DiplomaticRelationship::War;
     state.diplomacy.relationships[nation(1)][nation(0)] = DiplomaticRelationship::War;
-    state.ships.extend((0..10).map(|index| {
-        (
+    for index in 0..10 {
+        state.navy.insert_ship(
             ShipId::new(index),
             ShipState {
                 ship_type: ShipType::Frigate,
@@ -1085,8 +1085,8 @@ fn peace_offer_from_human_to_ai(fleet_owner: NationId) -> GameState {
                 experience: 0,
                 selection: ShipSelection::Available,
             },
-        )
-    }));
+        );
+    }
     state.nations.majors[&major(0)]
         .economy
         .diplomacy_policy_by_nation[nation(1)] = Some(DiplomacyPolicy::PeaceTreaty);

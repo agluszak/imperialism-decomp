@@ -77,9 +77,7 @@ game_state! {
     military_units: IndexMap<MilitaryUnitId, MilitaryUnitState>,
     civilian_units: IndexMap<CivilianUnitId, CivilianUnitState>,
     object_ids: ObjectIdAllocator,
-    ships: IndexMap<ShipId, ShipState>,
-    admirals: IndexMap<AdmiralId, AdmiralState>,
-    task_forces: IndexMap<TaskForceId, TaskForceState>,
+    navy: Navy,
     missions: IndexMap<MissionId, MissionState>,
     news: NewsState,
     pending: PendingWorkState,
@@ -134,13 +132,7 @@ impl GameState {
                 *depth += 1;
             }
         }
-        let mut state = Self::assemble(parts);
-        for force in state.task_forces.keys().copied().collect::<Vec<_>>() {
-            if state.task_forces[&force].flagship.is_none() {
-                state.elect_task_force_flagship(force);
-            }
-        }
-        state
+        Self::assemble(parts)
     }
 
     pub const fn game_data(&self) -> &GameData {
@@ -214,40 +206,34 @@ impl GameState {
     }
 
     pub fn ships(&self) -> impl ExactSizeIterator<Item = (ShipId, &ShipState)> {
-        self.ships.iter().map(|(&id, ship)| (id, ship))
+        self.navy.ships()
     }
 
     /// Retail's primary ship list, whose newest link is visited first.
     pub fn ships_in_retail_order(&self) -> impl ExactSizeIterator<Item = (ShipId, &ShipState)> {
-        self.ships.iter().rev().map(|(&id, ship)| (id, ship))
+        self.navy.ships().rev()
     }
 
     pub fn admirals(&self) -> impl ExactSizeIterator<Item = (AdmiralId, &AdmiralState)> {
-        self.admirals.iter().map(|(&id, admiral)| (id, admiral))
+        self.navy.admirals()
     }
 
     /// Retail's secondary admiral list, whose newest link is visited first.
     pub fn admirals_in_retail_order(
         &self,
     ) -> impl ExactSizeIterator<Item = (AdmiralId, &AdmiralState)> {
-        self.admirals
-            .iter()
-            .rev()
-            .map(|(&id, admiral)| (id, admiral))
+        self.navy.admirals().rev()
     }
 
     pub fn task_forces(&self) -> impl ExactSizeIterator<Item = (TaskForceId, &TaskForceState)> {
-        self.task_forces.iter().map(|(&id, force)| (id, force))
+        self.navy.task_forces()
     }
 
     /// Retail's order queue, whose newest force is traversed first.
     pub fn task_forces_in_retail_order(
         &self,
     ) -> impl ExactSizeIterator<Item = (TaskForceId, &TaskForceState)> {
-        self.task_forces
-            .iter()
-            .rev()
-            .map(|(&id, force)| (id, force))
+        self.navy.task_forces().rev()
     }
 
     pub fn missions(&self) -> impl ExactSizeIterator<Item = (MissionId, &MissionState)> {
