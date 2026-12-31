@@ -1,5 +1,5 @@
 use super::retail::absolute_node;
-use super::retail::raster::{IndexedRasterExt, draw_map_image, indexed_picture};
+use super::retail::raster::{IndexedRasterExt, ShownPicture, draw_map_image, indexed_picture};
 use super::session::GameSession;
 use crate::RetailAssetsResource;
 use bevy::ecs::{schedule::ScheduleConfigs, system::ScheduleSystem};
@@ -127,7 +127,7 @@ impl MapHover {
 
 #[derive(Component, Default)]
 pub(crate) struct StrategicBaseTerrainCanvas {
-    last_view: Option<TerrainView>,
+    shown: ShownPicture,
 }
 
 /// Indexed art shared across strategic-map entries, city placement, and terrain help.
@@ -211,7 +211,7 @@ impl FromWorld for StrategicTerrainArt {
 }
 
 /// Only these presentation inputs affect the detailed terrain layer.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy)]
 struct TerrainView {
     origin: TileId,
     selected: Option<CivilianUnitId>,
@@ -231,10 +231,6 @@ fn sync_strategic_base_terrain(
 ) {
     let (entity, mut canvas, image) = canvas.into_inner();
     let StrategicView::Detailed { origin } = *camera else {
-        // The ocean canvas may have been visible when gameplay changed.
-        if session.is_changed() {
-            canvas.last_view = None;
-        }
         return;
     };
     // City placement shares these layers but has no order selection.
@@ -243,10 +239,10 @@ fn sync_strategic_base_terrain(
         show_cities: selection.is_some(),
         selected: selection.and_then(|selection| selection.civilian()),
     };
-    if canvas.last_view == Some(view) && !session.is_changed() {
+    view.paint(session.game(), &art, &mut scratch.0);
+    if !canvas.shown.replace(&scratch.0) {
         return;
     }
-    view.paint(session.game(), &art, &mut scratch.0);
     draw_map_image(
         &mut commands,
         &mut images,
@@ -256,7 +252,6 @@ fn sync_strategic_base_terrain(
         retail.default_dib_palette(),
         None,
     );
-    canvas.last_view = Some(view);
 }
 
 pub(super) struct ViewportPixels(IndexedPicture);
