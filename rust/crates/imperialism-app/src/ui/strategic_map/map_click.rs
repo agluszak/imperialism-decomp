@@ -11,7 +11,7 @@ use crate::media::RetailAudioAssets;
 use crate::ui::GameSession;
 use crate::ui::cursor::RequestedCursor;
 use crate::ui::input::ctrl_held;
-use crate::ui::session::GameOrders;
+use crate::ui::session::GameActions;
 use bevy::picking::events::PointerPress;
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
@@ -135,7 +135,7 @@ pub(super) fn select_map_tile(
         click,
         selection,
         completion,
-    } = session.apply(|game| game.click_strategic_map(from, tile));
+    } = session.act(|player| player.click_strategic_map(from, tile));
     let game = session.game();
     match click {
         Click::Ignored | Click::StaleMarker | Click::ArmyOrderRejected(_) | Click::Marched => {}

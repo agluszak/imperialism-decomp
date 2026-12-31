@@ -304,21 +304,21 @@ impl GameState {
         let nation = self.turn.active_nation;
         if cursor == ArmyMapCursorState::MarchOverlay {
             self.march_selected_armies(nation, tile);
-            return Change::Changed(StrategicMapClick::Marched);
+            return Change::changed(StrategicMapClick::Marched);
         }
         let Some(target) = self.map[tile].province else {
-            return Change::Unchanged(StrategicMapClick::Ignored);
+            return Change::unchanged(StrategicMapClick::Ignored);
         };
         let issue = match (cursor, pending) {
             (ArmyMapCursorState::SelectProvince, _) => {
                 self.apply_army_province_selection(Some(target));
-                return Change::Changed(StrategicMapClick::SelectProvince(target));
+                return Change::changed(StrategicMapClick::SelectProvince(target));
             }
             (ArmyMapCursorState::SpyReport, _) => {
-                return Change::Unchanged(StrategicMapClick::SpyReport(target));
+                return Change::unchanged(StrategicMapClick::SpyReport(target));
             }
             (ArmyMapCursorState::SameProvinceCity, _) => {
-                return Change::Unchanged(StrategicMapClick::Garrison(target));
+                return Change::unchanged(StrategicMapClick::Garrison(target));
             }
             (ArmyMapCursorState::FriendlyAdjacent, Some(source)) => {
                 self.issue_army_redeploy(source, target)
@@ -329,11 +329,11 @@ impl GameState {
             (ArmyMapCursorState::Hostile, Some(source)) => {
                 self.issue_army_hostile_order(nation, source, target)
             }
-            _ => return Change::Unchanged(StrategicMapClick::Ignored),
+            _ => return Change::unchanged(StrategicMapClick::Ignored),
         };
         match issue {
-            ArmyOrderIssue::Issued => Change::Changed(StrategicMapClick::OrdersIssued),
-            other => Change::Unchanged(StrategicMapClick::ArmyOrderRejected(other)),
+            ArmyOrderIssue::Issued => Change::changed(StrategicMapClick::OrdersIssued),
+            other => Change::unchanged(StrategicMapClick::ArmyOrderRejected(other)),
         }
     }
 

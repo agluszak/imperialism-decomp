@@ -7,7 +7,7 @@ use crate::ui::GameSession;
 use crate::ui::generated::NavyToolbarCluster;
 use crate::ui::input::{ScreenAction, bind_screen_action};
 use crate::ui::retail::resources::ShipTypeRetailResources;
-use crate::ui::session::GameOrders;
+use crate::ui::session::GameActions;
 use bevy::prelude::*;
 use bevy::ui::Checked;
 use enum_map::EnumMap;
@@ -42,8 +42,8 @@ pub(super) fn bind_navy_toolbar(
                       mut session: ResMut<GameSession>,
                       selection: Single<&MapSelection>| {
                     if let Some(force) = selection.navy_force() {
-                        let _ = session.order(|game| {
-                            game.select_task_force_toolbar_class(force, class, select)
+                        let _ = session.act(|player| {
+                            player.select_task_force_toolbar_class(force, class, select)
                         });
                     }
                 },
@@ -64,7 +64,7 @@ pub(super) fn bind_navy_toolbar(
                   mut session: ResMut<GameSession>,
                   selection: Single<&MapSelection>| {
                 if let Some(force) = selection.navy_force() {
-                    let _ = session.order(|game| game.set_task_force_aggression(force, level));
+                    let _ = session.act(|player| player.set_task_force_aggression(force, level));
                 }
             },
         );
@@ -84,7 +84,7 @@ pub(super) fn bind_navy_toolbar(
                   mut map: MapInteraction| {
                 // Cycling can retire this page before another activation is applied.
                 let from = map.selection.0;
-                if let Ok(cycle) = session.order(|game| game.finish_fleet(from, reserve_extra)) {
+                if let Ok(cycle) = session.act(|player| player.finish_fleet(from, reserve_extra)) {
                     map.show_cycle(session.game(), &mut commands, cycle);
                 }
             },

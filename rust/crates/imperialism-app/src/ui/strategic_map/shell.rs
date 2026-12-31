@@ -13,7 +13,7 @@ use crate::ui::generated;
 use crate::ui::hover_help::HoverHelpText;
 use crate::ui::input::{ScreenAction, bind_screen_action, screen_accepts_input};
 use crate::ui::linger::spawn_text_notice;
-use crate::ui::session::{TurnResponse, game_or_view_changed};
+use crate::ui::session::{GameActions, TurnResponse, game_or_view_changed};
 use crate::ui::widgets::RetailPictureSwap;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
@@ -142,7 +142,7 @@ fn enter_strategic_map_view(
     mut map: MapInteraction,
 ) {
     let origin = map.view.detailed_origin(session.game());
-    let result = session.edit(|game| game.enter_terrain_map());
+    let result = session.act(|player| player.enter_terrain_map());
     map.view.set_if_neq(StrategicView::Detailed { origin });
     map.show_cycle(session.game(), &mut commands, result);
 }

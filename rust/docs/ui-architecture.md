@@ -66,24 +66,23 @@ screen-local resource/component owner. Hover, press, focus and slider state
 belong to the widget.
 
 The state inside `GameSession` is private, so its change tick is a reliable
-signal to redraw. Read it with `game()` and write it in one of these ways:
+signal to redraw. Read it with `game()`. There are two ways to write it:
 
-- `edit` runs an operation that always takes effect and marks the change.
-- `order` submits an order whose error is a `Refusal`, core's promise that it
-  left the game unchanged, so only `Ok` marks a change. Use `OrderRefused` when
-  there is no reason to show. A refusal can still produce feedback, such as the
-  insufficient funds notice.
-- `apply` runs an operation that returns `Change`. Core uses it where the result
-  does not tell whether the game changed, such as a rejected city quantity that
-  records its limiting constraint, or a refused battle click that refreshes the
-  reachable hexes. Never work that out in a screen.
-- `next_civilian_animation_rand` advances the shared random stream without a
-  redraw.
+- `act` performs one of core's `PlayerActions`, such as an order or the
+  preparation of a screen. A closure can run only one, and only core can make
+  the `Change` that it returns, so a screen cannot combine operations, advance
+  the turn or misreport a change. List a new action in `player_actions.rs`
+  under what it promises: `refusable` actions leave the game alone when they
+  fail, `reported` ones say for themselves what a rejection changed, such as a
+  city quantity that records its limiting constraint, and `effective` ones
+  always count as a change.
+- `TurnResponse` answers the current prompt and goes where the turn stops next.
+  A screen with its own pending work uses `TurnNavigation` directly.
 
-Test builds check that `order` and `apply` report every change.
+`next_civilian_animation_rand` also advances the shared random stream, without
+a redraw. Test builds check that `act` reports every change.
 
-Do not bypass change detection or call `set_changed` in a screen. Use
-`TurnResponse` when the operation returns a `TurnStop`. Systems that build or
+Do not bypass change detection or call `set_changed` in a screen. Systems that build or
 bind a view take `Res<GameSession>`. If entry to a screen must first change the
 game, do it in a separate system ordered before them, as Trade, Diplomacy and
 the battle reports do.
@@ -113,6 +112,11 @@ change without the game, instead of an early return in the system. Bevy
 evaluates run conditions even when another one skips the system. A system also
 gated by an open modal must therefore check its own inputs, or it would miss
 what changed behind the modal.
+
+Views do not track which part of the game they show. Repeat the projection
+after any change, and write only what differs: use `set_if_neq` for components
+and `ShownPicture` for a painted map, where the texture upload is the cost and
+not the painting.
 
 Open a dialog with `open_dialog` or `open_linger_dialog`. They spawn the modal
 and run its binder, so a dialog cannot appear with unbound controls.

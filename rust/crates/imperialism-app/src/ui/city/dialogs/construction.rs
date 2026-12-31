@@ -1,6 +1,6 @@
 use super::*;
 use crate::ui::generated;
-use crate::ui::session::GameOrders;
+use crate::ui::session::GameActions;
 use crate::ui::window::{DialogChoice, bind_dialog_choice};
 
 #[derive(Clone, Copy)]
@@ -12,13 +12,13 @@ pub(in crate::ui::city) enum BuildingChangeDialog {
 
 pub(in crate::ui::city) fn open_city_construction_dialog(
     commands: &mut Commands,
-    session: &mut GameSession,
+    session: &mut impl GameActions,
+    nation: MajorNationId,
     slot: CityFacilitySlot,
 ) {
     let dialog = if slot == CityFacilitySlot::PowerPlant {
         // Reopening first refunds a pending upgrade, even if the player cancels.
-        let nation = session.active_major_nation();
-        session.edit(|game| game.set_power_plant_upgrade(nation, false));
+        session.act(|player| player.set_power_plant_upgrade(nation, false));
         BuildingChangeDialog::PowerPlant
     } else {
         BuildingChangeDialog::Construction(
@@ -64,12 +64,13 @@ impl BuildingChangeDialog {
         let nation = session.active_major_nation();
         match self {
             Self::PowerPlant => {
-                if accept && session.game().can_afford_power_plant_upgrade(nation) {
-                    session.edit(|game| game.set_power_plant_upgrade(nation, true));
+                if accept {
+                    let _ = session.act(|player| player.order_power_plant_upgrade(nation));
                 }
             }
             Self::Construction(facility) | Self::Expansion(facility) => {
-                let _ = session.apply(|game| game.set_facility_expansion(nation, facility, accept));
+                let _ =
+                    session.act(|player| player.set_facility_expansion(nation, facility, accept));
             }
         }
     }
@@ -292,9 +293,11 @@ mod tests {
     fn open_power_plant(app: &mut App) -> generated::Citydlog9220 {
         app.world_mut()
             .resource_scope(|world, mut session: Mut<GameSession>| {
+                let nation = session.active_major_nation();
                 open_city_construction_dialog(
                     &mut world.commands(),
                     &mut session,
+                    nation,
                     CityFacilitySlot::PowerPlant,
                 );
             });

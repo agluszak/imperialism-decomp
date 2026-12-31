@@ -6,7 +6,7 @@ use super::generated;
 use super::input::{ScreenAction, bind_control_action, screen_accepts_input};
 use super::retail::absolute_node;
 use super::retail::resources::{SHIP_ROSTER_ATLAS, ShipTypeRetailResources};
-use super::session::{GameOrders, GameSession, TurnNavigation, game_or_view_changed};
+use super::session::{GameActions, GameSession, TurnNavigation, game_or_view_changed};
 #[cfg(test)]
 use super::tactical_viewport::BATTLEFIELD_HEIGHT_PX;
 use super::tactical_viewport::{
@@ -137,8 +137,8 @@ fn synchronize_interactive_navy_battle(
     field.viewport.origin = IVec2::ZERO;
     captions.get_mut(field.caption).expect("caption").0 =
         navy_battle_caption(session.game(), pending);
-    if let Some(result) = session.edit(GameState::synchronize_navy_battle) {
-        session.edit(|game| finish_naval_battle(game, result, &mut navigation, &mut music));
+    if let Some(result) = session.act(|player| player.synchronize_navy_battle()) {
+        finish_naval_battle(&mut session, result, &mut navigation, &mut music);
     } else {
         field.follow_selection(session.game(), None);
     }
@@ -159,13 +159,13 @@ fn spawn_naval_battle(mut commands: Commands, mut assets: RetailUiAssets) {
 }
 
 fn finish_naval_battle(
-    game: &mut GameState,
+    session: &mut GameSession,
     result: TacticalResult,
     navigation: &mut TurnNavigation,
     music: &mut MusicDirector,
 ) {
-    music.cue_tactical_result(game.turn().active_nation, result.winner);
-    navigation.apply(game, result.stop);
+    music.cue_tactical_result(session.game().turn().active_nation, result.winner);
+    navigation.follow(session, result.stop);
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
@@ -186,14 +186,17 @@ impl NavalBattleInput<'_, '_> {
             return;
         }
         let previous = selected_tile(self.session.game());
-        let result = self.session.apply(|game| game.apply_navy_action(action));
+        let result = self.session.act(|player| player.apply_navy_action(action));
         let Ok(progress) = result else {
             return;
         };
         if let Some(result) = progress.completion {
-            self.session.edit(|game| {
-                finish_naval_battle(game, result, &mut self.navigation, &mut self.music)
-            });
+            finish_naval_battle(
+                &mut self.session,
+                result,
+                &mut self.navigation,
+                &mut self.music,
+            );
         } else {
             self.field.follow_selection(self.session.game(), previous);
         }

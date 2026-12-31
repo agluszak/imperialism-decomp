@@ -7,6 +7,7 @@
 
 use super::retail::RetailTextAssets;
 use super::retail::raster::{IndexedRasterExt, indexed_picture};
+use super::session::GameActions;
 use bevy::prelude::*;
 use imperialism_core::*;
 use imperialism_formats::{IndexedPicture, RetailTextStylePreset};
@@ -85,7 +86,7 @@ fn label_colors(nation: NationId, status: CountryStatus) -> (u8, u8) {
 
 /// Retail keeps the first anchor it computes for each country in the save.
 pub(super) fn prepare_map_labels(mut session: ResMut<super::GameSession>) {
-    session.edit(GameState::remember_overlay_anchors);
+    session.act(|player| player.remember_overlay_anchors());
 }
 
 pub fn spawn_diplomacy_nation_labels(

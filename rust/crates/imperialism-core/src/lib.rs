@@ -44,6 +44,7 @@ mod news;
 mod ocean;
 mod order_cycle;
 mod pending;
+mod player_actions;
 mod population;
 mod random_map;
 mod random_map_terrain;
@@ -123,7 +124,7 @@ pub use diplomacy::{
     DiplomaticCongressState, DiplomaticMissionLevel, DiplomaticRelationship,
     PlayerDiplomacyRefusal, PlayerDiplomacyRejection, TradePolicyScore,
 };
-pub use game::{Change, GameData, GameState, GameStateParts, OrderRefused, Refusal};
+pub use game::{GameData, GameState, GameStateParts, OrderRefused};
 pub use game_score::GameScore;
 pub use ids::{
     AdmiralId, CivilianUnitId, MajorNationId, MilitaryUnitId, MinorNationId, MissionId, NationId,
@@ -172,6 +173,7 @@ pub use news::{
 pub use ocean::{Ocean, OceanRoute, PortZone, Zone, ZoneKind};
 pub use order_cycle::{StrategicCycle, StrategicSelection};
 pub use pending::{PendingActionState, PendingActionStatus, TurnReward};
+pub use player_actions::{Change, PlayerActions};
 pub use population::{
     FoodOutcome, LaborPool, PopulationAccumulator, PopulationState, SkillBand, StrikePhase,
 };

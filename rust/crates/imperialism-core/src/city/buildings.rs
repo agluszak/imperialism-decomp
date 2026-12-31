@@ -294,6 +294,16 @@ impl GameState {
             >= CityState::POWER_PLANT_UPGRADE_COST
     }
 
+    /// Queue the upgrade from the building dialog, which cannot be confirmed
+    /// without the funds.
+    pub fn order_power_plant_upgrade(&mut self, nation: MajorNationId) -> Result<(), OrderRefused> {
+        if !self.can_afford_power_plant_upgrade(nation) {
+            return Err(OrderRefused);
+        }
+        self.set_power_plant_upgrade(nation, true);
+        Ok(())
+    }
+
     /// Queues or cancels the city's power-plant upgrade and applies its
     /// corresponding treasury charge or refund.
     pub fn set_power_plant_upgrade(&mut self, nation: MajorNationId, enabled: bool) {
@@ -504,10 +514,13 @@ mod tests {
         let nation = MajorNationId::new(0);
         game.nations.major_mut(nation).common.treasury = 4_999;
         assert!(!game.can_afford_power_plant_upgrade(nation));
+        let refused = game.clone();
+        assert_eq!(game.order_power_plant_upgrade(nation), Err(OrderRefused));
+        assert_eq!(game, refused);
         game.nations.major_mut(nation).economy.diplomacy_budget_base = 100;
         assert!(game.can_afford_power_plant_upgrade(nation));
 
-        game.set_power_plant_upgrade(nation, true);
+        assert_eq!(game.order_power_plant_upgrade(nation), Ok(()));
         game.set_power_plant_upgrade(nation, true);
         assert_eq!(game.nations.major(nation).common.treasury, -1);
         assert!(game.nations.city(nation).power_plant_upgrade_queued);

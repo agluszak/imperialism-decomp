@@ -5,7 +5,7 @@ use super::game_shell::{bind_game_status_display, bind_management_nav};
 use super::generated::{self, TradeCluster};
 use super::input::{ScreenAction, bind_screen_action};
 use super::retail::absolute_node;
-use super::session::{GameOrders, game_or_view_changed};
+use super::session::{GameActions, game_or_view_changed};
 use super::widgets::amount_bar::{
     AmountBarClick, amount_bar_x_from_normalized, bind_amount_bar_click,
     trade_amount_bar_click_value, trade_amount_bar_geometry,
@@ -174,17 +174,17 @@ fn bind_trade_screen(
 
 fn open_trade(mut session: ResMut<GameSession>) {
     let nation = session.active_major_nation();
-    session.edit(|game| game.open_trade_board(nation));
+    session.act(|player| player.open_trade_board(nation));
 }
 
 fn close_trade(mut session: ResMut<GameSession>) {
     let nation = session.active_major_nation();
-    session.edit(|game| game.remember_trade_bids(nation));
+    session.act(|player| player.remember_trade_bids(nation));
 }
 
 fn edit_order(session: &mut ResMut<GameSession>, commodity: TradeCommodity, edit: TradeOrderEdit) {
     let nation = session.active_major_nation();
-    let _ = session.order(|game| game.edit_trade_order(nation, commodity, edit));
+    let _ = session.act(|player| player.edit_trade_order(nation, commodity, edit));
 }
 
 fn bind_trade_row(

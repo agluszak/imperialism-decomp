@@ -13,7 +13,7 @@ use super::linger::{bind_linger_dialog, open_linger_dialog};
 use super::retail::palette::view_mgr_color;
 use super::retail::resources::MilitaryUnitKindRetailResources;
 use super::retail::{RetailTextAssets, absolute_node};
-use super::session::{GameOrders, GameSession, TurnNavigation, game_or_view_changed};
+use super::session::{GameActions, GameSession, TurnNavigation, game_or_view_changed};
 #[cfg(test)]
 use super::tactical_viewport::BATTLEFIELD_WIDTH_PX;
 use super::tactical_viewport::{
@@ -228,7 +228,7 @@ fn synchronize_interactive_army_battle(
         }
         return;
     }
-    let Some(progress) = session.edit(GameState::synchronize_army_battle) else {
+    let Some(progress) = session.act(|player| player.synchronize_army_battle()) else {
         return;
     };
     music.cue_land_battle();
@@ -237,9 +237,13 @@ fn synchronize_interactive_army_battle(
         view.view_origin_x = 0;
         LandBattlefield::follow_selection(view, session.game(), None);
     }
-    session.edit(|game| {
-        queue_land_battle_progress(&mut timeline, progress, &mut navigation, game, &mut music)
-    });
+    queue_land_battle_progress(
+        &mut timeline,
+        progress,
+        &mut navigation,
+        &mut session,
+        &mut music,
+    );
 }
 
 fn spawn_land_battle(mut commands: Commands) {
@@ -823,14 +827,17 @@ struct LandBattleInput<'w, 's> {
 impl LandBattleInput<'_, '_> {
     fn apply(&mut self, control: ArmyBattleControl) {
         let previous = selected_position(self.session.game());
-        if let Ok(progress) = self.session.order(|game| game.apply_army_control(control)) {
+        if let Ok(progress) = self
+            .session
+            .act(|player| player.apply_army_control(control))
+        {
             self.present(previous, progress);
         }
     }
 
     fn act_at(&mut self, target: TacticalHex) {
         let previous = selected_position(self.session.game());
-        if let Ok((_, progress)) = self.session.apply(|game| game.army_action_at(target)) {
+        if let Ok((_, progress)) = self.session.act(|player| player.army_action_at(target)) {
             self.present(previous, progress);
         }
     }
@@ -841,15 +848,13 @@ impl LandBattleInput<'_, '_> {
         progress: ArmyBattleProgress,
     ) {
         LandBattlefield::follow_selection(self.field.reborrow(), self.session.game(), previous);
-        self.session.edit(|game| {
-            queue_land_battle_progress(
-                &mut self.timeline,
-                progress,
-                &mut self.navigation,
-                game,
-                &mut self.music,
-            )
-        });
+        queue_land_battle_progress(
+            &mut self.timeline,
+            progress,
+            &mut self.navigation,
+            &mut self.session,
+            &mut self.music,
+        );
     }
 }
 
@@ -897,7 +902,7 @@ fn cycle_land_battle_target(
     mut field: Single<&mut LandBattlefield>,
     mut audio: crate::media::RetailAudioAssets,
 ) {
-    let Ok(cycle) = session.order(GameState::cycle_selected_army_target) else {
+    let Ok(cycle) = session.act(|player| player.cycle_selected_army_target()) else {
         return;
     };
     if !cycle.has_target {

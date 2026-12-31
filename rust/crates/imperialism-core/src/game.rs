@@ -94,42 +94,6 @@ game_state! {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct OrderRefused;
 
-/// The error of an operation that validates before it changes anything, so a
-/// refused order leaves the whole game as it was. An operation that can record
-/// something about a rejected attempt returns [`Change`] instead.
-pub trait Refusal {}
-
-impl Refusal for OrderRefused {}
-impl Refusal for CivilianOrderRejection {}
-impl Refusal for PlayerDiplomacyRefusal {}
-impl Refusal for TechnologyResearchRejection {}
-impl Refusal for ArmyActionRejection {}
-
-/// Whether an operation changed the game, for operations whose result alone does
-/// not say. `Unchanged` is a guarantee. `Changed` can be conservative.
-#[must_use]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Change<T> {
-    Unchanged(T),
-    Changed(T),
-}
-
-impl<T> Change<T> {
-    pub fn into_inner(self) -> T {
-        match self {
-            Self::Unchanged(value) | Self::Changed(value) => value,
-        }
-    }
-
-    pub(crate) fn when(changed: bool, value: T) -> Self {
-        if changed {
-            Self::Changed(value)
-        } else {
-            Self::Unchanged(value)
-        }
-    }
-}
-
 impl GameState {
     /// Assembles authoritative state from loader-built parts.
     pub fn from_parts(mut parts: GameStateParts) -> Self {
