@@ -270,9 +270,9 @@ fn food_slider_keeps_its_opening_scale_when_power_changes() -> anyhow::Result<()
     let width = world.get::<Node>(bar.fill).unwrap().width;
     assert!(matches!(width, Val::Px(value) if value > 0.0));
     assert_eq!(
-        world
-            .resource_mut::<GameSession>()
-            .edit(|game| game.adjust_city_order(nation, CityOrderId::PowerPlant, 6)),
+        world.resource_mut::<GameSession>().edit(|game| game
+            .adjust_city_order(nation, CityOrderId::PowerPlant, 6)
+            .into_inner()),
         Ok(())
     );
     app.update();

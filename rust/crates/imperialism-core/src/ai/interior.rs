@@ -585,7 +585,8 @@ impl GameState {
         }
         let accepted = requested.min(self.city_order_limit(nation, order).maximum);
         assert_eq!(
-            self.set_city_order_quantity(nation, order, accepted),
+            self.set_city_order_quantity(nation, order, accepted)
+                .into_inner(),
             Ok(())
         );
         accepted
@@ -660,7 +661,8 @@ impl GameState {
                 .maximum;
             let accepted = requested.min(maximum);
             assert_eq!(
-                self.set_city_order_quantity(nation, CityOrderId::Training(level), accepted),
+                self.set_city_order_quantity(nation, CityOrderId::Training(level), accepted)
+                    .into_inner(),
                 Ok(())
             );
             self.nations.majors[&nation]
@@ -691,7 +693,8 @@ impl GameState {
             .maximum;
         let accepted = requested.min(maximum);
         assert_eq!(
-            self.set_city_order_quantity(nation, CityOrderId::PopulationGrowth, accepted,),
+            self.set_city_order_quantity(nation, CityOrderId::PopulationGrowth, accepted,)
+                .into_inner(),
             Ok(())
         );
         self.nations.majors[&nation]
@@ -815,7 +818,8 @@ impl GameState {
                 .maximum;
             let accepted = requested.min(maximum);
             assert_eq!(
-                self.set_city_order_quantity(nation, CityOrderId::Expansion(facility), accepted),
+                self.set_city_order_quantity(nation, CityOrderId::Expansion(facility), accepted)
+                    .into_inner(),
                 Ok(())
             );
             let interior = self.nations.majors[&nation]
@@ -958,7 +962,8 @@ impl GameState {
             .maximum;
         let accepted = requested.min(maximum);
         assert_eq!(
-            self.set_city_order_quantity(nation, CityOrderId::FoodProcessing, accepted),
+            self.set_city_order_quantity(nation, CityOrderId::FoodProcessing, accepted)
+                .into_inner(),
             Ok(())
         );
         let metric = &mut self.nations.majors[&nation]
@@ -1052,7 +1057,8 @@ impl GameState {
         // TItemOrder rejects negative quantities, but the minister still clears the metric.
         if accepted >= 0 {
             assert_eq!(
-                self.set_city_order_quantity(nation, CityOrderId::Item(output), accepted),
+                self.set_city_order_quantity(nation, CityOrderId::Item(output), accepted)
+                    .into_inner(),
                 Ok(())
             );
         }
@@ -1089,7 +1095,8 @@ impl GameState {
             increment = maximum_quantity - current_quantity;
         }
         assert_eq!(
-            self.set_city_order_quantity(nation, order, current_quantity + increment),
+            self.set_city_order_quantity(nation, order, current_quantity + increment)
+                .into_inner(),
             Ok(())
         );
         self.nations
