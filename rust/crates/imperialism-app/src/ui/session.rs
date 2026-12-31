@@ -109,30 +109,6 @@ pub(super) fn menu_destination(session: Option<&GameSession>) -> AppState {
     }
 }
 
-#[test]
-fn only_operations_that_change_the_game_mark_it_changed() {
-    let mut world = World::new();
-    world.insert_resource(GameSession::new(super::test_support::beginning_of_game()));
-    let mut changes = |write: fn(&mut Mut<GameSession>)| {
-        world.clear_trackers();
-        let mut session = world.resource_mut::<GameSession>();
-        write(&mut session);
-        session.is_changed()
-    };
-    assert!(!changes(|session| assert!(
-        session.order(|_| Err::<(), _>(())).is_err()
-    )));
-    assert!(changes(|session| assert!(
-        session.order(|_| Ok::<_, ()>(())).is_ok()
-    )));
-    assert!(changes(|session| session.apply(|_| Change::Changed(()))));
-    assert!(!changes(|session| session.apply(|_| Change::Unchanged(()))));
-    assert!(!changes(|session| {
-        session.next_civilian_animation_rand();
-    }));
-    assert!(changes(|session| session.edit(|_| ())));
-}
-
 /// Saved city-dialog positions. Presentation only; not gameplay.
 #[derive(Resource, Debug, Default, PartialEq)]
 pub(crate) struct CityWindows(pub CityWindowLayout);

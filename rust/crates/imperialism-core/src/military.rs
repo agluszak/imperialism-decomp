@@ -855,13 +855,22 @@ impl GameState {
         if self.military_units.len() == before {
             return;
         }
-        for army in self
-            .missions
-            .values_mut()
-            .filter_map(|mission| mission.data.army_mut())
-        {
-            army.units.retain(|id| self.military_units.contains_key(id));
-        }
+        release_from_army_missions(&mut self.missions, |id| {
+            !self.military_units.contains_key(&id)
+        });
+    }
+}
+
+/// Take units off every army assignment, keeping the order of the others.
+pub(crate) fn release_from_army_missions(
+    missions: &mut IndexMap<MissionId, MissionState>,
+    released: impl Fn(MilitaryUnitId) -> bool,
+) {
+    for army in missions
+        .values_mut()
+        .filter_map(|mission| mission.data.army_mut())
+    {
+        army.units.retain(|&id| !released(id));
     }
 }
 
