@@ -60,14 +60,16 @@ impl GameState {
         if headroom >= requested {
             let quantity = self.city_order_quantity(nation, order) + requested;
             assert_eq!(
-                self.set_city_order_quantity(nation, order, quantity),
+                self.set_city_order_quantity(nation, order, quantity)
+                    .into_inner(),
                 Ok(())
             );
             return true;
         }
 
         assert_eq!(
-            self.set_city_order_quantity(nation, order, limit.maximum),
+            self.set_city_order_quantity(nation, order, limit.maximum)
+                .into_inner(),
             Ok(())
         );
         tasks[ordinal].requested_amount -= headroom;

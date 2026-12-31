@@ -899,9 +899,9 @@ mod tests {
         ));
         assert!(!world.get::<InheritedVisibility>(power).unwrap().get());
         assert_eq!(
-            world
-                .resource_mut::<GameSession>()
-                .edit(|game| game.adjust_city_order(nation, CityOrderId::PowerPlant, 6)),
+            world.resource_mut::<GameSession>().edit(|game| game
+                .adjust_city_order(nation, CityOrderId::PowerPlant, 6)
+                .into_inner()),
             Ok(())
         );
         app.update();

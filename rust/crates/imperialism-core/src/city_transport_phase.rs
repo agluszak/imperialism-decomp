@@ -651,7 +651,9 @@ mod tests {
         let nation = MajorNationId::new(0);
         state.nations.city_mut(nation).stockpile[ResourceKind::Fuel] = 2;
         assert_eq!(
-            state.set_city_order_quantity(nation, CityOrderId::PowerPlant, 12),
+            state
+                .set_city_order_quantity(nation, CityOrderId::PowerPlant, 12)
+                .into_inner(),
             Ok(())
         );
         state.nations.city_mut(nation).population.strength = 8;

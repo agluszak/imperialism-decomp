@@ -90,9 +90,20 @@ game_state! {
 }
 
 /// A player order that the game declines without a reason to show, such as one
-/// for a unit that is already gone. A refused order changes nothing.
+/// for a unit that is already gone.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct OrderRefused;
+
+/// The error of an operation that validates before it changes anything, so a
+/// refused order leaves the whole game as it was. An operation that can record
+/// something about a rejected attempt returns [`Change`] instead.
+pub trait Refusal {}
+
+impl Refusal for OrderRefused {}
+impl Refusal for CivilianOrderRejection {}
+impl Refusal for PlayerDiplomacyRefusal {}
+impl Refusal for TechnologyResearchRejection {}
+impl Refusal for ArmyActionRejection {}
 
 /// Whether an operation changed the game, for operations whose result alone does
 /// not say. `Unchanged` is a guarantee. `Changed` can be conservative.
