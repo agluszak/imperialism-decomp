@@ -171,13 +171,10 @@ pub(in crate::ui::city) fn bind_armory(
 }
 
 pub(in crate::ui::city) fn render_training(
-    scene: Single<Ref<generated::Citydlog9209>>,
+    scene: Single<&generated::Citydlog9209>,
     session: Res<GameSession>,
     mut ui: CityUi,
 ) {
-    if !scene.is_added() && !session.is_changed() {
-        return;
-    }
     let nation = session.active_major_nation();
     let major = session.game().nations().major(nation);
     let city = &major.city;
@@ -201,9 +198,6 @@ pub(in crate::ui::city) fn render_armory(
     mut ui: CityUi,
 ) {
     let (scene, view) = dialog.into_inner();
-    if !view.is_changed() && !session.is_changed() {
-        return;
-    }
     let normal_color = assets.palette_color(0xd2);
     let warning_color = assets.palette_color(0xcb);
     let nation = session.active_major_nation();

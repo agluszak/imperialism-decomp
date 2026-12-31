@@ -10,7 +10,7 @@ use super::session::{
     GameSession, ScreenAction, TurnResponse, bind_screen_action, screen_accepts_input,
 };
 use super::widgets::{bind_paged_rows, set_control_visible};
-use super::window::{bind_dialog_choice, bind_modal_keys, spawn_modal_window};
+use super::window::{bind_dialog_choice, bind_modal_keys, open_dialog};
 use crate::{AppState, RetailAssetsResource};
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
@@ -564,13 +564,14 @@ fn on_battle_report_detail(
     if !view.has_details(session.game()) {
         return;
     }
-    let root = spawn_modal_window(
-        &mut commands,
-        generated::diplo_1352(),
-        AppState::BattleReport,
-    );
     // The book stays on the engagement for which it was opened.
-    commands.run_system_cached_with(bind_detail, (root, view.selected));
+    open_dialog(
+        &mut commands,
+        AppState::BattleReport,
+        generated::diplo_1352(),
+        bind_detail,
+        |root| (root, view.selected),
+    );
 }
 
 fn bind_detail(

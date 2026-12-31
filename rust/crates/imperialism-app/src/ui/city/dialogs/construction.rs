@@ -32,12 +32,22 @@ impl BuildingChangeDialog {
     pub(in crate::ui::city) fn open(self, commands: &mut Commands) {
         match self {
             Self::PowerPlant | Self::Construction(_) => {
-                let root = spawn_modal_window(commands, generated::citydlog_9220(), AppState::City);
-                commands.run_system_cached_with(bind_construction_dialog, (root, self));
+                open_dialog(
+                    commands,
+                    AppState::City,
+                    generated::citydlog_9220(),
+                    bind_construction_dialog,
+                    |root| (root, self),
+                );
             }
             Self::Expansion(_) => {
-                let root = spawn_modal_window(commands, generated::citydlog_9221(), AppState::City);
-                commands.run_system_cached_with(bind_expansion_dialog, (root, self));
+                open_dialog(
+                    commands,
+                    AppState::City,
+                    generated::citydlog_9221(),
+                    bind_expansion_dialog,
+                    |root| (root, self),
+                );
             }
         }
     }

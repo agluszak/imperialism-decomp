@@ -214,16 +214,13 @@ pub(in crate::ui::city) fn bind_industry<T: IndustryScene>(
 }
 
 pub(in crate::ui::city) fn render_industry(
-    dialogs: Query<(&CityBuildingDialog, Ref<IndustryControls>)>,
+    dialogs: Query<(&CityBuildingDialog, &IndustryControls)>,
     session: Res<GameSession>,
     assets: Res<RetailAssetsResource>,
     mut ui: CityUi,
 ) {
     let nation = session.active_major_nation();
     for (dialog, view) in &dialogs {
-        if !session.is_changed() && !view.is_added() {
-            continue;
-        }
         let slot = dialog.slot;
         let city = &session.game().nations().major(nation).city;
         let capacity_template = city_text(&assets, 0x10);

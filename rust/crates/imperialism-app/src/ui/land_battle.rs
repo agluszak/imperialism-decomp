@@ -8,13 +8,13 @@ use super::RetailUiAssets;
 use super::cursor::RequestedCursor;
 use super::generated;
 use super::hover_help::{HoverHelpText, bind_hover_help_texts};
-use super::linger::{bind_linger_dialog, spawn_linger_dialog};
+use super::linger::{bind_linger_dialog, open_linger_dialog};
 use super::retail::palette::view_mgr_color;
 use super::retail::resources::MilitaryUnitKindRetailResources;
 use super::retail::{RetailTextAssets, absolute_node};
 use super::session::{
     GameOrders, GameSession, ScreenAction, TurnNavigation, bind_control_action,
-    screen_accepts_input,
+    game_or_view_changed, screen_accepts_input,
 };
 #[cfg(test)]
 use super::tactical_viewport::BATTLEFIELD_WIDTH_PX;
@@ -24,8 +24,7 @@ use super::tactical_viewport::{
 };
 use super::widgets::RetailPictureSwap;
 use super::window::{
-    DialogChoice, bind_dialog_choice, bind_modal_keys, no_modal, set_window_position,
-    spawn_modal_window,
+    DialogChoice, bind_dialog_choice, bind_modal_keys, no_modal, open_dialog, set_window_position,
 };
 use crate::AppState;
 use crate::media::MusicDirector;
@@ -195,8 +194,9 @@ impl Plugin for LandBattlePlugin {
                 scroll_land_battle.run_if(battle_accepts_input()),
                 position_land_battle,
                 track_land_battle_hover.run_if(no_modal),
-                project_land_battle,
-                project_land_battle_toolbar,
+                (project_land_battle, project_land_battle_toolbar)
+                    .chain()
+                    .run_if(game_or_view_changed::<Added<LandBattleVisuals>>),
                 project_land_battle_portraits,
                 animate_land_battle_selection,
                 finish_land_battle_animations.run_if(no_modal),
@@ -305,10 +305,12 @@ fn bind_land_battle_controls(
                     .army_battle()
                     .is_some_and(|battle| battle.stage() == ArmyBattleStage::Live)
             {
-                let root = spawn_linger_dialog(&mut input.commands, AppState::LandBattle);
-                input
-                    .commands
-                    .run_system_cached_with(bind_land_battle_retreat_prompt, root);
+                open_linger_dialog(
+                    &mut input.commands,
+                    AppState::LandBattle,
+                    bind_land_battle_retreat_prompt,
+                    |root| root,
+                );
             } else {
                 input.apply(control);
             }
@@ -530,12 +532,13 @@ fn synchronize_land_battle_visuals(
     };
     commands.entity(field).insert(visuals);
     if battle.stage() == ArmyBattleStage::Deploying {
-        let root = spawn_modal_window(
+        open_dialog(
             &mut commands,
-            generated::tactical_3865(),
             AppState::LandBattle,
+            generated::tactical_3865(),
+            deployment::bind_deployment_choice,
+            |root| root,
         );
-        commands.run_system_cached_with(deployment::bind_deployment_choice, root);
     }
 }
 
@@ -644,9 +647,6 @@ fn project_land_battle_toolbar(
     mut assets: RetailUiAssets,
 ) {
     let (visuals, mut field_help) = field.into_inner();
-    if !session.is_changed() && !visuals.is_added() {
-        return;
-    }
     let Some(battle) = session.game().army_battle() else {
         return;
     };

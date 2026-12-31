@@ -161,13 +161,10 @@ pub(in crate::ui::city) fn bind_population(
 }
 
 pub(in crate::ui::city) fn render_warehouse(
-    scene: Single<Ref<generated::Citydlog9213>>,
+    scene: Single<&generated::Citydlog9213>,
     session: Res<GameSession>,
     mut ui: CityUi,
 ) {
-    if !scene.is_added() && !session.is_changed() {
-        return;
-    }
     let city = &session
         .game()
         .nations()
@@ -186,13 +183,10 @@ pub(in crate::ui::city) fn render_warehouse(
 }
 
 pub(in crate::ui::city) fn render_food(
-    scene: Single<Ref<generated::Citydlog9212>>,
+    scene: Single<&generated::Citydlog9212>,
     session: Res<GameSession>,
     mut ui: CityUi,
 ) {
-    if !scene.is_added() && !session.is_changed() {
-        return;
-    }
     let nation = session.active_major_nation();
     let city = &session.game().nations().major(nation).city;
     ui.visible(scene.labv, city.population.strength() >= 2);
@@ -205,13 +199,10 @@ pub(in crate::ui::city) fn render_food(
 }
 
 pub(in crate::ui::city) fn render_transport(
-    scene: Single<Ref<generated::Citydlog9214>>,
+    scene: Single<&generated::Citydlog9214>,
     session: Res<GameSession>,
     mut ui: CityUi,
 ) {
-    if !scene.is_added() && !session.is_changed() {
-        return;
-    }
     let nation = session.active_major_nation();
     let city = &session.game().nations().major(nation).city;
     ui.visible(scene.labv, city.population.strength() >= 2);
@@ -220,14 +211,11 @@ pub(in crate::ui::city) fn render_transport(
 }
 
 pub(in crate::ui::city) fn render_population(
-    scene: Single<Ref<generated::Citydlog9215>>,
+    scene: Single<&generated::Citydlog9215>,
     session: Res<GameSession>,
     assets: Res<RetailAssetsResource>,
     mut ui: CityUi,
 ) {
-    if !scene.is_added() && !session.is_changed() {
-        return;
-    }
     let nation = session.active_major_nation();
     let major = session.game().nations().major(nation);
     let city = &major.city;

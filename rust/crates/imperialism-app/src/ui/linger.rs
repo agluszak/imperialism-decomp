@@ -1,7 +1,7 @@
 use super::generated;
 use super::retail::{RetailTextAssets, RetailUiAssets, SceneParts, absolute_node};
 use super::widgets::set_control_visible;
-use super::window::{bind_dialog_choice, bind_modal_keys, spawn_modal_window};
+use super::window::{bind_dialog_choice, bind_modal_keys, open_dialog};
 use crate::AppState;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
@@ -56,8 +56,18 @@ pub struct LingerControls {
     pub coat: Entity,
 }
 
-pub fn spawn_linger_dialog(commands: &mut Commands, screen: AppState) -> Entity {
-    spawn_modal_window(commands, generated::linger_2020(), screen)
+pub fn open_linger_dialog<I, M, B>(
+    commands: &mut Commands,
+    screen: AppState,
+    bind: B,
+    input: impl FnOnce(Entity) -> I,
+) -> Entity
+where
+    I: Send + 'static,
+    M: 'static,
+    B: IntoSystem<In<I>, (), M> + Send + 'static,
+{
+    open_dialog(commands, screen, generated::linger_2020(), bind, input)
 }
 
 /// For a text-only notice the caller already knows the complete message.
@@ -68,8 +78,9 @@ pub(super) fn spawn_text_notice(
     title: Option<&'static str>,
     body: String,
 ) {
-    let root = spawn_linger_dialog(commands, screen);
-    commands.run_system_cached_with(bind_text_notice, (root, title, body));
+    open_linger_dialog(commands, screen, bind_text_notice, |root| {
+        (root, title, body)
+    });
 }
 
 fn bind_text_notice(

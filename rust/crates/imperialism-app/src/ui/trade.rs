@@ -4,7 +4,7 @@ use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_management_nav};
 use super::generated::{self, TradeCluster};
 use super::retail::absolute_node;
-use super::session::{GameOrders, screen_control_accepts_input};
+use super::session::{GameOrders, game_or_view_changed, screen_control_accepts_input};
 use super::widgets::amount_bar::{
     amount_bar_x_from_normalized, trade_amount_bar_click_value, trade_amount_bar_geometry,
 };
@@ -68,7 +68,12 @@ impl Plugin for TradePlugin {
             (open_trade, enter_trade_screen, bind_trade_screen).chain(),
         )
         .add_systems(OnExit(AppState::Trade), close_trade)
-        .add_systems(Update, render_trade.run_if(in_state(AppState::Trade)));
+        .add_systems(
+            Update,
+            render_trade
+                .run_if(in_state(AppState::Trade))
+                .run_if(game_or_view_changed::<Added<generated::Trade2009>>),
+        );
     }
 }
 
@@ -242,17 +247,14 @@ fn spawn_trade_row_text(
 
 fn render_trade(
     session: Res<GameSession>,
-    board_view: Single<(Ref<generated::Trade2009>, &TradeCards)>,
+    board_view: Single<(&generated::Trade2009, &TradeCards)>,
     amount_bars: Query<&AmountBarParts>,
     mut texts: Query<&mut Text>,
     mut images: Query<&mut ImageNode>,
     mut nodes: Query<&mut Node>,
     mut visibility: Query<&mut Visibility>,
 ) {
-    let (scene, cards) = &*board_view;
-    if !session.is_changed() && !scene.is_added() {
-        return;
-    }
+    let (scene, cards) = *board_view;
     let board = session.game().trade_board(session.active_major_nation());
     let capacity = board.capacity;
     let geometry = trade_amount_bar_geometry(capacity);

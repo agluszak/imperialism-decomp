@@ -4,15 +4,20 @@ use super::generated;
 use super::linger::{Minister, insert_linger_text};
 use super::retail::{RetailUiAssets, SceneParts};
 use super::session::GameSession;
-use super::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};
+use super::window::{bind_modal_keys, dismiss_on_activate, open_dialog};
 use crate::{AppState, media::RetailAudioAssets};
 use bevy::prelude::*;
 use imperialism_core::{GameState, MilitaryUnitKind, ShipType, TurnReward};
 use imperialism_formats::{PictureId, SoundId};
 
 pub(super) fn spawn(commands: &mut Commands, reward: TurnReward) {
-    let root = spawn_modal_window(commands, generated::minister_9480(), AppState::Newspaper);
-    commands.run_system_cached_with(bind, (root, reward));
+    open_dialog(
+        commands,
+        AppState::Newspaper,
+        generated::minister_9480(),
+        bind,
+        |root| (root, reward),
+    );
 }
 
 fn bind(

@@ -11,7 +11,7 @@ use crate::AppState;
 use crate::media::RetailAudioAssets;
 use crate::ui::GameSession;
 use crate::ui::generated;
-use crate::ui::linger::{bind_linger_dialog, spawn_linger_dialog, spawn_text_notice};
+use crate::ui::linger::{bind_linger_dialog, open_linger_dialog, spawn_text_notice};
 use crate::ui::retail::resources::CivilianUnitKindRetailResources;
 use crate::ui::retail::resources::EngineerConstructionChoiceRetailResources;
 use crate::ui::retail::resources::ResourceKindRetailResources;
@@ -20,7 +20,7 @@ use crate::ui::retail::{RetailTextAssets, SceneParts, absolute_node as rect};
 use crate::ui::session::{GameOrders, ScreenAction, bind_control_action};
 use crate::ui::widgets::{EnabledControls, bind_paged_rows};
 use crate::ui::window::{
-    DialogChoice, bind_dialog_choice, bind_modal_keys, spawn_modal_window, window_action_scope,
+    DialogChoice, bind_dialog_choice, bind_modal_keys, open_dialog, window_action_scope,
 };
 use crate::ui::{RetailUiAssets, format_currency};
 use bevy::ecs::system::IntoObserverSystem;
@@ -96,46 +96,83 @@ fn roster_changed<Line: Component>() -> impl SystemCondition<()> {
         )
 }
 
-// Bind each recovered scene immediately after its spawn commands. The
-// binder consumes the opening parameters and leaves only live controls.
+// Each binder consumes the opening parameters and leaves only live controls.
 pub(crate) fn spawn_garrison(commands: &mut Commands, province: ProvinceId) {
-    let root = spawn_modal(commands, generated::mapview_3500());
-    commands.run_system_cached_with(garrison::bind_garrison, (root, province));
+    open_dialog(
+        commands,
+        AppState::StrategicMap,
+        generated::mapview_3500(),
+        garrison::bind_garrison,
+        |root| (root, province),
+    );
 }
 
 pub(crate) fn spawn_army_report(commands: &mut Commands, province: ProvinceId) {
-    let root = spawn_modal(commands, generated::mapview_3100());
-    commands.run_system_cached_with(bind_army_report, (root, province));
+    open_dialog(
+        commands,
+        AppState::StrategicMap,
+        generated::mapview_3100(),
+        bind_army_report,
+        |root| (root, province),
+    );
 }
 
 pub(crate) fn spawn_fleet_report(commands: &mut Commands, kind: FleetReportKind) {
-    let root = match kind {
-        FleetReportKind::Friendly(_) => spawn_modal(commands, generated::mapview_9474()),
+    let screen = AppState::StrategicMap;
+    match kind {
+        FleetReportKind::Friendly(_) => {
+            let scene = generated::mapview_9474();
+            open_dialog(commands, screen, scene, bind_fleet_report, |root| {
+                (root, kind)
+            })
+        }
         FleetReportKind::Intelligence { .. } | FleetReportKind::Invasion { .. } => {
-            spawn_modal(commands, generated::mapview_9475())
+            let scene = generated::mapview_9475();
+            open_dialog(commands, screen, scene, bind_fleet_report, |root| {
+                (root, kind)
+            })
         }
     };
-    commands.run_system_cached_with(bind_fleet_report, (root, kind));
 }
 
 pub(crate) fn spawn_navy_roster(commands: &mut Commands, kind: NavyRosterKind) {
-    let root = spawn_modal(commands, generated::mapview_9478());
-    commands.run_system_cached_with(roster::bind_navy_roster, (root, kind));
+    open_dialog(
+        commands,
+        AppState::StrategicMap,
+        generated::mapview_9478(),
+        roster::bind_navy_roster,
+        |root| (root, kind),
+    );
 }
 
 pub(crate) fn spawn_army_roster(commands: &mut Commands) {
-    let root = spawn_modal(commands, generated::mapview_3500());
-    commands.run_system_cached_with(roster::bind_army_roster, root);
+    open_dialog(
+        commands,
+        AppState::StrategicMap,
+        generated::mapview_3500(),
+        roster::bind_army_roster,
+        |root| root,
+    );
 }
 
 pub(crate) fn spawn_civilian_roster(commands: &mut Commands) {
-    let root = spawn_modal(commands, generated::mapview_3500());
-    commands.run_system_cached_with(civilians::bind_civilian_ledger, root);
+    open_dialog(
+        commands,
+        AppState::StrategicMap,
+        generated::mapview_3500(),
+        civilians::bind_civilian_ledger,
+        |root| root,
+    );
 }
 
 pub(crate) fn spawn_engineer_construction(commands: &mut Commands, unit: CivilianUnitId) {
-    let root = spawn_modal(commands, generated::mapview_7200());
-    commands.run_system_cached_with(bind_engineer_dialog, (root, unit));
+    open_dialog(
+        commands,
+        AppState::StrategicMap,
+        generated::mapview_7200(),
+        bind_engineer_dialog,
+        |root| (root, unit),
+    );
 }
 
 pub(crate) fn spawn_developer_purchase(
@@ -143,22 +180,31 @@ pub(crate) fn spawn_developer_purchase(
     unit: CivilianUnitId,
     tile: TileId,
 ) {
-    let root = spawn_linger_dialog(commands, AppState::StrategicMap);
-    commands.run_system_cached_with(bind_purchase_dialog, (root, unit, tile));
+    open_linger_dialog(
+        commands,
+        AppState::StrategicMap,
+        bind_purchase_dialog,
+        |root| (root, unit, tile),
+    );
 }
 
 pub(crate) fn spawn_civilian_report(commands: &mut Commands, unit: CivilianUnitId) {
-    let root = spawn_modal(commands, generated::mapview_3012());
-    commands.run_system_cached_with(civilians::bind_civilian_report, (root, unit));
+    open_dialog(
+        commands,
+        AppState::StrategicMap,
+        generated::mapview_3012(),
+        civilians::bind_civilian_report,
+        |root| (root, unit),
+    );
 }
 
 pub(crate) fn spawn_civilian_disband(commands: &mut Commands, unit: CivilianUnitId) {
-    let root = spawn_linger_dialog(commands, AppState::StrategicMap);
-    commands.run_system_cached_with(bind_disband_dialog, (root, unit));
-}
-
-fn spawn_modal(commands: &mut Commands, scene: impl Scene) -> Entity {
-    spawn_modal_window(commands, scene, AppState::StrategicMap)
+    open_linger_dialog(
+        commands,
+        AppState::StrategicMap,
+        bind_disband_dialog,
+        |root| (root, unit),
+    );
 }
 
 fn bind_close_buttons(commands: &mut Commands, root: Entity, okay: Entity, cancel: Option<Entity>) {

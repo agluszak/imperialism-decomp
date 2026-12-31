@@ -12,8 +12,9 @@ use crate::ui::game_shell::{bind_game_status_display, bind_management_control, b
 use crate::ui::generated;
 use crate::ui::hover_help::HoverHelpText;
 use crate::ui::linger::spawn_text_notice;
-use crate::ui::session::screen_accepts_input;
-use crate::ui::session::{ScreenAction, TurnResponse, bind_screen_action};
+use crate::ui::session::{
+    ScreenAction, TurnResponse, bind_screen_action, game_or_view_changed, screen_accepts_input,
+};
 use crate::ui::widgets::RetailPictureSwap;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
@@ -53,10 +54,7 @@ impl Plugin for StrategicMapPlugin {
                         resource_exists_and_changed::<StrategicView>
                             .or_eager(any_match_filter::<Added<MapSelection>>),
                     ),
-                    sync_toolbars.run_if(
-                        any_match_filter::<Changed<MapSelection>>
-                            .or_eager(resource_exists_and_changed::<GameSession>),
-                    ),
+                    sync_toolbars.run_if(game_or_view_changed::<Changed<MapSelection>>),
                 ),
                 // The hover projections consume the current cursor. Animations
                 // see all unit spawns/removals from this frame's projection.
