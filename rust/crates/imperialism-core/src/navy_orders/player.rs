@@ -395,7 +395,7 @@ impl GameState {
     }
 
     /// `TTaskForce::DestroyIngot` (0x005564f0).
-    fn destroy_order_marker(&mut self, force: TaskForceId) {
+    pub(crate) fn destroy_order_marker(&mut self, force: TaskForceId) {
         if let Some(entry) = self.navy.task_force_mut(force)
             && let Some(tile) = entry.order_marker.take()
         {
