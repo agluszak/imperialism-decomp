@@ -257,16 +257,14 @@ fn dialog_app(state: GameState) -> (App, Entity, Entity) {
         .init_resource::<crate::ui::GamePreferences>()
         .insert_state(AppState::Diplomacy);
     app.world_mut().spawn(screen);
-    let accept = app
-        .world_mut()
-        .spawn_empty()
-        .observe(answer_diplomacy_offer::<true>)
-        .id();
-    let reject = app
-        .world_mut()
-        .spawn_empty()
-        .observe(answer_diplomacy_offer::<false>)
-        .id();
+    let world = app.world_mut();
+    let [accept, reject] = std::array::from_fn(|_| world.spawn(InheritedVisibility::VISIBLE).id());
+    let mut commands = world.commands();
+    for button in [accept, reject] {
+        commands.entity(button).insert(Visibility::Visible);
+    }
+    bind_screen_action(&mut commands, accept, answer_diplomacy_offer::<true>);
+    bind_screen_action(&mut commands, reject, answer_diplomacy_offer::<false>);
     app.world_mut().spawn(DiplomacyLetter { accept, reject });
     (app, accept, reject)
 }

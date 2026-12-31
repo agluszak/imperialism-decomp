@@ -1,8 +1,9 @@
 use super::game_shell::bind_game_status_display;
 use super::generated;
+use super::input::{ScreenAction, bind_screen_action};
 use super::retail::resources::TechnologyRetailResources;
 use super::retail::{RetailTextAssets, RetailUiAssets};
-use super::session::{GameSession, ScreenAction, TurnResponse, bind_screen_action, next_prompt};
+use super::session::{GameSession, TurnResponse, next_prompt};
 use crate::AppState;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;

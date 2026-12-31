@@ -882,6 +882,7 @@ fn click_hex(app: &mut App, destination: TacticalHex) {
                 field,
                 cell(&map),
             ));
+        app.world_mut().flush();
         assert_eq!(
             app.world().resource_ref::<GameSession>().last_changed(),
             tick
@@ -904,6 +905,7 @@ fn click_hex(app: &mut App, destination: TacticalHex) {
     // A later cursor position may already be outside the field.
     app.world_mut()
         .trigger(crate::ui::tactical_viewport::click_at_pixel(field, point));
+    app.world_mut().flush();
 }
 
 fn deployed_battle() -> GameState {

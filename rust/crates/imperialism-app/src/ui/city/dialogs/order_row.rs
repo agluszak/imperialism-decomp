@@ -1,11 +1,12 @@
 use super::*;
-use crate::ui::session::{GameOrders, screen_control_accepts_input};
+use crate::ui::input::{ScreenAction, bind_screen_action, screen_control_accepts_input};
+use crate::ui::session::GameOrders;
 use crate::ui::widgets::amount_bar::{
-    AmountBarGeometry, amount_bar_click_value, amount_bar_counter_offset,
-    amount_bar_x_from_normalized, production_amount_bar_geometry, quantize_amount_bar_value,
+    AmountBarClick, AmountBarGeometry, amount_bar_click_value, amount_bar_counter_offset,
+    amount_bar_x_from_normalized, bind_amount_bar_click, production_amount_bar_geometry,
+    quantize_amount_bar_value,
 };
-use crate::ui::widgets::{AmountBarParts, Step, bind_step_pair};
-use bevy::ui_widgets::Activate;
+use crate::ui::widgets::{AmountBarParts, bind_step_pair};
 
 /// Interactive bar for a single order. The generated widget owns its fill
 /// and limit, while quantity is the counter in the surrounding row.
@@ -52,33 +53,27 @@ pub(in crate::ui::city) fn bind_order_bar(
     let step = bar.step();
     bind_step_pair(commands, [row.left, row.rght], move |direction| {
         let delta = direction * step;
-        move |_: On<Step>, mut session: ResMut<GameSession>| {
+        move |_: On<ScreenAction>, mut session: ResMut<GameSession>| {
             let nation = session.active_major_nation();
             let _ = session.order(|game| game.adjust_city_order(nation, order, delta));
         }
     });
     let gauge = row.bar;
-    commands
-        .entity(gauge)
-        .insert(bar)
-        .observe(on_order_bar_click.run_if(screen_control_accepts_input(gauge)));
+    commands.entity(gauge).insert(bar);
+    bind_amount_bar_click(commands, gauge, on_order_bar_click);
 }
 
 fn on_order_bar_click(
-    mut click: On<PointerClick>,
+    click: On<AmountBarClick>,
     bars: Query<&OrderBar>,
     mut session: ResMut<GameSession>,
 ) {
-    let Some(position) = click.hit.position else {
-        return;
-    };
-    click.propagate(false);
     let bar = bars.get(click.entity).expect("bound city order bar");
     let nation = session.active_major_nation();
     let game = session.game();
     let previous = game.city_order_quantity(nation, bar.order);
     let geometry = bar.geometry;
-    let x = amount_bar_x_from_normalized(geometry, position.x);
+    let x = amount_bar_x_from_normalized(geometry, click.x);
     let value = amount_bar_click_value(geometry, x, previous);
     let quantity = quantize_amount_bar_value(value, bar.step());
     let _ = session.order(|game| game.set_city_order_quantity(nation, bar.order, quantity));
@@ -199,18 +194,17 @@ pub(super) fn bind_recruitment_order_row<
         .remove::<InteractionDisabled>()
         .observe(on_select.run_if(screen_control_accepts_input(button)));
     for (control, delta) in [(row.minus, -1), (row.plus, 1)] {
-        let adjust =
-            move |_: On<Activate>, mut views: Query<&mut V>, mut session: ResMut<GameSession>| {
-                let Ok(view) = views.get_mut(root) else {
-                    return;
-                };
-                select(view);
-                let nation = session.active_major_nation();
-                let _ = session.order(|game| game.adjust_city_order(nation, order, delta));
+        let adjust = move |_: On<ScreenAction>,
+                           mut views: Query<&mut V>,
+                           mut session: ResMut<GameSession>| {
+            let Ok(view) = views.get_mut(root) else {
+                return;
             };
-        commands
-            .entity(control)
-            .observe(adjust.run_if(screen_control_accepts_input(control)));
+            select(view);
+            let nation = session.active_major_nation();
+            let _ = session.order(|game| game.adjust_city_order(nation, order, delta));
+        };
+        bind_screen_action(commands, control, adjust);
     }
 }
 
@@ -218,6 +212,7 @@ pub(super) fn bind_recruitment_order_row<
 mod tests {
     use super::*;
     use crate::ui::test_support::{beginning_of_game, enable_visibility};
+    use crate::ui::widgets::step_arrow::Step;
     use bevy::ui_widgets::{Button, ButtonPlugin, RadioButton};
 
     const ORDER: CityOrderId = CityOrderId::Item(ManufacturedItem::Lumber);
@@ -275,6 +270,7 @@ mod tests {
         app.world_mut().entity_mut(row).insert(Visibility::Hidden);
         app.update();
         app.world_mut().trigger(Activate { entity: plus });
+        app.world_mut().flush();
         assert_eq!(quantity(&app), before);
         assert!(!app.world().get::<Selected>(root).unwrap().0);
         app.world_mut()
@@ -282,10 +278,12 @@ mod tests {
             .insert(Visibility::Inherited);
         app.update();
         app.world_mut().trigger(Activate { entity: plus });
+        app.world_mut().flush();
         assert_eq!(quantity(&app), before + 1);
         assert!(app.world().get::<Selected>(root).unwrap().0);
         app.world_mut().get_mut::<Selected>(root).unwrap().0 = false;
         app.world_mut().trigger(Activate { entity: minus });
+        app.world_mut().flush();
         assert_eq!(quantity(&app), before);
         assert!(app.world().get::<Selected>(root).unwrap().0);
     }
@@ -319,10 +317,13 @@ mod tests {
         assert_eq!(bound.quantity, number);
         let before = quantity(&app);
         app.world_mut().trigger(Activate { entity: right });
+        app.world_mut().flush();
         assert_eq!(quantity(&app), before);
         app.world_mut().trigger(Step { entity: right });
+        app.world_mut().flush();
         assert_eq!(quantity(&app), before + 1);
         app.world_mut().trigger(Step { entity: left });
+        app.world_mut().flush();
         assert_eq!(quantity(&app), before);
     }
 }

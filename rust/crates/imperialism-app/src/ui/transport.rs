@@ -3,13 +3,14 @@ use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_management_nav};
 use super::generated::{self, TransportMetalRow, TransportRow};
 use super::hover_help::HoverHelpText;
+use super::input::ScreenAction;
 use super::retail::RetailTextAssets;
 use super::retail::resources::ResourceKindRetailResources;
 use super::session::{GameOrders, game_or_view_changed};
 use super::widgets::transport_gauge::{
     TRANSPORT_GAUGE_FULL_PALETTE, TRANSPORT_GAUGE_PARTIAL_PALETTE,
 };
-use super::widgets::{Step, TransportGaugeParts, bind_step_pair, transport_gauge_width};
+use super::widgets::{TransportGaugeParts, bind_step_pair, transport_gauge_width};
 use crate::AppState;
 use crate::media::RetailAudioAssets;
 use crate::ui::game_shell::ManagementNav;
@@ -118,7 +119,7 @@ fn bind_transport_screen(
     } in allocation_rows(scene)
     {
         bind_step_pair(&mut commands, [row.left, row.rght], move |delta| {
-            move |_: On<Step>,
+            move |_: On<ScreenAction>,
                   mut session: ResMut<GameSession>,
                   mut audio: RetailAudioAssets,
                   mut commands: Commands| {
@@ -315,6 +316,7 @@ fn transport_string(assets: &crate::RetailAssetsResource, offset: i16) -> String
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::widgets::step_arrow::Step;
 
     #[test]
     fn allocation_gauge_inherits_its_row_and_only_shows_applicable_limits() {

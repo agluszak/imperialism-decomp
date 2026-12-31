@@ -1,11 +1,10 @@
 use super::SaveDirectory;
 use super::generated;
 use super::hover_help::{HoverHelpText, bind_hover_help_texts};
+use super::input::{ScreenAction, bind_screen_action, screen_control_accepts_input};
 use super::query_floater::bind_query_floater_control;
 use super::random_setup::{COUNTRY_NAME_MAX_CHARS, NationNameMode};
-use super::session::{
-    GameSession, ScreenAction, bind_screen_action, menu_destination, screen_control_accepts_input,
-};
+use super::session::{GameSession, menu_destination};
 use super::widgets::RetailTwoPicSliderParts;
 use crate::AppState;
 use crate::media::RetailAudioAssets;

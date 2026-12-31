@@ -7,7 +7,7 @@ mod page_corner;
 mod placard;
 mod resource_dialog;
 mod slider;
-mod step_arrow;
+pub(super) mod step_arrow;
 pub(super) mod transport_gauge;
 
 use bevy::ecs::system::SystemParam;
@@ -28,7 +28,7 @@ pub(super) use placard::{
 };
 pub(super) use resource_dialog::{ResourceDialog, ResourceDialogControls};
 pub(super) use slider::{RetailTwoPicSliderParts, retail_two_pic_slider};
-pub(super) use step_arrow::{RetailSidewaysArrow, RetailSidewaysArrowHilite, Step, bind_step_pair};
+pub(super) use step_arrow::{RetailSidewaysArrow, RetailSidewaysArrowHilite, bind_step_pair};
 pub(super) use transport_gauge::{
     TransportGaugeParts, transport_allocation_gauge, transport_capacity_gauge,
     transport_gauge_width,

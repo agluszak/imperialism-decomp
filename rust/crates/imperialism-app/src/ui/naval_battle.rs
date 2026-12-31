@@ -3,12 +3,10 @@
 //! tactical encounters, reuse the sea battle report art and tactical effects.
 
 use super::generated;
+use super::input::{ScreenAction, bind_control_action, screen_accepts_input};
 use super::retail::absolute_node;
 use super::retail::resources::{SHIP_ROSTER_ATLAS, ShipTypeRetailResources};
-use super::session::{
-    GameOrders, GameSession, ScreenAction, TurnNavigation, bind_control_action,
-    game_or_view_changed, screen_accepts_input,
-};
+use super::session::{GameOrders, GameSession, TurnNavigation, game_or_view_changed};
 #[cfg(test)]
 use super::tactical_viewport::BATTLEFIELD_HEIGHT_PX;
 use super::tactical_viewport::{
@@ -289,6 +287,10 @@ fn bind_naval_battle(
         .observe(
             on_battlefield_click
                 .run_if(screen_accepts_input().and_then(resource_exists::<GameSession>)),
+        )
+        .observe(
+            apply_naval_battle_target
+                .run_if(screen_accepts_input().and_then(resource_exists::<GameSession>)),
         );
     commands
         .entity(field)
@@ -512,20 +514,31 @@ fn navy_battle_caption(state: &GameState, battle: &PendingNavalBattle) -> String
 
 fn on_battlefield_click(
     click: On<PointerClick>,
-    mut input: NavalBattleInput,
+    mut commands: Commands,
+    field: Single<&NavalBattlefield>,
     surfaces: Query<&Node>,
 ) {
     // Use the surface the player clicked, including during a pending pan.
     if let Some(point) = battlefield_click_pixel(&click)
-        && let Val::Px(top) = surfaces
-            .get(input.field.surface)
-            .expect("battle surface")
-            .top
+        && let Val::Px(top) = surfaces.get(field.surface).expect("battle surface").top
         && let Some(tile) =
             navy_tile_at_pixel(&TacticalViewport::navy(IVec2::new(0, -top as i32)), point)
     {
-        input.apply(NavalBattleAction::Click(tile));
+        commands.trigger(NavalBattleTarget {
+            entity: click.entity,
+            tile,
+        });
     }
+}
+
+#[derive(EntityEvent)]
+struct NavalBattleTarget {
+    entity: Entity,
+    tile: i32,
+}
+
+fn apply_naval_battle_target(click: On<NavalBattleTarget>, mut input: NavalBattleInput) {
+    input.apply(NavalBattleAction::Click(click.tile));
 }
 
 #[cfg(test)]
@@ -738,6 +751,7 @@ mod tests {
     fn click_tile(app: &mut App, tile: i32) {
         let click = tile_click(app, tile);
         app.world_mut().trigger(click);
+        app.world_mut().flush();
     }
 
     #[test]

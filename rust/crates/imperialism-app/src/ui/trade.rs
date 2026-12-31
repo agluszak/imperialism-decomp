@@ -3,20 +3,21 @@ use super::RetailUiAssets;
 use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_management_nav};
 use super::generated::{self, TradeCluster};
+use super::input::{ScreenAction, bind_screen_action};
 use super::retail::absolute_node;
-use super::session::{GameOrders, game_or_view_changed, screen_control_accepts_input};
+use super::session::{GameOrders, game_or_view_changed};
 use super::widgets::amount_bar::{
-    amount_bar_x_from_normalized, trade_amount_bar_click_value, trade_amount_bar_geometry,
+    AmountBarClick, amount_bar_x_from_normalized, bind_amount_bar_click,
+    trade_amount_bar_click_value, trade_amount_bar_geometry,
 };
-use super::widgets::{AmountBarParts, Step, bind_step_pair};
+use super::widgets::{AmountBarParts, bind_step_pair};
 use crate::AppState;
 use crate::media::ButtonClickSound;
 use crate::ui::game_shell::ManagementNav;
-use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 use bevy::text::LineHeight;
 use bevy::ui::InteractionDisabled;
-use bevy::ui_widgets::{Activate, Button as UiButton};
+use bevy::ui_widgets::Button as UiButton;
 use imperialism_core::*;
 use imperialism_formats::*;
 
@@ -198,18 +199,14 @@ fn bind_trade_row(
     bind_trade_card(commands, row.offr, commodity, TradeCardKind::Offer);
 
     bind_step_pair(commands, [row.left, row.rght], move |delta| {
-        move |_: On<Step>, mut session: ResMut<GameSession>| {
+        move |_: On<ScreenAction>, mut session: ResMut<GameSession>| {
             edit_order(&mut session, commodity, TradeOrderEdit::StepOffer(delta));
         }
     });
 
     let geometry = trade_amount_bar_geometry(capacity);
-    let on_gauge_click = move |mut click: On<PointerClick>, mut session: ResMut<GameSession>| {
-        let Some(position) = click.hit.position else {
-            return;
-        };
-        click.propagate(false);
-        let x = amount_bar_x_from_normalized(geometry, position.x);
+    let on_gauge_click = move |click: On<AmountBarClick>, mut session: ResMut<GameSession>| {
+        let x = amount_bar_x_from_normalized(geometry, click.x);
         let quantity = trade_amount_bar_click_value(geometry, x);
         edit_order(
             &mut session,
@@ -217,9 +214,7 @@ fn bind_trade_row(
             TradeOrderEdit::SetOfferQuantity(quantity),
         );
     };
-    commands
-        .entity(row.bar)
-        .observe(on_gauge_click.run_if(screen_control_accepts_input(row.bar)));
+    bind_amount_bar_click(commands, row.bar, on_gauge_click);
 }
 
 fn spawn_trade_row_text(
@@ -366,19 +361,17 @@ fn bind_trade_card(
         TradeCardKind::Bid => TradeOrderEdit::ToggleBid,
         TradeCardKind::Offer => TradeOrderEdit::ToggleOffer,
     };
-    let on_activate = move |_: On<Activate>, mut session: ResMut<GameSession>| {
+    commands.entity(entity).insert((
+        UiButton,
+        Pickable::default(),
+        ZIndex(1),
+        // TTradeOrderPicture::DoMouseCommand uses this wave for both tabs.
+        ButtonClickSound(SoundId::new(0x4269)),
+    ));
+    let toggle = move |_: On<ScreenAction>, mut session: ResMut<GameSession>| {
         edit_order(&mut session, commodity, edit);
     };
-    commands
-        .entity(entity)
-        .insert((
-            UiButton,
-            Pickable::default(),
-            ZIndex(1),
-            // TTradeOrderPicture::DoMouseCommand uses this wave for both tabs.
-            ButtonClickSound(SoundId::new(0x4269)),
-        ))
-        .observe(on_activate.run_if(screen_control_accepts_input(entity)));
+    bind_screen_action(commands, entity, toggle);
 }
 
 /// Idle `offr` tabs stay shown when merchant capacity is 0: C++ skips
@@ -392,6 +385,8 @@ const fn trade_offer_tab_visible(capacity: i16, active: bool, stockpile: i16) ->
 mod tests {
     use super::*;
     use crate::ui::test_support::{beginning_of_game, enable_visibility};
+    use crate::ui::widgets::step_arrow::Step;
+    use bevy::ui_widgets::Activate;
 
     #[test]
     fn bid_card_rejects_activation_while_hidden_or_leaving_trade() {
@@ -424,6 +419,7 @@ mod tests {
         };
         assert!(!app.world().get::<InheritedVisibility>(card).unwrap().get());
         app.world_mut().trigger(Activate { entity: card });
+        app.world_mut().flush();
         assert_eq!(order(&app), PlayerTradeOrder::None);
 
         app.world_mut()
@@ -444,19 +440,66 @@ mod tests {
         app.update();
         assert!(app.world().get::<InheritedVisibility>(card).unwrap().get());
         app.world_mut().trigger(Activate { entity: card });
+        app.world_mut().flush();
         assert_eq!(order(&app), PlayerTradeOrder::Buy);
 
         app.world_mut()
             .resource_mut::<NextState<AppState>>()
             .set(AppState::StrategicMap);
         app.world_mut().trigger(Activate { entity: card });
+        app.world_mut().flush();
         assert_eq!(order(&app), PlayerTradeOrder::Buy);
         app.world_mut()
             .insert_resource(NextState::<AppState>::Unchanged);
 
         app.world_mut().entity_mut(card).insert(Visibility::Hidden);
         app.world_mut().trigger(Activate { entity: card });
+        app.world_mut().flush();
         assert_eq!(order(&app), PlayerTradeOrder::Buy);
+    }
+
+    /// Both presses can arrive before Bevy flushes the commands of the first.
+    #[test]
+    fn a_bid_pressed_after_leaving_trade_does_not_change_the_order() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<NextState<AppState>>();
+        enable_visibility(&mut app);
+        let mut session = GameSession::new(beginning_of_game());
+        let nation = session.active_major_nation();
+        let commodity = TradeCommodity::Timber;
+        session.edit(|game| {
+            game.refresh_merchant_capacity(nation);
+            let _ = game.set_player_trade_order(nation, commodity, PlayerTradeOrder::None);
+        });
+        app.insert_resource(session);
+
+        let world = app.world_mut();
+        let [exit, card] = std::array::from_fn(|_| world.spawn(Node::default()).id());
+        let mut commands = world.commands();
+        bind_screen_action(
+            &mut commands,
+            exit,
+            |_: On<ScreenAction>, mut next: ResMut<NextState<AppState>>| {
+                next.set(AppState::StrategicMap);
+            },
+        );
+        bind_trade_card(&mut commands, card, commodity, TradeCardKind::Bid);
+        app.update();
+
+        let order = |world: &World| {
+            world
+                .resource::<GameSession>()
+                .game()
+                .player_trade_order(nation, commodity)
+        };
+        let world = app.world_mut();
+        world.trigger(Activate { entity: card });
+        world.trigger(Activate { entity: exit });
+        world.trigger(Activate { entity: card });
+        world.flush();
+        // The first bid preceded the exit. The second must not take it back.
+        assert_eq!(order(world), PlayerTradeOrder::Buy);
     }
 
     #[test]
@@ -604,6 +647,7 @@ mod tests {
             app.world_mut().trigger(Activate {
                 entity: rows[commodity].card,
             });
+            app.world_mut().flush();
         }
         // The fifth click arrives before the renderer hides the idle tabs.
         let tick = app.world().resource_ref::<GameSession>().last_changed();

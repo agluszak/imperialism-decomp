@@ -3,13 +3,11 @@ use super::format_currency;
 use super::game_shell::bind_game_status_display;
 use super::generated;
 use super::hover_help::bind_hover_help_texts;
+use super::input::{ScreenAction, bind_screen_action, screen_control_accepts_input};
 use super::linger::spawn_text_notice;
 use super::retail::RetailUiAssets;
 use super::retail::resources::ResourceKindRetailResources;
-use super::session::{
-    Briefings, GameSession, ScreenAction, TurnResponse, bind_screen_action, next_prompt,
-    screen_control_accepts_input,
-};
+use super::session::{Briefings, GameSession, TurnResponse, next_prompt};
 use super::widgets::RetailPictureSwap;
 use crate::AppState;
 use bevy::input_focus::AutoFocus;

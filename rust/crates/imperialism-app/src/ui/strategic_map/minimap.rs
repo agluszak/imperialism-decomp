@@ -82,7 +82,7 @@ pub(super) fn bind_minimap(commands: &mut Commands, toolbar: Entity) {
             Pickable::default(),
             ChildOf(toolbar),
         ))
-        .observe(on_minimap_press.run_if(crate::ui::session::screen_accepts_input()))
+        .observe(on_minimap_press.run_if(crate::ui::input::screen_accepts_input()))
         .observe(on_minimap_drag)
         .observe(
             (|e: On<PointerClick>| (e.entity, e.button, e.hit.position.map(Vec3::truncate)))

@@ -1,10 +1,11 @@
 //! THighScoresPicture draws directly over the main picture in Startup.rsrc:1504.
 
 use super::generated;
+use super::input::{ScreenAction, bind_screen_action};
 use super::load_save::SaveDirectory;
 use super::retail::RetailBaseline;
 use super::retail::RetailTextAssets;
-use super::session::{GameSession, ScreenAction, TurnNavigation, bind_screen_action};
+use super::session::{GameSession, TurnNavigation};
 use crate::AppState;
 use bevy::prelude::*;
 use bevy::ui_widgets::Button;

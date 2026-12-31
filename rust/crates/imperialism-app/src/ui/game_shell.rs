@@ -6,12 +6,11 @@ use crate::ui::GameSession;
 use crate::ui::format_currency;
 use crate::ui::generated::ManagementToolbar;
 use crate::ui::hover_help::HoverHelpText;
+use crate::ui::input::{ScreenAction, bind_screen_action, screen_accepts_input};
 use crate::ui::map_help;
 use crate::ui::query_floater::bind_query_floater_control;
 use crate::ui::retail::RetailTextAssets;
-use crate::ui::session::{
-    ScreenAction, bind_screen_action, game_or_view_changed, screen_accepts_input,
-};
+use crate::ui::session::game_or_view_changed;
 use crate::ui::strategic_map::MapSelection;
 use crate::ui::widgets::EnabledControls;
 use bevy::ecs::system::IntoObserverSystem;

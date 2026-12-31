@@ -3,8 +3,9 @@
 
 use super::game_shell::bind_report_navigation;
 use super::generated;
+use super::input::ScreenAction;
 use super::retail::{RetailTextAssets, absolute_node};
-use super::session::{GameSession, ScreenAction, TurnResponse};
+use super::session::{GameSession, TurnResponse};
 use crate::AppState;
 use crate::media::RetailAudioAssets;
 use bevy::prelude::*;
@@ -205,7 +206,7 @@ fn close_newspaper(
 mod tests {
     use super::*;
     use crate::ui::{self, session::Briefings, test_support};
-    use crate::ui::{game_shell::GameNavigation, session::bind_screen_action};
+    use crate::ui::{game_shell::GameNavigation, input::bind_screen_action};
 
     use bevy::ui_widgets::Activate;
     use imperialism_core::{

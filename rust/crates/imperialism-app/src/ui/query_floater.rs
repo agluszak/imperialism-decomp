@@ -1,7 +1,8 @@
 use super::generated;
+use super::input::{ScreenAction, bind_screen_action};
 use super::linger::{Minister, bind_linger_dialog, open_linger_dialog};
 use super::retail::{RetailTextAssets, RetailUiAssets, SceneParts};
-use super::session::{GameSession, ScreenAction, bind_screen_action};
+use super::session::GameSession;
 use super::window::{bind_modal_keys, bind_window_action, open_dialog};
 use crate::AppState;
 use bevy::prelude::*;
