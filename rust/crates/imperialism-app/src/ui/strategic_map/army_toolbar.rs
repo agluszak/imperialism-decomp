@@ -1,10 +1,10 @@
 //! Right-hand army command page (`uarm` / `TArmyToolbar`).
 
-use super::super::retail::RetailTree;
 use super::map_modals::{spawn_army_roster, spawn_garrison};
 use super::toolbar::{ToolbarWidgets, UnitRow, UnitRowParts};
 use super::{MapInteraction, MapSelection};
 use crate::ui::GameSession;
+use crate::ui::generated::ArmyToolbar;
 use crate::ui::retail::resources::MilitaryUnitKindRetailResources;
 use crate::ui::session::{ScreenAction, bind_screen_action};
 use bevy::prelude::*;
@@ -19,25 +19,23 @@ pub(super) struct ArmyToolbarView {
 
 pub(super) fn bind_army_toolbar(
     commands: &mut Commands,
-    root: Entity,
-    tree: &RetailTree,
+    scene: &ArmyToolbar,
     parts: &UnitRowParts,
 ) -> ArmyToolbarView {
-    let page = tree.find(root, fourcc!("uarm"));
     let rows = ArmyCategoryTable::from_fn(|category| {
         let (placard, arrow) = match category {
-            ArmyUnitCategory::Garrison => (fourcc!("pic0"), fourcc!("arr0")),
-            ArmyUnitCategory::LightInfantry => (fourcc!("pic1"), fourcc!("arr1")),
-            ArmyUnitCategory::LineInfantry => (fourcc!("pic2"), fourcc!("arr2")),
-            ArmyUnitCategory::EliteInfantry => (fourcc!("pic3"), fourcc!("arr3")),
-            ArmyUnitCategory::LightCavalry => (fourcc!("pic4"), fourcc!("arr4")),
-            ArmyUnitCategory::HeavyCavalry => (fourcc!("pic5"), fourcc!("arr5")),
-            ArmyUnitCategory::FieldArtillery => (fourcc!("pic6"), fourcc!("arr6")),
-            ArmyUnitCategory::SiegeArtillery => (fourcc!("pic7"), fourcc!("arr7")),
-            ArmyUnitCategory::Engineers => (fourcc!("pic8"), fourcc!("arr8")),
-            ArmyUnitCategory::Generals => (fourcc!("pic9"), fourcc!("arr9")),
+            ArmyUnitCategory::Garrison => (scene.pic0, scene.arr0),
+            ArmyUnitCategory::LightInfantry => (scene.pic1, scene.arr1),
+            ArmyUnitCategory::LineInfantry => (scene.pic2, scene.arr2),
+            ArmyUnitCategory::EliteInfantry => (scene.pic3, scene.arr3),
+            ArmyUnitCategory::LightCavalry => (scene.pic4, scene.arr4),
+            ArmyUnitCategory::HeavyCavalry => (scene.pic5, scene.arr5),
+            ArmyUnitCategory::FieldArtillery => (scene.pic6, scene.arr6),
+            ArmyUnitCategory::SiegeArtillery => (scene.pic7, scene.arr7),
+            ArmyUnitCategory::Engineers => (scene.pic8, scene.arr8),
+            ArmyUnitCategory::Generals => (scene.pic9, scene.arr9),
         };
-        let (row, [upper, lower]) = parts.bind(tree.child(page, placard), tree.child(page, arrow));
+        let (row, [upper, lower]) = parts.bind(placard, arrow);
         for (button, change) in [
             (upper, ArmyAvailabilityChange::Increase),
             (lower, ArmyAvailabilityChange::Decrease),
@@ -58,15 +56,15 @@ pub(super) fn bind_army_toolbar(
         }
         row
     });
-    let garrison = tree.child(page, fourcc!("garr"));
-    for (tag, mode) in [
-        (fourcc!("dfnd"), ArmyIdleOrderMode::Sleep),
-        (fourcc!("latr"), ArmyIdleOrderMode::Latr),
-        (fourcc!("done"), ArmyIdleOrderMode::Done),
+    let garrison = scene.garr;
+    for (control, mode) in [
+        (scene.dfnd, ArmyIdleOrderMode::Sleep),
+        (scene.latr, ArmyIdleOrderMode::Latr),
+        (scene.done, ArmyIdleOrderMode::Done),
     ] {
         bind_screen_action(
             commands,
-            tree.child(page, tag),
+            control,
             move |_: On<ScreenAction>,
                   mut commands: Commands,
                   mut session: ResMut<GameSession>,
@@ -99,7 +97,7 @@ pub(super) fn bind_army_toolbar(
         },
     );
     ArmyToolbarView {
-        page,
+        page: scene.node,
         rows,
         garrison,
     }

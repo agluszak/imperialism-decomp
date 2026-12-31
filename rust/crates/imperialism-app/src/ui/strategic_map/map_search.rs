@@ -3,7 +3,7 @@
 use super::StrategicView;
 use crate::AppState;
 use crate::ui::linger::{bind_linger_dialog, spawn_linger_dialog};
-use crate::ui::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
+use crate::ui::retail::{RetailTextAssets, RetailUiAssets, SceneParts};
 use crate::ui::window::{DialogChoice, bind_dialog_choice, bind_modal_keys, spawn_modal_window};
 use crate::ui::{GameSession, generated};
 use bevy::input_focus::AutoFocus;
@@ -12,7 +12,7 @@ use bevy::prelude::*;
 use bevy::text::EditableText;
 use bevy::ui_widgets::SelectAllOnFocus;
 use imperialism_core::*;
-use imperialism_formats::{OKAY, RetailTextStylePreset, fourcc};
+use imperialism_formats::RetailTextStylePreset;
 
 #[derive(Clone, Copy)]
 pub(super) enum MapSearch {
@@ -62,33 +62,29 @@ impl MapSearch {
 /// MakePlanetSeedDialog(prompt, "", 0, 0, 0, false).
 fn bind_search(
     In((root, kind)): In<(Entity, MapSearch)>,
-    tree: RetailTree,
+    scenes: SceneParts<generated::Linger954>,
     assets: RetailTextAssets,
     mut commands: Commands,
 ) {
+    let scene = scenes.of(root);
     let prompt = match kind {
         MapSearch::Province => assets.get_string(0x2758, 0xb),
         MapSearch::SeaZone => assets.get_string(0x2758, 0xc),
     };
     let (font, layout, height, _) = assets.text_style(RetailTextStylePreset::built(14, 0));
-    commands.entity(tree.find(root, fourcc!("inst"))).insert((
-        Text::new(prompt),
-        font,
-        layout,
-        height,
-    ));
-    let field = tree.find(root, fourcc!("plan"));
+    commands
+        .entity(scene.inst)
+        .insert((Text::new(prompt), font, layout, height));
+    let field = scene.plan;
     let (font, layout, height, _) = assets.text_style(RetailTextStylePreset::built(12, 0));
     commands
         .entity(field)
         .insert((AutoFocus, SelectAllOnFocus, font, layout, height));
-    for tag in [fourcc!("1or2"), fourcc!("canc")] {
-        commands
-            .entity(tree.find(root, tag))
-            .insert(Visibility::Hidden);
+    for control in [scene.n1or2, scene.canc] {
+        commands.entity(control).insert(Visibility::Hidden);
     }
 
-    let okay = tree.find(root, OKAY);
+    let okay = scene.okay;
     bind_dialog_choice(&mut commands, okay, root);
     bind_modal_keys(&mut commands, root, Some(okay), None);
     commands.entity(okay).insert(TabIndex(1)).observe(
@@ -114,7 +110,7 @@ fn bind_search(
 
 fn bind_search_miss(
     In((root, kind, name)): In<(Entity, MapSearch, String)>,
-    tree: RetailTree,
+    scenes: SceneParts<generated::Linger2020>,
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
     mut commands: Commands,
@@ -124,7 +120,7 @@ fn bind_search_miss(
         MapSearch::SeaZone => assets.get_string(0x2758, 0xe),
     };
     let body = assets.fill_brackets(&template, &[&name]);
-    let dialog = bind_linger_dialog(&mut commands, root, &tree);
+    let dialog = bind_linger_dialog(&mut commands, root, scenes.of(root));
     dialog.set_minister(
         &mut commands,
         &mut assets,

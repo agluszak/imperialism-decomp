@@ -2,8 +2,8 @@
 //! `TMacViewMgr` owner-color atlas.
 
 use super::super::GameSession;
+use super::super::retail::absolute_node;
 use super::super::retail::raster::{IndexedRasterExt, draw_map_image, indexed_picture};
-use super::super::retail::{RetailTree, absolute_node};
 use super::StrategicView;
 use crate::RetailAssetsResource;
 use crate::ui::retail::palette::view_mgr_color;
@@ -13,7 +13,6 @@ use bevy::ui::RelativeCursorPosition;
 use imperialism_core::*;
 use imperialism_formats::*;
 
-const TOOL_TAG: FourCc = fourcc!("tool");
 const FRAME_X: i32 = 4;
 const FRAME_Y: i32 = 0x31;
 const FRAME_WIDTH: i32 = 0x71;
@@ -71,8 +70,7 @@ struct MiniMapWindow {
     vertical_clip_offset: i32,
 }
 
-pub(super) fn bind_minimap(commands: &mut Commands, root: Entity, tree: &RetailTree) {
-    let toolbar = tree.find(root, TOOL_TAG);
+pub(super) fn bind_minimap(commands: &mut Commands, toolbar: Entity) {
     commands
         .spawn((
             MiniMap::default(),
@@ -388,15 +386,9 @@ mod tests {
     }
 
     fn bind_test_minimap(world: &mut World) -> Entity {
-        use crate::ui::retail::RetailTag;
-        use bevy::ecs::system::RunSystemOnce;
-        let root = world.spawn(Node::default()).id();
-        world.spawn((Node::default(), RetailTag(TOOL_TAG), ChildOf(root)));
-        world
-            .run_system_once(move |mut commands: Commands, tree: RetailTree| {
-                bind_minimap(&mut commands, root, &tree);
-            })
-            .unwrap();
+        let toolbar = world.spawn(Node::default()).id();
+        bind_minimap(&mut world.commands(), toolbar);
+        world.flush();
         world
             .query_filtered::<Entity, With<MiniMap>>()
             .single(world)

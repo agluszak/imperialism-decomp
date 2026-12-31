@@ -4,8 +4,8 @@ use super::game_shell::bind_game_status_display;
 use super::generated;
 use super::hover_help::bind_hover_help_texts;
 use super::linger::spawn_text_notice;
+use super::retail::RetailUiAssets;
 use super::retail::resources::ResourceKindRetailResources;
-use super::retail::{RetailTree, RetailUiAssets};
 use super::session::{
     Briefings, GameSession, ScreenAction, TurnResponse, bind_screen_action, next_prompt,
     screen_control_accepts_input,
@@ -19,23 +19,8 @@ use bevy::text::{EditableText, EditableTextFilter, TextCursorStyle};
 use bevy::ui::{Checked, InteractionDisabled};
 use bevy::ui_widgets::{SelectAllOnFocus, TextInput, checkbox_self_update};
 use imperialism_core::*;
-use imperialism_formats::fourcc;
 
 const OFFER_STRING_GROUP: u16 = 0x2740;
-
-#[derive(Component)]
-struct OfferSheetRoot;
-
-#[derive(Component)]
-struct OfferSheetView {
-    offer: Entity,
-    advice: Entity,
-    no_offer: Entity,
-    merchant_capacity: Entity,
-    amount: Entity,
-    icon: Entity,
-    stop_buying: Entity,
-}
 
 pub(crate) struct OfferSheetPlugin;
 
@@ -62,48 +47,45 @@ fn spawn_offer_sheet(mut commands: Commands) {
     let root = commands.spawn_scene(generated::flagview_8500()).id();
     commands
         .entity(root)
-        .insert((OfferSheetRoot, DespawnOnExit(AppState::OfferSheet)));
+        .insert(DespawnOnExit(AppState::OfferSheet));
 }
 
 fn bind_offer_sheet(
     mut commands: Commands,
-    root: Single<Entity, Added<OfferSheetRoot>>,
-    tree: RetailTree,
+    scene: Single<(Entity, &generated::Flagview8500), Added<generated::Flagview8500>>,
     images: Query<&ImageNode>,
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
 ) {
-    let root = *root;
-    bind_offer_book(&mut commands, root, &tree, &mut assets, &session);
+    let (root, scene) = *scene;
+    bind_offer_book(&mut commands, root, scene, &mut assets, &session);
     bind_screen_action(
         &mut commands,
-        tree.find(root, fourcc!("quer")),
+        scene.quer,
         |_: On<ScreenAction>, mut commands: Commands| {
             super::map_help::spawn(&mut commands, AppState::OfferSheet);
         },
     );
     bind_hover_help_texts(
         &mut commands,
-        root,
-        &tree,
         [
-            (fourcc!("quer"), assets.ui_string(0x2730, 3)),
-            (fourcc!("ForM"), assets.ui_string(0x2764, 0x12)),
-            (fourcc!("mPic"), assets.ui_string(OFFER_STRING_GROUP, 1)),
-            (fourcc!("done"), assets.ui_string(OFFER_STRING_GROUP, 5)),
-            (fourcc!("reje"), assets.ui_string(OFFER_STRING_GROUP, 6)),
-            (fourcc!("acce"), assets.ui_string(OFFER_STRING_GROUP, 7)),
+            (scene.quer, assets.ui_string(0x2730, 3)),
+            (scene.form, assets.ui_string(0x2764, 0x12)),
+            (scene.mpic, assets.ui_string(OFFER_STRING_GROUP, 1)),
+            (scene.done, assets.ui_string(OFFER_STRING_GROUP, 5)),
+            (scene.reje, assets.ui_string(OFFER_STRING_GROUP, 6)),
+            (scene.acce, assets.ui_string(OFFER_STRING_GROUP, 7)),
         ],
     );
     // HoverHelpBar + recovered curs / offe/purT/unit/noof/purc/mCap/info styles
     // come from codegen / Windows deltas (including STR# 0x2740 index 10 on info).
-    bind_game_status_display(&mut commands, &assets, root, &tree);
-    for (tag, offset) in [(fourcc!("purT"), 0xe), (fourcc!("unit"), 0xf)] {
+    bind_game_status_display(&mut commands, &assets, root, [scene.seas, scene.trea]);
+    for (control, offset) in [(scene.purt, 0xe), (scene.unit, 0xf)] {
         commands
-            .entity(tree.find(root, tag))
+            .entity(control)
             .insert(Text::new(assets.ui_string(OFFER_STRING_GROUP, offset)));
     }
-    let minister = tree.find(root, fourcc!("ForM"));
+    let minister = scene.form;
     commands.entity(minister).remove::<InteractionDisabled>();
     bind_screen_action(
         &mut commands,
@@ -111,10 +93,10 @@ fn bind_offer_sheet(
         (|_: On<ScreenAction>, mut briefings: ResMut<Briefings>| briefings.0.cycle_trade_advice())
             .pipe(render_advice),
     );
-    let accept = tree.find(root, fourcc!("acce"));
-    let reject = tree.find(root, fourcc!("reje"));
-    let purc = tree.find(root, fourcc!("purc"));
-    let stop_buying = tree.find(root, fourcc!("nomo"));
+    let accept = scene.acce;
+    let reject = scene.reje;
+    let purc = scene.purc;
+    let stop_buying = scene.nomo;
     commands.entity(accept).remove::<InteractionDisabled>();
     commands.entity(reject).remove::<InteractionDisabled>();
     bind_offer_answer(&mut commands, accept, true);
@@ -139,25 +121,16 @@ fn bind_offer_sheet(
         TextCursorStyle::default(),
         EditableTextFilter::new(|character| character.is_ascii_digit() || character == '-'),
     ));
-    commands.entity(root).insert(OfferSheetView {
-        offer: tree.find(root, fourcc!("offe")),
-        advice: tree.find(root, fourcc!("info")),
-        no_offer: tree.find(root, fourcc!("noof")),
-        merchant_capacity: tree.find(root, fourcc!("mCap")),
-        amount: purc,
-        icon: tree.find(root, fourcc!("icon")),
-        stop_buying,
-    });
 }
 
 fn render_advice(
-    view: Single<&OfferSheetView>,
+    scene: Single<&generated::Flagview8500>,
     session: Res<GameSession>,
     briefings: Res<Briefings>,
     assets: Res<crate::RetailAssetsResource>,
     mut advice: Query<(&mut Text, &mut TextLayout)>,
 ) {
-    let (mut text, mut layout) = advice.get_mut(view.advice).expect("bound trade advice");
+    let (mut text, mut layout) = advice.get_mut(scene.info).expect("bound trade advice");
     (text.0, layout.justify) = trade_advice(
         &assets,
         &session.game,
@@ -166,7 +139,7 @@ fn render_advice(
 }
 
 fn render_offer_sheet(
-    view: Single<&OfferSheetView>,
+    scene: Single<&generated::Flagview8500>,
     book: Single<&mut DealBookView>,
     mut commands: Commands,
     mut amounts: Query<&mut EditableText>,
@@ -189,27 +162,25 @@ fn render_offer_sheet(
     let commodity = assets.string(offer.commodity.resource().name_string());
     let amount = offer.amount.to_string();
     let price = format_currency(i32::from(offer.price));
-    texts.get_mut(view.offer).expect("bound offer text").0 = assets.fill_brackets(
+    texts.get_mut(scene.offe).expect("bound offer text").0 = assets.fill_brackets(
         &assets.get_string(OFFER_STRING_GROUP, 0xc),
         &[seller, &amount, &commodity, &price],
     );
-    texts
-        .get_mut(view.no_offer)
-        .expect("bound no-offer label")
-        .0 = assets.fill_brackets(&assets.get_string(OFFER_STRING_GROUP, 0xf), &[&commodity]);
+    texts.get_mut(scene.noof).expect("bound no-offer label").0 =
+        assets.fill_brackets(&assets.get_string(OFFER_STRING_GROUP, 0xf), &[&commodity]);
     let major = game.nations().major(session.active_major_nation());
     texts
-        .get_mut(view.merchant_capacity)
+        .get_mut(scene.mcap)
         .expect("bound merchant capacity")
         .0 = major.economy.capacities.available_merchant.to_string();
-    *amounts.get_mut(view.amount).expect("bound offer quantity") = EditableText {
+    *amounts.get_mut(scene.purc).expect("bound offer quantity") = EditableText {
         max_characters: Some(6),
         allow_newlines: false,
         ..EditableText::new(purchase_limit(offer).to_string())
     };
-    images.get_mut(view.icon).expect("bound offer icon").image =
+    images.get_mut(scene.icon).expect("bound offer icon").image =
         assets.keyed_picture(offer.commodity.resource().material_picture(), 0x10);
-    commands.entity(view.stop_buying).remove::<Checked>();
+    commands.entity(scene.nomo).remove::<Checked>();
 }
 
 fn trade_advice(
@@ -306,7 +277,7 @@ fn purchase_quantity(input: &str, offered: i16) -> Option<i16> {
 
 fn bind_offer_answer(commands: &mut Commands, button: Entity, accept: bool) {
     let answer = move |_: On<ScreenAction>,
-                       view: Single<&OfferSheetView>,
+                       scene: Single<&generated::Flagview8500>,
                        amounts: Query<&EditableText>,
                        stop_buying: Query<Has<Checked>>,
                        turn: TurnResponse,
@@ -316,7 +287,7 @@ fn bind_offer_answer(commands: &mut Commands, button: Entity, accept: bool) {
             return;
         };
         let amount = if accept {
-            let input = amounts.get(view.amount).expect("bound offer quantity");
+            let input = amounts.get(scene.purc).expect("bound offer quantity");
             let Some(amount) = purchase_quantity(&input.value().to_string(), purchase_limit(offer))
             else {
                 let body = if offer.amount > offer.price {
@@ -335,7 +306,7 @@ fn bind_offer_answer(commands: &mut Commands, button: Entity, accept: bool) {
             0
         };
         let stop_buying = stop_buying
-            .get(view.stop_buying)
+            .get(scene.nomo)
             .expect("bound stop-buying checkbox");
         turn.answer(|game| game.answer_trade_offer(amount, stop_buying));
     };
@@ -344,9 +315,8 @@ fn bind_offer_answer(commands: &mut Commands, button: Entity, accept: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::retail::RetailTag;
     use super::*;
-    use crate::ui::test_support::beginning_of_game_parts;
+    use crate::ui::test_support::{self, beginning_of_game_parts};
     use bevy::ui_widgets::{Activate, CheckboxPlugin, ToggleChecked, ValueChange};
     use indexmap::IndexMap;
 
@@ -385,13 +355,8 @@ mod tests {
         Ok((app, state))
     }
 
-    fn control(app: &mut App, tag: imperialism_formats::FourCc) -> Entity {
-        app.world_mut()
-            .query::<(Entity, &RetailTag)>()
-            .iter(app.world())
-            .find(|(_, id)| id.0 == tag)
-            .expect("offer sheet control")
-            .0
+    fn sheet(app: &mut App) -> generated::Flagview8500 {
+        test_support::scene(app.world_mut())
     }
 
     #[test]
@@ -405,18 +370,18 @@ mod tests {
 
         let (mut app, mut state) = offer_sheet_app()?;
         let window = app.world_mut().spawn(Window::default()).id();
-        let [sheet, book, tabs, done, amount, stop, title, sold, bought] = [
-            fourcc!("shee"),
-            fourcc!("book"),
-            fourcc!("tabs"),
-            fourcc!("done"),
-            fourcc!("purc"),
-            fourcc!("nomo"),
-            fourcc!("titL"),
-            fourcc!("tsol"),
-            fourcc!("tbou"),
-        ]
-        .map(|tag| control(&mut app, tag));
+        let generated::Flagview8500 {
+            shee: sheet,
+            book,
+            tabs,
+            done,
+            purc: amount,
+            nomo: stop,
+            titl: title,
+            tsol: sold,
+            tbou: bought,
+            ..
+        } = sheet(&mut app);
         let world = app.world_mut();
         assert_eq!(world.get::<Visibility>(book), Some(&Visibility::Hidden));
         assert_eq!(
@@ -519,8 +484,8 @@ mod tests {
     fn stop_buying_checkbox_toggles_the_mark_and_clears_the_bid_on_purchase() -> anyhow::Result<()>
     {
         let (mut app, mut state) = offer_sheet_app()?;
-        let stop = control(&mut app, fourcc!("nomo"));
-        let accept = control(&mut app, fourcc!("acce"));
+        let stop = sheet(&mut app).nomo;
+        let accept = sheet(&mut app).acce;
         let world = app.world_mut();
         let mark_visible = |world: &World| {
             world.get::<ImageNode>(stop).unwrap().image != bevy::image::TRANSPARENT_IMAGE_HANDLE
@@ -555,20 +520,16 @@ mod tests {
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn minister_cycles_advice_without_touching_the_purchase() -> anyhow::Result<()> {
         let (mut app, state) = offer_sheet_app()?;
-        let view = app
-            .world_mut()
-            .query::<&OfferSheetView>()
-            .single(app.world())?;
-        let (info, amount, stop) = (view.advice, view.amount, view.stop_buying);
+        let scene = sheet(&mut app);
+        let (info, amount, stop) = (scene.info, scene.purc, scene.nomo);
         let input = app.world().entity(amount);
         assert!(input.contains::<TextInput>());
         assert!(input.contains::<TabIndex>());
         assert!(!input.contains::<Text>());
-        for (tag, label) in [(fourcc!("purT"), "Purchase"), (fourcc!("unit"), "units")] {
-            let entity = control(&mut app, tag);
+        for (entity, label) in [(scene.purt, "Purchase"), (scene.unit, "units")] {
             assert_eq!(app.world().get::<Text>(entity).unwrap().0, label);
         }
-        let minister = control(&mut app, fourcc!("ForM"));
+        let minister = sheet(&mut app).form;
         assert!(app.world().get::<InteractionDisabled>(minister).is_none());
         let initial = app.world().get::<Text>(info).unwrap().0.clone();
         assert!(initial.starts_with("Purchase ") && !initial.contains('['));
@@ -611,15 +572,13 @@ mod tests {
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn invalid_quantity_owns_input_until_dismissed_and_preserves_the_edit() -> anyhow::Result<()> {
-        use bevy::ecs::system::RunSystemOnce;
-
         let (mut app, mut state) = offer_sheet_app()?;
-        let accept = control(&mut app, fourcc!("acce"));
-        let reject = control(&mut app, fourcc!("reje"));
-        let minister = control(&mut app, fourcc!("ForM"));
-        let help = control(&mut app, fourcc!("quer"));
-        let input = control(&mut app, fourcc!("purc"));
-        let stop = control(&mut app, fourcc!("nomo"));
+        let accept = sheet(&mut app).acce;
+        let reject = sheet(&mut app).reje;
+        let minister = sheet(&mut app).form;
+        let help = sheet(&mut app).quer;
+        let input = sheet(&mut app).purc;
+        let stop = sheet(&mut app).nomo;
         let level = app
             .world()
             .resource::<Briefings>()
@@ -637,13 +596,8 @@ mod tests {
             .world_mut()
             .query_filtered::<Entity, With<crate::ui::window::ModalWindow>>()
             .single(app.world())?;
-        let (dismiss, cancel) = app
-            .world_mut()
-            .run_system_once(move |tree: RetailTree| {
-                let view = tree.view(modal);
-                (view.find(fourcc!("okay")), view.find(fourcc!("cncl")))
-            })
-            .unwrap();
+        let notice = test_support::scene::<generated::Linger2020>(app.world_mut());
+        let (dismiss, cancel) = (notice.okay, notice.cncl);
         assert_eq!(
             app.world().get::<Visibility>(cancel),
             Some(&Visibility::Hidden)
@@ -683,9 +637,9 @@ mod tests {
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn repeated_activation_cannot_answer_an_unseen_offer() -> anyhow::Result<()> {
         let (mut app, mut state) = offer_sheet_app()?;
-        let reject = control(&mut app, fourcc!("reje"));
-        let quantity = control(&mut app, fourcc!("purc"));
-        let stop = control(&mut app, fourcc!("nomo"));
+        let reject = sheet(&mut app).reje;
+        let quantity = sheet(&mut app).purc;
+        let stop = sheet(&mut app).nomo;
         app.world_mut()
             .entity_mut(quantity)
             .insert(EditableText::new("0"));

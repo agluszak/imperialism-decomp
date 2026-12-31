@@ -1,40 +1,24 @@
 use super::*;
+use crate::ui::generated;
 use crate::ui::widgets::RetailPictureSwap;
-
-#[derive(Component)]
-pub(in crate::ui::city) struct TrainingUi {
-    paper_one: Entity,
-    paper_two: Entity,
-    money_one: Entity,
-    money_two: Entity,
-    untrained_available: Entity,
-    trained_available: Entity,
-}
 
 #[derive(Component)]
 pub(in crate::ui::city) struct ArmoryUi {
     selected: MilitaryRecruitmentCategory,
-    rows: MilitaryRecruitOrderTable<SelectionRow>,
-    unit: Entity,
-    costs: [Entity; 4],
-    available: [Entity; 4],
-    stats: [Entity; 4],
-    description: Entity,
-    placard: Entity,
 }
 
-const ARMORY_ROW_CONTROLS: [(FourCc, FourCc); 8] = [
-    (fourcc!("clu0"), fourcc!("civ0")),
-    (fourcc!("clu1"), fourcc!("civ1")),
-    (fourcc!("clu2"), fourcc!("civ2")),
-    (fourcc!("clu3"), fourcc!("civ3")),
-    (fourcc!("clu4"), fourcc!("civ4")),
-    (fourcc!("clu5"), fourcc!("civ5")),
-    (fourcc!("clu6"), fourcc!("civ6")),
-    (fourcc!("clu7"), fourcc!("civ7")),
-];
-
-const TRAINING_ORDER_TAGS: [FourCc; 2] = [fourcc!("trai"), fourcc!("prof")];
+fn armory_rows(scene: &generated::Armory9208) -> MilitaryRecruitOrderTable<RecruitmentRow> {
+    MilitaryRecruitOrderTable::from_array([
+        RecruitmentRow::from((scene.civ0, scene.clu0)),
+        RecruitmentRow::from((scene.civ1, scene.clu1)),
+        RecruitmentRow::from((scene.civ2, scene.clu2)),
+        RecruitmentRow::from((scene.civ3, scene.clu3)),
+        RecruitmentRow::from((scene.civ4, scene.clu4)),
+        RecruitmentRow::from((scene.civ5, scene.clu5)),
+        RecruitmentRow::from((scene.civ6, scene.clu6)),
+        RecruitmentRow::from((scene.civ7, scene.clu7)),
+    ])
+}
 
 /// TArmoryView::SetUnit scales firepower and action points for display.
 fn armory_ratings(unit: MilitaryUnitKind) -> [i32; 3] {
@@ -70,77 +54,72 @@ const fn armory_row_picture(unit: MilitaryUnitKind) -> PictureId {
 }
 
 pub(in crate::ui::city) fn bind_training(
-    commands: &mut Commands,
-    root: Entity,
-    tree: &RetailTree,
-    assets: &RetailUiAssets,
-    session: &GameSession,
+    In(root): In<Entity>,
+    mut commands: Commands,
+    scenes: SceneParts<generated::Citydlog9209>,
+    assets: RetailUiAssets,
+    session: Res<GameSession>,
 ) {
-    for (tag, cost) in [(fourcc!("cos1"), 100), (fourcc!("cos2"), 1_000)] {
-        let entity = tree.find(root, tag);
+    let scene = scenes.of(root);
+    bind_dialog_name(
+        &mut commands,
+        &assets,
+        scene.name,
+        CityFacilitySlot::TradeSchool,
+    );
+    for (entity, cost) in [(scene.cos1, 100), (scene.cos2, 1_000)] {
         commands
             .entity(entity)
             .insert((Text::new(format_currency(cost)), Pickable::IGNORE));
     }
-    for (tag, index) in [
-        (fourcc!("equ1"), 0x18),
-        (fourcc!("equ2"), 0x19),
-        (fourcc!("equ3"), 0x1a),
-        (fourcc!("equ4"), 0x1e),
-        (fourcc!("equ5"), 0x1f),
+    for (control, index) in [
+        (scene.equ1, 0x18),
+        (scene.equ2, 0x19),
+        (scene.equ3, 0x1a),
+        (scene.equ4, 0x1e),
+        (scene.equ5, 0x1f),
     ] {
         commands
-            .entity(tree.find(root, tag))
-            .insert(HoverHelpText(city_text(assets, index)));
+            .entity(control)
+            .insert(HoverHelpText(city_text(&assets, index)));
     }
-    for (level, tag) in TrainingOrderTable::from_array(TRAINING_ORDER_TAGS) {
-        bind_order_bar(
-            commands,
-            root,
-            tree,
-            session,
-            CityOrderId::Training(level),
-            tag,
-        );
+    for (level, row) in TrainingOrderTable::from_array([scene.trai, scene.prof]) {
+        bind_order_bar(&mut commands, row, &session, CityOrderId::Training(level));
     }
-    let view = TrainingUi {
-        paper_one: bind_input_marker(commands, assets, tree.find(root, fourcc!("pap1"))),
-        paper_two: bind_input_marker(commands, assets, tree.find(root, fourcc!("pap2"))),
-        money_one: bind_input_marker(commands, assets, tree.find(root, fourcc!("mon1"))),
-        money_two: bind_input_marker(commands, assets, tree.find(root, fourcc!("mon2"))),
-        untrained_available: bind_input_marker(commands, assets, tree.find(root, fourcc!("untV"))),
-        trained_available: bind_input_marker(commands, assets, tree.find(root, fourcc!("traV"))),
-    };
-    commands.entity(root).insert(view);
+    for control in [
+        scene.pap1, scene.pap2, scene.mon1, scene.mon2, scene.untv, scene.trav,
+    ] {
+        bind_input_marker(&mut commands, &assets, control);
+    }
 }
 
 pub(in crate::ui::city) fn bind_armory(
-    commands: &mut Commands,
-    assets: &mut RetailUiAssets,
-    root: Entity,
-    tree: &RetailTree,
-    state: &GameState,
+    In(root): In<Entity>,
+    mut commands: Commands,
+    scenes: SceneParts<generated::Armory9208>,
+    mut assets: RetailUiAssets,
+    session: Res<GameSession>,
 ) {
-    let nation = MajorNationId::from_nation(state.turn().active_nation).expect("major nation");
-    let city = &state.nations().major(nation).city;
+    let scene = scenes.of(root);
+    let nation = session.active_major_nation();
+    let city = &session.game.nations().major(nation).city;
     let normal_color = assets.palette_color(0xd2);
     let (title_font, _, title_line_height, _) = assets.text_style(ARMORY_TITLE_TEXT_STYLE);
     let (unit_font, _, unit_line_height, _) = assets.text_style(ARMORY_UNIT_TEXT_STYLE);
     let (detail_font, _, detail_line_height, _) = assets.text_style(ARMORY_DETAIL_TEXT_STYLE);
     let title = assets.ui_string(0x271c, 0x20);
-    commands.entity(tree.find(root, fourcc!("titl"))).insert((
+    commands.entity(scene.titl).insert((
         Text::new(title),
         title_font,
         title_line_height,
         TextColor(normal_color),
     ));
-    let rows = MilitaryRecruitOrderTable::from_array(ARMORY_ROW_CONTROLS).map(|category, tags| {
-        let row = bind_recruitment_order_row(
-            commands,
+    for (category, row) in armory_rows(scene) {
+        bind_recruitment_order_row(
+            &mut commands,
             root,
-            tree,
+            row,
             CityOrderId::MilitaryRecruit(category),
-            tags,
             true,
             move |view: Mut<ArmoryUi>| {
                 view.map_unchanged(|v| &mut v.selected).set_if_neq(category);
@@ -150,51 +129,35 @@ pub(in crate::ui::city) fn bind_armory(
         commands
             .entity(row.button)
             .insert(RetailPictureSwap::consecutive(
-                assets,
+                &mut assets,
                 armory_row_picture(unit),
             ));
-        row
-    });
-    let mut bind_detail = |tag, font, line_height| {
-        let entity = tree.find(root, tag);
-        commands
-            .entity(entity)
-            .insert((Text::new(""), font, line_height, TextColor(normal_color)));
-        entity
-    };
-    let unit = bind_detail(fourcc!("unit"), unit_font, unit_line_height);
-    let costs = [
-        fourcc!("cos0"),
-        fourcc!("cos1"),
-        fourcc!("cos2"),
-        fourcc!("cos3"),
-    ]
-    .map(|tag| bind_detail(tag, detail_font.clone(), detail_line_height));
-    let available = [
-        fourcc!("ava0"),
-        fourcc!("ava1"),
-        fourcc!("ava2"),
-        fourcc!("ava3"),
-    ]
-    .map(|tag| bind_detail(tag, detail_font.clone(), detail_line_height));
-    let stats = [
-        fourcc!("sta0"),
-        fourcc!("sta1"),
-        fourcc!("sta2"),
-        fourcc!("sta3"),
-    ]
-    .map(|tag| bind_detail(tag, detail_font.clone(), detail_line_height));
-    let description = bind_detail(fourcc!("desc"), detail_font.clone(), detail_line_height);
-    let placard = tree.find(root, fourcc!("plaq"));
-    for (tag, string_index) in [
-        (fourcc!("cost"), 0x1e),
-        (fourcc!("avai"), 0x1f),
-        (fourcc!("lab0"), 1),
-        (fourcc!("lab1"), 2),
-        (fourcc!("lab2"), 3),
-        (fourcc!("lab3"), 4),
+    }
+    commands.entity(scene.unit).insert((
+        Text::new(""),
+        unit_font,
+        unit_line_height,
+        TextColor(normal_color),
+    ));
+    for control in [
+        scene.cos0, scene.cos1, scene.cos2, scene.cos3, scene.ava0, scene.ava1, scene.ava2,
+        scene.ava3, scene.sta0, scene.sta1, scene.sta2, scene.sta3, scene.desc,
     ] {
-        let entity = tree.find(root, tag);
+        commands.entity(control).insert((
+            Text::new(""),
+            detail_font.clone(),
+            detail_line_height,
+            TextColor(normal_color),
+        ));
+    }
+    for (entity, string_index) in [
+        (scene.cost, 0x1e),
+        (scene.avai, 0x1f),
+        (scene.lab0, 1),
+        (scene.lab1, 2),
+        (scene.lab2, 3),
+        (scene.lab3, 4),
+    ] {
         commands.entity(entity).insert((
             Text::new(assets.ui_string(0x271c, string_index)),
             detail_font.clone(),
@@ -204,23 +167,15 @@ pub(in crate::ui::city) fn bind_armory(
     }
     commands.entity(root).insert(ArmoryUi {
         selected: MilitaryRecruitmentCategory::LightInfantry,
-        rows,
-        unit,
-        costs,
-        available,
-        stats,
-        description,
-        placard,
     });
 }
 
 pub(in crate::ui::city) fn render_training(
-    view: Single<Ref<TrainingUi>>,
+    scene: Single<Ref<generated::Citydlog9209>>,
     session: Res<GameSession>,
     mut ui: CityUi,
 ) {
-    let view = view.into_inner();
-    if !view.is_changed() && !session.is_changed() {
+    if !scene.is_added() && !session.is_changed() {
         return;
     }
     let nation = session.active_major_nation();
@@ -231,31 +186,28 @@ pub(in crate::ui::city) fn render_training(
     let budget = major
         .economy
         .available_diplomacy_budget(major.common.treasury);
-    ui.visible(view.paper_one, city.stockpile[ResourceKind::Paper] >= 1);
-    ui.visible(view.paper_two, city.stockpile[ResourceKind::Paper] >= 2);
-    ui.visible(view.money_one, budget >= 100);
-    ui.visible(view.money_two, budget >= 1_000);
-    ui.visible(view.untrained_available, production.low.min(strength) != 0);
-    ui.visible(
-        view.trained_available,
-        production.medium.min(strength / 2) != 0,
-    );
+    ui.visible(scene.pap1, city.stockpile[ResourceKind::Paper] >= 1);
+    ui.visible(scene.pap2, city.stockpile[ResourceKind::Paper] >= 2);
+    ui.visible(scene.mon1, budget >= 100);
+    ui.visible(scene.mon2, budget >= 1_000);
+    ui.visible(scene.untv, production.low.min(strength) != 0);
+    ui.visible(scene.trav, production.medium.min(strength / 2) != 0);
 }
 
 pub(in crate::ui::city) fn render_armory(
-    view: Single<Ref<ArmoryUi>>,
+    dialog: Single<(&generated::Armory9208, Ref<ArmoryUi>)>,
     session: Res<GameSession>,
     mut assets: RetailUiAssets,
     mut ui: CityUi,
 ) {
-    let view = view.into_inner();
+    let (scene, view) = dialog.into_inner();
     if !view.is_changed() && !session.is_changed() {
         return;
     }
     let normal_color = assets.palette_color(0xd2);
     let warning_color = assets.palette_color(0xcb);
     let nation = session.active_major_nation();
-    for (category, row) in &view.rows {
+    for (category, row) in armory_rows(scene) {
         row.render(
             &mut ui,
             category == view.selected,
@@ -294,7 +246,11 @@ pub(in crate::ui::city) fn render_armory(
         secondary_available.is_some_and(|available| available < spec.primary.per_unit()),
         major.common.treasury < i32::from(spec.cash_per_unit),
     ];
-    for ((entity, value), warning) in view.available.into_iter().zip(available).zip(warnings) {
+    for ((entity, value), warning) in [scene.ava0, scene.ava1, scene.ava2, scene.ava3]
+        .into_iter()
+        .zip(available)
+        .zip(warnings)
+    {
         ui.text(entity, value);
         ui.color(entity, if warning { warning_color } else { normal_color });
     }
@@ -312,8 +268,8 @@ pub(in crate::ui::city) fn render_armory(
             0x21
         },
     );
-    ui.text(view.unit, unit_name);
-    ui.text(view.description, description);
+    ui.text(scene.unit, unit_name);
+    ui.text(scene.desc, description);
     let costs = [
         1.to_string(),
         spec.primary.per_unit().to_string(),
@@ -322,7 +278,10 @@ pub(in crate::ui::city) fn render_armory(
             .unwrap_or_default(),
         format_currency(i32::from(spec.cash_per_unit)),
     ];
-    for (entity, cost) in view.costs.into_iter().zip(costs) {
+    for (entity, cost) in [scene.cos0, scene.cos1, scene.cos2, scene.cos3]
+        .into_iter()
+        .zip(costs)
+    {
         ui.text(entity, cost);
     }
     let [firepower, movement, range] = armory_ratings(order.unit_kind);
@@ -332,15 +291,18 @@ pub(in crate::ui::city) fn render_armory(
         range.to_string(),
         static_text,
     ];
-    for (entity, value) in view.stats.into_iter().zip(stats) {
+    for (entity, value) in [scene.sta0, scene.sta1, scene.sta2, scene.sta3]
+        .into_iter()
+        .zip(stats)
+    {
         ui.text(entity, value);
     }
     ui.image(
-        view.placard,
+        scene.plaq,
         assets.picture(order.unit_kind.armory_placard_picture()),
     );
-    ui.visible(view.costs[2], secondary.is_some());
-    ui.visible(view.available[2], secondary.is_some());
+    ui.visible(scene.cos2, secondary.is_some());
+    ui.visible(scene.ava2, secondary.is_some());
 }
 
 #[cfg(test)]

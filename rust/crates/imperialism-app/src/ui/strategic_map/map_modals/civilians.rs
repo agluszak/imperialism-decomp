@@ -1,20 +1,17 @@
 use super::*;
+use crate::ui::generated;
+use crate::ui::retail::SceneParts;
 
 pub(super) fn bind_civilian_ledger(
     In(root): In<Entity>,
     mut commands: Commands,
-    tree: RetailTree,
+    scenes: SceneParts<generated::Mapview3500>,
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
 ) {
-    let mut roster = RosterBuilder::new(&tree, root, CIVILIAN_LAYOUT);
-    spawn_roster_title(
-        &mut commands,
-        tree.view(root).find(fourcc!("DLOG")),
-        &assets,
-        0x2746,
-        0xa,
-    );
+    let scene = scenes.of(root);
+    let mut roster = RosterBuilder::new(scene, CIVILIAN_LAYOUT);
+    spawn_roster_title(&mut commands, scene.dlog, &assets, 0x2746, 0xa);
     let nation = session.game.turn().active_nation;
     for (_, unit) in session.game.civilian_units() {
         if unit.owner_nation() != nation {
@@ -87,22 +84,22 @@ pub(super) fn bind_civilian_ledger(
         );
         bind_dialog_choice(&mut commands, row, root);
     }
-    roster.bind(&mut commands, root, &tree, &assets);
+    roster.bind(&mut commands, root, scene, &assets);
 }
 
 pub(super) fn bind_civilian_report(
     In((root, unit)): In<(Entity, CivilianUnitId)>,
     mut commands: Commands,
-    tree: RetailTree,
+    scenes: SceneParts<generated::Mapview3012>,
     assets: RetailTextAssets,
     session: Res<GameSession>,
 ) {
-    for (tag, text, size) in [
-        (fourcc!("ttl0"), assets.ui_string(0x2724, 12), 14),
-        (fourcc!("ttl1"), assets.ui_string(0x2724, 13), 12),
-        (fourcc!("ttl2"), assets.ui_string(0x2724, 14), 12),
+    let scene = scenes.of(root);
+    for (entity, text, size) in [
+        (scene.ttl0, assets.ui_string(0x2724, 12), 14),
+        (scene.ttl1, assets.ui_string(0x2724, 13), 12),
+        (scene.ttl2, assets.ui_string(0x2724, 14), 12),
     ] {
-        let entity = tree.find(root, tag);
         let (font, layout, height, _) = assets.text_style(RetailTextStylePreset::built(size, 1));
         commands.entity(entity).insert((
             Text::new(text),
@@ -112,7 +109,7 @@ pub(super) fn bind_civilian_report(
             TextColor(assets.palette_color(0x5c)),
         ));
     }
-    let info = tree.find(root, fourcc!("info"));
+    let info = scene.info;
     commands
         .entity(info)
         .entry::<Node>()
@@ -131,8 +128,8 @@ pub(super) fn bind_civilian_report(
         TextColor(assets.palette_color(0x5c)),
         Pickable::IGNORE,
     ));
-    let okay = tree.find(root, fourcc!("okay"));
-    let cancel = tree.find(root, fourcc!("canc"));
+    let okay = scene.okay;
+    let cancel = scene.canc;
     commands.entity(cancel).observe(
         move |_: On<DialogChoice>, mut map: MapInteraction, mut session: ResMut<GameSession>| {
             if session.game.cancel_civilian_work_order(unit).is_ok() {
@@ -231,8 +228,6 @@ mod tests {
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn affordable_land_purchase_can_be_declined_without_issuing_an_order() -> anyhow::Result<()> {
-        use bevy::ecs::system::RunSystemOnce;
-
         let mut app = test_support::retail_app(AppState::StrategicMap)?;
         let mut parts = test_support::beginning_of_game_parts();
         let nation = parts.turn.active_nation;
@@ -262,13 +257,10 @@ mod tests {
         app.world_mut().flush();
         app.update();
         let world = app.world_mut();
-        let (root, cancel) = world
-            .run_system_once(
-                |tree: RetailTree, root: Single<Entity, With<ui::window::ModalWindow>>| {
-                    (*root, tree.find(*root, fourcc!("cncl")))
-                },
-            )
-            .unwrap();
+        let root = world
+            .query_filtered::<Entity, With<ui::window::ModalWindow>>()
+            .single(world)?;
+        let cancel = test_support::scene::<generated::Linger2020>(world).cncl;
         assert!(world.get::<InteractionDisabled>(cancel).is_none());
         assert!(world.get::<InheritedVisibility>(cancel).unwrap().get());
         world.trigger(Activate { entity: cancel });
@@ -282,8 +274,6 @@ mod tests {
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn report_keeps_an_order_until_cancellation_then_refunds_and_reselects_the_engineer()
     -> anyhow::Result<()> {
-        use bevy::ecs::system::RunSystemOnce;
-
         let mut app = test_support::retail_app(AppState::StrategicMap)?;
         let mut parts = test_support::beginning_of_game_parts();
         let nation = parts.turn.active_nation;
@@ -318,17 +308,12 @@ mod tests {
             app.world_mut().flush();
             app.update();
             let world = app.world_mut();
-            let (root, okay, cancel) = world
-                .run_system_once(
-                    |tree: RetailTree, root: Single<Entity, With<ui::window::ModalWindow>>| {
-                        (
-                            *root,
-                            tree.find(*root, fourcc!("okay")),
-                            tree.find(*root, fourcc!("canc")),
-                        )
-                    },
-                )
-                .unwrap();
+            let root = world
+                .query_filtered::<Entity, With<ui::window::ModalWindow>>()
+                .single(world)?;
+            let generated::Mapview3012 {
+                okay, canc: cancel, ..
+            } = test_support::scene(world);
             // Cancel also refunds the work. A covered or already answered
             // report must never apply that side effect.
             let first = if cancel_order { cancel } else { okay };

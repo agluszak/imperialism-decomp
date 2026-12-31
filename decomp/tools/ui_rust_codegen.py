@@ -8,7 +8,7 @@ import csv
 import json
 import re
 import subprocess
-from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from enum import Enum, auto
 from pathlib import Path
@@ -619,78 +619,212 @@ def _emit_components(node: Node, picture_ids: set[int]) -> list[str]:
 
 
 def _emit_children(
-    node: Node, picture_ids: set[int], shared: dict[Node, str], *, quantity: bool = False,
-) -> tuple[str, ...]:
+    node: Node, picture_ids: set[int], names: dict[Node, str],
+) -> list[str]:
     lines = []
     for index, child in enumerate(node.children):
         if index:
             lines[-1] += " --"
-        tag = "counter" if quantity and index == 0 else None
-        lines.extend(_emit_node(child, picture_ids, shared, tag))
-    return tuple(lines)
+        lines.extend(_emit_node(child, picture_ids, names))
+    return lines
 
 
-def _shared_lists(
-    families: dict[str, list[tuple[str, str, Node]]], picture_ids: set[int],
-) -> tuple[dict[Node, str], dict[str, list[str]]]:
-    # Compare ordered BSN after platform patches and picture resolution. The
-    # armory and university have an individually tagged counter in each row.
-    groups: dict[tuple[str, bool, tuple[str, ...]], list[tuple[str, Node]]] = {}
-    for family, scenes in families.items():
-        pending = [root for _, _, root in reversed(scenes)]
-        while pending:
-            node = pending.pop()
-            pending.extend(reversed(node.children))
-            if len(node.children) < 2:
+# Containers that recur across scenes always become a row struct, even in a
+# scene that holds only one of them, so screens can share their bindings.
+ROW_CLASSES = frozenset(("TIndustryCluster", "TRailCluster", "TTransportPicture"))
+MANAGEMENT_TOOLBAR = ("city", "dipl", "trad", "tran")
+
+# A row is named after its class unless several classes or shapes would collide.
+ROW_NAMES = {
+    ("bar", "left", "move_", "rght"): "OrderRow",
+    ("minu", "num", "numb", "plus"): "PictureQuantity",
+    ("minu", "numb", "plus"): "Quantity",
+    ("text",): "TransportCapacity",
+    ("left", "rght", "text"): "TransportRow",
+    ("left", "rght", "text", "valu"): "TransportMetalRow",
+    MANAGEMENT_TOOLBAR: "ManagementToolbar",
+}
+RUST_KEYWORDS = frozenset(("else", "enum", "impl", "loop", "move", "self", "type"))
+
+
+@dataclass
+class Parts:
+    """Typed handles for one tag scope. Rows nest; every other tag is unique."""
+
+    name: str
+    node: Node
+    fields: dict[str, Node | Parts]
+
+
+def _part_field(tag: str, container: str = "") -> str:
+    tag = tag.rstrip()
+    # A row repeats its own number in its children, as with `clu4` and `num4`.
+    if tag and container and tag[-1].isdigit() and tag[-1] == container.rstrip()[-1:]:
+        tag = tag[:-1]
+    field_name = "".join(
+        char if char.isalnum() else f"_{ord(char):02x}" for char in tag.lower()
+    )
+    if field_name[:1].isdigit():
+        field_name = f"n{field_name}"
+    return f"{field_name}_" if field_name in RUST_KEYWORDS else field_name
+
+
+def _tag_paths(scope: Node, rows: set[Node]) -> dict[str, list[tuple[Node, ...]]]:
+    """Paths below a scope, grouped by tag. Rows hide their descendants."""
+    paths: dict[str, list[tuple[Node, ...]]] = {}
+
+    def visit(path: tuple[Node, ...]) -> None:
+        for child in path[-1].children:
+            below = (*path, child)
+            paths.setdefault(child.tag, []).append(below)
+            if child not in rows:
+                visit(below)
+
+    visit((scope,))
+    return paths
+
+
+def _scope_rows(scope: Node) -> set[Node]:
+    """Find the containers that tell repeated tags apart."""
+    rows = {
+        path[-1]
+        for paths in _tag_paths(scope, set()).values()
+        for path in paths
+        if path[-1].class_name in ROW_CLASSES
+        or tuple(sorted(child.tag for child in path[-1].children)) == MANAGEMENT_TOOLBAR
+    }
+    while True:
+        found = set()
+        for paths in _tag_paths(scope, rows).values():
+            # Retail wraps some canvases in a second canvas with the same tag.
+            if len(paths) < 2 or any(
+                parent.tag == path[-1].tag for path in paths for parent in path[:-1]
+            ):
                 continue
-            match node.children:
-                case [
-                    Node(class_name="TPicture", children=[Node(tag="numb", children=[])]),
-                    Node(tag="minu", children=[]),
-                    Node(tag="plus", children=[]),
-                ]:
-                    quantity = True
-                case _ if all(not child.children for child in node.children):
-                    quantity = False
-                case _:
-                    continue
-            children = _emit_children(node, picture_ids, {}, quantity=quantity)
-            groups.setdefault((node.class_name, quantity, children), []).append((family, node))
+            depth = 0
+            while all(len(path) > depth + 1 for path in paths) and len(
+                {path[depth] for path in paths}
+            ) == 1:
+                depth += 1
+            found.update(path[depth] for path in paths if depth < len(path) - 1)
+        if found <= rows:
+            return rows
+        rows |= found
 
-    calls = {}
-    definitions: dict[str, list[str]] = {}
-    variants: Counter[str] = Counter()
-    for (cls, quantity, children), uses in groups.items():
-        if len(uses) < 2:
-            continue
-        owners = {family for family, _ in uses}
-        module = owners.pop() if len(owners) == 1 else "mod"
-        stem = "quantity_controls" if quantity else re.sub(
-            r"(?<!^)(?=[A-Z])", "_", cls.removeprefix("T")
-        ).lower()
-        variants[stem] += 1
-        name = f"{stem}_{variants[stem]}"
-        parameter = "counter: FourCc" if quantity else ""
-        body = definitions.setdefault(module, [])
-        body += ["#[rustfmt::skip]", f"fn {name}({parameter}) -> impl SceneList {{", "    bsn_list! {"]
-        body.extend(f"        {line}" for line in children)
-        body += ["    }", "}", ""]
-        for _, node in uses:
-            argument = f"fourcc!({_rust_str(node.children[0].tag)})" if quantity else ""
-            calls[node] = f"{name}({argument})"
-    return calls, definitions
+
+def scene_parts(name: str, root: Node) -> Parts:
+    def scope_parts(scope: Node, name: str) -> Parts:
+        rows = _scope_rows(scope)
+        fields: dict[str, Node | Parts] = {}
+        tags = _tag_paths(scope, rows)
+        if scope is root:
+            tags.setdefault(root.tag, []).append((root,))
+        for tag, paths in tags.items():
+            # A repeated sibling tag cannot identify a control, and `base` is only
+            # the oversized canvas around a screen.
+            if len(paths) > 1 or tag == "base":
+                continue
+            node = paths[0][-1]
+            field_name = _part_field(tag.strip() or "blank", "" if scope is root else scope.tag)
+            if field_name in fields:
+                raise ValueError(f"{name}: tags collide as {field_name}")
+            fields[field_name] = scope_parts(node, "") if node in rows else node
+        if not name:
+            name = ROW_NAMES.get(tuple(sorted(fields)), scope.class_name.removeprefix("T"))
+        return Parts(name, scope, fields)
+
+    return scope_parts(root, "".join(part.capitalize() for part in name.split("_")))
+
+
+def all_scene_parts(scenes: list[tuple[str, str, Node]]) -> dict[str, Parts]:
+    """Variants of one screen with the same controls share the first one's type."""
+    by_controls: dict[tuple[str, ...], str] = {}
+    by_scene = {}
+    for name, _, root in scenes:
+        parts = scene_parts(name, root)
+        controls = tuple(sorted(
+            f"{field}:{part.name if isinstance(part, Parts) else ''}"
+            for field, part in parts.fields.items()
+        ))
+        parts.name = by_controls.setdefault(controls, parts.name)
+        by_scene[name] = parts
+    return by_scene
+
+
+def _node_names(parts: Parts, prefix: str = "") -> dict[Node, str]:
+    names = {} if prefix == "" else {parts.node: prefix}
+    for field_name, part in parts.fields.items():
+        path = f"{prefix}_{field_name}" if prefix else field_name
+        if isinstance(part, Parts):
+            names |= _node_names(part, path)
+        else:
+            names[part] = path
+    return names
+
+
+def _emit_parts(parts: Parts, names: dict[Node, str], *, row: bool = False) -> list[str]:
+    fields = [f"node: #{names[parts.node]}"] if row else []
+    lines = [f"{parts.name} {{"]
+    for field_name, part in parts.fields.items():
+        if isinstance(part, Parts):
+            inner = _emit_parts(part, names, row=True)
+            fields.append(" ".join([f"{field_name}:", *(line.strip() for line in inner)]))
+        else:
+            fields.append(f"{field_name}: #{names[part]}")
+    for field_text in fields:
+        if len(lines) == 1 or len(lines[-1]) + len(field_text) > 88:
+            lines.append(f"    {field_text},")
+        else:
+            lines[-1] += f" {field_text},"
+    return [*lines, "}"]
+
+
+def _parts_struct(parts: Parts, *, scene: bool) -> list[str]:
+    derives = "Component, FromTemplate, Clone, Copy" if scene else "FromTemplate, Clone, Copy"
+    fields = [] if scene else ["node: Entity"]
+    fields += [
+        f"{name}: {part.name if isinstance(part, Parts) else 'Entity'}"
+        for name, part in (parts.fields.items() if scene else sorted(parts.fields.items()))
+    ]
+    return [
+        f"#[derive({derives})]",
+        f"pub struct {parts.name} {{",
+        *(f"    pub {field}," for field in fields),
+        "}",
+        "",
+    ]
+
+
+def _row_structs(scenes: Iterable[Parts]) -> list[str]:
+    structs: dict[str, list[str]] = {}
+    pending = list(scenes)
+    while pending:
+        for part in pending.pop().fields.values():
+            if not isinstance(part, Parts):
+                continue
+            pending.append(part)
+            struct = _parts_struct(part, scene=False)
+            if structs.setdefault(part.name, struct) != struct:
+                raise ValueError(f"several row shapes are named {part.name}")
+    return [line for name in sorted(structs) for line in structs[name]]
 
 
 def _emit_node(
-    node: Node, picture_ids: set[int], shared: dict[Node, str], tag: str | None = None,
+    node: Node, picture_ids: set[int], names: dict[Node, str],
 ) -> list[str]:
     x, y, w, h = node.geometry
-    tag = tag or f"fourcc!({_rust_str(node.tag)})"
-    lines = [f"@retail_node({tag}, {x}, {y}, {w}, {h})"]
+    name = f"#{names[node]} " if node in names else ""
+    lines = [f"{name}@retail_node({x}, {y}, {w}, {h})"]
     if node.insets and any(node.insets):
         left, top, right, bottom = node.insets
         lines[0] += f" @retail_padding({left}, {top}, {right}, {bottom})"
-    for component in _emit_components(node, picture_ids):
+    components = _emit_components(node, picture_ids)
+    if node.class_name == "TTransportPicture":
+        gauge = "transport_capacity_gauge" if node.tag == "tota" else "transport_allocation_gauge"
+        components.append(f"@{gauge}({x})")
+    elif _is_captioned_floating_window(node):
+        components.append("@captioned_window()")
+    for component in components:
         if len(lines[-1]) + len(component) < 88:
             lines[-1] += f" {component}"
         else:
@@ -698,23 +832,11 @@ def _emit_node(
 
     if node.class_name in ATOMIC_CLASSES and node.children:
         raise ValueError(f"{node.tag}: atomic class {node.class_name} cannot have children")
-    if node.class_name == "TTransportPicture":
-        gauge = "transport_capacity_gauge" if node.tag == "tota" else "transport_allocation_gauge"
-        prefix = f"@{gauge}({x}, "
-    elif _is_captioned_floating_window(node):
-        prefix = "@captioned_window("
-    elif node.children:
-        prefix = ""
-    else:
-        return lines
-
-    if call := shared.get(node):
-        lines.append(f"{prefix}{call})" if prefix else f"Children [{{{call}}}]")
-    else:
-        children = _emit_children(node, picture_ids, shared)
-        lines.append(f"{prefix}bsn_list! {{" if prefix else "Children [")
-        lines.extend(f"    {line}" for line in children)
-        lines.append("})" if prefix else "]")
+    # Widget scenes add their private children first. BSN appends these to them.
+    if node.children:
+        lines.append("Children [")
+        lines.extend(f"    {line}" for line in _emit_children(node, picture_ids, names))
+        lines.append("]")
     return lines
 
 
@@ -736,8 +858,7 @@ def _scene_family(view_name: str) -> str:
 
 
 def _render_family(
-    scenes: list[tuple[str, str, Node]], picture_ids: set[int],
-    shared: dict[Node, str], definitions: list[str],
+    scenes: list[tuple[str, str, Node]], picture_ids: set[int], scene_controls: dict[str, Parts],
 ) -> str:
     body = [
         "// @generated by tools.ui_rust_codegen. Do not edit by hand.",
@@ -745,16 +866,28 @@ def _render_family(
         "",
     ]
     for fn, view_name, root in scenes:
-        body += ["#[rustfmt::skip]", f"pub fn {fn}() -> impl Scene {{"]
+        parts = scene_controls[fn]
+        names = _node_names(parts)
+        # A shared type belongs to the scene that supplied its name.
+        if parts.name == scene_parts(fn, root).name:
+            body += _parts_struct(parts, scene=True)
+        body += [
+            "#[rustfmt::skip]",
+            f"pub fn {fn}() -> impl Scene {{",
+            "    bsn! {",
+        ]
+        scene = _emit_parts(parts, names)
+        node = _emit_node(root, picture_ids, names)
         if _is_captioned_floating_window(root):
-            body += ["    bsn! {", f"        RetailScene({_rust_str(view_name)})"]
-            closing = "    }"
+            scene = [*scene, *node]
         else:
-            body.append(f"    retail_view({_rust_str(view_name)}, bsn! {{")
-            closing = "    })"
-        body.extend(f"        {line}" for line in _emit_node(root, picture_ids, shared))
-        body += [closing, "}", ""]
-    return "\n".join(body + definitions)
+            scene = [
+                f"@retail_view({_rust_str(view_name)})", *scene,
+                "Children [", *(f"    {line}" for line in node), "]",
+            ]
+        body.extend(f"        {line}" for line in scene)
+        body += ["    }", "}", ""]
+    return "\n".join(body)
 
 
 def render(scenes: list[tuple[str, str, Node]], picture_ids: set[int]) -> dict[str, str]:
@@ -762,7 +895,6 @@ def render(scenes: list[tuple[str, str, Node]], picture_ids: set[int]) -> dict[s
     for scene in scenes:
         families.setdefault(_scene_family(scene[1]), []).append(scene)
 
-    shared, definitions = _shared_lists(families, picture_ids)
     family_names = sorted(families)
     index_lines = [
         "// @generated by tools.ui_rust_codegen. Do not edit by hand.",
@@ -775,7 +907,6 @@ def render(scenes: list[tuple[str, str, Node]], picture_ids: set[int]) -> dict[s
         "use bevy::prelude::*;",
         "use bevy::ui::{Checked, InteractionDisabled, RelativeCursorPosition};",
         "use bevy::ui_widgets::{Button, Checkbox, RadioButton, RadioGroup, ScrollArea};",
-        "use imperialism_formats::{FourCc, fourcc};",
         "",
     ]
     for family in family_names:
@@ -786,13 +917,11 @@ def render(scenes: list[tuple[str, str, Node]], picture_ids: set[int]) -> dict[s
     index_lines.extend(
         ["", "pub const LOGICAL_RESOLUTION: [u32; 2] = [640, 480];", ""]
     )
-
-    index_lines.extend(definitions.get("mod", []))
+    controls = all_scene_parts(scenes)
+    index_lines.extend(_row_structs(controls.values()))
     outputs = {"mod.rs": "\n".join(index_lines)}
     for family in family_names:
-        outputs[f"{family}.rs"] = _render_family(
-            families[family], picture_ids, shared, definitions.get(family, [])
-        )
+        outputs[f"{family}.rs"] = _render_family(families[family], picture_ids, controls)
     return outputs
 
 

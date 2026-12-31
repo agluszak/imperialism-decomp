@@ -1,7 +1,7 @@
 use crate::ui::generated;
 use crate::ui::hover_help::bind_hover_help_texts;
-use crate::ui::random_setup_map::{RandomSetupMapView, bind_random_setup_map, render_map_preview};
-use crate::ui::retail::{RetailTree, RetailUiAssets, retail_built_text_style, retail_text_shadow};
+use crate::ui::random_setup_map::{bind_random_setup_map, render_map_preview};
+use crate::ui::retail::{RetailUiAssets, SceneParts, retail_built_text_style, retail_text_shadow};
 use crate::ui::satellite_preview::SetupMap;
 use crate::ui::session::{
     GameCatalog, ScreenAction, TurnNavigation, bind_screen_action, screen_accepts_input,
@@ -20,7 +20,6 @@ use bevy::text::{EditableText, TextCursorStyle};
 use bevy::ui::{Checked, InteractionDisabled};
 use bevy::ui_widgets::{RadioButton, SelectAllOnFocus, radio_self_update};
 use imperialism_core::*;
-use imperialism_formats::{OKAY, fourcc};
 
 const PLANET_SEED_MAX_CHARS: usize = 32;
 /// Retail country-name edit limit used by Random Setup (`coun`).
@@ -90,9 +89,6 @@ impl RandomPlanet {
 }
 
 #[derive(Component)]
-struct RandomSetupRoot;
-
-#[derive(Component)]
 struct CountryNameField;
 
 #[derive(Component)]
@@ -116,7 +112,7 @@ impl Plugin for RandomSetupPlugin {
                 .run_if(in_state(AppState::RandomSetup))
                 .run_if(
                     resource_exists_and_changed::<RandomPlanet>
-                        .or_eager(any_match_filter::<Added<RandomSetupMapView>>),
+                        .or_eager(any_match_filter::<Added<generated::Startup1501>>),
                 ),
         )
         .add_systems(OnExit(AppState::RandomSetup), finish_random_setup_step)
@@ -148,19 +144,19 @@ fn enter_random_setup(mut commands: Commands) {
     let root = commands.spawn_scene(generated::startup_1501()).id();
     commands
         .entity(root)
-        .insert((RandomSetupRoot, DespawnOnExit(AppState::RandomSetup)));
+        .insert(DespawnOnExit(AppState::RandomSetup));
 }
 
 fn bind_random_setup(
     mut commands: Commands,
-    root: Single<Entity, Added<RandomSetupRoot>>,
-    tree: RetailTree,
+    scene: Single<&generated::Startup1501, Added<generated::Startup1501>>,
     mut nodes: Query<&mut Node>,
     planet: Option<Res<RandomPlanet>>,
     names: Res<RandomGameNamesResource>,
     prefs: Res<GamePreferences>,
     mut assets: RetailUiAssets,
 ) {
+    let scene = *scene;
     let name_nation = names.0.name_nation;
     let fallback = planet.is_none().then(|| {
         let (planet, country) = RandomPlanet::from_seed(super::session::clock_seed(), name_nation);
@@ -172,34 +168,32 @@ fn bind_random_setup(
         .as_deref()
         .or(fallback.as_deref())
         .unwrap_or_default();
-    bind_random_setup_controls(&mut commands, *root, &tree, &prefs, country, name_nation);
-    bind_random_setup_labels(&mut commands, *root, &tree, &mut nodes, &mut assets);
-    bind_random_setup_map(&mut commands, *root, &tree, &mut assets);
-    bind_random_setup_hover_help(&mut commands, *root, &tree, &mut assets);
+    bind_random_setup_controls(&mut commands, scene, &prefs, country, name_nation);
+    bind_random_setup_labels(&mut commands, scene, &mut nodes, &mut assets);
+    bind_random_setup_map(&mut commands, scene, &mut assets);
+    bind_random_setup_hover_help(&mut commands, scene, &mut assets);
 }
 
 /// Attach screen meanings only; Bevy widget semantics come from generated components.
 fn bind_random_setup_controls(
     commands: &mut Commands,
-    root: Entity,
-    tree: &RetailTree,
+    scene: &generated::Startup1501,
     prefs: &GamePreferences,
     initial_country: &str,
     name_nation: NationId,
 ) {
-    for tag in [fourcc!("diff"), fourcc!("name")] {
+    for control in [scene.diff, scene.name] {
         commands
-            .entity(tree.find(root, tag))
+            .entity(control)
             .observe(radio_self_update.run_if(screen_accepts_input()));
     }
-    for (tag, difficulty) in [
-        (fourcc!("dif0"), Difficulty::Introductory),
-        (fourcc!("dif1"), Difficulty::Easy),
-        (fourcc!("dif2"), Difficulty::Normal),
-        (fourcc!("dif3"), Difficulty::Hard),
-        (fourcc!("dif4"), Difficulty::NighOnImpossible),
+    for (entity, difficulty) in [
+        (scene.dif0, Difficulty::Introductory),
+        (scene.dif1, Difficulty::Easy),
+        (scene.dif2, Difficulty::Normal),
+        (scene.dif3, Difficulty::Hard),
+        (scene.dif4, Difficulty::NighOnImpossible),
     ] {
-        let entity = tree.find(root, tag);
         let mut entity_commands = commands.entity(entity);
         entity_commands.insert((Pickable::default(), SetupDifficulty(difficulty)));
         if prefs.setup_difficulty() == difficulty {
@@ -209,11 +203,10 @@ fn bind_random_setup_controls(
         }
     }
 
-    for (tag, localized) in [
-        (fourcc!("hist"), NationNameMode::Historical),
-        (fourcc!("rand"), NationNameMode::Random),
+    for (entity, localized) in [
+        (scene.hist, NationNameMode::Historical),
+        (scene.rand, NationNameMode::Random),
     ] {
-        let entity = tree.find(root, tag);
         let mut entity_commands = commands.entity(entity);
         entity_commands.insert((Pickable::default(), SetupNameMode(localized)));
         if prefs.name_mode() == localized {
@@ -223,7 +216,7 @@ fn bind_random_setup_controls(
         }
     }
 
-    let country = tree.find(root, fourcc!("coun"));
+    let country = scene.coun;
     commands.entity(country).insert((
         CountryNameField,
         SelectAllOnFocus,
@@ -241,18 +234,14 @@ fn bind_random_setup_controls(
         },
     ));
 
-    let cancel = tree.find(root, fourcc!("cncl"));
-    let key = tree.find(root, fourcc!("key "));
+    let cancel = scene.cncl;
+    let key = scene.key;
     commands.entity(cancel).remove::<InteractionDisabled>();
     commands.entity(key).remove::<InteractionDisabled>();
-    bind_screen_action(commands, tree.find(root, OKAY), accept_random_setup);
+    bind_screen_action(commands, scene.okay, accept_random_setup);
     bind_screen_action(commands, cancel, cancel_random_setup);
     bind_screen_action(commands, key, open_planet_seed_dialog);
-    bind_screen_action(
-        commands,
-        tree.find(root, fourcc!("glob")),
-        on_random_setup_globe(name_nation),
-    );
+    bind_screen_action(commands, scene.glob, on_random_setup_globe(name_nation));
 }
 
 fn cancel_random_setup(_: On<ScreenAction>, mut next: ResMut<NextState<AppState>>) {
@@ -261,26 +250,24 @@ fn cancel_random_setup(_: On<ScreenAction>, mut next: ResMut<NextState<AppState>
 
 fn bind_random_setup_labels(
     commands: &mut Commands,
-    root: Entity,
-    tree: &RetailTree,
+    scene: &generated::Startup1501,
     nodes: &mut Query<&mut Node>,
     assets: &mut RetailUiAssets,
 ) {
     // TSetupRandomMapPicture::DoPostCreate overwrites Mac STR# captions from
     // the Windows string tables and frames the two TRadioTextCluster groups.
-    for (tag, group, index) in [
-        (fourcc!("tcou"), 0x2737, 0x1e),
-        (fourcc!("dift"), 0x2758, 2),
-        (fourcc!("tnam"), 0x2758, 3),
-        (fourcc!("hist"), 0x2758, 4),
-        (fourcc!("rand"), 0x2758, 5),
-        (fourcc!("dif0"), 0x2737, 0x0e),
-        (fourcc!("dif1"), 0x2737, 0x0f),
-        (fourcc!("dif2"), 0x2737, 0x10),
-        (fourcc!("dif3"), 0x2737, 0x11),
-        (fourcc!("dif4"), 0x2737, 0x12),
+    for (entity, group, index) in [
+        (scene.tcou, 0x2737, 0x1e),
+        (scene.dift, 0x2758, 2),
+        (scene.tnam, 0x2758, 3),
+        (scene.hist, 0x2758, 4),
+        (scene.rand, 0x2758, 5),
+        (scene.dif0, 0x2737, 0x0e),
+        (scene.dif1, 0x2737, 0x0f),
+        (scene.dif2, 0x2737, 0x10),
+        (scene.dif3, 0x2737, 0x11),
+        (scene.dif4, 0x2737, 0x12),
     ] {
-        let entity = tree.find(root, tag);
         commands
             .entity(entity)
             .insert((Text::new(assets.ui_string(group, index)), Label));
@@ -290,32 +277,23 @@ fn bind_random_setup_labels(
         offset: Vec2::new(-1.0, -1.0),
         color: assets.palette_color(0x28),
     };
-    for tag in [fourcc!("tcou"), fourcc!("dift"), fourcc!("tnam")] {
-        commands
-            .entity(tree.find(root, tag))
-            .insert((title_color, title_shadow));
+    for control in [scene.tcou, scene.dift, scene.tnam] {
+        commands.entity(control).insert((title_color, title_shadow));
     }
     let option_color = TextColor(assets.palette_color(0xd2));
     let option_shadow = TextShadow {
         offset: Vec2::new(-1.0, -1.0),
         color: assets.palette_color(0x28),
     };
-    for tag in [
-        fourcc!("hist"),
-        fourcc!("rand"),
-        fourcc!("dif0"),
-        fourcc!("dif1"),
-        fourcc!("dif2"),
-        fourcc!("dif3"),
-        fourcc!("dif4"),
+    for control in [
+        scene.hist, scene.rand, scene.dif0, scene.dif1, scene.dif2, scene.dif3, scene.dif4,
     ] {
         commands
-            .entity(tree.find(root, tag))
+            .entity(control)
             .insert((option_color, option_shadow));
     }
     let frame = BorderColor::all(assets.palette_color(RADIO_CLUSTER_FRAME_PALETTE));
-    for tag in [fourcc!("diff"), fourcc!("name")] {
-        let entity = tree.find(root, tag);
+    for entity in [scene.diff, scene.name] {
         nodes
             .get_mut(entity)
             .expect("random-setup radio cluster has Node")
@@ -326,30 +304,27 @@ fn bind_random_setup_labels(
 
 fn bind_random_setup_hover_help(
     commands: &mut Commands,
-    root: Entity,
-    tree: &RetailTree,
+    scene: &generated::Startup1501,
     assets: &mut RetailUiAssets,
 ) {
     // HoverHelpBar + recovered hot! style come from codegen / Windows deltas.
     let cancel = assets.ui_string(0x2737, 0x14);
     bind_hover_help_texts(
         commands,
-        root,
-        tree,
         [
-            (fourcc!("main"), String::new()),
-            (fourcc!("key "), String::new()),
-            (fourcc!("stuf"), String::new()),
-            (fourcc!("name"), assets.ui_string(0x2758, 0x1e)),
-            (fourcc!("glob"), assets.ui_string(0x2737, 0x13)),
-            (fourcc!("canc"), cancel.clone()),
-            (fourcc!("cncl"), cancel),
-            (OKAY, assets.ui_string(0x2737, 0x15)),
-            (fourcc!("map "), assets.ui_string(0x2758, 0x13)),
-            (fourcc!("diff"), assets.ui_string(0x2737, 0x17)),
-            (fourcc!("coun"), assets.ui_string(0x2737, 0x1a)),
-            (fourcc!("flag"), assets.ui_string(0x2737, 0x1b)),
-            (fourcc!("coat"), assets.ui_string(0x2737, 0x1c)),
+            (scene.main, String::new()),
+            (scene.key, String::new()),
+            (scene.stuf, String::new()),
+            (scene.name, assets.ui_string(0x2758, 0x1e)),
+            (scene.glob, assets.ui_string(0x2737, 0x13)),
+            (scene.canc, cancel.clone()),
+            (scene.cncl, cancel),
+            (scene.okay, assets.ui_string(0x2737, 0x15)),
+            (scene.map, assets.ui_string(0x2758, 0x13)),
+            (scene.diff, assets.ui_string(0x2737, 0x17)),
+            (scene.coun, assets.ui_string(0x2737, 0x1a)),
+            (scene.flag, assets.ui_string(0x2737, 0x1b)),
+            (scene.coat, assets.ui_string(0x2737, 0x1c)),
         ],
     );
 }
@@ -419,14 +394,15 @@ struct CountryForms {
 fn bind_country_form_dialog(
     In((root, CountryForms { mut country, forms })): In<(Entity, CountryForms)>,
     retail: Res<crate::RetailAssetsResource>,
-    tree: RetailTree,
+    scenes: SceneParts<generated::Startup966>,
     mut nodes: Query<&mut Node>,
     mut commands: Commands,
 ) {
+    let scene = scenes.of(root);
     commands
-        .entity(tree.find(root, fourcc!("ques")))
+        .entity(scene.ques)
         .insert(Text::new(retail.get_string(0x2737, 0x34)));
-    let group = tree.find(root, fourcc!("form"));
+    let group = scene.form;
     nodes.get_mut(group).expect("country form cluster").border = UiRect::all(px(1));
     commands
         .entity(group)
@@ -455,7 +431,7 @@ fn bind_country_form_dialog(
             option.insert((Checked, AutoFocus));
         }
     }
-    let okay = tree.find(root, OKAY);
+    let okay = scene.okay;
     bind_dialog_choice(&mut commands, okay, root);
     commands.entity(okay).observe(
         move |_: On<DialogChoice>,
@@ -505,10 +481,11 @@ fn open_planet_seed_dialog(_: On<ScreenAction>, mut commands: Commands) {
 fn bind_planet_seed_dialog(
     In(root): In<Entity>,
     mut commands: Commands,
-    tree: RetailTree,
+    scenes: SceneParts<generated::Linger954>,
     planet: Res<RandomPlanet>,
 ) {
-    let plan = tree.find(root, fourcc!("plan"));
+    let scene = scenes.of(root);
+    let plan = scene.plan;
     commands.entity(plan).insert((
         SelectAllOnFocus,
         AutoFocus,
@@ -519,7 +496,7 @@ fn bind_planet_seed_dialog(
         },
     ));
 
-    let okay = tree.find(root, OKAY);
+    let okay = scene.okay;
     bind_dialog_choice(&mut commands, okay, root);
     commands.entity(okay).insert(TabIndex(1)).observe(
         move |_: On<DialogChoice>,
@@ -539,44 +516,61 @@ fn bind_planet_seed_dialog(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::retail::RetailTag;
+    use crate::ui::test_support;
 
     use bevy::ui_widgets::{Activate, RadioGroup, ValueChange};
 
-    fn tagged(world: &mut World, tag: imperialism_formats::FourCc) -> Entity {
-        world
-            .query::<(Entity, &RetailTag)>()
-            .iter(world)
-            .find_map(|(id, found)| (found.0 == tag).then_some(id))
-            .expect("fixture tag")
+    fn setup(world: &mut World) -> generated::Startup1501 {
+        test_support::scene(world)
     }
 
     fn spawn_binding_fixture(mut commands: Commands) {
-        let root = commands.spawn((RandomSetupRoot, Node::default())).id();
-        for (group, tags) in [
-            (
-                fourcc!("diff"),
-                &["dif0", "dif1", "dif2", "dif3", "dif4"][..],
-            ),
-            (fourcc!("name"), &["hist", "rand"][..]),
-        ] {
-            let group = commands
-                .spawn((RetailTag(group), RadioGroup, ChildOf(root)))
-                .id();
-            for tag in tags {
-                commands.spawn((
-                    RetailTag(imperialism_formats::FourCc::new(tag)),
-                    RadioButton,
-                    ChildOf(group),
-                ));
+        let root = commands.spawn(Node::default()).id();
+        let scene = test_support::plain_scene!(
+            commands,
+            root,
+            Startup1501 {
+                main,
+                hot_21,
+                stuf,
+                map,
+                tcou,
+                flag,
+                coun,
+                okay,
+                diff,
+                dif0,
+                dif1,
+                dif2,
+                dif3,
+                dif4,
+                dift,
+                tnam,
+                name,
+                hist,
+                rand,
+                key,
+                auto,
+                canc,
+                cncl,
+                coat,
+                glob,
             }
-        }
-        for tag in ["coun", "okay", "cncl", "glob", "key "] {
-            commands.spawn((
-                RetailTag(imperialism_formats::FourCc::new(tag)),
-                Node::default(),
-                ChildOf(root),
-            ));
+        );
+        for (group, options) in [
+            (
+                scene.diff,
+                &[scene.dif0, scene.dif1, scene.dif2, scene.dif3, scene.dif4][..],
+            ),
+            (scene.name, &[scene.hist, scene.rand][..]),
+        ] {
+            commands
+                .entity(group)
+                .insert(RadioGroup)
+                .add_children(options);
+            for &option in options {
+                commands.entity(option).insert(RadioButton);
+            }
         }
     }
 
@@ -592,13 +586,11 @@ mod tests {
                 (
                     spawn_binding_fixture,
                     |mut commands: Commands,
-                     root: Single<Entity, Added<RandomSetupRoot>>,
-                     tree: RetailTree,
+                     scene: Single<&generated::Startup1501>,
                      prefs: Res<GamePreferences>| {
                         bind_random_setup_controls(
                             &mut commands,
-                            *root,
-                            &tree,
+                            *scene,
                             &prefs,
                             prefs.country_name.as_deref().unwrap(),
                             NationId::new(6),
@@ -610,10 +602,13 @@ mod tests {
         app.update();
 
         let world = app.world_mut();
-        let hard = tagged(world, fourcc!("dif3"));
-        let easy = tagged(world, fourcc!("dif1"));
-        let group = tagged(world, fourcc!("diff"));
-        let random = tagged(world, fourcc!("rand"));
+        let generated::Startup1501 {
+            dif3: hard,
+            dif1: easy,
+            diff: group,
+            rand: random,
+            ..
+        } = setup(world);
         assert!(world.entity(hard).contains::<RadioButton>());
         assert!(world.entity(hard).contains::<Checked>());
         // The native radio widget notifies both the button and its group.
@@ -640,7 +635,7 @@ mod tests {
         assert!(!world.entity(hard).contains::<Checked>());
         assert!(world.entity(random).contains::<Checked>());
 
-        let country = tagged(world, fourcc!("coun"));
+        let country = setup(world).coun;
         let field = world.get::<EditableText>(country).unwrap();
         assert_eq!(field.value(), "Country");
         assert_eq!(field.max_characters, Some(COUNTRY_NAME_MAX_CHARS));
@@ -674,8 +669,6 @@ mod tests {
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn repeated_planet_key_opens_one_bound_dialog_and_blocks_later_controls() -> anyhow::Result<()>
     {
-        use bevy::ecs::system::RunSystemOnce;
-
         let mut app = seeded_setup_app()?;
         let initial_seed = app
             .world()
@@ -686,15 +679,8 @@ mod tests {
         app.add_plugins(RandomSetupPlugin);
         app.update();
         let world = app.world_mut();
-        let controls = [
-            fourcc!("key "),
-            fourcc!("key "),
-            fourcc!("glob"),
-            fourcc!("cncl"),
-            OKAY,
-        ]
-        .map(|tag| tagged(world, tag));
-        for entity in controls {
+        let scene = setup(world);
+        for entity in [scene.key, scene.key, scene.glob, scene.cncl, scene.okay] {
             world.trigger(Activate { entity });
         }
         world.flush();
@@ -712,11 +698,7 @@ mod tests {
         let root = world
             .query_filtered::<Entity, With<crate::ui::window::ModalWindow>>()
             .single(world)?;
-        let (plan, okay) = world
-            .run_system_once(move |tree: RetailTree| {
-                (tree.find(root, fourcc!("plan")), tree.find(root, OKAY))
-            })
-            .unwrap();
+        let generated::Linger954 { plan, okay, .. } = test_support::scene(world);
         assert_eq!(
             world.get::<EditableText>(plan).unwrap().value(),
             initial_seed.as_str()
@@ -749,8 +731,9 @@ mod tests {
         world.flush();
         app.update();
         let world = app.world_mut();
-        let group = tagged(world, fourcc!("form"));
-        let okay = tagged(world, OKAY);
+        let generated::Startup966 {
+            form: group, okay, ..
+        } = test_support::scene(world);
         let options = world.get::<Children>(group).unwrap();
         let (first, second) = (options[0], options[1]);
         assert_eq!(world.get::<CountryForm>(first).unwrap().0, 'A');
@@ -801,7 +784,7 @@ mod tests {
         app.add_plugins(RandomSetupPlugin);
         app.update();
         let world = app.world_mut();
-        let okay = tagged(world, OKAY);
+        let okay = setup(world).okay;
         world.trigger(Activate { entity: okay });
         app.update();
         assert_eq!(
@@ -819,7 +802,7 @@ mod tests {
             .resource_mut::<NextState<AppState>>()
             .set(AppState::RandomSetup);
         app.update();
-        let field = tagged(app.world_mut(), fourcc!("coun"));
+        let field = setup(app.world_mut()).coun;
         assert_eq!(
             app.world().get::<EditableText>(field).unwrap().value(),
             expected.as_str()
@@ -893,14 +876,16 @@ mod tests {
         app.update();
 
         let screen = |app: &App| *app.world().resource::<State<AppState>>().get();
-        let press = |app: &mut App, tag| {
-            let entity = tagged(app.world_mut(), tag);
+        let press = |app: &mut App, control: fn(&mut World) -> Entity| {
+            let entity = control(app.world_mut());
             app.world_mut().trigger(Activate { entity });
             app.update();
         };
         assert_eq!(screen(&app), AppState::MainMenu);
         app.insert_resource(RandomPlanet::from_seed(1, NationId::new(6)).0);
-        press(&mut app, fourcc!("rand"));
+        press(&mut app, |w| {
+            test_support::scene::<generated::Startup1500>(w).rand
+        });
         assert_eq!(screen(&app), AppState::RandomSetup);
         let preview = app
             .world()
@@ -908,14 +893,14 @@ mod tests {
             .unwrap()
             .last_changed();
         // Replace the widget value directly, without any text-change notification.
-        let country = tagged(app.world_mut(), fourcc!("coun"));
+        let country = setup(app.world_mut()).coun;
         app.world_mut()
             .entity_mut(country)
             .insert(EditableText::new("Atlantis"));
-        let difficulty = tagged(app.world_mut(), fourcc!("diff"));
-        let normal = tagged(app.world_mut(), fourcc!("dif2"));
-        let names = tagged(app.world_mut(), fourcc!("name"));
-        let random = tagged(app.world_mut(), fourcc!("rand"));
+        let difficulty = setup(app.world_mut()).diff;
+        let normal = setup(app.world_mut()).dif2;
+        let names = setup(app.world_mut()).name;
+        let random = setup(app.world_mut()).rand;
         for (source, value) in [(difficulty, normal), (names, random)] {
             app.world_mut().trigger(ValueChange {
                 source,
@@ -925,8 +910,8 @@ mod tests {
         }
         // A late globe or cancel activation belongs to the retiring setup.
         // Changing the planet here would detach the draft from this game.
-        for tag in [OKAY, fourcc!("glob"), fourcc!("cncl")] {
-            let entity = tagged(app.world_mut(), tag);
+        let scene = setup(app.world_mut());
+        for entity in [scene.okay, scene.glob, scene.cncl] {
             app.world_mut().trigger(Activate { entity });
         }
         app.update();
@@ -937,16 +922,30 @@ mod tests {
         assert_eq!(saved.name_mode(), NationNameMode::Random);
         assert!(!saved.automatic_help());
         // The intro owns input until its confirmation.
-        press(&mut app, fourcc!("canc"));
+        press(&mut app, |w| {
+            test_support::scene::<generated::Startup952>(w).canc
+        });
         assert_eq!(screen(&app), AppState::CitySite);
-        press(&mut app, OKAY);
-        press(&mut app, fourcc!("quer"));
-        press(&mut app, fourcc!("char"));
+        press(&mut app, |w| {
+            test_support::scene::<generated::Linger2020>(w).okay
+        });
+        press(&mut app, |w| {
+            test_support::scene::<generated::Startup952>(w).quer
+        });
+        press(&mut app, |w| {
+            test_support::scene::<generated::Linger4122>(w).char
+        });
         assert_eq!(screen(&app), AppState::GameStatus);
-        press(&mut app, fourcc!("end "));
+        press(&mut app, |w| {
+            test_support::scene::<generated::Linger4300>(w).end
+        });
         assert_eq!(screen(&app), AppState::CitySite);
-        press(&mut app, OKAY);
-        press(&mut app, fourcc!("canc"));
+        press(&mut app, |w| {
+            test_support::scene::<generated::Linger2020>(w).okay
+        });
+        press(&mut app, |w| {
+            test_support::scene::<generated::Startup952>(w).canc
+        });
         assert_eq!(screen(&app), AppState::RandomSetup);
         assert_eq!(
             app.world()
@@ -964,31 +963,39 @@ mod tests {
         );
         assert!(!app.world().contains_resource::<crate::ui::GameSession>());
 
-        let country = tagged(app.world_mut(), fourcc!("coun"));
+        let country = setup(app.world_mut()).coun;
         assert_eq!(
             app.world().get::<EditableText>(country).unwrap().value(),
             "Atlantis"
         );
-        for tag in [fourcc!("dif2"), fourcc!("rand")] {
-            let option = tagged(app.world_mut(), tag);
+        let scene = setup(app.world_mut());
+        for option in [scene.dif2, scene.rand] {
             assert!(app.world().get::<Checked>(option).is_some());
         }
-        let difficulty = tagged(app.world_mut(), fourcc!("diff"));
-        let introductory = tagged(app.world_mut(), fourcc!("dif0"));
+        let difficulty = setup(app.world_mut()).diff;
+        let introductory = setup(app.world_mut()).dif0;
         app.world_mut().trigger(ValueChange {
             source: difficulty,
             value: introductory,
             is_final: true,
         });
-        press(&mut app, OKAY);
+        press(&mut app, |w| setup(w).okay);
         assert_eq!(screen(&app), AppState::Newspaper);
         assert!(GamePreferences::load(saves.path()).automatic_help());
         assert!(!app.world().contains_resource::<RandomPlanet>());
-        press(&mut app, fourcc!("end "));
+        press(&mut app, |w| {
+            test_support::scene::<generated::Flagview8451>(w).end
+        });
         assert_eq!(screen(&app), AppState::StrategicMap);
-        press(&mut app, fourcc!("Flag"));
-        press(&mut app, fourcc!("newg"));
-        press(&mut app, OKAY);
+        press(&mut app, |w| {
+            test_support::scene::<generated::Mapview2013>(w).flag
+        });
+        press(&mut app, |w| {
+            test_support::scene::<generated::Linger4140>(w).newg
+        });
+        press(&mut app, |w| {
+            test_support::scene::<generated::Linger2020>(w).okay
+        });
         assert_eq!(screen(&app), AppState::MainMenu);
         assert!(!app.world().contains_resource::<crate::ui::GameSession>());
         assert!(!app.world().contains_resource::<crate::ui::StrategicView>());
@@ -1002,10 +1009,10 @@ mod tests {
         let mut app = seeded_setup_app()?;
         app.add_plugins(RandomSetupPlugin);
         app.update();
-        let map = tagged(app.world_mut(), fourcc!("map "));
-        let globe = tagged(app.world_mut(), fourcc!("glob"));
-        let flag = tagged(app.world_mut(), fourcc!("flag"));
-        let coat = tagged(app.world_mut(), fourcc!("coat"));
+        let map = setup(app.world_mut()).map;
+        let globe = setup(app.world_mut()).glob;
+        let flag = setup(app.world_mut()).flag;
+        let coat = setup(app.world_mut()).coat;
         let image = app.world().get::<ImageNode>(map).unwrap().image.clone();
         let pixels = |world: &World, handle: &Handle<Image>| {
             world
@@ -1026,7 +1033,7 @@ mod tests {
             })
         };
         let before = ticks(app.world());
-        let country = tagged(app.world_mut(), fourcc!("coun"));
+        let country = setup(app.world_mut()).coun;
         app.world_mut()
             .entity_mut(country)
             .insert(EditableText::new("New name"));
@@ -1053,7 +1060,7 @@ mod tests {
             .set(AppState::RandomSetup);
         app.update();
         assert!(!app.world().contains_resource::<crate::ui::GameSession>());
-        let new_map = tagged(app.world_mut(), fourcc!("map "));
+        let new_map = setup(app.world_mut()).map;
         let restored = &app.world().get::<ImageNode>(new_map).unwrap().image;
         assert_ne!(restored, &image);
         assert_eq!(pixels(app.world(), restored), regenerated);

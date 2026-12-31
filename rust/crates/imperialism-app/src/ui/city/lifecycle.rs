@@ -73,71 +73,85 @@ pub(in crate::ui::city) fn open_city_dialog(
     commands: &mut Commands,
     slot: CityFacilitySlot,
 ) -> Entity {
-    let root = spawn_city_dialog(commands, slot);
-    commands
-        .entity(root)
-        .insert((CityBuildingDialog { slot }, DespawnOnExit(AppState::City)));
-    commands.run_system_cached_with(bind_city_dialog, (root, slot));
-    root
+    let mut dialog = CityDialogSpawner { commands, slot };
+    match slot {
+        CityFacilitySlot::TextileMill => dialog.open(
+            generated::citydlog_9200(),
+            bind_industry::<generated::Citydlog9200>,
+        ),
+        CityFacilitySlot::ClothingFactory => dialog.open(
+            generated::citydlog_9201(),
+            bind_industry::<generated::Citydlog9201>,
+        ),
+        CityFacilitySlot::SteelMill => dialog.open(
+            generated::citydlog_9202(),
+            bind_industry::<generated::Citydlog9202>,
+        ),
+        CityFacilitySlot::Metalworks => dialog.open(
+            generated::citydlog_9203(),
+            bind_industry::<generated::Citydlog9203>,
+        ),
+        CityFacilitySlot::LumberMill => dialog.open(
+            generated::citydlog_9204(),
+            bind_industry::<generated::Citydlog9204>,
+        ),
+        CityFacilitySlot::FurnitureFactory => dialog.open(
+            generated::citydlog_9205(),
+            bind_industry::<generated::Citydlog9205>,
+        ),
+        CityFacilitySlot::OilRefinery => dialog.open(
+            generated::citydlog_9206(),
+            bind_industry::<generated::Citydlog9206>,
+        ),
+        CityFacilitySlot::Shipyard => dialog.open(generated::shipyard_9207(), bind_shipyard),
+        CityFacilitySlot::Armory => dialog.open(generated::armory_9208(), bind_armory),
+        CityFacilitySlot::TradeSchool => dialog.open(generated::citydlog_9209(), bind_training),
+        CityFacilitySlot::University => dialog.open(generated::univ_9210(), bind_university),
+        CityFacilitySlot::PowerPlant => dialog.open(generated::citydlog_9211(), bind_power),
+        CityFacilitySlot::FoodProcessing => dialog.open(generated::citydlog_9212(), bind_food),
+        CityFacilitySlot::Warehouse => dialog.open(generated::citydlog_9213(), bind_warehouse),
+        CityFacilitySlot::Transport => dialog.open(generated::citydlog_9214(), bind_transport),
+        CityFacilitySlot::RegionalPopulation => {
+            dialog.open(generated::citydlog_9215(), bind_population)
+        }
+    }
 }
 
-fn bind_city_dialog(
-    In((root, slot)): In<(Entity, CityFacilitySlot)>,
-    mut commands: Commands,
-    captioned_parts: Query<&CaptionedWindowParts>,
-    tree: RetailTree,
-    mut assets: RetailUiAssets,
-    session: Res<GameSession>,
-) {
-    if let Ok(parts) = captioned_parts.get(root) {
-        bind_captioned_close(&mut commands, parts, root);
+struct CityDialogSpawner<'a, 'w, 's> {
+    commands: &'a mut Commands<'w, 's>,
+    slot: CityFacilitySlot,
+}
+
+impl CityDialogSpawner<'_, '_, '_> {
+    /// Pairs a dialog scene with the system that binds its controls.
+    fn open<M>(
+        &mut self,
+        scene: impl Scene,
+        bind: impl IntoSystem<In<Entity>, (), M> + Send + 'static,
+    ) -> Entity
+    where
+        M: 'static,
+    {
+        let root = self.commands.spawn_scene(scene).id();
+        self.commands.entity(root).insert((
+            CityBuildingDialog { slot: self.slot },
+            DespawnOnExit(AppState::City),
+        ));
+        self.commands
+            .run_system_cached_with(bind_city_dialog_caption, root);
+        self.commands.run_system_cached_with(bind, root);
+        root
     }
-    // The three recruitment windows have their own headers. The
-    // warehouse's title is already in its recovered scene.
-    match slot {
-        CityFacilitySlot::Armory => {
-            bind_armory(&mut commands, &mut assets, root, &tree, &session.game)
-        }
-        CityFacilitySlot::University => {
-            bind_university(&mut commands, &mut assets, root, &tree, &session.game)
-        }
-        CityFacilitySlot::Shipyard => {
-            bind_shipyard(&mut commands, &mut assets, root, &tree, &session.game)
-        }
-        CityFacilitySlot::Warehouse => {
-            bind_warehouse(&mut commands, &mut assets, root, &tree, &session.game)
-        }
-        _ => {
-            commands
-                .entity(tree.find(root, fourcc!("name")))
-                .insert(Text::new(assets.string(slot.name_string())));
-            bind_production_help(&mut commands, &assets, root, &tree, slot);
-            match slot {
-                CityFacilitySlot::TradeSchool => {
-                    bind_training(&mut commands, root, &tree, &assets, &session)
-                }
-                CityFacilitySlot::FoodProcessing => {
-                    bind_food(&mut commands, root, &tree, &assets, &session)
-                }
-                CityFacilitySlot::PowerPlant => {
-                    bind_power(&mut commands, root, &tree, &assets, &session)
-                }
-                CityFacilitySlot::Transport => {
-                    bind_transport(&mut commands, root, &tree, &assets, &session)
-                }
-                CityFacilitySlot::RegionalPopulation => {
-                    bind_population(&mut commands, root, &tree, &assets, &session)
-                }
-                _ => bind_industry(
-                    &mut commands,
-                    root,
-                    &tree,
-                    &assets,
-                    &session,
-                    ExpandableFacility::try_from_slot(slot).expect("industrial facility"),
-                ),
-            }
-        }
+}
+
+/// The recruitment windows have their own headers instead of a caption.
+fn bind_city_dialog_caption(
+    In(root): In<Entity>,
+    mut commands: Commands,
+    captions: Query<&CaptionedWindowParts>,
+) {
+    if let Ok(parts) = captions.get(root) {
+        bind_captioned_close(&mut commands, parts, root);
     }
 }
 

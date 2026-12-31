@@ -464,9 +464,6 @@ mod tests {
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn unselected_foreign_city_opens_a_report_without_advancing_selection() -> anyhow::Result<()> {
-        use crate::ui::retail::RetailTag;
-        use imperialism_formats::fourcc;
-
         let game = test_support::beginning_of_game();
         let nation = game.turn().active_nation;
         let tile = TileId::all()
@@ -506,11 +503,10 @@ mod tests {
         app.world_mut()
             .query_filtered::<Entity, With<crate::ui::window::ModalWindow>>()
             .single(app.world())?;
-        let mut labels = app.world_mut().query::<(&RetailTag, &Text)>();
-        let (_, orders) = labels
-            .iter(app.world())
-            .find(|(tag, _)| tag.0 == fourcc!("ords"))
-            .expect("army report orders");
+        let orders =
+            crate::ui::test_support::scene::<crate::ui::generated::Mapview3100>(app.world_mut())
+                .ords;
+        let orders = app.world().get::<Text>(orders).unwrap();
         assert!(!city.is_empty() && orders.0.contains(&city));
         Ok(())
     }

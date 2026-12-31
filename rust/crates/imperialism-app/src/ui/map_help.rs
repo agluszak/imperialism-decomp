@@ -1,5 +1,5 @@
 use super::generated;
-use super::retail::RetailTree;
+use super::retail::SceneParts;
 use super::session::{Briefings, screen_accepts_input};
 use super::window::CaptionedWindowParts;
 use super::{GamePreferences, GameSession, RetailUiAssets};
@@ -7,28 +7,15 @@ use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button as UiButton};
 use imperialism_core::{CouncilStage, MajorNationId};
-use imperialism_formats::{FourCc, HelpIndex, HelpSet, PictureId, RetailTextStylePreset, fourcc};
+use imperialism_formats::{HelpIndex, HelpSet, PictureId, RetailTextStylePreset};
 
-const TOPIC_TAGS: [FourCc; 5] = [
-    fourcc!("nam1"),
-    fourcc!("nam2"),
-    fourcc!("nam3"),
-    fourcc!("nam4"),
-    fourcc!("nam5"),
-];
 const LINK_BLUE: Color = Color::srgb(0.05, 0.08, 0.65);
 
 #[derive(Component)]
 struct MapHelpView {
     set: HelpSet,
     topic: Option<usize>,
-    subject: Entity,
-    scroll: Entity,
     body: Entity,
-    topics: [Entity; 5],
-    previous: Entity,
-    next: Entity,
-    toggle: Entity,
 }
 
 // THelpMgr selects records by the turn event that opened the window.
@@ -178,10 +165,11 @@ fn bind_help(
     mut commands: Commands,
     state: Res<State<AppState>>,
     captioned_parts: Query<&CaptionedWindowParts>,
-    tree: RetailTree,
+    scenes: SceneParts<generated::Linger3000>,
     mut assets: RetailUiAssets,
     session: Option<Res<GameSession>>,
 ) {
+    let scene = scenes.of(root);
     if let Ok(parts) = captioned_parts.get(root) {
         super::window::bind_captioned_close(&mut commands, parts, root);
     }
@@ -193,12 +181,10 @@ fn bind_help(
             .as_ref()
             .and_then(|session| session.game.council_stage()),
     );
-    commands
-        .entity(tree.find(root, fourcc!("DLOG")))
-        .insert(ImageNode::new(
-            assets.picture(PictureId::new(3000 + book as i16)),
-        ));
-    let coat = tree.find(root, fourcc!("coat"));
+    commands.entity(scene.dlog).insert(ImageNode::new(
+        assets.picture(PictureId::new(3000 + book as i16)),
+    ));
+    let coat = scene.coat;
     if let Some(player) = session
         .as_ref()
         .and_then(|session| MajorNationId::from_nation(session.game.turn().active_nation))
@@ -216,14 +202,14 @@ fn bind_help(
     set_text(
         &mut commands,
         &mut assets,
-        tree.find(root, fourcc!("titl")),
+        scene.titl,
         &title,
         12,
         1,
         Color::BLACK,
     );
-    let subject = tree.find(root, fourcc!("subj"));
-    let scroll = tree.find(root, fourcc!("swin"));
+    let subject = scene.subj;
+    let scroll = scene.swin;
     let body = commands
         .spawn((
             Node {
@@ -237,10 +223,10 @@ fn bind_help(
     set_text(&mut commands, &mut assets, subject, "", 12, 1, Color::BLACK);
     set_text(&mut commands, &mut assets, body, "", 12, 3, Color::BLACK);
 
-    let topics = TOPIC_TAGS.map(|tag| tree.find(root, tag));
-    let previous = tree.find(root, fourcc!("prev"));
-    let next = tree.find(root, fourcc!("next"));
-    let toggle = tree.find(root, fourcc!("togl"));
+    let topics = topic_links(scene);
+    let previous = scene.prev;
+    let next = scene.next;
+    let toggle = scene.togl;
     for entity in topics.into_iter().chain([previous, next]) {
         commands.entity(entity).insert((
             UiButton,
@@ -267,13 +253,7 @@ fn bind_help(
     let view = MapHelpView {
         set,
         topic: None,
-        subject,
-        scroll,
         body,
-        topics,
-        previous,
-        next,
-        toggle,
     };
 
     commands.spawn(
@@ -282,18 +262,21 @@ fn bind_help(
             .run_if(screen_accepts_input()),
     );
 
-    commands
-        .entity(tree.find(root, fourcc!("more")))
-        .insert(Visibility::Hidden);
+    commands.entity(scene.more).insert(Visibility::Hidden);
     commands.entity(root).insert(view);
+}
+
+fn topic_links(scene: &generated::Linger3000) -> [Entity; 5] {
+    [scene.nam1, scene.nam2, scene.nam3, scene.nam4, scene.nam5]
 }
 
 fn on_help_link(
     activate: On<Activate>,
-    mut view: Single<&mut MapHelpView>,
+    window: Single<(&generated::Linger3000, &mut MapHelpView)>,
     visibility: Query<&Visibility>,
     briefings: Res<Briefings>,
 ) {
+    let (scene, mut view) = window.into_inner();
     // A hidden button can retain keyboard focus. Also check the active page
     // because several activations may arrive before the next projection.
     let link = activate.entity;
@@ -301,20 +284,20 @@ fn on_help_link(
         return;
     }
     if view.topic.is_some() {
-        if link == view.toggle {
+        if link == scene.togl {
             view.topic = None;
         }
         return;
     }
-    if let Some(index) = view.topics.iter().position(|&entity| entity == link) {
+    if let Some(index) = topic_links(scene).iter().position(|&entity| entity == link) {
         if index < view.set.topic_count {
             view.topic = Some(index);
         }
         return;
     }
-    let group = if link == view.previous {
+    let group = if link == scene.prev {
         view.set.previous
-    } else if link == view.next {
+    } else if link == scene.next {
         view.set.next
     } else {
         return;
@@ -326,40 +309,35 @@ fn on_help_link(
 }
 
 fn project_map_help(
-    view: Single<&MapHelpView>,
+    window: Single<(&generated::Linger3000, &MapHelpView)>,
     assets: Res<RetailAssetsResource>,
     mut texts: Query<&mut Text>,
     mut visibilities: Query<&mut Visibility>,
     mut scrolls: Query<&mut ScrollPosition>,
 ) {
+    let (scene, view) = *window;
     if let Some(topic) = view.topic {
         let group = view.set.group;
-        texts.get_mut(view.subject).expect("bound help subject").0 =
+        texts.get_mut(scene.subj).expect("bound help subject").0 =
             assets.ui_string(group as u16, topic as u16 + 2);
         texts.get_mut(view.body).expect("bound help body").0 =
             assets.text(group as u16 + topic as u16 + 1);
-        *scrolls.get_mut(view.scroll).expect("bound help scroll") = ScrollPosition::default();
-        *visibilities
-            .get_mut(view.scroll)
-            .expect("bound help scroll") = Visibility::Inherited;
-        for entity in view.topics {
+        *scrolls.get_mut(scene.swin).expect("bound help scroll") = ScrollPosition::default();
+        *visibilities.get_mut(scene.swin).expect("bound help scroll") = Visibility::Inherited;
+        for entity in topic_links(scene) {
             *visibilities.get_mut(entity).expect("bound help topic") = Visibility::Hidden;
         }
-        for entity in [view.previous, view.next] {
+        for entity in [scene.prev, scene.next] {
             *visibilities.get_mut(entity).expect("bound help nav") = Visibility::Hidden;
         }
-        *visibilities
-            .get_mut(view.toggle)
-            .expect("bound help toggle") = Visibility::Inherited;
+        *visibilities.get_mut(scene.togl).expect("bound help toggle") = Visibility::Inherited;
         return;
     }
 
     let group = view.set.group;
-    texts.get_mut(view.subject).expect("bound help subject").0 = assets.ui_string(group as u16, 1);
-    *visibilities
-        .get_mut(view.scroll)
-        .expect("bound help scroll") = Visibility::Hidden;
-    for (index, entity) in view.topics.into_iter().enumerate() {
+    texts.get_mut(scene.subj).expect("bound help subject").0 = assets.ui_string(group as u16, 1);
+    *visibilities.get_mut(scene.swin).expect("bound help scroll") = Visibility::Hidden;
+    for (index, entity) in topic_links(scene).into_iter().enumerate() {
         let mut visibility = visibilities.get_mut(entity).expect("bound help topic");
         if index >= view.set.topic_count {
             *visibility = Visibility::Hidden;
@@ -375,8 +353,8 @@ fn project_map_help(
         texts.get_mut(entity).expect("bound help topic").0 = label;
     }
     for (entity, index, visible) in [
-        (view.previous, 14, view.set.previous.is_some()),
-        (view.next, 15, view.set.next.is_some()),
+        (scene.prev, 14, view.set.previous.is_some()),
+        (scene.next, 15, view.set.next.is_some()),
     ] {
         texts.get_mut(entity).expect("bound help nav").0 = assets.ui_string(0x2749, index);
         *visibilities.get_mut(entity).expect("bound help nav") = if visible {
@@ -385,9 +363,7 @@ fn project_map_help(
             Visibility::Hidden
         };
     }
-    *visibilities
-        .get_mut(view.toggle)
-        .expect("bound help toggle") = Visibility::Hidden;
+    *visibilities.get_mut(scene.togl).expect("bound help toggle") = Visibility::Hidden;
 }
 
 fn set_text(
@@ -419,8 +395,14 @@ mod tests {
         app.update();
         let mut views = app.world_mut().query::<&MapHelpView>();
         let view = views.single(app.world())?;
-        let (topic, toggle, next, scroll) = (view.topics[0], view.toggle, view.next, view.scroll);
         assert_eq!(view.set.group, 3010);
+        let generated::Linger3000 {
+            nam1: topic,
+            togl: toggle,
+            next,
+            swin: scroll,
+            ..
+        } = crate::ui::test_support::scene(app.world_mut());
 
         app.world_mut().trigger(Activate { entity: topic });
         app.update();

@@ -2,13 +2,13 @@
 
 use super::generated;
 use super::linger::{Minister, insert_linger_text};
-use super::retail::{RetailTree, RetailUiAssets};
+use super::retail::{RetailUiAssets, SceneParts};
 use super::session::GameSession;
 use super::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};
 use crate::{AppState, media::RetailAudioAssets};
 use bevy::prelude::*;
 use imperialism_core::{GameState, MilitaryUnitKind, ShipType, TurnReward};
-use imperialism_formats::{PictureId, SoundId, fourcc};
+use imperialism_formats::{PictureId, SoundId};
 
 pub(super) fn spawn(commands: &mut Commands, reward: TurnReward) {
     let root = spawn_modal_window(commands, generated::minister_9480(), AppState::Newspaper);
@@ -18,29 +18,29 @@ pub(super) fn spawn(commands: &mut Commands, reward: TurnReward) {
 fn bind(
     In((root, reward)): In<(Entity, TurnReward)>,
     mut commands: Commands,
-    tree: RetailTree,
+    scenes: SceneParts<generated::Minister9480>,
     mut assets: RetailUiAssets,
     mut audio: RetailAudioAssets,
     session: Res<GameSession>,
 ) {
-    let view = tree.view(root);
-    let okay = view.find(fourcc!("okay"));
+    let scene = scenes.of(root);
+    let okay = scene.okay;
     dismiss_on_activate(&mut commands, okay, root);
     bind_modal_keys(&mut commands, root, Some(okay), None);
 
     let (minister, illustration, sound) = presentation(reward);
     let player = session.active_major_nation();
-    for (tag, id) in [
-        (fourcc!("DLOG"), 9514 + minister.context()),
-        (fourcc!("coat"), 9500 + i16::from(player.get())),
-        (fourcc!("rewa"), illustration),
+    for (control, id) in [
+        (scene.dlog, 9514 + minister.context()),
+        (scene.coat, 9500 + i16::from(player.get())),
+        (scene.rewa, illustration),
     ] {
         commands
-            .entity(view.find(tag))
+            .entity(control)
             .insert(ImageNode::new(assets.picture(PictureId::new(id))));
     }
     let body = reward_text(reward, &assets, &session.game);
-    insert_linger_text(&mut commands, &assets, view.find(fourcc!("info")), body, 0);
+    insert_linger_text(&mut commands, &assets, scene.info, body, 0);
     audio.play(&mut commands, sound);
 }
 
@@ -99,7 +99,7 @@ fn presentation(reward: TurnReward) -> (Minister, i16, SoundId) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::{self, retail::RetailTag, test_support};
+    use crate::ui::{self, test_support};
     use bevy::ecs::system::RunSystemOnce;
     use bevy::ui_widgets::Activate;
     use imperialism_core::{PhaseCode, ProvinceId, TurnState};
@@ -152,7 +152,6 @@ mod tests {
         ui::insert_game_session_world(app.world_mut(), game.clone());
         app.add_plugins((ui::NewspaperPlugin, ui::TurnMessagesPlugin));
         let mut notices = app.world_mut().query::<&ui::window::ModalWindow>();
-        let mut controls = app.world_mut().query::<(Entity, &RetailTag)>();
         let mut pictures = std::collections::HashSet::new();
         for reward in rewards {
             app.update();
@@ -164,16 +163,12 @@ mod tests {
                     assets.picture(PictureId::new(art))
                 })
                 .unwrap();
-            let mut control = |tag| {
-                controls
-                    .iter(app.world())
-                    .find(|(_, id)| id.0 == tag)
-                    .unwrap()
-                    .0
-            };
-            let info = control(fourcc!("info"));
-            let award = control(fourcc!("rewa"));
-            let okay = control(fourcc!("okay"));
+            let generated::Minister9480 {
+                info,
+                rewa: award,
+                okay,
+                ..
+            } = test_support::scene(app.world_mut());
             let body = &app.world().get::<Text>(info).unwrap().0;
             assert!(!body.is_empty() && !body.contains('['));
             let picture = &app.world().get::<ImageNode>(award).unwrap().image;

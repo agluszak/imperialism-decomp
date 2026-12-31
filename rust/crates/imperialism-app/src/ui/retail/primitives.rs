@@ -1,16 +1,14 @@
-use super::{RetailScene, RetailTag, load_template_picture, template_palette_color};
+use super::{load_template_picture, template_palette_color};
 use crate::ui::viewport::RetailCanvas;
 use bevy::prelude::*;
-use imperialism_formats::{FourCc, PictureId};
+use imperialism_formats::PictureId;
 
-pub fn retail_view(name: &'static str, root: impl Scene) -> impl Scene {
+pub fn retail_view(name: &'static str) -> impl Scene {
     // TView clips each child's paint rectangle to its parent content bounds.
     bsn! {
         RetailCanvas
         Name(name)
-        RetailScene(name)
         Pickable
-        Children [@{root}]
     }
 }
 
@@ -44,11 +42,10 @@ pub(in crate::ui) fn absolute_bounds(
     }
 }
 
-pub fn retail_node(tag: FourCc, x: i32, y: i32, width: i32, height: i32) -> impl Scene {
+pub fn retail_node(x: i32, y: i32, width: i32, height: i32) -> impl Scene {
     bsn! {
         @absolute_bounds(x, y, width, height)
         Node { overflow: Overflow::clip() }
-        template(move |_context| Ok(RetailTag(tag)))
     }
 }
 

@@ -69,6 +69,76 @@ pub(crate) fn retail_archives() -> anyhow::Result<RetailAssetsResource> {
         .map_err(|error| anyhow::anyhow!("{error:#}"))
 }
 
+/// The controls of the one live scene of this type.
+#[track_caller]
+pub fn scene<T: bevy::prelude::Component + Copy>(world: &mut World) -> T {
+    *world
+        .query::<&T>()
+        .single(world)
+        .unwrap_or_else(|error| panic!("{}: {error}", std::any::type_name::<T>()))
+}
+
+/// The controls of the scene spawned at this root, when several scenes of a
+/// type may be live.
+#[track_caller]
+pub fn scene_in<T: bevy::prelude::Component + Copy>(world: &mut World, root: Entity) -> T {
+    use bevy::ecs::system::SystemState;
+    let mut scenes = SystemState::<super::retail::SceneParts<T>>::new(world);
+    *scenes.get(world).expect("scene query").of(root)
+}
+
+/// The recovered control names of a scene over plain nodes, for a screen test
+/// that runs without the installed resources.
+macro_rules! plain_scene {
+    ($commands:expr, $root:expr, $scene:ident { $($control:ident),* $(,)? }) => {{
+        let scene = crate::ui::generated::$scene {
+            $($control: $commands.spawn((Node::default(), ChildOf($root))).id()),*
+        };
+        $commands.entity($root).insert(scene);
+        scene
+    }};
+}
+pub(crate) use plain_scene;
+
+/// The tactical screen shared by the land and naval battles, without artwork.
+pub fn spawn_plain_tactical(
+    mut commands: bevy::prelude::Commands,
+    screen: bevy::prelude::Res<bevy::prelude::State<crate::AppState>>,
+) {
+    use super::tactical_viewport::{BATTLEFIELD_HEIGHT_PX, BATTLEFIELD_WIDTH_PX};
+    use bevy::prelude::*;
+    let root = commands
+        .spawn((Node::default(), DespawnOnExit(*screen.get())))
+        .id();
+    let scene = plain_scene!(
+        commands,
+        root,
+        Tactical3800 {
+            main,
+            curs,
+            dlog,
+            tool,
+            help,
+            targ,
+            done,
+            retr,
+            coat,
+            curr,
+            auto,
+            tpic,
+        }
+    );
+    commands.entity(scene.dlog).insert(Node {
+        position_type: PositionType::Absolute,
+        width: px(BATTLEFIELD_WIDTH_PX),
+        height: px(BATTLEFIELD_HEIGHT_PX),
+        ..default()
+    });
+    for portrait in [scene.curr, scene.tpic] {
+        commands.entity(portrait).insert(ImageNode::default());
+    }
+}
+
 fn headless_app() -> bevy::prelude::App {
     use bevy::prelude::*;
     let mut app = App::new();
@@ -170,12 +240,7 @@ pub fn primary_click(
 /// Look up the scrollable message within this dialog. The underlying screen
 /// may have its own info frame with the same tag.
 pub fn linger_body(world: &mut World, root: Entity) -> Entity {
-    use super::retail::RetailTree;
-    use bevy::ecs::system::RunSystemOnce;
-    use imperialism_formats::fourcc;
-    let frame = world
-        .run_system_once(move |tree: RetailTree| tree.find(root, fourcc!("info")))
-        .unwrap();
+    let frame = scene_in::<super::generated::Linger2020>(world, root).info;
     world.get::<Children>(frame).expect("message body")[0]
 }
 

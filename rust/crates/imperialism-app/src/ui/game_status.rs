@@ -4,7 +4,7 @@ use super::game_shell::bind_report_navigation;
 use super::generated;
 use super::hover_help::HoverHelpText;
 use super::retail::palette::major_nation_palette;
-use super::retail::{RetailBaseline, RetailTree, RetailUiAssets};
+use super::retail::{RetailBaseline, RetailUiAssets};
 use super::session::{GameSession, ScreenAction, bind_screen_action};
 use super::widgets::RetailPictureSwap;
 use crate::{AppState, media::RetailAudioAssets};
@@ -13,10 +13,7 @@ use bevy::ui::InteractionDisabled;
 #[cfg(test)]
 use bevy::ui_widgets::Activate;
 use imperialism_core::{MajorNationTable, StatusMetric};
-use imperialism_formats::{PictureId, RetailTextStylePreset, SoundId, fourcc};
-
-#[derive(Component)]
-struct StatusRoot;
+use imperialism_formats::{PictureId, RetailTextStylePreset, SoundId};
 
 #[derive(Component)]
 struct StatusChart {
@@ -42,43 +39,34 @@ fn spawn(mut commands: Commands) {
     let root = commands.spawn_scene(generated::linger_4300()).id();
     commands
         .entity(root)
-        .insert((StatusRoot, DespawnOnExit(AppState::GameStatus)));
+        .insert(DespawnOnExit(AppState::GameStatus));
 }
 
 fn bind(
     mut commands: Commands,
-    root: Single<Entity, Added<StatusRoot>>,
-    tree: RetailTree,
+    scene: Single<(Entity, &generated::Linger4300), Added<generated::Linger4300>>,
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
     mut images: Query<&mut ImageNode>,
 ) {
-    let view = tree.view(*root);
-    let end = view.find(fourcc!("end "));
+    let (root, scene) = *scene;
+    let end = scene.end;
     commands
         .entity(end)
         .insert(HoverHelpText(assets.ui_string(0x2730, 0xd)));
-    let help = view.find(fourcc!("quer"));
+    let help = scene.quer;
     commands
         .entity(help)
         .insert(HoverHelpText(assets.ui_string(0x2730, 3)));
-    bind_report_navigation(&mut commands, *root, end, help, close);
+    bind_report_navigation(&mut commands, root, end, help, close);
     let tags = [
-        fourcc!("tab0"),
-        fourcc!("tab1"),
-        fourcc!("tab2"),
-        fourcc!("tab3"),
-        fourcc!("tab4"),
-        fourcc!("tab5"),
-        fourcc!("tab6"),
-        fourcc!("tab7"),
-        fourcc!("tab8"),
-        fourcc!("tab9"),
+        scene.tab0, scene.tab1, scene.tab2, scene.tab3, scene.tab4, scene.tab5, scene.tab6,
+        scene.tab7, scene.tab8, scene.tab9,
     ];
     // Each tab's first image is its selected overlay. The unselected icons
     // are already present in the background and must still accept clicks.
-    let main = view.find(fourcc!("main"));
-    let tabs = tags.map(|tag| view.find(tag));
+    let main = scene.main;
+    let tabs = tags;
     let selected = tabs[0];
     let foreground = TextColor(assets.palette_color(0x5c));
     let (font, layout, height, _) = assets.text_style(RetailTextStylePreset::built(14, 1));
@@ -113,7 +101,7 @@ fn bind(
         bind_screen_action(&mut commands, entity, select_tab);
     }
     let rows = spawn_rows(&mut commands, &mut assets, main, &session.game, foreground);
-    commands.entity(*root).insert(StatusChart {
+    commands.entity(root).insert(StatusChart {
         selected,
         title,
         rows,
@@ -246,7 +234,7 @@ fn close(_: On<ScreenAction>, session: Res<GameSession>, mut next: ResMut<NextSt
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::{self, retail::RetailTag, test_support};
+    use crate::ui::{self, test_support};
 
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
@@ -315,13 +303,7 @@ mod tests {
                 );
             }
         }
-        let end = app
-            .world_mut()
-            .query::<(Entity, &RetailTag)>()
-            .iter(app.world())
-            .find(|(_, tag)| tag.0 == fourcc!("end "))
-            .unwrap()
-            .0;
+        let end = test_support::scene::<generated::Linger4300>(app.world_mut()).end;
         app.world_mut().trigger(Activate { entity: end });
         app.update();
         assert_eq!(

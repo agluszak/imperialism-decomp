@@ -12,7 +12,7 @@ use super::generated;
 use super::hover_help::HoverHelpText;
 use super::linger::{Minister, MinisterHeading, bind_linger_dialog, spawn_linger_dialog};
 use super::retail::resources::ResourceKindRetailResources;
-use super::retail::{RetailTextAssets, RetailTree, RetailView, absolute_node};
+use super::retail::{RetailTextAssets, SceneParts, absolute_node};
 use super::session::{
     TurnResponse, next_prompt, screen_accepts_input, screen_control_accepts_input,
 };
@@ -20,6 +20,7 @@ use super::window::DialogChoice;
 use crate::AppState;
 use crate::RetailAssetsResource;
 use crate::media::{ButtonClickSound, RetailAudioAssets};
+use crate::ui::game_shell::ManagementNav;
 use bevy::input::{ButtonState, keyboard::KeyboardInput};
 use bevy::input_focus::FocusedInput;
 use bevy::math::Rect;
@@ -74,16 +75,6 @@ fn standing_palette(standing: i16) -> u8 {
         0xf1.. => 0x14, // devoted
     }
 }
-
-const DIPLOMACY_MAP_KEY_MAJOR_NAME_TAGS: [FourCc; 7] = [
-    fourcc!("nam0"),
-    fourcc!("nam1"),
-    fourcc!("nam2"),
-    fourcc!("nam3"),
-    fourcc!("nam4"),
-    fourcc!("nam5"),
-    fourcc!("nam6"),
-];
 
 #[derive(Clone, Copy, Debug, Enum, Eq, PartialEq)]
 enum DiplomacyTopic {
@@ -278,11 +269,8 @@ struct DiplomacyPanel {
 struct DiplomacyView {
     vote_layer: Entity,
     panels: EnumMap<DiplomacyTopic, DiplomacyPanel>,
-    map_key: Entity,
     map_key_labels: Vec<(DiplomacyInformationOverlay, Entity)>,
     map_keys: EnumMap<DiplomacyInformationOverlay, Handle<Image>>,
-    left_bracket: Entity,
-    right_bracket: Entity,
 }
 
 /// Bound to the proposal text only when the turn is paused for a letter.
@@ -395,20 +383,21 @@ fn enter_diplomacy_screen(mut commands: Commands, session: Res<GameSession>) {
 
 fn bind_diplomacy_screen(
     mut commands: Commands,
-    root: Single<Entity, Added<DiplomacyScreen>>,
-    tree: RetailTree,
+    scene: Single<(Entity, &generated::Diplo2008), Added<generated::Diplo2008>>,
     mut assets: RetailUiAssets,
     mut session: ResMut<GameSession>,
 ) {
-    bind_game_status_display(&mut commands, &assets, *root, &tree);
-    let view = bind_diplomacy_controls(&mut commands, *root, &tree, &mut assets, &mut session.game);
-    let panel_content = bind_diplomacy_panel_text(&mut commands, &assets, &view);
-    commands.entity(*root).insert((view, panel_content));
+    let (root, scene) = *scene;
+    bind_game_status_display(&mut commands, &assets, root, [scene.seas, scene.trea]);
+    let view = bind_diplomacy_controls(&mut commands, root, scene, &mut assets, &mut session.game);
+    let panel_content = bind_diplomacy_panel_text(&mut commands, &assets, scene, &view);
+    commands.entity(root).insert((view, panel_content));
 }
 
 fn bind_diplomacy_panel_text(
     commands: &mut Commands,
     assets: &RetailTextAssets,
+    scene: &generated::Diplo2008,
     view: &DiplomacyView,
 ) -> DiplomacyPanelContent {
     let panel = |topic| view.panels[topic].entity;
@@ -451,14 +440,14 @@ fn bind_diplomacy_panel_text(
                 ImageNode::default(),
                 Visibility::Hidden,
                 Pickable::IGNORE,
-                ChildOf(view.map_key),
+                ChildOf(scene.info.mkey),
             ))
             .id()
     });
     let overlay_title = spawn_panel_text(
         commands,
         assets,
-        view.map_key,
+        scene.info.mkey,
         String::new(),
         IVec2::new(120, 13),
         row,
@@ -634,10 +623,9 @@ fn bind_diplomacy_panel_text(
 
 fn bind_diplomacy_map_key(
     commands: &mut Commands,
-    tree: &RetailTree,
+    info: &generated::InfoPanelView,
     assets: &RetailTextAssets,
     game: &GameState,
-    map_key: Entity,
 ) -> Vec<(DiplomacyInformationOverlay, Entity)> {
     use DiplomacyInformationOverlay::{Owner, RelationshipNotch, RelationshipType, Trade};
 
@@ -673,7 +661,7 @@ fn bind_diplomacy_map_key(
         let entity = spawn_panel_text(
             commands,
             assets,
-            map_key,
+            info.mkey,
             assets.get_string(0x2733, offset),
             IVec2::new(x, y),
             style,
@@ -682,8 +670,10 @@ fn bind_diplomacy_map_key(
         labels.push((overlay, entity));
     }
 
-    for (index, tag) in DIPLOMACY_MAP_KEY_MAJOR_NAME_TAGS.into_iter().enumerate() {
-        let entity = tree.find(map_key, tag);
+    let names = [
+        info.nam0, info.nam1, info.nam2, info.nam3, info.nam4, info.nam5, info.nam6,
+    ];
+    for (index, entity) in names.into_iter().enumerate() {
         let major = MajorNationId::new(index as u8);
         // TMapKey::DoPostCreate left-aligns each name beside its swatch.
         commands.entity(entity).insert((
@@ -708,54 +698,55 @@ fn bind_diplomacy_map_key(
 fn bind_diplomacy_controls(
     commands: &mut Commands,
     root: Entity,
-    tree: &RetailTree,
+    scene: &generated::Diplo2008,
     assets: &mut RetailUiAssets,
     game: &mut GameState,
 ) -> DiplomacyView {
     let posing = game.diplomacy_phase_result() != DiplomacyPhaseResult::Resolved;
-    let main = tree.find(root, fourcc!("main"));
+    let main = scene.main;
     if posing {
-        for tag in [fourcc!("topB"), fourcc!("quer"), fourcc!("end ")] {
-            commands.entity(tree.find(main, tag)).despawn();
+        for control in [scene.topb.node, scene.quer, scene.end] {
+            commands.entity(control).despawn();
         }
         commands
             .entity(main)
             .insert(ImageNode::new(assets.picture(PictureId::new(8400))));
     } else {
-        bind_management_nav(commands, root, tree, ManagementScreen::Diplomacy, |i| {
-            assets.get_string(0x2730, i)
-        });
+        bind_management_nav(
+            commands,
+            root,
+            &ManagementNav {
+                toolbar: scene.topb,
+                query: scene.quer,
+                end: scene.end,
+            },
+            ManagementScreen::Diplomacy,
+            |i| assets.get_string(0x2730, i),
+        );
     }
 
-    let view = tree.view(main);
-    let mut panel = |tag, picture| DiplomacyPanel {
-        entity: view.child(tag),
+    let mut panel = |control, picture| DiplomacyPanel {
+        entity: control,
         bracket: assets.picture(PictureId::new(picture)),
     };
     let panels = enum_map! {
-        DiplomacyTopic::Information => panel(fourcc!("info"), 5001),
-        DiplomacyTopic::Treaties => panel(fourcc!("trty"), 5003),
-        DiplomacyTopic::Grants => panel(fourcc!("gran"), 5004),
-        DiplomacyTopic::Trade => panel(fourcc!("trad"), 5005),
-        DiplomacyTopic::Council => panel(fourcc!("coun"), 5002),
-        DiplomacyTopic::Offers => panel(fourcc!("offr"), 8410),
+        DiplomacyTopic::Information => panel(scene.info.node, 5001),
+        DiplomacyTopic::Treaties => panel(scene.trty, 5003),
+        DiplomacyTopic::Grants => panel(scene.gran, 5004),
+        DiplomacyTopic::Trade => panel(scene.trad.node, 5005),
+        DiplomacyTopic::Council => panel(scene.coun, 5002),
+        DiplomacyTopic::Offers => panel(scene.offr, 8410),
     };
-    let information = panels[DiplomacyTopic::Information].entity;
-    let offers = panels[DiplomacyTopic::Offers].entity;
-    let trade_cluster = tree.find(panels[DiplomacyTopic::Trade].entity, fourcc!("clus"));
 
-    bind_diplomacy_tabs(commands, &view, posing, assets);
-    bind_diplomacy_radios(commands, tree, root, information, trade_cluster, assets);
+    bind_diplomacy_tabs(commands, scene, posing, assets);
+    bind_diplomacy_radios(commands, scene, assets);
 
     // The single-player view always uses the letter, never the multiplayer wait sheet.
-    commands
-        .entity(tree.find(offers, fourcc!("wait")))
-        .despawn();
-    let sheet = tree.view(tree.find(offers, fourcc!("shee")));
-    let accept = sheet.child(fourcc!("acce"));
-    let reject = sheet.child(fourcc!("reje"));
+    commands.entity(scene.wait).despawn();
+    let accept = scene.acce;
+    let reject = scene.reje;
     if posing {
-        let text = bind_offer_text(commands, assets, sheet.child(fourcc!("prop")));
+        let text = bind_offer_text(commands, assets, scene.prop);
         commands
             .entity(text)
             .insert(DiplomacyLetter { accept, reject });
@@ -779,43 +770,39 @@ fn bind_diplomacy_controls(
     }
 
     let vote_layer = bind_diplomacy_map(commands, main, assets, game);
-    let map_key = tree.find(information, fourcc!("mkey"));
     let map_keys = enum_map! {
         DiplomacyInformationOverlay::Owner => assets.picture(PictureId::new(0x1393)),
         DiplomacyInformationOverlay::RelationshipType => assets.picture(PictureId::new(0x1395)),
         DiplomacyInformationOverlay::RelationshipNotch => assets.picture(PictureId::new(0x1396)),
         DiplomacyInformationOverlay::Trade => assets.picture(PictureId::new(0x1397)),
     };
-    let map_key_labels = bind_diplomacy_map_key(commands, tree, assets, game, map_key);
+    let map_key_labels = bind_diplomacy_map_key(commands, &scene.info, assets, game);
 
     DiplomacyView {
         vote_layer,
         panels,
-        map_key,
         map_key_labels,
         map_keys,
-        left_bracket: tree.find(root, fourcc!("ltab")),
-        right_bracket: tree.find(root, fourcc!("rtab")),
     }
 }
 
 fn bind_diplomacy_tabs(
     commands: &mut Commands,
-    view: &RetailView,
+    scene: &generated::Diplo2008,
     posing: bool,
     assets: &RetailAssetsResource,
 ) {
-    for (index, (tag, topic)) in [
-        (fourcc!("inft"), DiplomacyTopic::Information),
-        (fourcc!("trtt"), DiplomacyTopic::Treaties),
-        (fourcc!("grat"), DiplomacyTopic::Grants),
-        (fourcc!("trat"), DiplomacyTopic::Trade),
-        (fourcc!("cout"), DiplomacyTopic::Council),
+    for (index, (control, topic)) in [
+        (scene.inft, DiplomacyTopic::Information),
+        (scene.trtt, DiplomacyTopic::Treaties),
+        (scene.grat, DiplomacyTopic::Grants),
+        (scene.trat, DiplomacyTopic::Trade),
+        (scene.cout, DiplomacyTopic::Council),
     ]
     .into_iter()
     .enumerate()
     {
-        let mut entity = commands.entity(view.child(tag));
+        let mut entity = commands.entity(control);
         let Some(destination) = topic.destination(posing) else {
             entity.insert(InteractionDisabled);
             continue;
@@ -918,45 +905,29 @@ fn diplomacy_grant_mode(index: usize) -> DiplomacyMode {
 
 fn bind_diplomacy_radios(
     commands: &mut Commands,
-    tree: &RetailTree,
-    root: Entity,
-    information: Entity,
-    trade_cluster: Entity,
+    scene: &generated::Diplo2008,
     assets: &RetailAssetsResource,
 ) {
-    for (index, tag) in [
-        fourcc!("doc0"),
-        fourcc!("doc1"),
-        fourcc!("doc2"),
-        fourcc!("doc3"),
-        fourcc!("doc4"),
-        fourcc!("doc5"),
-        fourcc!("doc6"),
-        fourcc!("doc7"),
+    for (index, control) in [
+        scene.doc0, scene.doc1, scene.doc2, scene.doc3, scene.doc4, scene.doc5, scene.doc6,
+        scene.doc7,
     ]
     .into_iter()
     .enumerate()
     {
-        let control = tree.find(root, tag);
         commands.entity(control).insert(HoverHelpText(
             assets.get_string(0x2733, 0x3e + index as u16),
         ));
         bind_diplomacy_radio(commands, control, diplomacy_grant_mode(index));
     }
-    for (index, (score, tag)) in TradePolicyScore::PLAYER_CHOICES
+    let trade = &scene.trad;
+    for (index, (score, control)) in TradePolicyScore::PLAYER_CHOICES
         .into_iter()
         .zip([
-            fourcc!("traa"),
-            fourcc!("trab"),
-            fourcc!("trac"),
-            fourcc!("trad"),
-            fourcc!("trae"),
-            fourcc!("traf"),
-            fourcc!("trag"),
+            trade.traa, trade.trab, trade.trac, trade.trad, trade.trae, trade.traf, trade.trag,
         ])
         .enumerate()
     {
-        let control = tree.find(trade_cluster, tag);
         commands.entity(control).insert(HoverHelpText(
             assets.get_string(0x2733, 0x46 + index as u16),
         ));
@@ -966,41 +937,33 @@ fn bind_diplomacy_radios(
             DiplomacyMode::Trade(TradePolicyChoice::Policy(score)),
         );
     }
-    for (overlay, tag, hint) in [
-        (DiplomacyInformationOverlay::Owner, fourcc!("ovr0"), 0x4e),
+    for (overlay, control, hint) in [
+        (DiplomacyInformationOverlay::Owner, scene.info.ovr0, 0x4e),
         (
             DiplomacyInformationOverlay::RelationshipNotch,
-            fourcc!("ovr1"),
+            scene.info.ovr1,
             0x50,
         ),
-        (DiplomacyInformationOverlay::Trade, fourcc!("ovr2"), 0x51),
+        (DiplomacyInformationOverlay::Trade, scene.info.ovr2, 0x51),
         (
             DiplomacyInformationOverlay::RelationshipType,
-            fourcc!("ovr4"),
+            scene.info.ovr4,
             0x4f,
         ),
     ] {
-        let control = tree.find(information, tag);
         commands
             .entity(control)
             .remove::<InteractionDisabled>()
             .insert(HoverHelpText(assets.get_string(0x2733, hint)));
         bind_diplomacy_radio(commands, control, DiplomacyMode::Information { overlay });
     }
-    for (index, (policy, tag)) in TREATY_POLICIES
+    for (index, (policy, control)) in TREATY_POLICIES
         .into_iter()
         .zip([
-            fourcc!("scr0"),
-            fourcc!("scr1"),
-            fourcc!("scr2"),
-            fourcc!("scr3"),
-            fourcc!("scr4"),
-            fourcc!("scr5"),
-            fourcc!("scr6"),
+            scene.scr0, scene.scr1, scene.scr2, scene.scr3, scene.scr4, scene.scr5, scene.scr6,
         ])
         .enumerate()
     {
-        let control = tree.find(root, tag);
         commands
             .entity(control)
             .remove::<InteractionDisabled>()
@@ -1009,7 +972,7 @@ fn bind_diplomacy_radios(
             ));
         bind_diplomacy_radio(commands, control, DiplomacyMode::Treaty(policy));
     }
-    let boycott = tree.find(trade_cluster, fourcc!("link"));
+    let boycott = trade.link;
     commands
         .entity(boycott)
         .remove::<InteractionDisabled>()
@@ -1270,11 +1233,11 @@ fn spawn_diplomacy_notice(commands: &mut Commands, notice: DiplomacyNotice) -> E
 fn bind_diplomacy_notice(
     In((root, notice)): In<(Entity, DiplomacyNotice)>,
     mut commands: Commands,
-    tree: RetailTree,
+    scenes: SceneParts<generated::Linger2020>,
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
 ) {
-    let linger = bind_linger_dialog(&mut commands, root, &tree);
+    let linger = bind_linger_dialog(&mut commands, root, scenes.of(root));
     let player = session.active_major_nation().nation();
     match notice {
         DiplomacyNotice::Rejected(rejection) => {
@@ -1620,13 +1583,13 @@ fn enable_letter_controls(
 
 fn render_diplomacy_chrome(
     mut commands: Commands,
-    screen: Single<&DiplomacyScreen>,
-    view: Single<&DiplomacyView>,
+    screen: Single<(&generated::Diplo2008, &DiplomacyView, &DiplomacyScreen)>,
     mut nodes: Query<&mut Node>,
     mut images: Query<&mut ImageNode>,
     mut visibilities: Query<&mut Visibility>,
     radios: Query<(Entity, &DiplomacyRadio, Has<Checked>)>,
 ) {
+    let (scene, view, screen) = *screen;
     visibilities
         .get_mut(view.vote_layer)
         .expect("bound vote overlay")
@@ -1655,7 +1618,7 @@ fn render_diplomacy_chrome(
         screen.topic(),
         DiplomacyTopic::Information | DiplomacyTopic::Council
     );
-    for (entity, left) in [(view.left_bracket, true), (view.right_bracket, false)] {
+    for (entity, left) in [(scene.ltab, true), (scene.rtab, false)] {
         let visible = left == left_visible;
         visibilities
             .get_mut(entity)
@@ -1681,7 +1644,7 @@ fn render_diplomacy_chrome(
         _ => DiplomacyInformationOverlay::Owner,
     };
     images
-        .get_mut(view.map_key)
+        .get_mut(scene.info.mkey)
         .expect("bound diplomacy map key must exist")
         .map_unchanged(|image| &mut image.image)
         .clone_from_if_neq(&view.map_keys[current]);
@@ -2352,14 +2315,12 @@ mod tests {
         Ok((app, window))
     }
 
-    fn tagged(app: &mut App, tag: FourCc) -> Entity {
-        use crate::ui::retail::RetailTag;
-        app.world_mut()
-            .query::<(Entity, &RetailTag)>()
-            .iter(app.world())
-            .find(|(_, retail)| retail.0 == tag)
-            .unwrap()
-            .0
+    fn controls(app: &mut App) -> generated::Diplo2008 {
+        crate::ui::test_support::scene(app.world_mut())
+    }
+
+    fn notice(app: &mut App) -> generated::Linger2020 {
+        crate::ui::test_support::scene(app.world_mut())
     }
 
     fn press_key(app: &mut App, window: Entity, key_code: KeyCode) {
@@ -2385,7 +2346,6 @@ mod tests {
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn only_the_first_foreground_choice_can_confirm_an_alliance() -> anyhow::Result<()> {
         use crate::ui::window::ModalWindow;
-        use bevy::ecs::system::RunSystemOnce;
 
         let mut parts = fixture_parts();
         let player = parts.turn.active_nation;
@@ -2414,9 +2374,9 @@ mod tests {
                 .economy
                 .diplomacy_policy_by_nation[target]
         };
-        let treaties = tagged(&mut app, fourcc!("trtt"));
+        let treaties = controls(&mut app).trtt;
         activate(&mut app, treaties);
-        let alliance = tagged(&mut app, fourcc!("scr1"));
+        let alliance = controls(&mut app).scr1;
         app.world_mut().trigger(ValueChange {
             source: alliance,
             value: true,
@@ -2432,12 +2392,9 @@ mod tests {
                 .world_mut()
                 .query_filtered::<Entity, With<ModalWindow>>()
                 .single(app.world())?;
-            let [okay, cancel] = app
-                .world_mut()
-                .run_system_once(move |tree: RetailTree| {
-                    [fourcc!("okay"), fourcc!("cncl")].map(|tag| tree.find(root, tag))
-                })
-                .unwrap();
+            let generated::Linger2020 {
+                okay, cncl: cancel, ..
+            } = notice(&mut app);
 
             let cover = app.world_mut().spawn(ModalWindow).id();
             app.world_mut().trigger(Activate { entity: okay });
@@ -2460,8 +2417,6 @@ mod tests {
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn switching_overlays_replaces_the_map_key_and_restores_owner_names() -> anyhow::Result<()> {
-        use crate::ui::retail::RetailTag;
-
         let mut parts = fixture_parts();
         let player = parts.turn.active_nation;
         for (good, count) in [
@@ -2476,13 +2431,16 @@ mod tests {
         let mut keys = app
             .world_mut()
             .query::<(&DiplomacyView, &DiplomacyPanelContent)>();
-        for (tag, offsets) in [
-            (fourcc!("ovr4"), &[6, 7, 8, 9, 10, 11, 12][..]),
-            (fourcc!("ovr1"), &[0xe, 0xf, 0x10]),
-            (fourcc!("ovr2"), &[0x12, 0x13, 0x14, 0x15, 0x60]),
-            (fourcc!("ovr0"), &[0x1e, 5]),
+        let info = controls(&mut app).info;
+        let owner_names = [
+            info.nam0, info.nam1, info.nam2, info.nam3, info.nam4, info.nam5, info.nam6,
+        ];
+        for (radio, offsets) in [
+            (info.ovr4, &[6, 7, 8, 9, 10, 11, 12][..]),
+            (info.ovr1, &[0xe, 0xf, 0x10]),
+            (info.ovr2, &[0x12, 0x13, 0x14, 0x15, 0x60]),
+            (info.ovr0, &[0x1e, 5]),
         ] {
-            let radio = tagged(&mut app, tag);
             app.world_mut().trigger(ValueChange {
                 source: radio,
                 value: true,
@@ -2493,14 +2451,14 @@ mod tests {
             let world = app.world();
             let (view, panel) = keys.single(world)?;
             let assets = world.resource::<RetailAssetsResource>();
-            let owner = tag == fourcc!("ovr0");
+            let owner = radio == info.ovr0;
             let mut labels = Vec::new();
             let mut names = 0;
             for &(_, entity) in &view.map_key_labels {
                 if world.get::<Visibility>(entity) == Some(&Visibility::Hidden) {
                     continue;
                 }
-                if world.get::<RetailTag>(entity).is_some() {
+                if owner_names.contains(&entity) {
                     names += 1;
                 } else {
                     labels.push(world.get::<Text>(entity).unwrap().0.clone());
@@ -2510,7 +2468,7 @@ mod tests {
             let showing = panel
                 .export_icons
                 .map(|entity| world.get::<Visibility>(entity) != Some(&Visibility::Hidden));
-            let trade = tag == fourcc!("ovr2");
+            let trade = radio == info.ovr2;
             assert_eq!(showing, [trade, trade, false, false]);
             assert_eq!(
                 labels,
@@ -2529,10 +2487,8 @@ mod tests {
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn minister_notice_blocks_topic_changes_until_dismissed() -> anyhow::Result<()> {
-        use bevy::ecs::system::RunSystemOnce;
-
         let (mut app, _) = diplomacy_app(GameState::from_parts(fixture_parts()))?;
-        let treaties = tagged(&mut app, fourcc!("trtt"));
+        let treaties = controls(&mut app).trtt;
         let mut screens = app.world_mut().query::<&DiplomacyScreen>();
         let initial = screens.single(app.world())?.mode;
         let modal = spawn_diplomacy_notice(
@@ -2545,12 +2501,9 @@ mod tests {
         assert!(!app.world().get::<Text>(body).unwrap().0.is_empty());
         activate(&mut app, treaties);
         assert_eq!(screens.single(app.world())?.mode, initial);
-        let [okay, cancel] = app
-            .world_mut()
-            .run_system_once(move |tree: RetailTree| {
-                [fourcc!("okay"), fourcc!("cncl")].map(|tag| tree.find(modal, tag))
-            })
-            .unwrap();
+        let generated::Linger2020 {
+            okay, cncl: cancel, ..
+        } = notice(&mut app);
         activate(&mut app, cancel);
         assert!(app.world().get_entity(modal).is_ok());
         activate(&mut app, okay);
@@ -2609,7 +2562,7 @@ mod tests {
             expected.answer_diplomacy_prompt(true),
             TurnStop::DiplomacyOffer
         );
-        let info = tagged(&mut app, fourcc!("inft"));
+        let info = controls(&mut app).inft;
         for entity in [accept, info, reject] {
             app.world_mut().trigger(Activate { entity });
         }
@@ -2666,9 +2619,9 @@ mod tests {
         parts.diplomacy.relationships[target][enemy] = DiplomaticRelationship::War;
         parts.diplomacy.relationships[enemy][target] = DiplomaticRelationship::War;
         let (mut app, _) = diplomacy_app(GameState::from_parts(parts))?;
-        let treaties = tagged(&mut app, fourcc!("trtt"));
+        let treaties = controls(&mut app).trtt;
         activate(&mut app, treaties);
-        let alliance = tagged(&mut app, fourcc!("scr1"));
+        let alliance = controls(&mut app).scr1;
         app.world_mut().trigger(ValueChange {
             source: alliance,
             value: true,
@@ -2689,7 +2642,7 @@ mod tests {
             .world_mut()
             .query_filtered::<Entity, With<crate::ui::window::ModalWindow>>();
         let warning = warnings.single(app.world())?;
-        let title = tagged(&mut app, fourcc!("titl"));
+        let title = notice(&mut app).titl;
         let assets = app.world().resource::<RetailAssetsResource>();
         let heading = assets.fill_brackets(
             &assets.get_string(0x2749, 3),
@@ -2703,13 +2656,13 @@ mod tests {
         click_nation(app.world_mut(), target)?;
         app.update();
         assert_eq!(warnings.single(app.world())?, warning);
-        let cancel = tagged(&mut app, fourcc!("cncl"));
+        let cancel = notice(&mut app).cncl;
         activate(&mut app, cancel);
         assert_eq!(warnings.iter(app.world()).count(), 0);
         assert_eq!(policy(&app), None);
         click_nation(app.world_mut(), target)?;
         app.update();
-        let okay = tagged(&mut app, fourcc!("okay"));
+        let okay = notice(&mut app).okay;
         activate(&mut app, okay);
         assert_eq!(policy(&app), Some(DiplomacyPolicy::Alliance));
         Ok(())
@@ -2733,9 +2686,9 @@ mod tests {
             state.set_trade_policy(major, target, TradePolicyScore::NEUTRAL);
         }
         let (mut app, _) = diplomacy_app(state)?;
-        let trade = tagged(&mut app, fourcc!("trat"));
+        let trade = controls(&mut app).trat;
         activate(&mut app, trade);
-        let other_policy = tagged(&mut app, fourcc!("trab"));
+        let other_policy = controls(&mut app).trad.trab;
         let world = app.world_mut();
         world.init_resource::<ButtonInput<KeyCode>>();
         world
@@ -2792,10 +2745,10 @@ mod tests {
         };
         let visible = |app: &App| app.world().get::<InheritedVisibility>(flag).unwrap().get();
         assert!(!visible(&app));
-        let council = tagged(&mut app, fourcc!("cout"));
+        let council = controls(&mut app).cout;
         activate(&mut app, council);
         assert!(visible(&app));
-        let info = tagged(&mut app, fourcc!("inft"));
+        let info = controls(&mut app).inft;
         activate(&mut app, info);
         assert!(!visible(&app));
         Ok(())
@@ -2827,7 +2780,7 @@ mod tests {
         app.world_mut().resource_mut::<GameSession>().set_changed();
         app.update();
         assert_eq!(map_tick(&app), textured);
-        let treaties = tagged(&mut app, fourcc!("trtt"));
+        let treaties = controls(&mut app).trtt;
         activate(&mut app, treaties);
         let before = map_tick(&app);
         assert_ne!(before, textured);
@@ -2955,7 +2908,7 @@ mod tests {
         assert_eq!(screen(&app).framed_nation, prompt.source);
         let view = app.world().get::<DiplomacyView>(root).unwrap();
         let picture = view.panels[DiplomacyTopic::Offers].bracket.clone();
-        let bracket = view.right_bracket;
+        let bracket = controls(&mut app).rtab;
         let (letter, message) = app
             .world_mut()
             .query::<(&DiplomacyLetter, &Text)>()
@@ -2966,17 +2919,17 @@ mod tests {
             app.world().get::<ImageNode>(bracket).unwrap().image,
             picture
         );
-        let info = tagged(&mut app, fourcc!("inft"));
-        let council = tagged(&mut app, fourcc!("cout"));
-        let letter = tagged(&mut app, fourcc!("trtt"));
+        let info = controls(&mut app).inft;
+        let council = controls(&mut app).cout;
+        let letter = controls(&mut app).trtt;
         activate(&mut app, letter);
         assert_eq!(screen(&app).framed_nation, prompt.source);
         press_key(&mut app, window, KeyCode::Space);
         activate(&mut app, info);
         assert_eq!(screen(&app).topic(), DiplomacyTopic::Information);
         assert_eq!(screen(&app).framed_nation, prompt.nation.nation());
-        for tag in [fourcc!("grat"), fourcc!("trat")] {
-            let control = tagged(&mut app, tag);
+        let scene = controls(&mut app);
+        for control in [scene.grat, scene.trat] {
             assert!(app.world().get::<InteractionDisabled>(control).is_some());
             activate(&mut app, control);
             assert_eq!(screen(&app).topic(), DiplomacyTopic::Information);

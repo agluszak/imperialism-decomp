@@ -1,7 +1,9 @@
 //! National army/navy books (TMiniArmyView, TMiniShipView) and a task force's TShipView.
 use super::super::units::fleet_atlas_picture_id;
 use super::*;
+use crate::ui::generated;
 use crate::ui::hover_help::HoverHelpText;
+use crate::ui::retail::SceneParts;
 use crate::ui::retail::resources::SHIP_ROSTER_ATLAS;
 use bevy::text::FontSource;
 use imperialism_formats::resolve_retail_text_style;
@@ -121,20 +123,15 @@ const SHIP_NAME: RetailTextStylePreset = RetailTextStylePreset::explicit(2, 0, 1
 pub(super) fn bind_army_roster(
     In(root): In<Entity>,
     mut commands: Commands,
-    tree: RetailTree,
+    scenes: SceneParts<generated::Mapview3500>,
     mut assets: RetailUiAssets,
     fonts: Res<Assets<Font>>,
     session: Res<GameSession>,
 ) {
+    let scene = scenes.of(root);
     let model = session.game.army_roster_model();
-    let mut roster = RosterBuilder::new(&tree, root, MINI_ROSTER_LAYOUT);
-    spawn_roster_title(
-        &mut commands,
-        tree.find(root, fourcc!("DLOG")),
-        &assets,
-        0x2746,
-        0xb,
-    );
+    let mut roster = RosterBuilder::new(scene, MINI_ROSTER_LAYOUT);
+    spawn_roster_title(&mut commands, scene.dlog, &assets, 0x2746, 0xb);
     let width = widths(&assets, &fonts, ARMY_NAME);
     for row in model.units {
         let province = row.province;
@@ -173,31 +170,26 @@ pub(super) fn bind_army_roster(
             );
         }
     }
-    roster.bind(&mut commands, root, &tree, &assets);
+    roster.bind(&mut commands, root, scene, &assets);
 }
 
 pub(super) fn bind_navy_roster(
     In((root, kind)): In<(Entity, NavyRosterKind)>,
     mut commands: Commands,
-    tree: RetailTree,
+    scenes: SceneParts<generated::Mapview3500>,
     mut assets: RetailUiAssets,
     fonts: Res<Assets<Font>>,
     session: Res<GameSession>,
 ) {
+    let scene = scenes.of(root);
     let game = &session.game;
     let layout = match kind {
         NavyRosterKind::Nation => MINI_ROSTER_LAYOUT,
         NavyRosterKind::TaskForce(_) => GARRISON_LAYOUT,
     };
-    let mut roster = RosterBuilder::new(&tree, root, layout);
+    let mut roster = RosterBuilder::new(scene, layout);
     if kind == NavyRosterKind::Nation {
-        spawn_roster_title(
-            &mut commands,
-            tree.find(root, fourcc!("DLOG")),
-            &assets,
-            0x2746,
-            0xc,
-        );
+        spawn_roster_title(&mut commands, scene.dlog, &assets, 0x2746, 0xc);
     }
     let width = widths(&assets, &fonts, SHIP_NAME);
     for row in game.navy_roster_rows(kind) {
@@ -215,7 +207,7 @@ pub(super) fn bind_navy_roster(
         };
         spawn_strength_bar(&mut commands, parent, &mut assets, row.strength, max, view);
     }
-    roster.bind(&mut commands, root, &tree, &assets);
+    roster.bind(&mut commands, root, scene, &assets);
 }
 
 fn bind_mini_ship(
@@ -333,7 +325,6 @@ fn bind_ship(
         .spawn((
             ChildOf(parent),
             rect(64, 0, 128, 24),
-            crate::ui::retail::RetailTag(fourcc!("name")),
             HoverHelpText(assets.get_string(0x2746, 4)),
         ))
         .id();
@@ -386,10 +377,9 @@ fn project_ships(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::retail::RetailScene;
     use crate::ui::strategic_map::MapSelection;
     use crate::ui::{insert_game_session_world, test_support};
-    use bevy::ecs::system::RunSystemOnce;
+
     use bevy::text::EditableText;
 
     fn activate(app: &mut App, entity: Entity) {
@@ -597,9 +587,7 @@ mod tests {
         );
         // The previous page's button is still visible until propagation.
         let world = app.world_mut();
-        let stale_edit = world
-            .run_system_once(move |tree: RetailTree| tree.find(first, fourcc!("name")))
-            .unwrap();
+        let stale_edit = row_control(world, first, RENAME_WIDTH);
         world.trigger(Activate { entity: next });
         world.trigger(Activate { entity: stale_edit });
         world.flush();
@@ -679,27 +667,17 @@ mod tests {
             );
         }
 
-        let edit_button = app
-            .world_mut()
-            .run_system_once(move |tree: RetailTree| tree.find(row, fourcc!("name")))
-            .unwrap();
-        for (tag, expected) in [(fourcc!("cncl"), "Ship 12"), (fourcc!("okay"), "L’Étoile")] {
+        let edit_button = row_control(app.world(), row, RENAME_WIDTH);
+        for (confirm, expected) in [(false, "Ship 12"), (true, "L’Étoile")] {
             app.world_mut().trigger(Activate {
                 entity: edit_button,
             });
             activate(&mut app, edit_button);
             let world = app.world_mut();
             let dialog = test_support::nested_modal(world, root);
-            let scene = world.get::<Children>(dialog).unwrap()[0];
-            assert_eq!(
-                world.get::<RetailScene>(scene).unwrap().0,
-                "MapView.rsrc:3508"
-            );
-            let (field, close) = world
-                .run_system_once(move |tree: RetailTree| {
-                    (tree.find(dialog, fourcc!("name")), tree.find(dialog, tag))
-                })
-                .unwrap();
+            let scene = test_support::scene_in::<generated::Mapview3508>(world, dialog);
+            let field = scene.name;
+            let close = if confirm { scene.okay } else { scene.cncl };
             let edit = world.get::<EditableText>(field).unwrap();
             assert_eq!(edit.value().to_string(), "Ship 12");
             assert_eq!(edit.max_characters, Some(16));
@@ -776,9 +754,7 @@ mod tests {
         let last = rows[34];
         assert_eq!(world.get::<Visibility>(last), Some(&Visibility::Hidden));
         let first = rows[0];
-        let stale = world
-            .run_system_once(move |tree: RetailTree| tree.find(first, fourcc!("upgr")))
-            .unwrap();
+        let stale = row_control(world, first, UPGRADE_WIDTH);
         world.trigger(Activate { entity: next });
         world.flush();
         assert_eq!(world.get::<Visibility>(first), Some(&Visibility::Hidden));
@@ -788,16 +764,14 @@ mod tests {
         world.trigger(Activate { entity: stale });
         world.flush();
         assert!(
-            !world
-                .query::<&RetailScene>()
+            world
+                .query::<&generated::Linger2020>()
                 .iter(world)
-                .any(|scene| scene.0.ends_with(":2020"))
+                .next()
+                .is_none()
         );
         app.update();
-        let upgrade = app
-            .world_mut()
-            .run_system_once(move |tree: RetailTree| tree.find(last, fourcc!("upgr")))
-            .unwrap();
+        let upgrade = row_control(app.world(), last, UPGRADE_WIDTH);
         activate(&mut app, upgrade);
         // Insufficient fuel leaves the offer available and the roster open on the same page.
         assert_eq!(
@@ -811,9 +785,10 @@ mod tests {
         let world = app.world_mut();
         assert!(
             world
-                .query::<&RetailScene>()
+                .query::<&generated::Linger2020>()
                 .iter(world)
-                .any(|scene| scene.0.ends_with(":2020"))
+                .next()
+                .is_some()
         );
         Ok(())
     }

@@ -2,9 +2,9 @@ use super::GameSession;
 use super::RetailUiAssets;
 use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_management_nav};
-use super::generated;
+use super::generated::{self, TradeCluster};
 use super::management::{ManagementOrders, close_trade, open_trade};
-use super::retail::{RetailTree, absolute_node};
+use super::retail::absolute_node;
 use super::session::screen_control_accepts_input;
 use super::widgets::amount_bar::{
     amount_bar_x_from_normalized, trade_amount_bar_click_value, trade_amount_bar_geometry,
@@ -12,6 +12,7 @@ use super::widgets::amount_bar::{
 use super::widgets::{AmountBarParts, Step, bind_step_pair};
 use crate::AppState;
 use crate::media::ButtonClickSound;
+use crate::ui::game_shell::ManagementNav;
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 use bevy::text::LineHeight;
@@ -19,40 +20,6 @@ use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button as UiButton};
 use imperialism_core::*;
 use imperialism_formats::*;
-
-const TRADE_ROW_TAGS: TradeCommodityTable<FourCc> = TradeCommodityTable::from_array([
-    fourcc!("rs0 "),
-    fourcc!("rs1 "),
-    fourcc!("rs2 "),
-    fourcc!("rs3 "),
-    fourcc!("rs4 "),
-    fourcc!("rs5 "),
-    fourcc!("rs6 "),
-    fourcc!("ma0 "),
-    fourcc!("ma1 "),
-    fourcc!("ma2 "),
-    fourcc!("ma3 "),
-    fourcc!("ma4 "),
-    fourcc!("ma5 "),
-    fourcc!("gd0 "),
-    fourcc!("gd1 "),
-    fourcc!("gd2 "),
-    fourcc!("gd3 "),
-]);
-
-// TViewMgr::RefreshTradeAndIndustryOverviewScreen, STR# 0x2731.
-const TRADE_ADVISORIES: [(FourCc, TradeCommodity, u16); 10] = [
-    (fourcc!("food"), TradeCommodity::Food, 4),
-    (fourcc!("cott"), TradeCommodity::Cotton, 0x13),
-    (fourcc!("wool"), TradeCommodity::Wool, 0x13),
-    (fourcc!("timb"), TradeCommodity::Timber, 0x15),
-    (fourcc!("coal"), TradeCommodity::Coal, 0x16),
-    (fourcc!("iron"), TradeCommodity::Iron, 0x17),
-    (fourcc!("oil "), TradeCommodity::Oil, 0x18),
-    (fourcc!("fabr"), TradeCommodity::Fabric, 0x19),
-    (fourcc!("lumb"), TradeCommodity::Lumber, 0x1a),
-    (fourcc!("stee"), TradeCommodity::Steel, 0x1b),
-];
 
 /// All rows except Clothing share one set of retail tab pictures.
 struct TradeCardPictures {
@@ -74,25 +41,17 @@ impl TradeCardPictures {
 }
 
 #[derive(Component)]
-struct TradeScreen;
-
-#[derive(Component)]
-struct TradeView {
-    cards: TradeCardPictures,
-    clothing_cards: TradeCardPictures,
-    rows: TradeCommodityTable<TradeRowView>,
+struct TradeCards {
+    common: TradeCardPictures,
+    clothing: TradeCardPictures,
 }
 
-#[derive(Clone, Copy)]
-struct TradeRowView {
-    bid: Entity,
-    offer: Entity,
-    decrease: Entity,
-    increase: Entity,
-    quantity: Entity,
-    offer_indicator: Entity,
-    gauge: Entity,
-    offer_fill: Entity,
+fn trade_rows(scene: &generated::Trade2009) -> TradeCommodityTable<TradeCluster> {
+    TradeCommodityTable::from_array([
+        scene.rs0, scene.rs1, scene.rs2, scene.rs3, scene.rs4, scene.rs5, scene.rs6, scene.ma0,
+        scene.ma1, scene.ma2, scene.ma3, scene.ma4, scene.ma5, scene.gd0, scene.gd1, scene.gd2,
+        scene.gd3,
+    ])
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -120,24 +79,29 @@ fn enter_trade_screen(mut commands: Commands, session: Res<GameSession>) {
     } else {
         commands.spawn_scene(generated::trade_2009()).id()
     };
-    commands
-        .entity(root)
-        .insert((TradeScreen, DespawnOnExit(AppState::Trade)));
+    commands.entity(root).insert(DespawnOnExit(AppState::Trade));
 }
 
 fn bind_trade_screen(
     mut commands: Commands,
-    root: Single<Entity, Added<TradeScreen>>,
-    tree: RetailTree,
+    scene: Single<(Entity, &generated::Trade2009), Added<generated::Trade2009>>,
     amount_bars: Query<&AmountBarParts>,
     session: Res<GameSession>,
     mut assets: RetailUiAssets,
 ) {
-    let root = *root;
-    bind_management_nav(&mut commands, root, &tree, ManagementScreen::Trade, |i| {
-        assets.get_string(0x2730, i)
-    });
-    bind_game_status_display(&mut commands, &assets, root, &tree);
+    let (root, scene) = *scene;
+    bind_management_nav(
+        &mut commands,
+        root,
+        &ManagementNav {
+            toolbar: scene.topb,
+            query: scene.quer,
+            end: scene.end,
+        },
+        ManagementScreen::Trade,
+        |i| assets.get_string(0x2730, i),
+    );
+    bind_game_status_display(&mut commands, &assets, root, [scene.seas, scene.trea]);
 
     // Editing orders leaves cargo capacity, stock, prices and supply needs
     // fixed until we leave the board. Bind those displays once.
@@ -145,11 +109,22 @@ fn bind_trade_screen(
     let capacity = board.capacity;
     let geometry = trade_amount_bar_geometry(capacity);
     commands
-        .entity(tree.find(root, fourcc!("mCap")))
+        .entity(scene.mcap)
         .insert((InteractionDisabled, Text::new(capacity.to_string())));
-    for (tag, commodity, help) in TRADE_ADVISORIES {
+    for (control, commodity, help) in [
+        (scene.food, TradeCommodity::Food, 4),
+        (scene.cott, TradeCommodity::Cotton, 0x13),
+        (scene.wool, TradeCommodity::Wool, 0x13),
+        (scene.timb, TradeCommodity::Timber, 0x15),
+        (scene.coal, TradeCommodity::Coal, 0x16),
+        (scene.iron, TradeCommodity::Iron, 0x17),
+        (scene.oil, TradeCommodity::Oil, 0x18),
+        (scene.fabr, TradeCommodity::Fabric, 0x19),
+        (scene.lumb, TradeCommodity::Lumber, 0x1a),
+        (scene.stee, TradeCommodity::Steel, 0x1b),
+    ] {
         let shortage = board.shortage(commodity);
-        let mut icon = commands.entity(tree.find(root, tag));
+        let mut icon = commands.entity(control);
         icon.insert(trade_visibility(shortage));
         if shortage {
             icon.insert(super::hover_help::HoverHelpText(
@@ -158,18 +133,17 @@ fn bind_trade_screen(
         }
     }
     let text_style = assets.text_style(RetailTextStylePreset::explicit(2, 0, 14, -1));
-    let rows = TRADE_ROW_TAGS.map(|commodity, tag| {
-        let row = tree.find(root, tag);
+    for (commodity, row) in &trade_rows(scene) {
         let status = board.row(commodity);
         if !status.unlocked {
-            commands.entity(row).insert(Visibility::Hidden);
+            commands.entity(row.node).insert(Visibility::Hidden);
         }
         let stock = status.stock;
         let price = format_currency(status.price);
-        spawn_trade_row_text(&mut commands, row, 180.0, 58.0, &text_style, price);
+        spawn_trade_row_text(&mut commands, row.node, 180.0, 58.0, &text_style, price);
         spawn_trade_row_text(
             &mut commands,
-            row,
+            row.node,
             238.0,
             62.0,
             &text_style,
@@ -178,55 +152,38 @@ fn bind_trade_screen(
                 _ => stock.to_string(),
             },
         );
-        let gauge = tree.find(row, fourcc!("bar "));
-        let parts = amount_bars.get(gauge).expect("bound trade amount bar");
+        let parts = amount_bars.get(row.bar).expect("bound trade amount bar");
         let marker = geometry.span(capacity.saturating_sub(stock));
         commands
             .entity(parts.limit)
             .insert(trade_visibility(marker > 0))
             .entry::<Node>()
             .and_modify(move |mut node| node.left = px(f32::from(marker.saturating_sub(1))));
-        bind_trade_row(
-            &mut commands,
-            &tree,
-            row,
-            commodity,
-            gauge,
-            parts.fill,
-            capacity,
-        )
-    });
-    commands.entity(root).insert(TradeView {
-        cards: TradeCardPictures::load(&mut assets, PictureId::new(2111)),
-        clothing_cards: TradeCardPictures::load(&mut assets, PictureId::new(2125)),
-        rows,
+        bind_trade_row(&mut commands, row, commodity, capacity);
+    }
+    commands.entity(root).insert(TradeCards {
+        common: TradeCardPictures::load(&mut assets, PictureId::new(2111)),
+        clothing: TradeCardPictures::load(&mut assets, PictureId::new(2125)),
     });
 }
 
 fn bind_trade_row(
     commands: &mut Commands,
-    tree: &RetailTree,
-    row: Entity,
+    row: &TradeCluster,
     commodity: TradeCommodity,
-    gauge: Entity,
-    offer_fill: Entity,
     capacity: i16,
-) -> TradeRowView {
-    commands.entity(row).insert(Pickable::IGNORE);
+) {
+    commands.entity(row.node).insert(Pickable::IGNORE);
 
-    let card = tree.find(row, fourcc!("card"));
-    let offer = tree.find(row, fourcc!("offr"));
-    let bid = bind_trade_card(commands, card, commodity, TradeCardKind::Bid);
-    let offer = bind_trade_card(commands, offer, commodity, TradeCardKind::Offer);
+    bind_trade_card(commands, row.card, commodity, TradeCardKind::Bid);
+    bind_trade_card(commands, row.offr, commodity, TradeCardKind::Offer);
 
-    let [decrease, increase] = bind_step_pair(commands, tree, row, move |delta| {
+    bind_step_pair(commands, [row.left, row.rght], move |delta| {
         move |_: On<Step>, mut orders: ManagementOrders| {
             orders.trade(commodity, TradeOrderEdit::StepOffer(delta));
         }
     });
 
-    let quantity = tree.find(row, fourcc!("Sell"));
-    let offer_indicator = tree.find(row, fourcc!("gree"));
     let geometry = trade_amount_bar_geometry(capacity);
     let on_gauge_click = move |mut click: On<PointerClick>, mut orders: ManagementOrders| {
         let Some(position) = click.hit.position else {
@@ -238,18 +195,8 @@ fn bind_trade_row(
         orders.trade(commodity, TradeOrderEdit::SetOfferQuantity(quantity));
     };
     commands
-        .entity(gauge)
-        .observe(on_gauge_click.run_if(screen_control_accepts_input(gauge)));
-    TradeRowView {
-        bid,
-        offer,
-        decrease,
-        increase,
-        quantity,
-        offer_indicator,
-        gauge,
-        offer_fill,
-    }
+        .entity(row.bar)
+        .observe(on_gauge_click.run_if(screen_control_accepts_input(row.bar)));
 }
 
 fn spawn_trade_row_text(
@@ -277,13 +224,15 @@ fn spawn_trade_row_text(
 
 fn render_trade(
     session: Res<GameSession>,
-    view: Single<Ref<TradeView>>,
+    board_view: Single<(Ref<generated::Trade2009>, &TradeCards)>,
+    amount_bars: Query<&AmountBarParts>,
     mut texts: Query<&mut Text>,
     mut images: Query<&mut ImageNode>,
     mut nodes: Query<&mut Node>,
     mut visibility: Query<&mut Visibility>,
 ) {
-    if !session.is_changed() && !view.is_added() {
+    let (scene, cards) = &*board_view;
+    if !session.is_changed() && !scene.is_added() {
         return;
     }
     let board = session.game.trade_board(session.active_major_nation());
@@ -296,7 +245,7 @@ fn render_trade(
             .set_if_neq(trade_visibility(visible));
     };
 
-    for (commodity, row) in &view.rows {
+    for (commodity, row) in &trade_rows(scene) {
         let status = board.row(commodity);
         let order = status.order;
         let buying = order == PlayerTradeOrder::Buy;
@@ -306,13 +255,13 @@ fn render_trade(
         };
         let offering = quantity > 0;
         let cards = if commodity == TradeCommodity::Clothing {
-            &view.clothing_cards
+            &cards.clothing
         } else {
-            &view.cards
+            &cards.common
         };
         for (entity, kind, active) in [
-            (row.bid, TradeCardKind::Bid, buying),
-            (row.offer, TradeCardKind::Offer, offering),
+            (row.card, TradeCardKind::Bid, buying),
+            (row.offr, TradeCardKind::Offer, offering),
         ] {
             let picture = match (kind, active) {
                 (TradeCardKind::Bid, true) => &cards.bid,
@@ -331,23 +280,17 @@ fn render_trade(
             }
         }
         // Retail hides every idle bid tab when the fourth bid is placed.
-        show(row.bid, buying || board.can_add_bid);
+        show(row.card, buying || board.can_add_bid);
         show(
-            row.offer,
+            row.offr,
             trade_offer_tab_visible(capacity, offering, status.stock),
         );
         let selling = offering && capacity > 0;
-        for entity in [
-            row.decrease,
-            row.increase,
-            row.quantity,
-            row.offer_indicator,
-            row.gauge,
-        ] {
+        for entity in [row.left, row.rght, row.sell, row.gree, row.bar] {
             show(entity, selling);
         }
         texts
-            .get_mut(row.quantity)
+            .get_mut(row.sell)
             .expect("bound trade quantity")
             .set_if_neq(if offering {
                 Text::new(quantity.to_string())
@@ -356,13 +299,17 @@ fn render_trade(
             });
         // TTraderAmtBar::DrawAmt strokes from the origin to amount - 1
         // with a five-pixel pen. The green track stays visible underneath.
+        let fill = amount_bars
+            .get(row.bar)
+            .expect("bound trade amount bar")
+            .fill;
         let width = geometry.span(quantity);
         nodes
-            .get_mut(row.offer_fill)
+            .get_mut(fill)
             .expect("bound trade offer fill")
             .map_unchanged(|node| &mut node.width)
             .set_if_neq(px(f32::from(width)));
-        show(row.offer_fill, width > 0);
+        show(fill, width > 0);
     }
 }
 
@@ -379,7 +326,7 @@ fn bind_trade_card(
     entity: Entity,
     commodity: TradeCommodity,
     kind: TradeCardKind,
-) -> Entity {
+) {
     commands
         .entity(entity)
         .entry::<Node>()
@@ -412,7 +359,6 @@ fn bind_trade_card(
             ButtonClickSound(SoundId::new(0x4269)),
         ))
         .observe(on_activate.run_if(screen_control_accepts_input(entity)));
-    entity
 }
 
 /// Idle `offr` tabs stay shown when merchant capacity is 0: C++ skips
@@ -505,7 +451,7 @@ mod tests {
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn board_binds_shortage_help_to_the_recovered_controls() -> anyhow::Result<()> {
-        use crate::ui::{hover_help::HoverHelpText, retail::RetailTag};
+        use crate::ui::hover_help::HoverHelpText;
 
         let mut parts = crate::ui::test_support::beginning_of_game_parts();
         let majors = MajorNationTable::from_fn(|nation| {
@@ -522,15 +468,13 @@ mod tests {
         crate::ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
         app.add_plugins(TradePlugin);
         app.update();
-        let mut controls = app
+        let scene = *app
             .world_mut()
-            .query::<(&RetailTag, &Visibility, Option<&HoverHelpText>)>();
-        for tag in [fourcc!("cott"), fourcc!("wool"), fourcc!("food")] {
-            let (_, visible, help) = controls
-                .iter(app.world())
-                .find(|(control, ..)| control.0 == tag)
-                .unwrap();
-            if tag == fourcc!("food") {
+            .query::<&generated::Trade2009>()
+            .single(app.world())?;
+        for control in [scene.cott, scene.wool, scene.food] {
+            let visible = app.world().get::<Visibility>(control).unwrap();
+            if control == scene.food {
                 assert_eq!(*visible, Visibility::Hidden);
             } else {
                 assert_eq!(*visible, Visibility::Inherited);
@@ -539,7 +483,7 @@ mod tests {
                     .resource::<crate::RetailAssetsResource>()
                     .get_string(0x2731, 0x13);
                 assert!(!text.is_empty());
-                assert_eq!(help.unwrap().0, text);
+                assert_eq!(app.world().get::<HoverHelpText>(control).unwrap().0, text);
             }
         }
         Ok(())
@@ -563,48 +507,49 @@ mod tests {
         crate::ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
         app.add_plugins(TradePlugin);
         app.update();
-        let rows = app
-            .world_mut()
-            .query::<&TradeView>()
-            .single(app.world())?
-            .rows;
+        let rows = trade_rows(
+            app.world_mut()
+                .query::<&generated::Trade2009>()
+                .single(app.world())?,
+        );
         let sale = rows[TradeCommodity::Timber];
         let idle = rows[TradeCommodity::Clothing];
-        for tab in [sale.offer, idle.bid] {
+        let sale_fill = app.world().get::<AmountBarParts>(sale.bar).unwrap().fill;
+        for tab in [sale.offr, idle.card] {
             assert_eq!(
                 app.world().get::<ButtonClickSound>(tab).unwrap().0,
                 SoundId::new(17001)
             );
         }
-        app.world_mut().trigger(Activate { entity: sale.offer });
+        app.world_mut().trigger(Activate { entity: sale.offr });
         app.update();
         assert_eq!(
-            app.world().get::<Text>(sale.quantity).unwrap().0,
+            app.world().get::<Text>(sale.sell).unwrap().0,
             capacity.to_string()
         );
-        let fill = app.world().get::<Node>(sale.offer_fill).unwrap();
+        let fill = app.world().get::<Node>(sale_fill).unwrap();
         assert_eq!(
             (fill.left, fill.width, fill.height),
             (px(0), px(100), px(5))
         );
-        let color = app.world().get::<TextColor>(sale.quantity).unwrap();
+        let color = app.world().get::<TextColor>(sale.sell).unwrap();
         assert_eq!(color.0, Color::srgb_u8(255, 255, 255));
-        assert_eq!(app.world().get::<Node>(sale.offer).unwrap().width, px(65));
+        assert_eq!(app.world().get::<Node>(sale.offr).unwrap().width, px(65));
 
         let last_changed = |world: &World| {
             (
                 world
-                    .entity(sale.offer)
+                    .entity(sale.offr)
                     .get_ref::<ImageNode>()
                     .unwrap()
                     .last_changed(),
                 world
-                    .entity(idle.quantity)
+                    .entity(idle.sell)
                     .get_ref::<Text>()
                     .unwrap()
                     .last_changed(),
                 world
-                    .entity(idle.bid)
+                    .entity(idle.card)
                     .get_ref::<Visibility>()
                     .unwrap()
                     .last_changed(),
@@ -614,23 +559,19 @@ mod tests {
         // A held arrow can repeat at the sale ceiling. It must leave the
         // change tick untouched, even when the button itself is enabled.
         let tick = app.world().resource_ref::<GameSession>().last_changed();
-        app.world_mut().trigger(Step {
-            entity: sale.increase,
-        });
+        app.world_mut().trigger(Step { entity: sale.rght });
         app.update();
         assert_eq!(
             app.world().resource_ref::<GameSession>().last_changed(),
             tick
         );
-        app.world_mut().trigger(Step {
-            entity: sale.decrease,
-        });
+        app.world_mut().trigger(Step { entity: sale.left });
         app.update();
         assert_eq!(
-            app.world().get::<Text>(sale.quantity).unwrap().0,
+            app.world().get::<Text>(sale.sell).unwrap().0,
             (capacity - 1).to_string()
         );
-        let fill = app.world().get::<Node>(sale.offer_fill).unwrap();
+        let fill = app.world().get::<Node>(sale_fill).unwrap();
         assert_eq!(fill.left, px(0));
         assert_eq!(fill.width, px(f32::from(100 * (capacity - 1) / capacity)));
         assert_eq!(before, last_changed(app.world()));
@@ -642,27 +583,27 @@ mod tests {
             TradeCommodity::Iron,
         ] {
             app.world_mut().trigger(Activate {
-                entity: rows[commodity].bid,
+                entity: rows[commodity].card,
             });
         }
         // The fifth click arrives before the renderer hides the idle tabs.
         let tick = app.world().resource_ref::<GameSession>().last_changed();
-        app.world_mut().trigger(Activate { entity: idle.bid });
+        app.world_mut().trigger(Activate { entity: idle.card });
         app.update();
         assert_eq!(
             app.world().resource_ref::<GameSession>().last_changed(),
             tick
         );
         assert_eq!(
-            app.world().get::<Visibility>(idle.bid),
+            app.world().get::<Visibility>(idle.card),
             Some(&Visibility::Hidden)
         );
         app.world_mut().trigger(Activate {
-            entity: rows[TradeCommodity::Iron].bid,
+            entity: rows[TradeCommodity::Iron].card,
         });
         app.update();
         assert_eq!(
-            app.world().get::<Visibility>(idle.bid),
+            app.world().get::<Visibility>(idle.card),
             Some(&Visibility::Inherited)
         );
         Ok(())

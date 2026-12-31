@@ -4,7 +4,6 @@
 //! Valid corners use stock [`Button`] release activation like other controls.
 
 use super::set_control_visible;
-use crate::ui::retail::RetailTree;
 use crate::ui::session::ScreenAction;
 use crate::ui::window::bind_window_action;
 use bevy::picking::PickingSystems;
@@ -14,7 +13,6 @@ use bevy::ui::ComputedNode;
 use bevy::ui::InteractionDisabled;
 use bevy::ui::picking_backend::ui_picking;
 use bevy::ui_widgets::Button;
-use imperialism_formats::fourcc;
 
 /// The row entities already live in the recovered panels' Children, in order.
 /// Only the current page needs to outlive binding.
@@ -26,24 +24,22 @@ pub(in crate::ui) struct PageIndex(pub(in crate::ui) usize);
 pub(in crate::ui) fn bind_paged_rows<const N: usize>(
     commands: &mut Commands,
     root: Entity,
+    corners: [Entity; 2],
     panels: [Entity; N],
     per_page: usize,
 ) {
     // Defer until the preceding row spawns have populated Children.
-    commands.run_system_cached_with(bind_corners::<N>, (root, panels, per_page));
+    commands.run_system_cached_with(bind_corners::<N>, (root, corners, panels, per_page));
 }
 
 fn bind_corners<const N: usize>(
-    In((root, panels, per_page)): In<(Entity, [Entity; N], usize)>,
-    tree: RetailTree,
+    In((root, [previous, next], panels, per_page)): In<(Entity, [Entity; 2], [Entity; N], usize)>,
+    children: Query<&Children>,
     mut commands: Commands,
 ) {
-    let view = tree.view(root);
-    let previous = view.find(fourcc!("lcor"));
-    let next = view.find(fourcc!("rcor"));
     let mut last = 0;
     for panel in panels {
-        if let Ok(rows) = tree.children.get(panel) {
+        if let Ok(rows) = children.get(panel) {
             last = last.max(rows.len().saturating_sub(1) / per_page);
             for row in rows.iter().skip(per_page) {
                 commands.entity(row).insert(Visibility::Hidden);

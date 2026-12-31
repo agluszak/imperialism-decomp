@@ -1,23 +1,13 @@
 use super::game_shell::bind_game_status_display;
 use super::generated;
 use super::retail::resources::TechnologyRetailResources;
-use super::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
+use super::retail::{RetailTextAssets, RetailUiAssets};
 use super::session::{GameSession, ScreenAction, TurnResponse, bind_screen_action, next_prompt};
 use crate::AppState;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 #[cfg(test)]
 use bevy::ui_widgets::Activate;
-use imperialism_formats::fourcc;
-
-#[derive(Component)]
-struct TechnologyAdvanceRoot;
-
-#[derive(Component)]
-struct TechnologyAdvanceView {
-    picture: Entity,
-    text: Entity,
-}
 
 pub(crate) struct TechnologyAdvancePlugin;
 
@@ -41,32 +31,26 @@ impl Plugin for TechnologyAdvancePlugin {
 
 fn spawn_technology_advance(mut commands: Commands) {
     let root = commands.spawn_scene(generated::tech_2200()).id();
-    commands.entity(root).insert((
-        TechnologyAdvanceRoot,
-        DespawnOnExit(AppState::TechnologyAdvance),
-    ));
+    commands
+        .entity(root)
+        .insert((DespawnOnExit(AppState::TechnologyAdvance),));
 }
 
 fn bind_technology_advance(
     mut commands: Commands,
-    root: Single<Entity, Added<TechnologyAdvanceRoot>>,
-    tree: RetailTree,
+    scene: Single<(Entity, &generated::Tech2200), Added<generated::Tech2200>>,
     assets: RetailTextAssets,
 ) {
-    let root = *root;
-    bind_game_status_display(&mut commands, &assets, root, &tree);
-    commands.entity(root).insert(TechnologyAdvanceView {
-        picture: tree.find(root, fourcc!("main")),
-        text: tree.find(root, fourcc!("text")),
-    });
-    let end = tree.find(root, fourcc!("end "));
+    let (root, scene) = *scene;
+    bind_game_status_display(&mut commands, &assets, root, [scene.seas, scene.trea]);
+    let end = scene.end;
     commands.entity(end).remove::<InteractionDisabled>();
     bind_screen_action(&mut commands, end, on_technology_advance_activate);
 }
 
 fn render_technology_advance(
     session: Res<GameSession>,
-    view: Single<&TechnologyAdvanceView>,
+    scene: Single<&generated::Tech2200>,
     mut assets: RetailUiAssets,
     mut pictures: Query<&mut ImageNode>,
     mut texts: Query<&mut Text>,
@@ -80,11 +64,11 @@ fn render_technology_advance(
     let prefix = assets.string(tech.description_string());
     let body = format!("{status}\n\n{prefix}");
     pictures
-        .get_mut(view.picture)
+        .get_mut(scene.main)
         .expect("bound technology picture must exist")
         .image = picture;
     texts
-        .get_mut(view.text)
+        .get_mut(scene.text)
         .expect("bound technology text must exist")
         .0 = body;
 }
@@ -96,7 +80,7 @@ fn on_technology_advance_activate(_activate: On<ScreenAction>, turn: TurnRespons
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::{self, retail::RetailTag, test_support};
+    use crate::ui::{self, test_support};
     use imperialism_core::{
         GameState, MajorNationId, Technology, TechnologyResearchStatus, TurnContinuation,
     };
@@ -115,18 +99,7 @@ mod tests {
         ui::insert_game_session_world(app.world_mut(), expected.clone());
         app.add_plugins(TechnologyAdvancePlugin);
         app.update();
-        let end = app
-            .world_mut()
-            .query::<(Entity, &RetailTag)>()
-            .iter(app.world())
-            .find(|(_, tag)| tag.0 == fourcc!("end "))
-            .unwrap()
-            .0;
-        let text = app
-            .world_mut()
-            .query::<&TechnologyAdvanceView>()
-            .single(app.world())?
-            .text;
+        let generated::Tech2200 { end, text, .. } = test_support::scene(app.world_mut());
         let modal = app.world_mut().spawn(crate::ui::window::ModalWindow).id();
         app.world_mut().trigger(Activate { entity: end });
         app.update();

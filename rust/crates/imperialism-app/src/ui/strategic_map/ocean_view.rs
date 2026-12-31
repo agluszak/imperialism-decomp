@@ -9,7 +9,7 @@ use super::{
 };
 use crate::ui::GameSession;
 use crate::ui::retail::raster::draw_map_image;
-use crate::ui::retail::{RetailTextAssets, RetailTree, absolute_node};
+use crate::ui::retail::{RetailTextAssets, absolute_node};
 use bevy::prelude::*;
 use bevy::text::LineHeight;
 use bevy::ui::RelativeCursorPosition;
@@ -35,11 +35,9 @@ struct OceanLabel {
 pub(super) fn bind_ocean_view(
     commands: &mut Commands,
     assets: &RetailTextAssets,
-    root: Entity,
-    tree: &RetailTree,
+    ocean: Entity,
     session: &GameSession,
-) -> Entity {
-    let ocean = tree.find(root, fourcc!("DOOG"));
+) {
     // The retail order is terrain, hover outlines, then captions. Only the
     // outlines need clipping for the half-cells along the viewport edges.
     let frames = spawn_hover_frames(
@@ -58,7 +56,6 @@ pub(super) fn bind_ocean_view(
         RelativeCursorPosition::default(),
         absolute_node(LAND_POS.x, LAND_POS.y, VIEWPORT_WIDTH, VIEWPORT_HEIGHT),
     ));
-    ocean
 }
 
 fn spawn_hover_frames(commands: &mut Commands, ocean: Entity, color: Color) -> [Entity; 7] {

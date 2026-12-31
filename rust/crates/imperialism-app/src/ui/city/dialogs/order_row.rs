@@ -28,11 +28,9 @@ impl OrderBar {
 
 pub(in crate::ui::city) fn bind_order_bar(
     commands: &mut Commands,
-    root: Entity,
-    tree: &RetailTree,
+    row: generated::OrderRow,
     session: &GameSession,
     order: CityOrderId,
-    tag: FourCc,
 ) {
     // TRailAmtBar::DoPostCreate captures auxValueA when the dialog opens.
     // UpdateMax moves the limit marker without rescaling clicks or the fill.
@@ -46,21 +44,20 @@ pub(in crate::ui::city) fn bind_order_bar(
         }
         _ => session.game.city_order_limit(nation, order).maximum,
     };
-    let row = tree.find(root, tag);
     let bar = OrderBar {
         order,
         geometry: production_amount_bar_geometry(range),
-        quantity: tree.find(row, fourcc!("move")),
+        quantity: row.move_,
     };
     let step = bar.step();
-    bind_step_pair(commands, tree, row, move |direction| {
+    bind_step_pair(commands, [row.left, row.rght], move |direction| {
         let delta = direction * step;
         move |_: On<Step>, mut session: ResMut<GameSession>| {
             let nation = session.active_major_nation();
             session.game.adjust_city_order(nation, order, delta);
         }
     });
-    let gauge = tree.find(row, fourcc!("bar "));
+    let gauge = row.bar;
     commands
         .entity(gauge)
         .insert(bar)
@@ -131,13 +128,41 @@ pub(in crate::ui::city) fn render_order_bars(
     }
 }
 
+/// One recruit or ship: its picture button and the stepped quantity below it.
 #[derive(Clone, Copy)]
-pub(super) struct SelectionRow {
+pub(super) struct RecruitmentRow {
     pub(super) button: Entity,
+    order: Entity,
     quantity: Entity,
+    minus: Entity,
+    plus: Entity,
 }
 
-impl SelectionRow {
+impl From<(Entity, generated::PictureQuantity)> for RecruitmentRow {
+    fn from((button, row): (Entity, generated::PictureQuantity)) -> Self {
+        Self {
+            button,
+            order: row.node,
+            quantity: row.numb,
+            minus: row.minu,
+            plus: row.plus,
+        }
+    }
+}
+
+impl From<(Entity, generated::Quantity)> for RecruitmentRow {
+    fn from((button, row): (Entity, generated::Quantity)) -> Self {
+        Self {
+            button,
+            order: row.node,
+            quantity: row.numb,
+            minus: row.minu,
+            plus: row.plus,
+        }
+    }
+}
+
+impl RecruitmentRow {
     pub(super) fn render(self, ui: &mut CityUi, selected: bool, value: i16) {
         ui.checked(self.button, selected);
         ui.text(self.quantity, value.to_string());
@@ -149,24 +174,23 @@ pub(super) fn bind_recruitment_order_row<
 >(
     commands: &mut Commands,
     root: Entity,
-    tree: &RetailTree,
+    row: RecruitmentRow,
     order: CityOrderId,
-    (order_tag, button_tag): (FourCc, FourCc),
     available: bool,
     select: impl Fn(Mut<V>) + Copy + Send + Sync + 'static,
-) -> SelectionRow {
-    let row = tree.find(root, order_tag);
-    let button = tree.find(root, button_tag);
-    let quantity = tree.find(row, fourcc!("numb"));
+) {
+    let RecruitmentRow {
+        button, quantity, ..
+    } = row;
     commands.entity(quantity).insert(InteractionDisabled);
 
     // Inaccessible ships and recruits stay unbound even if a hidden button
     // receives a keyboard activation.
-    set_child_visible(commands, row, available);
+    set_child_visible(commands, row.order, available);
     set_child_visible(commands, button, available);
     if !available {
         commands.entity(button).insert(InteractionDisabled);
-        return SelectionRow { button, quantity };
+        return;
     }
     let on_select = move |change: On<ValueChange<bool>>, mut views: Query<&mut V>| {
         if change.value
@@ -179,8 +203,7 @@ pub(super) fn bind_recruitment_order_row<
         .entity(button)
         .remove::<InteractionDisabled>()
         .observe(on_select.run_if(screen_control_accepts_input(button)));
-    for (tag, delta) in [(fourcc!("minu"), -1), (fourcc!("plus"), 1)] {
-        let control = tree.find(row, tag);
+    for (control, delta) in [(row.minus, -1), (row.plus, 1)] {
         let adjust =
             move |_: On<Activate>, mut views: Query<&mut V>, mut session: ResMut<GameSession>| {
                 let Ok(view) = views.get_mut(root) else {
@@ -194,13 +217,11 @@ pub(super) fn bind_recruitment_order_row<
             .entity(control)
             .observe(adjust.run_if(screen_control_accepts_input(control)));
     }
-    SelectionRow { button, quantity }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::retail::RetailTag;
     use crate::ui::test_support::{beginning_of_game, enable_visibility};
     use bevy::ui_widgets::{Button, ButtonPlugin, RadioButton};
 
@@ -229,37 +250,29 @@ mod tests {
         #[derive(Component)]
         struct Selected(bool);
         let root = world.spawn((Node::default(), Selected(false))).id();
-        let row = world
-            .spawn((Node::default(), RetailTag(fourcc!("clu0")), ChildOf(root)))
-            .id();
+        let row = world.spawn((Node::default(), ChildOf(root))).id();
         let button = world
-            .spawn((
-                Node::default(),
-                RadioButton,
-                RetailTag(fourcc!("civ0")),
-                ChildOf(root),
-            ))
+            .spawn((Node::default(), RadioButton, ChildOf(root)))
             .id();
-        let number = world
-            .spawn((Text::default(), RetailTag(fourcc!("numb")), ChildOf(row)))
-            .id();
-        let [minus, plus] = [fourcc!("minu"), fourcc!("plus")].map(|tag| {
-            world
-                .spawn((Node::default(), Button, RetailTag(tag), ChildOf(row)))
-                .id()
-        });
-        app.add_systems(Startup, move |mut commands: Commands, tree: RetailTree| {
-            let bound = bind_recruitment_order_row(
+        let number = world.spawn((Text::default(), ChildOf(row))).id();
+        let [minus, plus] =
+            std::array::from_fn(|_| world.spawn((Node::default(), Button, ChildOf(row))).id());
+        let controls = RecruitmentRow {
+            button,
+            order: row,
+            quantity: number,
+            minus,
+            plus,
+        };
+        app.add_systems(Startup, move |mut commands: Commands| {
+            bind_recruitment_order_row(
                 &mut commands,
                 root,
-                &tree,
+                controls,
                 ORDER,
-                (fourcc!("clu0"), fourcc!("civ0")),
                 true,
                 |mut selected: Mut<Selected>| selected.0 = true,
             );
-            assert_eq!(bound.button, button);
-            assert_eq!(bound.quantity, number);
         });
         app.update();
         assert!(app.world().get::<InteractionDisabled>(number).is_some());
@@ -286,26 +299,23 @@ mod tests {
     fn sideways_step_adjusts_order_without_activate() {
         let mut app = order_app();
         let world = app.world_mut();
-        let root = world.spawn(Node::default()).id();
-        let row = world
-            .spawn((Node::default(), RetailTag(fourcc!("lumb")), ChildOf(root)))
-            .id();
-        let [left, right, number] =
-            [fourcc!("left"), fourcc!("rght"), fourcc!("move")].map(|tag| {
-                world
-                    .spawn((Node::default(), RetailTag(tag), ChildOf(row)))
-                    .id()
-            });
-        let bar = world
-            .spawn((Node::default(), RetailTag(fourcc!("bar ")), ChildOf(row)))
-            .id();
+        let row = world.spawn(Node::default()).id();
+        let [left, right, number, bar] =
+            std::array::from_fn(|_| world.spawn((Node::default(), ChildOf(row))).id());
+        let controls = generated::OrderRow {
+            node: row,
+            bar,
+            left,
+            move_: number,
+            rght: right,
+        };
         let [fill, limit] =
             std::array::from_fn(|_| world.spawn((Node::default(), ChildOf(bar))).id());
         world.entity_mut(bar).insert(AmountBarParts { fill, limit });
         app.add_systems(
             Startup,
-            move |mut commands: Commands, tree: RetailTree, session: Res<GameSession>| {
-                bind_order_bar(&mut commands, root, &tree, &session, ORDER, fourcc!("lumb"));
+            move |mut commands: Commands, session: Res<GameSession>| {
+                bind_order_bar(&mut commands, controls, &session, ORDER);
             },
         );
         app.update();
