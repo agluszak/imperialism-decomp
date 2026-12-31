@@ -466,19 +466,22 @@ mod tests {
                 selection: ShipSelection::Available,
             },
         );
-        state.navy.insert_task_force(
-            TaskForceId::new(0),
-            TaskForceState::from_parts(
-                NavalAggression::Balanced,
-                TaskForceOrder::Patrol,
-                TaskForceTarget::None,
-                OceanZoneId::new(0),
-                hostile,
-                false,
-                None,
-                [(ShipId::new(0), true)].into_iter().collect(),
-            ),
-        );
+        state
+            .navy
+            .insert_task_force(
+                TaskForceId::new(0),
+                TaskForceState::from_parts(
+                    NavalAggression::Balanced,
+                    TaskForceOrder::Patrol,
+                    TaskForceTarget::None,
+                    OceanZoneId::new(0),
+                    hostile,
+                    false,
+                    None,
+                    [(ShipId::new(0), true)].into_iter().collect(),
+                ),
+            )
+            .unwrap();
 
         assert!(!state.has_reachable_sea_outside_beginning_turn_mask(home));
 
@@ -486,7 +489,7 @@ mod tests {
         assert!(state.has_reachable_sea_outside_beginning_turn_mask(home));
 
         state.diplomacy.relationship_turns[hostile][origin] = Some(9);
-        state.navy[TaskForceId::new(0)].defeated = true;
+        *state.navy.force_mut(TaskForceId::new(0)).defeated = true;
         assert!(state.has_reachable_sea_outside_beginning_turn_mask(home));
     }
 }

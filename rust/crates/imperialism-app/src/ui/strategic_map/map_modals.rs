@@ -1137,19 +1137,22 @@ fn invasion_marker_uses_the_beachhead_report_and_target_city() -> anyhow::Result
     let force = parts.object_ids.task_force();
     let target = ProvinceId::new(0);
     parts.map.provinces[target].name = "Haven".into();
-    parts.navy.insert_task_force(
-        force,
-        TaskForceState::from_parts(
-            NavalAggression::Balanced,
-            TaskForceOrder::Marines,
-            TaskForceTarget::Province(target),
-            zone,
-            nation,
-            false,
-            None,
-            [(ship, true)].into_iter().collect(),
-        ),
-    );
+    parts
+        .navy
+        .insert_task_force(
+            force,
+            TaskForceState::from_parts(
+                NavalAggression::Balanced,
+                TaskForceOrder::Marines,
+                TaskForceTarget::Province(target),
+                zone,
+                nation,
+                false,
+                None,
+                [(ship, true)].into_iter().collect(),
+            ),
+        )
+        .unwrap();
     let mut app = test_support::retail_app(AppState::StrategicMap)?;
     insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
     spawn_fleet_report(

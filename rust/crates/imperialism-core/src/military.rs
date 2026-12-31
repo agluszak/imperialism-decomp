@@ -188,15 +188,17 @@ impl GameState {
             }
         };
         let id = self.object_ids.admiral();
-        self.navy.insert_admiral(
-            id,
-            AdmiralState {
-                nation,
-                name,
-                experience: 0,
-                ship,
-            },
-        );
+        self.navy
+            .insert_admiral(
+                id,
+                AdmiralState {
+                    nation,
+                    name,
+                    experience: 0,
+                    ship,
+                },
+            )
+            .expect("the ship was just recruited");
         id
     }
 

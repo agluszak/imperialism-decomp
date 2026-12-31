@@ -798,7 +798,7 @@ impl NavyBattle {
         }
         for force in [pending.attacker, pending.defender] {
             if let Some(force_state) = state.navy.task_force_mut(force) {
-                force_state.defeated = true;
+                *force_state.defeated = true;
             }
             state.prune_sunk_force_ships(force);
         }
