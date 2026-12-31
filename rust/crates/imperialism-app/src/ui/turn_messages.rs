@@ -15,7 +15,7 @@ use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
 use imperialism_core::{
     CityGap, CivilianCompletion, DebtNotice, Difficulty, GameState, LandSale, MilitaryUnitKind,
-    ProducedUnit, TurnAdvice, TurnAlert, TurnSummary,
+    ProducedUnit, TurnAdvice, TurnAlert, TurnAnswer, TurnSummary,
 };
 use imperialism_formats::SoundId;
 use std::collections::VecDeque;
@@ -229,7 +229,7 @@ fn show_debt_notice(mut commands: Commands) {
 }
 
 fn acknowledge_debt_notice(_: On<DialogChoice>, turn: TurnResponse) {
-    turn.answer(GameState::acknowledge_debt_notice);
+    turn.answer(TurnAnswer::AcknowledgeDebt);
 }
 
 fn spawn_notice(commands: &mut Commands, notice: Notice, owner: AppState) {

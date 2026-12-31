@@ -3,7 +3,7 @@ use crate::*;
 /// The error of an operation that validates before it changes anything, so a
 /// refused action leaves the whole game as it was. An operation that can record
 /// something about a rejected attempt returns [`Change`] instead.
-trait Refusal {}
+pub(crate) trait Refusal {}
 
 impl Refusal for OrderRefused {}
 impl Refusal for CivilianOrderRejection {}
@@ -11,22 +11,21 @@ impl Refusal for PlayerDiplomacyRefusal {}
 impl Refusal for TechnologyResearchRejection {}
 impl Refusal for ArmyActionRejection {}
 
-/// The result of an operation, and whether it changed the game. Only core can
-/// make one, so a caller cannot misreport a change.
+/// The result of an operation, and whether it changed the game. `false` is a
+/// guarantee. `true` can be conservative.
 #[must_use]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Change<T> {
+pub(crate) struct Change<T> {
     changed: bool,
     value: T,
 }
 
 impl<T> Change<T> {
-    /// `false` is a guarantee. `true` can be conservative.
-    pub fn is_changed(&self) -> bool {
+    pub(crate) fn is_changed(&self) -> bool {
         self.changed
     }
 
-    pub fn into_inner(self) -> T {
+    pub(crate) fn into_inner(self) -> T {
         self.value
     }
 
@@ -43,20 +42,36 @@ impl<T> Change<T> {
     }
 }
 
-impl<T, E: Refusal> From<Result<T, E>> for Change<Result<T, E>> {
-    fn from(result: Result<T, E>) -> Self {
+impl<T, E: Refusal> Change<Result<T, E>> {
+    fn unless_refused(result: Result<T, E>) -> Self {
         Self::when(result.is_ok(), result)
     }
 }
 
 /// One action of the interactive player or the screen in front of them. Each
-/// method uses up the permit and reports whether the game changed. Advancing
-/// the turn is not among them.
-pub struct PlayerActions<'a>(&'a mut GameState);
+/// method uses up the permit. Answering the turn is not among them.
+pub struct PlayerActions<'a> {
+    game: &'a mut GameState,
+    changed: &'a mut bool,
+}
+
+impl PlayerActions<'_> {
+    fn report<T>(self, change: Change<T>) -> T {
+        *self.changed = change.is_changed();
+        change.into_inner()
+    }
+}
 
 impl GameState {
-    pub fn player_action(&mut self) -> PlayerActions<'_> {
-        PlayerActions(self)
+    /// Perform one action. Returns its result, and whether it can have changed
+    /// the game. The action itself reports that, not the caller.
+    pub fn act<T>(&mut self, action: impl FnOnce(PlayerActions<'_>) -> T) -> (T, bool) {
+        let mut changed = false;
+        let result = action(PlayerActions {
+            game: self,
+            changed: &mut changed,
+        });
+        (result, changed)
     }
 }
 
@@ -70,18 +85,21 @@ macro_rules! player_actions {
         })*
     };
     (@refusable $name:ident($($arg:ident: $ty:ty),*) -> $result:ty) => {
-        pub fn $name(self, $($arg: $ty),*) -> Change<$result> {
-            self.0.$name($($arg),*).into()
+        pub fn $name(self, $($arg: $ty),*) -> $result {
+            let change = Change::unless_refused(self.game.$name($($arg),*));
+            self.report(change)
         }
     };
     (@reported $name:ident($($arg:ident: $ty:ty),*) -> $result:ty) => {
-        pub fn $name(self, $($arg: $ty),*) -> Change<$result> {
-            self.0.$name($($arg),*)
+        pub fn $name(self, $($arg: $ty),*) -> $result {
+            let change = self.game.$name($($arg),*);
+            self.report(change)
         }
     };
     (@effective $name:ident($($arg:ident: $ty:ty),*) -> $result:ty) => {
-        pub fn $name(self, $($arg: $ty),*) -> Change<$result> {
-            Change::changed(self.0.$name($($arg),*))
+        pub fn $name(self, $($arg: $ty),*) -> $result {
+            let change = Change::changed(self.game.$name($($arg),*));
+            self.report(change)
         }
     };
 }
@@ -159,7 +177,7 @@ player_actions! {
         ) -> Result<(), PlayerDiplomacyRefusal>;
 
         // Land battle
-        apply_army_control(control: ArmyBattleControl)
+        apply_army_control(control: ArmyBattleControl, options: TurnOptions)
             -> Result<ArmyBattleProgress, ArmyActionRejection>;
         cycle_selected_army_target() -> Result<ArmyTargetCycle, ArmyActionRejection>;
     }
@@ -175,9 +193,9 @@ player_actions! {
             -> Result<(), OrderLimit>;
         set_facility_expansion(nation: MajorNationId, facility: ExpandableFacility, enabled: bool)
             -> Result<(), OrderLimit>;
-        apply_navy_action(action: NavalBattleAction)
+        apply_navy_action(action: NavalBattleAction, options: TurnOptions)
             -> Result<NavyBattleProgress, NavyActionRejection>;
-        army_action_at(target: TacticalHex)
+        army_action_at(target: TacticalHex, options: TurnOptions)
             -> Result<(ArmyAction, ArmyBattleProgress), ArmyActionRejection>;
     }
 
@@ -204,7 +222,7 @@ player_actions! {
         capture_battle_report_captions(
             generate: impl FnMut(&GameState, &BattleReport, BattleReportSideSlot) -> BattleReportCaption
         ) -> ();
-        synchronize_army_battle() -> Option<ArmyBattleProgress>;
-        synchronize_navy_battle() -> Option<TacticalResult>;
+        synchronize_army_battle(options: TurnOptions) -> Option<ArmyBattleProgress>;
+        synchronize_navy_battle(options: TurnOptions) -> Option<TacticalResult>;
     }
 }

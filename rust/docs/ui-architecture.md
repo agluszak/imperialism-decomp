@@ -69,14 +69,15 @@ The state inside `GameSession` is private, so its change tick is a reliable
 signal to redraw. Read it with `game()`. There are two ways to write it:
 
 - `act` performs one of core's `PlayerActions`, such as an order or the
-  preparation of a screen. A closure can run only one, and only core can make
-  the `Change` that it returns, so a screen cannot combine operations, advance
-  the turn or misreport a change. List a new action in `player_actions.rs`
+  preparation of a screen. A closure can run only one, and core notes whether it
+  changed the game apart from the closure's result, so a screen cannot combine
+  operations, answer the turn or misreport a change. List a new action in `player_actions.rs`
   under what it promises: `refusable` actions leave the game alone when they
   fail, `reported` ones say for themselves what a rejection changed, such as a
   city quantity that records its limiting constraint, and `effective` ones
   always count as a change.
-- `TurnResponse` answers the current prompt and goes where the turn stops next.
+- `TurnResponse` gives a `TurnAnswer` to the current prompt and goes where the
+  turn stops next.
   A screen with its own pending work uses `TurnNavigation` directly.
 
 `next_civilian_animation_rand` also advances the shared random stream, without
@@ -242,24 +243,26 @@ A committed fleet stays in the queue and its roster entry points to the order
 marker. On map entry the player’s uncommitted ships become available for
 assembly again, including after loading a save that has no selection cursor.
 
-Civilian workers of one profession share their animation images. Keep
-each worker's timer and sequence step local to its sprite. Advance in
-draw order so the same workers consume the same random draws.
+Civilian workers of one profession share their animation images. Each keeps
+its own step, but one clock advances them all. Every tick visits them in draw
+order, so the same workers consume the same random draws at any frame rate.
 
 ## Turn prompts and modal input
 
-The core continuation identifies the pending decision. A prompt answers it
-through `TurnResponse::answer`, which applies the typed core operation and
-routes the resulting stop together. `close_report` returns optional reports
-to the current map phase without advancing the simulation.
+Core runs the whole turn. `GameState::begin_campaign` starts it and
+`GameState::answer` accepts a typed `TurnAnswer`, checks it against the pending
+decision and runs to the next `TurnStop`. A battle that finishes does the same.
+Each of them takes the `TurnOptions` that retail reads from the preferences. A
+client without a screen needs nothing else, so do not add a step between two
+stops to the app. `TurnResponse::answer` gives the answer and routes the
+resulting stop together. `close_report` returns optional reports to the
+current map phase without advancing the simulation.
 
 Core performs any work that belongs to presenting a prompt, including random
 draws, before it reports the stop. For example, `current_town_naming` already
-holds the suggested name, so binding the prompt twice cannot draw twice.
-`TurnNavigation` resolves the battles the player does not watch, then
-presents the remaining stop. It also delivers a new edition, which chooses the
-minister messages once with the current alert preference and keeps them in the
-continuation. Presenting never changes the game.
+holds the suggested name and a new edition its minister messages, so binding
+the prompt twice cannot draw twice. Core also fights the battles the player does
+not watch. Presenting a stop never changes the game.
 
 Newspaper selection happens once in `GameState::construct_newspaper_pages`.
 A page records the chosen row for each story. Read both text blocks from

@@ -305,7 +305,7 @@ fn bind_page_button(commands: &mut Commands, button: Entity, forward: bool) {
 }
 
 fn on_deal_book_close(_activate: On<ScreenAction>, turn: TurnResponse) {
-    turn.close_report(GameState::close_turn_deal_book);
+    turn.close_report(TurnAnswer::CloseDealBook);
 }
 
 fn on_book_back(

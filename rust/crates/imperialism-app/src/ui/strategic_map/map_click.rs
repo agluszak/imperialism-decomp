@@ -371,15 +371,17 @@ mod tests {
             (1000, None)
         );
         assert_eq!(
-            game.click_strategic_map(StrategicSelection::None, tile)
-                .into_inner()
+            game.act(|player| player.click_strategic_map(StrategicSelection::None, tile))
+                .0
                 .click,
             StrategicMapClick::SelectProvince(province)
         );
         let selection = StrategicSelection::Army(province);
         assert_eq!(map_hover(&game, selection, Some(tile)), (1011, None));
         assert_eq!(
-            game.click_strategic_map(selection, tile).into_inner().click,
+            game.act(|player| player.click_strategic_map(selection, tile))
+                .0
+                .click,
             StrategicMapClick::Garrison(province)
         );
     }
@@ -724,8 +726,8 @@ mod tests {
             .expect("selected frigates can reach open sea");
         assert_eq!(
             session.edit(|game| game
-                .click_strategic_map(map.selection.0, tile)
-                .into_inner()
+                .act(|player| player.click_strategic_map(map.selection.0, tile))
+                .0
                 .click),
             StrategicMapClick::OrdersIssued
         );

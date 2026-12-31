@@ -83,7 +83,7 @@ impl GameState {
 
     /// Applies an absolute retail city-order quantity and reports whether retail accepted it.
     /// Like retail, a rejected quantity can still record a new limiting constraint.
-    pub fn set_city_order_quantity(
+    pub(crate) fn set_city_order_quantity(
         &mut self,
         nation: MajorNationId,
         order: CityOrderId,
@@ -186,7 +186,7 @@ impl GameState {
     }
 
     /// Applies a signed quantity step through the same absolute retail setter.
-    pub fn adjust_city_order(
+    pub(crate) fn adjust_city_order(
         &mut self,
         nation: MajorNationId,
         order: CityOrderId,

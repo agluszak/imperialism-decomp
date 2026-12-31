@@ -278,5 +278,5 @@ fn other_side(side: BattleReportSideSlot) -> BattleReportSideSlot {
 }
 
 fn on_battle_report_close(_activate: On<ScreenAction>, turn: TurnResponse) {
-    turn.close_report(GameState::close_post_combat_reports);
+    turn.close_report(TurnAnswer::CloseBattleReports);
 }

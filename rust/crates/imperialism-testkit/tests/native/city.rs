@@ -27,11 +27,12 @@ struct CityItemOrderResult {
 }
 
 fn set_item_order(state: &mut GameState, case: CityItemOrderCase) -> CityItemOrderResult {
-    let update =
-        state.set_city_order_quantity(case.nation, CityOrderId::Item(case.output), case.quantity);
+    let (result, _) = state.act(|player| {
+        player.set_city_order_quantity(case.nation, CityOrderId::Item(case.output), case.quantity)
+    });
     let order = &state.city(case.nation).orders.items[case.output];
     CityItemOrderResult {
-        applied: u8::from(update.into_inner().is_ok()),
+        applied: u8::from(result.is_ok()),
         quantity: order.progress.quantity,
         requested: order.requested_quantity,
         fabric_tracking: order.tracking_by_resource[ResourceKind::Fabric],

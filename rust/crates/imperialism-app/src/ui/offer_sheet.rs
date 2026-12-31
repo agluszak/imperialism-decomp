@@ -306,7 +306,10 @@ fn bind_offer_answer(commands: &mut Commands, button: Entity, accept: bool) {
         let stop_buying = stop_buying
             .get(scene.nomo)
             .expect("bound stop-buying checkbox");
-        turn.answer(|game| game.answer_trade_offer(amount, stop_buying));
+        turn.answer(TurnAnswer::Trade {
+            quantity: amount,
+            stop_buying,
+        });
     };
     bind_screen_action(commands, button, answer);
 }
@@ -314,6 +317,7 @@ fn bind_offer_answer(commands: &mut Commands, button: Entity, accept: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::test_support::OPTIONS;
     use crate::ui::test_support::{self, beginning_of_game_parts};
     use bevy::ui_widgets::{Activate, CheckboxPlugin, ToggleChecked, ValueChange};
     use indexmap::IndexMap;
@@ -447,7 +451,15 @@ mod tests {
         app.world_mut()
             .trigger(FocusedInput::new(amount, key, window));
         app.update();
-        state.answer_trade_offer(0, true);
+        state
+            .answer(
+                TurnAnswer::Trade {
+                    quantity: 0,
+                    stop_buying: true,
+                },
+                OPTIONS,
+            )
+            .unwrap();
         let world = app.world();
         assert_eq!(*world.resource::<GameSession>().game(), state);
         assert_eq!(world.get::<Visibility>(book), Some(&Visibility::Hidden));
@@ -504,7 +516,11 @@ mod tests {
         world.trigger(Activate { entity: accept });
         world.trigger(Activate { entity: accept });
         world.flush();
-        state.answer_trade_offer(purchase_limit(offer), true);
+        let answer = TurnAnswer::Trade {
+            quantity: purchase_limit(offer),
+            stop_buying: true,
+        };
+        state.answer(answer, OPTIONS).unwrap();
         let game = world.resource::<GameSession>().game();
         assert_eq!(
             game.player_trade_order(buyer, offer.commodity),
@@ -626,7 +642,15 @@ mod tests {
         assert!(app.world().get::<Checked>(stop).is_some());
         app.world_mut().trigger(Activate { entity: reject });
         app.world_mut().flush();
-        state.answer_trade_offer(0, true);
+        state
+            .answer(
+                TurnAnswer::Trade {
+                    quantity: 0,
+                    stop_buying: true,
+                },
+                OPTIONS,
+            )
+            .unwrap();
         assert_eq!(*app.world().resource::<GameSession>().game(), state);
         Ok(())
     }
@@ -647,7 +671,15 @@ mod tests {
             value: true,
             is_final: true,
         });
-        state.answer_trade_offer(0, true);
+        state
+            .answer(
+                TurnAnswer::Trade {
+                    quantity: 0,
+                    stop_buying: true,
+                },
+                OPTIONS,
+            )
+            .unwrap();
         app.world_mut().trigger(Activate { entity: reject });
         let next = state
             .pending_trade_offer()
@@ -669,7 +701,15 @@ mod tests {
                 purchase_limit(offer).to_string()
             );
             assert!(app.world().get::<Checked>(stop).is_none());
-            state.answer_trade_offer(0, false);
+            state
+                .answer(
+                    TurnAnswer::Trade {
+                        quantity: 0,
+                        stop_buying: false,
+                    },
+                    OPTIONS,
+                )
+                .unwrap();
             app.world_mut().trigger(Activate { entity: reject });
             app.world_mut().trigger(Activate { entity: reject });
             app.world_mut().flush();

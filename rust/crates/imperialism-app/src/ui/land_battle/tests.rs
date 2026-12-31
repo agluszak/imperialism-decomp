@@ -1,5 +1,6 @@
 use super::projection::trench_sprite_cell;
 use super::*;
+use crate::ui::test_support::OPTIONS;
 use crate::ui::test_support::{self, beginning_of_game_parts};
 use crate::ui::window::ModalWindow;
 use bevy::ecs::system::RunSystemOnce;
@@ -170,7 +171,7 @@ fn battle_fixture(
     );
 
     let mut state = GameState::from_parts(parts);
-    assert_eq!(state.advance_turn(), TurnStop::LandBattle);
+    assert_eq!(state.advance_turn(OPTIONS), TurnStop::LandBattle);
     assert!(state.pending_land_battle().is_some());
     state
 }
@@ -401,16 +402,21 @@ fn idle_hover_and_pan_keep_the_battle_entities() {
 }
 
 fn resume_battle(mut session: ResMut<GameSession>, mut navigation: TurnNavigation) {
-    navigation.advance(&mut session, GameState::advance_turn);
+    let options = navigation.turn_options();
+    let stop = session.edit(|game| game.advance_turn(options));
+    navigation.present(stop);
 }
 
 #[test]
 fn resuming_an_offer_routes_only_watched_battles_to_tactics() {
     let game = two_land_battles_state();
     let mut resolved = game.clone();
-    assert_eq!(resolved.auto_resolve_land_battle(), TurnStop::LandBattle);
     assert_eq!(
-        resolved.auto_resolve_land_battle(),
+        resolved.auto_resolve_land_battle(OPTIONS),
+        TurnStop::LandBattle
+    );
+    assert_eq!(
+        resolved.auto_resolve_land_battle(OPTIONS),
         TurnStop::PostCombatReports
     );
 
@@ -469,8 +475,9 @@ fn animation_defers_only_the_report_after_an_unwatched_followup() {
              mut music: ResMut<MusicDirector>,
              field: Single<(Entity, &mut BattleTimeline)>| {
                 let (entity, mut field) = field.into_inner();
-                let stop = session.edit(GameState::auto_resolve_land_battle);
-                assert_eq!(stop, TurnStop::LandBattle);
+                let options = navigation.turn_options();
+                let stop = session.edit(|game| game.auto_resolve_land_battle(options));
+                assert_eq!(stop, TurnStop::PostCombatReports);
                 let progress = ArmyBattleProgress {
                     completion: Some(TacticalResult { stop, winner: None }),
                     events: vec![ArmyBattleEvent::Rally],
@@ -479,7 +486,7 @@ fn animation_defers_only_the_report_after_an_unwatched_followup() {
                     &mut field,
                     progress,
                     &mut navigation,
-                    &mut session,
+                    &session,
                     &mut music,
                 );
                 entity
@@ -604,7 +611,7 @@ fn glide_temporarily_hides_the_retained_unit() {
                 .next()
                 .expect("attacker has a deployment hex");
             session
-                .edit(|game| game.army_action_at(hex).into_inner())
+                .edit(|game| game.act(|p| p.army_action_at(hex, OPTIONS)).0)
                 .expect("deploy action succeeds");
             (unit, hex)
         });
@@ -817,7 +824,7 @@ fn deployed_units_show_their_own_flag_and_bars_at_their_feet() {
 fn land_battle_projects_units_onto_retail_hex_anchors() {
     let state = two_land_battles_state();
     let mut probe = state.clone();
-    probe.ensure_army_battle();
+    probe.ensure_army_battle(OPTIONS);
     let expected: Vec<_> = probe
         .army_battle()
         .expect("interactive battle starts on enter")
@@ -908,10 +915,10 @@ fn deployed_battle() -> GameState {
 }
 
 fn deploy(mut game: GameState) -> GameState {
-    game.ensure_army_battle();
+    game.ensure_army_battle(OPTIONS);
     while game.army_battle().unwrap().stage() == ArmyBattleStage::Deploying {
         let target = game.selected_army_unit_reachable_hexes().next().unwrap();
-        game.army_action_at(target).into_inner().unwrap();
+        game.act(|p| p.army_action_at(target, OPTIONS)).0.unwrap();
     }
     game
 }
@@ -1122,13 +1129,13 @@ fn finishing_by_keyboard_or_pointer_cues_only_the_completed_encounter() {
     let mut before_finish = deployed_battle();
     let mut expected = before_finish.clone();
     while expected
-        .apply_army_control(ArmyBattleControl::Done)
+        .apply_army_control(ArmyBattleControl::Done, OPTIONS)
         .unwrap()
         .completion
         .is_none()
     {
         before_finish
-            .apply_army_control(ArmyBattleControl::Done)
+            .apply_army_control(ArmyBattleControl::Done, OPTIONS)
             .unwrap();
     }
     for keyboard in [true, false] {
@@ -1342,7 +1349,10 @@ fn a_second_control_cannot_replace_movement_before_commands_flush() {
     let destination = nearby_move(&expected);
     let mut app = test_app(expected.clone());
     app.update();
-    let (_, progress) = expected.army_action_at(destination).into_inner().unwrap();
+    let (_, progress) = expected
+        .act(|p| p.army_action_at(destination, OPTIONS))
+        .0
+        .unwrap();
     assert!(matches!(
         progress.events.first(),
         Some(ArmyBattleEvent::Move { .. })
@@ -1494,7 +1504,8 @@ fn retreat_modal_blocks_background_input_until_cancelled() -> anyhow::Result<()>
             .view_origin_x,
         origin - TACTICAL_TILE_WIDTH_PX
     );
-    game.apply_army_control(ArmyBattleControl::Done).unwrap();
+    game.apply_army_control(ArmyBattleControl::Done, OPTIONS)
+        .unwrap();
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .press(KeyCode::KeyD);

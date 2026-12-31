@@ -20,7 +20,7 @@ use bevy::ui::InteractionDisabled;
 #[cfg(test)]
 use bevy::ui_widgets::Activate;
 use bevy::window::PrimaryWindow;
-use imperialism_core::{ManagementScreen, TurnState};
+use imperialism_core::{ManagementScreen, TurnAnswer, TurnState};
 use imperialism_formats::PictureId;
 
 pub(crate) struct StrategicMapPlugin;
@@ -184,15 +184,8 @@ fn bind_strategic_map(
     bind_screen_action(&mut commands, zoom, on_ocean_toggle);
 }
 
-fn on_end_turn(
-    _: On<ScreenAction>,
-    turn: TurnResponse,
-    preferences: Res<crate::ui::GamePreferences>,
-) {
-    turn.answer(|game| {
-        game.set_turn_music_enabled(preferences.music_volume() != 0);
-        game.finish_player_orders(preferences.turn_alerts_enabled())
-    });
+fn on_end_turn(_: On<ScreenAction>, turn: TurnResponse) {
+    turn.answer(TurnAnswer::EndOrders);
 }
 
 fn on_ocean_toggle(
@@ -265,6 +258,7 @@ fn bind_map_management_controls(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::test_support::OPTIONS;
     use crate::ui::{insert_game_session_world, test_support::beginning_of_game};
     use bevy::ecs::system::RunSystemOnce;
     use imperialism_core::NationId;
@@ -462,7 +456,7 @@ mod tests {
         let end = end_turn_control(app.world_mut());
         app.update();
         assert!(matches!(
-            expected.finish_player_orders(true),
+            expected.answer(TurnAnswer::EndOrders, OPTIONS).unwrap(),
             TurnStop::TurnAlerts(_)
         ));
         for _ in 0..2 {

@@ -409,6 +409,7 @@ fn raise_escalation(economy: &mut GreatPowerState, difficulty: Difficulty) {
 mod tests {
     use super::*;
     use crate::test_support::game_state;
+    use crate::test_support::{OPTIONS, WITHOUT_MUSIC};
 
     fn keep_all_majors_alive(state: &mut GameState) {
         for nation in MajorNationId::all() {
@@ -729,9 +730,14 @@ mod tests {
             .nations
             .append_owned_region_during_construction(NationId::new(1), ProvinceId::new(0));
         state.turn.phase = PhaseCode::ELIMINATION;
-        assert_eq!(state.advance_turn(), TurnStop::PlayerEliminated);
+        assert_eq!(state.advance_turn(OPTIONS), TurnStop::PlayerEliminated);
         assert!(!state.nations.major_is_present(MajorNationId::new(0)));
-        assert_eq!(state.close_opening_cinematic(), TurnStop::SessionEnded);
+        assert_eq!(
+            state
+                .answer(crate::TurnAnswer::CloseCinematic, OPTIONS)
+                .unwrap(),
+            TurnStop::SessionEnded
+        );
     }
 
     #[test]
@@ -793,7 +799,7 @@ mod tests {
         state.turn.active_nation = player.nation();
         state.turn.phase = PhaseCode::ELIMINATION;
 
-        assert_eq!(state.advance_turn(), TurnStop::DealBook);
+        assert_eq!(state.advance_turn(OPTIONS), TurnStop::DealBook);
         assert!(!state.nations.major_is_present(MajorNationId::new(0)));
         assert_eq!(state.city(player).phase_counter, 1);
         assert_eq!(state.city(protectorate).phase_counter, 0);
@@ -806,7 +812,12 @@ mod tests {
         // Existing pending research still completes silently for a protectorate.
         state.technology.research_status_by_nation[protectorate][Technology::FeedGrasses] =
             TechnologyResearchStatus::Pending;
-        assert_eq!(state.close_turn_deal_book(), TurnStop::Newspaper);
+        assert_eq!(
+            state
+                .answer(crate::TurnAnswer::CloseDealBook, OPTIONS)
+                .unwrap(),
+            TurnStop::Newspaper
+        );
         assert!(state.technology.researched(rival, Technology::CottonGin));
         assert!(
             !state
@@ -818,8 +829,16 @@ mod tests {
                 .technology
                 .researched(protectorate, Technology::FeedGrasses)
         );
-        assert_eq!(state.close_newspaper(false), TurnStop::PlayerOrders);
-        assert_eq!(state.finish_player_orders(false), TurnStop::DealBook);
+        assert_eq!(
+            state
+                .answer(crate::TurnAnswer::CloseNewspaper, WITHOUT_MUSIC)
+                .unwrap(),
+            TurnStop::PlayerOrders
+        );
+        assert_eq!(
+            state.answer(crate::TurnAnswer::EndOrders, OPTIONS).unwrap(),
+            TurnStop::DealBook
+        );
     }
 
     #[test]

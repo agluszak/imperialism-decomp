@@ -601,6 +601,7 @@ fn bind_confirm_load(commands: &mut Commands, okay: Entity, slot: SaveSlot) {
 mod tests {
     use super::*;
     use crate::ui::insert_game_session_world;
+    use crate::ui::test_support::OPTIONS;
     use crate::ui::test_support::{self, beginning_of_game};
     use crate::ui::window::ModalWindow;
     use bevy::ecs::system::RunSystemOnce;
@@ -1383,7 +1384,7 @@ mod tests {
         let mut game = GameState::from_parts(parts);
         let data = app.world().resource::<ui::GameCatalog>().0.clone();
         game.set_game_data(data.clone());
-        assert_eq!(game.advance_turn(), TurnStop::Newspaper);
+        assert_eq!(game.advance_turn(OPTIONS), TurnStop::Newspaper);
         insert_game_session_world(app.world_mut(), game);
         app.insert_resource(SaveDirectory(dir.path().to_owned()))
             .add_plugins((LoadSavePlugin, ui::newspaper::NewspaperPlugin));

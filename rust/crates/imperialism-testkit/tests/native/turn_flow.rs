@@ -1,12 +1,14 @@
 //! Native interruption boundaries for the outer turn state machine.
 
-use super::NewspaperCase;
-use imperialism_core::{GameData, GameState, NationId, PhaseCode, TurnStop, differential};
+use super::{NewspaperCase, turn_options};
+use imperialism_core::{
+    GameData, GameState, NationId, PhaseCode, TurnAnswer, TurnStop, differential,
+};
 use serde::{Deserialize, Serialize};
 
 native!(
     [turn_stop_deal_book, turn_stop_technology],
-    |state, (): ()| { stop_name(state.advance_turn()) }
+    |state, (): ()| { stop_name(state.advance_turn(turn_options(state))) }
 );
 
 native!(turn_stop_city_and_transport, |state, (): ()| {
@@ -16,7 +18,7 @@ native!(turn_stop_city_and_transport, |state, (): ()| {
 
 native!(turn_stop_newspaper, |state, case: NewspaperCase| {
     state.set_game_data(GameData::from_news_story_ids(case.story_ids));
-    stop_name(state.advance_turn())
+    stop_name(state.advance_turn(turn_options(state)))
 });
 
 fn stop_name(stop: TurnStop) -> String {
@@ -67,36 +69,44 @@ fn play_turns(
 ) -> ConsecutiveTurnSequenceResult {
     state.set_game_data(GameData::from_news_story_ids(case.story_ids));
     let mut result = ConsecutiveTurnSequenceResult::default();
+    let mut options = turn_options(state);
     for _ in 0..count {
-        let mut stop = state.finish_player_orders(false);
+        let mut stop = state.answer(TurnAnswer::EndOrders, options).unwrap();
         loop {
             stop = match stop {
-                TurnStop::DiplomacyOffer | TurnStop::DiplomacyWarJoin => {
-                    state.answer_diplomacy_prompt(false)
-                }
+                TurnStop::DiplomacyOffer | TurnStop::DiplomacyWarJoin => state
+                    .answer(TurnAnswer::Diplomacy { accept: false }, options)
+                    .unwrap(),
                 _ => break,
             };
         }
         while stop == TurnStop::TradeOffer {
-            stop = state.answer_trade_offer(0, false);
+            let answer = TurnAnswer::Trade {
+                quantity: 0,
+                stop_buying: false,
+            };
+            stop = state.answer(answer, options).unwrap();
         }
         // The native runner dismisses synchronous minister dialogs inline.
         while stop == TurnStop::DebtNotice {
-            stop = state.acknowledge_debt_notice();
+            stop = state.answer(TurnAnswer::AcknowledgeDebt, options).unwrap();
         }
         assert_eq!(stop, TurnStop::DealBook);
         result.stops.push(stop_name(stop));
         result.rng_states.push(state.rng().crt_rand.state());
 
-        stop = state.close_turn_deal_book();
+        stop = state.answer(TurnAnswer::CloseDealBook, options).unwrap();
         while stop == TurnStop::TechnologyAdvance {
-            stop = state.acknowledge_technology_report();
+            stop = state
+                .answer(TurnAnswer::AcknowledgeTechnology, options)
+                .unwrap();
         }
         assert_eq!(stop, TurnStop::Newspaper);
         result.stops.push(stop_name(stop));
         result.rng_states.push(state.rng().crt_rand.state());
 
-        stop = state.close_newspaper(true);
+        options.music = true;
+        stop = state.answer(TurnAnswer::CloseNewspaper, options).unwrap();
         assert_eq!(stop, TurnStop::PlayerOrders);
         result.stops.push(stop_name(stop));
         result.rng_states.push(state.rng().crt_rand.state());
@@ -131,7 +141,7 @@ struct DealRow {
 }
 
 native!(turn_stop_trade, |state, (): ()| {
-    let stop = state.advance_turn();
+    let stop = state.advance_turn(turn_options(state));
     assert_eq!(stop, TurnStop::TradeOffer);
     let pending = state
         .pending_trade_offer()

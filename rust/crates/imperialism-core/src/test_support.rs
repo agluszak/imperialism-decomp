@@ -8,6 +8,21 @@ use crate::*;
 use indexmap::IndexMap;
 use std::sync::LazyLock;
 
+/// Stops wherever the player can take part, without comments from the ministers.
+pub(crate) const OPTIONS: TurnOptions = TurnOptions {
+    alerts: false,
+    tactical_battles: true,
+    music: true,
+};
+pub(crate) const WITH_ALERTS: TurnOptions = TurnOptions {
+    alerts: true,
+    ..OPTIONS
+};
+pub(crate) const WITHOUT_MUSIC: TurnOptions = TurnOptions {
+    music: false,
+    ..OPTIONS
+};
+
 pub(crate) fn random_start(difficulty: Difficulty) -> GameState {
     static PREVIEW: LazyLock<RandomSetupPreview> = LazyLock::new(|| {
         let mut sea_zone_marker_crt = RetailCrtRng::from_state(1);

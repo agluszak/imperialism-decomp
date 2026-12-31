@@ -160,37 +160,29 @@ pub fn place_city(world: &mut MapMgr, tile: TileId, owner_nation: TileOwnerTag) 
     flood_fill_region_marker(world, tile, owner_nation);
 }
 
-/// Confirm the New City dialog: `PlaceCity`, then the opening-turn tail.
-///
-/// Retail follows with `StartNextPhase()` through season advance, technology, and
-/// the newspaper.
-pub fn confirm_capital_site(state: &mut GameState, site: CapitalSite) -> crate::TurnStop {
-    let tile = site.tile();
-    let owner = TileOwnerTag::from_nation(site.nation().nation());
-    place_city(&mut state.map, tile, owner);
-    state.nations.bind_home_city_tile(site.nation(), tile);
-    state.advance_turn()
-}
-
-/// Introductory/Easy path: no city-site selector; bind the frog-city marker and
-/// enter the opening-turn tail through the same phase dispatcher.
-pub fn enter_strategic_map_without_capital_selection(
-    state: &mut GameState,
-    nation: MajorNationId,
-) -> crate::TurnStop {
-    let home = state
-        .nations
-        .major(nation)
-        .towns
-        .keys()
-        .next()
-        .copied()
-        .expect("generated Introductory/Easy game has a home town tile");
-    state.nations.bind_home_city_tile(nation, home);
-    state.advance_turn()
-}
-
 impl GameState {
+    /// Confirm the New City dialog. Retail follows with `StartNextPhase()` through
+    /// season advance, technology, and the newspaper.
+    pub(crate) fn place_capital(&mut self, site: CapitalSite) {
+        let tile = site.tile();
+        let owner = TileOwnerTag::from_nation(site.nation().nation());
+        place_city(&mut self.map, tile, owner);
+        self.nations.bind_home_city_tile(site.nation(), tile);
+    }
+
+    /// Introductory/Easy path: no city-site selector; bind the frog-city marker.
+    pub(crate) fn keep_home_city(&mut self, nation: MajorNationId) {
+        let home = self
+            .nations
+            .major(nation)
+            .towns
+            .keys()
+            .next()
+            .copied()
+            .expect("generated Introductory/Easy game has a home town tile");
+        self.nations.bind_home_city_tile(nation, home);
+    }
+
     /// `TSimMgr::NameCapitals` (0x581c00) renames the province at each country's
     /// home tile. The great power's separate FrogCity town keeps its own name.
     pub(crate) fn name_capitals(&mut self) {
@@ -235,6 +227,7 @@ fn flood_fill_region_marker(world: &mut MapMgr, tile: TileId, owner_nation: Tile
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::OPTIONS;
     use crate::test_support::{normal_start, random_start};
     use crate::*;
 
@@ -356,7 +349,9 @@ mod tests {
         state.set_game_data(
             GameData::from_news_story_ids(story_ids).with_capital_name_affixes("Capital of ", "!"),
         );
-        let stop = confirm_capital_site(&mut state, site);
+        let stop = state
+            .answer(TurnAnswer::CapitalSite(site), OPTIONS)
+            .unwrap();
         let province = state.map[tile].province.unwrap();
         assert_eq!(state.map.provinces[province].name, "Capital of Testland!");
 
@@ -455,7 +450,7 @@ mod tests {
         state.set_game_data(
             GameData::from_news_story_ids(story_ids).with_capital_name_affixes("", " City"),
         );
-        let stop = enter_strategic_map_without_capital_selection(&mut state, MajorNationId::new(6));
+        let stop = state.begin_campaign(OPTIONS);
         let province = state.map[home].province.unwrap();
         assert_eq!(state.map.provinces[province].name, "Testland City");
         assert!(matches!(
@@ -485,7 +480,7 @@ mod tests {
     #[test]
     fn introductory_path_grants_five_human_civilians_and_two_per_ai() {
         let mut state = random_start(Difficulty::Introductory);
-        enter_strategic_map_without_capital_selection(&mut state, MajorNationId::new(6));
+        state.begin_campaign(OPTIONS);
         assert_opening_civilians(&state, MajorNationId::new(6), 5);
         for nation in MajorNationId::all() {
             if nation == MajorNationId::new(6)

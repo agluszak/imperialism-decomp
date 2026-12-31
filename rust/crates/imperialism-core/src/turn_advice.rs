@@ -151,27 +151,19 @@ impl GameState {
     /// Choose the minister messages of a fresh edition, as
     /// THelpMgr::HandlePostDispatchTurnStateEventUpdates does when it reaches the
     /// news phase. Looking up diplomatic favorites can consume random draws, even
-    /// if no message results, so an edition is only delivered once.
-    pub fn deliver_newspaper(&mut self, turn_alerts_enabled: bool) {
-        if self.continuation != (TurnContinuation::Newspaper { advice: None }) {
-            return;
-        }
-        let advice = if turn_alerts_enabled && self.newspaper_messages_due() {
+    /// if no message results.
+    pub(crate) fn choose_newspaper_advice(&mut self, alerts: bool) -> Vec<TurnAdvice> {
+        if alerts && self.turn.turn_cooldown_defer_counter < 1 {
             self.check_other_turn_start_warnings()
         } else {
             Vec::new()
-        };
-        self.continuation = TurnContinuation::Newspaper {
-            advice: Some(advice),
-        };
+        }
     }
 
-    /// The messages chosen when the newspaper was delivered.
+    /// The messages chosen when the newspaper appeared.
     pub fn newspaper_advice(&self) -> &[TurnAdvice] {
         match &self.continuation {
-            TurnContinuation::Newspaper {
-                advice: Some(advice),
-            } => advice,
+            TurnContinuation::Newspaper { advice } => advice,
             _ => &[],
         }
     }

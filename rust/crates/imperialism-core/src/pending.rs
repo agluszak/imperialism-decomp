@@ -282,6 +282,7 @@ fn mark_queued_as_payload_plus_handled(action: &mut PendingActionState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::OPTIONS;
     use crate::test_support::game_state;
     use crate::{PhaseCode, TurnStop};
 
@@ -313,7 +314,7 @@ mod tests {
         actions[VillageDevelopment].set_payload(Some(276));
         actions[TownDevelopment].set_payload(Some(82));
 
-        assert_eq!(state.advance_turn(), TurnStop::Newspaper);
+        assert_eq!(state.advance_turn(OPTIONS), TurnStop::Newspaper);
         assert_eq!(
             state.news().rewards,
             [
@@ -368,7 +369,7 @@ mod tests {
                     .queue_with_payload(level);
                 state.nations.city_mut(nation).stockpile[ResourceKind::Paper] = 4;
             }
-            assert_eq!(state.advance_turn(), TurnStop::Newspaper);
+            assert_eq!(state.advance_turn(OPTIONS), TurnStop::Newspaper);
             assert_eq!(
                 state.news().rewards,
                 [TurnReward::UniversityExpansion { second: level == 3 }]

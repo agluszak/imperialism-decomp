@@ -157,9 +157,10 @@ RuntimeActionResult RunNewspaperTurnStop(NativeTransition& transition) {
   // Deterministic CRT seed: the news phase's filler stories consume rand().
   srand(0x1234);
   g_pSimMgr->AdvanceGlobalTurnStateMachine();
-  // THelpMgr chooses the minister messages only after this stop.
+  // This stop does not reach the minister messages of THelpMgr.
+  JsonArray advice;
   JsonObject newspaper;
-  newspaper.Set("advice", JsonNullValue());
+  newspaper.Set("advice", advice.Release());
   JsonObject continuation;
   continuation.Set("Newspaper", newspaper.Release());
   return transition.FinishTurnStop("newspaper", continuation.Release());

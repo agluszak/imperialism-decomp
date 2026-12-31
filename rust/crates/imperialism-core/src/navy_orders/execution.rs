@@ -78,7 +78,10 @@ impl GameState {
     }
 
     /// Commit the completed encounter once, then resume the retained orders scan.
-    pub(super) fn resume_after_naval_battle(&mut self) -> crate::TurnStop {
+    pub(super) fn resume_after_naval_battle(
+        &mut self,
+        options: crate::TurnOptions,
+    ) -> crate::TurnStop {
         let crate::turn_flow::TurnContinuation::NavalBattle(continuation) =
             std::mem::take(&mut self.continuation)
         else {
@@ -92,7 +95,7 @@ impl GameState {
         if let Some(continuation) = self.resume_navy_orders(continuation) {
             self.continuation = crate::turn_flow::TurnContinuation::NavalBattle(continuation);
         }
-        self.advance_turn()
+        self.advance_turn(options)
     }
 
     pub(crate) fn give_navy_mission_orders(&mut self, mission: MissionId) {
@@ -1189,6 +1192,7 @@ fn remove_mission_ship_id(data: &mut MissionData, removed: ShipId) {
 mod tests {
     use super::super::tests::{encounter_force, frigate, opposing_forces, zone};
     use super::*;
+    use crate::test_support::OPTIONS;
     use crate::test_support::game_state;
 
     const BUYER: MajorNationId = MajorNationId::new(0);
@@ -1679,7 +1683,7 @@ mod tests {
         expected_rng.next_crt_rand();
         expected_rng.next_crt_rand();
         let rotation = (expected_rng.next_crt_rand() % 6) as usize;
-        let battle = state.ensure_navy_battle();
+        let battle = state.ensure_navy_battle(OPTIONS);
         assert_eq!(
             battle.units().map(|unit| unit.ship).collect::<Vec<_>>(),
             vec![attacker_ship, defender_ship]
@@ -1706,7 +1710,7 @@ mod tests {
             );
         }
         assert_eq!(state.rng, expected_rng);
-        state.ensure_navy_battle();
+        state.ensure_navy_battle(OPTIONS);
         assert_eq!(
             state.rng, expected_rng,
             "idempotent initialization consumes no RNG"

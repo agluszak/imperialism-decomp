@@ -108,7 +108,7 @@ fn news_parts(tick: i32) -> (GameStateParts, MajorNationId) {
     turn_parts(
         tick,
         PhaseCode::RETURN_TO_MAP,
-        TurnContinuation::Newspaper { advice: None },
+        TurnContinuation::Newspaper { advice: Vec::new() },
     )
 }
 
