@@ -73,12 +73,9 @@ pub(super) fn bind_civilian_ledger(
                   mut commands: Commands,
                   mut audio: RetailAudioAssets| {
                 map.center_on(session.game(), tile);
-                let nation = session.game().turn().active_nation;
-                if let Some((id, unit)) = session.game().civilian_on_tile_for_nation(tile, nation)
-                    && unit.order().is_selectable()
-                {
-                    session.edit(|game| map.select(game, StrategicSelection::Civilian(Some(id))));
-                    session.edit(|game| game.activate_civilian_selection(id));
+                let from = map.selection.0;
+                if let Ok(next) = session.order(|game| game.select_civilian_on_tile(from, tile)) {
+                    map.show(session.game(), next);
                     audio.play(&mut commands, SoundId::new(0x2338));
                 }
             },
@@ -133,11 +130,9 @@ pub(super) fn bind_civilian_report(
     let cancel = scene.canc;
     commands.entity(cancel).observe(
         move |_: On<DialogChoice>, mut map: MapInteraction, mut session: ResMut<GameSession>| {
-            if session
-                .order(|game| game.cancel_civilian_work_order(unit))
-                .is_ok()
-            {
-                session.edit(|game| map.select(game, StrategicSelection::Civilian(Some(unit))));
+            let from = map.selection.0;
+            if let Ok(next) = session.order(|game| game.recall_civilian(from, unit)) {
+                map.show(session.game(), next);
             }
         },
     );

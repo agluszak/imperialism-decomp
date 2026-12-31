@@ -16,6 +16,9 @@ pub enum StrategicSelection {
     Navy(Option<NavyFocus>),
 }
 
+/// The next selection in the order cycle, with the finished work it reports.
+pub type StrategicCycle = (StrategicSelection, Option<CivilianCompletion>);
+
 impl StrategicSelection {
     pub fn civilian(self) -> Option<CivilianUnitId> {
         match self {
@@ -54,7 +57,7 @@ impl StrategicSelection {
 impl GameState {
     /// `TViewMgr::ShowTerrainMap` and `TMapUberPicture` start a new pass.
     /// Release the temporary fleet from the previous visit before finding orders.
-    pub fn enter_terrain_map(&mut self) -> (StrategicSelection, Option<CivilianCompletion>) {
+    pub fn enter_terrain_map(&mut self) -> StrategicCycle {
         let nation = self.turn.active_nation;
         if !self.nation_is_eligible_for_optional_phase(nation) {
             self.turn.turn_flow_status_flags = u32::MAX;
@@ -73,10 +76,7 @@ impl GameState {
 
     /// Finish the current pass in civilian, army, navy order, then wrap.
     /// Deferred orders become available only when re-entering their list.
-    pub fn cycle_strategic_selection(
-        &mut self,
-        from: StrategicSelection,
-    ) -> (StrategicSelection, Option<CivilianCompletion>) {
+    pub(crate) fn cycle_strategic_selection(&mut self, from: StrategicSelection) -> StrategicCycle {
         use StrategicSelection::{Army, Civilian};
 
         let nation = self.turn.active_nation;
@@ -122,7 +122,7 @@ impl GameState {
         (StrategicSelection::None, None)
     }
 
-    fn cycle_idle_civilian(&mut self) -> Option<(StrategicSelection, Option<CivilianCompletion>)> {
+    fn cycle_idle_civilian(&mut self) -> Option<StrategicCycle> {
         let (id, _) = self.first_idle_civilian(self.turn.active_nation)?;
         let completion = self.take_civilian_completion(id);
         self.activate_civilian_selection(id);
@@ -141,7 +141,7 @@ impl GameState {
 
     /// `TOcean::AssembleUIForce(NULL)` detaches the temporary force. A fleet
     /// that already has orders must stay in the queue when its focus changes.
-    pub fn release_navy_focus(&mut self, focus: NavyFocus) {
+    pub(crate) fn release_navy_focus(&mut self, focus: NavyFocus) {
         if let Some(id) = focus.force()
             && let Some(force) = self.task_force(id)
             && force.nation == self.turn.active_nation

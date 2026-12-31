@@ -31,6 +31,14 @@ pub enum StrategicMapClick {
     OrdersIssued,
 }
 
+/// What one press did, and the selection that follows it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StrategicMapOutcome {
+    pub click: StrategicMapClick,
+    pub selection: StrategicSelection,
+    pub completion: Option<CivilianCompletion>,
+}
+
 impl GameState {
     /// `TWorldView::NormalClick` (0x005964b0) gives the army overlay first
     /// refusal. A civilian can preempt a fleet marker only outside its own tool.
@@ -72,7 +80,7 @@ impl GameState {
     }
 
     /// Re-evaluate the live tile on press, without trusting a previous frame's hover.
-    pub fn click_strategic_map(
+    pub(crate) fn resolve_strategic_click(
         &mut self,
         selection: StrategicSelection,
         tile: TileId,

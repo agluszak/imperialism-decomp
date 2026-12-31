@@ -145,7 +145,7 @@ fn enter_strategic_map_view(
     let origin = map.view.detailed_origin(session.game());
     let result = session.edit(|game| game.enter_terrain_map());
     map.view.set_if_neq(StrategicView::Detailed { origin });
-    map.show_selection(session.game(), &mut commands, result);
+    map.show_cycle(session.game(), &mut commands, result);
 }
 
 fn bind_strategic_map(

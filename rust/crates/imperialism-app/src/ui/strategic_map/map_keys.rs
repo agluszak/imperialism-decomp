@@ -13,7 +13,7 @@ use bevy::input::{
 use bevy::input_focus::FocusedInput;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use imperialism_core::{NavyFocus, NavyRosterKind, StrategicSelection, TileId};
+use imperialism_core::{NavyRosterKind, TileId};
 
 pub(super) fn register(app: &mut App) {
     app.add_observer(
@@ -77,37 +77,32 @@ fn apply_shortcut(
     mut session: ResMut<GameSession>,
     mut map: MapInteraction,
 ) {
-    let nation = session.game().turn().active_nation;
     match *shortcut {
         MapShortcut::Search(search) => search.open(&mut commands),
         MapShortcut::CivilianRoster => spawn_civilian_roster(&mut commands),
         MapShortcut::ArmyRoster => spawn_army_roster(&mut commands),
         MapShortcut::NavyRoster => spawn_navy_roster(&mut commands, NavyRosterKind::Nation),
         MapShortcut::WakeArmies => {
-            session.edit(|game| game.clear_nation_army_action_modes(nation));
-            if !map.selection.has_target() {
-                session.edit(|game| map.cycle_selection(game, &mut commands));
+            if let Some(cycle) = session.edit(|game| game.wake_armies(map.selection.0)) {
+                map.show_cycle(session.game(), &mut commands, cycle);
             }
         }
         MapShortcut::WakeCivilians => {
-            session.edit(|game| game.clear_nation_civilian_action_modes(nation));
-            if !map.selection.has_target() {
-                session.edit(|game| map.cycle_selection(game, &mut commands));
+            if let Some(cycle) = session.edit(|game| game.wake_civilians(map.selection.0)) {
+                map.show_cycle(session.game(), &mut commands, cycle);
             }
         }
         MapShortcut::CenterTile(tile) => map.center_on(session.game(), tile),
         MapShortcut::CenterSelection => map.center_selection(session.game()),
         MapShortcut::CenterHome => {
-            if let Some(tile) = session.game().representative_tile_for_nation(nation) {
+            let game = session.game();
+            if let Some(tile) = game.representative_tile_for_nation(game.turn().active_nation) {
                 map.center_on(session.game(), tile);
             }
         }
         MapShortcut::FreeShips => {
-            if let Some(focus @ NavyFocus::Force(_)) = map.selection.navy() {
-                let zone = focus.zone(session.game());
-                map.selection.0 = StrategicSelection::Navy(zone.map(NavyFocus::Zone));
-            }
-            session.edit(|game| game.free_ships_of(nation));
+            let next = session.edit(|game| game.free_player_ships(map.selection.0));
+            map.show(session.game(), next);
         }
         MapShortcut::ToggleZoom => map.view.toggle_zoom(session.game()),
     }
@@ -119,6 +114,7 @@ mod tests {
     use super::*;
     use crate::RetailAssetsResource;
     use crate::ui::{self, test_support, window::ModalWindow};
+    use imperialism_core::StrategicSelection;
 
     fn press(app: &mut App, window: Entity, key_code: KeyCode, letter: &str) {
         app.world_mut().trigger(key_event(window, key_code, letter));
