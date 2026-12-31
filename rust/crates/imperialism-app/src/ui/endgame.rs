@@ -277,7 +277,7 @@ mod tests {
         parts.continuation = TurnContinuation::GameScore;
         let mut app = test_support::retail_app(AppState::GameScore)?;
         ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
-        app.add_plugins(EndgamePlugin);
+        app.add_plugins((ui::GameSessionPlugin, EndgamePlugin));
         app.update();
 
         let score_done =
