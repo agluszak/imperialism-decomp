@@ -251,6 +251,15 @@ pub enum TurnStop {
     SessionEnded,
 }
 
+/// A new town that waits for the player to name it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct TownNaming {
+    pub nation: MajorNationId,
+    pub tile: crate::TileId,
+    /// One of eight STR# 7250 entries.
+    pub suggestion: u8,
+}
+
 /// Authoritative runtime resume state for an interruptible phase.
 ///
 /// Included in semantic `GameState` serialization. The `.imp` writer omits it
@@ -259,6 +268,7 @@ pub enum TurnStop {
 pub enum TurnContinuation {
     #[default]
     None,
+    TownNaming(TownNaming),
     DiplomacyOffer {
         nation: MajorNationId,
         index: usize,
@@ -288,6 +298,7 @@ impl TurnContinuation {
     fn stop(&self) -> Option<TurnStop> {
         match self {
             Self::None => None,
+            Self::TownNaming(_) => Some(TurnStop::TownNaming),
             Self::DiplomacyOffer { .. } => Some(TurnStop::DiplomacyOffer),
             Self::DiplomacyWarJoin(_) => Some(TurnStop::DiplomacyWarJoin),
             Self::Trade(_) => Some(TurnStop::TradeOffer),
@@ -519,6 +530,21 @@ impl GameState {
         self.advance_turn()
     }
 
+    pub fn current_town_naming(&self) -> Option<TownNaming> {
+        match self.continuation {
+            TurnContinuation::TownNaming(naming) => Some(naming),
+            _ => None,
+        }
+    }
+
+    /// Name the town and resume the phase that created it.
+    pub fn answer_town_naming(&mut self, name: String) -> TurnStop {
+        let naming = self.current_town_naming().expect("no town to name");
+        self.name_town(naming, name);
+        self.continuation = TurnContinuation::None;
+        self.advance_turn()
+    }
+
     pub fn current_debt_notice(&self) -> Option<&DebtNotice> {
         let TurnContinuation::DebtNotices(notices) = &self.continuation else {
             return None;
@@ -551,11 +577,12 @@ impl GameState {
     /// returns the same stop without consuming RNG or advancing the phase.
     pub fn advance_turn(&mut self) -> TurnStop {
         loop {
-            if self.pending_town_naming().is_some() {
-                return TurnStop::TownNaming;
-            }
             if let Some(stop) = self.continuation.stop() {
                 return stop;
+            }
+            if let Some(naming) = self.begin_town_naming() {
+                self.continuation = TurnContinuation::TownNaming(naming);
+                continue;
             }
             match self.turn.phase() {
                 PhaseCode::STRATEGIC_MAP => return TurnStop::PlayerOrders,

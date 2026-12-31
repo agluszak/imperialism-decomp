@@ -335,19 +335,13 @@ impl TurnResponse<'_, '_> {
         self.session.game()
     }
 
-    pub(super) fn answer(self, action: impl FnOnce(&mut GameState) -> TurnStop) {
-        self.answer_if(|game| Some(action(game)));
-    }
-
-    /// Answer with a decision that core can refuse. The prompt then stays open.
-    pub(super) fn answer_if(mut self, action: impl FnOnce(&mut GameState) -> Option<TurnStop>) {
+    pub(super) fn answer(mut self, action: impl FnOnce(&mut GameState) -> TurnStop) {
         if self.navigation.transition_pending() {
             return;
         }
         self.session.edit(|game| {
-            if let Some(stop) = action(game) {
-                self.navigation.apply(game, stop);
-            }
+            let stop = action(game);
+            self.navigation.apply(game, stop);
         });
     }
 
@@ -396,42 +390,24 @@ impl TurnNavigation<'_, '_> {
     }
 
     pub(super) fn apply(&mut self, game: &mut GameState, stop: TurnStop) {
-        let screen = self.destination(game, stop);
+        let stop = self.resolve(game, stop);
+        self.present(stop);
+    }
+
+    /// Fight the battles that the player does not watch.
+    pub(super) fn resolve(&self, game: &mut GameState, stop: TurnStop) -> TurnStop {
+        game.apply_land_battle_watch_policy(stop, self.preferences.tactical_battles_enabled())
+    }
+
+    /// Show a resolved stop. A battlefield can finish its animation first.
+    pub(super) fn present(&mut self, stop: TurnStop) {
+        let screen = turn_screen(&stop);
+        if let TurnStop::TurnAlerts(alerts) = stop {
+            super::turn_messages::queue_alerts(&mut self.commands, alerts);
+        }
         self.enter(screen);
     }
 
-    /// The battlefield can finish playing its animation before switching screens.
-    pub(super) fn destination(&mut self, game: &mut GameState, stop: TurnStop) -> AppState {
-        let stop =
-            game.apply_land_battle_watch_policy(stop, self.preferences.tactical_battles_enabled());
-        match stop {
-            TurnStop::PlayerOrders => AppState::StrategicMap,
-            TurnStop::TurnAlerts(alerts) => {
-                super::turn_messages::queue_alerts(&mut self.commands, alerts);
-                AppState::StrategicMap
-            }
-            TurnStop::TownNaming => AppState::TownNaming,
-            TurnStop::TradeOffer => AppState::OfferSheet,
-            TurnStop::DealBook => AppState::DealBook,
-            TurnStop::DebtNotice => AppState::DebtNotice,
-            TurnStop::TechnologyAdvance => AppState::TechnologyAdvance,
-            TurnStop::Newspaper => AppState::Newspaper,
-            TurnStop::DiplomacyOffer | TurnStop::DiplomacyWarJoin => AppState::Diplomacy,
-            TurnStop::LandBattle => AppState::LandBattle,
-            TurnStop::NavalBattle => AppState::NavalBattle,
-            TurnStop::GreatPowerLoss
-            | TurnStop::PlayerEliminated
-            | TurnStop::Victory
-            | TurnStop::DecadeCinematic => AppState::OpeningCinematic,
-            TurnStop::PostCombatReports => AppState::BattleReport,
-            TurnStop::CouncilOfGovernors => AppState::CouncilOfGovernors,
-            TurnStop::GameScore => AppState::GameScore,
-            TurnStop::HighScores => AppState::HighScore,
-            TurnStop::SessionEnded => AppState::MainMenu,
-        }
-    }
-
-    /// Commit the resolved stop, including handoffs delayed by tactical playback.
     /// PendingIfDifferent locks input immediately, then runs OnTransition without
     /// tearing down the current screen if the next prompt uses the same scene.
     pub(super) fn enter(&mut self, screen: AppState) {
@@ -450,6 +426,30 @@ impl TurnNavigation<'_, '_> {
             // Consecutive town names, for example, require a new editor.
             _ => self.next.set(screen),
         }
+    }
+}
+
+const fn turn_screen(stop: &TurnStop) -> AppState {
+    match stop {
+        TurnStop::PlayerOrders | TurnStop::TurnAlerts(_) => AppState::StrategicMap,
+        TurnStop::TownNaming => AppState::TownNaming,
+        TurnStop::TradeOffer => AppState::OfferSheet,
+        TurnStop::DealBook => AppState::DealBook,
+        TurnStop::DebtNotice => AppState::DebtNotice,
+        TurnStop::TechnologyAdvance => AppState::TechnologyAdvance,
+        TurnStop::Newspaper => AppState::Newspaper,
+        TurnStop::DiplomacyOffer | TurnStop::DiplomacyWarJoin => AppState::Diplomacy,
+        TurnStop::LandBattle => AppState::LandBattle,
+        TurnStop::NavalBattle => AppState::NavalBattle,
+        TurnStop::GreatPowerLoss
+        | TurnStop::PlayerEliminated
+        | TurnStop::Victory
+        | TurnStop::DecadeCinematic => AppState::OpeningCinematic,
+        TurnStop::PostCombatReports => AppState::BattleReport,
+        TurnStop::CouncilOfGovernors => AppState::CouncilOfGovernors,
+        TurnStop::GameScore => AppState::GameScore,
+        TurnStop::HighScores => AppState::HighScore,
+        TurnStop::SessionEnded => AppState::MainMenu,
     }
 }
 
