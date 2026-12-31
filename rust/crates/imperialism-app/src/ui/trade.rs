@@ -183,7 +183,7 @@ fn close_trade(mut session: ResMut<GameSession>) {
 
 fn edit_order(session: &mut ResMut<GameSession>, commodity: TradeCommodity, edit: TradeOrderEdit) {
     let nation = session.active_major_nation();
-    session.order(|game| game.edit_trade_order(nation, commodity, edit));
+    let _ = session.order(|game| game.edit_trade_order(nation, commodity, edit));
 }
 
 fn bind_trade_row(
@@ -404,7 +404,8 @@ mod tests {
         // Exercise an unlocked commodity so a core technology check cannot mask an input bug.
         let commodity = TradeCommodity::Timber;
         session.edit(|game| game.refresh_merchant_capacity(nation));
-        session.edit(|game| game.set_player_trade_order(nation, commodity, PlayerTradeOrder::None));
+        let _ = session
+            .edit(|game| game.set_player_trade_order(nation, commodity, PlayerTradeOrder::None));
         app.insert_resource(session);
 
         let world = app.world_mut();

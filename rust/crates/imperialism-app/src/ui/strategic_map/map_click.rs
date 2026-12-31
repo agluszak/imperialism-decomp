@@ -703,7 +703,9 @@ mod tests {
             1
         );
 
-        session.edit(|game| game.set_task_force_aggression(force, NavalAggression::Aggressive));
+        session
+            .edit(|game| game.set_task_force_aggression(force, NavalAggression::Aggressive))
+            .unwrap();
         assert_eq!(
             session
                 .game()

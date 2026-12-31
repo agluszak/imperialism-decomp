@@ -273,7 +273,7 @@ fn food_slider_keeps_its_opening_scale_when_power_changes() -> anyhow::Result<()
         world
             .resource_mut::<GameSession>()
             .edit(|game| game.adjust_city_order(nation, CityOrderId::PowerPlant, 6)),
-        CityOrderUpdate::Applied
+        Ok(())
     );
     app.update();
     assert_eq!(app.world().get::<Node>(bar.fill).unwrap().width, width);

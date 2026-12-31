@@ -5,6 +5,7 @@ use crate::ui::generated;
 use crate::ui::hover_help::HoverHelpText;
 use crate::ui::retail::SceneParts;
 use crate::ui::retail::resources::SHIP_ROSTER_ATLAS;
+use crate::ui::session::GameOrders;
 use bevy::text::FontSource;
 use imperialism_formats::resolve_retail_text_style;
 
@@ -298,7 +299,7 @@ fn bind_ship(
         parent,
         portrait,
         move |_: On<ScreenAction>, mut session: ResMut<GameSession>| {
-            session.edit(|game| game.toggle_task_force_ship(force, ship));
+            let _ = session.order(|game| game.toggle_task_force_ship(force, ship));
         },
     );
     if let Some(admiral) = row.admiral {

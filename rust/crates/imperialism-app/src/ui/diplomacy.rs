@@ -14,7 +14,7 @@ use super::linger::{Minister, MinisterHeading, bind_linger_dialog, open_linger_d
 use super::retail::resources::ResourceKindRetailResources;
 use super::retail::{RetailTextAssets, SceneParts, absolute_node};
 use super::session::{
-    TurnResponse, game_or_view_changed, next_prompt, screen_accepts_input,
+    GameOrders, TurnResponse, game_or_view_changed, next_prompt, screen_accepts_input,
     screen_control_accepts_input,
 };
 use super::window::DialogChoice;

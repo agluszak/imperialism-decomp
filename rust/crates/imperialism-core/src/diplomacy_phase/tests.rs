@@ -138,7 +138,7 @@ fn automatic_subsidy_starts_at_neutral_and_stops_at_the_first_winning_rate_or_th
         after.set_trade_policy(source, target, TradePolicyScore::new(expected));
         assert_eq!(
             state.apply_player_trade_policy(source, target, TradePolicyScore::new(95), true),
-            PlayerDiplomacyOrderResult::Applied
+            Ok(())
         );
         assert!(
             state == after,
@@ -160,21 +160,22 @@ fn automatic_subsidy_checks_the_selected_row_and_does_not_override_a_major_order
     let before = state.clone();
     assert_eq!(
         state.apply_player_trade_policy(source, target, TradePolicyScore::new(90), true),
-        PlayerDiplomacyOrderResult::Rejected(PlayerDiplomacyRejection::TradeConsulateRequired)
+        Err(PlayerDiplomacyRefusal::Rejected(
+            PlayerDiplomacyRejection::TradeConsulateRequired
+        ))
     );
     assert!(state == before);
     let mut expected = state.clone();
     expected.set_trade_policy(source, nation(1), TradePolicyScore::new(90));
     assert_eq!(
         state.apply_player_trade_policy(source, nation(1), TradePolicyScore::new(90), true),
-        PlayerDiplomacyOrderResult::Applied
+        Ok(())
     );
     assert!(state == expected);
 }
 
 #[test]
 fn mission_preview_and_posting_respect_grants_and_allow_retraction_without_cash() {
-    use PlayerDiplomacyOrderResult::{Applied, NotApplied};
     let source = major(0);
     let target = nation(7);
     for (policy, level, cost, reason) in [
@@ -211,7 +212,7 @@ fn mission_preview_and_posting_respect_grants_and_allow_retraction_without_cash(
         assert!(!state.player_diplomacy_map_action_is_valid(source, target, action));
         assert_eq!(
             state.toggle_player_diplomacy_policy(source, target, policy, false),
-            NotApplied(reason)
+            Err(PlayerDiplomacyRefusal::NotApplied(reason))
         );
         assert_eq!(state.nations.major(source), &before);
 
@@ -224,13 +225,13 @@ fn mission_preview_and_posting_respect_grants_and_allow_retraction_without_cash(
         assert!(state.player_diplomacy_map_action_is_valid(source, target, action));
         assert_eq!(
             state.toggle_player_diplomacy_policy(source, target, policy, false),
-            Applied
+            Ok(())
         );
         assert_eq!(state.nations.major(source).common.treasury, 0);
         assert!(state.player_diplomacy_map_action_is_valid(source, target, action));
         assert_eq!(
             state.toggle_player_diplomacy_policy(source, target, policy, false),
-            Applied
+            Ok(())
         );
         let player = state.nations.major(source);
         assert_eq!(player.common.treasury, cost);
@@ -266,7 +267,9 @@ fn player_requires_cash_while_the_minister_can_spend_the_diplomacy_budget() {
     ));
     assert_eq!(
         state.toggle_player_diplomacy_policy(player, target, policy, false),
-        PlayerDiplomacyOrderResult::Rejected(PlayerDiplomacyRejection::InsufficientConsulateFunds)
+        Err(PlayerDiplomacyRefusal::Rejected(
+            PlayerDiplomacyRejection::InsufficientConsulateFunds
+        ))
     );
     state.post_policy(minister, target, policy);
     let major = state.nations.major(minister);

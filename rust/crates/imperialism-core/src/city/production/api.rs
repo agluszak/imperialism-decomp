@@ -83,7 +83,7 @@ impl GameState {
         nation: MajorNationId,
         order: CityOrderId,
         quantity: i16,
-    ) -> CityOrderUpdate {
+    ) -> Result<(), OrderLimit> {
         let limit = self.city_order_limit(nation, order);
         let MajorNation { common, city, .. } = self.nations.major_mut(nation);
         let CityState {
@@ -173,11 +173,7 @@ impl GameState {
                 quantity,
             ),
         };
-        if accepted {
-            CityOrderUpdate::Applied
-        } else {
-            CityOrderUpdate::Rejected(limit)
-        }
+        if accepted { Ok(()) } else { Err(limit) }
     }
 
     /// Applies a signed quantity step through the same absolute retail setter.
@@ -186,7 +182,7 @@ impl GameState {
         nation: MajorNationId,
         order: CityOrderId,
         delta: i16,
-    ) -> CityOrderUpdate {
+    ) -> Result<(), OrderLimit> {
         let quantity = self.city_order_quantity(nation, order);
         self.set_city_order_quantity(nation, order, quantity + delta)
     }

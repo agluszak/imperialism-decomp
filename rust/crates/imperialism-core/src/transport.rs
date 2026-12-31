@@ -133,7 +133,7 @@ impl GameState {
         nation: MajorNationId,
         allocation: TransportAllocation,
         delta: i16,
-    ) -> bool {
+    ) -> Result<(), OrderRefused> {
         assert!(
             delta == -1 || delta == 1,
             "transport ledger steps are one unit"
@@ -141,7 +141,7 @@ impl GameState {
 
         let status = self.transport_row_status(nation, allocation);
         if (delta > 0 && !status.can_increase()) || (delta < 0 && !status.can_decrease()) {
-            return false;
+            return Err(OrderRefused);
         }
 
         let target = status.allocated + delta;
@@ -163,7 +163,7 @@ impl GameState {
         } else {
             economy.update_need_target(primary, target);
         }
-        true
+        Ok(())
     }
 
     pub fn transport_row_status(
@@ -262,13 +262,19 @@ mod tests {
         assert!(status.can_increase());
 
         // Equal prices prioritize wool in the recovered ledger.
-        assert!(game.step_transport_allocation(nation, TransportAllocation::CottonAndWool, 1));
+        assert!(
+            game.step_transport_allocation(nation, TransportAllocation::CottonAndWool, 1)
+                .is_ok()
+        );
         let major = &game.nations.majors[&nation].economy;
         assert_eq!(major.need_target_by_type[ResourceKind::Cotton], 0);
         assert_eq!(major.need_target_by_type[ResourceKind::Wool], 1);
 
         game.market.rows[TradeCommodity::Cotton].price += 1;
-        assert!(game.step_transport_allocation(nation, TransportAllocation::CottonAndWool, 1));
+        assert!(
+            game.step_transport_allocation(nation, TransportAllocation::CottonAndWool, 1)
+                .is_ok()
+        );
         let major = &game.nations.majors[&nation].economy;
         assert_eq!(major.need_target_by_type[ResourceKind::Cotton], 2);
         assert_eq!(major.need_target_by_type[ResourceKind::Wool], 0);
@@ -276,9 +282,18 @@ mod tests {
         assert_eq!(status.allocated, 2);
         assert!(status.can_decrease());
 
-        assert!(game.step_transport_allocation(nation, TransportAllocation::FishAndLivestock, 1));
-        assert!(game.step_transport_allocation(nation, TransportAllocation::FishAndLivestock, 1));
-        assert!(game.step_transport_allocation(nation, TransportAllocation::FishAndLivestock, -1));
+        assert!(
+            game.step_transport_allocation(nation, TransportAllocation::FishAndLivestock, 1)
+                .is_ok()
+        );
+        assert!(
+            game.step_transport_allocation(nation, TransportAllocation::FishAndLivestock, 1)
+                .is_ok()
+        );
+        assert!(
+            game.step_transport_allocation(nation, TransportAllocation::FishAndLivestock, -1)
+                .is_ok()
+        );
         let major = &game.nations.majors[&nation].economy;
         assert_eq!(major.need_target_by_type[ResourceKind::Fish], 1);
         assert_eq!(major.need_target_by_type[ResourceKind::Livestock], 0);
@@ -289,12 +304,18 @@ mod tests {
         major.need_current_by_type[ResourceKind::Hardware] = 2;
         major.capacities.transport = 3;
         major.capacities.reserved_transport = 3;
-        assert!(!game.step_transport_allocation(nation, TransportAllocation::Hardware, 1));
+        assert!(
+            game.step_transport_allocation(nation, TransportAllocation::Hardware, 1)
+                .is_err()
+        );
         game.nations.majors[&nation]
             .economy
             .capacities
             .reserved_transport = 4;
-        assert!(game.step_transport_allocation(nation, TransportAllocation::Hardware, 1));
+        assert!(
+            game.step_transport_allocation(nation, TransportAllocation::Hardware, 1)
+                .is_ok()
+        );
         let major = &game.nations.majors[&nation].economy;
         assert_eq!(major.need_target_by_type[ResourceKind::Hardware], 1);
         assert_eq!(major.capacities.reserved_transport, 5);
@@ -414,7 +435,10 @@ mod tests {
             let status = game.transport_row_status(nation, row);
             for (step, enabled) in [(-1, status.can_decrease()), (1, status.can_increase())] {
                 let mut next = game.clone();
-                assert_eq!(next.step_transport_allocation(nation, row, step), enabled);
+                assert_eq!(
+                    next.step_transport_allocation(nation, row, step).is_ok(),
+                    enabled
+                );
                 if enabled {
                     assert_eq!(
                         next.transport_row_status(nation, row).allocated,

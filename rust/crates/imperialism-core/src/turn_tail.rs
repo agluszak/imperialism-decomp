@@ -750,8 +750,9 @@ mod tests {
             eliminated,
             DiplomacyMapAction::InspectNation,
         ));
-        let rejected =
-            PlayerDiplomacyOrderResult::Rejected(PlayerDiplomacyRejection::TargetIsNotIndependent);
+        let rejected = Err(PlayerDiplomacyRefusal::Rejected(
+            PlayerDiplomacyRejection::TargetIsNotIndependent,
+        ));
         assert_eq!(
             state.toggle_player_diplomacy_policy(
                 player,

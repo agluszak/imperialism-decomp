@@ -30,13 +30,6 @@ impl OrderLimit {
     }
 }
 
-/// Outcome of applying an absolute city-order quantity.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CityOrderUpdate {
-    Applied,
-    Rejected(OrderLimit),
-}
-
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ProductionProgress {
     pub quantity: i16,
