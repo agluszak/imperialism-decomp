@@ -228,6 +228,9 @@ class UiRustCodegenTests(unittest.TestCase):
         ], set())["trade.rs"]
         self.assertEqual(source.count("pub struct"), 1)
         self.assertEqual(source.count("Trade1 {"), 3)
+        outputs = render([("trade_1", "Trade.rsrc:1", root), ("city_1", "City.rsrc:1", moved)], set())
+        self.assertIn("pub struct Trade1", outputs["trade.rs"])
+        self.assertIn("pub struct City1", outputs["city.rs"])
 
     def test_transport_rows_supply_their_position_to_the_gauge(self) -> None:
         row = Node("1", "pict", "fish", "TTransportPicture", None, (70, 5, 224, 30), 1, 1, 1)
