@@ -106,8 +106,7 @@ pub(in crate::ui::city) fn render_university(
     let major = session.game().nations().major(nation);
     let city = &major.city;
     let spec = civilian_recruitment_spec(kind);
-    let production = city.population.production_labor();
-    let workforce_available = production.high.min(city.population.strength() / 4);
+    let workforce_available = city.population.available_workers(spec.workforce);
     let available = [
         workforce_available.to_string(),
         city.stockpile[spec.primary.resource].to_string(),

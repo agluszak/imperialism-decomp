@@ -10,27 +10,19 @@ pub(crate) fn training_limit(
     owner: &GreatPowerState,
     treasury: i32,
 ) -> OrderLimit {
-    let production = &city.population.production_labor;
-    let (paper_per_unit, cash_per_unit, workforce_limit) = match level {
-        TrainingLevel::Medium => (1_i16, 100_i32, production.low.min(city.population.strength)),
-        TrainingLevel::High => (
-            2_i16,
-            1_000_i32,
-            production.medium.min(city.population.strength / 2),
-        ),
-    };
+    let workforce_limit = city.population.available_workers(level.input_band());
 
     let cash_limit = if !owner.diplomacy_eligible {
         workforce_limit
     } else {
-        let affordable = (treasury + owner.diplomacy_budget_base / 100).max(0) / cash_per_unit;
+        let affordable = (treasury + owner.diplomacy_budget_base / 100).max(0) / level.cash_cost();
         if affordable < i32::from(workforce_limit) {
             affordable as i16
         } else {
             workforce_limit
         }
     };
-    let paper_limit = city.stockpile[ResourceKind::Paper] / paper_per_unit;
+    let paper_limit = city.stockpile[ResourceKind::Paper] / level.paper_cost();
 
     let mut limit = OrderLimit {
         maximum: workforce_limit,
@@ -60,10 +52,8 @@ pub(crate) fn set_training_quantity(
         return false;
     };
 
-    let (paper_change, cash_change) = match level {
-        TrainingLevel::Medium => (delta, i32::from(delta) * 100),
-        TrainingLevel::High => (delta * 2, i32::from(delta) * 1_000),
-    };
+    let paper_change = delta * level.paper_cost();
+    let cash_change = i32::from(delta) * level.cash_cost();
     stockpile.wrapping_add_and_verify(ResourceKind::Paper, paper_change.wrapping_neg());
     *treasury -= cash_change;
     population.make_unavailable(level.input_band(), delta);
