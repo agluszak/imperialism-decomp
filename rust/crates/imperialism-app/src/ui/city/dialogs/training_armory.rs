@@ -67,10 +67,14 @@ pub(in crate::ui::city) fn bind_training(
         scene.name,
         CityFacilitySlot::TradeSchool,
     );
-    for (entity, cost) in [(scene.cos1, 100), (scene.cos2, 1_000)] {
-        commands
-            .entity(entity)
-            .insert((Text::new(format_currency(cost)), Pickable::IGNORE));
+    for (entity, level) in [
+        (scene.cos1, TrainingLevel::Medium),
+        (scene.cos2, TrainingLevel::High),
+    ] {
+        commands.entity(entity).insert((
+            Text::new(format_currency(level.cash_cost())),
+            Pickable::IGNORE,
+        ));
     }
     for (control, index) in [
         (scene.equ1, 0x18),
@@ -178,17 +182,23 @@ pub(in crate::ui::city) fn render_training(
     let nation = session.active_major_nation();
     let major = session.game().nations().major(nation);
     let city = &major.city;
-    let production = city.population.production_labor();
-    let strength = city.population.strength();
     let budget = major
         .economy
         .available_diplomacy_budget(major.common.treasury);
-    ui.visible(scene.pap1, city.stockpile[ResourceKind::Paper] >= 1);
-    ui.visible(scene.pap2, city.stockpile[ResourceKind::Paper] >= 2);
-    ui.visible(scene.mon1, budget >= 100);
-    ui.visible(scene.mon2, budget >= 1_000);
-    ui.visible(scene.untv, production.low.min(strength) != 0);
-    ui.visible(scene.trav, production.medium.min(strength / 2) != 0);
+    for (level, paper, cash, workers) in [
+        (TrainingLevel::Medium, scene.pap1, scene.mon1, scene.untv),
+        (TrainingLevel::High, scene.pap2, scene.mon2, scene.trav),
+    ] {
+        ui.visible(
+            paper,
+            city.stockpile[ResourceKind::Paper] >= level.paper_cost(),
+        );
+        ui.visible(cash, budget >= level.cash_cost());
+        ui.visible(
+            workers,
+            city.population.available_workers(level.input_band()) != 0,
+        );
+    }
 }
 
 pub(in crate::ui::city) fn render_armory(
@@ -214,15 +224,8 @@ pub(in crate::ui::city) fn render_armory(
     let city = &major.city;
     let order = &city.orders.military_recruitment[view.selected];
     let spec = military_recruitment_spec(order.unit_kind).expect("recruit recipe");
-    let production = city.population.production_labor();
-    let strength = city.population.strength();
-    let (workforce, strength_divisor) = match spec.workforce {
-        SkillBand::Low => (production.low, 1),
-        SkillBand::Medium => (production.medium, 2),
-        SkillBand::High => (production.high, 4),
-    };
     let secondary = spec.secondary;
-    let workforce_available = workforce.min(strength / strength_divisor);
+    let workforce_available = city.population.available_workers(spec.workforce);
     let primary_available = city.stockpile[spec.primary.resource];
     let secondary_available = secondary.map(|item| city.stockpile[item.resource]);
     let available = [
