@@ -43,13 +43,14 @@ struct AidAllocationCase {
 native!(
     diplomacy_grant_entry_updates_treasury,
     |state, case: DiplomacyGrantCase| {
-        state.set_diplomacy_grant(
+        set_diplomacy_grant(
             case.nation,
             case.target,
             Some(DiplomacyGrant {
                 amount: case.amount,
                 recurring: false,
             }),
+            &mut state.nations,
         )
     }
 );
@@ -57,12 +58,18 @@ native!(
 native!(
     diplomacy_reset_preserves_recurring_grants,
     |state, case: NationCase| {
-        state.reset_diplomacy_commitments(case.nation);
+        reset_diplomacy_commitments(case.nation, &mut state.nations);
     }
 );
 
 native!(aid_allocation, |state, case: AidAllocationCase| {
-    state.add_aid_allocation(case.nation, case.minor_nation, case.resource, case.amount);
+    add_aid_allocation(
+        case.nation,
+        case.minor_nation,
+        case.resource,
+        case.amount,
+        &mut state.nations,
+    );
 });
 
 native!(
@@ -71,8 +78,22 @@ native!(
         second_turn_diplomacy_phase
     ],
     |state, (): ()| {
-        state.do_diplomacy();
-        state.diplomacy_phase_result()
+        do_diplomacy(
+            &mut state.turn,
+            &mut state.map,
+            &state.ocean,
+            &mut state.rng,
+            &state.market,
+            &state.technology,
+            &mut state.diplomacy,
+            &mut state.nations,
+            &mut state.military_units,
+            &mut state.civilian_units,
+            &state.navy,
+            &mut state.pending,
+            &mut state.continuation,
+        );
+        diplomacy_phase_result(&state.pending, &state.continuation)
     }
 );
 
@@ -107,12 +128,21 @@ fn player_order_result(result: Result<(), PlayerDiplomacyRefusal>) -> i32 {
     }
 }
 
-fn player_policy_result(state: &mut GameState, case: PlayerDiplomacyPolicyCase) -> i32 {
-    player_order_result(state.toggle_player_diplomacy_policy(
+fn player_policy_result(state: &mut GameSnapshot, case: PlayerDiplomacyPolicyCase) -> i32 {
+    player_order_result(toggle_player_diplomacy_policy(
         case.source,
         case.target,
         case.policy,
         case.confirm_entanglements,
+        &state.turn,
+        &mut state.map,
+        &state.ocean,
+        &mut state.rng,
+        &mut state.diplomacy,
+        &mut state.nations,
+        &mut state.military_units,
+        &mut state.civilian_units,
+        &mut state.pending,
     ))
 }
 
@@ -134,12 +164,15 @@ native!(
     player_policy_result
 );
 
-fn player_trade_policy_result(state: &mut GameState, case: PlayerTradePolicyCase) -> i32 {
-    player_order_result(state.apply_player_trade_policy(
+fn player_trade_policy_result(state: &mut GameSnapshot, case: PlayerTradePolicyCase) -> i32 {
+    player_order_result(apply_player_trade_policy(
         case.source,
         case.target,
         case.policy,
         false,
+        &state.turn,
+        &state.diplomacy,
+        &mut state.nations,
     ))
 }
 
@@ -153,8 +186,12 @@ native!(
     player_trade_policy_result
 );
 
-fn player_colony_boycott_result(state: &mut GameState, case: PlayerColonyBoycottCase) -> i32 {
-    player_order_result(state.toggle_player_colony_boycott(case.source, case.target))
+fn player_colony_boycott_result(state: &mut GameSnapshot, case: PlayerColonyBoycottCase) -> i32 {
+    player_order_result(toggle_player_colony_boycott(
+        case.source,
+        case.target,
+        &mut state.nations,
+    ))
 }
 
 native!(
@@ -172,13 +209,21 @@ native!(
         player_diplomacy_policy_rejects_consulate_on_major
     ],
     |state, case: PlayerDiplomacyPolicyCase| {
-        state
-            .toggle_player_diplomacy_policy(
-                case.source,
-                case.target,
-                case.policy,
-                case.confirm_entanglements,
-            )
-            .is_ok()
+        toggle_player_diplomacy_policy(
+            case.source,
+            case.target,
+            case.policy,
+            case.confirm_entanglements,
+            &state.turn,
+            &mut state.map,
+            &state.ocean,
+            &mut state.rng,
+            &mut state.diplomacy,
+            &mut state.nations,
+            &mut state.military_units,
+            &mut state.civilian_units,
+            &mut state.pending,
+        )
+        .is_ok()
     }
 );

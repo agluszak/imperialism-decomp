@@ -14,8 +14,10 @@ use crate::ui::generated;
 use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
 use imperialism_core::{
-    CityGap, CivilianCompletion, DebtNotice, Difficulty, GameState, LandSale, MilitaryUnitKind,
-    ProducedUnit, TurnAdvice, TurnAlert, TurnAnswer, TurnSummary,
+    CityGap, CivilianCompletion, DebtNotice, Difficulty, LandSale, MapMgr, MilitaryUnitKind,
+    MilitaryUnits, Nations, Navy, NewsState, Ocean, PendingWorkState, ProducedUnit,
+    TechnologyState, TurnAdvice, TurnAlert, TurnAnswer, TurnContinuation, TurnState, TurnSummary,
+    city_advice, current_debt_notice, newspaper_advice, newspaper_messages_due,
 };
 use imperialism_formats::SoundId;
 use std::collections::VecDeque;
@@ -32,7 +34,7 @@ impl Plugin for TurnMessagesPlugin {
             .add_systems(
                 Update,
                 show_next.run_if(
-                    resource_exists::<GameState>
+                    resource_exists::<TurnState>
                         .and_then(no_modal)
                         .and_then(not(no_pending_messages)),
                 ),
@@ -132,14 +134,18 @@ struct LastCityAdvice(i32);
 
 fn queue_city_advice(
     mut commands: Commands,
-    session: Res<GameState>,
+    turn: Res<TurnState>,
+    technology: Res<TechnologyState>,
+    nations: Res<Nations>,
+    military_units: Res<MilitaryUnits>,
+    navy: Res<Navy>,
     preferences: Res<GamePreferences>,
     mut last_shown: ResMut<LastCityAdvice>,
 ) {
-    let tick = session.turn().economic_turn;
+    let tick = turn.economic_turn;
     if preferences.turn_alerts_enabled()
         && last_shown.0 < tick
-        && let Some(message) = session.city_advice()
+        && let Some(message) = city_advice(&turn, &technology, &nations, &military_units, &navy)
     {
         last_shown.0 = tick;
         PendingTurnMessages {
@@ -152,30 +158,37 @@ fn queue_city_advice(
 
 fn queue_newspaper(
     mut commands: Commands,
-    session: Res<GameState>,
+    turn: Res<TurnState>,
+    nations: Res<Nations>,
+    news: Res<NewsState>,
+    pending_state: Res<PendingWorkState>,
+    continuation: Res<TurnContinuation>,
     assets: Res<RetailAssetsResource>,
 ) {
-    if !session.newspaper_messages_due() {
+    if !newspaper_messages_due(&turn, &continuation) {
         return;
     }
-    let game = &*session;
-    let nation = session.active_major_nation();
+
+    let nation = turn.active_major_nation();
     let mut pending = PendingTurnMessages {
-        rewards: 0..game.news().rewards.len(),
+        rewards: 0..news.rewards.len(),
         ..default()
     };
     if let Some(body) = production_report(
-        &game.pending().nations[nation].turn_summary,
-        game.turn().economic_turn - 1,
-        game.nations().major(nation).economy.capacities.trade_offer,
+        &pending_state.nations[nation].turn_summary,
+        turn.economic_turn - 1,
+        nations.major(nation).economy.capacities.trade_offer,
         assets.assets().language(),
         |group, offset| assets.get_string(group, offset),
     ) {
         pending.notices.push_back(Notice::Production(body));
     }
-    pending
-        .notices
-        .extend(game.newspaper_advice().iter().cloned().map(Notice::Advice));
+    pending.notices.extend(
+        newspaper_advice(&continuation)
+            .iter()
+            .cloned()
+            .map(Notice::Advice),
+    );
     pending.spawn(&mut commands, AppState::Newspaper);
 }
 
@@ -183,7 +196,9 @@ fn show_next(
     mut commands: Commands,
     mut pending: Query<(&DespawnOnExit<AppState>, &mut PendingTurnMessages)>,
     screen: Res<State<AppState>>,
-    session: Res<GameState>,
+    turn: Res<TurnState>,
+    map_state: Res<MapMgr>,
+    news: Res<NewsState>,
     mut map: ResMut<StrategicView>,
     mut briefings: ResMut<Briefings>,
     mut audio: RetailAudioAssets,
@@ -197,7 +212,7 @@ fn show_next(
         return;
     };
     if let Some(index) = pending.rewards.next() {
-        super::turn_rewards::spawn(&mut commands, session.news().rewards[index]);
+        super::turn_rewards::spawn(&mut commands, news.rewards[index]);
         return;
     }
     let notice = pending
@@ -207,13 +222,13 @@ fn show_next(
     match &notice {
         Notice::Production(_) => audio.play(&mut commands, SoundId::new(0xbcb)),
         Notice::LandSale(sale) => {
-            map.center_on(&session, sale.tile);
+            map.center_on(sale.tile, &map_state);
         }
         Notice::Civilian(completion) => {
             if let Some(sound) = super::strategic_map::completion_sound(*completion) {
                 audio.play(&mut commands, sound);
             }
-            if session.turn().difficulty != Difficulty::Introductory
+            if turn.difficulty != Difficulty::Introductory
                 || !briefings.0.record_civilian_completion(*completion)
             {
                 return;
@@ -240,17 +255,21 @@ fn spawn_notice(commands: &mut Commands, notice: Notice, owner: AppState) {
 fn bind_notice(
     In((root, notice)): In<(Entity, Notice)>,
     mut commands: Commands,
-    session: Res<GameState>,
+    turn: Res<TurnState>,
+    map: Res<MapMgr>,
+    ocean: Res<Ocean>,
+    nations: Res<Nations>,
+    continuation: Res<TurnContinuation>,
     scenes: SceneParts<generated::Linger2020>,
     mut assets: RetailUiAssets,
 ) {
     let debt = matches!(notice, Notice::Debt);
     let linger = bind_linger_dialog(&mut commands, root, scenes.of(root));
-    let (minister, heading, body) = notice.text(&session, &assets);
+    let (minister, heading, body) = notice.text(&assets, &map, &ocean, &nations, &continuation);
     linger.set_minister_heading(
         &mut commands,
         &mut assets,
-        session.turn().active_nation,
+        turn.active_nation,
         minister,
         heading,
     );
@@ -265,12 +284,15 @@ fn bind_notice(
 impl Notice {
     fn text(
         self,
-        game: &GameState,
         assets: &RetailUiAssets,
+        map: &MapMgr,
+        ocean: &Ocean,
+        nations: &Nations,
+        continuation: &TurnContinuation,
     ) -> (Minister, MinisterHeading, String) {
         use Minister::*;
         use MinisterHeading::*;
-        let name = |nation| game.nations().display_name(nation).unwrap_or_default();
+        let name = |nation| nations.display_name(nation).unwrap_or_default();
         let pair = |minister, kind: fn(String) -> MinisterHeading, offset: u16, names: &[&str]| {
             let title = assets.get_string(0x2753, offset);
             let mut body = assets.get_string(0x2753, offset + 1);
@@ -292,7 +314,7 @@ impl Notice {
             }
             Self::Production(body) => (Interior, Report(String::new()), body),
             Self::Debt => {
-                let notice = game.current_debt_notice().expect("pending debt notice");
+                let notice = current_debt_notice(continuation).expect("pending debt notice");
                 (
                     Interior,
                     Report(String::new()),
@@ -300,7 +322,7 @@ impl Notice {
                 )
             }
             Self::LandSale(sale) => {
-                let seller = game.map()[sale.tile]
+                let seller = map[sale.tile]
                     .owner_nation
                     .and_then(|tag| tag.nation())
                     .map(name)
@@ -352,9 +374,7 @@ impl Notice {
                 TurnAdvice::UndefendedCoast(zones) => {
                     let mut report = pair(Military, Report, 0x3c, &[]);
                     for zone in zones {
-                        let name = &game.ocean().zones[usize::from(zone.get())]
-                            .zone()
-                            .display_name;
+                        let name = &ocean.zones[usize::from(zone.get())].zone().display_name;
                         write!(report.2, "\n     {name}").unwrap();
                     }
                     report
@@ -362,7 +382,7 @@ impl Notice {
                 TurnAdvice::DisconnectedTowns(provinces) => {
                     let mut report = pair(Military, Report, 0x42, &[]);
                     for id in provinces {
-                        write!(report.2, "\n     {}", game.map().provinces[id].name).unwrap();
+                        write!(report.2, "\n     {}", map.provinces[id].name).unwrap();
                     }
                     report
                 }

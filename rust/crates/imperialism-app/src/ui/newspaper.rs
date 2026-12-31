@@ -10,7 +10,11 @@ use crate::AppState;
 use crate::media::RetailAudioAssets;
 use bevy::prelude::*;
 use bevy::ui_widgets::ScrollArea;
-use imperialism_core::{GameState, MajorNationId, NewsArgument, NewsPage, TurnAnswer};
+use imperialism_core::{
+    DiplomacyState, MajorNationId, MapMgr, MilitaryUnits, Nations, Navy, NewsArgument, NewsPage,
+    NewsState, Ocean, PendingWorkState, TradeMarketState, TurnAnswer, TurnState,
+    newspaper_commodity_power, newspaper_military_power, pending_land_sales,
+};
 use imperialism_formats::{RetailTextStylePreset, SoundId};
 use std::borrow::Cow;
 
@@ -37,44 +41,77 @@ fn bind_newspaper(
     scene: Single<(Entity, &generated::Flagview8451), Added<generated::Flagview8451>>,
     assets: RetailTextAssets,
     mut audio: RetailAudioAssets,
-    session: Res<GameState>,
+    turn_state: Res<TurnState>,
+    map: Res<MapMgr>,
+    ocean: Res<Ocean>,
+    market: Res<TradeMarketState>,
+    diplomacy: Res<DiplomacyState>,
+    nations: Res<Nations>,
+    military_units: Res<MilitaryUnits>,
+    navy: Res<Navy>,
+    news: Res<NewsState>,
 ) {
     let (root, scene) = *scene;
     // TViewMgr::ShowNewspaper plays the page sound for both entry paths.
     audio.play(&mut commands, SoundId::new(0x14b4));
-    let game = &*session;
-    let turn = game.turn().economic_turn;
-    let nation = MajorNationId::from_nation(game.turn().active_nation)
-        .filter(|&id| game.nations().major_is_present(id));
+
+    let turn = turn_state.economic_turn;
+    let nation = MajorNationId::from_nation(turn_state.active_nation)
+        .filter(|&id| nations.major_is_present(id));
     commands
         .entity(scene.date)
         .insert(Text::new(assets.turn_date(turn, ", ")));
     let summary = nation
-        .map(|id| seasonal_summary(&assets, game, id))
+        .map(|id| {
+            seasonal_summary(
+                &assets,
+                id,
+                &turn_state,
+                &market,
+                &diplomacy,
+                &nations,
+                &military_units,
+                &navy,
+            )
+        })
         .unwrap_or_default();
     commands.entity(scene.spec).insert(Text::new(summary));
-    if let Some(page) = nation.and_then(|id| game.news().pages[id].as_ref()) {
-        populate_stories(&mut commands, &assets, scene.main, game, page);
+    if let Some(page) = nation.and_then(|id| news.pages[id].as_ref()) {
+        populate_stories(
+            &mut commands,
+            &assets,
+            scene.main,
+            page,
+            &map,
+            &ocean,
+            &nations,
+        );
     }
 
     bind_report_navigation(&mut commands, root, scene.end, scene.quer, close_newspaper);
 }
 
-fn seasonal_summary(assets: &RetailTextAssets, game: &GameState, nation: MajorNationId) -> String {
-    let season = (game.turn().economic_turn % 4) as u16;
+fn seasonal_summary(
+    assets: &RetailTextAssets,
+    nation: MajorNationId,
+    turn: &TurnState,
+    market: &TradeMarketState,
+    diplomacy: &DiplomacyState,
+    nations: &Nations,
+    military_units: &MilitaryUnits,
+    navy: &Navy,
+) -> String {
+    let season = (turn.economic_turn % 4) as u16;
     let value = match season {
-        0 => game
-            .nations()
-            .major(nation)
-            .economy
-            .escalation_counter
-            .to_string(),
-        1 => match game.market().price_change() {
+        0 => nations.major(nation).economy.escalation_counter.to_string(),
+        1 => match market.price_change() {
             change if change > 0 => format!("+{change}"),
             change => change.to_string(),
         },
-        2 => game.newspaper_commodity_power(nation).to_string(),
-        3 => game.newspaper_military_power(nation).to_string(),
+        2 => {
+            newspaper_commodity_power(nation, diplomacy, nations, military_units, navy).to_string()
+        }
+        3 => newspaper_military_power(nation, diplomacy, nations, military_units, navy).to_string(),
         _ => unreachable!("economic turn modulo four is in range"),
     };
     assets.fill_brackets(&assets.get_string(0x275e, season), &[&value])
@@ -84,8 +121,10 @@ fn populate_stories(
     commands: &mut Commands,
     assets: &RetailTextAssets,
     main: Entity,
-    game: &GameState,
     page: &NewsPage,
+    map: &MapMgr,
+    ocean: &Ocean,
+    nations: &Nations,
 ) {
     let newspaper = assets.assets().news_table();
     let conjunction = assets.get_string(0x275e, 4);
@@ -113,7 +152,7 @@ fn populate_stories(
             let tokens = story
                 .arguments
                 .each_ref()
-                .map(|arg| story_token(assets, game, arg, &conjunction));
+                .map(|arg| story_token(assets, arg, &conjunction, map, ocean, nations));
             let args = tokens.each_ref().map(AsRef::as_ref);
             let (headline, article) = newspaper.template(story.template_index);
             let heading = if story.feature { &feature } else { &event };
@@ -140,14 +179,15 @@ fn populate_stories(
 
 fn story_token<'a>(
     assets: &RetailTextAssets,
-    game: &'a GameState,
     argument: &NewsArgument,
     conjunction: &str,
+    map: &'a MapMgr,
+    ocean: &'a Ocean,
+    nations_state: &'a Nations,
 ) -> Cow<'a, str> {
     match argument {
         NewsArgument::NationMask { nations } => {
-            let names = game
-                .nations()
+            let names = nations_state
                 .common_states()
                 .filter(|(id, _)| nations[*id])
                 .map(|(_, nation)| nation.display_name.as_str());
@@ -160,11 +200,11 @@ fn story_token<'a>(
                 .map(|resource| assets.get_string(0x2711, resource.retail().into()));
             join_names(names, " and ")
         }
-        NewsArgument::Province { province } => Cow::Borrowed(&game.map().provinces[*province].name),
+        NewsArgument::Province { province } => Cow::Borrowed(&map.provinces[*province].name),
         NewsArgument::Zone { ordinal } => {
             let index =
                 usize::try_from(*ordinal).expect("newspaper ocean-zone ordinal is nonnegative");
-            Cow::Borrowed(&game.ocean().zones[index].zone().display_name)
+            Cow::Borrowed(&ocean.zones[index].zone().display_name)
         }
         NewsArgument::Empty => Cow::Borrowed(""),
     }
@@ -190,10 +230,20 @@ fn join_names<'a>(
     list
 }
 
-fn close_newspaper(_: On<ScreenAction>, mut commands: Commands, turn: TurnResponse) {
+fn close_newspaper(
+    _: On<ScreenAction>,
+    turn_state: Res<TurnState>,
+    nations: Res<Nations>,
+    pending: Res<PendingWorkState>,
+    mut commands: Commands,
+    turn: TurnResponse,
+) {
     // A back issue opened from the map leaves the turn alone.
-    if player_map(turn.game()).is_none() {
-        super::turn_messages::queue_land_sales(&mut commands, turn.game().pending_land_sales());
+    if player_map(&turn_state).is_none() {
+        super::turn_messages::queue_land_sales(
+            &mut commands,
+            pending_land_sales(&turn_state, &nations, &pending),
+        );
     }
     turn.close_report(TurnAnswer::CloseNewspaper);
 }
@@ -202,14 +252,16 @@ fn close_newspaper(_: On<ScreenAction>, mut commands: Commands, turn: TurnRespon
 mod tests {
     use super::*;
     use crate::ui::test_support::OPTIONS;
-    use crate::ui::{self, session::Briefings, test_support};
-    use crate::ui::{game_shell::GameNavigation, input::bind_screen_action};
+    use crate::ui::{
+        self, game_shell::GameNavigation, input::bind_screen_action, session::Briefings,
+        test_support,
+    };
+    use imperialism_core::{
+        Difficulty, GameSnapshot, NationTable, NewsStory, PhaseCode, ProvinceId, TurnContinuation,
+        TurnReward, TurnState, answer, resume_retail_save_on_strategic_map,
+    };
 
     use bevy::ui_widgets::Activate;
-    use imperialism_core::{
-        Difficulty, NationTable, NewsStory, PhaseCode, ProvinceId, TurnContinuation, TurnReward,
-        TurnState,
-    };
 
     #[test]
     fn story_lists_only_use_the_conjunction_before_the_last_entry() {
@@ -222,13 +274,13 @@ mod tests {
     #[test]
     fn dismissing_a_back_issue_returns_to_map_without_advancing_the_game() {
         let mut game = test_support::beginning_of_game();
-        game.resume_retail_save_on_strategic_map();
+        resume_retail_save_on_strategic_map(&mut game.turn);
         let mut app = App::new();
         app.init_resource::<ButtonInput<KeyCode>>();
         app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
             .insert_state(AppState::Newspaper)
-            .init_resource::<crate::ui::GamePreferences>()
-            .insert_resource(game.clone());
+            .init_resource::<crate::ui::GamePreferences>();
+        game.clone().install(app.world_mut());
         let world = app.world_mut();
         let entity = world
             .spawn((Visibility::Inherited, InheritedVisibility::VISIBLE))
@@ -242,7 +294,7 @@ mod tests {
             *app.world().resource::<State<AppState>>().get(),
             AppState::StrategicMap
         );
-        assert_eq!(*app.world().resource::<GameState>(), game);
+        assert_eq!(GameSnapshot::capture(app.world()), game);
     }
 
     #[test]
@@ -275,8 +327,8 @@ mod tests {
             arguments: default(),
         });
         parts.news.pages[player] = Some(page);
-        let mut game = GameState::from_parts(parts);
-        game.resume_retail_save_on_strategic_map();
+        let mut game = parts.with_loaded_stacks();
+        resume_retail_save_on_strategic_map(&mut game.turn);
         let mut app = test_support::retail_app(AppState::Newspaper)?;
         ui::insert_game_session_world(app.world_mut(), game.clone());
         app.add_plugins(NewspaperPlugin);
@@ -291,7 +343,7 @@ mod tests {
         let text = |index: usize| world.get::<Text>(blocks[index]).unwrap().0.as_str();
         assert_eq!(text(0), "Attack on Ironbridge Repulsed");
         assert!(text(1).contains("Ironbridge"));
-        assert!(text(1).contains(game.nations().display_name(nation).unwrap()));
+        assert!(text(1).contains(game.nations.display_name(nation).unwrap()));
         assert!(!text(1).contains('['));
         assert_eq!((text(2), text(3)), ("", ""));
         assert_eq!(
@@ -319,13 +371,13 @@ mod tests {
             .remove::<bevy::ui::InteractionDisabled>();
         world.trigger(Activate { entity: end });
         world.flush();
-        assert_eq!(*world.resource::<GameState>(), game);
+        assert_eq!(GameSnapshot::capture(world), game);
         app.update();
         assert_eq!(
             *app.world().resource::<State<AppState>>().get(),
             AppState::StrategicMap
         );
-        assert_eq!(*app.world().resource::<GameState>(), game);
+        assert_eq!(GameSnapshot::capture(app.world()), game);
         Ok(())
     }
 
@@ -351,7 +403,7 @@ mod tests {
             TurnReward::ShipyardIronworkingUpgrade,
             TurnReward::RailyardExpansion,
         ];
-        let mut expected = GameState::from_parts(parts);
+        let mut expected = parts.with_loaded_stacks();
         let mut app = test_support::retail_app(AppState::Newspaper)?;
         ui::insert_game_session_world(app.world_mut(), expected.clone());
         ui::map_help::register(&mut app);
@@ -376,17 +428,20 @@ mod tests {
             }
             app.update();
             assert_eq!(app.world().resource::<Briefings>().0, history);
-            assert_eq!(*app.world().resource::<GameState>(), expected);
+            assert_eq!(GameSnapshot::capture(app.world()), expected);
         }
         app.world_mut().trigger(Activate { entity: help });
         app.update();
         assert_ne!(app.world().resource::<Briefings>().0, history);
         let music = app.world().resource::<ui::GamePreferences>().music_volume() != 0;
         expected
-            .answer(
-                TurnAnswer::CloseNewspaper,
-                imperialism_core::TurnOptions { music, ..OPTIONS },
-            )
+            .run(|world| {
+                answer(
+                    TurnAnswer::CloseNewspaper,
+                    imperialism_core::TurnOptions { music, ..OPTIONS },
+                    world,
+                )
+            })
             .unwrap();
         for entity in [end, end, help] {
             app.world_mut().trigger(Activate { entity });
@@ -396,7 +451,7 @@ mod tests {
             *app.world().resource::<State<AppState>>().get(),
             AppState::StrategicMap
         );
-        assert_eq!(*app.world().resource::<GameState>(), expected);
+        assert_eq!(GameSnapshot::capture(app.world()), expected);
         Ok(())
     }
 }

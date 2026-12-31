@@ -1,7 +1,6 @@
 use super::*;
 use crate::ui::generated;
 use crate::ui::retail::raster::IndexedRasterExt;
-use imperialism_core::GameState;
 
 fn university_rows(scene: &generated::Univ9210) -> [(CivilianUnitKind, RecruitmentRow); 7] {
     [
@@ -27,13 +26,14 @@ pub(in crate::ui::city) fn bind_university(
     mut commands: Commands,
     scenes: SceneParts<generated::Univ9210>,
     mut assets: RetailUiAssets,
-    session: Res<GameState>,
+    turn: Res<TurnState>,
+    technology: Res<TechnologyState>,
 ) {
     let scene = scenes.of(root);
     let labels = [scene.titl, scene.fix0, scene.fix1];
     bind_recruitment_labels(&mut commands, &assets, labels, 0x2723, 0xa);
-    let nation = session.active_major_nation();
-    let available = session.technology().university_by_nation[nation].available;
+    let nation = turn.active_major_nation();
+    let available = technology.university_by_nation[nation].available;
     for (kind, row) in university_rows(scene) {
         bind_recruitment_order_row(
             &mut commands,
@@ -86,23 +86,25 @@ pub(in crate::ui::city) fn bind_university(
 
 pub(in crate::ui::city) fn render_university(
     dialog: Single<(&generated::Univ9210, Ref<UniversityUi>)>,
-    session: Res<GameState>,
+    turn: Res<TurnState>,
+    technology: Res<TechnologyState>,
+    nations: Res<Nations>,
     mut assets: RetailUiAssets,
     mut ui: CityUi,
 ) {
     let (scene, view) = dialog.into_inner();
     let normal_color = assets.palette_color(0xd2);
     let warning_color = assets.palette_color(0xcb);
-    let nation = session.active_major_nation();
+    let nation = turn.active_major_nation();
     for (kind, row) in university_rows(scene) {
         row.render(
             &mut ui,
             kind == view.selected,
-            session.city_order_quantity(nation, CityOrderId::CivilianRecruit(kind)),
+            city_order_quantity(nation, CityOrderId::CivilianRecruit(kind), &nations),
         );
     }
     let kind = view.selected;
-    let major = session.nations().major(nation);
+    let major = nations.major(nation);
     let city = &major.city;
     let spec = civilian_recruitment_spec(kind);
     let workforce_available = city.population.available_workers(spec.workforce);
@@ -144,7 +146,7 @@ pub(in crate::ui::city) fn render_university(
         ui.text(entity, value);
     }
     let specialties = CIVILIAN_RESOURCE_SPECIALTIES[kind];
-    let levels = &session.technology().university_by_nation[nation].requirement_levels;
+    let levels = &technology.university_by_nation[nation].requirement_levels;
     let maximum = specialties
         .iter()
         .flatten()

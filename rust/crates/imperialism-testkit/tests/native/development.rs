@@ -40,9 +40,9 @@ struct TouchedTile {
     province: i32,
 }
 
-fn development_result(state: &GameState, touched: [TileId; 2]) -> DevelopmentResult {
+fn development_result(state: &GameSnapshot, touched: [TileId; 2]) -> DevelopmentResult {
     let tiles = touched.map(|tile| {
-        let record = &state.map()[tile];
+        let record = &state.map[tile];
         let development = &record.development;
         let pending = MajorNationId::all().fold(0, |mask, nation| {
             mask | (u8::from(development.resource_visible_to_majors[nation]) << nation.get())
@@ -63,9 +63,10 @@ fn development_result(state: &GameState, touched: [TileId; 2]) -> DevelopmentRes
     DevelopmentResult { tiles }
 }
 
-fn civilian_tile(state: &GameState, worker: CivilianUnitId) -> TileId {
+fn civilian_tile(state: &GameSnapshot, worker: CivilianUnitId) -> TileId {
     state
-        .civilian_unit(worker)
+        .civilian_units
+        .get(&worker)
         .unwrap()
         .location()
         .tile()
@@ -78,7 +79,7 @@ native!(
         let workers = [case.extractive_worker, case.surface_worker];
         let touched = workers.map(|worker| civilian_tile(state, worker));
         for worker in workers {
-            state.advance_civilian_work(worker);
+            state.run(|world| advance_civilian_work(worker, world));
         }
         development_result(state, touched)
     }
@@ -86,44 +87,68 @@ native!(
 
 native!(completed_rail_section, |state, case: EngineerCase| {
     let CivilianWorkOrder::LayRail { segment, .. } =
-        state.civilian_unit(case.civilian).unwrap().order()
+        state.civilian_units.get(&case.civilian).unwrap().order()
     else {
         panic!("engineer must be laying rail");
     };
     let touched = [segment.origin(), segment.destination()];
-    state.advance_civilian_work(case.civilian);
+    state.run(|world| advance_civilian_work(case.civilian, world));
     development_result(state, touched)
 });
 
 native!(issued_depot, |state, case: EngineerCase| {
-    state
-        .queue_engineer_construction(case.civilian, EngineerConstructionChoice::Depot)
-        .is_ok()
+    queue_engineer_construction(
+        case.civilian,
+        EngineerConstructionChoice::Depot,
+        &state.map,
+        &state.technology,
+        &mut state.nations,
+        &mut state.civilian_units,
+    )
+    .is_ok()
 });
 
 native!(issued_port, |state, case: EngineerCase| {
-    state
-        .queue_engineer_construction(case.civilian, EngineerConstructionChoice::Port)
-        .is_ok()
+    queue_engineer_construction(
+        case.civilian,
+        EngineerConstructionChoice::Port,
+        &state.map,
+        &state.technology,
+        &mut state.nations,
+        &mut state.civilian_units,
+    )
+    .is_ok()
 });
 
 native!(issued_fort, |state, case: EngineerCase| {
-    state
-        .queue_engineer_construction(case.civilian, EngineerConstructionChoice::Fort)
-        .is_ok()
+    queue_engineer_construction(
+        case.civilian,
+        EngineerConstructionChoice::Fort,
+        &state.map,
+        &state.technology,
+        &mut state.nations,
+        &mut state.civilian_units,
+    )
+    .is_ok()
 });
 
 native!(issued_rail_section, |state, case: IssuedRailSectionCase| {
     let origin = civilian_tile(state, case.civilian);
-    state
-        .order_rail_construction(case.civilian, case.destination)
-        .unwrap();
+    order_rail_construction(
+        case.civilian,
+        case.destination,
+        &mut state.map,
+        &state.technology,
+        &mut state.nations,
+        &mut state.civilian_units,
+    )
+    .unwrap();
     development_result(state, [origin, case.destination])
 });
 
 native!(
     [civilians_phase, second_turn_civilians_phase],
     |state, (): ()| {
-        state.do_civilians();
+        state.run(do_civilians);
     }
 );

@@ -37,51 +37,43 @@ impl Plugin for EndgamePlugin {
 }
 
 fn spawn_opening_cinematic(
-    mut commands: Commands,
     retail: Res<RetailAssetsResource>,
     mut images: ResMut<Assets<Image>>,
     mut music: ResMut<MusicDirector>,
-    save_dir: Res<SaveDirectory>,
-    session: Option<ResMut<GameState>>,
+    _save_dir: Res<SaveDirectory>,
+    continuation: Option<Res<TurnContinuation>>,
     navigation: TurnNavigation,
+    mut commands: Commands,
 ) {
     music.stop_all();
-    let movie_id = session.as_ref().map_or(MovieId::Open, |session| {
-        match session.opening_cinematic_movie() {
-            CinematicKind::Vote => MovieId::Vote,
-            CinematicKind::Win => MovieId::Win,
-            CinematicKind::Lose => MovieId::Lose,
-        }
-    });
+    let movie_id =
+        continuation
+            .as_ref()
+            .map_or(
+                MovieId::Open,
+                |continuation| match opening_cinematic_movie(continuation) {
+                    CinematicKind::Vote => MovieId::Vote,
+                    CinematicKind::Win => MovieId::Win,
+                    CinematicKind::Lose => MovieId::Lose,
+                },
+            );
     // TSimMgr::StartNextPhase records either kind of victory before the movie,
     // even if playback fails or the player quits before the score screen.
-    if movie_id == MovieId::Win
-        && let Some(game) = session.as_deref()
-        && let Some(nation) = MajorNationId::from_nation(game.turn().active_nation)
-    {
-        let name = game
-            .nations()
-            .display_name(nation.nation())
-            .unwrap_or_default();
-        let name = retail.assets().language().plain_country_name(name);
-        let path = save_dir.scores_path(retail.assets().root());
-        if let Err(error) = persist_high_score(&path, game.generate_game_score(nation).total, name)
-        {
-            warn!("could not save high score in {}: {error}", path.display());
-        }
+    if movie_id == MovieId::Win {
+        commands.run_system_cached(record_victory);
     }
     let path = retail.assets().movie_path(movie_id);
     let movie = match MovieBackend::open(&path) {
         Ok(movie) => movie,
         Err(error) => {
             warn!("skipping unavailable retail movie {movie_id}: {error}");
-            finish_opening_cinematic(session, navigation);
+            finish_opening_cinematic(continuation.is_some(), navigation);
             return;
         }
     };
     if let Err(error) = movie.play() {
         warn!("skipping unplayable retail movie {movie_id}: {error}");
-        finish_opening_cinematic(session, navigation);
+        finish_opening_cinematic(continuation.is_some(), navigation);
         return;
     }
 
@@ -112,9 +104,33 @@ fn spawn_opening_cinematic(
     ));
 }
 
+fn record_victory(
+    turn: Res<TurnState>,
+    diplomacy: Res<DiplomacyState>,
+    nations: Res<Nations>,
+    military_units: Res<MilitaryUnits>,
+    navy: Res<Navy>,
+    retail: Res<RetailAssetsResource>,
+    save_dir: Res<SaveDirectory>,
+) {
+    let Some(nation) = MajorNationId::from_nation(turn.active_nation) else {
+        return;
+    };
+    let name = nations.display_name(nation.nation()).unwrap_or_default();
+    let name = retail.assets().language().plain_country_name(name);
+    let path = save_dir.scores_path(retail.assets().root());
+    if let Err(error) = persist_high_score(
+        &path,
+        generate_game_score(nation, &turn, &diplomacy, &nations, &military_units, &navy).total,
+        name,
+    ) {
+        warn!("could not save high score in {}: {error}", path.display());
+    }
+}
+
 fn cinematic_skip_requested(
     screen: Res<State<AppState>>,
-    session: Option<Res<GameState>>,
+    session: Option<Res<TurnState>>,
     keyboard: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
 ) -> bool {
@@ -134,7 +150,7 @@ fn pump_opening_cinematic(
     In(skip): In<bool>,
     active: Single<(&MovieBackend, &ImageNode)>,
     mut images: ResMut<Assets<Image>>,
-    session: Option<ResMut<GameState>>,
+    session: Option<Res<TurnState>>,
     navigation: TurnNavigation,
 ) {
     let (movie, node) = active.into_inner();
@@ -146,15 +162,15 @@ fn pump_opening_cinematic(
             Err(error) => warn!("retail movie playback failed: {error}"),
         }
     }
-    finish_opening_cinematic(session, navigation);
+    finish_opening_cinematic(session.is_some(), navigation);
 }
 
-fn finish_opening_cinematic(session: Option<ResMut<GameState>>, mut navigation: TurnNavigation) {
-    let Some(mut session) = session else {
+fn finish_opening_cinematic(in_game: bool, mut navigation: TurnNavigation) {
+    if in_game {
+        navigation.answer(TurnAnswer::CloseCinematic);
+    } else {
         navigation.next.set(AppState::MainMenu);
-        return;
-    };
-    navigation.answer(&mut session, TurnAnswer::CloseCinematic);
+    }
 }
 
 fn spawn_game_score(mut commands: Commands) {
@@ -167,18 +183,19 @@ fn spawn_game_score(mut commands: Commands) {
 fn bind_game_score(
     mut commands: Commands,
     scene: Single<&generated::Startup1515, Added<generated::Startup1515>>,
-    session: Res<GameState>,
+    turn: Res<TurnState>,
+    diplomacy: Res<DiplomacyState>,
+    nations: Res<Nations>,
+    military_units: Res<MilitaryUnits>,
+    navy: Res<Navy>,
     assets: RetailTextAssets,
 ) {
     bind_screen_action(&mut commands, scene.done, on_game_score_close);
-    let game = &*session;
-    let Some(nation) = MajorNationId::from_nation(game.turn().active_nation) else {
+
+    let Some(nation) = MajorNationId::from_nation(turn.active_nation) else {
         return;
     };
-    let name = game
-        .nations()
-        .display_name(nation.nation())
-        .unwrap_or_default();
+    let name = nations.display_name(nation.nation()).unwrap_or_default();
     let mut set_text = |control, text: String, size| {
         // TDropShadowText draws the brown copy last, one pixel up and left.
         // Keep the picture's per-control alignment (labels left, values right).
@@ -200,7 +217,8 @@ fn bind_game_score(
         24,
     );
     set_text(scene.ptfr, assets.get_string(0x2761, 1), 14);
-    let rows = game.generate_game_score(nation).rows();
+    let rows =
+        generate_game_score(nation, &turn, &diplomacy, &nations, &military_units, &navy).rows();
     for (index, ((label_control, value_control), value)) in [
         (scene.scra, scene.numa),
         (scene.scrb, scene.numb),
@@ -221,8 +239,7 @@ fn bind_game_score(
     {
         let mut label = assets.get_string(0x2761, index as u16 + 2);
         let value = if index == 10 {
-            let difficulty =
-                assets.get_string(0x2737, 13 + u16::from(game.turn().difficulty.retail()));
+            let difficulty = assets.get_string(0x2737, 13 + u16::from(turn.difficulty.retail()));
             label = assets.fill_brackets(&label, &[&difficulty]);
             difficulty_multiplier(value)
         } else {
@@ -272,7 +289,7 @@ mod tests {
         let mut parts = test_support::beginning_of_game_parts();
         parts.continuation = TurnContinuation::GameScore;
         let mut app = test_support::retail_app(AppState::GameScore)?;
-        ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+        ui::insert_game_session_world(app.world_mut(), parts.with_loaded_stacks());
         app.add_plugins((ui::GameSessionPlugin, EndgamePlugin));
         app.update();
 
@@ -289,7 +306,7 @@ mod tests {
             app.world_mut().trigger(Activate { entity });
             app.update();
             assert_eq!(*app.world().resource::<State<AppState>>().get(), screen);
-            assert!(app.world().contains_resource::<GameState>());
+            assert!(app.world().contains_resource::<TurnState>());
             app.world_mut().despawn(modal);
             app.world_mut().trigger(Activate { entity });
             app.update();
@@ -298,7 +315,7 @@ mod tests {
             *app.world().resource::<State<AppState>>().get(),
             AppState::MainMenu
         );
-        assert!(!app.world().contains_resource::<GameState>());
+        assert!(!app.world().contains_resource::<TurnState>());
         Ok(())
     }
 
@@ -315,14 +332,14 @@ mod tests {
         let mut parts = test_support::beginning_of_game_parts();
         parts.continuation = TurnContinuation::DebtNotices([DebtNotice::Bankruptcy].into());
         let mut app = test_support::retail_app(AppState::DebtNotice)?;
-        ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+        ui::insert_game_session_world(app.world_mut(), parts.with_loaded_stacks());
         app.add_plugins(ui::TurnMessagesPlugin)
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ButtonInput<MouseButton>>()
             // Exercise the real skip and close paths without requiring a movie decoder.
             .add_systems(
                 Update,
-                finish_opening_cinematic
+                (|navigation: TurnNavigation| finish_opening_cinematic(true, navigation))
                     .run_if(in_state(AppState::OpeningCinematic))
                     .run_if(cinematic_skip_requested),
             );
@@ -354,9 +371,9 @@ mod tests {
             AppState::OpeningCinematic
         );
         assert_eq!(
-            app.world()
-                .resource::<GameState>()
-                .opening_cinematic_movie(),
+            imperialism_core::opening_cinematic_movie(
+                &GameSnapshot::capture(app.world()).continuation
+            ),
             CinematicKind::Lose
         );
         assert!(matches!(

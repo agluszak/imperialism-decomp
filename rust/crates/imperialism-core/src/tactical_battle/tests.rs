@@ -1,6 +1,7 @@
 use super::*;
-use crate::test_support::OPTIONS;
-use crate::test_support::{game_state, push_unit, seed_province};
+use crate::combat_moves::pending_land_battle;
+use crate::military::stationed_unit_scores;
+use crate::test_support::{OPTIONS, game_state, push_unit, seed_province};
 
 fn side() -> Side {
     Side {
@@ -157,13 +158,13 @@ fn late_game_units_keep_retail_weights_in_garrisons_and_battles() {
         let projection = battle.units[index].projection();
 
         assert_eq!(kind.class_weights().components(), expected);
-        let scores = state.stationed_unit_scores(ProvinceId::new(province));
+        let scores = stationed_unit_scores(ProvinceId::new(province), &state.military_units);
         assert_eq!(scores.components(), expected.map(f32::from));
         assert_eq!(projection.components(), expected.map(f32::from));
     }
 }
 
-fn regulars_vs_militia() -> (GameState, MilitaryUnitId, MilitaryUnitId) {
+fn regulars_vs_militia() -> (GameSnapshot, MilitaryUnitId, MilitaryUnitId) {
     let mut state = game_state();
     state.turn.economic_turn = 3;
     state.turn.phase = crate::PhaseCode::COMBAT_MOVES;
@@ -176,9 +177,12 @@ fn regulars_vs_militia() -> (GameState, MilitaryUnitId, MilitaryUnitId) {
     (state, attacker, defender)
 }
 
-fn pending_regulars_vs_militia() -> (GameState, MilitaryUnitId, MilitaryUnitId) {
+fn pending_regulars_vs_militia() -> (GameSnapshot, MilitaryUnitId, MilitaryUnitId) {
     let (mut state, attacker, defender) = regulars_vs_militia();
-    assert_eq!(state.advance_turn(OPTIONS), crate::TurnStop::LandBattle);
+    assert_eq!(
+        state.run(|world| advance_turn(OPTIONS, world)),
+        crate::TurnStop::LandBattle
+    );
     (state, attacker, defender)
 }
 
@@ -194,15 +198,17 @@ fn deploy_hover_classifies_deploy_invalid_undeploy_and_wait() {
     push_unit(&mut state, 1, 2, MilitaryUnitKind::Militia, None);
     state.diplomacy.relationships[NationId::new(0)][NationId::new(1)] = DiplomaticRelationship::War;
     state.diplomacy.relationships[NationId::new(1)][NationId::new(0)] = DiplomaticRelationship::War;
-    assert_eq!(state.advance_turn(OPTIONS), crate::TurnStop::LandBattle);
-    state.ensure_army_battle(OPTIONS);
+    assert_eq!(
+        state.run(|world| advance_turn(OPTIONS, world)),
+        crate::TurnStop::LandBattle
+    );
+    state.run(|world| ensure_army_battle(OPTIONS, world));
     let nation = state.turn.active_nation;
-    let deploy = state
-        .selected_army_unit_reachable_hexes()
+    let deploy = selected_army_unit_reachable_hexes(&state.turn, &state.continuation)
         .next()
         .expect("deployment hex");
     {
-        let battle = state.army_battle().expect("interactive battle");
+        let battle = army_battle(&state.continuation).expect("interactive battle");
         assert_eq!(battle.hover_action(deploy, nation), HoverAction::Deploy);
         let blocked = (0..TACTICAL_TILE_COUNT as i32)
             .filter_map(TacticalHex::from_index)
@@ -216,20 +222,23 @@ fn deploy_hover_classifies_deploy_invalid_undeploy_and_wait() {
         };
         assert_eq!(battle.hover_action(deploy, other), HoverAction::Wait);
     }
-    state.army_action_at(deploy, OPTIONS).unwrap();
-    let battle = state.army_battle().expect("battle remains after deploy");
+    state
+        .run(|world| army_action_at(deploy, OPTIONS, world))
+        .unwrap();
+    let battle = army_battle(&state.continuation).expect("battle remains after deploy");
     assert_eq!(battle.stage(), ArmyBattleStage::Deploying);
     assert_eq!(battle.hover_action(deploy, nation), HoverAction::Undeploy);
 }
 
-fn deploy_local_side(state: &mut GameState) {
-    state.ensure_army_battle(OPTIONS);
-    while state.army_battle().unwrap().stage() == ArmyBattleStage::Deploying {
-        let target = state
-            .selected_army_unit_reachable_hexes()
+fn deploy_local_side(state: &mut GameSnapshot) {
+    state.run(|world| ensure_army_battle(OPTIONS, world));
+    while army_battle(&state.continuation).unwrap().stage() == ArmyBattleStage::Deploying {
+        let target = selected_army_unit_reachable_hexes(&state.turn, &state.continuation)
             .next()
             .expect("local unit has a deployment tile");
-        state.army_action_at(target, OPTIONS).unwrap();
+        state
+            .run(|world| army_action_at(target, OPTIONS, world))
+            .unwrap();
     }
 }
 
@@ -238,11 +247,10 @@ fn live_hover_classifies_move_on_a_reachable_empty_hex() {
     let (mut state, _, _) = pending_regulars_vs_militia();
     deploy_local_side(&mut state);
     let nation = state.turn.active_nation;
-    let hex = state
-        .selected_army_unit_reachable_hexes()
+    let hex = selected_army_unit_reachable_hexes(&state.turn, &state.continuation)
         .next()
         .expect("live unit has a reachable hex");
-    let battle = state.army_battle().expect("live battle");
+    let battle = army_battle(&state.continuation).expect("live battle");
     assert_eq!(battle.stage(), ArmyBattleStage::Live);
     assert_eq!(battle.hover_action(hex, nation), HoverAction::Move);
 }
@@ -251,8 +259,18 @@ fn live_hover_classifies_move_on_a_reachable_empty_hex() {
 fn target_cycle_changes_game_state_and_resumes_on_the_next_enemy() {
     let (mut state, _, _) = regulars_vs_militia();
     push_unit(&mut state, 1, 2, MilitaryUnitKind::Militia, None);
-    assert_eq!(state.advance_turn(OPTIONS), crate::TurnStop::LandBattle);
-    let mut inner = Battle::init(&mut state);
+    assert_eq!(
+        state.run(|world| advance_turn(OPTIONS, world)),
+        crate::TurnStop::LandBattle
+    );
+    let mut inner = Battle::init(
+        &state.turn,
+        &state.map,
+        &mut state.rng,
+        &state.nations,
+        &state.military_units,
+        &state.continuation,
+    );
     let attacker = inner.sides[BattleSide::Attacker].units[0];
     let first = inner.sides[BattleSide::Defender].units[0];
     let second = inner.sides[BattleSide::Defender].units[1];
@@ -268,25 +286,47 @@ fn target_cycle_changes_game_state_and_resumes_on_the_next_enemy() {
     pending.army_battle = Some(Box::new(ArmyBattle { inner }));
 
     let before = state.clone();
-    let cycle = state.cycle_selected_army_target().unwrap();
+    let cycle =
+        cycle_selected_army_target(&state.turn, &mut state.rng, &mut state.continuation).unwrap();
     assert!(cycle.has_target);
     assert_eq!(cycle.center, TacticalHex::from_index(origin + 2));
     assert_ne!(before, state);
 
     let encoded = serde_json::to_vec(&state).unwrap();
-    let mut restored: GameState = serde_json::from_slice(&encoded).unwrap();
-    assert_eq!(restored.army_battle(), state.army_battle());
-    let next = state.cycle_selected_army_target().unwrap();
+    let mut restored: GameSnapshot = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(
+        army_battle(&restored.continuation),
+        army_battle(&state.continuation)
+    );
+    let next =
+        cycle_selected_army_target(&state.turn, &mut state.rng, &mut state.continuation).unwrap();
     assert_eq!(next.center, TacticalHex::from_index(origin + 1));
-    assert_eq!(restored.cycle_selected_army_target(), Ok(next));
-    assert_eq!(restored.army_battle(), state.army_battle());
+    assert_eq!(
+        cycle_selected_army_target(
+            &restored.turn,
+            &mut restored.rng,
+            &mut restored.continuation
+        ),
+        Ok(next)
+    );
+    assert_eq!(
+        army_battle(&restored.continuation),
+        army_battle(&state.continuation)
+    );
 }
 
 #[test]
 fn refreshing_unchanged_strategy_does_not_change_saved_battle_after_damage() {
     let (mut state, _, _) = pending_regulars_vs_militia();
     let mut battle = ArmyBattle {
-        inner: Battle::init(&mut state),
+        inner: Battle::init(
+            &state.turn,
+            &state.map,
+            &mut state.rng,
+            &state.nations,
+            &state.military_units,
+            &state.continuation,
+        ),
     };
     let defender = BattleSide::Defender;
     let attacker = battle.inner.sides[BattleSide::Attacker].units[0];
@@ -306,7 +346,14 @@ fn refreshing_unchanged_strategy_does_not_change_saved_battle_after_damage() {
 fn battle_rejects_ambiguous_source_unit_references() {
     let (mut state, _, _) = pending_regulars_vs_militia();
     let mut battle = ArmyBattle {
-        inner: Battle::init(&mut state),
+        inner: Battle::init(
+            &state.turn,
+            &state.map,
+            &mut state.rng,
+            &state.nations,
+            &state.military_units,
+            &state.continuation,
+        ),
     };
     battle.inner.units[1].source = battle.inner.units[0].source;
     let encoded = serde_json::to_vec(&battle).unwrap();
@@ -318,7 +365,14 @@ fn battle_rejects_ambiguous_source_unit_references() {
 fn battle_rejects_an_unknown_saved_attack_target() {
     let (mut state, _, _) = pending_regulars_vs_militia();
     let mut battle = ArmyBattle {
-        inner: Battle::init(&mut state),
+        inner: Battle::init(
+            &state.turn,
+            &state.map,
+            &mut state.rng,
+            &state.nations,
+            &state.military_units,
+            &state.continuation,
+        ),
     };
     battle.inner.units[0].attack_target = Some(MilitaryUnitId::from_serialized(999));
     let encoded = serde_json::to_vec(&battle).unwrap();
@@ -331,7 +385,8 @@ fn live_army_battle_round_trip_preserves_semantic_state_and_continuation() {
     let (mut state, _, _) = pending_regulars_vs_militia();
     deploy_local_side(&mut state);
     {
-        let (battle, _) = state.army_battle_mut().expect("live battle");
+        let (battle, _) =
+            army_battle_mut(&mut state.rng, &mut state.continuation).expect("live battle");
         let selected = battle.selected.expect("selected source unit");
         battle.units[selected].ai_state = 7;
         battle.units[selected].initiative_roll = 19;
@@ -341,20 +396,23 @@ fn live_army_battle_round_trip_preserves_semantic_state_and_continuation() {
         battle.fort_strength = [123; 8];
         battle.composition_class = 3;
     }
-    let expected_selected = state.selected_army_unit().unwrap().id.source();
+    let expected_selected = selected_army_unit(&state.continuation).unwrap().id.source();
     let encoded = serde_json::to_vec(&state).expect("serialize live battle");
-    let mut restored: GameState =
+    let mut restored: GameSnapshot =
         serde_json::from_slice(&encoded).expect("deserialize live battle");
 
-    let restored_battle = restored.army_battle().expect("restored live battle");
-    assert_eq!(Some(restored_battle), state.army_battle());
+    let restored_battle = army_battle(&restored.continuation).expect("restored live battle");
+    assert_eq!(Some(restored_battle), army_battle(&state.continuation));
     assert_eq!(restored_battle.stage(), ArmyBattleStage::Live);
     assert_eq!(
         restored_battle.active_side(),
-        state.army_battle().unwrap().active_side()
+        army_battle(&state.continuation).unwrap().active_side()
     );
     assert_eq!(
-        restored.selected_army_unit().unwrap().id.source(),
+        selected_army_unit(&restored.continuation)
+            .unwrap()
+            .id
+            .source(),
         expected_selected
     );
     assert_eq!(
@@ -370,23 +428,22 @@ fn live_army_battle_round_trip_preserves_semantic_state_and_continuation() {
     assert_eq!(restored_battle.inner.fort_strength, [123; 8]);
     assert_eq!(restored_battle.inner.composition_class, 3);
     assert!(
-        state
-            .selected_army_unit_reachable_hexes()
-            .eq(restored.selected_army_unit_reachable_hexes())
+        selected_army_unit_reachable_hexes(&state.turn, &state.continuation).eq(
+            selected_army_unit_reachable_hexes(&restored.turn, &restored.continuation)
+        )
     );
 
-    let target = state
-        .selected_army_unit_reachable_hexes()
+    let target = selected_army_unit_reachable_hexes(&state.turn, &state.continuation)
         .next()
         .expect("restored selection remains actionable");
     assert_eq!(
-        state.army_action_at(target, OPTIONS),
-        restored.army_action_at(target, OPTIONS)
+        state.run(|world| army_action_at(target, OPTIONS, world)),
+        restored.run(|world| army_action_at(target, OPTIONS, world))
     );
     #[cfg(feature = "oracle")]
     assert_eq!(
-        state.army_battle_differential_snapshot(),
-        restored.army_battle_differential_snapshot()
+        army_battle_differential_snapshot(&state.rng, &state.continuation),
+        army_battle_differential_snapshot(&restored.rng, &restored.continuation)
     );
     assert_eq!(state.rng, restored.rng);
 }
@@ -394,7 +451,8 @@ fn live_army_battle_round_trip_preserves_semantic_state_and_continuation() {
 #[test]
 fn interactive_battle_waits_for_local_deployment() {
     let (mut state, attacker, defender) = pending_regulars_vs_militia();
-    let battle = state.ensure_army_battle(OPTIONS);
+    state.run(|world| ensure_army_battle(OPTIONS, world));
+    let battle = army_battle(&state.continuation).unwrap();
     let units: Vec<_> = battle.units().collect();
     assert_eq!(units.len(), 2);
     let attacker_unit = units
@@ -424,16 +482,19 @@ fn automatic_deployment_returns_command_to_the_human_on_either_side() {
     for side in [BattleSide::Attacker, BattleSide::Defender] {
         let (mut state, _, _) = pending_regulars_vs_militia();
         if side == BattleSide::Defender {
-            state.turn.active_nation = state.pending_land_battle().unwrap().defender_nation;
+            state.turn.active_nation = pending_land_battle(&state.continuation)
+                .unwrap()
+                .defender_nation;
         }
-        let battle = state.ensure_army_battle(OPTIONS);
+        state.run(|world| ensure_army_battle(OPTIONS, world));
+        let battle = army_battle(&state.continuation).unwrap();
         assert_eq!(battle.active_side(), side);
         assert_eq!(battle.stage(), ArmyBattleStage::Deploying);
         let progress = state
-            .apply_army_control(ArmyBattleControl::Auto, OPTIONS)
+            .run(|world| apply_army_control(ArmyBattleControl::Auto, OPTIONS, world))
             .unwrap();
         assert_eq!(progress.completion, None);
-        let battle = state.army_battle().unwrap();
+        let battle = army_battle(&state.continuation).unwrap();
         assert_eq!(battle.stage(), ArmyBattleStage::Live);
         assert_eq!(battle.active_side(), side);
         assert!(battle.units().all(|unit| unit.hex.is_some()));
@@ -444,7 +505,7 @@ fn automatic_deployment_returns_command_to_the_human_on_either_side() {
         );
         // Choosing Auto again in combat now resolves the encounter.
         let result = state
-            .apply_army_control(ArmyBattleControl::Auto, OPTIONS)
+            .run(|world| apply_army_control(ArmyBattleControl::Auto, OPTIONS, world))
             .unwrap();
         assert!(result.completion.is_some());
         assert!(matches!(
@@ -457,22 +518,20 @@ fn automatic_deployment_returns_command_to_the_human_on_either_side() {
 #[test]
 fn deployment_done_keeps_core_selection_on_an_undeployed_unit() {
     let (mut state, attacker, _) = pending_regulars_vs_militia();
-    state.ensure_army_battle(OPTIONS);
+    state.run(|world| ensure_army_battle(OPTIONS, world));
 
     assert_eq!(
         state
-            .apply_army_control(ArmyBattleControl::Done, OPTIONS)
+            .run(|world| apply_army_control(ArmyBattleControl::Done, OPTIONS, world))
             .unwrap()
             .completion,
         None
     );
-    let selected = state
-        .selected_army_unit()
-        .expect("deployment selection remains");
+    let selected = selected_army_unit(&state.continuation).expect("deployment selection remains");
     assert_eq!(selected.id.source(), attacker);
     assert_eq!(selected.hex, None);
     assert_eq!(
-        state.army_battle().unwrap().stage(),
+        army_battle(&state.continuation).unwrap().stage(),
         ArmyBattleStage::Deploying
     );
 }
@@ -481,21 +540,21 @@ fn deployment_done_keeps_core_selection_on_an_undeployed_unit() {
 fn pre_live_retreat_hands_deployment_to_the_other_side() {
     let (mut state, _, defender) = pending_regulars_vs_militia();
     state.turn.active_nation = NationId::new(1);
-    state.ensure_army_battle(OPTIONS);
+    state.run(|world| ensure_army_battle(OPTIONS, world));
     assert_eq!(
-        state.army_battle().unwrap().active_side(),
+        army_battle(&state.continuation).unwrap().active_side(),
         BattleSide::Defender
     );
 
     assert_eq!(
         state
-            .apply_army_control(ArmyBattleControl::Retreat, OPTIONS)
+            .run(|world| apply_army_control(ArmyBattleControl::Retreat, OPTIONS, world))
             .unwrap()
             .completion,
         None
     );
 
-    let battle = state.army_battle().expect("deployment remains interactive");
+    let battle = army_battle(&state.continuation).expect("deployment remains interactive");
     assert_eq!(battle.stage(), ArmyBattleStage::Deploying);
     assert_eq!(battle.active_side(), BattleSide::Defender);
     assert_eq!(
@@ -514,16 +573,14 @@ fn pre_live_retreat_hands_deployment_to_the_other_side() {
 fn reachable_hexes_include_a_legal_step_and_move_updates_the_unit_tile() {
     let (mut state, _, _) = pending_regulars_vs_militia();
     deploy_local_side(&mut state);
-    let selected = state
-        .selected_army_unit()
+    let selected = selected_army_unit(&state.continuation)
         .expect("the active nation receives a selected unit");
     let origin = selected.hex.expect("selected unit is on the grid");
-    let destination = state
-        .selected_army_unit_reachable_hexes()
+    let destination = selected_army_unit_reachable_hexes(&state.turn, &state.continuation)
         .find(|&hex| hex != origin)
         .expect("selected unit has at least one distinct destination after auto-deploy");
     let (action, stop) = state
-        .army_action_at(destination, OPTIONS)
+        .run(|world| army_action_at(destination, OPTIONS, world))
         .expect("core accepts a reachable hex");
     let ArmyAction::Move(moved) = action else {
         panic!("reachable empty hex moves the selected unit");
@@ -546,8 +603,7 @@ fn reachable_hexes_include_a_legal_step_and_move_updates_the_unit_tile() {
         }
     }
     assert_eq!(position, moved.to);
-    let after = state
-        .army_battle()
+    let after = army_battle(&state.continuation)
         .and_then(|battle| battle.unit(selected.id))
         .and_then(|unit| unit.hex)
         .expect("moved unit remains on the grid");
@@ -559,15 +615,14 @@ fn reachable_hexes_include_a_legal_step_and_move_updates_the_unit_tile() {
 fn unreachable_hex_is_rejected_without_moving() {
     let (mut state, _, _) = pending_regulars_vs_militia();
     deploy_local_side(&mut state);
-    let selected = state.selected_army_unit().expect("selected unit");
+    let selected = selected_army_unit(&state.continuation).expect("selected unit");
     let origin = selected.hex.expect("selected unit is on the grid");
     let far = TacticalHex::from_row_column(1, 20).expect("grid contains column 20");
     assert_eq!(
-        state.army_action_at(far, OPTIONS),
+        state.run(|world| army_action_at(far, OPTIONS, world)),
         Err(ArmyActionRejection::InvalidTarget)
     );
-    let after = state
-        .army_battle()
+    let after = army_battle(&state.continuation)
         .and_then(|battle| battle.unit(selected.id))
         .and_then(|unit| unit.hex)
         .expect("unit stays deployed");
@@ -578,9 +633,8 @@ fn unreachable_hex_is_rejected_without_moving() {
 fn occupied_enemy_hex_does_not_change_the_core_selection() {
     let (mut state, _, _) = pending_regulars_vs_militia();
     deploy_local_side(&mut state);
-    let selected = state.selected_army_unit().expect("selected unit");
-    let enemy_hex = state
-        .army_battle()
+    let selected = selected_army_unit(&state.continuation).expect("selected unit");
+    let enemy_hex = army_battle(&state.continuation)
         .expect("live battle")
         .units()
         .find(|unit| unit.side != selected.side)
@@ -588,10 +642,10 @@ fn occupied_enemy_hex_does_not_change_the_core_selection() {
         .expect("enemy is deployed");
 
     assert_eq!(
-        state.army_action_at(enemy_hex, OPTIONS),
+        state.run(|world| army_action_at(enemy_hex, OPTIONS, world)),
         Err(ArmyActionRejection::InvalidTarget)
     );
-    assert_eq!(state.selected_army_unit(), Some(selected));
+    assert_eq!(selected_army_unit(&state.continuation), Some(selected));
 }
 
 #[test]
@@ -599,7 +653,8 @@ fn reachable_enemy_hex_attacks_with_the_core_selected_unit() {
     let (mut state, _, _) = pending_regulars_vs_militia();
     deploy_local_side(&mut state);
     let (attacker, target) = {
-        let (battle, _) = state.army_battle_mut().expect("live battle");
+        let (battle, _) =
+            army_battle_mut(&mut state.rng, &mut state.continuation).expect("live battle");
         let attacker = battle.selected.expect("selected unit");
         let defender = battle.sides[battle.current_side.opponent()].units[0];
         let old_target = battle.units[defender].tile;
@@ -624,7 +679,7 @@ fn reachable_enemy_hex_attacks_with_the_core_selected_unit() {
     };
 
     let (action, _) = state
-        .army_action_at(target, OPTIONS)
+        .run(|world| army_action_at(target, OPTIONS, world))
         .expect("adjacent enemy is a valid attack target");
     assert_eq!(action, ArmyAction::Attack { attacker, target });
 }
@@ -633,21 +688,26 @@ fn reachable_enemy_hex_attacks_with_the_core_selected_unit() {
 fn active_nation_cannot_move_the_other_tactical_controller() {
     let (mut state, _, _) = pending_regulars_vs_militia();
     deploy_local_side(&mut state);
-    let selected = state.selected_army_unit().expect("selected unit");
-    let destination = state
-        .selected_army_unit_reachable_hexes()
+    let selected = selected_army_unit(&state.continuation).expect("selected unit");
+    let destination = selected_army_unit_reachable_hexes(&state.turn, &state.continuation)
         .find(|hex| Some(*hex) != selected.hex)
         .expect("selected unit has a destination");
     let selected_side = selected.side;
-    let other_nation =
-        state.army_battle().expect("live battle").inner.sides[selected_side.opponent()].nation;
+    let other_nation = army_battle(&state.continuation)
+        .expect("live battle")
+        .inner
+        .sides[selected_side.opponent()]
+    .nation;
     state.turn.active_nation = other_nation;
 
     assert_eq!(
-        state.army_action_at(destination, OPTIONS),
+        state.run(|world| army_action_at(destination, OPTIONS, world)),
         Err(ArmyActionRejection::NotControlled)
     );
-    assert_eq!(state.selected_army_unit_reachable_hexes().next(), None);
+    assert_eq!(
+        selected_army_unit_reachable_hexes(&state.turn, &state.continuation).next(),
+        None
+    );
 }
 
 #[test]
@@ -656,7 +716,8 @@ fn movement_ending_an_action_advances_to_exactly_the_next_unit() {
     deploy_local_side(&mut state);
     let active_nation = state.turn.active_nation;
     let (before, expected, destination) = {
-        let (battle, _) = state.army_battle_mut().expect("live battle");
+        let (battle, _) =
+            army_battle_mut(&mut state.rng, &mut state.continuation).expect("live battle");
         let selected = battle.selected.expect("selected unit");
         battle.compute_reachable(selected);
         let destination = (0..TACTICAL_TILE_COUNT as i32)
@@ -683,12 +744,12 @@ fn movement_ending_an_action_advances_to_exactly_the_next_unit() {
     };
 
     let (_, stop) = state
-        .army_action_at(destination, OPTIONS)
+        .run(|world| army_action_at(destination, OPTIONS, world))
         .expect("destination remains reachable at the exact action-point budget");
     assert_eq!(stop.completion, None);
     assert_ne!(before, expected);
     assert_eq!(
-        state.selected_army_unit().map(|unit| unit.id),
+        selected_army_unit(&state.continuation).map(|unit| unit.id),
         Some(expected)
     );
 }
@@ -699,7 +760,8 @@ fn done_advances_to_exactly_the_next_unit() {
     deploy_local_side(&mut state);
     let active_nation = state.turn.active_nation;
     let expected = {
-        let (battle, _) = state.army_battle_mut().expect("live battle");
+        let (battle, _) =
+            army_battle_mut(&mut state.rng, &mut state.continuation).expect("live battle");
         battle.sides[BattleSide::Attacker].nation = active_nation;
         battle.sides[BattleSide::Defender].nation = active_nation;
         battle.sides[BattleSide::Attacker].auto_play = false;
@@ -713,13 +775,13 @@ fn done_advances_to_exactly_the_next_unit() {
 
     assert_eq!(
         state
-            .apply_army_control(ArmyBattleControl::Done, OPTIONS)
+            .run(|world| apply_army_control(ArmyBattleControl::Done, OPTIONS, world))
             .unwrap()
             .completion,
         None
     );
     assert_eq!(
-        state.selected_army_unit().map(|unit| unit.id),
+        selected_army_unit(&state.continuation).map(|unit| unit.id),
         Some(expected)
     );
 }
@@ -751,18 +813,18 @@ fn retreat_uses_the_tactical_players_retreat_stance() {
     let (mut state, _, _) = pending_regulars_vs_militia();
     deploy_local_side(&mut state);
     let active_nation = state.turn.active_nation;
-    let reports_before = state.battle_reports().len();
+    let reports_before = state.battle_reports.len();
 
     let stop = state
-        .apply_army_control(ArmyBattleControl::Retreat, OPTIONS)
+        .run(|world| apply_army_control(ArmyBattleControl::Retreat, OPTIONS, world))
         .expect("active tactical player may retreat");
 
     assert!(
         stop.completion.is_some(),
         "retreat auto-runs until the battle ends"
     );
-    assert_eq!(state.battle_reports().len(), reports_before + 1);
-    let report = state.battle_reports().last().expect("battle was committed");
+    assert_eq!(state.battle_reports.len(), reports_before + 1);
+    let report = state.battle_reports.last().expect("battle was committed");
     let winner = report.sides[report.participant.expect("battle report has a winner")].nation;
     assert_ne!(winner, active_nation);
     assert_eq!(stop.completion.unwrap().winner, Some(winner));
@@ -773,23 +835,23 @@ fn retreat_uses_the_tactical_players_retreat_stance() {
     assert_eq!(summary.attacker, active_nation);
     assert_eq!(summary.defender, winner);
     assert_eq!(
-        state.apply_army_control(ArmyBattleControl::Retreat, OPTIONS),
+        state.run(|world| apply_army_control(ArmyBattleControl::Retreat, OPTIONS, world)),
         Err(ArmyActionRejection::NoLiveBattle)
     );
-    assert_eq!(state.battle_reports().len(), reports_before + 1);
+    assert_eq!(state.battle_reports.len(), reports_before + 1);
 }
 
 #[test]
 fn interactive_initialization_then_auto_matches_direct_auto_and_rng() {
     let (state, _, _) = pending_regulars_vs_militia();
     let mut direct = state.clone();
-    let direct_stop = direct.auto_resolve_land_battle(OPTIONS);
+    let direct_stop = direct.run(|world| auto_resolve_land_battle(OPTIONS, world));
     let mut interactive = state;
-    interactive.ensure_army_battle(OPTIONS);
-    let interactive_stop = interactive.auto_resolve_land_battle(OPTIONS);
+    interactive.run(|world| ensure_army_battle(OPTIONS, world));
+    let interactive_stop = interactive.run(|world| auto_resolve_land_battle(OPTIONS, world));
 
     assert_eq!(interactive_stop, direct_stop);
-    assert_eq!(interactive.rng(), direct.rng());
+    assert_eq!(&interactive.rng, &direct.rng);
     assert_eq!(interactive, direct);
 }
 
@@ -810,11 +872,23 @@ fn live_and_auto_commit_casualties_before_the_next_stack_attacks_the_same_provin
     let second = push_unit(&mut state, 0, 1, MilitaryUnitKind::Hussars, Some(2));
     let casualty = push_unit(&mut state, 1, 2, MilitaryUnitKind::Militia, None);
     let challenger = push_unit(&mut state, 2, 3, MilitaryUnitKind::Regulars, Some(2));
-    assert_eq!(state.advance_turn(OPTIONS), TurnStop::LandBattle);
+    assert_eq!(
+        state.run(|world| advance_turn(OPTIONS, world)),
+        TurnStop::LandBattle
+    );
 
     // Give both routes the same terminal position.
-    state.start_army_battle(false);
-    let (battle, _) = state.army_battle_mut().expect("started battle");
+    start_army_battle(
+        false,
+        &state.turn,
+        &state.map,
+        &mut state.rng,
+        &state.nations,
+        &state.military_units,
+        &mut state.continuation,
+    );
+    let (battle, _) =
+        army_battle_mut(&mut state.rng, &mut state.continuation).expect("started battle");
     battle.outcome = BattleOutcome::AttackerWon;
     let defender = battle.sides[BattleSide::Defender].units[0];
     battle.units[defender].strength = 0;
@@ -822,17 +896,20 @@ fn live_and_auto_commit_casualties_before_the_next_stack_attacks_the_same_provin
     let mut expected_rng = state.rng;
     expected_rng.next_crt_rand(); // One retreat candidate. No new stack sort.
     let mut auto = state.clone();
-    assert_eq!(auto.auto_resolve_land_battle(OPTIONS), TurnStop::LandBattle);
-    let progress = state.pump_army_battle(OPTIONS);
+    assert_eq!(
+        auto.run(|world| auto_resolve_land_battle(OPTIONS, world)),
+        TurnStop::LandBattle
+    );
+    let progress = state.run(|world| pump_army_battle(OPTIONS, world));
     assert_eq!(progress.completion.unwrap().stop, TurnStop::LandBattle);
     assert_eq!(state, auto);
     assert_eq!(state.rng, expected_rng);
     assert!(!state.military_units.contains_key(&casualty));
-    assert_eq!(state.battle_reports().len(), 1);
-    let losses = &state.battle_reports()[0].sides[BattleReportSideSlot::Right].children;
+    assert_eq!(state.battle_reports.len(), 1);
+    let losses = &state.battle_reports[0].sides[BattleReportSideSlot::Right].children;
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0].stock_or_required, 0);
-    let next = state.pending_land_battle().unwrap();
+    let next = pending_land_battle(&state.continuation).unwrap();
     assert_eq!(next.defender_nation, NationId::new(0));
     assert_eq!(next.attacker_units, [challenger]);
     assert_eq!(next.defender_units, [first, second]);
@@ -888,19 +965,21 @@ fn engineer_orders_and_hover_share_trench_and_wall_rules() {
 fn rejected_battle_controls_leave_the_same_live_battle_and_streams() {
     let (mut state, _, _) = pending_regulars_vs_militia();
     deploy_local_side(&mut state);
-    let side = state.army_battle().unwrap().active_side();
-    state.turn.active_nation = state.army_battle().unwrap().nation(side.opponent());
+    let side = army_battle(&state.continuation).unwrap().active_side();
+    state.turn.active_nation = army_battle(&state.continuation)
+        .unwrap()
+        .nation(side.opponent());
     let before = state.clone();
     for result in [
-        state.apply_army_control(ArmyBattleControl::Done, OPTIONS),
-        state.apply_army_control(ArmyBattleControl::Auto, OPTIONS),
-        state.apply_army_control(ArmyBattleControl::Skip, OPTIONS),
-        state.apply_army_control(ArmyBattleControl::Retreat, OPTIONS),
+        state.run(|world| apply_army_control(ArmyBattleControl::Done, OPTIONS, world)),
+        state.run(|world| apply_army_control(ArmyBattleControl::Auto, OPTIONS, world)),
+        state.run(|world| apply_army_control(ArmyBattleControl::Skip, OPTIONS, world)),
+        state.run(|world| apply_army_control(ArmyBattleControl::Retreat, OPTIONS, world)),
     ] {
         assert_eq!(result, Err(ArmyActionRejection::NotControlled));
     }
     assert_eq!(
-        state.cycle_selected_army_target(),
+        cycle_selected_army_target(&state.turn, &mut state.rng, &mut state.continuation),
         Err(ArmyActionRejection::NotControlled)
     );
     assert_eq!(state, before);

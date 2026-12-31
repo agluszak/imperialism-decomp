@@ -1,4 +1,5 @@
 use crate::*;
+use bevy_ecs::prelude::Resource;
 use enum_map::{Enum, EnumMap, enum_map};
 use serde::{Deserialize, Serialize};
 
@@ -227,7 +228,7 @@ impl TradeMarketRow {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Resource, Serialize)]
 pub struct TradeMarketState {
     pub rows: TradeCommodityTable<TradeMarketRow>,
 }

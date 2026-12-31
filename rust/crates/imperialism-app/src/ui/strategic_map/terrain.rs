@@ -129,19 +129,15 @@ pub(super) fn paint_base(
     }
 }
 
-pub(super) fn uses_bounded_seam_frame(
-    state: &GameState,
-    view_origin: TileId,
-    tile: TileId,
-) -> bool {
+pub(super) fn uses_bounded_seam_frame(view_origin: TileId, tile: TileId, map: &MapMgr) -> bool {
     let center_column = {
-        let (_, origin_column) = state.map().geometry().row_column(view_origin);
+        let (_, origin_column) = map.geometry().row_column(view_origin);
         (i32::from(origin_column) + VIEWPORT_TILE_SPAN / 2)
             .rem_euclid(i32::from(STRATEGIC_MAP_WIDTH))
     };
-    let (_, tile_column) = state.map().geometry().row_column(tile);
+    let (_, tile_column) = map.geometry().row_column(tile);
     // Retail's stored flag is inverted: this seam substitution belongs to Rust's bounded map.
-    state.map().topology == MapTopology::Bounded
+    map.topology == MapTopology::Bounded
         && ((tile_column == 0 && center_column > 54)
             || (tile_column == STRATEGIC_MAP_WIDTH - 1 && center_column < 54))
 }

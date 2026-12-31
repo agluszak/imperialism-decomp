@@ -10,11 +10,15 @@ mod strategy;
 #[cfg(test)]
 mod tests;
 
-use crate::military::{ActionClassScores, TACTICAL_COMPOSITION};
+use crate::combat_moves::{
+    resolve_land_battle, resume_after_land_battle, take_land_battle_continuation,
+};
+use crate::military::{ActionClassScores, TACTICAL_COMPOSITION, remove_military_units_where};
 use crate::tactical_movement::{MoveMap, fixed_grid};
 use crate::tactical_tables::*;
-use crate::turn_flow::TurnContinuation;
+use crate::turn_flow::{TurnContinuation, advance_turn};
 use crate::*;
+use bevy_ecs::prelude::{Res, ResMut, World};
 use enum_map::{Enum, EnumMap};
 use serde::{Deserialize, Serialize};
 
@@ -89,7 +93,7 @@ pub struct ArmyUnitView {
     pub morale: i32,
     pub action_points: i32,
     pub quality: i16,
-    /// Retail readiness marker. The current unit comes from GameState::selected_army_unit.
+    /// Retail readiness marker. The current unit comes from GameSnapshot::selected_army_unit.
     pub can_fire: bool,
 }
 
@@ -502,309 +506,419 @@ const fn empty_i32_grid() -> [i32; TACTICAL_TILE_COUNT] {
     [0; TACTICAL_TILE_COUNT]
 }
 
-impl GameState {
-    #[cfg(feature = "oracle")]
-    pub(crate) fn army_battle_differential_snapshot(
-        &self,
-    ) -> Option<crate::differential::ArmyBattleSnapshot> {
-        use crate::differential::{ArmyBattleSnapshot, ArmyBattleUnitSnapshot};
+#[cfg(feature = "oracle")]
+pub(crate) fn army_battle_differential_snapshot(
+    rng: &RngState,
+    continuation: &TurnContinuation,
+) -> Option<crate::differential::ArmyBattleSnapshot> {
+    use crate::differential::{ArmyBattleSnapshot, ArmyBattleUnitSnapshot};
 
-        let battle = &self.army_battle()?.inner;
-        let mut units = battle
-            .units
-            .iter()
-            .map(|unit| ArmyBattleUnitSnapshot {
-                source: unit.source,
-                side: match unit.side {
-                    BattleSide::Attacker => 0,
-                    BattleSide::Defender => 1,
-                },
-                tile: unit.tile,
-                action_points: unit.action_points,
-                strength: unit.strength,
-                morale: unit.morale,
-                state: match unit.state {
-                    TacticalUnitState::Ready => 0,
-                    TacticalUnitState::MoraleBroken => 1,
-                    TacticalUnitState::Retreated => 2,
-                    TacticalUnitState::Destroyed => 3,
-                },
-            })
-            .collect::<Vec<_>>();
-        units.sort_by_key(|unit| unit.source.get());
-        Some(ArmyBattleSnapshot {
-            selected: battle.selected.map(|unit| battle.units[unit].source),
-            current_side: match battle.current_side {
+    let battle = &army_battle(continuation)?.inner;
+    let mut units = battle
+        .units
+        .iter()
+        .map(|unit| ArmyBattleUnitSnapshot {
+            source: unit.source,
+            side: match unit.side {
                 BattleSide::Attacker => 0,
                 BattleSide::Defender => 1,
             },
-            round: battle.round,
-            outcome: match battle.outcome {
-                BattleOutcome::InProgress => 0,
-                BattleOutcome::AttackerWon => 1,
-                BattleOutcome::DefenderWon => 2,
+            tile: unit.tile,
+            action_points: unit.action_points,
+            strength: unit.strength,
+            morale: unit.morale,
+            state: match unit.state {
+                TacticalUnitState::Ready => 0,
+                TacticalUnitState::MoraleBroken => 1,
+                TacticalUnitState::Retreated => 2,
+                TacticalUnitState::Destroyed => 3,
             },
-            units,
-            fort_strength: battle.fort_strength,
-            crt_rand: self.rng.crt_rand.state(),
         })
-    }
+        .collect::<Vec<_>>();
+    units.sort_by_key(|unit| unit.source.get());
+    Some(ArmyBattleSnapshot {
+        selected: battle.selected.map(|unit| battle.units[unit].source),
+        current_side: match battle.current_side {
+            BattleSide::Attacker => 0,
+            BattleSide::Defender => 1,
+        },
+        round: battle.round,
+        outcome: match battle.outcome {
+            BattleOutcome::InProgress => 0,
+            BattleOutcome::AttackerWon => 1,
+            BattleOutcome::DefenderWon => 2,
+        },
+        units,
+        fort_strength: battle.fort_strength,
+        crt_rand: rng.crt_rand.state(),
+    })
+}
 
-    /// Retail's tactical-battle preference and participant watch flags decide
-    /// before a battle starts.
-    pub(crate) fn next_land_battle_is_unwatched(&self, tactical_battles: bool) -> bool {
-        let TurnContinuation::LandBattle(continuation) = &self.continuation else {
-            return false;
-        };
-        let battle = &continuation.battle;
-        continuation.army_battle.is_none()
-            && !(tactical_battles
-                && [battle.attacker_nation, battle.defender_nation]
-                    .into_iter()
-                    .filter_map(MajorNationId::from_nation)
-                    .any(|nation| self.nations.major(nation).economy.diplomacy_eligible))
-    }
+/// Retail's tactical-battle preference and participant watch flags decide
+/// before a battle starts.
+pub(crate) fn next_land_battle_is_unwatched(
+    tactical_battles: bool,
+    nations: &Nations,
+    continuation_state: &TurnContinuation,
+) -> bool {
+    let TurnContinuation::LandBattle(continuation) = continuation_state else {
+        return false;
+    };
+    let battle = &continuation.battle;
+    continuation.army_battle.is_none()
+        && !(tactical_battles
+            && [battle.attacker_nation, battle.defender_nation]
+                .into_iter()
+                .filter_map(MajorNationId::from_nation)
+                .any(|nation| nations.major(nation).economy.diplomacy_eligible))
+}
 
-    pub(crate) fn start_army_battle(&mut self, interactive: bool) {
-        let mut inner = Battle::init(self);
-        if !interactive {
-            for side in inner.sides.values_mut() {
-                side.auto_play = true;
-            }
-        }
-        inner.start(&mut self.rng.crt_rand);
-        let TurnContinuation::LandBattle(continuation) = &mut self.continuation else {
-            unreachable!("battle initialization requires a pending land battle");
-        };
-        continuation.army_battle = Some(Box::new(ArmyBattle { inner }));
-    }
-
-    /// Fight out the pending or current battle and run the turn until its next stop.
-    pub fn auto_resolve_land_battle(&mut self, options: TurnOptions) -> TurnStop {
-        self.fight_land_battle();
-        self.advance_turn(options)
-    }
-
-    /// Headless Auto completes any pending deployment or action before taking
-    /// over the initiative order for both sides.
-    pub(crate) fn fight_land_battle(&mut self) {
-        if let Some((battle, rng)) = self.army_battle_mut() {
-            if !battle.live {
-                battle.sides[battle.current_side].auto_play = true;
-                battle.auto_deploy_current(rng);
-            } else if battle.outcome == BattleOutcome::InProgress {
-                battle.advance_auto_pulse(rng);
-            }
-        } else {
-            self.start_army_battle(false);
-        }
-        let (battle, rng) = self.army_battle_mut().expect("started army battle");
-        battle.pump(None, rng);
-        self.complete_army_battle();
-    }
-
-    fn complete_army_battle(&mut self) {
-        let mut continuation = self.take_land_battle_continuation();
-        let battle = continuation
-            .army_battle
-            .as_deref()
-            .expect("finished battle");
-        let attacker_won = battle.inner.outcome == BattleOutcome::AttackerWon;
-        let destroyed = battle.inner.apply_changes(self);
-        // The report includes casualties. The next stack must not encounter them.
-        self.resolve_land_battle(&mut continuation, attacker_won);
-        if !destroyed.is_empty() {
-            self.remove_military_units_where(|id, _| destroyed.contains(&id));
-        }
-        self.resume_after_land_battle(continuation);
-    }
-
-    pub fn army_battle(&self) -> Option<&ArmyBattle> {
-        match &self.continuation {
-            TurnContinuation::LandBattle(continuation) => continuation.army_battle.as_deref(),
-            _ => None,
+pub(crate) fn start_army_battle(
+    interactive: bool,
+    turn: &TurnState,
+    map: &MapMgr,
+    rng: &mut RngState,
+    nations: &Nations,
+    military_units: &MilitaryUnits,
+    continuation_state: &mut TurnContinuation,
+) {
+    let mut inner = Battle::init(turn, map, rng, nations, military_units, continuation_state);
+    if !interactive {
+        for side in inner.sides.values_mut() {
+            side.auto_play = true;
         }
     }
+    inner.start(&mut rng.crt_rand);
+    let TurnContinuation::LandBattle(continuation) = continuation_state else {
+        unreachable!("battle initialization requires a pending land battle");
+    };
+    continuation.army_battle = Some(Box::new(ArmyBattle { inner }));
+}
 
-    fn army_battle_mut(&mut self) -> Option<(&mut Battle, &mut RetailCrtRng)> {
-        let TurnContinuation::LandBattle(continuation) = &mut self.continuation else {
-            return None;
-        };
-        Some((
-            &mut continuation.army_battle.as_mut()?.inner,
-            &mut self.rng.crt_rand,
-        ))
-    }
+/// Fight out the pending or current battle and run the turn until its next stop.
+pub fn auto_resolve_land_battle(options: TurnOptions, world: &mut World) -> TurnStop {
+    fight_land_battle(world);
+    advance_turn(options, world)
+}
 
-    /// Opens the pending land battle and pumps to local deployment or live input.
-    pub fn ensure_army_battle(&mut self, options: TurnOptions) -> &ArmyBattle {
-        let stop = self
-            .synchronize_army_battle(options)
-            .and_then(|progress| progress.completion);
-        assert!(
-            stop.is_none(),
-            "interactive army battle ended before reaching local input"
-        );
-        self.army_battle()
-            .expect("interactive army battle was just stored")
-    }
-
-    /// Creates the live battle for the current combat-moves continuation, if needed.
-    ///
-    /// Returns a turn stop only if forced/opponent actions finish the battle before
-    /// the active nation receives input.
-    pub fn synchronize_army_battle(&mut self, options: TurnOptions) -> Option<ArmyBattleProgress> {
-        if self.army_battle().is_some() {
-            return None;
-        }
-        let TurnContinuation::LandBattle(_) = &self.continuation else {
-            return None;
-        };
-        self.start_army_battle(true);
-        Some(self.finish_army_action(options))
-    }
-
-    pub fn selected_army_unit(&self) -> Option<ArmyUnitView> {
-        let battle = &self.army_battle()?.inner;
-        battle.units[battle.selected?].view()
-    }
-
-    pub fn selected_army_unit_reachable_hexes(
-        &self,
-    ) -> impl Iterator<Item = TacticalHex> + Clone + '_ {
-        let battle = self
-            .army_battle()
-            .map(|battle| &battle.inner)
-            .filter(|battle| {
-                battle
-                    .selected_unit_for_action(self.turn.active_nation)
-                    .is_ok_and(|idx| !battle.live || battle.units[idx].tile >= 0)
-            });
-        battle.into_iter().flat_map(|battle| {
-            TacticalHex::all().filter(move |hex| {
-                if battle.live {
-                    battle.movement.cost(hex.index) > 0
-                } else {
-                    battle.can_deploy(hex.index)
+/// Headless Auto completes any pending deployment or action before taking
+/// over the initiative order for both sides.
+pub(crate) fn fight_land_battle(world: &mut World) {
+    world.access(
+        |turn: Res<TurnState>,
+         map: Res<MapMgr>,
+         mut rng_state: ResMut<RngState>,
+         nations: Res<Nations>,
+         military_units: Res<MilitaryUnits>,
+         mut continuation: ResMut<TurnContinuation>| {
+            if let Some((battle, rng)) = army_battle_mut(&mut rng_state, &mut continuation) {
+                if !battle.live {
+                    battle.sides[battle.current_side].auto_play = true;
+                    battle.auto_deploy_current(rng);
+                } else if battle.outcome == BattleOutcome::InProgress {
+                    battle.advance_auto_pulse(rng);
                 }
-            })
+            } else {
+                start_army_battle(
+                    false,
+                    &turn,
+                    &map,
+                    &mut rng_state,
+                    &nations,
+                    &military_units,
+                    &mut continuation,
+                );
+            }
+            let (battle, rng) =
+                army_battle_mut(&mut rng_state, &mut continuation).expect("started army battle");
+            battle.pump(None, rng);
+        },
+    );
+    complete_army_battle(world);
+}
+
+fn complete_army_battle(world: &mut World) {
+    let mut continuation =
+        take_land_battle_continuation(&mut world.resource_mut::<TurnContinuation>());
+    let battle = continuation
+        .army_battle
+        .as_deref()
+        .expect("finished battle");
+    let attacker_won = battle.inner.outcome == BattleOutcome::AttackerWon;
+    let destroyed = world.access(|mut military_units: ResMut<MilitaryUnits>| {
+        battle.inner.apply_changes(&mut military_units)
+    });
+    // The report includes casualties. The next stack must not encounter them.
+    world.access(
+        |map: Res<MapMgr>,
+         mut rng: ResMut<RngState>,
+         mut military_units: ResMut<MilitaryUnits>,
+         mut missions: ResMut<Missions>,
+         mut battle_reports: ResMut<BattleReports>| {
+            resolve_land_battle(
+                &mut continuation,
+                attacker_won,
+                &map,
+                &mut rng,
+                &mut military_units,
+                &mut missions,
+                &mut battle_reports,
+            );
+            if !destroyed.is_empty() {
+                remove_military_units_where(
+                    |id, _| destroyed.contains(&id),
+                    &mut military_units,
+                    &mut missions,
+                );
+            }
+        },
+    );
+    resume_after_land_battle(continuation, world);
+}
+
+pub fn army_battle(continuation_state: &TurnContinuation) -> Option<&ArmyBattle> {
+    match continuation_state {
+        TurnContinuation::LandBattle(continuation) => continuation.army_battle.as_deref(),
+        _ => None,
+    }
+}
+
+fn army_battle_mut<'a>(
+    rng: &'a mut RngState,
+    continuation_state: &'a mut TurnContinuation,
+) -> Option<(&'a mut Battle, &'a mut RetailCrtRng)> {
+    let TurnContinuation::LandBattle(continuation) = continuation_state else {
+        return None;
+    };
+    Some((
+        &mut continuation.army_battle.as_mut()?.inner,
+        &mut rng.crt_rand,
+    ))
+}
+
+/// Opens the pending land battle and pumps to local deployment or live input.
+pub fn ensure_army_battle(options: TurnOptions, world: &mut World) {
+    let stop = synchronize_army_battle(options, world).and_then(|progress| progress.completion);
+    assert!(
+        stop.is_none(),
+        "interactive army battle ended before reaching local input"
+    );
+}
+
+/// Creates the live battle for the current combat-moves continuation, if needed.
+///
+/// Returns a turn stop only if forced/opponent actions finish the battle before
+/// the active nation receives input.
+pub fn synchronize_army_battle(
+    options: TurnOptions,
+    world: &mut World,
+) -> Option<ArmyBattleProgress> {
+    if army_battle(world.resource::<TurnContinuation>()).is_some() {
+        return None;
+    }
+    let TurnContinuation::LandBattle(_) = world.resource::<TurnContinuation>() else {
+        return None;
+    };
+    world.access(
+        |turn: Res<TurnState>,
+         map: Res<MapMgr>,
+         mut rng: ResMut<RngState>,
+         nations: Res<Nations>,
+         military_units: Res<MilitaryUnits>,
+         mut continuation: ResMut<TurnContinuation>| {
+            start_army_battle(
+                true,
+                &turn,
+                &map,
+                &mut rng,
+                &nations,
+                &military_units,
+                &mut continuation,
+            )
+        },
+    );
+    Some(finish_army_action(options, world))
+}
+
+pub fn selected_army_unit(continuation: &TurnContinuation) -> Option<ArmyUnitView> {
+    let battle = &army_battle(continuation)?.inner;
+    battle.units[battle.selected?].view()
+}
+
+pub fn selected_army_unit_reachable_hexes<'a>(
+    turn: &'a TurnState,
+    continuation: &'a TurnContinuation,
+) -> impl Iterator<Item = TacticalHex> + Clone + 'a {
+    let battle = army_battle(continuation)
+        .map(|battle| &battle.inner)
+        .filter(|battle| {
+            battle
+                .selected_unit_for_action(turn.active_nation)
+                .is_ok_and(|idx| !battle.live || battle.units[idx].tile >= 0)
+        });
+    battle.into_iter().flat_map(|battle| {
+        TacticalHex::all().filter(move |hex| {
+            if battle.live {
+                battle.movement.cost(hex.index) > 0
+            } else {
+                battle.can_deploy(hex.index)
+            }
         })
-    }
+    })
+}
 
-    pub fn army_action_at(
-        &mut self,
-        target: TacticalHex,
-        options: TurnOptions,
-    ) -> Result<(ArmyAction, ArmyBattleProgress), ArmyActionRejection> {
-        self.dispatch_army_action(target)
-            .map(|action| (action, self.finish_army_action(options)))
-    }
+pub fn army_action_at(
+    target: TacticalHex,
+    options: TurnOptions,
+    world: &mut World,
+) -> Result<(ArmyAction, ArmyBattleProgress), ArmyActionRejection> {
+    world
+        .access(
+            |turn: Res<TurnState>,
+             mut rng: ResMut<RngState>,
+             mut continuation: ResMut<TurnContinuation>| {
+                dispatch_army_action(target, &turn, &mut rng, &mut continuation)
+            },
+        )
+        .map(|action| (action, finish_army_action(options, world)))
+}
 
-    #[cfg(feature = "oracle")]
-    pub(crate) fn army_action_before_commit(
-        &mut self,
-        target: TacticalHex,
-    ) -> Result<ArmyAction, ArmyActionRejection> {
-        let action = self.dispatch_army_action(target)?;
-        let active = self.turn.active_nation;
-        let (battle, rng) = self.army_battle_mut().expect("action requires battle");
-        assert!(battle.live);
-        battle.pump(Some(active), rng);
-        Ok(action)
-    }
+#[cfg(feature = "oracle")]
+pub(crate) fn army_action_before_commit(
+    target: TacticalHex,
+    turn: &TurnState,
+    rng_state: &mut RngState,
+    continuation: &mut TurnContinuation,
+) -> Result<ArmyAction, ArmyActionRejection> {
+    let action = dispatch_army_action(target, turn, rng_state, continuation)?;
+    let active = turn.active_nation;
+    let (battle, rng) = army_battle_mut(rng_state, continuation).expect("action requires battle");
+    assert!(battle.live);
+    battle.pump(Some(active), rng);
+    Ok(action)
+}
 
-    fn controlled_army_unit(
-        &mut self,
-    ) -> Result<(&mut Battle, usize, &mut RetailCrtRng), ArmyActionRejection> {
-        let active = self.turn.active_nation;
-        let (battle, rng) = self
-            .army_battle_mut()
-            .ok_or(ArmyActionRejection::NoLiveBattle)?;
-        let selected = battle.selected_unit_for_action(active)?;
-        Ok((battle, selected, rng))
-    }
+fn controlled_army_unit<'a>(
+    turn: &TurnState,
+    rng_state: &'a mut RngState,
+    continuation: &'a mut TurnContinuation,
+) -> Result<(&'a mut Battle, usize, &'a mut RetailCrtRng), ArmyActionRejection> {
+    let active = turn.active_nation;
+    let (battle, rng) =
+        army_battle_mut(rng_state, continuation).ok_or(ArmyActionRejection::NoLiveBattle)?;
+    let selected = battle.selected_unit_for_action(active)?;
+    Ok((battle, selected, rng))
+}
 
-    fn dispatch_army_action(
-        &mut self,
-        target: TacticalHex,
-    ) -> Result<ArmyAction, ArmyActionRejection> {
-        let (battle, selected, rng) = self.controlled_army_unit()?;
-        let action = battle.action_at(target, selected, rng)?;
-        if !battle.live && battle.sides[battle.current_side].ready {
-            battle.handover_deployment(rng);
-        }
-        Ok(action)
+fn dispatch_army_action(
+    target: TacticalHex,
+    turn: &TurnState,
+    rng_state: &mut RngState,
+    continuation: &mut TurnContinuation,
+) -> Result<ArmyAction, ArmyActionRejection> {
+    let (battle, selected, rng) = controlled_army_unit(turn, rng_state, continuation)?;
+    let action = battle.action_at(target, selected, rng)?;
+    if !battle.live && battle.sides[battle.current_side].ready {
+        battle.handover_deployment(rng);
     }
+    Ok(action)
+}
 
-    pub fn cycle_selected_army_target(&mut self) -> Result<ArmyTargetCycle, ArmyActionRejection> {
-        let (battle, selected, _) = self.controlled_army_unit()?;
-        battle.cycle_target(selected)
-    }
+pub fn cycle_selected_army_target(
+    turn: &TurnState,
+    rng: &mut RngState,
+    continuation: &mut TurnContinuation,
+) -> Result<ArmyTargetCycle, ArmyActionRejection> {
+    let (battle, selected, _) = controlled_army_unit(turn, rng, continuation)?;
+    battle.cycle_target(selected)
+}
 
-    pub fn apply_army_control(
-        &mut self,
-        control: ArmyBattleControl,
-        options: TurnOptions,
-    ) -> Result<ArmyBattleProgress, ArmyActionRejection> {
-        use ArmyBattleControl::*;
-        let (battle, selected, rng) = self.controlled_army_unit()?;
-        let side = battle.current_side;
-        match control {
-            Done if !battle.live => battle.select_next_deployment(),
-            Done => battle.finish_action(),
-            Skip => {
-                if battle.units[selected].unit_type.tactical_category()
-                    == ArmyUnitCategory::Engineers
-                {
-                    return Ok(battle.suspend());
+pub fn apply_army_control(
+    control: ArmyBattleControl,
+    options: TurnOptions,
+    world: &mut World,
+) -> Result<ArmyBattleProgress, ArmyActionRejection> {
+    use ArmyBattleControl::*;
+    let suspended = world.access(
+        |turn: Res<TurnState>,
+         mut rng_state: ResMut<RngState>,
+         mut continuation: ResMut<TurnContinuation>| {
+            let (battle, selected, rng) =
+                controlled_army_unit(&turn, &mut rng_state, &mut continuation)?;
+            let side = battle.current_side;
+            match control {
+                Done if !battle.live => battle.select_next_deployment(),
+                Done => battle.finish_action(),
+                Skip => {
+                    if battle.units[selected].unit_type.tactical_category()
+                        == ArmyUnitCategory::Engineers
+                    {
+                        return Ok(Some(battle.suspend()));
+                    }
+                    battle.sides[side].skip_to_engineers = true;
+                    battle.finish_action();
                 }
-                battle.sides[side].skip_to_engineers = true;
-                battle.finish_action();
-                return Ok(self.pump_army_battle(options));
-            }
-            // TArmyPlayer::ProceedAfterBattleIntroAccepted assigns positions.
-            // Only Auto during live play hands command to the AI.
-            Auto if !battle.live => battle.auto_deploy_current(rng),
-            Retreat if !battle.live => battle.handover_deployment(rng),
-            Auto | Retreat => {
-                let army = &mut battle.sides[side];
-                if control == Retreat {
-                    army.retreat_ordered = true;
-                    army.last_stance = None;
+                // TArmyPlayer::ProceedAfterBattleIntroAccepted assigns positions.
+                // Only Auto during live play hands command to the AI.
+                Auto if !battle.live => battle.auto_deploy_current(rng),
+                Retreat if !battle.live => battle.handover_deployment(rng),
+                Auto | Retreat => {
+                    let army = &mut battle.sides[side];
+                    if control == Retreat {
+                        army.retreat_ordered = true;
+                        army.last_stance = None;
+                    }
+                    army.auto_play = true;
+                    battle.update_stance(side);
+                    battle.advance_auto_pulse(rng);
                 }
-                army.auto_play = true;
-                battle.update_stance(side);
-                battle.advance_auto_pulse(rng);
             }
-        }
-        Ok(self.finish_army_action(options))
-    }
+            Ok(None)
+        },
+    )?;
+    Ok(match suspended {
+        Some(progress) => progress,
+        None if control == Skip => pump_army_battle(options, world),
+        None => finish_army_action(options, world),
+    })
+}
 
-    fn finish_army_action(&mut self, options: TurnOptions) -> ArmyBattleProgress {
-        let (battle, _) = self.army_battle_mut().expect("army battle");
-        if !battle.live {
-            return battle.suspend();
-        }
-        self.pump_army_battle(options)
-    }
+fn finish_army_action(options: TurnOptions, world: &mut World) -> ArmyBattleProgress {
+    let suspended = world.access(
+        |mut rng: ResMut<RngState>, mut continuation: ResMut<TurnContinuation>| {
+            let (battle, _) = army_battle_mut(&mut rng, &mut continuation).expect("army battle");
+            (!battle.live).then(|| battle.suspend())
+        },
+    );
+    suspended.unwrap_or_else(|| pump_army_battle(options, world))
+}
 
-    fn pump_army_battle(&mut self, options: TurnOptions) -> ArmyBattleProgress {
-        let active = self.turn.active_nation;
-        let (battle, rng) = self.army_battle_mut().expect("army battle");
-        if !battle.pump(Some(active), rng) {
-            return battle.suspend();
-        }
-        let summary = battle.summary();
-        battle.events.push(ArmyBattleEvent::Result(summary));
-        let events = std::mem::take(&mut battle.events);
-        self.complete_army_battle();
-        ArmyBattleProgress {
-            events,
-            completion: Some(TacticalResult {
-                winner: Some(summary.winner),
-                stop: self.advance_turn(options),
-            }),
-        }
+fn pump_army_battle(options: TurnOptions, world: &mut World) -> ArmyBattleProgress {
+    let finished = world.access(
+        |turn: Res<TurnState>,
+         mut rng_state: ResMut<RngState>,
+         mut continuation: ResMut<TurnContinuation>| {
+            let (battle, rng) =
+                army_battle_mut(&mut rng_state, &mut continuation).expect("army battle");
+            if !battle.pump(Some(turn.active_nation), rng) {
+                return Err(battle.suspend());
+            }
+            let summary = battle.summary();
+            battle.events.push(ArmyBattleEvent::Result(summary));
+            Ok((summary, std::mem::take(&mut battle.events)))
+        },
+    );
+    let (summary, events) = match finished {
+        Ok(finished) => finished,
+        Err(suspended) => return suspended,
+    };
+    complete_army_battle(world);
+    ArmyBattleProgress {
+        events,
+        completion: Some(TacticalResult {
+            winner: Some(summary.winner),
+            stop: advance_turn(options, world),
+        }),
     }
 }
 
@@ -937,14 +1051,17 @@ impl Battle {
         self.compute_reachable(unit);
     }
 
-    fn apply_changes(&self, state: &mut GameState) -> indexmap::IndexSet<MilitaryUnitId> {
+    fn apply_changes(
+        &self,
+        military_units: &mut MilitaryUnits,
+    ) -> indexmap::IndexSet<MilitaryUnitId> {
         let mut destroyed = indexmap::IndexSet::new();
         for side in [BattleSide::Attacker, BattleSide::Defender] {
             let army = &self.sides[side];
             for &idx in army.units.iter().chain(&army.reserves) {
                 let unit = &self.units[idx];
                 let strength = unit.strength as i16;
-                state.military_units[&unit.source].strength = strength;
+                military_units[&unit.source].strength = strength;
                 if strength == 0 {
                     destroyed.insert(unit.source);
                 }

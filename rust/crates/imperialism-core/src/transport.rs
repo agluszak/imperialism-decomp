@@ -77,128 +77,124 @@ impl TransportAllocation {
     }
 }
 
-impl GameState {
-    /// Settles the nation's transported-item ledger into city stock.
-    pub fn settle_transported_items(&mut self, nation: MajorNationId) {
-        let MajorNation { economy, city, .. } = &mut self.nations.majors[&nation];
-        economy.settle_transported_items(city);
+/// Settles the nation's transported-item ledger into city stock.
+pub fn settle_transported_items(nation: MajorNationId, nations: &mut Nations) {
+    let MajorNation { economy, city, .. } = &mut nations.majors[&nation];
+    economy.settle_transported_items(city);
+}
+
+/// Mirrors `TGreatPower::AddCreatedItems` at the city-and-transport phase
+/// boundary. Commodity targets remain available for the rest of the phase;
+/// only the city's settled stock changes here.
+pub fn add_created_items(nation: MajorNationId, nations: &mut Nations) {
+    let MajorNation {
+        common,
+        economy: major,
+        city,
+        ..
+    } = &mut nations.majors[&nation];
+
+    // AddCreatedItems settles gems first and verifies stocks after each credit.
+    for (resource, value) in ResourceKind::PRECIOUS_METALS.into_iter().rev() {
+        common.treasury += i32::from(major.need_target_by_type[resource]) * value;
+        city.stockpile[resource] = 0;
+        city.stockpile.verify_stocks();
     }
 
-    /// Mirrors `TGreatPower::AddCreatedItems` at the city-and-transport phase
-    /// boundary. Commodity targets remain available for the rest of the phase;
-    /// only the city's settled stock changes here.
-    pub fn add_created_items(&mut self, nation: MajorNationId) {
-        let MajorNation {
-            common,
-            economy: major,
-            city,
-            ..
-        } = &mut self.nations.majors[&nation];
+    for resource in all_resources() {
+        city.stockpile
+            .wrapping_add_and_verify(resource, major.need_target_by_type[resource]);
+    }
+}
 
-        // AddCreatedItems settles gems first and verifies stocks after each credit.
-        for (resource, value) in ResourceKind::PRECIOUS_METALS.into_iter().rev() {
-            common.treasury += i32::from(major.need_target_by_type[resource]) * value;
-            city.stockpile[resource] = 0;
-            city.stockpile.verify_stocks();
-        }
+/// Moves one resource into city stock, limited by both the resource need
+/// and unused transport capacity.
+pub fn direct_transport(
+    nation: MajorNationId,
+    resource: ResourceKind,
+    requested: i16,
+    nations: &mut Nations,
+) -> i16 {
+    let MajorNation {
+        economy: major,
+        city,
+        ..
+    } = &mut nations.majors[&nation];
+    city.direct_transport(major, resource, requested)
+}
 
-        for resource in all_resources() {
-            city.stockpile
-                .wrapping_add_and_verify(resource, major.need_target_by_type[resource]);
-        }
+/// Steps one retail transport-ledger row down or up by one unit.
+///
+/// This changes the allocation that will be delivered during city and
+/// transport resolution. It deliberately does not credit city stock now.
+pub fn step_transport_allocation(
+    nation: MajorNationId,
+    allocation: TransportAllocation,
+    delta: i16,
+    market: &TradeMarketState,
+    nations: &mut Nations,
+) -> Result<(), OrderRefused> {
+    assert!(
+        delta == -1 || delta == 1,
+        "transport ledger steps are one unit"
+    );
+
+    let status = transport_row_status(nation, allocation, nations);
+    if (delta > 0 && !status.can_increase()) || (delta < 0 && !status.can_decrease()) {
+        return Err(OrderRefused);
     }
 
-    /// Moves one resource into city stock, limited by both the resource need
-    /// and unused transport capacity.
-    pub fn direct_transport(
-        &mut self,
-        nation: MajorNationId,
-        resource: ResourceKind,
-        requested: i16,
-    ) -> i16 {
-        let MajorNation {
-            economy: major,
-            city,
-            ..
-        } = &mut self.nations.majors[&nation];
-        city.direct_transport(major, resource, requested)
-    }
-
-    /// Steps one retail transport-ledger row down or up by one unit.
-    ///
-    /// This changes the allocation that will be delivered during city and
-    /// transport resolution. It deliberately does not credit city stock now.
-    pub fn step_transport_allocation(
-        &mut self,
-        nation: MajorNationId,
-        allocation: TransportAllocation,
-        delta: i16,
-    ) -> Result<(), OrderRefused> {
-        assert!(
-            delta == -1 || delta == 1,
-            "transport ledger steps are one unit"
-        );
-
-        let status = self.transport_row_status(nation, allocation);
-        if (delta > 0 && !status.can_increase()) || (delta < 0 && !status.can_decrease()) {
-            return Err(OrderRefused);
-        }
-
-        let target = status.allocated + delta;
-        let economy = &mut self.nations.majors[&nation].economy;
-        let (primary, secondary) = allocation.resources();
-        if let Some(secondary) = secondary {
-            // Fish always goes first. Textiles favor the higher price, with wool winning ties.
-            let (first, second) = if allocation == TransportAllocation::CottonAndWool
-                && self.market.rows[TradeCommodity::Wool].price
-                    >= self.market.rows[TradeCommodity::Cotton].price
-            {
-                (secondary, primary)
-            } else {
-                (primary, secondary)
-            };
-            let first_target = economy.need_current_by_type[first].min(target);
-            economy.update_need_target(first, first_target);
-            economy.update_need_target(second, target - first_target);
+    let target = status.allocated + delta;
+    let economy = &mut nations.majors[&nation].economy;
+    let (primary, secondary) = allocation.resources();
+    if let Some(secondary) = secondary {
+        // Fish always goes first. Textiles favor the higher price, with wool winning ties.
+        let (first, second) = if allocation == TransportAllocation::CottonAndWool
+            && market.rows[TradeCommodity::Wool].price >= market.rows[TradeCommodity::Cotton].price
+        {
+            (secondary, primary)
         } else {
-            economy.update_need_target(primary, target);
-        }
-        Ok(())
+            (primary, secondary)
+        };
+        let first_target = economy.need_current_by_type[first].min(target);
+        economy.update_need_target(first, first_target);
+        economy.update_need_target(second, target - first_target);
+    } else {
+        economy.update_need_target(primary, target);
     }
+    Ok(())
+}
 
-    pub fn transport_row_status(
-        &self,
-        nation: MajorNationId,
-        allocation: TransportAllocation,
-    ) -> TransportRowStatus {
-        let major = &self.nations.majors[&nation];
-        let economy = &major.economy;
-        TransportRowStatus {
-            allocated: allocation.total(&economy.need_target_by_type),
-            available: allocation.total(&economy.need_current_by_type),
-            stock: allocation.total(&major.city.stockpile),
-            requirement: allocation.requirement(major),
-            capacity_full: economy.capacities.reserved_transport == economy.capacities.transport,
-        }
+pub fn transport_row_status(
+    nation: MajorNationId,
+    allocation: TransportAllocation,
+    nations: &Nations,
+) -> TransportRowStatus {
+    let major = &nations.majors[&nation];
+    let economy = &major.economy;
+    TransportRowStatus {
+        allocated: allocation.total(&economy.need_target_by_type),
+        available: allocation.total(&economy.need_current_by_type),
+        stock: allocation.total(&major.city.stockpile),
+        requirement: allocation.requirement(major),
+        capacity_full: economy.capacities.reserved_transport == economy.capacities.transport,
     }
+}
 
-    /// Spends one lumber and one steel to add one transport-capacity unit.
-    pub fn increase_rolling_stock(&mut self, nation: MajorNationId) -> bool {
-        let MajorNation {
-            economy: major,
-            city,
-            ..
-        } = &mut self.nations.majors[&nation];
-        city.increase_rolling_stock(major)
-    }
+/// Spends one lumber and one steel to add one transport-capacity unit.
+pub fn increase_rolling_stock(nation: MajorNationId, nations: &mut Nations) -> bool {
+    let MajorNation {
+        economy: major,
+        city,
+        ..
+    } = &mut nations.majors[&nation];
+    city.increase_rolling_stock(major)
+}
 
-    /// Allocates the next transport capacity across the retail city-policy
-    /// priority list.
-    pub fn allocate_transport_needs(&mut self, nation: MajorNationId) {
-        self.nations.majors[&nation]
-            .economy
-            .allocate_transport_needs();
-    }
+/// Allocates the next transport capacity across the retail city-policy
+/// priority list.
+pub fn allocate_transport_needs(nation: MajorNationId, nations: &mut Nations) {
+    nations.majors[&nation].economy.allocate_transport_needs();
 }
 
 impl TransportAllocation {
@@ -254,7 +250,8 @@ mod tests {
         major.need_current_by_type[ResourceKind::Fish] = 1;
         major.need_current_by_type[ResourceKind::Livestock] = 2;
 
-        let status = game.transport_row_status(nation, TransportAllocation::CottonAndWool);
+        let status =
+            transport_row_status(nation, TransportAllocation::CottonAndWool, &game.nations);
         assert_eq!(status.allocated, 0);
         assert_eq!(status.available, 4);
         assert_eq!(status.stock, 0);
@@ -263,8 +260,14 @@ mod tests {
 
         // Equal prices prioritize wool in the recovered ledger.
         assert!(
-            game.step_transport_allocation(nation, TransportAllocation::CottonAndWool, 1)
-                .is_ok()
+            step_transport_allocation(
+                nation,
+                TransportAllocation::CottonAndWool,
+                1,
+                &game.market,
+                &mut game.nations
+            )
+            .is_ok()
         );
         let major = &game.nations.majors[&nation].economy;
         assert_eq!(major.need_target_by_type[ResourceKind::Cotton], 0);
@@ -272,27 +275,52 @@ mod tests {
 
         game.market.rows[TradeCommodity::Cotton].price += 1;
         assert!(
-            game.step_transport_allocation(nation, TransportAllocation::CottonAndWool, 1)
-                .is_ok()
+            step_transport_allocation(
+                nation,
+                TransportAllocation::CottonAndWool,
+                1,
+                &game.market,
+                &mut game.nations
+            )
+            .is_ok()
         );
         let major = &game.nations.majors[&nation].economy;
         assert_eq!(major.need_target_by_type[ResourceKind::Cotton], 2);
         assert_eq!(major.need_target_by_type[ResourceKind::Wool], 0);
-        let status = game.transport_row_status(nation, TransportAllocation::CottonAndWool);
+        let status =
+            transport_row_status(nation, TransportAllocation::CottonAndWool, &game.nations);
         assert_eq!(status.allocated, 2);
         assert!(status.can_decrease());
 
         assert!(
-            game.step_transport_allocation(nation, TransportAllocation::FishAndLivestock, 1)
-                .is_ok()
+            step_transport_allocation(
+                nation,
+                TransportAllocation::FishAndLivestock,
+                1,
+                &game.market,
+                &mut game.nations
+            )
+            .is_ok()
         );
         assert!(
-            game.step_transport_allocation(nation, TransportAllocation::FishAndLivestock, 1)
-                .is_ok()
+            step_transport_allocation(
+                nation,
+                TransportAllocation::FishAndLivestock,
+                1,
+                &game.market,
+                &mut game.nations
+            )
+            .is_ok()
         );
         assert!(
-            game.step_transport_allocation(nation, TransportAllocation::FishAndLivestock, -1)
-                .is_ok()
+            step_transport_allocation(
+                nation,
+                TransportAllocation::FishAndLivestock,
+                -1,
+                &game.market,
+                &mut game.nations
+            )
+            .is_ok()
         );
         let major = &game.nations.majors[&nation].economy;
         assert_eq!(major.need_target_by_type[ResourceKind::Fish], 1);
@@ -305,16 +333,28 @@ mod tests {
         major.capacities.transport = 3;
         major.capacities.reserved_transport = 3;
         assert!(
-            game.step_transport_allocation(nation, TransportAllocation::Hardware, 1)
-                .is_err()
+            step_transport_allocation(
+                nation,
+                TransportAllocation::Hardware,
+                1,
+                &game.market,
+                &mut game.nations
+            )
+            .is_err()
         );
         game.nations.majors[&nation]
             .economy
             .capacities
             .reserved_transport = 4;
         assert!(
-            game.step_transport_allocation(nation, TransportAllocation::Hardware, 1)
-                .is_ok()
+            step_transport_allocation(
+                nation,
+                TransportAllocation::Hardware,
+                1,
+                &game.market,
+                &mut game.nations
+            )
+            .is_ok()
         );
         let major = &game.nations.majors[&nation].economy;
         assert_eq!(major.need_target_by_type[ResourceKind::Hardware], 1);
@@ -340,7 +380,7 @@ mod tests {
         city.stockpile[ResourceKind::Gems] = 99;
         city.stockpile[ResourceKind::Gold] = 99;
 
-        game.add_created_items(nation);
+        add_created_items(nation, &mut game.nations);
 
         let state = &game.nations.majors[&nation];
         let major = &state.economy;
@@ -369,7 +409,7 @@ mod tests {
         city.stockpile[ResourceKind::Livestock] = 3;
         city.stockpile[ResourceKind::Grain] = 17;
 
-        let limit = |row| game.transport_row_status(nation, row).limit();
+        let limit = |row| transport_row_status(nation, row, &game.nations).limit();
         assert_eq!(limit(TransportAllocation::CottonAndWool), Some(1));
         assert_eq!(limit(TransportAllocation::FishAndLivestock), Some(3));
         assert_eq!(limit(TransportAllocation::Grain), Some(0));
@@ -382,7 +422,7 @@ mod tests {
         let mut game = game_state();
         game.nations.city_mut(nation).production_orders[CityFacilitySlot::TextileMill] = 3;
         game.nations.city_mut(nation).production_orders[CityFacilitySlot::SteelMill] = 5;
-        let need = |row| game.transport_row_status(nation, row).requirement;
+        let need = |row| transport_row_status(nation, row, &game.nations).requirement;
         assert_eq!(need(TransportAllocation::CottonAndWool), Some(6));
         assert_eq!(need(TransportAllocation::Coal), Some(5));
         assert_eq!(need(TransportAllocation::Iron), Some(5));
@@ -402,18 +442,17 @@ mod tests {
         city.population.predicted_need_by_resource = ResourceTable::from_fn(|_| 99);
         city.stockpile[ResourceKind::Grain] = 1;
         let before = game.clone();
-        let grain = game.transport_row_status(nation, TransportAllocation::Grain);
+        let grain = transport_row_status(nation, TransportAllocation::Grain, &game.nations);
         assert_eq!(
             (grain.requirement, grain.stock, grain.limit()),
             (Some(4), 1, Some(3))
         );
         assert_eq!(
-            game.transport_row_status(nation, TransportAllocation::Fruit)
-                .requirement,
+            transport_row_status(nation, TransportAllocation::Fruit, &game.nations).requirement,
             Some(3)
         );
         assert_eq!(
-            game.transport_row_status(nation, TransportAllocation::FishAndLivestock)
+            transport_row_status(nation, TransportAllocation::FishAndLivestock, &game.nations)
                 .requirement,
             Some(1)
         );
@@ -432,16 +471,17 @@ mod tests {
             economy.need_target_by_type[ResourceKind::Timber] = allocated;
             economy.capacities.transport = capacity;
             economy.capacities.reserved_transport = allocated;
-            let status = game.transport_row_status(nation, row);
+            let status = transport_row_status(nation, row, &game.nations);
             for (step, enabled) in [(-1, status.can_decrease()), (1, status.can_increase())] {
                 let mut next = game.clone();
                 assert_eq!(
-                    next.step_transport_allocation(nation, row, step).is_ok(),
+                    step_transport_allocation(nation, row, step, &next.market, &mut next.nations)
+                        .is_ok(),
                     enabled
                 );
                 if enabled {
                     assert_eq!(
-                        next.transport_row_status(nation, row).allocated,
+                        transport_row_status(nation, row, &next.nations).allocated,
                         allocated + step
                     );
                 } else {

@@ -24,8 +24,14 @@ oracle!(owned_region_development, |name| {
     let native = imperialism_testkit::run_native::<NationCase, RegionDevelopmentResult>(name)?;
     let id = native.result.provinces.province;
     native.compare(|state, case| {
-        state.advance_owned_region_development_counters_and_handle_events(case.nation);
-        let province = &state.map().provinces[id];
+        imperialism_core::advance_owned_region_development_counters_and_handle_events(
+            case.nation,
+            &state.turn,
+            &mut state.map,
+            &state.technology,
+            &mut state.nations,
+        );
+        let province = &state.map.provinces[id];
         RegionDevelopmentResult {
             provinces: ProvinceDevelopment {
                 province: id,
@@ -42,13 +48,19 @@ oracle!(owned_region_development, |name| {
 native!(
     [city_and_transport_phase, navy_growth_pending],
     |state, _: EmptyCase| {
-        state.do_city_and_transport();
+        state.run(do_city_and_transport);
     }
 );
 
 native!(army_growth_selected_general, |state, _: EmptyCase| {
-    let nation = MajorNationId::from_nation(state.turn().active_nation)
+    let nation = MajorNationId::from_nation(state.turn.active_nation)
         .expect("active nation is a great power");
-    state.activate_slot_and_update_ui(nation, MilitaryUnitKind::GeneralEra2);
-    state.do_city_and_transport();
+    activate_slot_and_update_ui(
+        nation,
+        MilitaryUnitKind::GeneralEra2,
+        &mut state.technology,
+        &mut state.nations,
+        &mut state.military_units,
+    );
+    state.run(do_city_and_transport);
 });

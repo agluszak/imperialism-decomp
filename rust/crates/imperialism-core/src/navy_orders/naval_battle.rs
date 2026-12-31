@@ -1,8 +1,10 @@
 #![allow(clippy::needless_range_loop)]
 
 use super::*;
+use crate::navy_orders::execution::{prune_sunk_force_ships, resume_after_naval_battle};
 use crate::tactical_battle::hex_distance as navy_hit_distance;
 use crate::tactical_movement::MoveMap;
+use bevy_ecs::prelude::{Res, ResMut, World};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -790,17 +792,17 @@ impl NavyBattle {
         });
     }
 
-    pub(super) fn commit_outcome(&self, state: &mut GameState, pending: &PendingNavalBattle) {
+    pub(super) fn commit_outcome(&self, pending: &PendingNavalBattle, world: &mut World) {
         for unit in &self.units {
-            if let Some(ship) = state.navy.ship_mut(unit.ship) {
+            if let Some(ship) = world.resource_mut::<Navy>().ship_mut(unit.ship) {
                 ship.strength = unit.strength.clamp(0, i32::from(i16::MAX)) as i16;
             }
         }
         for force in [pending.attacker, pending.defender] {
-            if let Some(force_state) = state.navy.task_force_mut(force) {
+            if let Some(force_state) = world.resource_mut::<Navy>().task_force_mut(force) {
                 *force_state.defeated = true;
             }
-            state.prune_sunk_force_ships(force);
+            prune_sunk_force_ships(force, world);
         }
     }
 }
@@ -833,127 +835,138 @@ impl NavyOrdersContinuation {
     }
 }
 
-impl GameState {
-    pub fn navy_battle(&self) -> Option<&NavyBattle> {
-        match &self.continuation {
-            crate::turn_flow::TurnContinuation::NavalBattle(continuation) => {
-                continuation.navy_battle.as_deref()
+pub fn navy_battle(continuation_state: &TurnContinuation) -> Option<&NavyBattle> {
+    match continuation_state {
+        crate::turn_flow::TurnContinuation::NavalBattle(continuation) => {
+            continuation.navy_battle.as_deref()
+        }
+        _ => None,
+    }
+}
+
+pub fn ensure_navy_battle(options: TurnOptions, world: &mut World) {
+    let stop = synchronize_navy_battle(options, world);
+    assert!(
+        stop.is_none(),
+        "interactive navy battle ended before reaching local input"
+    );
+}
+
+pub fn synchronize_navy_battle(options: TurnOptions, world: &mut World) -> Option<TacticalResult> {
+    let winner = world.access(
+        |turn: Res<TurnState>,
+         mut rng: ResMut<RngState>,
+         navy: Res<Navy>,
+         mut continuation: ResMut<TurnContinuation>| {
+            let TurnContinuation::NavalBattle(orders) = &mut *continuation else {
+                return None;
+            };
+            if orders.navy_battle.is_some() {
+                return None;
             }
-            _ => None,
-        }
-    }
+            let active = turn.active_nation;
+            let mut exchange = Exchange::new(&mut rng.crt_rand, false);
+            let battle = orders.start_battle(&navy, Some(active), exchange.rng);
+            let side = battle.pump_until_active_input(active, &mut exchange)?;
+            Some(battle.sides[side].nation)
+        },
+    )?;
+    Some(finish_navy_battle(winner, options, world))
+}
 
-    pub fn ensure_navy_battle(&mut self, options: TurnOptions) -> &NavyBattle {
-        let stop = self.synchronize_navy_battle(options);
-        assert!(
-            stop.is_none(),
-            "interactive navy battle ended before reaching local input"
-        );
-        self.navy_battle()
-            .expect("interactive navy battle was just stored")
+pub fn set_navy_targeting(targeting: NavyTargeting, continuation: &mut TurnContinuation) {
+    if let TurnContinuation::NavalBattle(orders) = continuation
+        && let Some(battle) = &mut orders.navy_battle
+    {
+        let side = battle.current_side();
+        battle.sides[side].targeting = targeting;
     }
+}
 
-    pub fn synchronize_navy_battle(&mut self, options: TurnOptions) -> Option<TacticalResult> {
-        let TurnContinuation::NavalBattle(orders) = &mut self.continuation else {
-            return None;
-        };
-        if orders.navy_battle.is_some() {
-            return None;
-        }
-        let active = self.turn.active_nation;
-        let mut exchange = Exchange::new(&mut self.rng.crt_rand, false);
-        let battle = orders.start_battle(&self.navy, Some(active), exchange.rng);
-        let side = battle.pump_until_active_input(active, &mut exchange)?;
-        let winner = battle.sides[side].nation;
-        Some(self.finish_navy_battle(winner, options))
+/// Apply one command to the encounter held by the current orders scan.
+/// Only headless Auto can start a pending encounter without first synchronizing it.
+pub fn apply_navy_action(
+    action: NavalBattleAction,
+    options: TurnOptions,
+    world: &mut World,
+) -> Result<NavyBattleProgress, NavyActionRejection> {
+    let (winner, damaged_tiles) = world.access(
+        |turn: Res<TurnState>,
+         mut rng: ResMut<RngState>,
+         navy: Res<Navy>,
+         mut continuation: ResMut<TurnContinuation>| {
+            let TurnContinuation::NavalBattle(orders) = &mut *continuation else {
+                return Err(NavyActionRejection::NoLiveBattle);
+            };
+            let active = turn.active_nation;
+            let report_damage = action != NavalBattleAction::Auto
+                && orders
+                    .navy_battle
+                    .as_ref()
+                    .is_some_and(|battle| battle.stage() == NavyBattleStage::Live);
+            let mut exchange = Exchange::new(&mut rng.crt_rand, report_damage);
+            let battle = if let Some(battle) = &mut orders.navy_battle {
+                battle.apply(action, active, &mut exchange)?;
+                battle.as_mut()
+            } else if action == NavalBattleAction::Auto {
+                orders.start_battle(&navy, None, exchange.rng)
+            } else {
+                return Err(NavyActionRejection::NoLiveBattle);
+            };
+            Ok(
+                match battle.pump_until_active_input(active, &mut exchange) {
+                    Some(side) => (Some(battle.sides[side].nation), Vec::new()),
+                    None => (None, exchange.damaged_tiles(&battle.units)),
+                },
+            )
+        },
+    )?;
+    Ok(NavyBattleProgress {
+        completion: winner.map(|winner| finish_navy_battle(winner, options, world)),
+        damaged_tiles,
+    })
+}
+
+fn finish_navy_battle(winner: NationId, options: TurnOptions, world: &mut World) -> TacticalResult {
+    TacticalResult {
+        winner: Some(winner),
+        stop: resume_after_naval_battle(options, world),
     }
+}
 
-    pub fn set_navy_targeting(&mut self, targeting: NavyTargeting) {
-        if let TurnContinuation::NavalBattle(orders) = &mut self.continuation
-            && let Some(battle) = &mut orders.navy_battle
-        {
-            let side = battle.current_side();
-            battle.sides[side].targeting = targeting;
-        }
-    }
-
-    /// Apply one command to the encounter held by the current orders scan.
-    /// Only headless Auto can start a pending encounter without first synchronizing it.
-    pub fn apply_navy_action(
-        &mut self,
-        action: NavalBattleAction,
-        options: TurnOptions,
-    ) -> Result<NavyBattleProgress, NavyActionRejection> {
-        let TurnContinuation::NavalBattle(orders) = &mut self.continuation else {
-            return Err(NavyActionRejection::NoLiveBattle);
-        };
-        let active = self.turn.active_nation;
-        let report_damage = action != NavalBattleAction::Auto
-            && orders
-                .navy_battle
-                .as_ref()
-                .is_some_and(|battle| battle.stage() == NavyBattleStage::Live);
-        let mut exchange = Exchange::new(&mut self.rng.crt_rand, report_damage);
-        let battle = if let Some(battle) = &mut orders.navy_battle {
-            battle.apply(action, active, &mut exchange)?;
-            battle.as_mut()
-        } else if action == NavalBattleAction::Auto {
-            orders.start_battle(&self.navy, None, exchange.rng)
-        } else {
-            return Err(NavyActionRejection::NoLiveBattle);
-        };
-        let Some(side) = battle.pump_until_active_input(active, &mut exchange) else {
-            return Ok(NavyBattleProgress {
-                completion: None,
-                damaged_tiles: exchange.damaged_tiles(&battle.units),
-            });
-        };
-        let winner = battle.sides[side].nation;
-        Ok(NavyBattleProgress {
-            completion: Some(self.finish_navy_battle(winner, options)),
-            damaged_tiles: Vec::new(),
-        })
-    }
-
-    fn finish_navy_battle(&mut self, winner: NationId, options: TurnOptions) -> TacticalResult {
-        TacticalResult {
-            winner: Some(winner),
-            stop: self.resume_after_naval_battle(options),
-        }
-    }
-
-    #[cfg(feature = "oracle")]
-    pub(crate) fn navy_tactical_init_snapshot(
-        &mut self,
-        our: TaskForceId,
-        enemy: TaskForceId,
-    ) -> crate::differential::NavyTacticalInitSnapshot {
-        let battle = NavyBattle::new(
-            &self.navy,
-            [our, enemy],
-            Some(self.turn.active_nation),
-            &mut self.rng.crt_rand,
-        );
-        crate::differential::NavyTacticalInitSnapshot {
-            column_count: battle.battlefield_column_count,
-            current_side: battle.current_side() as i32,
-            side0_nation: i32::from(battle.sides[BattleSide::Attacker].nation.get()),
-            side1_nation: i32::from(battle.sides[BattleSide::Defender].nation.get()),
-            side0_selected: i32::from(
-                battle
-                    .units
-                    .iter()
-                    .any(|unit| unit.side == BattleSide::Attacker && unit.can_fire),
-            ),
-            side1_selected: i32::from(
-                battle
-                    .units
-                    .iter()
-                    .any(|unit| unit.side == BattleSide::Defender && unit.can_fire),
-            ),
-            side0_tiles: battle.deployable_tiles(BattleSide::Attacker),
-            side1_tiles: battle.deployable_tiles(BattleSide::Defender),
-        }
+#[cfg(feature = "oracle")]
+pub(crate) fn navy_tactical_init_snapshot(
+    our: TaskForceId,
+    enemy: TaskForceId,
+    turn: &TurnState,
+    rng: &mut RngState,
+    navy: &Navy,
+) -> crate::differential::NavyTacticalInitSnapshot {
+    let battle = NavyBattle::new(
+        navy,
+        [our, enemy],
+        Some(turn.active_nation),
+        &mut rng.crt_rand,
+    );
+    crate::differential::NavyTacticalInitSnapshot {
+        column_count: battle.battlefield_column_count,
+        current_side: battle.current_side() as i32,
+        side0_nation: i32::from(battle.sides[BattleSide::Attacker].nation.get()),
+        side1_nation: i32::from(battle.sides[BattleSide::Defender].nation.get()),
+        side0_selected: i32::from(
+            battle
+                .units
+                .iter()
+                .any(|unit| unit.side == BattleSide::Attacker && unit.can_fire),
+        ),
+        side1_selected: i32::from(
+            battle
+                .units
+                .iter()
+                .any(|unit| unit.side == BattleSide::Defender && unit.can_fire),
+        ),
+        side0_tiles: battle.deployable_tiles(BattleSide::Attacker),
+        side1_tiles: battle.deployable_tiles(BattleSide::Defender),
     }
 }
 
@@ -1003,8 +1016,8 @@ fn compare_turn_order(a: &NavyUnit, b: &NavyUnit) -> i16 {
 mod tests {
     use super::super::tests::opposing_forces;
     use super::*;
-    use crate::test_support::OPTIONS;
-    use crate::test_support::game_state;
+    use crate::navy_orders::execution::{carry_out_navy_orders, pending_naval_battle};
+    use crate::test_support::{OPTIONS, game_state};
 
     fn unit(ship: usize, side: BattleSide, tile: i32, unit_type: usize) -> NavyUnit {
         NavyUnit {
@@ -1256,7 +1269,7 @@ mod tests {
         );
     }
 
-    fn attach_live_battle(state: &mut GameState, battle: NavyBattle) {
+    fn attach_live_battle(state: &mut GameSnapshot, battle: NavyBattle) {
         state.turn.active_nation = NationId::new(0);
         let mut orders =
             NavyOrdersContinuation::player_encounter(TaskForceId::new(1), TaskForceId::new(2));
@@ -1275,7 +1288,7 @@ mod tests {
         battle.compute_reachable(0);
         attach_live_battle(&mut state, battle);
         assert_eq!(
-            state.apply_navy_action(NavalBattleAction::Click(8), OPTIONS),
+            state.run(|world| apply_navy_action(NavalBattleAction::Click(8), OPTIONS, world)),
             Ok(NavyBattleProgress {
                 completion: None,
                 damaged_tiles: vec![8]
@@ -1283,10 +1296,13 @@ mod tests {
         );
         let before = state.clone();
         assert_eq!(
-            state.apply_navy_action(NavalBattleAction::Click(8), OPTIONS),
+            state.run(|world| apply_navy_action(NavalBattleAction::Click(8), OPTIONS, world)),
             Err(NavyActionRejection::InvalidTarget)
         );
-        assert_eq!(state.navy_battle(), before.navy_battle());
+        assert_eq!(
+            navy_battle(&state.continuation),
+            navy_battle(&before.continuation)
+        );
         assert_eq!(state.rng, before.rng);
     }
 
@@ -1300,7 +1316,11 @@ mod tests {
         attach_live_battle(&mut state, battle);
         let before = state.rng;
         assert_eq!(
-            state.apply_navy_action(NavalBattleAction::Click(6 * DEPLOY_ROW_WIDTH), OPTIONS),
+            state.run(|world| apply_navy_action(
+                NavalBattleAction::Click(6 * DEPLOY_ROW_WIDTH),
+                OPTIONS,
+                world
+            )),
             Err(NavyActionRejection::InvalidTarget)
         );
         assert_eq!(state.rng, before);
@@ -1315,11 +1335,15 @@ mod tests {
         );
         let before = state.rng;
         assert_eq!(
-            state.apply_navy_action(NavalBattleAction::Click(TILE_COUNT as i32), OPTIONS),
+            state.run(|world| apply_navy_action(
+                NavalBattleAction::Click(TILE_COUNT as i32),
+                OPTIONS,
+                world
+            )),
             Err(NavyActionRejection::InvalidTarget)
         );
         assert_eq!(
-            state.apply_navy_action(NavalBattleAction::Click(10_000), OPTIONS),
+            state.run(|world| apply_navy_action(NavalBattleAction::Click(10_000), OPTIONS, world)),
             Err(NavyActionRejection::InvalidTarget)
         );
         assert_eq!(state.rng, before);
@@ -1345,20 +1369,20 @@ mod tests {
         state.diplomacy.relationships[player][hostile] = DiplomaticRelationship::War;
         state.diplomacy.relationships[hostile][player] = DiplomaticRelationship::War;
         opposing_forces(&mut state, hostile, player, OceanZoneId::new(0));
-        let continuation = state.carry_out_navy_orders().expect("player encounter");
+        let continuation = state.run(carry_out_navy_orders).expect("player encounter");
         state.continuation = crate::turn_flow::TurnContinuation::NavalBattle(continuation);
-        state.ensure_navy_battle(OPTIONS);
+        state.run(|world| ensure_navy_battle(OPTIONS, world));
         assert_eq!(
-            state.navy_battle().map(NavyBattle::stage),
+            navy_battle(&state.continuation).map(NavyBattle::stage),
             Some(NavyBattleStage::Deploying)
         );
         assert_eq!(
-            state.navy_battle().map(NavyBattle::current_side),
+            navy_battle(&state.continuation).map(NavyBattle::current_side),
             Some(BattleSide::Defender)
         );
         let before = state.clone();
         assert_eq!(
-            state.apply_navy_action(NavalBattleAction::Click(-1), OPTIONS),
+            state.run(|world| apply_navy_action(NavalBattleAction::Click(-1), OPTIONS, world)),
             Err(NavyActionRejection::InvalidTarget)
         );
         assert!(
@@ -1367,24 +1391,27 @@ mod tests {
         );
         let deploy_tile = 5 * DEPLOY_ROW_WIDTH;
         assert!(
-            state
-                .navy_battle()
+            navy_battle(&state.continuation)
                 .unwrap()
                 .selected_reachable_tiles()
                 .any(|tile| tile == deploy_tile)
         );
         assert_eq!(
             state
-                .apply_navy_action(NavalBattleAction::Click(deploy_tile), OPTIONS)
+                .run(|world| apply_navy_action(
+                    NavalBattleAction::Click(deploy_tile),
+                    OPTIONS,
+                    world
+                ))
                 .expect("deploy click"),
             NavyBattleProgress::default()
         );
-        let battle = state.navy_battle().expect("live battle remains");
+        let battle = navy_battle(&state.continuation).expect("live battle remains");
         assert_eq!(battle.stage(), NavyBattleStage::Live);
         assert!(battle.selected_unit().is_some());
-        state.set_navy_targeting(NavyTargeting::Crew);
+        set_navy_targeting(NavyTargeting::Crew, &mut state.continuation);
         assert_eq!(
-            state.navy_battle().map(NavyBattle::targeting),
+            navy_battle(&state.continuation).map(NavyBattle::targeting),
             Some(NavyTargeting::Crew)
         );
     }
@@ -1409,29 +1436,31 @@ mod tests {
         battle.set_current_selection(0);
         state.continuation = TurnContinuation::NavalBattle(orders);
         assert!(
-            state
-                .navy_battle()
+            navy_battle(&state.continuation)
                 .unwrap()
                 .selected_reachable_tiles()
                 .any(|tile| tile == 8)
         );
         assert_eq!(
-            state.apply_navy_action(NavalBattleAction::Click(8), OPTIONS),
+            state.run(|world| apply_navy_action(NavalBattleAction::Click(8), OPTIONS, world)),
             Ok(NavyBattleProgress::default())
         );
-        let moved = state.navy_battle().unwrap().selected_unit().unwrap();
+        let moved = navy_battle(&state.continuation)
+            .unwrap()
+            .selected_unit()
+            .unwrap();
         assert_eq!((moved.ship, moved.tile), (ship, 8));
-        state.set_navy_targeting(NavyTargeting::Crew);
+        set_navy_targeting(NavyTargeting::Crew, &mut state.continuation);
         let result = state
-            .apply_navy_action(NavalBattleAction::Click(9), OPTIONS)
+            .run(|world| apply_navy_action(NavalBattleAction::Click(9), OPTIONS, world))
             .unwrap()
             .completion
             .expect("ship sank");
         assert_eq!(result.winner, Some(player));
         assert_eq!(result.stop, crate::TurnStop::PlayerOrders);
-        assert!(state.ship(target).is_none());
-        assert!(state.ship(ship).is_some());
-        assert!(state.pending_naval_battle().is_none());
+        assert!(crate::military::ship(target, &state.navy).is_none());
+        assert!(crate::military::ship(ship, &state.navy).is_some());
+        assert!(pending_naval_battle(&state.continuation).is_none());
     }
 
     #[test]
@@ -1448,22 +1477,22 @@ mod tests {
         );
         let before = state.clone();
         assert_eq!(
-            state.apply_navy_action(NavalBattleAction::Done, OPTIONS),
+            state.run(|world| apply_navy_action(NavalBattleAction::Done, OPTIONS, world)),
             Err(NavyActionRejection::NoLiveBattle)
         );
         assert!(state == before);
         let auto = NavalBattleAction::Auto;
         assert!(
             state
-                .apply_navy_action(auto, OPTIONS)
+                .run(|world| apply_navy_action(auto, OPTIONS, world))
                 .unwrap()
                 .completion
                 .is_some()
         );
-        assert!(state.pending_naval_battle().is_none());
+        assert!(pending_naval_battle(&state.continuation).is_none());
         let after = state.clone();
         assert_eq!(
-            state.apply_navy_action(auto, OPTIONS),
+            state.run(|world| apply_navy_action(auto, OPTIONS, world)),
             Err(NavyActionRejection::NoLiveBattle)
         );
         assert!(state == after);

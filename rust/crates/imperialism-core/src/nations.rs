@@ -1,10 +1,11 @@
 use crate::*;
+use bevy_ecs::prelude::Resource;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
 /// Every nation slot, split into the two populations that carry different
 /// domain state. Major entity membership mirrors retail's nullable live-slot table.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Resource, Serialize)]
 pub struct Nations {
     pub(crate) majors: IndexMap<MajorNationId, MajorNation>,
     pub(crate) minors: IndexMap<MinorNationId, MinorNation>,

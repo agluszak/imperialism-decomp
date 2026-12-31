@@ -1,12 +1,16 @@
+use crate::advisory_missions::queue_initial_map_missions;
 use crate::map::BorderInfluenceMode;
+use crate::ocean::ensure_port_zone_for_tile;
+use crate::recruitment::grant_minor_starting_units;
+use crate::scenario::apply_scenario_script;
 use crate::*;
 use enum_map::EnumMap;
 
-mod city_placement;
-mod map_post_pass;
-mod map_render;
-mod nation_setup;
-mod sea_zones;
+pub(crate) mod city_placement;
+pub(crate) mod map_post_pass;
+pub(crate) mod map_render;
+pub(crate) mod nation_setup;
+pub(crate) mod sea_zones;
 #[cfg(test)]
 mod tests;
 
@@ -76,7 +80,7 @@ pub struct RandomGameNames {
     pub fallback_ocean_names: Vec<String>,
 }
 
-/// Builds the Normal start-boundary [`GameState`] from the retained preview.
+/// Builds the Normal start-boundary [`GameSnapshot`] from the retained preview.
 ///
 /// Retail Accept does not regenerate the map. It commits setup options and rebuilds
 /// nation/city state on top of the preview already produced by the setup screen.
@@ -90,7 +94,7 @@ pub fn create_random_game(
     localized_names: bool,
     runtime_seed: u32,
     names: &RandomGameNames,
-) -> GameState {
+) -> GameSnapshot {
     let mut rng = RngState {
         crt_rand: RetailCrtRng::from_state(runtime_seed),
         map_generation: preview.final_map_lcg,
@@ -163,8 +167,8 @@ pub fn create_random_game(
         human_nation,
         difficulty,
     );
-    state.grant_minor_starting_units();
-    state.queue_initial_map_missions();
+    state.run(grant_minor_starting_units);
+    state.run(queue_initial_map_missions);
     for story in [Technology::HighPressureSteamEngine, Technology::SeedDrill] {
         state
             .pending
@@ -185,7 +189,7 @@ pub fn create_scenario_game(
     difficulty: Difficulty,
     runtime_seed: u32,
     nation_names: &NationTable<String>,
-) -> GameState {
+) -> GameSnapshot {
     world.map_data_ready = true;
 
     let mut nations = bootstrap_nations(
@@ -245,13 +249,19 @@ pub fn create_scenario_game(
         .chain(MinorNationId::all().map(MinorNationId::nation))
     {
         if let Some(home) = state.nations.home_tile(nation) {
-            state.ensure_port_zone_for_tile(home);
+            ensure_port_zone_for_tile(
+                home,
+                &mut state.map,
+                &mut state.ocean,
+                &mut state.rng,
+                &mut state.nations,
+            );
         }
     }
 
     // The scenario script assigns militia to the defenses queued at startup.
-    state.queue_initial_map_missions();
-    state.apply_scenario_script(instructions);
+    state.run(queue_initial_map_missions);
+    state.run(|world| apply_scenario_script(instructions, world));
     state
 }
 
@@ -265,7 +275,7 @@ fn start_game(
     mut rng: RngState,
     human_nation: MajorNationId,
     difficulty: Difficulty,
-) -> GameState {
+) -> GameSnapshot {
     for major in nations.majors.values_mut() {
         if let Some(auto) = &mut major.auto {
             auto.zone_targets
@@ -273,7 +283,7 @@ fn start_game(
         }
     }
     let diplomacy = DiplomacyState::for_random_start(human_nation, difficulty, &mut rng.crt_rand);
-    GameState {
+    GameSnapshot {
         turn: TurnState {
             scenario_map: None,
             economic_turn: 0,
@@ -304,7 +314,7 @@ fn start_game(
         missions: Default::default(),
         news: NewsState::default(),
         pending: PendingWorkState::default(),
-        battle_reports: Vec::new(),
+        battle_reports: Default::default(),
         continuation: TurnContinuation::None,
         data: GameData::default(),
     }

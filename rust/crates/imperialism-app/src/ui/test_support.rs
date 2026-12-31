@@ -1,11 +1,14 @@
 pub(super) use super::retail::stub_picture;
 use crate::RetailAssetsResource;
+use bevy::ecs::change_detection::DetectChanges;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyCode, KeyboardInput};
 use bevy::input_focus::FocusedInput;
 use bevy::prelude::{App, Children, Entity, World};
 use imperialism_core::{
-    GameState, GameStateParts, RetailCrtRng, RetailLcg, RngState, TileId, TurnOptions,
+    BattleReports, CivilianUnits, DiplomacyState, GameSnapshot, MapMgr, MilitaryUnits, Missions,
+    Nations, Navy, Ocean, PendingWorkState, RetailCrtRng, RetailLcg, RngState, TechnologyState,
+    TileId, TradeMarketState, TurnContinuation, TurnOptions, TurnState,
 };
 use imperialism_formats::{LegacySaveV62, RetailAssets};
 use std::sync::LazyLock;
@@ -22,7 +25,7 @@ pub const BEGINNING_OF_GAME: &[u8] =
 
 // Decode the map and rosters once. Tests mutate their own copy and supply the
 // runtime RNG streams, which the save file does not store.
-static BEGINNING: LazyLock<(TileId, GameStateParts)> = LazyLock::new(|| {
+static BEGINNING: LazyLock<(TileId, GameSnapshot)> = LazyLock::new(|| {
     let save = LegacySaveV62::parse(BEGINNING_OF_GAME).expect("valid beginning-of-game fixture");
     (
         save.map_view_origin(),
@@ -38,7 +41,7 @@ pub fn beginning_context() -> RngState {
     }
 }
 
-pub fn beginning_of_game() -> GameState {
+pub fn beginning_of_game() -> GameSnapshot {
     beginning_of_game_with(beginning_context())
 }
 
@@ -46,16 +49,16 @@ pub fn beginning_map_view_origin() -> TileId {
     BEGINNING.0
 }
 
-pub fn beginning_of_game_parts() -> GameStateParts {
+pub fn beginning_of_game_parts() -> GameSnapshot {
     beginning_of_game_parts_with(beginning_context())
 }
 
-pub fn beginning_of_game_with(rng: RngState) -> GameState {
-    GameState::from_parts(beginning_of_game_parts_with(rng))
+pub fn beginning_of_game_with(rng: RngState) -> GameSnapshot {
+    beginning_of_game_parts_with(rng).with_loaded_stacks()
 }
 
-pub fn beginning_of_game_parts_with(rng: RngState) -> GameStateParts {
-    GameStateParts {
+pub fn beginning_of_game_parts_with(rng: RngState) -> GameSnapshot {
+    GameSnapshot {
         rng,
         ..BEGINNING.1.clone()
     }
@@ -276,4 +279,33 @@ pub fn key_event(window: Entity, key_code: KeyCode, letter: &str) -> FocusedInpu
         window,
     };
     FocusedInput::new(window, input, window)
+}
+
+/// Marks the whole game changed without changing its value.
+pub fn touch_game(world: &mut World) {
+    GameSnapshot::capture(world).install(world);
+}
+
+/// When each part of the running game last changed, apart from the random
+/// streams, which the worker animations draw on.
+pub fn game_ticks(world: &World) -> [bevy::ecs::change_detection::Tick; 14] {
+    fn tick<T: bevy::prelude::Resource>(world: &World) -> bevy::ecs::change_detection::Tick {
+        world.resource_ref::<T>().last_changed()
+    }
+    [
+        tick::<TurnState>(world),
+        tick::<MapMgr>(world),
+        tick::<Ocean>(world),
+        tick::<TradeMarketState>(world),
+        tick::<TechnologyState>(world),
+        tick::<DiplomacyState>(world),
+        tick::<Nations>(world),
+        tick::<MilitaryUnits>(world),
+        tick::<CivilianUnits>(world),
+        tick::<Navy>(world),
+        tick::<Missions>(world),
+        tick::<PendingWorkState>(world),
+        tick::<BattleReports>(world),
+        tick::<TurnContinuation>(world),
+    ]
 }

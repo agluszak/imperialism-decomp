@@ -1,5 +1,7 @@
 //! Navy mission `GiveOrders`, hop-limited sail, and `CarryOutOrders` type 1/5/8.
 
+use crate::advisory_missions::zone_nation_key_mask;
+use crate::diplomacy_phase::at_war;
 use crate::*;
 use enum_map::{Enum, EnumMap};
 
@@ -228,12 +230,12 @@ fn descriptor_weight(ship_type: ShipType) -> i32 {
     NAVY_DESCRIPTORS[ship_type].descriptor_weight
 }
 
-mod assessment;
-mod execution;
-mod map_action;
-mod naval_battle;
-mod player;
-mod roster;
+pub(crate) mod assessment;
+pub(crate) mod execution;
+pub(crate) mod map_action;
+pub(crate) mod naval_battle;
+pub(crate) mod player;
+pub(crate) mod roster;
 
 pub use execution::{NavyOrdersContinuation, PendingNavalBattle};
 pub(crate) use map_action::NavyRosterTarget;
@@ -244,79 +246,84 @@ pub use naval_battle::{
 };
 pub use player::{NavyOrder, NavyToolbarCounts};
 
-impl GameState {
-    /// The slowest selected ship sets the range for map orders, movement and escape.
-    fn slowest_selected_speed(&self, force: &TaskForceState) -> Option<i32> {
-        force
-            .ships()
-            .filter(|&(_, selected)| selected)
-            .map(|(id, _)| descriptor_weight(self.navy[id].ship_type))
-            .min()
-    }
+/// The slowest selected ship sets the range for map orders, movement and escape.
+fn slowest_selected_speed(force: &TaskForceState, navy: &Navy) -> Option<i32> {
+    force
+        .ships()
+        .filter(|&(_, selected)| selected)
+        .map(|(id, _)| descriptor_weight(navy[id].ship_type))
+        .min()
+}
 
-    pub(crate) fn zone_hop_distances_from(&self, origin: OceanZoneId) -> Vec<i16> {
-        let mut distances = vec![UNREACHED; self.ocean.zones.len()];
-        let start = usize::from(origin.get());
-        if start >= distances.len() {
-            return distances;
-        }
-        distances[start] = 0;
-        let mut queue = vec![origin];
-        let mut head = 0;
-        while head < queue.len() {
-            let current = queue[head];
-            head += 1;
-            let current_index = usize::from(current.get());
-            let next_level = distances[current_index] + 1;
-            for &neighbor in &self.zone(current).primary_neighbors {
-                let neighbor_index = usize::from(neighbor.get());
-                if neighbor_index < distances.len() && next_level < distances[neighbor_index] {
-                    distances[neighbor_index] = next_level;
-                    queue.push(neighbor);
-                }
+pub(crate) fn zone_hop_distances_from(origin: OceanZoneId, ocean: &Ocean) -> Vec<i16> {
+    let mut distances = vec![UNREACHED; ocean.zones.len()];
+    let start = usize::from(origin.get());
+    if start >= distances.len() {
+        return distances;
+    }
+    distances[start] = 0;
+    let mut queue = vec![origin];
+    let mut head = 0;
+    while head < queue.len() {
+        let current = queue[head];
+        head += 1;
+        let current_index = usize::from(current.get());
+        let next_level = distances[current_index] + 1;
+        for &neighbor in &base_zone(current, ocean).primary_neighbors {
+            let neighbor_index = usize::from(neighbor.get());
+            if neighbor_index < distances.len() && next_level < distances[neighbor_index] {
+                distances[neighbor_index] = next_level;
+                queue.push(neighbor);
             }
         }
-        distances
     }
+    distances
+}
 
-    fn safest_nearby_zone(&self, zone: OceanZoneId, nation: NationId) -> Option<OceanZoneId> {
-        let mut best = None;
-        let mut best_wars = -1_i32;
-        for &neighbor in &self.zone(zone).primary_neighbors {
-            if self.is_port_zone(neighbor) && !self.port_owned_by(neighbor, nation) {
-                continue;
-            }
-            let mask = self.zone_nation_key_mask(neighbor);
-            let wars = MajorNationId::all()
-                .filter(|other| {
-                    mask & (1 << other.get()) != 0 && self.at_war(nation, other.nation())
-                })
-                .count() as i32;
-            if wars > best_wars {
-                best_wars = wars;
-                best = Some(neighbor);
-            }
+fn safest_nearby_zone(
+    zone: OceanZoneId,
+    nation: NationId,
+    map: &MapMgr,
+    ocean: &Ocean,
+    diplomacy: &DiplomacyState,
+    navy: &Navy,
+) -> Option<OceanZoneId> {
+    let mut best = None;
+    let mut best_wars = -1_i32;
+    for &neighbor in &base_zone(zone, ocean).primary_neighbors {
+        if is_port_zone(neighbor, ocean) && !port_owned_by(neighbor, nation, map, ocean) {
+            continue;
         }
-        best
+        let mask = zone_nation_key_mask(neighbor, navy);
+        let wars = MajorNationId::all()
+            .filter(|other| {
+                mask & (1 << other.get()) != 0 && at_war(nation, other.nation(), diplomacy)
+            })
+            .count() as i32;
+        if wars > best_wars {
+            best_wars = wars;
+            best = Some(neighbor);
+        }
     }
+    best
+}
 
-    fn is_port_zone(&self, zone: OceanZoneId) -> bool {
-        matches!(
-            self.ocean.zones.get(usize::from(zone.get())),
-            Some(ZoneKind::PortZone(_))
-        )
-    }
+fn is_port_zone(zone: OceanZoneId, ocean: &Ocean) -> bool {
+    matches!(
+        ocean.zones.get(usize::from(zone.get())),
+        Some(ZoneKind::PortZone(_))
+    )
+}
 
-    fn port_owned_by(&self, zone: OceanZoneId, nation: NationId) -> bool {
-        let Some(ZoneKind::PortZone(port)) = self.ocean.zones.get(usize::from(zone.get())) else {
-            return false;
-        };
-        self.map[port.port_tile].owner_nation == Some(TileOwnerTag::from_nation(nation))
-    }
+fn port_owned_by(zone: OceanZoneId, nation: NationId, map: &MapMgr, ocean: &Ocean) -> bool {
+    let Some(ZoneKind::PortZone(port)) = ocean.zones.get(usize::from(zone.get())) else {
+        return false;
+    };
+    map[port.port_tile].owner_nation == Some(TileOwnerTag::from_nation(nation))
+}
 
-    fn zone(&self, zone: OceanZoneId) -> &Zone {
-        self.ocean.zones[usize::from(zone.get())].zone()
-    }
+fn base_zone(zone: OceanZoneId, ocean: &Ocean) -> &Zone {
+    ocean.zones[usize::from(zone.get())].zone()
 }
 
 impl NavyMissionState {
@@ -382,6 +389,8 @@ pub(crate) fn accumulate_ship_categories(
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use crate::military::{insert_ship, navy_capitol_threatened};
+    use crate::navy_orders::assessment::navy_zone_similarity_score;
     use crate::test_support::game_state;
 
     pub(super) fn frigate(
@@ -402,7 +411,7 @@ pub(super) mod tests {
     }
 
     pub(super) fn opposing_forces(
-        state: &mut GameState,
+        state: &mut GameSnapshot,
         attacker: NationId,
         defender: NationId,
         location: OceanZoneId,
@@ -414,7 +423,7 @@ pub(super) mod tests {
     }
 
     pub(super) fn encounter_force(
-        state: &mut GameState,
+        state: &mut GameSnapshot,
         nation: NationId,
         location: OceanZoneId,
         order: TaskForceOrder,
@@ -472,8 +481,16 @@ pub(super) mod tests {
     fn damaged_ship_contributes_only_distance_weighted_industry() {
         let mut state = game_state();
         let zone = OceanZoneId::new(0);
-        let id = state.insert_ship(frigate(NationId::new(0), zone, NavalAggression::Cautious));
-        assert_eq!(state.navy_zone_similarity_score(zone, |_| true), 153.4);
+        let id = state.run(|world| {
+            insert_ship(
+                frigate(NationId::new(0), zone, NavalAggression::Cautious),
+                world,
+            )
+        });
+        assert_eq!(
+            navy_zone_similarity_score(zone, |_| true, &state.technology, &state.navy),
+            153.4
+        );
         let ship = &mut state.navy[id];
         ship.ship_type = ShipType::ShipOfTheLine;
         ship.strength = 1600;
@@ -483,7 +500,10 @@ pub(super) mod tests {
         let mut vector = NavyPriorityTable::default();
         accumulate_ship_categories(ship, &mut vector, &baselines, 0.8);
         assert_eq!(*vector.as_array(), [0.0, 0.0, 0.0, 100.0]);
-        assert_eq!(state.navy_zone_similarity_score(zone, |_| true), 0.0);
+        assert_eq!(
+            navy_zone_similarity_score(zone, |_| true, &state.technology, &state.navy),
+            0.0
+        );
     }
 
     #[test]
@@ -498,7 +518,14 @@ pub(super) mod tests {
                 port_tile: tile,
             }),
         ];
-        assert!(!state.navy_capitol_threatened(MajorNationId::new(0)));
+        assert!(!navy_capitol_threatened(
+            MajorNationId::new(0),
+            &state.map,
+            &state.ocean,
+            &state.technology,
+            &state.diplomacy,
+            &state.navy
+        ));
         state.navy.insert_ship(
             ShipId::new(0),
             frigate(
@@ -509,6 +536,13 @@ pub(super) mod tests {
         );
         state.diplomacy.relationships[NationId::new(0)][NationId::new(1)] =
             DiplomaticRelationship::War;
-        assert!(state.navy_capitol_threatened(MajorNationId::new(0)));
+        assert!(navy_capitol_threatened(
+            MajorNationId::new(0),
+            &state.map,
+            &state.ocean,
+            &state.technology,
+            &state.diplomacy,
+            &state.navy
+        ));
     }
 }

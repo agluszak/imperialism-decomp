@@ -9,7 +9,8 @@ use super::retail::raster::{IndexedRasterExt, indexed_picture};
 use super::retail::{RetailUiAssets, absolute_node};
 use bevy::prelude::*;
 use imperialism_core::{
-    GameState, MajorNationId, MajorNationTable, NationId, NationTable, ProvinceId, TileId,
+    DiplomacyState, MajorNationId, MajorNationTable, MapMgr, NationId, NationTable, Nations,
+    ProvinceId, TileId, TurnState,
 };
 use imperialism_formats::{IndexedPicture, PictureId};
 
@@ -46,11 +47,11 @@ fn vote_appearance(
 pub(super) fn update_council_vote_flags(
     In(tier): In<Option<i16>>,
     mut commands: Commands,
-    session: Res<GameState>,
+    diplomacy: Res<DiplomacyState>,
     mut flags: Query<(Entity, &BallotFlag, &mut Visibility, &mut ImageNode)>,
 ) {
     let Some(current) = tier else { return };
-    let ballot = session.diplomacy();
+    let ballot = &*diplomacy;
     for (entity, flag, mut visibility, image) in &mut flags {
         let tier = ballot.council_vote_tiers[flag.0];
         if tier.is_some_and(|tier| tier > current) {
@@ -72,13 +73,16 @@ pub(super) fn spawn_council_map(
     commands: &mut Commands,
     assets: &mut RetailUiAssets,
     parent: Entity,
-    game: &GameState,
     visible_tier: Option<i16>,
+    turn: &TurnState,
+    map_state: &MapMgr,
+    diplomacy: &DiplomacyState,
+    nations: &Nations,
 ) {
     let (countries, origins) = {
-        let owner = diplomacy_map_owners(game);
+        let owner = diplomacy_map_owners(map_state, nations);
         let bands: Vec<_> = map_bands(&owner).collect();
-        country_picture(&bands, owner, game.turn().active_nation, |id| {
+        country_picture(&bands, owner, turn.active_nation, |id| {
             assets.indexed_picture(id)
         })
     };
@@ -93,9 +97,9 @@ pub(super) fn spawn_council_map(
         ))
         .id();
     let countries = NationId::all().filter(|&nation| origins[nation].is_some());
-    spawn_diplomacy_nation_labels(commands, assets, map, game, countries);
+    spawn_diplomacy_nation_labels(commands, assets, map, countries, map_state, nations);
 
-    spawn_vote_flags(commands, assets, map, game, visible_tier);
+    spawn_vote_flags(commands, assets, map, visible_tier, map_state, diplomacy);
 }
 
 // DrawVoteNuggets follows DrawNames on both the live ballot and the
@@ -104,11 +108,11 @@ pub(super) fn spawn_vote_flags(
     commands: &mut Commands,
     assets: &mut RetailUiAssets,
     map: Entity,
-    game: &GameState,
     visible_tier: Option<i16>,
+    map_state: &MapMgr,
+    diplomacy_state: &DiplomacyState,
 ) {
-    if !game
-        .diplomacy()
+    if !diplomacy_state
         .influence_sides
         .as_array()
         .iter()
@@ -118,18 +122,18 @@ pub(super) fn spawn_vote_flags(
     }
     let flags = vote_flag_atlas(&assets.indexed_picture(PictureId::new(0x244)));
     let image = assets.add_image(flags.to_keyed_image(assets.default_dib_palette(), TRANSPARENT));
-    let diplomacy = game.diplomacy();
+    let diplomacy = diplomacy_state;
     for province in ProvinceId::all() {
         let Some(side) = diplomacy.influence_sides[province] else {
             continue;
         };
-        let region = &game.map().provinces[province];
+        let region = &map_state.provinces[province];
         let (Some(_), Some(city)) = (region.owner(), region.city_tile()) else {
             continue;
         };
         let tier = diplomacy.council_vote_tiers[province];
         let (visibility, rect) = vote_appearance(side, tier, visible_tier);
-        let (row, column) = game.map().geometry().row_column(city);
+        let (row, column) = map_state.geometry().row_column(city);
         let origin = vote_marker_position(diplomacy_tile_pixel(row, column));
         let mut flag = commands.spawn((
             absolute_node(origin.x, origin.y, MARKER_WIDTH, MARKER_HEIGHT),

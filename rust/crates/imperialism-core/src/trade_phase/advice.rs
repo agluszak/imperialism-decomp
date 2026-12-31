@@ -35,14 +35,14 @@ impl TradeCommodity {
 }
 
 impl PendingTradeOffer {
-    pub fn advice(self, game: &GameState) -> TradeAdvice {
+    pub fn advice(self, diplomacy: &DiplomacyState, nations: &Nations) -> TradeAdvice {
         let buyer = MajorNationId::from_nation(self.buyer).expect("a human buyer is a great power");
-        let major = game.nations.major(buyer);
+        let major = nations.major(buyer);
         TradeAdvice {
-            mission: game.diplomacy.mission_levels[self.buyer][self.seller],
-            colony: game.nations.country_status(self.seller)
+            mission: diplomacy.mission_levels[self.buyer][self.seller],
+            colony: nations.country_status(self.seller)
                 == Some(CountryStatus::ColonyOf(self.buyer)),
-            industrial_need: game.industrial_need(buyer, self.commodity),
+            industrial_need: industrial_need(buyer, self.commodity, nations),
             warehouse: self.commodity.supply(&major.city.stockpile),
             transport: self.commodity.supply(&major.economy.need_target_by_type),
             purchased: self
@@ -52,65 +52,62 @@ impl PendingTradeOffer {
     }
 }
 
-impl GameState {
-    /// The board compares planned deliveries with outstanding demand before
-    /// any trades settle. Food demand already accounts for warehouse stocks.
-    pub fn trade_shortage(&self, nation: MajorNationId, commodity: TradeCommodity) -> bool {
-        let major = self.nations.major(nation);
-        let planned = &major.economy.need_target_by_type;
-        let need = i32::from(self.industrial_need(nation, commodity));
-        let supply = if commodity == TradeCommodity::Food {
-            [
+/// The board compares planned deliveries with outstanding demand before
+/// any trades settle. Food demand already accounts for warehouse stocks.
+pub fn trade_shortage(nation: MajorNationId, commodity: TradeCommodity, nations: &Nations) -> bool {
+    let major = nations.major(nation);
+    let planned = &major.economy.need_target_by_type;
+    let need = i32::from(industrial_need(nation, commodity, nations));
+    let supply = if commodity == TradeCommodity::Food {
+        [
+            ResourceKind::Grain,
+            ResourceKind::Fruit,
+            ResourceKind::Fish,
+            ResourceKind::Livestock,
+        ]
+        .into_iter()
+        .map(|kind| i32::from(planned[kind]))
+        .sum()
+    } else {
+        i32::from(commodity.supply(&major.city.stockpile)) + i32::from(commodity.supply(planned))
+    };
+    supply < need
+}
+
+/// TGreatPower::ComputeProductionMetricForOrderKind uses the same building
+/// requirements as transport, including the furniture factory for paper.
+fn industrial_need(buyer: MajorNationId, commodity: TradeCommodity, nations: &Nations) -> i16 {
+    use TradeCommodity::*;
+    let row = match commodity {
+        Cotton | Wool => TransportAllocation::CottonAndWool,
+        Timber => TransportAllocation::Timber,
+        Coal => TransportAllocation::Coal,
+        Iron => TransportAllocation::Iron,
+        Oil => TransportAllocation::Oil,
+        Fabric => TransportAllocation::Fabric,
+        Lumber | Paper => TransportAllocation::Lumber,
+        Steel => TransportAllocation::Steel,
+        Fuel => TransportAllocation::Fuel,
+        Horses | Clothing | Furniture | Hardware | Arms => return 0,
+        Food => {
+            let city = nations.city(buyer);
+            // Fish reservations satisfy livestock demand, but this trade
+            // calculation excludes fish already in the warehouse.
+            let mut need = 0_i16;
+            for kind in [
                 ResourceKind::Grain,
                 ResourceKind::Fruit,
-                ResourceKind::Fish,
                 ResourceKind::Livestock,
-            ]
-            .into_iter()
-            .map(|kind| i32::from(planned[kind]))
-            .sum()
-        } else {
-            i32::from(commodity.supply(&major.city.stockpile))
-                + i32::from(commodity.supply(planned))
-        };
-        supply < need
-    }
-
-    /// TGreatPower::ComputeProductionMetricForOrderKind uses the same building
-    /// requirements as transport, including the furniture factory for paper.
-    fn industrial_need(&self, buyer: MajorNationId, commodity: TradeCommodity) -> i16 {
-        use TradeCommodity::*;
-        let row = match commodity {
-            Cotton | Wool => TransportAllocation::CottonAndWool,
-            Timber => TransportAllocation::Timber,
-            Coal => TransportAllocation::Coal,
-            Iron => TransportAllocation::Iron,
-            Oil => TransportAllocation::Oil,
-            Fabric => TransportAllocation::Fabric,
-            Lumber | Paper => TransportAllocation::Lumber,
-            Steel => TransportAllocation::Steel,
-            Fuel => TransportAllocation::Fuel,
-            Horses | Clothing | Furniture | Hardware | Arms => return 0,
-            Food => {
-                let city = self.nations.city(buyer);
-                // Fish reservations satisfy livestock demand, but this trade
-                // calculation excludes fish already in the warehouse.
-                let mut need = 0_i16;
-                for kind in [
-                    ResourceKind::Grain,
-                    ResourceKind::Fruit,
-                    ResourceKind::Livestock,
-                ] {
-                    need = need
-                        .wrapping_add(city.unreserved_need(kind))
-                        .wrapping_sub(city.stockpile[kind]);
-                }
-                return need.wrapping_sub(city.stockpile[ResourceKind::Food]).max(0);
+            ] {
+                need = need
+                    .wrapping_add(city.unreserved_need(kind))
+                    .wrapping_sub(city.stockpile[kind]);
             }
-        };
-        row.requirement(self.nations.major(buyer))
-            .expect("industrial transport row")
-    }
+            return need.wrapping_sub(city.stockpile[ResourceKind::Food]).max(0);
+        }
+    };
+    row.requirement(nations.major(buyer))
+        .expect("industrial transport row")
 }
 
 #[cfg(test)]
@@ -129,7 +126,10 @@ mod tests {
         city.population.predicted_need_by_resource[ResourceKind::Grain] = 99;
         // Seven people need four grain, two fruit and one livestock.
         // Reserved fish meets the livestock need. Three more units are in stock.
-        assert_eq!(game.industrial_need(buyer, TradeCommodity::Food), 3);
+        assert_eq!(
+            industrial_need(buyer, TradeCommodity::Food, &game.nations),
+            3
+        );
         assert_eq!(
             game.nations
                 .city(buyer)
@@ -138,7 +138,10 @@ mod tests {
             99
         );
         game.nations.major_mut(buyer).city.stockpile[ResourceKind::Grain] = 4;
-        assert_eq!(game.industrial_need(buyer, TradeCommodity::Food), 0);
+        assert_eq!(
+            industrial_need(buyer, TradeCommodity::Food, &game.nations),
+            0
+        );
     }
 
     #[test]
@@ -154,9 +157,9 @@ mod tests {
         major.city.stockpile[ResourceKind::Fish] = 20;
         major.economy.need_target_by_type[ResourceKind::Grain] = 6;
         major.economy.purchased_items_by_resource[ResourceKind::Food] = 10;
-        assert!(game.trade_shortage(nation, TradeCommodity::Food));
+        assert!(trade_shortage(nation, TradeCommodity::Food, &game.nations));
         game.nations.major_mut(nation).economy.need_target_by_type[ResourceKind::Fish] = 1;
-        assert!(!game.trade_shortage(nation, TradeCommodity::Food));
+        assert!(!trade_shortage(nation, TradeCommodity::Food, &game.nations));
     }
 
     #[test]
@@ -168,11 +171,11 @@ mod tests {
         major.city.stockpile[ResourceKind::Wool] = 3;
         major.economy.need_target_by_type[ResourceKind::Cotton] = 2;
         for kind in [TradeCommodity::Wool, TradeCommodity::Cotton] {
-            assert!(game.trade_shortage(nation, kind));
+            assert!(trade_shortage(nation, kind, &game.nations));
         }
         game.nations.major_mut(nation).economy.need_target_by_type[ResourceKind::Wool] = 1;
         for kind in [TradeCommodity::Wool, TradeCommodity::Cotton] {
-            assert!(!game.trade_shortage(nation, kind));
+            assert!(!trade_shortage(nation, kind, &game.nations));
         }
     }
 
@@ -201,32 +204,42 @@ mod tests {
         let needs = [6, 6, 14, 5, 5, 0, 18, 0, 8, 16, 16, 12, 28, 0, 0, 0, 0];
         for (commodity, expected) in all_trade_commodities().zip(needs) {
             assert_eq!(
-                offer(commodity).advice(&game).industrial_need,
+                offer(commodity)
+                    .advice(&game.diplomacy, &game.nations)
+                    .industrial_need,
                 expected,
                 "{commodity:?}"
             );
         }
         let cotton = offer(TradeCommodity::Cotton);
         let wool = offer(TradeCommodity::Wool);
-        let advice = cotton.advice(&game);
-        assert_eq!(advice, wool.advice(&game));
+        let advice = cotton.advice(&game.diplomacy, &game.nations);
+        assert_eq!(advice, wool.advice(&game.diplomacy, &game.nations));
         assert_eq!(
             (advice.warehouse, advice.purchased, advice.transport),
             (3, 5, 7)
         );
         assert!(!advice.needs_goods());
         game.nations.major_mut(buyer).city.production_orders[CityFacilitySlot::TextileMill] = 8;
-        assert!(wool.advice(&game).needs_goods());
+        assert!(wool.advice(&game.diplomacy, &game.nations).needs_goods());
         game.nations
             .major_mut(buyer)
             .economy
             .purchased_items_by_resource[ResourceKind::Cotton] += 1;
-        assert!(!wool.advice(&game).needs_goods());
+        assert!(!wool.advice(&game.diplomacy, &game.nations).needs_goods());
         game.diplomacy.mission_levels[cotton.buyer][cotton.seller] =
             DiplomaticMissionLevel::TradeConsulate;
-        assert!(cotton.advice(&game).improves_relations());
+        assert!(
+            cotton
+                .advice(&game.diplomacy, &game.nations)
+                .improves_relations()
+        );
         game.nations
             .set_country_status(cotton.seller, CountryStatus::ColonyOf(cotton.buyer));
-        assert!(!cotton.advice(&game).improves_relations());
+        assert!(
+            !cotton
+                .advice(&game.diplomacy, &game.nations)
+                .improves_relations()
+        );
     }
 }

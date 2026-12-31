@@ -1,16 +1,19 @@
 //! Right-hand navy command page (`unav` / `TNavyToolbarCluster`).
 
+use super::MapSelection;
 use super::map_modals::spawn_navy_roster;
 use super::toolbar::{ToolbarWidgets, UnitRow, UnitRowParts};
-use super::{MapInteraction, MapSelection};
 use crate::ui::generated::NavyToolbarCluster;
 use crate::ui::input::{ScreenAction, bind_screen_action};
 use crate::ui::retail::resources::ShipTypeRetailResources;
+use crate::ui::strategic_map::map_interaction::{order_from_map, show_next_cycle};
 use bevy::prelude::*;
 use bevy::ui::Checked;
 use enum_map::EnumMap;
 use imperialism_core::{
-    GameState, NavalAggression, NavyRosterKind, NavyToolbarClass, StrategicSelection, TaskForceId,
+    NavalAggression, Navy, NavyRosterKind, NavyToolbarClass, StrategicSelection, TaskForceId,
+    TechnologyState, navy_toolbar_class_ship_type, navy_toolbar_counts,
+    select_task_force_toolbar_class, set_task_force_aggression, task_force,
 };
 
 pub(super) struct NavyToolbarView {
@@ -37,10 +40,10 @@ pub(super) fn bind_navy_toolbar(
                 commands,
                 button,
                 move |_: On<ScreenAction>,
-                      mut session: ResMut<GameState>,
+                      mut navy: ResMut<Navy>,
                       selection: Single<&MapSelection>| {
                     if let Some(force) = selection.navy_force() {
-                        let _ = session.select_task_force_toolbar_class(force, class, select);
+                        let _ = select_task_force_toolbar_class(force, class, select, &mut navy);
                     }
                 },
             );
@@ -56,11 +59,9 @@ pub(super) fn bind_navy_toolbar(
         bind_screen_action(
             commands,
             button,
-            move |_: On<ScreenAction>,
-                  mut session: ResMut<GameState>,
-                  selection: Single<&MapSelection>| {
+            move |_: On<ScreenAction>, mut navy: ResMut<Navy>, selection: Single<&MapSelection>| {
                 if let Some(force) = selection.navy_force() {
-                    let _ = session.set_task_force_aggression(force, level);
+                    let _ = set_task_force_aggression(force, level, &mut navy);
                 }
             },
         );
@@ -74,15 +75,15 @@ pub(super) fn bind_navy_toolbar(
         bind_screen_action(
             commands,
             control,
-            move |_: On<ScreenAction>,
-                  mut commands: Commands,
-                  mut session: ResMut<GameState>,
-                  mut map: MapInteraction| {
+            move |_: On<ScreenAction>, mut commands: Commands| {
                 // Cycling can retire this page before another activation is applied.
-                let from = map.selection.0;
-                if let Ok(cycle) = session.finish_fleet(from, reserve_extra) {
-                    map.show_cycle(&session, &mut commands, cycle);
-                }
+                order_from_map(
+                    &mut commands,
+                    move |from, world| {
+                        imperialism_core::finish_fleet(from, reserve_extra, world).ok()
+                    },
+                    show_next_cycle,
+                );
             },
         );
     }
@@ -115,14 +116,15 @@ impl NavyToolbarView {
         &self,
         commands: &mut Commands,
         widgets: &mut ToolbarWidgets,
-        state: &GameState,
         force: Option<TaskForceId>,
+        technology: &TechnologyState,
+        navy: &Navy,
     ) {
-        let counts = state.navy_toolbar_counts(force);
+        let counts = navy_toolbar_counts(force, navy);
         for (class, row) in &self.classes {
             let available = counts.available[class];
             let visible = available > 0;
-            if visible && let Some(kind) = state.navy_toolbar_class_ship_type(class) {
+            if visible && let Some(kind) = navy_toolbar_class_ship_type(class, technology) {
                 widgets.set_picture(row.placard, kind.navy_toolbar_picture());
             }
             widgets.set_visible(row.placard, visible);
@@ -132,17 +134,17 @@ impl NavyToolbarView {
                 visible.then_some(i32::from(counts.selected[class].max(0))),
             );
         }
-        sync_navy_aggression(commands, &self.aggression, state, force);
+        sync_navy_aggression(commands, &self.aggression, force, navy);
     }
 }
 
 fn sync_navy_aggression(
     commands: &mut Commands,
     buttons: &[(Entity, NavalAggression); 3],
-    state: &GameState,
     force: Option<TaskForceId>,
+    navy: &Navy,
 ) {
-    let aggression = force.and_then(|id| state.task_force(id).map(|f| f.aggression));
+    let aggression = force.and_then(|id| task_force(id, navy).map(|f| f.aggression));
     for &(entity, level) in buttons {
         if aggression == Some(level) {
             commands.entity(entity).insert(Checked);
@@ -165,7 +167,7 @@ mod tests {
     use imperialism_core::*;
     use indexmap::IndexMap;
 
-    fn two_forces() -> (GameState, TaskForceId, TaskForceId) {
+    fn two_forces() -> (GameSnapshot, TaskForceId, TaskForceId) {
         let mut parts = test_support::beginning_of_game_parts();
         let nation = parts.turn.active_nation;
         let location = OceanZoneId::new(0);
@@ -226,17 +228,17 @@ mod tests {
                 ),
             )
             .unwrap();
-        (GameState::from_parts(parts), cautious, aggressive)
+        (parts.with_loaded_stacks(), cautious, aggressive)
     }
 
     #[test]
     fn free_ships_hotkey_keeps_the_zone_after_removing_the_force() {
         let (game, first, selected) = two_forces();
-        let zone = game.task_force(selected).unwrap().location;
+        let zone = task_force(selected, &game.navy).unwrap().location;
         let mut app = App::new();
+        game.install(app.world_mut());
         app.insert_resource(State::new(AppState::StrategicMap))
             .init_resource::<NextState<AppState>>()
-            .insert_resource(game)
             .init_resource::<super::super::StrategicView>();
         let root = app
             .world_mut()
@@ -253,9 +255,9 @@ mod tests {
             .resource_mut::<NextState<AppState>>()
             .set(AppState::Trade);
         world.flush();
-        let game = world.resource::<GameState>();
-        assert!(game.task_force(first).is_some());
-        assert!(game.task_force(selected).is_some());
+        let game = GameSnapshot::capture(world);
+        assert!(task_force(first, &game.navy).is_some());
+        assert!(task_force(selected, &game.navy).is_some());
         assert_eq!(
             world.get::<MapSelection>(root).unwrap().0,
             StrategicSelection::Navy(Some(NavyFocus::Force(selected)))
@@ -265,9 +267,9 @@ mod tests {
         world.trigger(free_ships());
         world.flush();
 
-        let game = app.world().resource::<GameState>();
-        assert!(game.task_force(first).is_none());
-        assert!(game.task_force(selected).is_none());
+        let game = GameSnapshot::capture(app.world());
+        assert!(task_force(first, &game.navy).is_none());
+        assert!(task_force(selected, &game.navy).is_none());
         assert_eq!(
             app.world().get::<MapSelection>(root).unwrap().0,
             StrategicSelection::Navy(Some(NavyFocus::Zone(zone)))
@@ -290,7 +292,7 @@ mod tests {
             (Some(aggressive), [false, false, true]),
             (None, [false; 3]),
         ] {
-            sync_navy_aggression(&mut world.commands(), &buttons, &state, force);
+            sync_navy_aggression(&mut world.commands(), &buttons, force, &state.navy);
             world.flush();
             assert_eq!(
                 buttons.map(|(entity, _)| world.entity(entity).contains::<Checked>()),
@@ -309,9 +311,8 @@ mod tests {
             .add_plugins(StrategicMapPlugin);
         app.world_mut().spawn((PrimaryWindow, Window::default()));
         app.update();
-        *// Install both test forces after map entry has cleared old drafts.
-        app.world_mut()
-            .resource_mut::<GameState>() = state;
+        // Install both test forces after map entry has cleared old drafts.
+        state.install(app.world_mut());
         let toolbar =
             test_support::scene::<crate::ui::generated::Mapview2013>(app.world_mut()).unav;
         let buttons = [toolbar.agr0, toolbar.agr1, toolbar.agr2];
@@ -330,13 +331,13 @@ mod tests {
         app.world_mut().trigger(Activate { entity: buttons[1] });
         app.update();
         assert_eq!(checked(&app), [false, true, false]);
-        let game = app.world().resource::<GameState>();
+        let game = GameSnapshot::capture(app.world());
         assert_eq!(
-            game.task_force(aggressive).unwrap().aggression,
+            task_force(aggressive, &game.navy).unwrap().aggression,
             NavalAggression::Balanced
         );
         assert_eq!(
-            game.task_force(cautious).unwrap().aggression,
+            task_force(cautious, &game.navy).unwrap().aggression,
             NavalAggression::Cautious
         );
         Ok(())

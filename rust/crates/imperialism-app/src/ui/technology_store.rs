@@ -1,12 +1,9 @@
-use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_management_nav};
-use super::generated;
 use super::hover_help::HoverHelpText;
 use super::input::{
     ScreenAction, bind_control_action, bind_screen_action, screen_control_accepts_input,
 };
 use super::linger::spawn_text_notice;
-use super::map_help;
 use super::retail::resources::TechnologyRetailResources;
 use super::retail::{
     RetailTextAssets, RetailUiAssets, SceneParts, absolute_bounds, retail_text_style,
@@ -14,13 +11,15 @@ use super::retail::{
 use super::session::game_or_view_changed;
 use super::widgets::{bind_paged_rows, retail_picture_swap};
 use super::window::{bind_modal_keys, dismiss_on_activate, open_dialog};
+use super::{format_currency, generated, map_help};
 use crate::ui::game_shell::ManagementNav;
 use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Button;
 use imperialism_core::{
-    GameState, ManagementScreen, Technology, TechnologyOffer, TechnologyResearchRejection,
+    ManagementScreen, Nations, Technology, TechnologyOffer, TechnologyResearchRejection,
+    TechnologyState, TurnState, toggle_technology_research,
 };
 use imperialism_formats::{PictureId, RetailTextStylePreset};
 
@@ -49,7 +48,9 @@ impl Plugin for TechnologyStorePlugin {
             Update,
             render_research
                 .run_if(in_state(AppState::TechnologyStore))
-                .run_if(game_or_view_changed::<Added<TechnologyAction>>),
+                .run_if(
+                    game_or_view_changed::<(TurnState, TechnologyState), Added<TechnologyAction>>,
+                ),
         );
     }
 }
@@ -65,7 +66,8 @@ fn bind_technology_store(
     mut commands: Commands,
     scene: Single<(Entity, &generated::Techstore2300), Added<generated::Techstore2300>>,
     assets: RetailTextAssets,
-    session: Res<GameState>,
+    turn: Res<TurnState>,
+    technology_state: Res<TechnologyState>,
     mut nodes: Query<&mut Node>,
 ) {
     let (root, scene) = *scene;
@@ -90,8 +92,8 @@ fn bind_technology_store(
         .get_mut(page)
         .expect("technology-store page node")
         .overflow = Overflow::clip();
-    let nation = session.active_major_nation();
-    let research = session.technology();
+    let nation = turn.active_major_nation();
+    let research = &*technology_state;
     let offers = Technology::all().rev().filter_map(|tech| {
         research
             .store_offer(nation, tech)
@@ -187,7 +189,9 @@ fn bind_technology_buttons(
 
 fn on_technology_action(
     activate: On<ScreenAction>,
-    If(mut session): If<ResMut<GameState>>,
+    If(turn): If<Res<TurnState>>,
+    mut technologies: ResMut<TechnologyState>,
+    mut nations: ResMut<Nations>,
     buttons: Query<&TechnologyAction>,
     assets: Res<RetailAssetsResource>,
     mut commands: Commands,
@@ -208,9 +212,9 @@ fn on_technology_action(
         }
         TechnologyAction::Purchase(technology) => technology,
     };
-    let nation = session.active_major_nation();
+    let nation = turn.active_major_nation();
     if let Err(TechnologyResearchRejection::InsufficientFunds { cost }) =
-        session.toggle_technology_research(nation, technology)
+        toggle_technology_research(nation, technology, &turn, &mut technologies, &mut nations)
     {
         let body = assets.fill_brackets(&assets.get_string(0x2745, 8), &[&format_currency(cost)]);
         spawn_text_notice(&mut commands, AppState::TechnologyStore, Some(""), body);
@@ -218,12 +222,13 @@ fn on_technology_action(
 }
 
 fn render_research(
-    session: Res<GameState>,
+    turn: Res<TurnState>,
+    technology_state: Res<TechnologyState>,
     assets: Res<RetailAssetsResource>,
     mut buttons: Query<(&TechnologyAction, &mut Text, &mut HoverHelpText)>,
 ) {
-    let nation = session.active_major_nation();
-    let research = session.technology();
+    let nation = turn.active_major_nation();
+    let research = &*technology_state;
     for (action, mut caption, mut help) in &mut buttons {
         let TechnologyAction::Purchase(technology) = *action else {
             continue;
@@ -320,9 +325,9 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
     use bevy::ui::Pressed;
     use bevy::ui_widgets::Activate;
-    use imperialism_core::{GameState, MajorNationId, Nations, TechnologyResearchStatus};
+    use imperialism_core::{GameSnapshot, MajorNationId, Nations, TechnologyResearchStatus};
 
-    fn store_app(game: &GameState) -> anyhow::Result<App> {
+    fn store_app(game: &GameSnapshot) -> anyhow::Result<App> {
         let mut app = test_support::retail_app(AppState::TechnologyStore)?;
         ui::insert_game_session_world(app.world_mut(), game.clone());
         app.add_plugins(TechnologyStorePlugin);
@@ -348,7 +353,7 @@ mod tests {
         let tech = Technology::CottonGin;
         parts.technology.research_status_by_nation[nation][tech] =
             TechnologyResearchStatus::NotStarted;
-        let game = GameState::from_parts(parts);
+        let game = parts.with_loaded_stacks();
         let mut app = store_app(&game)?;
         let purchase = button(&mut app, TechnologyAction::Purchase(tech)).unwrap();
         let history = button(&mut app, TechnologyAction::History(tech)).unwrap();
@@ -373,7 +378,7 @@ mod tests {
         app.world_mut().trigger(Activate { entity: purchase });
         app.update();
         assert!(modals.iter(app.world()).next().is_none());
-        assert!(*app.world().resource::<GameState>() == game);
+        assert!(GameSnapshot::capture(app.world()) == game);
         for _ in 0..target {
             app.world_mut().trigger(Activate { entity: next });
             app.update();
@@ -388,7 +393,7 @@ mod tests {
             world.trigger(Activate { entity });
             world.flush();
             assert!(modals.iter(world).next().is_none());
-            assert_eq!(*world.resource::<GameState>(), game);
+            assert_eq!(GameSnapshot::capture(world), game);
             world.entity_mut(disabled).remove::<InteractionDisabled>();
         }
         for entity in [history, purchase] {
@@ -408,7 +413,7 @@ mod tests {
             app.world().get::<Visibility>(row),
             Some(&Visibility::Inherited)
         );
-        assert!(*app.world().resource::<GameState>() == game);
+        assert!(GameSnapshot::capture(app.world()) == game);
 
         app.world_mut().despawn(modal);
         app.world_mut().trigger(Activate { entity: previous });
@@ -423,7 +428,7 @@ mod tests {
             app.world().get::<Visibility>(row),
             Some(&Visibility::Hidden)
         );
-        assert!(*app.world().resource::<GameState>() == game);
+        assert!(GameSnapshot::capture(app.world()) == game);
         Ok(())
     }
 
@@ -440,14 +445,14 @@ mod tests {
         parts.technology.global_unlocks_by_technology[tech] = true;
         parts.technology.research_status_by_nation[nation][tech] =
             TechnologyResearchStatus::NotStarted;
-        let game = GameState::from_parts(parts);
+        let game = parts.with_loaded_stacks();
         let mut app = store_app(&game)?;
 
         let entity = button(&mut app, TechnologyAction::Purchase(tech)).unwrap();
         app.world_mut().trigger(Activate { entity });
         app.update();
 
-        assert_eq!(*app.world().resource::<GameState>(), game);
+        assert_eq!(GameSnapshot::capture(app.world()), game);
         assert_eq!(app.world().get::<Text>(entity).unwrap().0, "$1,000");
         let assets = app.world().resource::<RetailAssetsResource>();
         let expected = assets.fill_brackets(&assets.get_string(0x2745, 8), &["$1,000"]);
@@ -472,9 +477,15 @@ mod tests {
         let status = &mut parts.technology.research_status_by_nation[nation];
         status[expensive] = TechnologyResearchStatus::NotStarted;
         status[pending] = TechnologyResearchStatus::Pending;
-        let mut game = GameState::from_parts(parts);
+        let mut game = parts.with_loaded_stacks();
         assert!(matches!(
-            game.toggle_technology_research(nation, expensive),
+            toggle_technology_research(
+                nation,
+                expensive,
+                &game.turn,
+                &mut game.technology,
+                &mut game.nations
+            ),
             Err(TechnologyResearchRejection::InsufficientFunds { .. })
         ));
         let mut app = store_app(&game)?;
@@ -508,7 +519,7 @@ mod tests {
                 );
             }
             assert_eq!(pages.single(app.world())?.0, 0);
-            assert_eq!(*app.world().resource::<GameState>(), game);
+            assert_eq!(GameSnapshot::capture(app.world()), game);
             app.world_mut().despawn(modal);
         }
         Ok(())
@@ -531,7 +542,7 @@ mod tests {
                 TechnologyResearchStatus::NotStarted;
             research.completion_year_by_nation[nation][technology] = 0;
         }
-        let game = GameState::from_parts(parts);
+        let game = parts.with_loaded_stacks();
         let mut app = store_app(&game)?;
         let mut find = |tech| button(&mut app, TechnologyAction::Purchase(tech));
         let selected = find(Technology::CottonGin).unwrap();
@@ -553,10 +564,16 @@ mod tests {
         assert_eq!(initial_price, format_currency(1000));
         // A research order can change without activating this particular button.
         for pending in [true, false] {
-            app.world_mut()
-                .resource_mut::<GameState>()
-                .toggle_technology_research(nation, Technology::CottonGin)
-                .unwrap();
+            let mut game = GameSnapshot::capture(app.world());
+            toggle_technology_research(
+                nation,
+                Technology::CottonGin,
+                &game.turn,
+                &mut game.technology,
+                &mut game.nations,
+            )
+            .unwrap();
+            game.install(app.world_mut());
             app.update();
             assert_eq!(
                 app.world().get::<Text>(selected).unwrap().0 != initial_price,
@@ -582,21 +599,21 @@ mod tests {
                     .last_changed(),
                 other_tick
             );
-            let session = app.world().resource::<GameState>();
+            let session = GameSnapshot::capture(app.world());
             assert_eq!(
-                session.nations().major(nation).common.treasury,
-                game.nations().major(nation).common.treasury - if pending { 1000 } else { 0 }
+                session.nations.major(nation).common.treasury,
+                game.nations.major(nation).common.treasury - if pending { 1000 } else { 0 }
             );
         }
-        assert_eq!(*app.world().resource::<GameState>(), game);
+        assert_eq!(GameSnapshot::capture(app.world()), game);
         Ok(())
     }
 
     #[test]
     fn microscope_control_enters_the_technology_store() {
         let mut app = crate::ui::test_support::scene_app();
-        app.insert_state(AppState::StrategicMap)
-            .insert_resource(crate::ui::test_support::beginning_of_game());
+        crate::ui::test_support::beginning_of_game().install(app.world_mut());
+        app.insert_state(AppState::StrategicMap);
         let [control, late] =
             [ManagementScreen::Technology, ManagementScreen::City].map(|screen| {
                 let button = app.world_mut().spawn(Node::default()).id();

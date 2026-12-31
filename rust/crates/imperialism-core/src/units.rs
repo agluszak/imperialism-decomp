@@ -1,4 +1,5 @@
 use crate::*;
+use bevy_ecs::prelude::Resource;
 use enum_map::{Enum, EnumMap};
 use serde::{Deserialize, Serialize};
 
@@ -399,7 +400,7 @@ impl MilitaryEra {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Resource, Serialize)]
 #[serde(transparent)]
 pub struct UnitIdAllocator(i32);
 impl UnitIdAllocator {

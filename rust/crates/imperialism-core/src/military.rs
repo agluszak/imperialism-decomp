@@ -1,4 +1,11 @@
+use crate::army_orders::stationed_units;
+use crate::combat_moves::normalized_province_owner;
+use crate::navy_orders::assessment::navy_zone_similarity_score;
+use crate::navy_orders::execution::occupy_new_ship_zone;
+use crate::navy_orders::roster::free_task_force;
+use crate::ocean::first_port_zone_for_nation;
 use crate::*;
+use bevy_ecs::prelude::{Res, ResMut, Resource, World};
 use enum_map::{Enum, EnumMap};
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
@@ -9,7 +16,7 @@ const NAVY_ARMS_BY_SHIP_TYPE: ShipTypeTable<i32> =
     ShipTypeTable::from_array([0, 0, 0, 2, 5, 0, 0, 3, 6, 15, 0, 8, 24, 18]);
 
 /// Shared process-local identity allocator for retail pointer-like objects.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Resource, Serialize)]
 #[serde(transparent)]
 pub struct ObjectIdAllocator(u32);
 
@@ -36,344 +43,388 @@ impl ObjectIdAllocator {
     }
 }
 
-impl GameState {
-    pub(crate) fn insert_mission(&mut self, id: MissionId, mission: MissionState) {
-        let nation = mission.nation;
-        let position = self
-            .missions
+pub(crate) fn insert_mission(id: MissionId, mission: MissionState, world: &mut World) {
+    let nation = mission.nation;
+    let position = world.access(|missions: Res<Missions>| {
+        missions
             .iter()
             .enumerate()
             .filter_map(|(index, (_, queued))| (queued.nation == nation).then_some(index + 1))
             .next_back()
             .unwrap_or_else(|| {
-                self.missions
+                missions
                     .values()
                     .position(|queued| queued.nation.get() > nation.get())
-                    .unwrap_or(self.missions.len())
-            });
-        self.missions.shift_insert(position, id, mission);
-    }
+                    .unwrap_or(missions.len())
+            })
+    });
+    world
+        .resource_mut::<Missions>()
+        .shift_insert(position, id, mission);
+}
 
-    /// TNavyMission::Free also retires its task force. Invasion missions
-    /// own their naval assignment through the beachhead.
-    pub(crate) fn remove_mission(&mut self, id: MissionId) {
-        if let Some(mission) = self.missions.shift_remove(&id)
-            && let Some(force) = mission.data.navy().and_then(|navy| navy.task_force)
-        {
-            self.free_task_force(force);
-        }
+/// TNavyMission::Free also retires its task force. Invasion missions
+/// own their naval assignment through the beachhead.
+pub(crate) fn remove_mission(id: MissionId, world: &mut World) {
+    if let Some(mission) = world.resource_mut::<Missions>().shift_remove(&id)
+        && let Some(force) = mission.data.navy().and_then(|navy| navy.task_force)
+    {
+        free_task_force(force, world);
     }
+}
 
-    pub(crate) fn army_unit_power(&self, nation: NationId) -> i32 {
-        self.military_units
-            .values()
-            .filter(|unit| unit.nation == nation)
-            .map(|unit| unit.unit_type.arms_required())
-            .sum()
-    }
+pub(crate) fn army_unit_power(nation: NationId, military_units: &MilitaryUnits) -> i32 {
+    military_units
+        .values()
+        .filter(|unit| unit.nation == nation)
+        .map(|unit| unit.unit_type.arms_required())
+        .sum()
+}
 
-    pub(crate) fn navy_arms(&self, nation: NationId) -> i32 {
-        self.navy
+pub(crate) fn navy_arms(nation: NationId, navy: &Navy) -> i32 {
+    navy.ships()
+        .map(|(_, ship)| ship)
+        .filter(|ship| ship.nation == nation)
+        .map(|ship| NAVY_ARMS_BY_SHIP_TYPE[ship.ship_type])
+        .sum()
+}
+
+/// `TGreatPower::GetMilitaryPower`.
+pub(crate) fn military_power(
+    nation: MajorNationId,
+    nations: &Nations,
+    military_units: &MilitaryUnits,
+) -> f32 {
+    let army = army_unit_power(nation.nation(), military_units) as f32;
+    let city = &nations.majors[&nation].city;
+    let reinforcement = {
+        let labor = i32::from(city.population.baseline_labor.low);
+        let budget = i32::from(city.population.strength).min(labor);
+        let arms = i32::from(city.stockpile[ResourceKind::Arms]);
+        budget
+            .min(arms)
+            .min((army_unit_power(nation.nation(), military_units) / 2).max(0)) as f32
+    };
+    let metalworks = i32::from(city.production_orders[CityFacilitySlot::Metalworks]);
+    let production = metalworks.min((army * 0.25) as i32);
+    army + reinforcement + production as f32
+}
+
+/// `TGreatPower::GetTotalNavalForce`.
+pub(crate) fn naval_force(
+    nation: MajorNationId,
+    technology: &TechnologyState,
+    nations: &Nations,
+    military_units: &MilitaryUnits,
+    navy_state: &Navy,
+) -> f32 {
+    let city = &nations.majors[&nation].city;
+    let ship_production = technology.naval_production_capacity(
+        i32::from(city.production_orders[CityFacilitySlot::LumberMill]),
+        i32::from(city.production_orders[CityFacilitySlot::SteelMill]),
+    );
+    let navy = navy_arms(nation.nation(), navy_state) as f32;
+    let production = ship_production.min(navy as i32) as f32;
+    let army = army_unit_power(nation.nation(), military_units);
+    let priority_cap = ((navy * 0.5) as i32).min(army) as f32;
+    priority_cap + navy + production
+}
+
+pub(crate) fn military_power_score(
+    nation: MajorNationId,
+    military_units: &MilitaryUnits,
+    navy: &Navy,
+) -> i32 {
+    let nation_id = nation.nation();
+    military_units
+        .values()
+        .filter(|unit| unit.nation == nation_id)
+        .map(|unit| unit.unit_type.arms_required())
+        .sum::<i32>()
+        + navy
             .ships()
             .map(|(_, ship)| ship)
-            .filter(|ship| ship.nation == nation)
+            .filter(|ship| ship.nation == nation_id)
             .map(|ship| NAVY_ARMS_BY_SHIP_TYPE[ship.ship_type])
-            .sum()
-    }
-
-    /// `TGreatPower::GetMilitaryPower`.
-    pub(crate) fn military_power(&self, nation: MajorNationId) -> f32 {
-        let army = self.army_unit_power(nation.nation()) as f32;
-        let city = &self.nations.majors[&nation].city;
-        let reinforcement = {
-            let labor = i32::from(city.population.baseline_labor.low);
-            let budget = i32::from(city.population.strength).min(labor);
-            let arms = i32::from(city.stockpile[ResourceKind::Arms]);
-            budget
-                .min(arms)
-                .min((self.army_unit_power(nation.nation()) / 2).max(0)) as f32
-        };
-        let metalworks = i32::from(city.production_orders[CityFacilitySlot::Metalworks]);
-        let production = metalworks.min((army * 0.25) as i32);
-        army + reinforcement + production as f32
-    }
-
-    /// `TGreatPower::GetTotalNavalForce`.
-    pub(crate) fn naval_force(&self, nation: MajorNationId) -> f32 {
-        let city = &self.nations.majors[&nation].city;
-        let ship_production = self.technology.naval_production_capacity(
-            i32::from(city.production_orders[CityFacilitySlot::LumberMill]),
-            i32::from(city.production_orders[CityFacilitySlot::SteelMill]),
-        );
-        let navy = self.navy_arms(nation.nation()) as f32;
-        let production = ship_production.min(navy as i32) as f32;
-        let army = self.army_unit_power(nation.nation());
-        let priority_cap = ((navy * 0.5) as i32).min(army) as f32;
-        priority_cap + navy + production
-    }
-
-    pub(crate) fn military_power_score(&self, nation: MajorNationId) -> i32 {
-        let nation_id = nation.nation();
-        self.military_units
-            .values()
-            .filter(|unit| unit.nation == nation_id)
-            .map(|unit| unit.unit_type.arms_required())
             .sum::<i32>()
-            + self
-                .navy
-                .ships()
-                .map(|(_, ship)| ship)
-                .filter(|ship| ship.nation == nation_id)
-                .map(|ship| NAVY_ARMS_BY_SHIP_TYPE[ship.ship_type])
-                .sum::<i32>()
-            + 4
-    }
+        + 4
+}
 
-    /// Charges one major nation for its current army and navy.
-    pub fn pay_for_military(&mut self, nation: MajorNationId) {
-        let arms = self.military_power_score(nation) - 4;
-        let charge = arms * MILITARY_MAINTENANCE_MULTIPLIER;
+/// Charges one major nation for its current army and navy.
+pub fn pay_for_military(
+    nation: MajorNationId,
+    nations: &mut Nations,
+    military_units: &MilitaryUnits,
+    navy: &Navy,
+) {
+    let arms = military_power_score(nation, military_units, navy) - 4;
+    let charge = arms * MILITARY_MAINTENANCE_MULTIPLIER;
 
-        let MajorNation {
-            common,
-            economy: major,
-            ..
-        } = &mut self.nations.majors[&nation];
-        major.military_expenses = charge;
-        common.treasury -= charge;
-    }
+    let MajorNation {
+        common,
+        economy: major,
+        ..
+    } = &mut nations.majors[&nation];
+    major.military_expenses = charge;
+    common.treasury -= charge;
+}
 
-    /// Inserts a ship. Retail newest-first traversal is explicit at its callers.
-    pub(crate) fn insert_ship(&mut self, ship: ShipState) -> ShipId {
-        let id = self.object_ids.ship();
-        self.navy.insert_ship(id, ship);
-        id
-    }
+/// Inserts a ship. Retail newest-first traversal is explicit at its callers.
+pub(crate) fn insert_ship(ship: ShipState, world: &mut World) -> ShipId {
+    let id = world.resource_mut::<ObjectIdAllocator>().ship();
+    world.resource_mut::<Navy>().insert_ship(id, ship);
+    id
+}
 
-    /// Retail `CreateNavyPrimaryOrderNodeAndAssignDisplayName` / `TShip::IShip`.
-    pub(crate) fn insert_named_ship(&mut self, mut ship: ShipState) -> ShipId {
+/// Retail `CreateNavyPrimaryOrderNodeAndAssignDisplayName` / `TShip::IShip`.
+pub(crate) fn insert_named_ship(mut ship: ShipState, world: &mut World) -> ShipId {
+    world.access(|mut rng: ResMut<RngState>, navy: Res<Navy>| {
         loop {
-            ship.name = crate::mapped_flavor_text::generate_ethnic_name(
-                &mut self.rng.zone_status,
-                ship.nation,
-            );
-            if !self
-                .navy
-                .ships()
-                .any(|(_, existing)| existing.name == ship.name)
-            {
+            ship.name =
+                crate::mapped_flavor_text::generate_ethnic_name(&mut rng.zone_status, ship.nation);
+            if !navy.ships().any(|(_, existing)| existing.name == ship.name) {
                 break;
             }
         }
-        let id = self.insert_ship(ship);
-        self.occupy_new_ship_zone(id);
-        id
-    }
+    });
+    let id = insert_ship(ship, world);
+    world.access(
+        |turn: Res<TurnState>, mut map: ResMut<MapMgr>, ocean: Res<Ocean>, navy: Res<Navy>| {
+            occupy_new_ship_zone(id, &turn, &mut map, &ocean, &navy)
+        },
+    );
+    id
+}
 
-    /// Retail `TAdmiral` construction and `NameThyself` duplicate retry.
-    pub(crate) fn insert_named_admiral(
-        &mut self,
-        nation: NationId,
-        ship: Option<ShipId>,
-    ) -> AdmiralId {
-        let name = loop {
+/// Retail `TAdmiral` construction and `NameThyself` duplicate retry.
+pub(crate) fn insert_named_admiral(
+    nation: NationId,
+    ship: Option<ShipId>,
+    world: &mut World,
+) -> AdmiralId {
+    let name = world.access(|mut rng: ResMut<RngState>, navy: Res<Navy>| {
+        loop {
             let candidate =
-                crate::mapped_flavor_text::generate_ethnic_name(&mut self.rng.zone_status, nation);
-            if !self
-                .navy
+                crate::mapped_flavor_text::generate_ethnic_name(&mut rng.zone_status, nation);
+            if !navy
                 .admirals()
                 .any(|(_, existing)| existing.name == candidate)
             {
                 break candidate;
             }
-        };
-        let id = self.object_ids.admiral();
-        self.navy
-            .insert_admiral(
-                id,
-                AdmiralState {
-                    nation,
-                    name,
-                    experience: 0,
-                    ship,
-                },
-            )
-            .expect("the ship was just recruited");
-        id
-    }
-
-    pub fn ship(&self, id: ShipId) -> Option<&ShipState> {
-        self.navy.ship(id)
-    }
-
-    pub(crate) fn ships_in_zone_for_nation(
-        &self,
-        zone: OceanZoneId,
-        nation: NationId,
-    ) -> impl Iterator<Item = ShipId> + '_ {
-        self.ships_in_retail_order().filter_map(move |(id, ship)| {
-            (ship.location == zone && ship.nation == nation).then_some(id)
-        })
-    }
-
-    pub fn task_force(&self, id: TaskForceId) -> Option<&TaskForceState> {
-        self.navy.task_force(id)
-    }
-
-    /// `TGreatPower::IsCapitolThreatened` for both land (mode 0) and navy (mode 1).
-    pub(crate) fn is_capitol_threatened(&self, nation: MajorNationId) -> bool {
-        self.land_capitol_threatened(nation) || self.navy_capitol_threatened(nation)
-    }
-
-    pub(crate) fn land_capitol_threatened(&self, nation: MajorNationId) -> bool {
-        let Some(capitol) = self.capitol_province(nation.nation()) else {
-            return false;
-        };
-        self.stationed_unit_scores(capitol)
-            .similarity(TACTICAL_COMPOSITION.baseline)
-            < self.cross_nation_support_score(capitol)
-    }
-
-    pub(crate) fn navy_capitol_threatened(&self, nation: MajorNationId) -> bool {
-        let Some(port) = self.first_port_zone_for_nation(nation.nation()) else {
-            return false;
-        };
-        let neighbors = match &self.ocean.zones[usize::from(port.get())] {
-            ZoneKind::PortZone(port) => &port.zone.primary_neighbors,
-            ZoneKind::Zone(zone) => &zone.primary_neighbors,
-        };
-        let Some(&first) = neighbors.first() else {
-            return false;
-        };
-        self.navy_zone_similarity_score(first, |ship| ship.nation == nation.nation())
-            < self.navy_zone_similarity_score(first, |ship| {
-                self.diplomacy.relationships[nation.nation()][ship.nation]
-                    == DiplomaticRelationship::War
-            })
-    }
-
-    /// `TCountry::GetCapitolProvince`: the province/city record of the nation's home tile.
-    pub fn capitol_province(&self, nation: NationId) -> Option<ProvinceId> {
-        let home = self.nations.home_tile(nation)?;
-        self.map[home].province
-    }
-
-    pub(crate) fn province_mission_importance_bits(
-        &self,
-        province: ProvinceId,
-        nation: NationId,
-    ) -> u32 {
-        let record = &self.map.provinces[province];
-        let mut score = record.city_score() as f32;
-        let adjacent = record.adjacency();
-        if !adjacent.is_empty() {
-            let matches = adjacent
-                .iter()
-                .filter(|&&neighbor| self.normalized_province_owner(neighbor) == Some(nation))
-                .count();
-            score = (f64::from(record.city_score())
-                * (matches as f64 / adjacent.len() as f64 + 1.0)) as f32;
         }
-        (score / 5000.0).to_bits()
-    }
+    });
+    let id = world.resource_mut::<ObjectIdAllocator>().admiral();
+    world
+        .resource_mut::<Navy>()
+        .insert_admiral(
+            id,
+            AdmiralState {
+                nation,
+                name,
+                experience: 0,
+                ship,
+            },
+        )
+        .expect("the ship was just recruited");
+    id
+}
 
-    pub(crate) fn stationed_unit_scores(&self, province: ProvinceId) -> ActionClassScores {
-        let mut scores = ActionClassScores::default();
-        for unit in self.stationed_units(province) {
-            accumulate_unit_priority(unit, &mut scores, 1.0, PROVINCE_UNIT_ORDER_WEIGHT);
-        }
-        scores
-    }
+pub fn ship(id: ShipId, navy: &Navy) -> Option<&ShipState> {
+    navy.ship(id)
+}
 
-    pub(crate) fn cross_nation_support_score(&self, province: ProvinceId) -> f32 {
-        let Some(owner) = self.map.provinces[province].owner() else {
-            return 0.0;
-        };
-        let mut scores = ActionClassScores::default();
-        let mut budget =
-            MajorNationTable::from_fn(|nation| self.invasion_capacity(nation.nation(), province));
-        for candidate in ProvinceId::all() {
-            let Some(candidate_owner) = self.map.provinces[candidate].owner() else {
-                continue;
-            };
-            let Some(candidate_major) = MajorNationId::from_nation(candidate_owner) else {
-                continue;
-            };
-            if candidate_owner == owner
-                || self.diplomacy.relationships[candidate_owner][owner]
-                    != DiplomaticRelationship::War
-            {
-                continue;
-            }
-            if self.map.provinces[province]
-                .adjacency()
-                .contains(&candidate)
-            {
-                for unit in self.stationed_units(candidate) {
-                    if !unit.unit_type.is_militia_category() {
-                        accumulate_unit_priority(
-                            unit,
-                            &mut scores,
-                            1.0,
-                            PROVINCE_UNIT_ORDER_WEIGHT,
-                        );
-                    }
-                }
-            } else if budget[candidate_major] > 0 && self.province_has_port(candidate) {
-                for unit in self.stationed_units(candidate) {
-                    if unit.unit_type.is_militia_category() {
-                        continue;
-                    }
-                    let cost = unit.unit_type.arms_carried();
-                    let remaining = &mut budget[candidate_major];
-                    if cost < *remaining {
-                        accumulate_unit_priority(
-                            unit,
-                            &mut scores,
-                            1.0,
-                            PROVINCE_UNIT_ORDER_WEIGHT,
-                        );
-                        *remaining -= cost;
-                    }
-                }
-            }
-        }
-        // IsCapitolThreatened inverts the fort/open-field row sense used by the
-        // tactical projection scorer: fort present uses the open-field profile.
-        let profile = if self.map.provinces[province].fort_level() != FortLevel::None {
-            TACTICAL_COMPOSITION.open_field
-        } else {
-            TACTICAL_COMPOSITION.fort_siege
-        };
-        scores.similarity(profile)
-    }
+pub(crate) fn ships_in_zone_for_nation(
+    zone: OceanZoneId,
+    nation: NationId,
+    navy: &Navy,
+) -> impl Iterator<Item = ShipId> + '_ {
+    navy.ships().rev().filter_map(move |(id, ship)| {
+        (ship.location == zone && ship.nation == nation).then_some(id)
+    })
+}
 
-    pub(crate) fn invasion_capacity(&self, nation: NationId, province: ProvinceId) -> i32 {
-        self.navy
-            .task_forces()
-            .filter(|(_, force)| {
-                force.nation == nation
-                    && force.order == TaskForceOrder::Marines
-                    && force.target == TaskForceTarget::Province(province)
-            })
-            .flat_map(|(_, force)| force.ship_ids())
-            .filter_map(|ship| self.ship(ship))
-            .map(|ship| {
-                if ship.strength > 0 {
-                    NAVY_ARMS_BY_SHIP_TYPE[ship.ship_type]
-                } else {
-                    0
-                }
-            })
-            .sum()
-    }
+pub fn task_force(id: TaskForceId, navy: &Navy) -> Option<&TaskForceState> {
+    navy.task_force(id)
+}
 
-    pub(crate) fn province_has_port(&self, province: ProvinceId) -> bool {
-        self.map.provinces[province]
-            .linked_tiles
+/// `TGreatPower::IsCapitolThreatened` for both land (mode 0) and navy (mode 1).
+pub(crate) fn is_capitol_threatened(
+    nation: MajorNationId,
+    map: &MapMgr,
+    ocean: &Ocean,
+    technology: &TechnologyState,
+    diplomacy: &DiplomacyState,
+    nations: &Nations,
+    military_units: &MilitaryUnits,
+    navy: &Navy,
+) -> bool {
+    land_capitol_threatened(nation, map, diplomacy, nations, military_units, navy)
+        || navy_capitol_threatened(nation, map, ocean, technology, diplomacy, navy)
+}
+
+pub(crate) fn land_capitol_threatened(
+    nation: MajorNationId,
+    map: &MapMgr,
+    diplomacy: &DiplomacyState,
+    nations: &Nations,
+    military_units: &MilitaryUnits,
+    navy: &Navy,
+) -> bool {
+    let Some(capitol) = capitol_province(nation.nation(), map, nations) else {
+        return false;
+    };
+    stationed_unit_scores(capitol, military_units).similarity(TACTICAL_COMPOSITION.baseline)
+        < cross_nation_support_score(capitol, map, diplomacy, military_units, navy)
+}
+
+pub(crate) fn navy_capitol_threatened(
+    nation: MajorNationId,
+    map: &MapMgr,
+    ocean: &Ocean,
+    technology: &TechnologyState,
+    diplomacy: &DiplomacyState,
+    navy: &Navy,
+) -> bool {
+    let Some(port) = first_port_zone_for_nation(nation.nation(), map, ocean) else {
+        return false;
+    };
+    let neighbors = match &ocean.zones[usize::from(port.get())] {
+        ZoneKind::PortZone(port) => &port.zone.primary_neighbors,
+        ZoneKind::Zone(zone) => &zone.primary_neighbors,
+    };
+    let Some(&first) = neighbors.first() else {
+        return false;
+    };
+    navy_zone_similarity_score(
+        first,
+        |ship| ship.nation == nation.nation(),
+        technology,
+        navy,
+    ) < navy_zone_similarity_score(
+        first,
+        |ship| diplomacy.relationships[nation.nation()][ship.nation] == DiplomaticRelationship::War,
+        technology,
+        navy,
+    )
+}
+
+/// `TCountry::GetCapitolProvince`: the province/city record of the nation's home tile.
+pub fn capitol_province(nation: NationId, map: &MapMgr, nations: &Nations) -> Option<ProvinceId> {
+    let home = nations.home_tile(nation)?;
+    map[home].province
+}
+
+pub(crate) fn province_mission_importance_bits(
+    province: ProvinceId,
+    nation: NationId,
+    map: &MapMgr,
+    nations: &Nations,
+) -> u32 {
+    let record = &map.provinces[province];
+    let mut score = record.city_score() as f32;
+    let adjacent = record.adjacency();
+    if !adjacent.is_empty() {
+        let matches = adjacent
             .iter()
-            .any(|&tile| self.map[tile].flags.contains(TileFlags::PORT))
+            .filter(|&&neighbor| normalized_province_owner(neighbor, map, nations) == Some(nation))
+            .count();
+        score = (f64::from(record.city_score()) * (matches as f64 / adjacent.len() as f64 + 1.0))
+            as f32;
     }
+    (score / 5000.0).to_bits()
+}
+
+pub(crate) fn stationed_unit_scores(
+    province: ProvinceId,
+    military_units: &MilitaryUnits,
+) -> ActionClassScores {
+    let mut scores = ActionClassScores::default();
+    for unit in stationed_units(province, military_units) {
+        accumulate_unit_priority(unit, &mut scores, 1.0, PROVINCE_UNIT_ORDER_WEIGHT);
+    }
+    scores
+}
+
+pub(crate) fn cross_nation_support_score(
+    province: ProvinceId,
+    map: &MapMgr,
+    diplomacy: &DiplomacyState,
+    military_units: &MilitaryUnits,
+    navy: &Navy,
+) -> f32 {
+    let Some(owner) = map.provinces[province].owner() else {
+        return 0.0;
+    };
+    let mut scores = ActionClassScores::default();
+    let mut budget =
+        MajorNationTable::from_fn(|nation| invasion_capacity(nation.nation(), province, navy));
+    for candidate in ProvinceId::all() {
+        let Some(candidate_owner) = map.provinces[candidate].owner() else {
+            continue;
+        };
+        let Some(candidate_major) = MajorNationId::from_nation(candidate_owner) else {
+            continue;
+        };
+        if candidate_owner == owner
+            || diplomacy.relationships[candidate_owner][owner] != DiplomaticRelationship::War
+        {
+            continue;
+        }
+        if map.provinces[province].adjacency().contains(&candidate) {
+            for unit in stationed_units(candidate, military_units) {
+                if !unit.unit_type.is_militia_category() {
+                    accumulate_unit_priority(unit, &mut scores, 1.0, PROVINCE_UNIT_ORDER_WEIGHT);
+                }
+            }
+        } else if budget[candidate_major] > 0 && province_has_port(candidate, map) {
+            for unit in stationed_units(candidate, military_units) {
+                if unit.unit_type.is_militia_category() {
+                    continue;
+                }
+                let cost = unit.unit_type.arms_carried();
+                let remaining = &mut budget[candidate_major];
+                if cost < *remaining {
+                    accumulate_unit_priority(unit, &mut scores, 1.0, PROVINCE_UNIT_ORDER_WEIGHT);
+                    *remaining -= cost;
+                }
+            }
+        }
+    }
+    // IsCapitolThreatened inverts the fort/open-field row sense used by the
+    // tactical projection scorer: fort present uses the open-field profile.
+    let profile = if map.provinces[province].fort_level() != FortLevel::None {
+        TACTICAL_COMPOSITION.open_field
+    } else {
+        TACTICAL_COMPOSITION.fort_siege
+    };
+    scores.similarity(profile)
+}
+
+pub(crate) fn invasion_capacity(nation: NationId, province: ProvinceId, navy: &Navy) -> i32 {
+    navy.task_forces()
+        .filter(|(_, force)| {
+            force.nation == nation
+                && force.order == TaskForceOrder::Marines
+                && force.target == TaskForceTarget::Province(province)
+        })
+        .flat_map(|(_, force)| force.ship_ids())
+        .filter_map(|ship| crate::military::ship(ship, navy))
+        .map(|ship| {
+            if ship.strength > 0 {
+                NAVY_ARMS_BY_SHIP_TYPE[ship.ship_type]
+            } else {
+                0
+            }
+        })
+        .sum()
+}
+
+pub(crate) fn province_has_port(province: ProvinceId, map: &MapMgr) -> bool {
+    map.provinces[province]
+        .linked_tiles
+        .iter()
+        .any(|&tile| map[tile].flags.contains(TileFlags::PORT))
 }
 
 pub(crate) const PROVINCE_UNIT_ORDER_WEIGHT: f32 = 33.0;
@@ -845,22 +896,19 @@ impl MissionData {
     }
 }
 
-impl GameState {
-    /// Casualties, detached troops and eliminated armies must leave both the
-    /// national roster and every assignment. Preserve surviving roster order.
-    pub(crate) fn remove_military_units_where(
-        &mut self,
-        remove: impl Fn(MilitaryUnitId, &MilitaryUnitState) -> bool,
-    ) {
-        let before = self.military_units.len();
-        self.military_units.retain(|&id, unit| !remove(id, unit));
-        if self.military_units.len() == before {
-            return;
-        }
-        release_from_army_missions(&mut self.missions, |id| {
-            !self.military_units.contains_key(&id)
-        });
+/// Casualties, detached troops and eliminated armies must leave both the
+/// national roster and every assignment. Preserve surviving roster order.
+pub(crate) fn remove_military_units_where(
+    remove: impl Fn(MilitaryUnitId, &MilitaryUnitState) -> bool,
+    military_units: &mut MilitaryUnits,
+    missions: &mut Missions,
+) {
+    let before = military_units.len();
+    military_units.retain(|&id, unit| !remove(id, unit));
+    if military_units.len() == before {
+        return;
     }
+    release_from_army_missions(missions, |id| !military_units.contains_key(&id));
 }
 
 /// Take units off every army assignment, keeping the order of the others.

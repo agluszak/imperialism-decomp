@@ -1,13 +1,21 @@
 //! Retail `TSimMgr::DoTrade` as a resumable trade-phase continuation.
 
-mod advice;
-mod ai_bids;
-mod ai_replies;
-mod bids;
-mod deals;
-mod prepare;
+pub(crate) mod advice;
+pub(crate) mod ai_bids;
+pub(crate) mod ai_replies;
+pub(crate) mod bids;
+pub(crate) mod deals;
+pub(crate) mod prepare;
 
+use crate::diplomacy_phase::{at_war, select_priority_nations_for_minor_relations};
 use crate::market::all_trade_commodities;
+use crate::military_phase::nation_is_eligible_for_optional_phase;
+use crate::trade_phase::bids::{set_minors_trade_bids, tally_major_trade_bids};
+use crate::trade_phase::deals::{
+    amount_unsold, calculate_deal_order, end_trade_offers, set_deal_results,
+    settle_or_block_trade_offer,
+};
+use crate::trade_phase::prepare::prepare_nations_for_trade;
 use crate::*;
 pub use advice::TradeAdvice;
 use serde::{Deserialize, Serialize};
@@ -151,288 +159,383 @@ pub struct TradeSession {
 /// At the Offer Sheet, C++ reports the pending offer, cursor and first category's
 /// ranked deals in the operation result. Its post-state save omits the session.
 #[cfg(feature = "oracle")]
-pub fn take_first_category_deals(state: &mut GameState) -> Vec<RankedDeal> {
-    let TurnContinuation::Trade(session) = &mut state.continuation else {
+pub fn take_first_category_deals(continuation: &mut TurnContinuation) -> Vec<RankedDeal> {
+    let TurnContinuation::Trade(session) = continuation else {
         panic!("expected an Offer Sheet interruption");
     };
     let deals = std::mem::take(&mut session.phase.deals[DEAL_CATEGORY_ORDER[0]]);
-    state.continuation = TurnContinuation::None;
+    *continuation = TurnContinuation::None;
     deals
 }
 
-impl GameState {
-    /// Starts retail `TSimMgr::DoTrade` through `TTradeMgr::StartDeals`.
-    ///
-    /// Human buyers still in the market return [`TradeProgress::Offer`] instead of
-    /// settling. The following civilian phase is not started.
-    pub fn begin_trade_phase(&mut self) -> TradeProgress {
-        self.select_priority_nations_for_minor_relations();
-        let mut phase = Box::<TradePhase>::default();
-        self.initialize_deal_books();
-        self.reset_market_rows();
-        self.prepare_nations_for_trade(&mut phase);
-        self.set_minors_trade_bids(&phase);
-        self.tally_major_trade_bids();
-        self.market.recalculate_prices();
-        self.calculate_deal_order(&mut phase);
-        phase.skip_empty_categories();
-        self.continue_trade_deals(phase)
-    }
+/// Starts retail `TSimMgr::DoTrade` through `TTradeMgr::StartDeals`.
+///
+/// Human buyers still in the market return [`TradeProgress::Offer`] instead of
+/// settling. The following civilian phase is not started.
+pub fn begin_trade_phase(
+    turn: &TurnState,
+    map: &mut MapMgr,
+    ocean: &Ocean,
+    rng: &mut RngState,
+    market: &mut TradeMarketState,
+    technology: &TechnologyState,
+    diplomacy: &mut DiplomacyState,
+    nations: &mut Nations,
+    military_units: &mut MilitaryUnits,
+    civilian_units: &mut CivilianUnits,
+    pending: &mut PendingWorkState,
+    continuation: &mut TurnContinuation,
+) -> TradeProgress {
+    select_priority_nations_for_minor_relations(
+        turn,
+        map,
+        ocean,
+        rng,
+        diplomacy,
+        nations,
+        military_units,
+        civilian_units,
+        pending,
+    );
+    let mut phase = Box::<TradePhase>::default();
+    initialize_deal_books(nations);
+    reset_market_rows(market);
+    prepare_nations_for_trade(
+        &mut phase, turn, map, rng, market, technology, diplomacy, nations,
+    );
+    set_minors_trade_bids(&phase, turn, rng, market, nations);
+    tally_major_trade_bids(turn, rng, market, diplomacy, nations, pending);
+    market.recalculate_prices();
+    calculate_deal_order(&mut phase, market, diplomacy, nations);
+    phase.skip_empty_categories();
+    continue_trade_deals(
+        phase,
+        rng,
+        market,
+        technology,
+        diplomacy,
+        nations,
+        continuation,
+    )
+}
 
-    /// Applies the player's Offer Sheet answer and resumes `TTradeMgr::NextTradeDeal`.
-    ///
-    /// `amount` is the purchased quantity (`0` rejects). `stop_buying` is the `nomo`
-    /// checkbox and becomes `SetDealResults` shortfall.
-    pub fn reply_to_trade_offer(&mut self, amount: i16, stop_buying: bool) -> TradeProgress {
-        let TradeSession { mut phase, pending } = match std::mem::take(&mut self.continuation) {
-            TurnContinuation::Trade(session) => session,
-            other => {
-                self.continuation = other;
-                panic!("Offer Sheet reply requires an active trade session");
-            }
-        };
-        self.set_deal_results(
-            pending.buyer,
-            pending.seller,
-            amount,
-            pending.price,
-            pending.commodity,
-            stop_buying,
-            &mut phase,
-        );
-        self.continue_trade_deals(phase)
-    }
+/// Applies the player's Offer Sheet answer and resumes `TTradeMgr::NextTradeDeal`.
+///
+/// `amount` is the purchased quantity (`0` rejects). `stop_buying` is the `nomo`
+/// checkbox and becomes `SetDealResults` shortfall.
+pub fn reply_to_trade_offer(
+    amount: i16,
+    stop_buying: bool,
+    rng: &mut RngState,
+    market: &mut TradeMarketState,
+    technology: &TechnologyState,
+    diplomacy: &mut DiplomacyState,
+    nations: &mut Nations,
+    continuation: &mut TurnContinuation,
+) -> TradeProgress {
+    let TradeSession { mut phase, pending } = match std::mem::take(continuation) {
+        TurnContinuation::Trade(session) => session,
+        other => {
+            *continuation = other;
+            panic!("Offer Sheet reply requires an active trade session");
+        }
+    };
+    set_deal_results(
+        pending.buyer,
+        pending.seller,
+        amount,
+        pending.price,
+        pending.commodity,
+        stop_buying,
+        &mut phase,
+        rng,
+        diplomacy,
+        nations,
+    );
+    continue_trade_deals(
+        phase,
+        rng,
+        market,
+        technology,
+        diplomacy,
+        nations,
+        continuation,
+    )
+}
 
-    /// The offer desk shows every ranked bidder, including buyers still
-    /// waiting for their turn. Browsing does not consume the active offer.
-    pub(crate) fn active_trade_ranking(&self, commodity: TradeCommodity) -> Option<&[RankedDeal]> {
-        match &self.continuation {
-            TurnContinuation::Trade(session) => Some(&session.phase.deals[commodity]),
-            _ => None,
+/// The offer desk shows every ranked bidder, including buyers still
+/// waiting for their turn. Browsing does not consume the active offer.
+pub(crate) fn active_trade_ranking(
+    commodity: TradeCommodity,
+    continuation: &TurnContinuation,
+) -> Option<&[RankedDeal]> {
+    match continuation {
+        TurnContinuation::Trade(session) => Some(&session.phase.deals[commodity]),
+        _ => None,
+    }
+}
+
+pub fn pending_trade_offer(continuation: &TurnContinuation) -> Option<PendingTradeOffer> {
+    match continuation {
+        TurnContinuation::Trade(session) => Some(session.pending),
+        _ => None,
+    }
+}
+
+pub fn pending_trade_offer_cursor(continuation: &TurnContinuation) -> Option<(usize, usize)> {
+    let TurnContinuation::Trade(session) = continuation else {
+        return None;
+    };
+    let phase = &session.phase;
+    // Retail reports a zero-based category and a one-based entry ordinal.
+    (phase.category_index < DEAL_CATEGORY_ORDER.len())
+        .then_some((phase.category_index, phase.entry_index + 1))
+}
+
+fn continue_trade_deals(
+    mut phase: Box<TradePhase>,
+    rng: &mut RngState,
+    market: &mut TradeMarketState,
+    technology: &TechnologyState,
+    diplomacy: &mut DiplomacyState,
+    nations: &mut Nations,
+    continuation: &mut TurnContinuation,
+) -> TradeProgress {
+    while let Some((commodity, deal)) = phase.next_deal() {
+        let mut transfer = amount_unsold(deal.seller, commodity.resource(), nations);
+        if let Some(seller_major) = MajorNationId::from_nation(deal.seller)
+            && MajorNationId::from_nation(deal.buyer).is_none()
+        {
+            transfer = transfer.min(available_merchant(seller_major, nations));
+        }
+        if transfer > 0
+            && let Some(pending) = settle_or_block_trade_offer(
+                &mut phase,
+                deal.buyer,
+                deal.seller,
+                transfer,
+                deal.price as i16,
+                commodity,
+                rng,
+                market,
+                technology,
+                diplomacy,
+                nations,
+            )
+        {
+            *continuation = TurnContinuation::Trade(TradeSession { phase, pending });
+            return TradeProgress::Offer(pending);
         }
     }
+    end_trade_offers(market, nations);
+    TradeProgress::Complete
+}
 
-    pub fn pending_trade_offer(&self) -> Option<PendingTradeOffer> {
-        match &self.continuation {
-            TurnContinuation::Trade(session) => Some(session.pending),
-            _ => None,
-        }
+fn initialize_deal_books(nations: &mut Nations) {
+    for major in nations.majors.values_mut() {
+        major.economy.deal_book = TradeCommodityTable::default();
     }
+}
 
-    pub fn pending_trade_offer_cursor(&self) -> Option<(usize, usize)> {
-        let TurnContinuation::Trade(session) = &self.continuation else {
-            return None;
-        };
-        let phase = &session.phase;
-        // Retail reports a zero-based category and a one-based entry ordinal.
-        (phase.category_index < DEAL_CATEGORY_ORDER.len())
-            .then_some((phase.category_index, phase.entry_index + 1))
+fn reset_market_rows(market: &mut TradeMarketState) {
+    for commodity in all_trade_commodities() {
+        let row = &mut market.rows[commodity];
+        row.request_count = 0;
+        row.offer_count = 0;
+        row.amount_offered = 0;
+        row.adjusted_offer_count = 0.0;
+        row.current_offer_by_nation = NationTable::from_array([0; NATION_COUNT]);
+        row.accumulated_offer_by_nation = NationTable::from_array([0; NATION_COUNT]);
     }
+}
 
-    fn continue_trade_deals(&mut self, mut phase: Box<TradePhase>) -> TradeProgress {
-        while let Some((commodity, deal)) = phase.next_deal() {
-            let mut transfer = self.amount_unsold(deal.seller, commodity.resource());
-            if let Some(seller_major) = MajorNationId::from_nation(deal.seller)
-                && MajorNationId::from_nation(deal.buyer).is_none()
-            {
-                transfer = transfer.min(self.available_merchant(seller_major));
-            }
-            if transfer > 0
-                && let Some(pending) = self.settle_or_block_trade_offer(
-                    &mut phase,
-                    deal.buyer,
-                    deal.seller,
-                    transfer,
-                    deal.price as i16,
-                    commodity,
-                )
-            {
-                self.continuation = TurnContinuation::Trade(TradeSession { phase, pending });
-                return TradeProgress::Offer(pending);
-            }
-        }
-        self.end_trade_offers();
-        TradeProgress::Complete
+fn is_human(nation: MajorNationId, nations: &Nations) -> bool {
+    nations.majors[&nation].economy.diplomacy_eligible
+}
+
+fn city_stock(nation: MajorNationId, resource: ResourceKind, nations: &Nations) -> i16 {
+    nations.majors[&nation].city.stockpile[resource]
+}
+
+fn trade_offer_cap(nation: MajorNationId, nations: &Nations) -> i16 {
+    nations.majors[&nation].economy.capacities.trade_offer
+}
+
+fn available_merchant(nation: MajorNationId, nations: &Nations) -> i16 {
+    nations.majors[&nation]
+        .economy
+        .capacities
+        .available_merchant
+}
+
+fn foreign_trade(nation: MajorNationId, nations: &Nations) -> &ForeignTradeState {
+    &nations.majors[&nation].economy.foreign_trade
+}
+
+fn foreign_trade_mut(nation: MajorNationId, nations: &mut Nations) -> &mut ForeignTradeState {
+    &mut nations.majors[&nation].economy.foreign_trade
+}
+
+fn set_trade_potential(
+    nation: MajorNationId,
+    resource: ResourceKind,
+    value: i16,
+    nations: &mut Nations,
+) {
+    nations.majors[&nation]
+        .economy
+        .set_item_potential(resource, value);
+}
+
+fn nation_present(nation: NationId, nations: &Nations) -> bool {
+    nations.common(nation).is_some()
+}
+
+fn nations_at_war(
+    source: NationId,
+    target: NationId,
+    diplomacy: &DiplomacyState,
+    nations: &Nations,
+) -> bool {
+    nation_present(source, nations)
+        && nation_present(target, nations)
+        && at_war(source, target, diplomacy)
+}
+
+fn has_boycott(source: NationId, target: NationId, nations: &Nations) -> bool {
+    let source_policy = nations
+        .common(source)
+        .map(|common| common.trade_policy_by_nation[target])
+        .unwrap_or_default();
+    let target_policy = nations
+        .common(target)
+        .map(|common| common.trade_policy_by_nation[source])
+        .unwrap_or_default();
+    source_policy == TradePolicyScore::BOYCOTT || target_policy == TradePolicyScore::BOYCOTT
+}
+
+fn has_any_war(nation: NationId, diplomacy: &DiplomacyState, nations: &Nations) -> bool {
+    NationId::all().any(|target| nations_at_war(nation, target, diplomacy, nations))
+}
+
+fn has_oil(nation: MajorNationId, technology: &TechnologyState) -> bool {
+    technology.researched(nation, Technology::OilDrilling)
+}
+
+fn horse_supplier(
+    nation: MajorNationId,
+    rng: &mut RngState,
+    diplomacy: &DiplomacyState,
+    nations: &Nations,
+) -> Option<MajorNationId> {
+    let eligible = MajorNationTable::from_fn(|candidate| {
+        candidate != nation
+            && nation_is_eligible_for_optional_phase(candidate.nation(), nations)
+            && !at_war(candidate.nation(), nation.nation(), diplomacy)
+    });
+    let human = is_human(nation, nations);
+    // The human fallback retries until it finds a supplier. A war or
+    // elimination can leave no valid draw. Ministers always try up to 20.
+    if human && !MajorNationId::all().any(|slot| eligible[slot]) {
+        return None;
     }
-
-    fn initialize_deal_books(&mut self) {
-        for major in self.nations.majors.values_mut() {
-            major.economy.deal_book = TradeCommodityTable::default();
-        }
+    let mut draws = std::iter::repeat_with(|| {
+        MajorNationId::new((rng.next_crt_rand() % MAJOR_NATION_COUNT as i32) as u8)
+    });
+    if human {
+        draws.find(|&slot| eligible[slot])
+    } else {
+        draws.take(20).find(|&slot| eligible[slot])
     }
+}
 
-    fn reset_market_rows(&mut self) {
-        for commodity in all_trade_commodities() {
-            let row = &mut self.market.rows[commodity];
-            row.request_count = 0;
-            row.offer_count = 0;
-            row.amount_offered = 0;
-            row.adjusted_offer_count = 0.0;
-            row.current_offer_by_nation = NationTable::from_array([0; NATION_COUNT]);
-            row.accumulated_offer_by_nation = NationTable::from_array([0; NATION_COUNT]);
-        }
+#[allow(clippy::too_many_arguments)]
+fn accept_offer(
+    buyer: MajorNationId,
+    seller: NationId,
+    amount: i16,
+    available: i16,
+    price: i16,
+    commodity: TradeCommodity,
+    shortfall_if_short: bool,
+    phase: &mut TradePhase,
+    rng: &mut RngState,
+    diplomacy: &mut DiplomacyState,
+    nations: &mut Nations,
+) -> i16 {
+    let take = amount.min(available);
+    set_deal_results(
+        buyer.nation(),
+        seller,
+        take,
+        price,
+        commodity,
+        shortfall_if_short && take < amount,
+        phase,
+        rng,
+        diplomacy,
+        nations,
+    );
+    take
+}
+
+fn enable_partner_split(
+    buyer: MajorNationId,
+    commodity: TradePartnerCommodity,
+    split: i16,
+    nations: &mut Nations,
+) -> bool {
+    let trade = foreign_trade_mut(buyer, nations);
+    if !trade.trade_partner_enabled[commodity] {
+        return false;
     }
+    trade.capability_flag_16 = split;
+    trade.trade_partner_enabled[commodity] = false;
+    true
+}
 
-    fn is_human(&self, nation: MajorNationId) -> bool {
-        self.nations.majors[&nation].economy.diplomacy_eligible
-    }
-
-    fn city_stock(&self, nation: MajorNationId, resource: ResourceKind) -> i16 {
-        self.nations.majors[&nation].city.stockpile[resource]
-    }
-
-    fn trade_offer_cap(&self, nation: MajorNationId) -> i16 {
-        self.nations.majors[&nation].economy.capacities.trade_offer
-    }
-
-    fn available_merchant(&self, nation: MajorNationId) -> i16 {
-        self.nations.majors[&nation]
-            .economy
-            .capacities
-            .available_merchant
-    }
-
-    fn foreign_trade(&self, nation: MajorNationId) -> &ForeignTradeState {
-        &self.nations.majors[&nation].economy.foreign_trade
-    }
-
-    fn foreign_trade_mut(&mut self, nation: MajorNationId) -> &mut ForeignTradeState {
-        &mut self.nations.majors[&nation].economy.foreign_trade
-    }
-
-    fn set_trade_potential(&mut self, nation: MajorNationId, resource: ResourceKind, value: i16) {
-        self.nations.majors[&nation]
-            .economy
-            .set_item_potential(resource, value);
-    }
-
-    fn nation_present(&self, nation: NationId) -> bool {
-        self.nations.common(nation).is_some()
-    }
-
-    fn nations_at_war(&self, source: NationId, target: NationId) -> bool {
-        self.nation_present(source) && self.nation_present(target) && self.at_war(source, target)
-    }
-
-    fn has_boycott(&self, source: NationId, target: NationId) -> bool {
-        let source_policy = self
-            .nations
-            .common(source)
-            .map(|common| common.trade_policy_by_nation[target])
-            .unwrap_or_default();
-        let target_policy = self
-            .nations
-            .common(target)
-            .map(|common| common.trade_policy_by_nation[source])
-            .unwrap_or_default();
-        source_policy == TradePolicyScore::BOYCOTT || target_policy == TradePolicyScore::BOYCOTT
-    }
-
-    fn has_any_war(&self, nation: NationId) -> bool {
-        NationId::all().any(|target| self.nations_at_war(nation, target))
-    }
-
-    fn has_oil(&self, nation: MajorNationId) -> bool {
-        self.technology.researched(nation, Technology::OilDrilling)
-    }
-
-    fn horse_supplier(&mut self, nation: MajorNationId) -> Option<MajorNationId> {
-        let eligible = MajorNationTable::from_fn(|candidate| {
-            candidate != nation
-                && self.nation_is_eligible_for_optional_phase(candidate.nation())
-                && !self.at_war(candidate.nation(), nation.nation())
-        });
-        let human = self.is_human(nation);
-        // The human fallback retries until it finds a supplier. A war or
-        // elimination can leave no valid draw. Ministers always try up to 20.
-        if human && !MajorNationId::all().any(|slot| eligible[slot]) {
-            return None;
-        }
-        let mut draws = std::iter::repeat_with(|| {
-            MajorNationId::new((self.rng.next_crt_rand() % MAJOR_NATION_COUNT as i32) as u8)
-        });
-        if human {
-            draws.find(|&slot| eligible[slot])
-        } else {
-            draws.take(20).find(|&slot| eligible[slot])
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn accept_offer(
-        &mut self,
-        buyer: MajorNationId,
-        seller: NationId,
-        amount: i16,
-        available: i16,
-        price: i16,
-        commodity: TradeCommodity,
-        shortfall_if_short: bool,
-        phase: &mut TradePhase,
-    ) -> i16 {
-        let take = amount.min(available);
-        self.set_deal_results(
+#[allow(clippy::too_many_arguments)]
+fn accept_from_capability_flag(
+    buyer: MajorNationId,
+    seller: NationId,
+    amount: i16,
+    price: i16,
+    commodity: TradeCommodity,
+    shortfall_if_short: bool,
+    phase: &mut TradePhase,
+    rng: &mut RngState,
+    diplomacy: &mut DiplomacyState,
+    nations: &mut Nations,
+) {
+    let available = foreign_trade(buyer, nations).capability_flag_16;
+    if available >= amount {
+        set_deal_results(
             buyer.nation(),
             seller,
-            take,
+            amount,
             price,
             commodity,
-            shortfall_if_short && take < amount,
+            false,
             phase,
+            rng,
+            diplomacy,
+            nations,
         );
-        take
-    }
-
-    fn enable_partner_split(
-        &mut self,
-        buyer: MajorNationId,
-        commodity: TradePartnerCommodity,
-        split: i16,
-    ) -> bool {
-        let trade = self.foreign_trade_mut(buyer);
-        if !trade.trade_partner_enabled[commodity] {
-            return false;
-        }
-        trade.capability_flag_16 = split;
-        trade.trade_partner_enabled[commodity] = false;
-        true
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn accept_from_capability_flag(
-        &mut self,
-        buyer: MajorNationId,
-        seller: NationId,
-        amount: i16,
-        price: i16,
-        commodity: TradeCommodity,
-        shortfall_if_short: bool,
-        phase: &mut TradePhase,
-    ) {
-        let available = self.foreign_trade(buyer).capability_flag_16;
-        if available >= amount {
-            self.set_deal_results(
-                buyer.nation(),
-                seller,
-                amount,
-                price,
-                commodity,
-                false,
-                phase,
-            );
-            self.foreign_trade_mut(buyer).capability_flag_16 -= amount;
-        } else {
-            self.set_deal_results(
-                buyer.nation(),
-                seller,
-                available,
-                price,
-                commodity,
-                shortfall_if_short,
-                phase,
-            );
-            self.foreign_trade_mut(buyer).capability_flag_16 = 0;
-        }
+        foreign_trade_mut(buyer, nations).capability_flag_16 -= amount;
+    } else {
+        set_deal_results(
+            buyer.nation(),
+            seller,
+            available,
+            price,
+            commodity,
+            shortfall_if_short,
+            phase,
+            rng,
+            diplomacy,
+            nations,
+        );
+        foreign_trade_mut(buyer, nations).capability_flag_16 = 0;
     }
 }
 
@@ -556,7 +659,13 @@ pub(super) fn compare_relationship(a_key: i16, b_key: i16, rng: &mut RngState) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::deal_book::deal_book_category;
+    use crate::territory::set_country_status;
     use crate::test_support::game_state;
+    use crate::trade_phase::ai_bids::do_usual_subsidy_rule;
+    use crate::trade_phase::ai_replies::ai_reply_to_trade_offer;
+    use crate::trade_phase::bids::assign_fallback_trade_offers;
+    use crate::turn_tail::do_elimination_phase;
 
     #[test]
     fn oil_drilling_inserts_a_subsidy_roll_before_horses() {
@@ -575,7 +684,13 @@ mod tests {
             state.market.rows[TradeCommodity::Horses].price = 225;
             // Draw six is 24 and draw seven is 78 after taking the remainder.
             state.rng.seed_crt(1);
-            state.do_usual_subsidy_rule(seller);
+            do_usual_subsidy_rule(
+                seller,
+                &mut state.rng,
+                &state.market,
+                &state.technology,
+                &mut state.nations,
+            );
             let offers = &state.nations.major(seller).economy.item_potentials;
             assert_eq!(offers[ResourceKind::Oil], if researched { 4 } else { 0 });
             assert_eq!(offers[ResourceKind::Horses], if researched { 0 } else { 3 });
@@ -597,13 +712,18 @@ mod tests {
         economy.foreign_minister_personality = ForeignMinisterPersonality::Bill;
         economy.capacities.available_merchant = 2;
         for (seller, amount) in [(17, 1), (19, 11)] {
-            state.ai_reply_to_trade_offer(
+            ai_reply_to_trade_offer(
                 buyer,
                 NationId::new(seller),
                 amount,
                 101,
                 TradeCommodity::Timber,
                 &mut phase,
+                &mut state.rng,
+                &state.market,
+                &state.technology,
+                &mut state.diplomacy,
+                &mut state.nations,
             );
             let economy = &state.nations.major(buyer).economy;
             assert_eq!(economy.purchased_items_by_resource[ResourceKind::Timber], 1);
@@ -630,16 +750,21 @@ mod tests {
                 TradeCommodity::Iron,
                 TradeCommodity::Steel,
             ] {
-                state.ai_reply_to_trade_offer(
+                ai_reply_to_trade_offer(
                     buyer,
                     NationId::new(17),
                     1,
                     101,
                     commodity,
                     &mut phase,
+                    &mut state.rng,
+                    &state.market,
+                    &state.technology,
+                    &mut state.diplomacy,
+                    &mut state.nations,
                 );
             }
-            let enabled = &state.foreign_trade(buyer).trade_partner_enabled;
+            let enabled = &foreign_trade(buyer, &state.nations).trade_partner_enabled;
             assert_eq!(enabled[TradePartnerCommodity::Cotton], advanced);
             assert_eq!(enabled[TradePartnerCommodity::Iron], !advanced);
             assert_eq!(
@@ -691,7 +816,7 @@ mod tests {
         city.ship_order_count_by_type[ShipType::Freighter] = 1;
     }
 
-    fn human_clothing_offer_state() -> GameState {
+    fn human_clothing_offer_state() -> GameSnapshot {
         let mut state = game_state();
         let buyer = MajorNationId::new(0);
         let seller = MajorNationId::new(1);
@@ -718,16 +843,50 @@ mod tests {
         let buyer = MajorNationId::new(0);
         let seller = MajorNationId::new(1);
         let mut state = human_clothing_offer_state();
-        state.set_country_status(
+        set_country_status(
             seller.nation(),
             CountryStatus::ProtectorateOf(buyer.nation()),
+            &mut state.nations,
         );
         let mut colony = state.clone();
-        colony.set_country_status(seller.nation(), CountryStatus::ColonyOf(buyer.nation()));
+        set_country_status(
+            seller.nation(),
+            CountryStatus::ColonyOf(buyer.nation()),
+            &mut colony.nations,
+        );
         assert_eq!(state.nations.independent_major_count(), 6);
         assert_eq!(colony.nations.independent_major_count(), 6);
-        assert_eq!(state.begin_trade_phase(), TradeProgress::Complete);
-        let TradeProgress::Offer(offer) = colony.begin_trade_phase() else {
+        assert_eq!(
+            begin_trade_phase(
+                &state.turn,
+                &mut state.map,
+                &state.ocean,
+                &mut state.rng,
+                &mut state.market,
+                &state.technology,
+                &mut state.diplomacy,
+                &mut state.nations,
+                &mut state.military_units,
+                &mut state.civilian_units,
+                &mut state.pending,
+                &mut state.continuation
+            ),
+            TradeProgress::Complete
+        );
+        let TradeProgress::Offer(offer) = begin_trade_phase(
+            &colony.turn,
+            &mut colony.map,
+            &colony.ocean,
+            &mut colony.rng,
+            &mut colony.market,
+            &colony.technology,
+            &mut colony.diplomacy,
+            &mut colony.nations,
+            &mut colony.military_units,
+            &mut colony.civilian_units,
+            &mut colony.pending,
+            &mut colony.continuation,
+        ) else {
             panic!("colony should offer clothing");
         };
         assert_eq!(offer.seller, seller.nation());
@@ -744,12 +903,21 @@ mod tests {
         state.diplomacy.relationships[rival.nation()][buyer.nation()] = DiplomaticRelationship::War;
         let mut expected = state.rng;
         state.nations.major_mut(buyer).economy.item_potentials[ResourceKind::Horses] = -1;
-        state.assign_fallback_trade_offers(buyer);
+        assign_fallback_trade_offers(
+            buyer,
+            &mut state.rng,
+            &state.diplomacy,
+            &mut state.nations,
+            &mut state.pending,
+        );
         assert_eq!(state.rng, expected);
         assert!(state.pending.newspaper_events.is_empty());
 
         state.nations.major_mut(buyer).economy.diplomacy_eligible = false;
-        assert_eq!(state.horse_supplier(buyer), None);
+        assert_eq!(
+            horse_supplier(buyer, &mut state.rng, &state.diplomacy, &state.nations),
+            None
+        );
         for _ in 0..20 {
             expected.next_crt_rand();
         }
@@ -759,14 +927,30 @@ mod tests {
             DiplomaticRelationship::Peace;
         state.nations.major_mut(buyer).economy.diplomacy_eligible = true;
         while expected.next_crt_rand() % 7 != i32::from(rival.get()) {}
-        assert_eq!(state.horse_supplier(buyer), Some(rival));
+        assert_eq!(
+            horse_supplier(buyer, &mut state.rng, &state.diplomacy, &state.nations),
+            Some(rival)
+        );
         assert_eq!(state.rng, expected);
     }
 
     #[test]
     fn begin_trade_phase_interrupts_for_a_human_buyer() {
         let mut state = human_clothing_offer_state();
-        let progress = state.begin_trade_phase();
+        let progress = begin_trade_phase(
+            &state.turn,
+            &mut state.map,
+            &state.ocean,
+            &mut state.rng,
+            &mut state.market,
+            &state.technology,
+            &mut state.diplomacy,
+            &mut state.nations,
+            &mut state.military_units,
+            &mut state.civilian_units,
+            &mut state.pending,
+            &mut state.continuation,
+        );
         let TradeProgress::Offer(offer) = progress else {
             panic!("human buyer must be interrupted by the Offer Sheet, got {progress:?}");
         };
@@ -774,7 +958,7 @@ mod tests {
         assert_eq!(offer.seller, NationId::new(1));
         assert_eq!(offer.commodity, TradeCommodity::Clothing);
         assert!(offer.amount > 0);
-        assert_eq!(state.pending_trade_offer(), Some(offer));
+        assert_eq!(pending_trade_offer(&state.continuation), Some(offer));
         assert_eq!(
             state.nations.majors[&MajorNationId::new(0)]
                 .economy
@@ -786,7 +970,20 @@ mod tests {
     #[test]
     fn pending_offer_book_preserves_ranked_bidders_and_the_trade_cursor() {
         let mut state = human_clothing_offer_state();
-        let TradeProgress::Offer(offer) = state.begin_trade_phase() else {
+        let TradeProgress::Offer(offer) = begin_trade_phase(
+            &state.turn,
+            &mut state.map,
+            &state.ocean,
+            &mut state.rng,
+            &mut state.market,
+            &state.technology,
+            &mut state.diplomacy,
+            &mut state.nations,
+            &mut state.military_units,
+            &mut state.civilian_units,
+            &mut state.pending,
+            &mut state.continuation,
+        ) else {
             panic!("expected an offer");
         };
         let TurnContinuation::Trade(session) = &mut state.continuation else {
@@ -809,7 +1006,13 @@ mod tests {
             },
         );
         let previous = state.clone();
-        let category = state.deal_book_category(MajorNationId::new(0), offer.commodity);
+        let category = deal_book_category(
+            MajorNationId::new(0),
+            offer.commodity,
+            &state.market,
+            &state.nations,
+            &state.continuation,
+        );
         let row = category
             .offers
             .iter()
@@ -823,12 +1026,28 @@ mod tests {
     #[cfg(feature = "oracle")]
     fn offer_sheet_projection_retains_ranked_deals_and_only_removes_the_session() {
         let mut state = human_clothing_offer_state();
-        assert!(matches!(state.begin_trade_phase(), TradeProgress::Offer(_)));
+        assert!(matches!(
+            begin_trade_phase(
+                &state.turn,
+                &mut state.map,
+                &state.ocean,
+                &mut state.rng,
+                &mut state.market,
+                &state.technology,
+                &mut state.diplomacy,
+                &mut state.nations,
+                &mut state.military_units,
+                &mut state.civilian_units,
+                &mut state.pending,
+                &mut state.continuation
+            ),
+            TradeProgress::Offer(_)
+        ));
         let mut expected = state.clone();
         let TurnContinuation::Trade(session) = std::mem::take(&mut expected.continuation) else {
             panic!("expected a trade session");
         };
-        let deals = take_first_category_deals(&mut state);
+        let deals = take_first_category_deals(&mut state.continuation);
         assert!(!deals.is_empty());
         assert_eq!(deals, session.phase.deals[TradeCommodity::Clothing]);
         assert_eq!(state, expected);
@@ -838,11 +1057,33 @@ mod tests {
     fn trade_skips_eliminated_nations_during_setup_and_settlement() {
         let mut state = human_clothing_offer_state();
         state.nations.remove_major(MajorNationId::new(6));
-        let TradeProgress::Offer(offer) = state.begin_trade_phase() else {
+        let TradeProgress::Offer(offer) = begin_trade_phase(
+            &state.turn,
+            &mut state.map,
+            &state.ocean,
+            &mut state.rng,
+            &mut state.market,
+            &state.technology,
+            &mut state.diplomacy,
+            &mut state.nations,
+            &mut state.military_units,
+            &mut state.civilian_units,
+            &mut state.pending,
+            &mut state.continuation,
+        ) else {
             panic!("expected clothing offer");
         };
         assert_eq!(
-            state.reply_to_trade_offer(offer.amount, false),
+            reply_to_trade_offer(
+                offer.amount,
+                false,
+                &mut state.rng,
+                &mut state.market,
+                &state.technology,
+                &mut state.diplomacy,
+                &mut state.nations,
+                &mut state.continuation
+            ),
             TradeProgress::Complete
         );
     }
@@ -887,9 +1128,25 @@ mod tests {
         seed_merchant_capacity(&mut player.city);
         player.economy.remembered_trade_offers_by_resource[ResourceKind::Coal] = -1;
 
-        assert_eq!(state.do_elimination_phase(), EliminationOutcome::Continue);
+        assert_eq!(
+            state.run(do_elimination_phase),
+            EliminationOutcome::Continue
+        );
         assert!(!state.nations.major_is_present(eliminated));
-        let TradeProgress::Offer(offer) = state.begin_trade_phase() else {
+        let TradeProgress::Offer(offer) = begin_trade_phase(
+            &state.turn,
+            &mut state.map,
+            &state.ocean,
+            &mut state.rng,
+            &mut state.market,
+            &state.technology,
+            &mut state.diplomacy,
+            &mut state.nations,
+            &mut state.military_units,
+            &mut state.civilian_units,
+            &mut state.pending,
+            &mut state.continuation,
+        ) else {
             panic!("expected the minor's coal offer");
         };
         assert_eq!(offer.commodity, TradeCommodity::Coal);
@@ -899,7 +1156,16 @@ mod tests {
             4
         );
         assert_eq!(
-            state.reply_to_trade_offer(offer.amount, false),
+            reply_to_trade_offer(
+                offer.amount,
+                false,
+                &mut state.rng,
+                &mut state.market,
+                &state.technology,
+                &mut state.diplomacy,
+                &mut state.nations,
+                &mut state.continuation
+            ),
             TradeProgress::Complete
         );
         let payments = &state
@@ -918,14 +1184,36 @@ mod tests {
     #[test]
     fn rejecting_a_human_offer_resumes_and_can_complete() {
         let mut state = human_clothing_offer_state();
-        let TradeProgress::Offer(_) = state.begin_trade_phase() else {
+        let TradeProgress::Offer(_) = begin_trade_phase(
+            &state.turn,
+            &mut state.map,
+            &state.ocean,
+            &mut state.rng,
+            &mut state.market,
+            &state.technology,
+            &mut state.diplomacy,
+            &mut state.nations,
+            &mut state.military_units,
+            &mut state.civilian_units,
+            &mut state.pending,
+            &mut state.continuation,
+        ) else {
             panic!("expected a pending human offer");
         };
         assert_eq!(
-            state.reply_to_trade_offer(0, false),
+            reply_to_trade_offer(
+                0,
+                false,
+                &mut state.rng,
+                &mut state.market,
+                &state.technology,
+                &mut state.diplomacy,
+                &mut state.nations,
+                &mut state.continuation
+            ),
             TradeProgress::Complete
         );
-        assert_eq!(state.pending_trade_offer(), None);
+        assert_eq!(pending_trade_offer(&state.continuation), None);
         assert!(!matches!(
             state.continuation,
             crate::turn_flow::TurnContinuation::Trade(_)
@@ -941,14 +1229,36 @@ mod tests {
     #[test]
     fn accepting_the_posed_amount_settles_then_completes() {
         let mut state = human_clothing_offer_state();
-        let TradeProgress::Offer(offer) = state.begin_trade_phase() else {
+        let TradeProgress::Offer(offer) = begin_trade_phase(
+            &state.turn,
+            &mut state.map,
+            &state.ocean,
+            &mut state.rng,
+            &mut state.market,
+            &state.technology,
+            &mut state.diplomacy,
+            &mut state.nations,
+            &mut state.military_units,
+            &mut state.civilian_units,
+            &mut state.pending,
+            &mut state.continuation,
+        ) else {
             panic!("expected a pending human offer");
         };
         assert_eq!(
-            state.reply_to_trade_offer(offer.amount, false),
+            reply_to_trade_offer(
+                offer.amount,
+                false,
+                &mut state.rng,
+                &mut state.market,
+                &state.technology,
+                &mut state.diplomacy,
+                &mut state.nations,
+                &mut state.continuation
+            ),
             TradeProgress::Complete
         );
-        assert_eq!(state.pending_trade_offer(), None);
+        assert_eq!(pending_trade_offer(&state.continuation), None);
         assert_eq!(
             state.nations.majors[&MajorNationId::new(0)]
                 .economy

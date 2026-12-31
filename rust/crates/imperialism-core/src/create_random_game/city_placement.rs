@@ -31,7 +31,7 @@ pub(super) fn place_initial_frog_cities(
             continue;
         };
         place_ai_capital(world, home, nation);
-        ensure_port_zone_for_tile(world, ocean, home, zone_status_rng);
+        ensure_fresh_port_zone(world, ocean, home, zone_status_rng);
         nations.bind_home_city_tile(nation, home);
     }
 }
@@ -55,7 +55,7 @@ pub(super) fn place_minor_homes(
             continue;
         };
         reset_tile_to_base_transport_flag(world, home);
-        ensure_port_zone_for_tile(world, ocean, home, &mut rng.zone_status);
+        ensure_fresh_port_zone(world, ocean, home, &mut rng.zone_status);
         minor.common.home_tile = Some(home);
     }
 }

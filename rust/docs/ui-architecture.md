@@ -5,7 +5,7 @@ The Rust UI follows one direction:
 ```text
 retail resource evidence -> generated Bevy scene -> bind once
                                                  -> typed interaction
-                                                 -> GameState / screen state
+                                                 -> game resources / screen state
                                                  -> presentation rendering
 ```
 
@@ -59,32 +59,37 @@ screen tree.
 
 ## State and rendering
 
-The `GameState` resource is the game in progress. Do not mirror gameplay into
-UI components. Camera, selection, window positions and other presentation
+The game in progress is a set of core resources, such as `Nations`, `MapMgr` and
+`TurnState`. Do not mirror gameplay into UI components. Camera, selection, window positions and other presentation
 state have a distinct screen-local resource/component owner. Hover, press,
 focus and slider state belong to the widget.
 
-Screens read `Res<GameState>` and redraw when it changes. An input handler
-that issues an order takes `ResMut<GameState>` and calls the core operation.
-Taking the state mutably counts as a change, so only a handler that may
-write should do it, and a system that builds or binds a view never does. If entry
-to a screen must first change the game, do it in a separate system ordered
+Systems and handlers take the resources they use, and no others. A view redraws
+when one of the resources it reads changes: name them in `game_or_view_changed`.
+An input handler that issues an order takes the resources that the core operation
+writes as `ResMut`. Taking one mutably counts as a change, so only a handler that
+may write should do it, and a system that builds or binds a view never does. If
+entry to a screen must first change the game, do it in a separate system ordered
 before them, as Trade, Diplomacy and the battle reports do.
+
+An order that can reach any part of the game takes `&mut World`. Queue it from
+the handler and show the outcome in a system that runs right after it. For the
+map, `order_from_map` does both.
 
 `TurnResponse` gives a `TurnAnswer` to the current prompt and goes where the
 turn stops next. A screen with its own pending work uses `TurnNavigation`
 directly.
 
 Do not bypass change detection or call `set_changed` in a screen. The civilian
-work animation is the exception: it draws from the random stream it shares
-with the simulation, which no view shows.
+work animation draws from the random streams that it shares with the simulation.
+They are a resource of their own, which no view shows.
 
 Give state the lifetime of its owner:
 
 - The process owns preferences, the catalog, retail assets, audio, and the few
   values retail itself never resets. Say so on the type, as `LastCityAdvice`
   and `AlternateInteriorMinister` do.
-- A game owns `GameState`, `StrategicView`, `CityWindows` and `Briefings`.
+- A game owns the core resources, `StrategicView`, `CityWindows` and `Briefings`.
   `install_session` replaces all of them. Entering the main menu ends them,
   after the last screen has closed.
 - A screen owns its entities, with their view components, and any resource it
@@ -240,8 +245,7 @@ order, so the same workers consume the same random draws at any frame rate.
 
 ## Turn prompts and modal input
 
-Core runs the whole turn. `GameState::begin_campaign` starts it and
-`GameState::answer` accepts a typed `TurnAnswer`, checks it against the pending
+Core runs the whole turn. `begin_campaign` starts it and `answer` accepts a typed `TurnAnswer`, checks it against the pending
 decision and runs to the next `TurnStop`. A battle that finishes does the same.
 Each of them takes the `TurnOptions` that retail reads from the preferences. A
 client without a screen needs nothing else, so do not add a step between two
@@ -255,7 +259,7 @@ holds the suggested name and a new edition its minister messages, so binding
 the prompt twice cannot draw twice. Core also fights the battles the player does
 not watch. Presenting a stop never changes the game.
 
-Newspaper selection happens once in `GameState::construct_newspaper_pages`.
+Newspaper selection happens once in `construct_newspaper_pages`.
 A page records the chosen row for each story. Read both text blocks from
 that row when binding the view, including when reopening a back issue.
 Several rows can have the same story ID and different text or usage history.

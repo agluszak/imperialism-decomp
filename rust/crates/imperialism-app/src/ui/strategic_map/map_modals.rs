@@ -4,24 +4,25 @@ mod civilians;
 mod garrison;
 mod roster;
 
+use crate::ui::session::{GameParts, game_changed};
+use crate::ui::strategic_map::map_interaction::{order_from_map, show_next, show_next_cycle};
 use roster::{StrengthBar, spawn_strength_bar};
 
 use super::MapInteraction;
 use crate::AppState;
 use crate::media::RetailAudioAssets;
-use crate::ui::generated;
 use crate::ui::input::{ScreenAction, bind_control_action};
 use crate::ui::linger::{bind_linger_dialog, open_linger_dialog, spawn_text_notice};
-use crate::ui::retail::resources::CivilianUnitKindRetailResources;
-use crate::ui::retail::resources::EngineerConstructionChoiceRetailResources;
-use crate::ui::retail::resources::ResourceKindRetailResources;
-use crate::ui::retail::resources::ShipTypeRetailResources;
+use crate::ui::retail::resources::{
+    CivilianUnitKindRetailResources, EngineerConstructionChoiceRetailResources,
+    ResourceKindRetailResources, ShipTypeRetailResources,
+};
 use crate::ui::retail::{RetailTextAssets, SceneParts, absolute_node as rect};
 use crate::ui::widgets::{EnabledControls, bind_paged_rows};
 use crate::ui::window::{
     DialogChoice, bind_dialog_choice, bind_modal_keys, open_dialog, window_action_scope,
 };
-use crate::ui::{RetailUiAssets, format_currency};
+use crate::ui::{RetailUiAssets, format_currency, generated};
 use bevy::ecs::system::IntoObserverSystem;
 use bevy::prelude::*;
 use bevy::ui::{InteractionDisabled, Pressed};
@@ -84,11 +85,11 @@ pub(super) fn register(app: &mut App) {
 
 // Rows display live orders and membership. A portrait press can change
 // the displayed frame without changing the game, including on release.
-fn roster_changed<Line: Component>() -> impl SystemCondition<()> {
+fn roster_changed<R: GameParts + 'static, Line: Component>() -> impl SystemCondition<()> {
     in_state(AppState::StrategicMap)
         .and_then(any_with_component::<Line>)
         .and_then(
-            resource_exists_and_changed::<GameState>
+            game_changed::<R>
                 .or_eager(any_match_filter::<Added<Line>>)
                 .or_eager(any_match_filter::<Added<Pressed>>)
                 .or_eager(any_component_removed::<Pressed>),
@@ -219,28 +220,73 @@ fn bind_disband_dialog(
     mut commands: Commands,
     scenes: SceneParts<generated::Linger2020>,
     assets: RetailTextAssets,
-    session: Res<GameState>,
+    civilian_units: Res<CivilianUnits>,
 ) {
     let linger = bind_linger_dialog(&mut commands, root, scenes.of(root));
-    let kind = session
-        .civilian_unit(unit)
+    let kind = civilian_units
+        .get(&unit)
         .expect("disband dialog retains its civilian")
         .unit_type();
     let title = assets.get_string(0x274d, 3);
     let body = assets.string(kind.disband_confirmation_string());
     linger.set_title(&mut commands, &assets, title);
     linger.set_confirmation_body(&mut commands, &assets, body);
-    commands.entity(linger.okay).observe(
-        move |_: On<DialogChoice>,
-              mut commands: Commands,
-              mut map: MapInteraction,
-              mut session: ResMut<GameState>| {
-            let from = map.selection.0;
-            if let Ok(cycle) = session.disband_civilian(from, unit) {
-                map.show_cycle(&session, &mut commands, cycle);
-            }
-        },
-    );
+    commands
+        .entity(linger.okay)
+        .observe(move |_: On<DialogChoice>, mut commands: Commands| {
+            order_from_map(
+                &mut commands,
+                move |from, world| imperialism_core::disband_civilian(from, unit, world).ok(),
+                show_next_cycle,
+            );
+        });
+}
+
+fn show_engineer_order(
+    In((unit, choice, order)): In<(
+        CivilianUnitId,
+        EngineerConstructionChoice,
+        Result<StrategicCycle, CivilianOrderRejection>,
+    )>,
+    mut map: MapInteraction,
+    turn: Res<TurnState>,
+    map_state: Res<MapMgr>,
+    ocean: Res<Ocean>,
+    technology: Res<TechnologyState>,
+    nations: Res<Nations>,
+    civilian_units: Res<CivilianUnits>,
+    navy: Res<Navy>,
+    mut commands: Commands,
+    assets: Res<crate::RetailAssetsResource>,
+    mut audio: RetailAudioAssets,
+) {
+    match order {
+        Ok(cycle) => {
+            audio.play(&mut commands, choice.confirm_sound());
+            map.show_cycle(
+                &mut commands,
+                cycle,
+                &turn,
+                &map_state,
+                &ocean,
+                &nations,
+                &civilian_units,
+                &navy,
+            );
+        }
+        Err(CivilianOrderRejection::InsufficientFunds) => {
+            let cost =
+                engineer_construction_options(unit, &map_state, &technology, &civilian_units)
+                    .into_iter()
+                    .find(|entry| entry.choice == choice)
+                    .map(|entry| entry.cost)
+                    .unwrap_or(0);
+            let body =
+                assets.fill_brackets(&assets.get_string(0x2745, 8), &[&format_currency(cost)]);
+            spawn_text_notice(&mut commands, AppState::StrategicMap, Some(""), body);
+        }
+        Err(_) => {}
+    }
 }
 
 fn bind_engineer_dialog(
@@ -248,10 +294,16 @@ fn bind_engineer_dialog(
     mut commands: Commands,
     scenes: SceneParts<generated::Mapview7200>,
     mut assets: RetailUiAssets,
-    session: Res<GameState>,
+    turn: Res<TurnState>,
+    map: Res<MapMgr>,
+    technology: Res<TechnologyState>,
+    diplomacy: Res<DiplomacyState>,
+    nations: Res<Nations>,
+    civilian_units: Res<CivilianUnits>,
+    navy: Res<Navy>,
 ) {
     let scene = scenes.of(root);
-    let state = &*session;
+
     let dialog = scene.dlog;
     let title = scene.titl;
     let (font, layout, height, _) = assets.text_style(RetailTextStylePreset::built(14, 1));
@@ -263,14 +315,23 @@ fn bind_engineer_dialog(
         height,
         color,
     ));
-    let options = state.engineer_construction_previews(unit);
-    let tile = state
-        .civilian_unit(unit)
+    let options = engineer_construction_previews(
+        unit,
+        &turn,
+        &map,
+        &technology,
+        &diplomacy,
+        &nations,
+        &civilian_units,
+        &navy,
+    );
+    let tile = civilian_units
+        .get(&unit)
         .and_then(|unit| unit.location().tile())
         .expect("engineer dialog retains its map unit");
-    let fort_level = state.map()[tile]
+    let fort_level = map[tile]
         .province
-        .map(|province| state.map().provinces[province].fort_level())
+        .map(|province| map.provinces[province].fort_level())
         .unwrap_or(FortLevel::None);
     let mut y = 40;
     for (option, yields) in options {
@@ -281,41 +342,19 @@ fn bind_engineer_dialog(
                 ImageNode::new(assets.picture(option.choice.picture())),
                 ChildOf(dialog),
             ))
-            .observe(
-                move |_: On<DialogChoice>,
-                      mut map: MapInteraction,
-                      mut session: ResMut<GameState>,
-                      mut commands: Commands,
-                      assets: Res<crate::RetailAssetsResource>,
-                      mut audio: RetailAudioAssets| {
-                    let from = map.selection.0;
-                    match session.order_engineer_construction(from, unit, option.choice) {
-                        Ok(cycle) => {
-                            audio.play(&mut commands, option.choice.confirm_sound());
-                            map.show_cycle(&session, &mut commands, cycle);
-                        }
-                        Err(CivilianOrderRejection::InsufficientFunds) => {
-                            let cost = session
-                                .engineer_construction_options(unit)
-                                .into_iter()
-                                .find(|entry| entry.choice == option.choice)
-                                .map(|entry| entry.cost)
-                                .unwrap_or(0);
-                            let body = assets.fill_brackets(
-                                &assets.get_string(0x2745, 8),
-                                &[&format_currency(cost)],
-                            );
-                            spawn_text_notice(
-                                &mut commands,
-                                AppState::StrategicMap,
-                                Some(""),
-                                body,
-                            );
-                        }
-                        Err(_) => {}
-                    }
-                },
-            )
+            .observe(move |_: On<DialogChoice>, mut commands: Commands| {
+                let choice = option.choice;
+                order_from_map(
+                    &mut commands,
+                    move |from, world| {
+                        let order = imperialism_core::order_engineer_construction(
+                            from, unit, choice, world,
+                        );
+                        Some((unit, choice, order))
+                    },
+                    show_engineer_order,
+                );
+            })
             .id();
         bind_dialog_choice(&mut commands, option_button, root);
         let (font, layout, height, _) = assets.text_style(RetailTextStylePreset::built(10, -2));
@@ -462,7 +501,7 @@ fn engineer_dialog_stacks_commodity_rows_and_overlaps_large_yields() -> anyhow::
         .unwrap(),
     );
     let mut app = test_support::retail_app(AppState::StrategicMap)?;
-    insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+    insert_game_session_world(app.world_mut(), parts.with_loaded_stacks());
     spawn_engineer_construction(&mut app.world_mut().commands(), id);
     app.world_mut().flush();
     app.update();
@@ -527,19 +566,47 @@ fn spawn_engineer_background(
     ));
 }
 
+fn show_purchase(
+    In(cycle): In<StrategicCycle>,
+    mut map: MapInteraction,
+    turn: Res<TurnState>,
+    map_state: Res<MapMgr>,
+    ocean: Res<Ocean>,
+    nations: Res<Nations>,
+    civilian_units: Res<CivilianUnits>,
+    navy: Res<Navy>,
+    mut commands: Commands,
+    mut audio: RetailAudioAssets,
+) {
+    audio.play(&mut commands, SoundId::new(0x2335));
+    map.show_cycle(
+        &mut commands,
+        cycle,
+        &turn,
+        &map_state,
+        &ocean,
+        &nations,
+        &civilian_units,
+        &navy,
+    );
+}
+
 fn bind_purchase_dialog(
     In((root, unit, tile)): In<(Entity, CivilianUnitId, TileId)>,
     mut commands: Commands,
     scenes: SceneParts<generated::Linger2020>,
     assets: RetailTextAssets,
-    session: Res<GameState>,
+    map: Res<MapMgr>,
+    market: Res<TradeMarketState>,
+    nations: Res<Nations>,
+    civilian_units: Res<CivilianUnits>,
 ) {
-    let state = &*session;
     let linger = bind_linger_dialog(&mut commands, root, scenes.of(root));
     let title = assets.get_string(0x274d, 0);
-    let city = city_name(state, tile);
-    let cost = format_currency(state.developer_tile_purchase_cost(tile));
-    let affordable = state.can_afford_developer_tile_purchase(unit, tile);
+    let city = city_name(tile, &map);
+    let cost = format_currency(developer_tile_purchase_cost(tile, &map, &market));
+    let affordable =
+        can_afford_developer_tile_purchase(unit, tile, &map, &market, &nations, &civilian_units);
     let body = assets.fill_brackets(
         &assets.get_string(0x274d, if affordable { 1 } else { 2 }),
         &[&city, &cost],
@@ -547,19 +614,17 @@ fn bind_purchase_dialog(
     linger.set_title(&mut commands, &assets, title);
     if affordable {
         linger.set_confirmation_body(&mut commands, &assets, body);
-        commands.entity(linger.okay).observe(
-            move |_: On<DialogChoice>,
-                  mut map: MapInteraction,
-                  mut session: ResMut<GameState>,
-                  mut audio: RetailAudioAssets,
-                  mut commands: Commands| {
-                let from = map.selection.0;
-                if let Ok(cycle) = session.order_developer_purchase(from, unit, tile) {
-                    audio.play(&mut commands, SoundId::new(0x2335));
-                    map.show_cycle(&session, &mut commands, cycle);
-                }
-            },
-        );
+        commands
+            .entity(linger.okay)
+            .observe(move |_: On<DialogChoice>, mut commands: Commands| {
+                order_from_map(
+                    &mut commands,
+                    move |from, world| {
+                        imperialism_core::order_developer_purchase(from, unit, tile, world).ok()
+                    },
+                    show_purchase,
+                );
+            });
     } else {
         linger.set_notice_body(&mut commands, &assets, body);
     }
@@ -604,12 +669,27 @@ fn escape_declines_an_affordable_developer_purchase() -> anyhow::Result<()> {
         )
         .unwrap(),
     );
-    let game = GameState::from_parts(parts);
+    let game = parts.with_loaded_stacks();
     assert_eq!(
-        game.civilian_tile_action(developer, target),
+        civilian_tile_action(
+            developer,
+            target,
+            &game.map,
+            &game.technology,
+            &game.diplomacy,
+            &game.nations,
+            &game.civilian_units
+        ),
         CivilianTileAction::PurchaseLand
     );
-    assert!(game.can_afford_developer_tile_purchase(developer, target));
+    assert!(can_afford_developer_tile_purchase(
+        developer,
+        target,
+        &game.map,
+        &game.market,
+        &game.nations,
+        &game.civilian_units
+    ));
 
     let mut app = test_support::retail_app(AppState::StrategicMap)?;
     insert_game_session_world(app.world_mut(), game.clone());
@@ -634,14 +714,14 @@ fn escape_declines_an_affordable_developer_purchase() -> anyhow::Result<()> {
     });
     app.update();
     assert!(app.world().get_entity(modal).is_err());
-    assert_eq!(*app.world().resource::<GameState>(), game);
+    assert_eq!(GameSnapshot::capture(app.world()), game);
     Ok(())
 }
 
-fn city_name(state: &GameState, tile: TileId) -> String {
-    state.map()[tile]
+fn city_name(tile: TileId, map: &MapMgr) -> String {
+    map[tile]
         .province
-        .map(|province| state.map().provinces[province].name.clone())
+        .map(|province| map.provinces[province].name.clone())
         .unwrap_or_default()
 }
 
@@ -650,10 +730,13 @@ fn bind_army_report(
     mut commands: Commands,
     scenes: SceneParts<generated::Mapview3100>,
     assets: RetailTextAssets,
-    session: Res<GameState>,
+    turn: Res<TurnState>,
+    map: Res<MapMgr>,
+    nations: Res<Nations>,
+    military_units: Res<MilitaryUnits>,
 ) {
     let scene = scenes.of(root);
-    let report = session.army_report_model(province);
+    let report = army_report_model(province, &turn, &map, &nations, &military_units);
     let composition = army_composition_text(&assets, &report.composition);
     let order_template = assets.get_string(0x2744, if report.owned_by_viewer { 0xa } else { 0xe });
     let orders = assets.fill_brackets(&order_template, &[&report.city_name]);
@@ -676,9 +759,13 @@ fn bind_fleet_report(
     friendly: SceneParts<generated::Mapview9474>,
     enemy: SceneParts<generated::Mapview9475>,
     assets: RetailTextAssets,
-    session: Res<GameState>,
+    turn: Res<TurnState>,
+    map: Res<MapMgr>,
+    ocean: Res<Ocean>,
+    nations: Res<Nations>,
+    navy: Res<Navy>,
 ) {
-    let Some(model) = session.fleet_report_model(kind) else {
+    let Some(model) = fleet_report_model(kind, &turn, &map, &ocean, &nations, &navy) else {
         commands.entity(root).try_despawn();
         return;
     };
@@ -722,12 +809,15 @@ fn bind_friendly_fleet_report(
     }
     let cancel = scene.canc;
     let force = report.force;
-    commands.entity(cancel).observe(
-        move |_: On<DialogChoice>, mut map: MapInteraction, mut session: ResMut<GameState>| {
-            let next = session.recall_fleet(map.selection.0, force);
-            map.show(&session, next);
-        },
-    );
+    commands
+        .entity(cancel)
+        .observe(move |_: On<DialogChoice>, mut commands: Commands| {
+            order_from_map(
+                &mut commands,
+                move |from, world| Some(imperialism_core::recall_fleet(from, force, world)),
+                show_next,
+            );
+        });
     bind_close_buttons(commands, root, scene.okay, Some(cancel));
 }
 
@@ -1146,7 +1236,7 @@ fn invasion_marker_uses_the_beachhead_report_and_target_city() -> anyhow::Result
         )
         .unwrap();
     let mut app = test_support::retail_app(AppState::StrategicMap)?;
-    insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+    insert_game_session_world(app.world_mut(), parts.with_loaded_stacks());
     spawn_fleet_report(
         &mut app.world_mut().commands(),
         FleetReportKind::Invasion { zone, force },

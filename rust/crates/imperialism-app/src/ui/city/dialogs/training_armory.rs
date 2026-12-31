@@ -1,7 +1,6 @@
 use super::*;
 use crate::ui::generated;
 use crate::ui::widgets::RetailPictureSwap;
-use imperialism_core::GameState;
 
 #[derive(Component)]
 pub(in crate::ui::city) struct ArmoryUi {
@@ -59,7 +58,8 @@ pub(in crate::ui::city) fn bind_training(
     mut commands: Commands,
     scenes: SceneParts<generated::Citydlog9209>,
     assets: RetailUiAssets,
-    session: Res<GameState>,
+    turn: Res<TurnState>,
+    nations: Res<Nations>,
 ) {
     let scene = scenes.of(root);
     bind_dialog_name(
@@ -89,7 +89,13 @@ pub(in crate::ui::city) fn bind_training(
             .insert(HoverHelpText(city_text(&assets, index)));
     }
     for (level, row) in TrainingOrderTable::from_array([scene.trai, scene.prof]) {
-        bind_order_bar(&mut commands, row, &session, CityOrderId::Training(level));
+        bind_order_bar(
+            &mut commands,
+            row,
+            CityOrderId::Training(level),
+            &turn,
+            &nations,
+        );
     }
     for control in [
         scene.pap1, scene.pap2, scene.mon1, scene.mon2, scene.untv, scene.trav,
@@ -103,11 +109,12 @@ pub(in crate::ui::city) fn bind_armory(
     mut commands: Commands,
     scenes: SceneParts<generated::Armory9208>,
     mut assets: RetailUiAssets,
-    session: Res<GameState>,
+    turn: Res<TurnState>,
+    nations: Res<Nations>,
 ) {
     let scene = scenes.of(root);
-    let nation = session.active_major_nation();
-    let city = &session.nations().major(nation).city;
+    let nation = turn.active_major_nation();
+    let city = &nations.major(nation).city;
     let normal_color = assets.palette_color(0xd2);
     let (title_font, _, title_line_height, _) = assets.text_style(ARMORY_TITLE_TEXT_STYLE);
     let (unit_font, _, unit_line_height, _) = assets.text_style(ARMORY_UNIT_TEXT_STYLE);
@@ -177,11 +184,12 @@ pub(in crate::ui::city) fn bind_armory(
 
 pub(in crate::ui::city) fn render_training(
     scene: Single<&generated::Citydlog9209>,
-    session: Res<GameState>,
+    turn: Res<TurnState>,
+    nations: Res<Nations>,
     mut ui: CityUi,
 ) {
-    let nation = session.active_major_nation();
-    let major = session.nations().major(nation);
+    let nation = turn.active_major_nation();
+    let major = nations.major(nation);
     let city = &major.city;
     let budget = major
         .economy
@@ -204,22 +212,23 @@ pub(in crate::ui::city) fn render_training(
 
 pub(in crate::ui::city) fn render_armory(
     dialog: Single<(&generated::Armory9208, Ref<ArmoryUi>)>,
-    session: Res<GameState>,
+    turn: Res<TurnState>,
+    nations: Res<Nations>,
     mut assets: RetailUiAssets,
     mut ui: CityUi,
 ) {
     let (scene, view) = dialog.into_inner();
     let normal_color = assets.palette_color(0xd2);
     let warning_color = assets.palette_color(0xcb);
-    let nation = session.active_major_nation();
+    let nation = turn.active_major_nation();
     for (category, row) in armory_rows(scene) {
         row.render(
             &mut ui,
             category == view.selected,
-            session.city_order_quantity(nation, CityOrderId::MilitaryRecruit(category)),
+            city_order_quantity(nation, CityOrderId::MilitaryRecruit(category), &nations),
         );
     }
-    let major = session.nations().major(nation);
+    let major = nations.major(nation);
     let city = &major.city;
     let order = &city.orders.military_recruitment[view.selected];
     let spec = military_recruitment_spec(order.unit_kind).expect("recruit recipe");
@@ -352,8 +361,8 @@ mod tests {
     #[test]
     fn beginning_armory_rows_use_the_retail_unit_picture_sequence() {
         let state = beginning_of_game();
-        let nation = MajorNationId::from_nation(state.turn().active_nation).unwrap();
-        let city = &state.nations().major(nation).city;
+        let nation = MajorNationId::from_nation(state.turn.active_nation).unwrap();
+        let city = &state.nations.major(nation).city;
         let pictures: Vec<_> = (0..enum_map::enum_len::<MilitaryRecruitmentCategory>())
             .map(MilitaryRecruitmentCategory::from_usize)
             .map(|category| {

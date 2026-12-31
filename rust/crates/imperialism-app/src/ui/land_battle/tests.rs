@@ -1,11 +1,10 @@
 use super::projection::trench_sprite_cell;
 use super::*;
-use crate::ui::test_support::OPTIONS;
-use crate::ui::test_support::{self, beginning_of_game_parts};
+use crate::ui::test_support::{self, OPTIONS, beginning_of_game_parts};
 use crate::ui::window::ModalWindow;
 use bevy::ecs::system::RunSystemOnce;
 use bevy::state::app::StatesPlugin;
-use imperialism_core::GameState;
+use imperialism_core::GameSnapshot;
 use std::time::Duration;
 
 fn idle_unit(unit: &MilitaryUnitState) -> MilitaryUnitState {
@@ -100,14 +99,11 @@ fn adjacent_major_frontiers(map: &MapMgr) -> Vec<(ProvinceId, ProvinceId, Nation
     pairs
 }
 
-fn two_land_battles_state() -> GameState {
-    battle_fixture(Vec::new(), None)
+fn two_land_battles_state() -> GameSnapshot {
+    battle_fixture(BattleReports::default(), None)
 }
 
-fn battle_fixture(
-    reports: Vec<BattleReport>,
-    reinforcement: Option<MilitaryUnitKind>,
-) -> GameState {
+fn battle_fixture(reports: BattleReports, reinforcement: Option<MilitaryUnitKind>) -> GameSnapshot {
     let mut parts = beginning_of_game_parts();
     parts.battle_reports = reports;
     let frontiers = adjacent_major_frontiers(&parts.map);
@@ -171,20 +167,23 @@ fn battle_fixture(
         parts.turn.active_nation,
     );
 
-    let mut state = GameState::from_parts(parts);
-    assert_eq!(state.advance_turn(OPTIONS), TurnStop::LandBattle);
-    assert!(state.pending_land_battle().is_some());
+    let mut state = parts.with_loaded_stacks();
+    assert_eq!(
+        state.run(|world| advance_turn(OPTIONS, world)),
+        TurnStop::LandBattle
+    );
+    assert!(pending_land_battle(&state.continuation).is_some());
     state
 }
 
-fn test_app(state: GameState) -> App {
+fn test_app(state: GameSnapshot) -> App {
     let mut app = App::new();
+    state.install(app.world_mut());
     let mut preferences = crate::ui::preferences::GamePreferences::default();
     preferences.set_tactical_battles_enabled(true);
     app.add_plugins(MinimalPlugins)
         .add_plugins(StatesPlugin)
         .insert_resource(preferences)
-        .insert_resource(state)
         .init_resource::<MusicDirector>()
         .init_resource::<ButtonInput<KeyCode>>()
         .insert_state(AppState::LandBattle)
@@ -206,8 +205,15 @@ fn test_app(state: GameState) -> App {
                 track_land_battle_hover.run_if(no_modal),
                 project_land_battle,
                 animate_land_battle_selection,
-                |mut portraits: BattlePortraits, session: Res<GameState>| {
-                    portraits.project(&session, |_| default());
+                |mut portraits: BattlePortraits,
+                 military_units: Res<MilitaryUnits>,
+                 continuation: Res<TurnContinuation>| {
+                    portraits.project_portraits(
+                        military_units.is_changed() || continuation.is_changed(),
+                        |_| default(),
+                        &military_units,
+                        &continuation,
+                    );
                 },
                 finish_land_battle_animations.run_if(no_modal),
                 advance_tactical_glides,
@@ -215,7 +221,7 @@ fn test_app(state: GameState) -> App {
                 land_battle_keyboard.run_if(battle_accepts_input()),
             )
                 .chain()
-                .run_if(in_state(AppState::LandBattle).and_then(resource_exists::<GameState>)),
+                .run_if(in_state(AppState::LandBattle).and_then(resource_exists::<TurnState>)),
         );
     crate::ui::test_support::enable_visibility(&mut app);
     app
@@ -248,7 +254,7 @@ fn help_and_unfinished_actions_ignore_prior_sea_reports() {
                 caption: None,
             })),
         };
-        let mut app = test_app(battle_fixture(vec![report], None));
+        let mut app = test_app(battle_fixture([report].into_iter().collect(), None));
         app.update();
         let original = app.world().resource_ref::<MusicDirector>().last_changed();
         for key in [KeyCode::KeyH, KeyCode::KeyD] {
@@ -263,10 +269,7 @@ fn help_and_unfinished_actions_ignore_prior_sea_reports() {
                 app.world().resource_ref::<MusicDirector>().last_changed(),
                 original
             );
-            assert_eq!(
-                app.world().resource::<GameState>().battle_reports().len(),
-                1
-            );
+            assert_eq!(GameSnapshot::capture(app.world()).battle_reports.len(), 1);
         }
     }
 }
@@ -369,7 +372,7 @@ fn idle_hover_and_pan_keep_the_battle_entities() {
         .view_origin_x = origin + 50;
     app.update();
     // Refreshing game data without a selection change must not undo the pan.
-    app.world_mut().resource_mut::<GameState>().set_changed();
+    test_support::touch_game(app.world_mut());
     app.update();
     let after = node_left_top(app.world().get::<Node>(hover).unwrap());
     assert_eq!(after.0, before.0 + 50);
@@ -398,10 +401,14 @@ fn idle_hover_and_pan_keep_the_battle_entities() {
     }
 }
 
-fn resume_battle(mut session: ResMut<GameState>, mut navigation: TurnNavigation) {
-    let options = navigation.turn_options();
-    let stop = session.advance_turn(options);
-    navigation.present(stop);
+fn resume_battle(world: &mut World) {
+    let options = world
+        .resource::<super::super::GamePreferences>()
+        .turn_options();
+    let stop = imperialism_core::advance_turn(options, world);
+    world
+        .run_system_cached_with(super::super::session::present_stop, stop)
+        .unwrap();
 }
 
 #[test]
@@ -409,11 +416,11 @@ fn resuming_an_offer_routes_only_watched_battles_to_tactics() {
     let game = two_land_battles_state();
     let mut resolved = game.clone();
     assert_eq!(
-        resolved.auto_resolve_land_battle(OPTIONS),
+        resolved.run(|world| auto_resolve_land_battle(OPTIONS, world)),
         TurnStop::LandBattle
     );
     assert_eq!(
-        resolved.auto_resolve_land_battle(OPTIONS),
+        resolved.run(|world| auto_resolve_land_battle(OPTIONS, world)),
         TurnStop::PostCombatReports
     );
 
@@ -426,8 +433,8 @@ fn resuming_an_offer_routes_only_watched_battles_to_tactics() {
         preferences.set_tactical_battles_enabled(enabled);
         app.add_plugins((MinimalPlugins, StatesPlugin))
             .insert_state(AppState::OfferSheet)
-            .insert_resource(preferences)
-            .insert_resource(game.clone());
+            .insert_resource(preferences);
+        game.clone().install(app.world_mut());
         app.world_mut().run_system_once(resume_battle).unwrap();
         app.update();
 
@@ -435,7 +442,7 @@ fn resuming_an_offer_routes_only_watched_battles_to_tactics() {
             app.world().resource::<State<AppState>>().get(),
             &destination
         );
-        assert_eq!(app.world().resource::<GameState>(), expected);
+        assert_eq!(&GameSnapshot::capture(app.world()), expected);
     }
 }
 
@@ -448,13 +455,13 @@ fn watched_continuation_keeps_the_current_battlefield_and_units() {
         .query_filtered::<Entity, With<LandBattlefield>>()
         .single(app.world())
         .unwrap();
-    let game = app.world().resource::<GameState>().clone();
+    let game = GameSnapshot::capture(app.world());
 
     app.world_mut().run_system_once(resume_battle).unwrap();
     app.update();
 
     assert!(app.world().get::<LandBattlefield>(field).is_some());
-    assert_eq!(*app.world().resource::<GameState>(), game);
+    assert_eq!(GameSnapshot::capture(app.world()), game);
 }
 
 #[test]
@@ -464,27 +471,33 @@ fn animation_defers_only_the_report_after_an_unwatched_followup() {
     app.world_mut()
         .resource_mut::<crate::ui::GamePreferences>()
         .set_tactical_battles_enabled(false);
+    let options = app
+        .world()
+        .resource::<crate::ui::GamePreferences>()
+        .turn_options();
+    let stop = auto_resolve_land_battle(options, app.world_mut());
+    assert_eq!(stop, TurnStop::PostCombatReports);
     let field = app
         .world_mut()
         .run_system_once(
-            |mut session: ResMut<GameState>,
-             mut navigation: TurnNavigation,
-             mut music: ResMut<MusicDirector>,
-             field: Single<(Entity, &mut BattleTimeline)>| {
+            move |turn: Res<TurnState>,
+                  mut navigation: TurnNavigation,
+                  mut music: ResMut<MusicDirector>,
+                  field: Single<(Entity, &mut BattleTimeline)>| {
                 let (entity, mut field) = field.into_inner();
-                let options = navigation.turn_options();
-                let stop = session.auto_resolve_land_battle(options);
-                assert_eq!(stop, TurnStop::PostCombatReports);
                 let progress = ArmyBattleProgress {
-                    completion: Some(TacticalResult { stop, winner: None }),
+                    completion: Some(TacticalResult {
+                        stop: stop.clone(),
+                        winner: None,
+                    }),
                     events: vec![ArmyBattleEvent::Rally],
                 };
                 queue_land_battle_progress(
                     &mut field,
                     progress,
                     &mut navigation,
-                    &session,
                     &mut music,
+                    &turn,
                 );
                 entity
             },
@@ -492,7 +505,7 @@ fn animation_defers_only_the_report_after_an_unwatched_followup() {
         .unwrap();
     app.update();
     let world = app.world();
-    assert_eq!(world.resource::<GameState>().battle_reports().len(), 2);
+    assert_eq!(GameSnapshot::capture(world).battle_reports.len(), 2);
     assert_eq!(
         world.resource::<State<AppState>>().get(),
         &AppState::LandBattle
@@ -587,19 +600,14 @@ fn glide_temporarily_hides_the_retained_unit() {
     let mut app = test_app(two_land_battles_state());
     app.update();
     app.update();
-    let (unit, hex) = app
-        .world_mut()
-        .resource_scope(|_, mut session: Mut<GameState>| {
-            let unit = session.selected_army_unit().expect("core selected unit").id;
-            let hex = session
-                .selected_army_unit_reachable_hexes()
-                .next()
-                .expect("attacker has a deployment hex");
-            session
-                .army_action_at(hex, OPTIONS)
-                .expect("deploy action succeeds");
-            (unit, hex)
-        });
+    let world = app.world_mut();
+    let unit = selected_army_unit(world.resource())
+        .expect("core selected unit")
+        .id;
+    let hex = selected_army_unit_reachable_hexes(world.resource(), world.resource())
+        .next()
+        .expect("attacker has a deployment hex");
+    army_action_at(hex, OPTIONS, world).expect("deploy action succeeds");
     app.update();
     app.update();
     let sprite = app
@@ -634,9 +642,8 @@ fn glide_temporarily_hides_the_retained_unit() {
 #[test]
 fn multi_step_glide_keeps_the_intermediate_sprite_during_reaction_fire() {
     let game = deployed_battle();
-    let mover = game.selected_army_unit().unwrap();
-    let reactor = game
-        .army_battle()
+    let mover = selected_army_unit(&game.continuation).unwrap();
+    let reactor = army_battle(&game.continuation)
         .unwrap()
         .units()
         .find(|unit| unit.side != mover.side)
@@ -777,7 +784,7 @@ fn deployed_units_show_their_own_flag_and_bars_at_their_feet() {
     app.update();
     let mut units = app.world_mut().query::<(&LandBattleUnit, &Children)>();
     let world = app.world();
-    let battle = world.resource::<GameState>().army_battle().unwrap();
+    let battle = imperialism_core::army_battle(world.resource()).unwrap();
     let mut sides = [false; 2];
     for (parts, children) in units.iter(world) {
         let unit = battle.unit(parts.id).unwrap();
@@ -805,22 +812,21 @@ fn deployed_units_show_their_own_flag_and_bars_at_their_feet() {
 fn land_battle_projects_units_onto_retail_hex_anchors() {
     let state = two_land_battles_state();
     let mut probe = state.clone();
-    probe.ensure_army_battle(OPTIONS);
-    let expected: Vec<_> = probe
-        .army_battle()
+    probe.run(|world| ensure_army_battle(OPTIONS, world));
+    let expected: Vec<_> = army_battle(&probe.continuation)
         .expect("interactive battle starts on enter")
         .units()
         .filter_map(|unit| {
             let hex = unit.hex?;
             let (x, y, _, _) = hex_unit_xywh(
-                &land_viewport(probe.army_battle().unwrap().column_count(), 0),
+                &land_viewport(army_battle(&probe.continuation).unwrap().column_count(), 0),
                 hex,
             );
             Some((x, y))
         })
         .collect();
     assert_eq!(
-        probe.army_battle().unwrap().stage(),
+        army_battle(&probe.continuation).unwrap().stage(),
         ArmyBattleStage::Deploying
     );
 
@@ -847,9 +853,11 @@ fn click_hex(app: &mut App, destination: TacticalHex) {
         .single(app.world())
         .map(|(id, field)| (id, field.view_origin_x))
         .unwrap();
-    let game = app.world().resource::<GameState>();
+    let game = GameSnapshot::capture(app.world());
     let mut map = land_viewport(
-        game.army_battle().expect("live battle").column_count(),
+        army_battle(&game.continuation)
+            .expect("live battle")
+            .column_count(),
         origin,
     );
     let cell = |map: &TacticalViewport| {
@@ -859,14 +867,14 @@ fn click_hex(app: &mut App, destination: TacticalHex) {
     // The defender can deploy beyond the right edge of the opening view.
     // An off-field hit must not issue an order. Pan to the hex before clicking it.
     if !(0..BATTLEFIELD_WIDTH_PX).contains(&cell(&map).x) {
-        let tick = app.world().resource_ref::<GameState>().last_changed();
+        let tick = test_support::game_ticks(app.world());
         app.world_mut()
             .trigger(crate::ui::tactical_viewport::click_at_pixel(
                 field,
                 cell(&map),
             ));
         app.world_mut().flush();
-        assert_eq!(app.world().resource_ref::<GameState>().last_changed(), tick);
+        assert_eq!(test_support::game_ticks(app.world()), tick);
         map.center_on(destination.row(), destination.column());
         app.world_mut()
             .get_mut::<LandBattlefield>(field)
@@ -888,20 +896,23 @@ fn click_hex(app: &mut App, destination: TacticalHex) {
     app.world_mut().flush();
 }
 
-fn deployed_battle() -> GameState {
+fn deployed_battle() -> GameSnapshot {
     deploy(two_land_battles_state())
 }
 
-fn deploy(mut game: GameState) -> GameState {
-    game.ensure_army_battle(OPTIONS);
-    while game.army_battle().unwrap().stage() == ArmyBattleStage::Deploying {
-        let target = game.selected_army_unit_reachable_hexes().next().unwrap();
-        game.army_action_at(target, OPTIONS).unwrap();
+fn deploy(mut game: GameSnapshot) -> GameSnapshot {
+    game.run(|world| ensure_army_battle(OPTIONS, world));
+    while army_battle(&game.continuation).unwrap().stage() == ArmyBattleStage::Deploying {
+        let target = selected_army_unit_reachable_hexes(&game.turn, &game.continuation)
+            .next()
+            .unwrap();
+        game.run(|world| army_action_at(target, OPTIONS, world))
+            .unwrap();
     }
     game
 }
 
-fn retail_battle_app(game: GameState) -> anyhow::Result<App> {
+fn retail_battle_app(game: GameSnapshot) -> anyhow::Result<App> {
     let mut app = crate::ui::test_support::retail_app(AppState::LandBattle)?;
     crate::ui::insert_game_session_world(app.world_mut(), game);
     app.world_mut()
@@ -929,15 +940,15 @@ fn deployment_choice_preserves_manual_placement_or_deploys_without_surrendering_
             cncl: cancel,
             ..
         } = test_support::scene(world);
-        let initial = world.resource::<GameState>().clone();
-        let pending = initial.pending_land_battle().unwrap();
-        let province = &initial.map().provinces[pending.province];
-        let enemy = if initial.turn().active_nation == pending.attacker_nation {
+        let initial = GameSnapshot::capture(world);
+        let pending = pending_land_battle(&initial.continuation).unwrap();
+        let province = &initial.map.provinces[pending.province];
+        let enemy = if initial.turn.active_nation == pending.attacker_nation {
             pending.defender_nation
         } else {
             pending.attacker_nation
         };
-        let opponent = initial.nations().display_name(enemy).unwrap();
+        let opponent = initial.nations.display_name(enemy).unwrap();
         assert!(
             world
                 .query::<&Text>()
@@ -962,7 +973,7 @@ fn deployment_choice_preserves_manual_placement_or_deploys_without_surrendering_
         let done = controls(world).done;
         world.trigger(Activate { entity: done });
         world.flush();
-        assert_eq!(*world.resource::<GameState>(), initial);
+        assert_eq!(GameSnapshot::capture(world), initial);
         // A second Auto after deployment would hand command to the AI.
         // A queued OK must also leave a prior manual choice alone.
         for entity in [if auto { okay } else { cancel }, okay] {
@@ -990,30 +1001,27 @@ fn deployment_choice_preserves_manual_placement_or_deploys_without_surrendering_
         assert_eq!(world.get::<ImageNode>(otto).unwrap().color.alpha(), 1.0);
         if !auto {
             // Direct activation bypasses picking on hidden toolbar controls.
-            let before = world.resource_ref::<GameState>().last_changed();
+            let before = test_support::game_ticks(world);
             for entity in [target, otto] {
                 world.trigger(Activate { entity });
             }
             world.flush();
-            assert_eq!(world.resource_ref::<GameState>().last_changed(), before);
+            assert_eq!(test_support::game_ticks(world), before);
         }
-        let game = world.resource::<GameState>();
+        let game = GameSnapshot::capture(world);
         if auto {
-            let battle = game.army_battle().expect("player still commands the army");
+            let battle = army_battle(&game.continuation).expect("player still commands the army");
             assert_eq!(battle.stage(), ArmyBattleStage::Live);
-            assert_eq!(
-                battle.nation(battle.active_side()),
-                game.turn().active_nation
-            );
-            assert!(game.selected_army_unit().is_some());
+            assert_eq!(battle.nation(battle.active_side()), game.turn.active_nation);
+            assert!(selected_army_unit(&game.continuation).is_some());
         } else {
-            assert_eq!(*game, initial);
-            let hex = game.selected_army_unit_reachable_hexes().next().unwrap();
+            assert_eq!(game, initial);
+            let hex = selected_army_unit_reachable_hexes(&game.turn, &game.continuation)
+                .next()
+                .unwrap();
             click_hex(&mut app, hex);
             assert!(
-                app.world()
-                    .resource::<GameState>()
-                    .army_battle()
+                imperialism_core::army_battle(&GameSnapshot::capture(app.world()).continuation)
                     .unwrap()
                     .unit_at(hex)
                     .is_some()
@@ -1069,16 +1077,16 @@ fn retail_result_shows_both_sides_before_the_next_battle() -> anyhow::Result<()>
         "dispatching effects and the result must not invalidate camera or hover"
     );
     let mut texts = app.world_mut().query::<&Text>();
-    let game = app.world().resource::<GameState>();
-    assert!(game.pending_land_battle().is_some());
-    assert!(game.army_battle().is_none());
+    let game = GameSnapshot::capture(app.world());
+    assert!(pending_land_battle(&game.continuation).is_some());
+    assert!(army_battle(&game.continuation).is_none());
     assert_eq!(summary.winner, summary.defender);
     let (attacker, defender) = texts
         .iter(app.world())
         .find_map(|text| text.split_once("\n\n"))
         .expect("one casualty line per side");
-    assert!(attacker.contains(game.nations().display_name(summary.attacker).unwrap()));
-    assert!(defender.contains(game.nations().display_name(summary.defender).unwrap()));
+    assert!(attacker.contains(game.nations.display_name(summary.attacker).unwrap()));
+    assert!(defender.contains(game.nations.display_name(summary.defender).unwrap()));
     let okay = test_support::scene::<generated::Tactical3821>(app.world_mut()).okay;
     assert!(app.world().get::<InteractionDisabled>(okay).is_none());
     app.world_mut().trigger(Activate { entity: okay });
@@ -1091,7 +1099,9 @@ fn retail_result_shows_both_sides_before_the_next_battle() -> anyhow::Result<()>
     let preview =
         test_support::scene_in::<generated::Tactical3865>(app.world_mut(), deployment).pmap;
     assert!(app.world().get::<ImageNode>(preview).is_some());
-    assert!(app.world().resource::<GameState>().army_battle().is_some());
+    assert!(
+        imperialism_core::army_battle(&GameSnapshot::capture(app.world()).continuation).is_some()
+    );
     Ok(())
 }
 
@@ -1100,13 +1110,13 @@ fn finishing_by_keyboard_or_pointer_cues_only_the_completed_encounter() {
     let mut before_finish = deployed_battle();
     let mut expected = before_finish.clone();
     while expected
-        .apply_army_control(ArmyBattleControl::Done, OPTIONS)
+        .run(|world| apply_army_control(ArmyBattleControl::Done, OPTIONS, world))
         .unwrap()
         .completion
         .is_none()
     {
         before_finish
-            .apply_army_control(ArmyBattleControl::Done, OPTIONS)
+            .run(|world| apply_army_control(ArmyBattleControl::Done, OPTIONS, world))
             .unwrap();
     }
     for keyboard in [true, false] {
@@ -1119,11 +1129,14 @@ fn finishing_by_keyboard_or_pointer_cues_only_the_completed_encounter() {
                 .press(KeyCode::KeyD);
             app.update();
         } else {
-            let hex = before_finish.selected_army_unit().unwrap().hex.unwrap();
+            let hex = selected_army_unit(&before_finish.continuation)
+                .unwrap()
+                .hex
+                .unwrap();
             click_hex(&mut app, hex);
         }
         assert!(
-            *app.world().resource::<GameState>() == expected,
+            GameSnapshot::capture(app.world()) == expected,
             "keyboard={keyboard}"
         );
         assert_ne!(
@@ -1140,24 +1153,17 @@ fn battlefield_hit_places_the_selected_unit_even_after_the_cursor_leaves() {
     app.update();
 
     let unit_id = {
-        let session = app.world().resource::<GameState>();
-        let unit = session.selected_army_unit().expect("core selected unit");
+        let session = GameSnapshot::capture(app.world());
+        let unit = selected_army_unit(&session.continuation).expect("core selected unit");
         assert_eq!(unit.hex, None);
         unit.id
     };
-    let destination = app
-        .world_mut()
-        .resource_scope(|_, session: Mut<GameState>| {
-            session
-                .selected_army_unit_reachable_hexes()
-                .next()
-                .expect("attacker has a deployment hex")
-        });
+    let destination =
+        selected_army_unit_reachable_hexes(app.world().resource(), app.world().resource())
+            .next()
+            .expect("attacker has a deployment hex");
     click_hex(&mut app, destination);
-    let after = app
-        .world()
-        .resource::<GameState>()
-        .army_battle()
+    let after = imperialism_core::army_battle(&GameSnapshot::capture(app.world()).continuation)
         .and_then(|battle| battle.unit(unit_id))
         .and_then(|unit| unit.hex)
         .expect("unit still on the grid");
@@ -1167,7 +1173,7 @@ fn battlefield_hit_places_the_selected_unit_even_after_the_cursor_leaves() {
 #[test]
 fn cycling_units_reparents_the_same_selection_outline() {
     let mut app = test_app(deploy(battle_fixture(
-        Vec::new(),
+        BattleReports::default(),
         Some(MilitaryUnitKind::Regulars),
     )));
     app.update();
@@ -1178,11 +1184,9 @@ fn cycling_units_reparents_the_same_selection_outline() {
             .single(app.world())
             .unwrap();
         let unit = app.world().get::<LandBattleUnit>(parent.parent()).unwrap();
-        let selected = app
-            .world()
-            .resource::<GameState>()
-            .selected_army_unit()
-            .unwrap();
+        let selected =
+            imperialism_core::selected_army_unit(&GameSnapshot::capture(app.world()).continuation)
+                .unwrap();
         assert_eq!(unit.id, selected.id);
         (outline, unit.id)
     };
@@ -1199,14 +1203,14 @@ fn cycling_units_reparents_the_same_selection_outline() {
 fn rejected_deployment_leaves_the_battle_alone() {
     let mut app = test_app(two_land_battles_state());
     app.update();
-    let game = app.world().resource::<GameState>();
-    let battle = game.army_battle().unwrap();
+    let game = GameSnapshot::capture(app.world());
+    let battle = army_battle(&game.continuation).unwrap();
     assert_eq!(battle.stage(), ArmyBattleStage::Deploying);
     let rejected = TacticalHex::all()
         .find(|&hex| {
             hex.column() < battle.column_count()
                 && !matches!(
-                    battle.hover_action(hex, game.turn().active_nation),
+                    battle.hover_action(hex, game.turn.active_nation),
                     HoverAction::Deploy | HoverAction::Undeploy
                 )
         })
@@ -1214,17 +1218,17 @@ fn rejected_deployment_leaves_the_battle_alone() {
     let before = game.clone();
     click_hex(&mut app, rejected);
     app.update();
-    assert!(*app.world().resource::<GameState>() == before);
+    assert!(GameSnapshot::capture(app.world()) == before);
 }
 
 #[test]
 fn rejected_battlefield_click_preserves_pieces_and_the_blink_clock() {
     let game = deployed_battle();
-    let battle = game.army_battle().unwrap();
+    let battle = army_battle(&game.continuation).unwrap();
     let rejected = TacticalHex::all()
         .find(|&hex| {
             hex.column() < battle.column_count()
-                && battle.hover_action(hex, game.turn().active_nation) == HoverAction::None
+                && battle.hover_action(hex, game.turn.active_nation) == HoverAction::None
         })
         .unwrap();
     let mut app = test_app(game);
@@ -1276,10 +1280,10 @@ fn rejected_battlefield_click_preserves_pieces_and_the_blink_clock() {
         app.world().get::<BackgroundColor>(line).unwrap().0,
         Color::WHITE
     );
-    let before_game = app.world().resource::<GameState>().clone();
+    let before_game = GameSnapshot::capture(app.world());
     click_hex(&mut app, rejected);
     app.update();
-    assert!(*app.world().resource::<GameState>() == before_game);
+    assert!(GameSnapshot::capture(app.world()) == before_game);
     assert_eq!(ids(&app), before);
     assert!(
         app.world()
@@ -1292,13 +1296,13 @@ fn rejected_battlefield_click_preserves_pieces_and_the_blink_clock() {
     );
 }
 
-fn nearby_move(game: &GameState) -> TacticalHex {
-    let origin = game.selected_army_unit().unwrap().hex.unwrap();
-    game.selected_army_unit_reachable_hexes()
+fn nearby_move(game: &GameSnapshot) -> TacticalHex {
+    let origin = selected_army_unit(&game.continuation).unwrap().hex.unwrap();
+    selected_army_unit_reachable_hexes(&game.turn, &game.continuation)
         .filter(|&hex| {
-            game.army_battle()
+            army_battle(&game.continuation)
                 .unwrap()
-                .hover_action(hex, game.turn().active_nation)
+                .hover_action(hex, game.turn.active_nation)
                 == HoverAction::Move
         })
         .min_by_key(|hex| (hex.column() - origin.column()).abs() + (hex.row() - origin.row()).abs())
@@ -1311,7 +1315,9 @@ fn a_second_control_cannot_replace_movement_before_commands_flush() {
     let destination = nearby_move(&expected);
     let mut app = test_app(expected.clone());
     app.update();
-    let (_, progress) = expected.army_action_at(destination, OPTIONS).unwrap();
+    let (_, progress) = expected
+        .run(|world| army_action_at(destination, OPTIONS, world))
+        .unwrap();
     assert!(matches!(
         progress.events.first(),
         Some(ArmyBattleEvent::Move { .. })
@@ -1320,7 +1326,7 @@ fn a_second_control_cannot_replace_movement_before_commands_flush() {
     click_hex(&mut app, destination);
     app.world_mut().trigger(Activate { entity: done });
     app.world_mut().flush();
-    assert_eq!(*app.world().resource::<GameState>(), expected);
+    assert_eq!(GameSnapshot::capture(app.world()), expected);
     let field = app
         .world_mut()
         .query::<&BattleTimeline>()
@@ -1335,7 +1341,7 @@ fn a_second_control_cannot_replace_movement_before_commands_flush() {
 #[test]
 fn movement_reuses_the_unit_and_projects_the_current_reachability() {
     let game = deployed_battle();
-    let selected = game.selected_army_unit().unwrap();
+    let selected = selected_army_unit(&game.continuation).unwrap();
     let destination = nearby_move(&game);
     let mut app = test_app(game);
     app.update();
@@ -1349,8 +1355,8 @@ fn movement_reuses_the_unit_and_projects_the_current_reachability() {
     click_hex(&mut app, destination);
     app.update();
     let world = app.world();
-    let game = world.resource::<GameState>();
-    let battle = game.army_battle().unwrap();
+    let game = GameSnapshot::capture(world);
+    let battle = army_battle(&game.continuation).unwrap();
     assert_eq!(battle.unit(selected.id).unwrap().hex, Some(destination));
     let unit = world.get::<LandBattleUnit>(root).unwrap();
     assert_eq!(unit.sprite, sprite);
@@ -1363,10 +1369,10 @@ fn movement_reuses_the_unit_and_projects_the_current_reachability() {
         .single(app.world())
         .unwrap()
         .pieces;
-    let reachable = app
-        .world()
-        .resource::<GameState>()
-        .selected_army_unit_reachable_hexes();
+    let reachable = imperialism_core::selected_army_unit_reachable_hexes(
+        app.world().resource(),
+        app.world().resource(),
+    );
     let projected = app
         .world()
         .get::<Children>(pieces)
@@ -1384,7 +1390,7 @@ fn movement_reuses_the_unit_and_projects_the_current_reachability() {
 #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
 fn retreat_modal_blocks_background_input_until_cancelled() -> anyhow::Result<()> {
     let mut game = deployed_battle();
-    let selected = game.selected_army_unit().unwrap().hex.unwrap();
+    let selected = selected_army_unit(&game.continuation).unwrap().hex.unwrap();
     let mut app = retail_battle_app(game.clone())?;
     let generated::Tactical3800 {
         retr: retreat,
@@ -1424,7 +1430,7 @@ fn retreat_modal_blocks_background_input_until_cancelled() -> anyhow::Result<()>
             cursor_over: true,
             normalized: Some(Vec2::new(-0.499, 0.0)),
         });
-    let tick = app.world().resource_ref::<GameState>().last_changed();
+    let tick = test_support::game_ticks(app.world());
     click_hex(&mut app, selected);
     for entity in [done, auto, target, help, retreat] {
         app.world_mut().trigger(Activate { entity });
@@ -1437,11 +1443,7 @@ fn retreat_modal_blocks_background_input_until_cancelled() -> anyhow::Result<()>
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
             .reset_all();
-        assert_eq!(
-            app.world().resource_ref::<GameState>().last_changed(),
-            tick,
-            "{key:?}"
-        );
+        assert_eq!(test_support::game_ticks(app.world()), tick, "{key:?}");
         assert_eq!(
             app.world()
                 .get::<LandBattlefield>(field)
@@ -1450,7 +1452,7 @@ fn retreat_modal_blocks_background_input_until_cancelled() -> anyhow::Result<()>
             origin
         );
     }
-    assert!(*app.world().resource::<GameState>() == game);
+    assert!(GameSnapshot::capture(app.world()) == game);
     let cancel = test_support::scene::<generated::Linger2020>(app.world_mut()).cncl;
     app.world_mut().trigger(Activate { entity: cancel });
     app.update();
@@ -1462,12 +1464,12 @@ fn retreat_modal_blocks_background_input_until_cancelled() -> anyhow::Result<()>
             .view_origin_x,
         origin - TACTICAL_TILE_WIDTH_PX
     );
-    game.apply_army_control(ArmyBattleControl::Done, OPTIONS)
+    game.run(|world| apply_army_control(ArmyBattleControl::Done, OPTIONS, world))
         .unwrap();
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .press(KeyCode::KeyD);
     app.update();
-    assert!(*app.world().resource::<GameState>() == game);
+    assert!(GameSnapshot::capture(app.world()) == game);
     Ok(())
 }

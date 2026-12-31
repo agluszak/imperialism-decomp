@@ -3,13 +3,14 @@
 //! A ship belongs to at most one force, a force's flagship is one of its
 //! members, and an admiral commands a ship that exists. Only this module can
 //! change those links, and it refuses initial ones that break them. Orders,
-//! missions, the map and combat belong to [`GameState`](crate::GameState).
+//! missions, the map and combat belong to [`GameSnapshot`](crate::GameSnapshot).
 
 use crate::navy_orders::NAVY_DESCRIPTORS;
 use crate::{
     AdmiralId, AdmiralState, NationId, NavalAggression, OceanZoneId, ShipId, ShipSelection,
     ShipState, TaskForceId, TaskForceOrder, TaskForceTarget, TileId,
 };
+use bevy_ecs::prelude::Resource;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -105,7 +106,7 @@ pub enum InvalidNavy {
     UnknownCommand(AdmiralId),
 }
 
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Resource, Serialize)]
 #[serde(try_from = "NavyParts")]
 pub struct Navy {
     ships: IndexMap<ShipId, ShipState>,

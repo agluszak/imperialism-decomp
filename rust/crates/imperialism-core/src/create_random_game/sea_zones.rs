@@ -350,7 +350,7 @@ pub(super) fn select_sea_zone_seed_tile(
     TileId::new(u16::try_from(best_tile).expect("fresh-map sea zone has one seed tile"))
 }
 /// `TOcean::EnsurePortZoneForTile` side effects needed for Accept missions / tile action state.
-pub(super) fn ensure_port_zone_for_tile(
+pub(super) fn ensure_fresh_port_zone(
     world: &mut MapMgr,
     ocean: &mut Ocean,
     tile: TileId,

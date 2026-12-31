@@ -1,6 +1,6 @@
 //! Shared constructors for `imperialism-core` unit tests.
 //!
-//! These build a canonical, correlated [`GameState`]/[`MajorNation`]/[`CityState`]
+//! These build a canonical, correlated [`GameSnapshot`]/[`MajorNation`]/[`CityState`]
 //! so individual tests override only the fields they exercise instead of pasting
 //! full struct literals.
 
@@ -23,7 +23,7 @@ pub(crate) const WITHOUT_MUSIC: TurnOptions = TurnOptions {
     ..OPTIONS
 };
 
-pub(crate) fn random_start(difficulty: Difficulty) -> GameState {
+pub(crate) fn random_start(difficulty: Difficulty) -> GameSnapshot {
     static PREVIEW: LazyLock<RandomSetupPreview> = LazyLock::new(|| {
         let mut sea_zone_marker_crt = RetailCrtRng::from_state(1);
         let _ = sea_zone_marker_crt.next_rand();
@@ -45,8 +45,8 @@ pub(crate) fn random_start(difficulty: Difficulty) -> GameState {
     )
 }
 
-pub(crate) fn normal_start() -> &'static GameState {
-    static GAME: LazyLock<GameState> = LazyLock::new(|| random_start(Difficulty::Normal));
+pub(crate) fn normal_start() -> &'static GameSnapshot {
+    static GAME: LazyLock<GameSnapshot> = LazyLock::new(|| random_start(Difficulty::Normal));
     &GAME
 }
 
@@ -158,7 +158,7 @@ pub(crate) fn major_nation() -> MajorNation {
 }
 
 /// Provide the home regions needed to compute the map's serialized overlay anchors.
-pub(crate) fn game_with_home_provinces() -> GameState {
+pub(crate) fn game_with_home_provinces() -> GameSnapshot {
     let mut game = game_state();
     for major in MajorNationId::all() {
         let home = TileId::new(u16::from(major.get()) + 1);
@@ -172,9 +172,9 @@ pub(crate) fn game_with_home_provinces() -> GameState {
 }
 
 /// A game state with seven valid major nations and an empty world.
-pub(crate) fn game_state() -> GameState {
+pub(crate) fn game_state() -> GameSnapshot {
     let mut diplomacy_rng = RetailCrtRng::from_state(1);
-    let mut state = GameState {
+    let mut state = GameSnapshot {
         turn: TurnState {
             scenario_map: None,
             economic_turn: 1,
@@ -219,7 +219,7 @@ pub(crate) fn game_state() -> GameState {
         missions: Default::default(),
         news: crate::NewsState::default(),
         pending: crate::PendingWorkState::default(),
-        battle_reports: Vec::new(),
+        battle_reports: Default::default(),
         continuation: crate::turn_flow::TurnContinuation::None,
         data: GameData::default(),
     };
@@ -229,7 +229,7 @@ pub(crate) fn game_state() -> GameState {
     state
 }
 
-pub(crate) fn seed_province(state: &mut GameState, province: u16, owner: u8, adjacency: &[u16]) {
+pub(crate) fn seed_province(state: &mut GameSnapshot, province: u16, owner: u8, adjacency: &[u16]) {
     state.map.provinces[ProvinceId::new(province)] = ProvinceState::new(
         Some(NationId::new(owner)),
         Some(NationId::new(owner)),
@@ -253,7 +253,7 @@ pub(crate) fn seed_province(state: &mut GameState, province: u16, owner: u8, adj
 }
 
 pub(crate) fn push_unit(
-    state: &mut GameState,
+    state: &mut GameSnapshot,
     nation: u8,
     province: u16,
     kind: MilitaryUnitKind,

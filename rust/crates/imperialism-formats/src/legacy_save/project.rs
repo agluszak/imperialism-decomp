@@ -830,7 +830,7 @@ impl LegacySaveV62 {
     }
 
     /// Retail saves omit the RNG streams, so loading preserves the supplied runtime state.
-    pub fn game_state_parts(&self, rng: RngState) -> Result<GameStateParts, LoadGameError> {
+    pub fn game_state_parts(&self, rng: RngState) -> Result<GameSnapshot, LoadGameError> {
         let difficulty = Difficulty::try_from(self.simulation.difficulty)
             .map_err(|_| LoadGameError::InvalidDifficulty(self.simulation.difficulty))?;
         let mut object_ids = ObjectIdAllocator::default();
@@ -842,9 +842,9 @@ impl LegacySaveV62 {
         let admirals = admiral_states(&self.navy, &ship_ids, &mut object_ids)?;
 
         let mut minors = IndexMap::new();
-        let mut military_units = IndexMap::new();
-        let mut civilian_units = IndexMap::new();
-        let mut missions = IndexMap::new();
+        let mut military_units = MilitaryUnits::default();
+        let mut civilian_units = CivilianUnits::default();
+        let mut missions = Missions::default();
         let mut pending = PendingWorkState::default();
         let mut task_forces = IndexMap::new();
         for (index, force) in self.navy.task_forces.iter().enumerate().rev() {
@@ -976,7 +976,7 @@ impl LegacySaveV62 {
             .checked_add(loaded_unit_count)
             .ok_or(InvalidRecord("unit counter"))?;
 
-        Ok(GameStateParts {
+        Ok(GameSnapshot {
             turn: TurnState::new(
                 (self.simulation.game_setup.scenario_map_index_plus_one > 0).then(|| {
                     ScenarioMapId::new(
@@ -1009,11 +1009,13 @@ impl LegacySaveV62 {
             pending,
             battle_reports: self.army_reports.iter().filter_map(battle_report).collect(),
             continuation: TurnContinuation::default(),
+            data: GameData::default(),
         })
     }
 
-    pub fn game_state(&self, rng: RngState) -> Result<GameState, LoadGameError> {
-        self.game_state_parts(rng).map(GameState::from_parts)
+    pub fn game_state(&self, rng: RngState) -> Result<GameSnapshot, LoadGameError> {
+        self.game_state_parts(rng)
+            .map(GameSnapshot::with_loaded_stacks)
     }
 }
 

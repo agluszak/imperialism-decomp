@@ -1,9 +1,10 @@
 //! Capital-site selection (`TCitySiteView`) and `TMapMgr::PlaceCity` for random-game start.
 
 use crate::map_geometry::civilian_sea_scan_neighbor;
+use crate::military::capitol_province;
 use crate::{
-    Difficulty, GameState, HexDirection, MajorNationId, MapMgr, ResourceKind, ResourceTable,
-    TerrainKind, TileFlags, TileId, TileOwnerTag, all_resources,
+    Difficulty, GameData, HexDirection, MajorNationId, MapMgr, Nations, ResourceKind,
+    ResourceTable, TechnologyState, TerrainKind, TileFlags, TileId, TileOwnerTag, all_resources,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -97,11 +98,11 @@ pub(crate) fn home_site_neighbor_conflicts(
 /// Validates a capital-site click the way `TCitySiteView::HandleMapClickByInteractionMode` does
 /// before opening `ShowNewCityDialog`.
 pub fn validate_capital_site_selection(
-    state: &GameState,
     nation: MajorNationId,
     tile: TileId,
+    map: &MapMgr,
 ) -> Result<CapitalSite, CitySiteError> {
-    let tile_state = &state.map[tile];
+    let tile_state = &map[tile];
     let active = TileOwnerTag::from_nation(nation.nation());
     if tile_state.owner_nation != Some(active) {
         return Err(CitySiteError::NotOwned);
@@ -109,17 +110,21 @@ pub fn validate_capital_site_selection(
     if !supports_city_site_terrain(tile_state.terrain) {
         return Err(CitySiteError::UnsupportedTerrain);
     }
-    if !is_valid_secondary_nation_home_tile_candidate(&state.map, tile) {
+    if !is_valid_secondary_nation_home_tile_candidate(map, tile) {
         return Err(CitySiteError::InvalidHomeSite);
     }
     Ok(CapitalSite { tile, nation })
 }
 
 /// `TTown::CalculateCityResources` plus the New City dialog's food-sustain math.
-pub fn capital_site_report(state: &GameState, site: CapitalSite) -> CapitalSiteReport {
-    let university = &state.technology.university_by_nation[site.nation()];
+pub fn capital_site_report(
+    site: CapitalSite,
+    map: &MapMgr,
+    technology: &TechnologyState,
+) -> CapitalSiteReport {
+    let university = &technology.university_by_nation[site.nation()];
     let yields = crate::create_random_game::calculate_city_resources(
-        &state.map,
+        map,
         site.tile(),
         site.nation(),
         university,
@@ -160,40 +165,36 @@ pub fn place_city(world: &mut MapMgr, tile: TileId, owner_nation: TileOwnerTag) 
     flood_fill_region_marker(world, tile, owner_nation);
 }
 
-impl GameState {
-    /// Confirm the New City dialog. Retail follows with `StartNextPhase()` through
-    /// season advance, technology, and the newspaper.
-    pub(crate) fn place_capital(&mut self, site: CapitalSite) {
-        let tile = site.tile();
-        let owner = TileOwnerTag::from_nation(site.nation().nation());
-        place_city(&mut self.map, tile, owner);
-        self.nations.bind_home_city_tile(site.nation(), tile);
-    }
+/// Confirm the New City dialog. Retail follows with `StartNextPhase()` through
+/// season advance, technology, and the newspaper.
+pub(crate) fn place_capital(site: CapitalSite, map: &mut MapMgr, nations: &mut Nations) {
+    let tile = site.tile();
+    let owner = TileOwnerTag::from_nation(site.nation().nation());
+    place_city(map, tile, owner);
+    nations.bind_home_city_tile(site.nation(), tile);
+}
 
-    /// Introductory/Easy path: no city-site selector; bind the frog-city marker.
-    pub(crate) fn keep_home_city(&mut self, nation: MajorNationId) {
-        let home = self
-            .nations
-            .major(nation)
-            .towns
-            .keys()
-            .next()
-            .copied()
-            .expect("generated Introductory/Easy game has a home town tile");
-        self.nations.bind_home_city_tile(nation, home);
-    }
+/// Introductory/Easy path: no city-site selector; bind the frog-city marker.
+pub(crate) fn keep_home_city(nation: MajorNationId, nations: &mut Nations) {
+    let home = nations
+        .major(nation)
+        .towns
+        .keys()
+        .next()
+        .copied()
+        .expect("generated Introductory/Easy game has a home town tile");
+    nations.bind_home_city_tile(nation, home);
+}
 
-    /// `TSimMgr::NameCapitals` (0x581c00) renames the province at each country's
-    /// home tile. The great power's separate FrogCity town keeps its own name.
-    pub(crate) fn name_capitals(&mut self) {
-        let Some((prefix, suffix)) = self.data.capital_name_affixes.as_deref() else {
-            return;
-        };
-        for (nation, country) in self.nations.common_states() {
-            if let Some(province) = self.capitol_province(nation) {
-                self.map.provinces[province].name =
-                    format!("{prefix}{}{suffix}", country.display_name);
-            }
+/// `TSimMgr::NameCapitals` (0x581c00) renames the province at each country's
+/// home tile. The great power's separate FrogCity town keeps its own name.
+pub(crate) fn name_capitals(map: &mut MapMgr, nations: &Nations, data: &GameData) {
+    let Some((prefix, suffix)) = data.capital_name_affixes.as_deref() else {
+        return;
+    };
+    for (nation, country) in nations.common_states() {
+        if let Some(province) = capitol_province(nation, map, nations) {
+            map.provinces[province].name = format!("{prefix}{}{suffix}", country.display_name);
         }
     }
 }
@@ -227,13 +228,15 @@ fn flood_fill_region_marker(world: &mut MapMgr, tile: TileId, owner_nation: Tile
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::OPTIONS;
-    use crate::test_support::{normal_start, random_start};
+    use crate::civilian_phase::rebuild_nation_resource_yields;
+    use crate::test_support::{OPTIONS, normal_start, random_start};
+    use crate::turn_flow::{answer, begin_campaign};
     use crate::*;
 
-    fn assert_opening_civilians(state: &GameState, nation: MajorNationId, count: usize) {
+    fn assert_opening_civilians(state: &GameSnapshot, nation: MajorNationId, count: usize) {
         let units: Vec<_> = state
-            .civilian_units()
+            .civilian_units
+            .entries()
             .filter(|(_, unit)| unit.nation() == nation.nation())
             .map(|(_, unit)| unit)
             .collect();
@@ -264,7 +267,7 @@ mod tests {
     #[test]
     fn name_capitals_targets_home_provinces_for_present_majors_and_minors() {
         let mut state = normal_start().clone();
-        state.set_game_data(GameData::default().with_capital_name_affixes("", " City"));
+        state.data = GameData::default().with_capital_name_affixes("", " City");
         state
             .nations
             .majors
@@ -288,7 +291,7 @@ mod tests {
             state.map.provinces[province].name = "Kept".to_owned();
         }
         let rng = state.rng;
-        state.name_capitals();
+        name_capitals(&mut state.map, &state.nations, &state.data);
         let names = ProvinceId::all()
             .take(7)
             .map(|id| state.map.provinces[id].name.as_str())
@@ -343,14 +346,14 @@ mod tests {
             state.map[around].owner_nation = Some(TileOwnerTag::new(6));
         }
 
-        let site = validate_capital_site_selection(&state, MajorNationId::new(6), tile).unwrap();
+        let site =
+            validate_capital_site_selection(MajorNationId::new(6), tile, &state.map).unwrap();
         let mut story_ids = vec![1; 360];
         story_ids[0] = -1003;
-        state.set_game_data(
-            GameData::from_news_story_ids(story_ids).with_capital_name_affixes("Capital of ", "!"),
-        );
+        state.data =
+            GameData::from_news_story_ids(story_ids).with_capital_name_affixes("Capital of ", "!");
         let stop = state
-            .answer(TurnAnswer::CapitalSite(site), OPTIONS)
+            .run(|world| answer(TurnAnswer::CapitalSite(site), OPTIONS, world))
             .unwrap();
         let province = state.map[tile].province.unwrap();
         assert_eq!(state.map.provinces[province].name, "Capital of Testland!");
@@ -404,7 +407,8 @@ mod tests {
         assert_opening_civilians(&state, MajorNationId::new(6), 2);
         assert!(
             state
-                .military_units()
+                .military_units
+                .entries()
                 .any(|(_, unit)| unit.nation() == MajorNationId::new(6).nation()),
             "SetHomeCityTileAndDisplayName runs InitialMilitia for the confirmed capital"
         );
@@ -447,10 +451,9 @@ mod tests {
         assert!(state.map[home].flags.is_city());
         let mut story_ids = vec![1; 360];
         story_ids[0] = -1003;
-        state.set_game_data(
-            GameData::from_news_story_ids(story_ids).with_capital_name_affixes("", " City"),
-        );
-        let stop = state.begin_campaign(OPTIONS);
+        state.data =
+            GameData::from_news_story_ids(story_ids).with_capital_name_affixes("", " City");
+        let stop = state.run(|world| begin_campaign(OPTIONS, world));
         let province = state.map[home].province.unwrap();
         assert_eq!(state.map.provinces[province].name, "Testland City");
         assert!(matches!(
@@ -469,18 +472,26 @@ mod tests {
         );
         assert!(
             state
-                .military_units()
+                .military_units
+                .entries()
                 .any(|(_, unit)| unit.nation() == MajorNationId::new(6).nation()),
             "SetHomeCityTileAndDisplayName runs InitialMilitia for the Easy-path capital"
         );
-        state.rebuild_nation_resource_yields(MajorNationId::new(6));
+        rebuild_nation_resource_yields(
+            MajorNationId::new(6),
+            &state.turn,
+            &state.map,
+            &state.diplomacy,
+            &mut state.nations,
+            &state.navy,
+        );
         assert_opening_civilians(&state, MajorNationId::new(6), 2);
     }
 
     #[test]
     fn introductory_path_grants_five_human_civilians_and_two_per_ai() {
         let mut state = random_start(Difficulty::Introductory);
-        state.begin_campaign(OPTIONS);
+        state.run(|world| begin_campaign(OPTIONS, world));
         assert_opening_civilians(&state, MajorNationId::new(6), 5);
         for nation in MajorNationId::all() {
             if nation == MajorNationId::new(6)

@@ -5,11 +5,14 @@ use super::map_modals::{
     spawn_engineer_construction, spawn_fleet_report, spawn_garrison, spawn_navy_roster,
 };
 use super::ocean_view::OceanMapCanvas;
-use super::{MapHover, StrategicBaseTerrainCanvas, TileHighlight};
-use super::{MapInteraction, MapSelection, SelectMapTile, StrategicView};
+use super::{
+    MapHover, MapInteraction, MapSelection, SelectMapTile, StrategicBaseTerrainCanvas,
+    StrategicView, TileHighlight,
+};
 use crate::media::RetailAudioAssets;
 use crate::ui::cursor::RequestedCursor;
 use crate::ui::input::ctrl_held;
+use crate::ui::strategic_map::map_interaction::order_from_map;
 use bevy::picking::events::PointerPress;
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
@@ -91,7 +94,7 @@ pub(super) fn on_strategic_map_click(
     keys: Res<ButtonInput<KeyCode>>,
     mut commands: Commands,
     canvases: Query<Has<OceanMapCanvas>, MapCanvas>,
-    session: Res<GameState>,
+    map: Res<MapMgr>,
     view: Res<StrategicView>,
 ) {
     let Some(action) = map_click(click.button, &keys) else {
@@ -105,7 +108,7 @@ pub(super) fn on_strategic_map_click(
     let Some(tile) = click
         .hit
         .position
-        .and_then(|hit| view.tile_at(&session, hit.truncate()))
+        .and_then(|hit| view.tile_at(hit.truncate(), &map))
     else {
         return;
     };
@@ -119,32 +122,58 @@ pub(super) fn on_strategic_map_click(
     }
 }
 
-pub(super) fn select_map_tile(
-    event: On<SelectMapTile>,
+pub(super) fn select_map_tile(event: On<SelectMapTile>, mut commands: Commands) {
+    let tile = event.tile;
+    order_from_map(
+        &mut commands,
+        move |from, world| {
+            Some((
+                from,
+                tile,
+                imperialism_core::click_strategic_map(from, tile, world),
+            ))
+        },
+        show_click,
+    );
+}
+
+fn show_click(
+    In((from, tile, outcome)): In<(StrategicSelection, TileId, StrategicMapOutcome)>,
     mut commands: Commands,
-    mut session: ResMut<GameState>,
+    turn: Res<TurnState>,
+    map_state: Res<MapMgr>,
+    ocean: Res<Ocean>,
+    nations: Res<Nations>,
+    civilian_units: Res<CivilianUnits>,
+    navy: Res<Navy>,
     mut map: MapInteraction,
     mut audio: RetailAudioAssets,
 ) {
     use StrategicMapClick as Click;
-    let tile = event.tile;
-    let from = map.selection.0;
     let StrategicMapOutcome {
         click,
         selection,
         completion,
-    } = session.click_strategic_map(from, tile);
-    let game = &*session;
+    } = outcome;
+
     match click {
         Click::Ignored | Click::StaleMarker | Click::ArmyOrderRejected(_) | Click::Marched => {}
-        Click::SelectProvince(_) => map.show(game, selection),
+        Click::SelectProvince(_) => map.show(selection, &map_state),
         Click::SelectCivilian(unit) => {
             if unit.is_some() {
                 audio.play(&mut commands, CIVILIAN_SELECTED_SOUND);
             }
-            map.show(game, selection);
+            map.show(selection, &map_state);
         }
-        Click::SelectZone(_) => map.show_centered(game, selection),
+        Click::SelectZone(_) => map.show_centered(
+            selection,
+            &turn,
+            &map_state,
+            &ocean,
+            &nations,
+            &civilian_units,
+            &navy,
+        ),
         Click::Garrison(province) => spawn_garrison(&mut commands, province),
         Click::SpyReport(province) => spawn_army_report(&mut commands, province),
         Click::CivilianReport(unit) => spawn_civilian_report(&mut commands, unit),
@@ -169,7 +198,16 @@ pub(super) fn select_map_tile(
             if let Some(sound) = sound {
                 audio.play(&mut commands, sound);
             }
-            map.show_cycle(game, &mut commands, (selection, completion));
+            map.show_cycle(
+                &mut commands,
+                (selection, completion),
+                &turn,
+                &map_state,
+                &ocean,
+                &nations,
+                &civilian_units,
+                &navy,
+            );
         }
     }
 }
@@ -207,7 +245,15 @@ pub(in crate::ui) const fn completion_sound(completion: CivilianCompletion) -> O
 }
 
 pub(super) fn sync_strategic_map_cursor(
-    session: Res<GameState>,
+    turn: Res<TurnState>,
+    map: Res<MapMgr>,
+    ocean: Res<Ocean>,
+    technology: Res<TechnologyState>,
+    diplomacy: Res<DiplomacyState>,
+    nations: Res<Nations>,
+    military_units: Res<MilitaryUnits>,
+    civilian_units: Res<CivilianUnits>,
+    navy: Res<Navy>,
     camera: Res<StrategicView>,
     selection: Single<(Ref<MapSelection>, &mut RequestedCursor)>,
     canvases: Query<(&Visibility, Ref<RelativeCursorPosition>), MapCanvas>,
@@ -224,7 +270,15 @@ pub(super) fn sync_strategic_map_cursor(
         return;
     };
     if !cursor.is_changed()
-        && !session.is_changed()
+        && !(turn.is_changed()
+            || map.is_changed()
+            || ocean.is_changed()
+            || technology.is_changed()
+            || diplomacy.is_changed()
+            || nations.is_changed()
+            || military_units.is_changed()
+            || civilian_units.is_changed()
+            || navy.is_changed())
         && !camera.is_changed()
         && !selection.is_changed()
     {
@@ -233,8 +287,20 @@ pub(super) fn sync_strategic_map_cursor(
     let tile = cursor
         .normalized
         .filter(|_| cursor.cursor_over())
-        .and_then(|pos| camera.tile_at(&session, pos));
-    let (token, highlight) = map_hover(&session, selection.0, tile);
+        .and_then(|pos| camera.tile_at(pos, &map));
+    let (token, highlight) = map_hover(
+        selection.0,
+        tile,
+        &turn,
+        &map,
+        &ocean,
+        &technology,
+        &diplomacy,
+        &nations,
+        &military_units,
+        &civilian_units,
+        &navy,
+    );
     overlay.set_if_neq(MapHover(highlight));
     requested.set_if_neq(match token {
         0 | 0x3e7 => RequestedCursor::Arrow,
@@ -243,18 +309,38 @@ pub(super) fn sync_strategic_map_cursor(
 }
 
 fn map_hover(
-    game: &GameState,
     selection: StrategicSelection,
     tile: Option<TileId>,
+    turn: &TurnState,
+    map: &MapMgr,
+    ocean: &Ocean,
+    technology: &TechnologyState,
+    diplomacy: &DiplomacyState,
+    nations: &Nations,
+    military_units: &MilitaryUnits,
+    civilian_units: &CivilianUnits,
+    navy: &Navy,
 ) -> (u16, Option<TileHighlight>) {
     let Some(tile) = tile else { return (0, None) };
-    match game.strategic_map_action(selection, tile) {
+    match strategic_map_action(
+        selection,
+        tile,
+        turn,
+        map,
+        ocean,
+        technology,
+        diplomacy,
+        nations,
+        military_units,
+        civilian_units,
+        navy,
+    ) {
         StrategicMapAction::Army(action) => (army_cursor_token(action), None),
         StrategicMapAction::Navy(action) => (navy_cursor_token(action), None),
         StrategicMapAction::Civilian(action) => {
             let highlight = selection
                 .civilian()
-                .and_then(|_| TileHighlight::for_action(game, tile, action));
+                .and_then(|_| TileHighlight::for_action(tile, action, turn, map));
             (civilian_cursor_token(action), highlight)
         }
     }
@@ -300,8 +386,8 @@ mod tests {
             .world_mut()
             .spawn(MapSelection(StrategicSelection::Civilian(Some(selected))))
             .id();
-        app.insert_resource(game)
-            .insert_resource(StrategicView::Detailed { origin })
+        game.install(app.world_mut());
+        app.insert_resource(StrategicView::Detailed { origin })
             .add_systems(Update, sync_strategic_map_cursor);
         app.world_mut().spawn((
             StrategicBaseTerrainCanvas::default(),
@@ -343,9 +429,7 @@ mod tests {
             tick
         );
 
-        app.world_mut()
-            .resource_mut::<GameState>()
-            .wake_civilians(StrategicSelection::None);
+        wake_civilians(StrategicSelection::None, app.world_mut());
         app.update();
         assert_eq!(
             *app.world().get::<RequestedCursor>(root).unwrap(),
@@ -359,29 +443,68 @@ mod tests {
         let mut game = test_support::beginning_of_game();
         let tile = TileId::all()
             .find(|&tile| {
-                game.strategic_map_action(StrategicSelection::None, tile)
-                    == StrategicMapAction::Army(ArmyMapCursorState::SelectProvince)
+                strategic_map_action(
+                    StrategicSelection::None,
+                    tile,
+                    &game.turn,
+                    &game.map,
+                    &game.ocean,
+                    &game.technology,
+                    &game.diplomacy,
+                    &game.nations,
+                    &game.military_units,
+                    &game.civilian_units,
+                    &game.navy,
+                ) == StrategicMapAction::Army(ArmyMapCursorState::SelectProvince)
             })
             .expect("friendly city");
-        let province = game.map()[tile].province.unwrap();
+        let province = game.map[tile].province.unwrap();
         assert_eq!(
-            map_hover(&game, StrategicSelection::None, Some(tile)),
+            map_hover(
+                StrategicSelection::None,
+                Some(tile),
+                &game.turn,
+                &game.map,
+                &game.ocean,
+                &game.technology,
+                &game.diplomacy,
+                &game.nations,
+                &game.military_units,
+                &game.civilian_units,
+                &game.navy
+            ),
             (1000, None)
         );
         assert_eq!(
-            game.click_strategic_map(StrategicSelection::None, tile)
+            game.run(|world| click_strategic_map(StrategicSelection::None, tile, world))
                 .click,
             StrategicMapClick::SelectProvince(province)
         );
         let selection = StrategicSelection::Army(province);
-        assert_eq!(map_hover(&game, selection, Some(tile)), (1011, None));
         assert_eq!(
-            game.click_strategic_map(selection, tile).click,
+            map_hover(
+                selection,
+                Some(tile),
+                &game.turn,
+                &game.map,
+                &game.ocean,
+                &game.technology,
+                &game.diplomacy,
+                &game.nations,
+                &game.military_units,
+                &game.civilian_units,
+                &game.navy
+            ),
+            (1011, None)
+        );
+        assert_eq!(
+            game.run(|world| click_strategic_map(selection, tile, world))
+                .click,
             StrategicMapClick::Garrison(province)
         );
     }
 
-    fn map_app(game: GameState) -> anyhow::Result<App> {
+    fn map_app(game: GameSnapshot) -> anyhow::Result<App> {
         let mut app = test_support::retail_app(crate::AppState::StrategicMap)?;
         insert_game_session_world(app.world_mut(), game);
         app.init_resource::<ButtonInput<KeyCode>>()
@@ -408,12 +531,33 @@ mod tests {
         let root = super::super::tests::map_root(&mut app);
         let selection = app.world().get::<MapSelection>(root).unwrap().0;
         let worker = selection.civilian().expect("initial civilian");
-        let game = app.world().resource::<GameState>();
+        let game = GameSnapshot::capture(app.world());
         let target = |action| {
             TileId::all()
                 .find(|&tile| {
-                    game.civilian_tile_action(worker, tile) == action
-                        && map_hover(game, selection, Some(tile)).0 == civilian_cursor_token(action)
+                    civilian_tile_action(
+                        worker,
+                        tile,
+                        &game.map,
+                        &game.technology,
+                        &game.diplomacy,
+                        &game.nations,
+                        &game.civilian_units,
+                    ) == action
+                        && map_hover(
+                            selection,
+                            Some(tile),
+                            &game.turn,
+                            &game.map,
+                            &game.ocean,
+                            &game.technology,
+                            &game.diplomacy,
+                            &game.nations,
+                            &game.military_units,
+                            &game.civilian_units,
+                            &game.navy,
+                        )
+                        .0 == civilian_cursor_token(action)
                 })
                 .unwrap()
         };
@@ -424,12 +568,12 @@ mod tests {
             StrategicView::Detailed { origin: blocked };
         app.update();
         let before = input_ticks(&app, root);
-        let game = app.world().resource::<GameState>().clone();
+        let game = GameSnapshot::capture(app.world());
         let images = app.world().resource_ref::<Assets<Image>>().last_changed();
         press_top_left_tile(&mut app, PointerButton::Primary);
         app.update();
         assert_eq!(input_ticks(&app, root), before);
-        assert!(*app.world().resource::<GameState>() == game);
+        assert!(GameSnapshot::capture(app.world()) == game);
         assert_eq!(
             app.world().resource_ref::<Assets<Image>>().last_changed(),
             images
@@ -444,9 +588,9 @@ mod tests {
         app.update();
         let after = input_ticks(&app, root);
         assert_ne!(after.0, before.0);
-        let game = app.world().resource::<GameState>();
+        let game = GameSnapshot::capture(app.world());
         assert_eq!(
-            game.civilian_unit(worker).unwrap().location().tile(),
+            game.civilian_units.get(&worker).unwrap().location().tile(),
             Some(destination)
         );
         assert_ne!(app.world().get::<MapSelection>(root).unwrap().0, selection);
@@ -457,19 +601,46 @@ mod tests {
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn unselected_foreign_city_opens_a_report_without_advancing_selection() -> anyhow::Result<()> {
         let game = test_support::beginning_of_game();
-        let nation = game.turn().active_nation;
+        let nation = game.turn.active_nation;
         let tile = TileId::all()
             .find(|&tile| {
-                game.map()[tile].province.is_some()
-                    && game.army_map_cursor_state(nation, None, tile, 0, false)
-                        == ArmyMapCursorState::SpyReport
+                game.map[tile].province.is_some()
+                    && army_map_cursor_state(
+                        nation,
+                        None,
+                        tile,
+                        0,
+                        false,
+                        &game.map,
+                        &game.diplomacy,
+                        &game.nations,
+                        &game.military_units,
+                        &game.civilian_units,
+                    ) == ArmyMapCursorState::SpyReport
             })
             .expect("foreign city");
-        let city = game
-            .army_report_model(game.map()[tile].province.unwrap())
-            .city_name;
+        let city = army_report_model(
+            game.map[tile].province.unwrap(),
+            &game.turn,
+            &game.map,
+            &game.nations,
+            &game.military_units,
+        )
+        .city_name;
         assert_eq!(
-            map_hover(&game, StrategicSelection::Civilian(None), Some(tile)),
+            map_hover(
+                StrategicSelection::Civilian(None),
+                Some(tile),
+                &game.turn,
+                &game.map,
+                &game.ocean,
+                &game.technology,
+                &game.diplomacy,
+                &game.nations,
+                &game.military_units,
+                &game.civilian_units,
+                &game.navy
+            ),
             (1010, None)
         );
 
@@ -485,7 +656,7 @@ mod tests {
             .id();
         app.update();
         let before = input_ticks(&app, root);
-        let game = app.world().resource::<GameState>().clone();
+        let game = GameSnapshot::capture(app.world());
         press_top_left_tile(&mut app, PointerButton::Primary);
         // W would cycle from no selection to a worker and redirect the click.
         app.world_mut().trigger(crate::ui::test_support::key_event(
@@ -496,7 +667,7 @@ mod tests {
         press_top_left_tile(&mut app, PointerButton::Primary);
         app.update();
         assert_eq!(input_ticks(&app, root), before);
-        assert!(*app.world().resource::<GameState>() == game);
+        assert!(GameSnapshot::capture(app.world()) == game);
         app.world_mut()
             .query_filtered::<Entity, With<crate::ui::window::ModalWindow>>()
             .single(app.world())?;
@@ -536,7 +707,7 @@ mod tests {
         );
     }
 
-    fn two_frigates_in_player_port() -> (GameState, OceanZoneId, TaskForceId, ShipId) {
+    fn two_frigates_in_player_port() -> (GameSnapshot, OceanZoneId, TaskForceId, ShipId) {
         let mut parts = crate::ui::test_support::beginning_of_game_parts();
         let nation = parts.turn.active_nation;
         let location = parts
@@ -589,16 +760,16 @@ mod tests {
                 ),
             )
             .unwrap();
-        (GameState::from_parts(parts), location, force, first)
+        (parts.with_loaded_stacks(), location, force, first)
     }
 
     #[test]
     fn switching_to_land_orders_releases_the_temporary_fleet() {
         let (mut game, _, force, ship) = two_frigates_in_player_port();
         let fleet = StrategicSelection::Navy(Some(NavyFocus::Force(force)));
-        let army = game.select_army(fleet, ProvinceId::new(1));
-        assert!(game.task_force(force).is_none());
-        assert!(game.ship(ship).is_some());
+        let army = game.run(|world| select_army(fleet, ProvinceId::new(1), world));
+        assert!(task_force(force, &game.navy).is_none());
+        assert!(imperialism_core::ship(ship, &game.navy).is_some());
         assert_eq!(army, StrategicSelection::Army(ProvinceId::new(1)));
     }
 
@@ -640,10 +811,18 @@ mod tests {
             parts.map[tile].action = TileAction::try_from_retail(marker);
             parts.map[tile].owner_nation = Some(TileOwnerTag::new(NATION_COUNT as u8));
         }
-        let game = GameState::from_parts(parts);
+        let game = parts.with_loaded_stacks();
         for (tile, (marker, expected)) in TileId::all().zip(cases) {
             let cursor = |selected: Option<OceanZoneId>| {
-                navy_cursor_token(game.navy_map_action(tile, selected.map(NavyFocus::Zone)))
+                navy_cursor_token(navy_map_action(
+                    tile,
+                    selected.map(NavyFocus::Zone),
+                    &game.turn,
+                    &game.map,
+                    &game.ocean,
+                    &game.diplomacy,
+                    &game.navy,
+                ))
             };
             assert_eq!(cursor(None), expected, "marker {marker}");
             match marker {
@@ -683,42 +862,62 @@ mod tests {
         let mut state = super::super::map_interaction::test_map(&mut world);
         let mut map = state.get_mut(&mut world).unwrap();
         let fleet = StrategicSelection::Navy(Some(NavyFocus::Force(force)));
-        map.show_centered(&session, fleet);
+        map.show_centered(
+            fleet,
+            &session.turn,
+            &session.map,
+            &session.ocean,
+            &session.nations,
+            &session.civilian_units,
+            &session.navy,
+        );
         assert_eq!(map.selection.navy_force(), Some(force));
-        assert_eq!(map.selection.navy().unwrap().zone(&session), Some(zone));
-        let center = super::super::map_interaction::navy_zone_center_tile(&session, zone).unwrap();
         assert_eq!(
-            map.view.detailed_origin(&session),
-            session.map().viewport_origin_centered_on(center)
+            map.selection.navy().unwrap().zone(&session.navy),
+            Some(zone)
+        );
+        let center =
+            super::super::map_interaction::navy_zone_center_tile(zone, &session.ocean).unwrap();
+        assert_eq!(
+            map.view.detailed_origin(&session.map),
+            session.map.viewport_origin_centered_on(center)
         );
 
-        session.set_task_force_ship_selected(force, first, false);
+        set_task_force_ship_selected(force, first, false, &mut session.navy);
         assert_eq!(
-            session.navy_toolbar_counts(Some(force)).selected[NavyToolbarClass::Class1],
+            navy_toolbar_counts(Some(force), &session.navy).selected[NavyToolbarClass::Class1],
             1
         );
 
-        session
-            .set_task_force_aggression(force, NavalAggression::Aggressive)
-            .unwrap();
+        set_task_force_aggression(force, NavalAggression::Aggressive, &mut session.navy).unwrap();
         assert_eq!(
-            session.task_force(force).map(|entry| entry.aggression),
+            task_force(force, &session.navy).map(|entry| entry.aggression),
             Some(NavalAggression::Aggressive)
         );
 
         let (tile, destination) = TileId::all()
-            .find_map(
-                |tile| match session.navy_map_action(tile, map.selection.navy()) {
+            .find_map(|tile| {
+                match navy_map_action(
+                    tile,
+                    map.selection.navy(),
+                    &session.turn,
+                    &session.map,
+                    &session.ocean,
+                    &session.diplomacy,
+                    &session.navy,
+                ) {
                     NavyMapAction::SailToSea(target) => Some((tile, target)),
                     _ => None,
-                },
-            )
+                }
+            })
             .expect("selected frigates can reach open sea");
         assert_eq!(
-            session.click_strategic_map(map.selection.0, tile).click,
+            session
+                .run(|world| click_strategic_map(map.selection.0, tile, world))
+                .click,
             StrategicMapClick::OrdersIssued
         );
-        let fleet = session.task_force(force).expect("committed force");
+        let fleet = task_force(force, &session.navy).expect("committed force");
         assert_eq!(fleet.order, TaskForceOrder::Sail);
         assert_eq!(fleet.target, TaskForceTarget::Zone(destination));
         assert!(fleet.ships().all(|(id, _)| id != first));

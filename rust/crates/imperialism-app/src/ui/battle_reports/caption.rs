@@ -1,15 +1,15 @@
 use super::*;
-use imperialism_core::GameState;
 
 pub(super) fn generate_battle_report_caption(
     assets: &RetailAssetsResource,
-    state: &GameState,
     report: &BattleReport,
     slot: BattleReportSideSlot,
+    ocean: &Ocean,
+    nations: &Nations,
 ) -> BattleReportCaption {
     let side = &report.sides[slot];
-    let nation_name = state
-        .nation(side.nation)
+    let nation_name = nations
+        .common(side.nation)
         .map(|nation| nation.display_name.as_str())
         .unwrap_or("");
     match report.kind {
@@ -24,11 +24,11 @@ pub(super) fn generate_battle_report_caption(
         BattleReportKind::MerchantInterception(_) if slot == BattleReportSideSlot::Right => {
             BattleReportCaption {
                 name: nation_name.to_owned(),
-                overlay: generated_merchant_overlay(assets, state, side),
+                overlay: generated_merchant_overlay(assets, side, nations),
             }
         }
         BattleReportKind::SeaBattle(zone) | BattleReportKind::MerchantInterception(zone) => {
-            let zone_name = battle_report_zone_name(state, zone);
+            let zone_name = battle_report_zone_name(zone, ocean);
             BattleReportCaption {
                 name: nation_name.to_owned(),
                 overlay: generated_sea_overlay(assets, side, nation_name, zone_name),
@@ -72,8 +72,8 @@ fn generated_land_overlay(assets: &RetailAssetsResource, side: &BattleReportSide
 /// from the original deal, then lists any merchant and cargo losses separately.
 fn generated_merchant_overlay(
     assets: &RetailAssetsResource,
-    state: &GameState,
     side: &BattleReportSide,
+    nations: &Nations,
 ) -> String {
     let Some((deal, losses)) = side.children.split_first() else {
         return String::new();
@@ -81,7 +81,7 @@ fn generated_merchant_overlay(
     let partner = u8::try_from(deal.strength_bucket)
         .ok()
         .and_then(NationId::try_new)
-        .and_then(|nation| state.nations().display_name(nation))
+        .and_then(|nation| nations.display_name(nation))
         .unwrap_or_default();
     let commodity = assets.get_string(0x2711, u16::from(deal.kind.retail()));
     let mut text = assets.fill_brackets(

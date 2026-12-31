@@ -81,7 +81,9 @@ impl Plugin for TransportPlugin {
             Update,
             render_transport
                 .run_if(in_state(AppState::Transport))
-                .run_if(game_or_view_changed::<Added<generated::Transport2014>>),
+                .run_if(
+                    game_or_view_changed::<(TurnState, Nations), Added<generated::Transport2014>>,
+                ),
         );
     }
 }
@@ -119,12 +121,13 @@ fn bind_transport_screen(
     {
         bind_step_pair(&mut commands, [row.left, row.rght], move |delta| {
             move |_: On<ScreenAction>,
-                  mut session: ResMut<GameState>,
+                  turn: Res<TurnState>,
+                  market: Res<TradeMarketState>,
+                  mut nations: ResMut<Nations>,
                   mut audio: RetailAudioAssets,
                   mut commands: Commands| {
-                let nation = session.active_major_nation();
-                if session
-                    .step_transport_allocation(nation, allocation, delta)
+                let nation = turn.active_major_nation();
+                if step_transport_allocation(nation, allocation, delta, &market, &mut nations)
                     .is_ok()
                 {
                     audio.play(&mut commands, SoundId::UI_CLICK);
@@ -134,13 +137,20 @@ fn bind_transport_screen(
     }
 }
 
-fn prepare_transport(mut session: ResMut<GameState>) {
-    let nation = session.active_major_nation();
-    session.rebuild_nation_resource_yields(nation);
+fn prepare_transport(
+    turn: Res<TurnState>,
+    map: Res<MapMgr>,
+    diplomacy: Res<DiplomacyState>,
+    mut nations: ResMut<Nations>,
+    navy: Res<Navy>,
+) {
+    let nation = turn.active_major_nation();
+    rebuild_nation_resource_yields(nation, &turn, &map, &diplomacy, &mut nations, &navy);
 }
 
 fn render_transport(
-    session: Res<GameState>,
+    turn: Res<TurnState>,
+    nations: Res<Nations>,
     scene: Single<Ref<generated::Transport2014>>,
     gauges: Query<&TransportGaugeParts>,
     mut commands: Commands,
@@ -150,7 +160,7 @@ fn render_transport(
     mut backgrounds: Query<&mut BackgroundColor>,
     assets: Res<crate::RetailAssetsResource>,
 ) {
-    let nation = session.active_major_nation();
+    let nation = turn.active_major_nation();
     let partial = assets.palette_color(TRANSPORT_GAUGE_PARTIAL_PALETTE);
     let full = assets.palette_color(TRANSPORT_GAUGE_FULL_PALETTE);
     let mut color = |entity, complete| {
@@ -165,7 +175,7 @@ fn render_transport(
         money,
     } in allocation_rows(&scene)
     {
-        let status = session.transport_row_status(nation, allocation);
+        let status = transport_row_status(nation, allocation, &nations);
         let gauge = gauges.get(row.node).expect("transport row gauge");
         let limit = gauge.limit.zip(status.limit());
         // A step only reallocates current yields. Supply, requirements and
@@ -215,7 +225,7 @@ fn render_transport(
             color(entity, status.allocated >= limit);
         }
     }
-    let capacities = session.nations().major(nation).economy.capacities;
+    let capacities = nations.major(nation).economy.capacities;
     let current = capacities.reserved_transport;
     let total = capacities.transport;
     let gauge = gauges
@@ -363,8 +373,8 @@ mod tests {
         app.update();
         let scene = crate::ui::test_support::scene::<generated::Transport2014>(app.world_mut());
         let rows = allocation_rows(&scene);
-        let session = app.world().resource::<GameState>();
-        let nation = session.active_major_nation();
+        let session = GameSnapshot::capture(app.world());
+        let nation = session.turn.active_major_nation();
         let (
             AllocationRow {
                 allocation, row, ..
@@ -372,7 +382,12 @@ mod tests {
             old,
         ) = rows
             .into_iter()
-            .map(|row| (row, session.transport_row_status(nation, row.allocation)))
+            .map(|row| {
+                (
+                    row,
+                    transport_row_status(nation, row.allocation, &session.nations),
+                )
+            })
             .find(|(_, status)| status.can_decrease() || status.can_increase())
             .expect("fixture has an adjustable allocation");
         let idle = rows
@@ -409,10 +424,10 @@ mod tests {
         app.world_mut().trigger(Step { entity });
         app.update();
 
-        let session = app.world().resource::<GameState>();
-        let status = session.transport_row_status(nation, allocation);
+        let session = GameSnapshot::capture(app.world());
+        let status = transport_row_status(nation, allocation, &session.nations);
         assert_ne!(status.allocated, old.allocated);
-        let caps = session.nations().major(nation).economy.capacities;
+        let caps = session.nations.major(nation).economy.capacities;
         for (node, caption, current, total) in [
             (row.node, row.text, status.allocated, status.available),
             (

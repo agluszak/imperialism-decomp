@@ -1,5 +1,4 @@
 use super::*;
-use imperialism_core::GameState;
 
 const TREATY_LABEL_CENTERS: [(f32, f32); 7] = [
     (74.0, 63.0),
@@ -323,7 +322,13 @@ pub(super) fn layout_diplomacy_panel_text(
 }
 
 pub(super) fn sync_diplomacy_panel_text(
-    session: Res<GameState>,
+    turn: Res<TurnState>,
+    market: Res<TradeMarketState>,
+    technology: Res<TechnologyState>,
+    diplomacy: Res<DiplomacyState>,
+    nations: Res<Nations>,
+    military_units: Res<MilitaryUnits>,
+    navy: Res<Navy>,
     screen: Single<&DiplomacyScreen>,
     panels: Single<&DiplomacyPanelContent>,
     mut texts: Query<&mut Text>,
@@ -331,7 +336,6 @@ pub(super) fn sync_diplomacy_panel_text(
     mut images: Query<&mut ImageNode>,
     mut assets: RetailUiAssets,
 ) {
-    let state = &*session;
     let mut write = |entity, value: String| {
         texts
             .get_mut(entity)
@@ -340,12 +344,19 @@ pub(super) fn sync_diplomacy_panel_text(
     };
     match screen.topic() {
         DiplomacyTopic::Information => {
-            let (name, status, labels, values) =
-                diplomacy_information(state, screen.framed_nation, &assets);
+            let (name, status, labels, values) = diplomacy_information(
+                screen.framed_nation,
+                &assets,
+                &turn,
+                &diplomacy,
+                &nations,
+                &military_units,
+                &navy,
+            );
             let exports = match screen.mode {
                 DiplomacyMode::Information {
                     overlay: DiplomacyInformationOverlay::Trade,
-                } => state.diplomacy_exports(screen.framed_nation),
+                } => diplomacy_exports(screen.framed_nation, &market, &technology, &nations),
                 _ => [None; 4],
             };
             for (entity, resource) in panels.export_icons.into_iter().zip(exports) {
@@ -389,7 +400,7 @@ pub(super) fn sync_diplomacy_panel_text(
             }
         }
         DiplomacyTopic::Grants => {
-            let economy = &state.nations().major(session.active_major_nation()).economy;
+            let economy = &nations.major(turn.active_major_nation()).economy;
             write(
                 panels.grants_total,
                 format!(
@@ -400,7 +411,7 @@ pub(super) fn sync_diplomacy_panel_text(
             );
         }
         DiplomacyTopic::Council => {
-            let council = council_panel_text(state, &assets);
+            let council = council_panel_text(&assets, &turn, &diplomacy, &nations);
             write(panels.council_title, council.title);
             let visible = if council.rows.is_some() {
                 Visibility::Inherited
@@ -433,30 +444,26 @@ struct CouncilPanelText {
     rows: Option<[(String, String); 3]>,
 }
 
-fn council_panel_text(state: &GameState, assets: &RetailAssetsResource) -> CouncilPanelText {
-    let congress = &state.diplomacy().congress;
+fn council_panel_text(
+    assets: &RetailAssetsResource,
+    turn: &TurnState,
+    diplomacy: &DiplomacyState,
+    nations: &Nations,
+) -> CouncilPanelText {
+    let congress = &diplomacy.congress;
     if let (Some(chairman), Some(counterpart)) = (congress.chairman, congress.counterpart) {
-        let decade = (state.turn().economic_turn / 4) / 10 * 10 + 1815;
+        let decade = (turn.economic_turn / 4) / 10 * 10 + 1815;
         CouncilPanelText {
             title: assets.fill_brackets(&assets.get_string(0x2733, 0x35), &[&decade.to_string()]),
             rows: Some([
                 (
-                    format!(
-                        "{}:",
-                        state
-                            .nations()
-                            .display_name(chairman.nation())
-                            .unwrap_or("")
-                    ),
+                    format!("{}:", nations.display_name(chairman.nation()).unwrap_or("")),
                     congress.chairman_support.to_string(),
                 ),
                 (
                     format!(
                         "{}:",
-                        state
-                            .nations()
-                            .display_name(counterpart.nation())
-                            .unwrap_or("")
+                        nations.display_name(counterpart.nation()).unwrap_or("")
                     ),
                     congress.counterpart_support.to_string(),
                 ),

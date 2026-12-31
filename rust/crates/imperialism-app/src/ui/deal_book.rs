@@ -1,7 +1,4 @@
-use super::RetailUiAssets;
-use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_report_navigation};
-use super::generated;
 use super::hover_help::HoverHelpText;
 use super::input::{ScreenAction, bind_screen_action, screen_accepts_input};
 use super::retail::resources::ResourceKindRetailResources;
@@ -9,6 +6,7 @@ use super::retail::{RetailTextAssets, absolute_node};
 use super::session::TurnResponse;
 use super::widgets::{PageIndex, set_control_visible};
 use super::window::set_window_position;
+use super::{RetailUiAssets, format_currency, generated};
 use crate::AppState;
 use crate::media::{ButtonClickSound, RetailAudioAssets};
 use bevy::picking::events::PointerClick;
@@ -128,7 +126,10 @@ fn bind_deal_book(
     mut commands: Commands,
     scene: Single<(Entity, &generated::Flagview8800), Added<generated::Flagview8800>>,
     mut assets: RetailUiAssets,
-    session: Res<GameState>,
+    turn: Res<TurnState>,
+    market: Res<TradeMarketState>,
+    technology: Res<TechnologyState>,
+    nations: Res<Nations>,
 ) {
     let (root, scene) = *scene;
     let end = scene.end;
@@ -154,7 +155,16 @@ fn bind_deal_book(
         page_next: scene.rcor,
         tabs: scene.tabs,
     };
-    bind_book(&mut commands, root, controls, &mut assets, &session);
+    bind_book(
+        &mut commands,
+        root,
+        controls,
+        &mut assets,
+        &turn,
+        &market,
+        &technology,
+        &nations,
+    );
 }
 
 pub(super) fn bind_offer_book(
@@ -162,7 +172,10 @@ pub(super) fn bind_offer_book(
     root: Entity,
     scene: &generated::Flagview8500,
     assets: &mut RetailUiAssets,
-    session: &GameState,
+    turn: &TurnState,
+    market: &TradeMarketState,
+    technology: &TechnologyState,
+    nations: &Nations,
 ) {
     let book = scene.book;
     // The generated category hosts are already positioned relative to this book.
@@ -190,7 +203,9 @@ pub(super) fn bind_offer_book(
         page_next: scene.rcor,
         tabs: scene.tabs,
     };
-    bind_book(commands, root, controls, assets, session);
+    bind_book(
+        commands, root, controls, assets, turn, market, technology, nations,
+    );
 }
 
 fn bind_book(
@@ -198,9 +213,12 @@ fn bind_book(
     root: Entity,
     controls: DealBookControls,
     assets: &mut RetailUiAssets,
-    session: &GameState,
+    turn: &TurnState,
+    market: &TradeMarketState,
+    technology: &TechnologyState,
+    nations: &Nations,
 ) {
-    let advanced = session.technology().advanced_production_unlocked();
+    let advanced = technology.advanced_production_unlocked();
     let (base, history) = match controls.home {
         BookHome::Report(history) => (TAB_STRIP_BASE, Some(history)),
         BookHome::Offer { .. } => (OFFER_TAB_STRIP_BASE, None),
@@ -269,10 +287,8 @@ fn bind_book(
         spawn_pages(
             commands,
             hosts,
-            session
-                .deal_book_history(session.active_major_nation())
-                .into_pages(),
-            |commands, host, _, rows| spawn_history_rows(commands, assets, session, host, rows),
+            deal_book_history(turn.active_major_nation(), market, nations).into_pages(),
+            |commands, host, _, rows| spawn_history_rows(commands, assets, host, rows, nations),
         );
     }
     commands
@@ -327,12 +343,12 @@ struct OpenDealBookSection {
 fn on_deal_book_tabs_click(
     mut click: On<PointerClick>,
     mut commands: Commands,
-    session: Res<GameState>,
+    technology: Res<TechnologyState>,
 ) {
     let Some(hit) = click.hit.position else {
         return;
     };
-    let advanced = session.technology().advanced_production_unlocked();
+    let advanced = technology.advanced_production_unlocked();
     let Some(commodity) = tab_commodity(hit.y, advanced) else {
         return;
     };
@@ -377,7 +393,7 @@ fn tab_band(row: u8) -> Rect {
 }
 
 fn hover_deal_book_tabs(
-    session: Res<GameState>,
+    technology: Res<TechnologyState>,
     screen: Single<(&DealBookControls, Ref<DealBookView>)>,
     cursors: Query<Ref<RelativeCursorPosition>>,
     highlight: Single<(&mut Node, &mut Visibility, &mut ImageNode), With<TabHighlight>>,
@@ -387,7 +403,7 @@ fn hover_deal_book_tabs(
     if !view.is_changed() && !cursor.is_changed() {
         return;
     }
-    let advanced = session.technology().advanced_production_unlocked();
+    let advanced = technology.advanced_production_unlocked();
     let shown = cursor
         .normalized
         .filter(|_| cursor.cursor_over())
@@ -414,7 +430,11 @@ fn hover_deal_book_tabs(
 fn bind_section(
     mut commands: Commands,
     mut assets: RetailUiAssets,
-    session: Res<GameState>,
+    turn: Res<TurnState>,
+    market: Res<TradeMarketState>,
+    technology: Res<TechnologyState>,
+    nations: Res<Nations>,
+    continuation: Res<TurnContinuation>,
     screen: Single<(&DealBookControls, &DealBookView, &mut PageIndex), Changed<DealBookView>>,
     highlight: Single<Entity, With<TabHighlight>>,
     mut texts: Query<&mut Text>,
@@ -467,7 +487,7 @@ fn bind_section(
             } else {
                 TAB_STRIP_BASE
             };
-            let advanced = session.technology().advanced_production_unlocked();
+            let advanced = technology.advanced_production_unlocked();
             let strip = base.offset(i16::from(advanced));
             pictures.get_mut(screen.tabs).expect("offer tabs").image =
                 assets.picture(strip.offset(4));
@@ -502,11 +522,16 @@ fn bind_section(
             spawn_pages(
                 &mut commands,
                 screen.category,
-                session
-                    .deal_book_category(session.active_major_nation(), commodity)
-                    .into_pages(),
+                deal_book_category(
+                    turn.active_major_nation(),
+                    commodity,
+                    &market,
+                    &nations,
+                    &continuation,
+                )
+                .into_pages(),
                 |commands, host, sold, rows| {
-                    spawn_category_rows(commands, &mut assets, &session, host, sold, rows)
+                    spawn_category_rows(commands, &mut assets, host, sold, rows, &nations)
                 },
             );
             let template = assets.get_string(0x2741, 3);
@@ -514,7 +539,7 @@ fn bind_section(
             (
                 category_background,
                 assets.fill_brackets(&template, &[&name]),
-                assets.turn_date(session.turn().economic_turn, " "),
+                assets.turn_date(turn.economic_turn, " "),
             )
         }
     };

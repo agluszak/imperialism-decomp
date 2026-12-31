@@ -1,3 +1,4 @@
+use imperialism_core::{activate_civilian_selection, first_idle_civilian};
 use imperialism_formats::LegacySaveV62;
 use imperialism_testkit::{assert_game_state_eq, run_runtime};
 
@@ -5,12 +6,13 @@ fn compare_load(scenario: &str, bytes: &[u8]) -> anyhow::Result<()> {
     let runtime = run_runtime(scenario)?;
     let expected = runtime.save_backed_game_state("game_state")?;
     let save = LegacySaveV62::parse(bytes)?;
-    let mut actual = save.game_state(*expected.rng())?;
+    let mut actual = save.game_state(expected.rng)?;
 
     // Reproduce the strategic-map entry that the runtime oracle completed before capture:
     // retail selects the first idle civilian, prepares its targets, and centers on it.
-    if let Some((unit, _)) = actual.first_idle_civilian(actual.turn().active_nation) {
-        actual.activate_civilian_selection(unit);
+    if let Some((unit, _)) = first_idle_civilian(actual.turn.active_nation, &actual.civilian_units)
+    {
+        activate_civilian_selection(unit, &mut actual.civilian_units);
     }
 
     assert_game_state_eq(&expected, &actual)

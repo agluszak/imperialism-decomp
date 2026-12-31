@@ -309,7 +309,7 @@ mod tests {
         let mut start = |slot| {
             let mut parts = test_support::beginning_of_game_parts();
             parts.turn.selected_asset_set = slot;
-            insert_game_session_world(world, imperialism_core::GameState::from_parts(parts));
+            insert_game_session_world(world, parts.with_loaded_stacks());
             let stale = world.contains_resource::<StrategicUnitSprites>();
             world.init_resource::<StrategicUnitSprites>();
             let flags = assets.get_mut(world).unwrap().picture(PictureId::new(580));

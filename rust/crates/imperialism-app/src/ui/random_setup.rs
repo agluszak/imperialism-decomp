@@ -1,4 +1,3 @@
-use crate::ui::generated;
 use crate::ui::hover_help::bind_hover_help_texts;
 use crate::ui::input::{ScreenAction, bind_screen_action, screen_accepts_input};
 use crate::ui::random_setup_map::{bind_random_setup_map, render_map_preview};
@@ -9,7 +8,7 @@ use crate::ui::widgets::{RADIO_CLUSTER_FRAME_PALETTE, retail_radio_text_fill};
 use crate::ui::window::{
     DialogChoice, bind_dialog_choice, bind_modal_keys, open_dialog, window_accepts_input,
 };
-use crate::ui::{GamePreferences, SaveDirectory};
+use crate::ui::{GamePreferences, SaveDirectory, generated};
 use crate::{AppState, RandomGameNamesResource};
 use bevy::ecs::system::SystemParam;
 use bevy::input_focus::AutoFocus;
@@ -122,7 +121,7 @@ impl Plugin for RandomSetupPlugin {
 fn finish_random_setup_step(
     mut commands: Commands,
     destination: Res<State<AppState>>,
-    session: Option<Res<GameState>>,
+    turn: Option<Res<TurnState>>,
 ) {
     match destination.get() {
         AppState::CitySite => {}
@@ -130,8 +129,9 @@ fn finish_random_setup_step(
         // Keep only the setup draft when returning to the options screen.
         AppState::RandomSetup => crate::ui::remove_game_session(&mut commands),
         // Reports change screens without advancing capital selection.
-        _ if session
-            .is_some_and(|s| crate::ui::session::player_map(&s) == Some(AppState::CitySite)) => {}
+        _ if turn.is_some_and(|turn| {
+            crate::ui::session::player_map(&turn) == Some(AppState::CitySite)
+        }) => {}
         _ => {
             commands.remove_resource::<RandomPlanet>();
         }
@@ -753,9 +753,9 @@ mod tests {
         world.trigger(Activate { entity: okay });
         world.flush();
         assert!(world.get_entity(root).is_err());
-        let game = world.resource::<GameState>();
-        assert_eq!(game.nations().display_name(nation), Some("BAtlantis"));
-        assert_eq!(game.turn().difficulty, Difficulty::Hard);
+        let game = GameSnapshot::capture(world);
+        assert_eq!(game.nations.display_name(nation), Some("BAtlantis"));
+        assert_eq!(game.turn.difficulty, Difficulty::Hard);
         assert_eq!(
             world.resource::<GamePreferences>().setup_difficulty(),
             Difficulty::Hard
@@ -972,7 +972,7 @@ mod tests {
                 .last_changed(),
             preview
         );
-        assert!(!app.world().contains_resource::<GameState>());
+        assert!(!app.world().contains_resource::<TurnState>());
 
         let country = setup(app.world_mut()).coun;
         assert_eq!(
@@ -1008,7 +1008,7 @@ mod tests {
             test_support::scene::<generated::Linger2020>(w).okay
         });
         assert_eq!(screen(&app), AppState::MainMenu);
-        assert!(!app.world().contains_resource::<GameState>());
+        assert!(!app.world().contains_resource::<TurnState>());
         assert!(!app.world().contains_resource::<crate::ui::StrategicView>());
         Ok(())
     }
@@ -1070,7 +1070,7 @@ mod tests {
             .resource_mut::<NextState<AppState>>()
             .set(AppState::RandomSetup);
         app.update();
-        assert!(!app.world().contains_resource::<GameState>());
+        assert!(!app.world().contains_resource::<TurnState>());
         let new_map = setup(app.world_mut()).map;
         let restored = &app.world().get::<ImageNode>(new_map).unwrap().image;
         assert_ne!(restored, &image);

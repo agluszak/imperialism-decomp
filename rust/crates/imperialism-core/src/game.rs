@@ -1,14 +1,14 @@
 use crate::*;
-use bevy_ecs::prelude::Resource;
+use bevy_ecs::prelude::{Resource, World};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 /// Immutable retail catalogs used by simulation.
 ///
-/// Loaded once for a session and owned beside the mutable [`GameState`]. Not
-/// written to `.imp` saves; restore from retail data after load.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+/// Loaded once for a session. Not written to `.imp` saves; restore from retail
+/// data after load.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Resource)]
 pub struct GameData {
     pub(crate) news: Arc<crate::news::NewsTemplates>,
     pub(crate) capital_name_affixes: Option<Arc<(String, String)>>,
@@ -33,39 +33,41 @@ impl GameData {
     }
 }
 
-/// Declares the simulation once. `GameState` owns it with private fields and the
-/// immutable catalogs. `GameStateParts` exposes the same fields to loaders.
-macro_rules! game_state {
+/// Declares the parts of a game once. Each part is a resource of the world that
+/// runs the game. [`GameSnapshot`] holds the same parts outside a world.
+macro_rules! game_snapshot {
     ($($(#[doc = $doc:literal])* $(#[serde($serde:ident)])? $field:ident: $ty:ty,)*) => {
-        #[derive(Clone, Debug, Deserialize, PartialEq, Resource, Serialize)]
-        pub struct GameState {
-            $($(#[doc = $doc])* $(#[serde($serde)])? pub(crate) $field: $ty,)*
-            /// Immutable catalogs for this session. Restored from retail data on load.
-            #[serde(skip)]
-            pub(crate) data: GameData,
-        }
-
-        /// Construction-only parameter object for assembling [`GameState`].
+        /// The complete state of a game as a value.
         ///
-        /// Formats loaders consume this immediately. It is not a second long-lived game
-        /// representation and must not be serialized or retained beside `GameState`.
-        #[derive(Clone, Debug)]
-        pub struct GameStateParts {
-            $($(#[doc = $doc])* pub $field: $ty,)*
+        /// Loaders and new-game setup assemble it, saves and comparisons read it.
+        /// The running game lives in the world, never in a snapshot beside it.
+        #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+        pub struct GameSnapshot {
+            $($(#[doc = $doc])* $(#[serde($serde)])? pub $field: $ty,)*
         }
 
-        impl GameState {
-            fn assemble(parts: GameStateParts) -> Self {
+        impl GameSnapshot {
+            /// Starts this game in `world`, replacing any other.
+            pub fn install(self, world: &mut World) {
+                $(world.insert_resource(self.$field);)*
+            }
+
+            /// Copies the game that is running in `world`.
+            pub fn capture(world: &World) -> Self {
                 Self {
-                    $($field: parts.$field,)*
-                    data: GameData::default(),
+                    $($field: world.resource::<$ty>().clone(),)*
                 }
+            }
+
+            /// Ends the game that is running in `world`.
+            pub fn remove(world: &mut World) {
+                $(world.remove_resource::<$ty>();)*
             }
         }
     };
 }
 
-game_state! {
+game_snapshot! {
     turn: TurnState,
     unit_ids: UnitIdAllocator,
     map: MapMgr,
@@ -75,216 +77,121 @@ game_state! {
     technology: TechnologyState,
     diplomacy: DiplomacyState,
     nations: Nations,
-    military_units: IndexMap<MilitaryUnitId, MilitaryUnitState>,
-    civilian_units: IndexMap<CivilianUnitId, CivilianUnitState>,
+    military_units: MilitaryUnits,
+    civilian_units: CivilianUnits,
     object_ids: ObjectIdAllocator,
     navy: Navy,
-    missions: IndexMap<MissionId, MissionState>,
+    missions: Missions,
     news: NewsState,
     pending: PendingWorkState,
     /// `TArmyMgr::mapContextActionRecordList04`. Marker fields are omitted from `.imp`.
     #[serde(default)]
-    battle_reports: Vec<crate::BattleReport>,
+    battle_reports: BattleReports,
     /// Live interruptible-phase resume state. Not written to `.imp`.
     #[serde(default)]
-    continuation: crate::turn_flow::TurnContinuation,
+    continuation: TurnContinuation,
+    /// Immutable catalogs for this session. Restored from retail data on load.
+    #[serde(skip)]
+    data: GameData,
 }
 
-/// A player order that the game declines without a reason to show, such as one
-/// for a unit that is already gone.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct OrderRefused;
-
-impl GameState {
-    /// Assembles authoritative state from loader-built parts.
-    pub fn from_parts(mut parts: GameStateParts) -> Self {
-        // Loading places each civilian at the front of its tile in file order.
-        // Subsequent movement changes tile order independently of the roster.
+impl GameSnapshot {
+    /// Stacks the civilians on each tile as loading a save does, which places
+    /// each at the front of its tile in file order. Subsequent movement changes
+    /// tile order independently of the roster.
+    pub fn with_loaded_stacks(mut self) -> Self {
         let mut depths = std::collections::HashMap::new();
-        for unit in parts.civilian_units.values_mut().rev() {
+        for unit in self.civilian_units.values_mut().rev() {
             if let Some(tile) = unit.location.tile() {
                 let depth = depths.entry(tile).or_insert(0);
                 unit.stack_depth = *depth;
                 *depth += 1;
             }
         }
-        Self::assemble(parts)
+        self
     }
 
-    pub const fn game_data(&self) -> &GameData {
-        &self.data
-    }
-
-    pub fn set_game_data(&mut self, data: GameData) {
-        self.data = data;
-    }
-
-    pub const fn turn(&self) -> &TurnState {
-        &self.turn
-    }
-
-    /// The human player's great power.
-    pub fn active_major_nation(&self) -> MajorNationId {
-        MajorNationId::from_nation(self.turn.active_nation)
-            .expect("interactive screens require an active major nation")
-    }
-
-    pub const fn unit_ids(&self) -> &UnitIdAllocator {
-        &self.unit_ids
-    }
-
-    pub const fn rng(&self) -> &RngState {
-        &self.rng
-    }
-
-    /// Retail UI animations consume the same process-global CRT `rand()` stream
-    /// as gameplay code rather than owning a presentation-only generator.
-    pub fn next_civilian_animation_rand(&mut self) -> i32 {
-        self.rng.next_crt_rand()
-    }
-
-    pub const fn market(&self) -> &TradeMarketState {
-        &self.market
-    }
-
-    pub const fn technology(&self) -> &TechnologyState {
-        &self.technology
-    }
-
-    pub const fn diplomacy(&self) -> &DiplomacyState {
-        &self.diplomacy
-    }
-
-    pub const fn nations(&self) -> &Nations {
-        &self.nations
-    }
-
-    pub fn nation(&self, id: NationId) -> Option<&NationCommonState> {
-        self.nations.common(id)
-    }
-
-    pub fn city(&self, id: MajorNationId) -> &CityState {
-        self.nations.city(id)
-    }
-
-    pub fn military_units(
-        &self,
-    ) -> impl ExactSizeIterator<Item = (MilitaryUnitId, &MilitaryUnitState)> {
-        self.military_units.iter().map(|(&id, unit)| (id, unit))
-    }
-
-    pub fn military_unit(&self, id: MilitaryUnitId) -> Option<&MilitaryUnitState> {
-        self.military_units.get(&id)
-    }
-
-    pub fn civilian_units(
-        &self,
-    ) -> impl ExactSizeIterator<Item = (CivilianUnitId, &CivilianUnitState)> {
-        self.civilian_units.iter().map(|(&id, unit)| (id, unit))
-    }
-
-    pub fn civilian_unit(&self, id: CivilianUnitId) -> Option<&CivilianUnitState> {
-        self.civilian_units.get(&id)
-    }
-
-    pub fn ships(&self) -> impl ExactSizeIterator<Item = (ShipId, &ShipState)> {
-        self.navy.ships()
-    }
-
-    /// Retail's primary ship list, whose newest link is visited first.
-    pub fn ships_in_retail_order(&self) -> impl ExactSizeIterator<Item = (ShipId, &ShipState)> {
-        self.navy.ships().rev()
-    }
-
-    pub fn admirals(&self) -> impl ExactSizeIterator<Item = (AdmiralId, &AdmiralState)> {
-        self.navy.admirals()
-    }
-
-    /// Retail's secondary admiral list, whose newest link is visited first.
-    pub fn admirals_in_retail_order(
-        &self,
-    ) -> impl ExactSizeIterator<Item = (AdmiralId, &AdmiralState)> {
-        self.navy.admirals().rev()
-    }
-
-    pub fn task_forces(&self) -> impl ExactSizeIterator<Item = (TaskForceId, &TaskForceState)> {
-        self.navy.task_forces()
-    }
-
-    /// Retail's order queue, whose newest force is traversed first.
-    pub fn task_forces_in_retail_order(
-        &self,
-    ) -> impl ExactSizeIterator<Item = (TaskForceId, &TaskForceState)> {
-        self.navy.task_forces().rev()
-    }
-
-    pub fn missions(&self) -> impl ExactSizeIterator<Item = (MissionId, &MissionState)> {
-        self.missions.iter().map(|(&id, mission)| (id, mission))
-    }
-
-    pub const fn news(&self) -> &NewsState {
-        &self.news
-    }
-
-    pub const fn pending(&self) -> &PendingWorkState {
-        &self.pending
-    }
-
-    pub const fn map(&self) -> &MapMgr {
-        &self.map
-    }
-
-    pub const fn ocean(&self) -> &Ocean {
-        &self.ocean
-    }
-
-    /// `ComputeRepresentativeTileIndexForNation` used by the strategic `X` key and mode-3 `C`.
-    pub fn representative_tile_for_nation(&self, nation: NationId) -> Option<TileId> {
-        self.map
-            .representative_tile_index_for_nation(nation, self.nations.home_tile(nation), false)
-    }
-
-    /// `TCountry::GetOrComputeOverlayAnchorTileIndex`: the country's diplomacy-map
-    /// overlay anchor. Computed once (from the wrapped-world representative tile)
-    /// and cached in `NationCommonState`, matching retail's lazy, serialized cache.
-    /// The original fills this serialized cache once, on the first screen that
-    /// labels countries. Later changes of territory keep the old anchors.
-    pub fn remember_overlay_anchors(&mut self) {
-        for nation in NationId::all() {
-            self.overlay_anchor_for_nation(nation);
-        }
-    }
-
-    pub fn overlay_anchor_for_nation(&mut self, nation: NationId) -> Option<TileId> {
-        if let Some(anchor) = self.nations.common(nation)?.overlay_anchor_tile {
-            return Some(anchor);
-        }
-        let home = self.nations.home_tile(nation);
-        let computed = self
-            .map
-            .representative_tile_index_for_nation(nation, home, true);
-        if let Some(common) = self.nations.common_mut(nation) {
-            common.overlay_anchor_tile = computed;
-        }
-        computed
-    }
-
-    /// First idle civilian for `nation` that is on the map, if any.
-    pub fn first_idle_civilian_tile(&self, nation: NationId) -> Option<TileId> {
-        self.first_idle_civilian(nation)
-            .and_then(|(_, unit)| unit.location().tile())
-    }
-
-    /// First idle, on-map candidate in `TCivMgr::SelectFirstAvailableCivilianForNation` list order.
-    pub fn first_idle_civilian(
-        &self,
-        nation: NationId,
-    ) -> Option<(CivilianUnitId, &CivilianUnitState)> {
-        self.civilian_units.iter().find_map(|(&id, unit)| {
-            (unit.nation() == nation
-                && *unit.order() == CivilianWorkOrder::Idle
-                && unit.location().tile().is_some())
-            .then_some((id, unit))
-        })
+    /// Runs an operation that needs a world on this game.
+    pub fn run<R>(&mut self, operation: impl FnOnce(&mut World) -> R) -> R {
+        let mut world = World::new();
+        self.clone().install(&mut world);
+        let result = operation(&mut world);
+        *self = Self::capture(&world);
+        result
     }
 }
+
+/// Declares the ordered table that holds one kind of game object.
+macro_rules! object_table {
+    ($(#[$meta:meta])* $name:ident: $id:ty => $state:ty) => {
+        $(#[$meta])*
+        #[derive(Clone, Debug, Default, Deserialize, PartialEq, Resource, Serialize)]
+        #[serde(transparent)]
+        pub struct $name(IndexMap<$id, $state>);
+
+        impl $name {
+            /// Every object with its identifier, in roster order.
+            pub fn entries(&self) -> impl ExactSizeIterator<Item = ($id, &$state)> {
+                self.0.iter().map(|(&id, state)| (id, state))
+            }
+        }
+
+        impl std::ops::Deref for $name {
+            type Target = IndexMap<$id, $state>;
+
+            fn deref(&self) -> &Self::Target {
+                &self.0
+            }
+        }
+
+        impl std::ops::DerefMut for $name {
+            fn deref_mut(&mut self) -> &mut Self::Target {
+                &mut self.0
+            }
+        }
+
+        impl<'a> IntoIterator for &'a $name {
+            type Item = (&'a $id, &'a $state);
+            type IntoIter = indexmap::map::Iter<'a, $id, $state>;
+
+            fn into_iter(self) -> Self::IntoIter {
+                self.0.iter()
+            }
+        }
+
+        impl<'a> IntoIterator for &'a mut $name {
+            type Item = (&'a $id, &'a mut $state);
+            type IntoIter = indexmap::map::IterMut<'a, $id, $state>;
+
+            fn into_iter(self) -> Self::IntoIter {
+                self.0.iter_mut()
+            }
+        }
+
+        impl FromIterator<($id, $state)> for $name {
+            fn from_iter<I: IntoIterator<Item = ($id, $state)>>(objects: I) -> Self {
+                Self(objects.into_iter().collect())
+            }
+        }
+    };
+}
+
+object_table! {
+    /// Every military unit, in the order they were raised.
+    MilitaryUnits: MilitaryUnitId => MilitaryUnitState
+}
+
+object_table! {
+    /// Every civilian, in the order they were hired.
+    CivilianUnits: CivilianUnitId => CivilianUnitState
+}
+
+object_table! {
+    /// Every mission of the computer players, in the order they were planned.
+    Missions: MissionId => MissionState
+}
+
+/// A player order that the game declines without a reason to show, such as one
+/// for a unit that is already gone.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct OrderRefused;

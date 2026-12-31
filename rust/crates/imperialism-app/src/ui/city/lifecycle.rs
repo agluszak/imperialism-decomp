@@ -1,5 +1,4 @@
 use super::*;
-use imperialism_core::GameState;
 
 #[derive(Component)]
 pub(in crate::ui::city) struct CityBuildingDialog {
@@ -46,17 +45,19 @@ fn open_building(
     request: On<OpenBuilding>,
     dialogs: Query<&CityBuildingDialog>,
     mut audio: crate::media::RetailAudioAssets,
-    mut session: ResMut<GameState>,
+    turn: Res<TurnState>,
+    technology: Res<TechnologyState>,
+    mut nations: ResMut<Nations>,
     mut commands: Commands,
 ) {
     let slot = request.slot;
-    let nation = session.active_major_nation();
+    let nation = turn.active_major_nation();
     if dialogs.iter().any(|dialog| dialog.slot == slot) {
         return;
     }
-    match city_building_click(&session, nation, slot) {
+    match city_building_click(nation, slot, &technology, &nations) {
         Some(CityBuildingClick::Construction) => {
-            open_city_construction_dialog(&mut commands, &mut session, nation, slot);
+            open_city_construction_dialog(&mut commands, nation, slot, &mut nations);
         }
         Some(CityBuildingClick::Production) => {
             // TCityProductionView::DoMouseCommand, g_cityBuildingSoundCueOffsets
@@ -157,11 +158,11 @@ fn bind_city_dialog_caption(
 }
 
 pub(in crate::ui::city) fn restore_city_dialogs(
-    session: Res<GameState>,
+    turn: Res<TurnState>,
     mut windows: ResMut<CityWindows>,
     mut commands: Commands,
 ) {
-    let nation = session.active_major_nation();
+    let nation = turn.active_major_nation();
     // Live window nodes own the positions until OnExit snapshots them again.
     for (slot, saved) in &mut windows.0[nation] {
         let Some(position) = saved.take() else {
@@ -179,11 +180,11 @@ pub(in crate::ui::city) fn restore_city_dialogs(
 }
 
 pub(in crate::ui::city) fn leave_city_screen(
-    session: Res<GameState>,
+    turn: Res<TurnState>,
     mut windows: ResMut<CityWindows>,
     dialogs: Query<(&CityBuildingDialog, &Node), With<CaptionedWindow>>,
 ) {
-    let nation = session.active_major_nation();
+    let nation = turn.active_major_nation();
     let mut positions = ProductionTable::default();
     for (dialog, node) in &dialogs {
         let position = window_position(node);
@@ -201,7 +202,9 @@ fn live_window_owns_its_position_until_city_exit() -> anyhow::Result<()> {
     use crate::ui::{insert_game_session_world, test_support};
     let mut app = test_support::retail_app(AppState::City)?;
     insert_game_session_world(app.world_mut(), test_support::beginning_of_game());
-    let nation = app.world().resource::<GameState>().active_major_nation();
+    let nation = GameSnapshot::capture(app.world())
+        .turn
+        .active_major_nation();
     let slot = CityFacilitySlot::LumberMill;
     app.world_mut().resource_mut::<CityWindows>().0[nation][slot] =
         Some(CityWindowPosition { left: 31, top: 47 });

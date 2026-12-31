@@ -1,4 +1,6 @@
-use crate::{GameState, MajorNationId};
+use crate::diplomacy_phase::council::council_comparative_power;
+use crate::diplomacy_phase::event_eligible;
+use crate::{DiplomacyState, MajorNationId, MilitaryUnits, Nations, Navy};
 
 /// The ten national comparisons in the Status window, in tab order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -30,57 +32,64 @@ impl StatusMetric {
     ];
 }
 
-impl GameState {
-    /// TStatusPicture ranks eligible powers by their unscaled scores. Consulting
-    /// the council projection never convenes an election or rolls a tiebreaker.
-    pub fn status_chart(&self, metric: StatusMetric) -> Vec<(MajorNationId, i32)> {
-        use StatusMetric::*;
+/// TStatusPicture ranks eligible powers by their unscaled scores. Consulting
+/// the council projection never convenes an election or rolls a tiebreaker.
+pub fn status_chart(
+    metric: StatusMetric,
+    diplomacy: &DiplomacyState,
+    nations: &Nations,
+    military_units: &MilitaryUnits,
+    navy: &Navy,
+) -> Vec<(MajorNationId, i32)> {
+    use StatusMetric::*;
 
-        let mut ratings = None;
-        let mut power =
-            |id: MajorNationId| ratings.get_or_insert_with(|| self.council_comparative_power())[id];
-        let mut rows = Vec::new();
-        for id in MajorNationId::all() {
-            if !self.event_eligible(id.nation()) {
-                continue;
-            }
-            let nation = self.nations.major(id);
-            let economy = &nation.economy;
-            let value = match metric {
-                CouncilProjection => i32::from(power(id).total() as i16),
-                InteriorStrength => power(id).commodity * 3,
-                DiplomaticStrength => power(id).relations * 3,
-                MilitaryStrength => power(id).military * 3,
-                MerchantMarine => i32::from(economy.capacities.trade_offer) * 4,
-                WorldExports => economy.special_resource_trade_balance.wrapping_mul(4),
-                Industry => nation.city.rolling_item_production_score,
-                Labor => i32::from(nation.city.population.available_labor()) * 4,
-                OverseasProfits => economy.aid_allocation_total / 10,
-                InternalTransport => i32::from(economy.capacities.transport) * 2,
-            };
-            rows.push((id, value));
+    let mut ratings = None;
+    let mut power = |id: MajorNationId| {
+        ratings.get_or_insert_with(|| {
+            council_comparative_power(diplomacy, nations, military_units, navy)
+        })[id]
+    };
+    let mut rows = Vec::new();
+    for id in MajorNationId::all() {
+        if !event_eligible(id.nation(), nations) {
+            continue;
         }
-
-        // SortByBarLength exchanges immediately, so a later winner can reverse
-        // the order of earlier equal scores. A stable sort would change ties.
-        for left in 0..rows.len() {
-            for right in left + 1..rows.len() {
-                if rows[right].1 > rows[left].1 {
-                    rows.swap(left, right);
-                }
-            }
-        }
-        if metric != CouncilProjection
-            && let Some(&(_, max)) = rows.first()
-            && max > 400
-        {
-            rows[0].1 = 400;
-            for (_, value) in &mut rows[1..] {
-                *value = value.wrapping_mul(400) / max;
-            }
-        }
-        rows
+        let nation = nations.major(id);
+        let economy = &nation.economy;
+        let value = match metric {
+            CouncilProjection => i32::from(power(id).total() as i16),
+            InteriorStrength => power(id).commodity * 3,
+            DiplomaticStrength => power(id).relations * 3,
+            MilitaryStrength => power(id).military * 3,
+            MerchantMarine => i32::from(economy.capacities.trade_offer) * 4,
+            WorldExports => economy.special_resource_trade_balance.wrapping_mul(4),
+            Industry => nation.city.rolling_item_production_score,
+            Labor => i32::from(nation.city.population.available_labor()) * 4,
+            OverseasProfits => economy.aid_allocation_total / 10,
+            InternalTransport => i32::from(economy.capacities.transport) * 2,
+        };
+        rows.push((id, value));
     }
+
+    // SortByBarLength exchanges immediately, so a later winner can reverse
+    // the order of earlier equal scores. A stable sort would change ties.
+    for left in 0..rows.len() {
+        for right in left + 1..rows.len() {
+            if rows[right].1 > rows[left].1 {
+                rows.swap(left, right);
+            }
+        }
+    }
+    if metric != CouncilProjection
+        && let Some(&(_, max)) = rows.first()
+        && max > 400
+    {
+        rows[0].1 = 400;
+        for (_, value) in &mut rows[1..] {
+            *value = value.wrapping_mul(400) / max;
+        }
+    }
+    rows
 }
 
 #[cfg(test)]
@@ -116,11 +125,17 @@ mod tests {
 
         let rng = game.rng;
         let values = StatusMetric::ALL.map(|metric| {
-            game.status_chart(metric)
-                .into_iter()
-                .find(|&(id, _)| id == player)
-                .unwrap()
-                .1
+            status_chart(
+                metric,
+                &game.diplomacy,
+                &game.nations,
+                &game.military_units,
+                &game.navy,
+            )
+            .into_iter()
+            .find(|&(id, _)| id == player)
+            .unwrap()
+            .1
         });
         assert_eq!(values, [275, 75, 150, 300, 60, -20, 238, 76, 13, 54]);
         assert_eq!(game.rng, rng);
@@ -137,7 +152,13 @@ mod tests {
             game.nations.city_mut(id).rolling_item_production_score = value;
         }
         assert_eq!(
-            game.status_chart(StatusMetric::Industry),
+            status_chart(
+                StatusMetric::Industry,
+                &game.diplomacy,
+                &game.nations,
+                &game.military_units,
+                &game.navy
+            ),
             [(d, 400), (c, 133), (a, 133), (g, 0), (f, 0)]
         );
     }
@@ -150,13 +171,25 @@ mod tests {
             game.nations.remove_major(id);
         }
         assert_eq!(
-            game.status_chart(StatusMetric::DiplomaticStrength),
+            status_chart(
+                StatusMetric::DiplomaticStrength,
+                &game.diplomacy,
+                &game.nations,
+                &game.military_units,
+                &game.navy
+            ),
             [(survivor, 0)]
         );
         game.nations.remove_major(survivor);
         assert!(
-            game.status_chart(StatusMetric::CouncilProjection)
-                .is_empty()
+            status_chart(
+                StatusMetric::CouncilProjection,
+                &game.diplomacy,
+                &game.nations,
+                &game.military_units,
+                &game.navy
+            )
+            .is_empty()
         );
     }
 }

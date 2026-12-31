@@ -1,8 +1,8 @@
 //! City state, buildings, and production orders.
 
-mod buildings;
-mod production;
-mod state;
+pub(crate) mod buildings;
+pub(crate) mod production;
+pub(crate) mod state;
 
 pub use buildings::{
     CityFacilitySlot, FacilityExpansion, IndustryCapabilitySlot, IndustryCapabilityTable,

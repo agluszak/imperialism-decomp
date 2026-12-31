@@ -3,13 +3,12 @@
 use super::generated;
 use super::input::{ScreenAction, bind_screen_action};
 use super::load_save::SaveDirectory;
-use super::retail::RetailBaseline;
-use super::retail::RetailTextAssets;
+use super::retail::{RetailBaseline, RetailTextAssets};
 use super::session::TurnNavigation;
 use crate::AppState;
 use bevy::prelude::*;
 use bevy::ui_widgets::Button;
-use imperialism_core::GameState;
+use imperialism_core::TurnState;
 use imperialism_formats::{HighScoreTable, RetailTextStylePreset, read_scores_dat};
 use std::path::{Path, PathBuf};
 
@@ -94,12 +93,12 @@ fn score_cells(table: HighScoreTable) -> impl Iterator<Item = (i32, i32, String)
         })
 }
 
-fn close(_: On<ScreenAction>, session: Option<ResMut<GameState>>, mut navigation: TurnNavigation) {
+fn close(_: On<ScreenAction>, session: Option<Res<TurnState>>, mut navigation: TurnNavigation) {
     if navigation.transition_pending() {
         return;
     }
-    if let Some(mut session) = session {
-        navigation.answer(&mut session, imperialism_core::TurnAnswer::CloseHighScores);
+    if session.is_some() {
+        navigation.answer(imperialism_core::TurnAnswer::CloseHighScores);
     } else {
         navigation.next.set(AppState::MainMenu);
     }
@@ -139,7 +138,7 @@ mod tests {
     fn closing_endgame_scores_removes_the_entire_session() {
         use crate::ui::session::{CityWindows, insert_game_session_world};
         use crate::ui::strategic_map::StrategicView;
-        use imperialism_core::{GameState, TurnContinuation};
+        use imperialism_core::TurnContinuation;
 
         let mut app = App::new();
         app.add_plugins((
@@ -151,7 +150,7 @@ mod tests {
         .insert_state(AppState::HighScore);
         let mut parts = crate::ui::test_support::beginning_of_game_parts();
         parts.continuation = TurnContinuation::HighScores;
-        insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+        insert_game_session_world(app.world_mut(), parts.with_loaded_stacks());
         let entity = app.world_mut().spawn_empty().observe(close).id();
         app.world_mut().trigger(ScreenAction {
             entity,
@@ -163,7 +162,7 @@ mod tests {
             *world.resource::<State<AppState>>().get(),
             AppState::MainMenu
         );
-        assert!(!world.contains_resource::<GameState>());
+        assert!(!world.contains_resource::<TurnState>());
         assert!(!world.contains_resource::<StrategicView>());
         assert!(!world.contains_resource::<CityWindows>());
     }

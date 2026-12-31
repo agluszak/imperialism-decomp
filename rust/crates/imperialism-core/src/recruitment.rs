@@ -1,11 +1,21 @@
+use crate::civilian_phase::rebuild_nation_resource_yields;
+use crate::civilian_work::{civilians_on_tile, insert_civilian_unit};
+use crate::diplomacy_phase::relationships::set_relationship;
+use crate::military::insert_named_ship;
+use crate::military_phase::{add_militia, insert_land_unit};
+use crate::news::announce_later;
+use crate::transport::allocate_transport_needs;
 use crate::{
-    CivilianLocation, CivilianUnitKind, CivilianUnitState, Difficulty, GameState, MajorNationId,
-    MilitaryOrderCode, MilitaryUnitKind, MilitaryUnitState, MilitaryUnitTable, MinorNationId,
-    NationId, NavalAggression, OceanZoneId, PendingActionKind, ProducedUnit, ProvinceId,
-    ShipSelection, ShipState, ShipType, TileFlags, TileId, TileOwnerTag,
+    CivilianLocation, CivilianUnitKind, CivilianUnitState, CivilianUnits, Difficulty,
+    DiplomacyState, MajorNationId, MapMgr, MilitaryOrderCode, MilitaryUnitKind, MilitaryUnitState,
+    MilitaryUnitTable, MilitaryUnits, MinorNationId, NationId, Nations, NavalAggression, Navy,
+    Ocean, OceanZoneId, PendingActionKind, PendingWorkState, ProducedUnit, ProvinceId, RngState,
+    ShipSelection, ShipState, ShipType, TileFlags, TileId, TileOwnerTag, TurnState,
+    UnitIdAllocator, WorldAccess,
 };
 #[cfg(test)]
-use crate::{CivilianUnitId, MapMgr, MilitaryUnitId, TurnSummary};
+use crate::{CivilianUnitId, MilitaryUnitId, TurnSummary};
+use bevy_ecs::prelude::{Res, ResMut, World};
 
 fn english_ordinal(value: i16) -> String {
     let value = i32::from(value);
@@ -18,300 +28,380 @@ fn english_ordinal(value: i16) -> String {
     format!("{value}{suffix}")
 }
 
-impl GameState {
-    pub(crate) fn find_reachable_recruit_spawn_tile(
-        &self,
-        start: TileId,
-        allow_reserved: bool,
-    ) -> Option<TileId> {
-        let owner = self.map[start].owner_nation;
-        let nation = owner.and_then(TileOwnerTag::nation);
-        let geometry = self.map.geometry();
-        let mut visited = vec![false; crate::STRATEGIC_TILE_COUNT];
-        let mut pending = vec![start];
+pub(crate) fn find_reachable_recruit_spawn_tile(
+    start: TileId,
+    allow_reserved: bool,
+    map: &MapMgr,
+    civilian_units: &CivilianUnits,
+) -> Option<TileId> {
+    let owner = map[start].owner_nation;
+    let nation = owner.and_then(TileOwnerTag::nation);
+    let geometry = map.geometry();
+    let mut visited = vec![false; crate::STRATEGIC_TILE_COUNT];
+    let mut pending = vec![start];
 
-        while let Some(tile_id) = pending.pop() {
-            let idx = usize::from(tile_id.get());
-            if visited[idx] {
-                continue;
-            }
-            visited[idx] = true;
-            if self.map[tile_id].owner_nation != owner {
-                continue;
-            }
-
-            let occupied = self
-                .civilians_on_tile(tile_id)
-                .any(|(_, civilian)| Some(civilian.owner_nation) == nation);
-            if !occupied
-                && (!self.map[tile_id]
-                    .flags
-                    .contains(TileFlags::RECRUITMENT_RESERVED)
-                    || allow_reserved)
-            {
-                return Some(tile_id);
-            }
-
-            for neighbor in geometry.neighbors(tile_id).iter().rev().flatten() {
-                pending.push(*neighbor);
-            }
+    while let Some(tile_id) = pending.pop() {
+        let idx = usize::from(tile_id.get());
+        if visited[idx] {
+            continue;
         }
-        None
-    }
-
-    pub fn selected_military_power_score(&self, nation: NationId) -> i32 {
-        self.military_units
-            .values()
-            .filter(|unit| unit.nation == nation)
-            .map(|unit| unit.unit_type.arms_required())
-            .sum()
-    }
-
-    pub fn produce_civilian_recruits(
-        &mut self,
-        nation: MajorNationId,
-        unit_kind: CivilianUnitKind,
-        pending_delta: i16,
-    ) {
-        let nation_id = nation.nation();
-        if pending_delta == 0 {
-            return;
-        }
-        let home_tile = self
-            .nations
-            .major(nation)
-            .common
-            .home_tile
-            .expect("civilian recruit production requires a home town tile");
-
-        let metric = &mut self.nations.city_mut(nation).civilian_recruit_count_by_kind[unit_kind];
-        *metric += pending_delta;
-
-        if pending_delta > 0 {
-            for _ in 0..pending_delta {
-                let Some(tile) = self.find_reachable_recruit_spawn_tile(
-                    home_tile,
-                    unit_kind == CivilianUnitKind::Engineer,
-                ) else {
-                    continue;
-                };
-                self.insert_idle_civilian(nation_id, unit_kind, CivilianLocation::OnMap(tile));
-            }
+        visited[idx] = true;
+        if map[tile_id].owner_nation != owner {
+            continue;
         }
 
-        self.announce_later(
-            nation,
-            ProducedUnit::CivilianRecruit(unit_kind),
-            pending_delta,
-        );
-        if unit_kind == CivilianUnitKind::Miner {
-            let city = self.nations.city_mut(nation);
-            city.serialized_state += 1;
-        }
-    }
-
-    /// `TGreatPower::SetHomeCityTileAndDisplayName` after the home tile is already bound.
-    ///
-    /// Scenario maps skip only the random-map civilian grant, not yields, transport
-    /// allocation, the self relationship, or `InitialMilitia`.
-    pub fn finalize_home_city_setup(&mut self, nation: MajorNationId) {
-        if self.nations.major(nation).common.home_tile.is_none() {
-            return;
-        }
-        self.rebuild_nation_resource_yields(nation);
-        self.allocate_transport_needs(nation);
-        if self.turn.scenario_map.is_none() {
-            self.grant_opening_civilians_for_nation(nation);
-        }
-        self.set_relationship(nation.nation(), nation.nation(), 0x100);
-        self.initial_militia(nation.nation());
-    }
-
-    /// One nation's prospector/engineer pair, plus the Introductory human extras.
-    pub fn grant_opening_civilians_for_nation(&mut self, nation: MajorNationId) {
-        if self.nations.major(nation).common.home_tile.is_none() {
-            return;
-        }
-        self.spawn_opening_civilian(nation, CivilianUnitKind::Prospector, false);
-        self.spawn_opening_civilian(nation, CivilianUnitKind::Engineer, true);
-        self.nations.city_mut(nation).ship_order_count_by_type[ShipType::Trader] += 2;
-        if self.turn.difficulty == Difficulty::Introductory
-            && self.nations.major(nation).economy.diplomacy_eligible
+        let occupied = civilians_on_tile(tile_id, civilian_units)
+            .any(|(_, civilian)| Some(civilian.owner_nation) == nation);
+        if !occupied
+            && (!map[tile_id].flags.contains(TileFlags::RECRUITMENT_RESERVED) || allow_reserved)
         {
-            self.nations.city_mut(nation).ship_order_count_by_type[ShipType::Trader] += 6;
-            self.spawn_opening_civilian(nation, CivilianUnitKind::Prospector, false);
-            self.spawn_opening_civilian(nation, CivilianUnitKind::Miner, false);
-            self.spawn_opening_civilian(nation, CivilianUnitKind::Farmer, false);
-        }
-    }
-
-    fn spawn_opening_civilian(
-        &mut self,
-        nation: MajorNationId,
-        kind: CivilianUnitKind,
-        allow_reserved: bool,
-    ) {
-        let nation_id = nation.nation();
-        let home = self
-            .nations
-            .major(nation)
-            .common
-            .home_tile
-            .expect("opening civilians require a home town tile");
-        let location = self
-            .find_reachable_recruit_spawn_tile(home, allow_reserved)
-            .map(CivilianLocation::OnMap)
-            .unwrap_or(CivilianLocation::OffMap);
-        self.insert_idle_civilian(nation_id, kind, location);
-    }
-
-    pub(crate) fn insert_idle_civilian(
-        &mut self,
-        nation_id: NationId,
-        kind: CivilianUnitKind,
-        location: CivilianLocation,
-    ) {
-        let id = self.unit_ids.next_civilian();
-        self.insert_civilian_unit(id, CivilianUnitState::idle(nation_id, kind, location));
-    }
-
-    /// `TCountry::InitialMilitia`.
-    fn initial_militia(&mut self, nation: NationId) {
-        if self.turn.scenario_map.is_some() {
-            if let Some(home) = self.nations.home_tile(nation)
-                && let Some(province) = self.map[home].province
-            {
-                self.set_province_capital_fortification(province);
-            }
-            return;
+            return Some(tile_id);
         }
 
-        let owned = self
-            .nations
-            .common(nation)
-            .expect("initial militia requires a present nation")
-            .owned_regions()
-            .to_vec();
-        let garrison_orders = matches!(
-            self.turn.difficulty,
-            Difficulty::Introductory | Difficulty::Easy
-        );
-        let garrison_order = if garrison_orders {
-            MilitaryOrderCode::Sleep
-        } else {
-            MilitaryOrderCode::Idle
-        };
-        let major = MajorNationId::from_nation(nation);
-        let diplomacy_eligible =
-            major.is_some_and(|major| self.nations.major(major).economy.diplomacy_eligible);
-        let extra_ai_army = major.is_some()
-            && !diplomacy_eligible
-            && self.turn.difficulty == Difficulty::NighOnImpossible;
-        let introductory_navy = major.is_some()
-            && diplomacy_eligible
-            && self.turn.difficulty == Difficulty::Introductory;
-        let extra_militia = matches!(
-            self.turn.difficulty,
-            Difficulty::Hard | Difficulty::NighOnImpossible
-        );
-        let militia_count = if extra_militia { 4 } else { 3 };
-        let bonus_regulars = major.is_some() && self.map.scenario_tag.starts_with('+');
-
-        for province in owned {
-            if let Some(capital) = self.map.provinces[province].city_tile()
-                && self.map[capital].flags.has_base_transport()
-            {
-                for kind in [
-                    MilitaryUnitKind::Regulars,
-                    MilitaryUnitKind::Regulars,
-                    MilitaryUnitKind::Artillery,
-                ] {
-                    self.insert_land_unit(nation, kind, Some(province), garrison_order);
-                }
-                self.set_province_capital_fortification(province);
-                if extra_ai_army {
-                    for kind in [
-                        MilitaryUnitKind::LightArtillery,
-                        MilitaryUnitKind::Cuirassiers,
-                    ] {
-                        self.insert_land_unit(nation, kind, Some(province), garrison_order);
-                    }
-                    if let Some(home) = self.nations.home_tile(nation)
-                        && let Some(port) = self.ocean.port_zone_for_tile(home)
-                    {
-                        self.spawn_opening_frigate(nation, port);
-                    }
-                }
-                if introductory_navy
-                    && let Some(home) = self.nations.home_tile(nation)
-                    && let Some(port) = self.ocean.port_zone_for_tile(home)
-                    && let Some(&neighbor) = self.ocean.zones[usize::from(port.get())]
-                        .zone()
-                        .primary_neighbors
-                        .first()
-                {
-                    self.spawn_opening_frigate(nation, neighbor);
-                }
-            }
-            for _ in 0..militia_count {
-                self.add_militia(nation, province);
-            }
-            if extra_militia && major.is_none() {
-                self.insert_land_unit(
-                    nation,
-                    MilitaryUnitKind::Artillery,
-                    Some(province),
-                    MilitaryOrderCode::Idle,
-                );
-            }
-            if bonus_regulars {
-                self.insert_land_unit(
-                    nation,
-                    MilitaryUnitKind::Regulars,
-                    Some(province),
-                    MilitaryOrderCode::Sleep,
-                );
-            }
-        }
-        if major.is_some() {
-            self.name_land_units(nation);
+        for neighbor in geometry.neighbors(tile_id).iter().rev().flatten() {
+            pending.push(*neighbor);
         }
     }
+    None
+}
 
-    /// `RebuildSecondaryNationStateForSlot` adds a final pair of Regulars at home.
-    /// Starting minor rosters are numbered locally, leaving recruitment counters at one.
-    pub(crate) fn grant_minor_starting_units(&mut self) {
-        for nation in MinorNationId::all().map(MinorNationId::nation) {
-            let Some(home) = self.nations.home_tile(nation) else {
+pub fn selected_military_power_score(nation: NationId, military_units: &MilitaryUnits) -> i32 {
+    military_units
+        .values()
+        .filter(|unit| unit.nation == nation)
+        .map(|unit| unit.unit_type.arms_required())
+        .sum()
+}
+
+pub fn produce_civilian_recruits(
+    nation: MajorNationId,
+    unit_kind: CivilianUnitKind,
+    pending_delta: i16,
+    world: &mut World,
+) {
+    let nation_id = nation.nation();
+    if pending_delta == 0 {
+        return;
+    }
+    let home_tile = world
+        .resource::<Nations>()
+        .major(nation)
+        .common
+        .home_tile
+        .expect("civilian recruit production requires a home town tile");
+
+    let mut nations = world.resource_mut::<Nations>();
+    let metric = &mut nations.city_mut(nation).civilian_recruit_count_by_kind[unit_kind];
+    *metric += pending_delta;
+
+    if pending_delta > 0 {
+        for _ in 0..pending_delta {
+            let Some(tile) =
+                world.access(|map: Res<MapMgr>, civilian_units: Res<CivilianUnits>| {
+                    find_reachable_recruit_spawn_tile(
+                        home_tile,
+                        unit_kind == CivilianUnitKind::Engineer,
+                        &map,
+                        &civilian_units,
+                    )
+                })
+            else {
                 continue;
             };
-            self.initial_militia(nation);
-            for _ in 0..2 {
-                self.insert_land_unit(
-                    nation,
-                    MilitaryUnitKind::Regulars,
-                    self.map[home].province,
-                    MilitaryOrderCode::Sleep,
-                );
+            insert_idle_civilian(nation_id, unit_kind, CivilianLocation::OnMap(tile), world);
+        }
+    }
+
+    world.access(
+        |turn: Res<TurnState>, nations: Res<Nations>, mut pending: ResMut<PendingWorkState>| {
+            announce_later(
+                nation,
+                ProducedUnit::CivilianRecruit(unit_kind),
+                pending_delta,
+                &turn,
+                &nations,
+                &mut pending,
+            )
+        },
+    );
+    if unit_kind == CivilianUnitKind::Miner {
+        world
+            .resource_mut::<Nations>()
+            .city_mut(nation)
+            .serialized_state += 1;
+    }
+}
+
+/// `TGreatPower::SetHomeCityTileAndDisplayName` after the home tile is already bound.
+///
+/// Scenario maps skip only the random-map civilian grant, not yields, transport
+/// allocation, the self relationship, or `InitialMilitia`.
+pub fn finalize_home_city_setup(nation: MajorNationId, world: &mut World) {
+    if world
+        .resource::<Nations>()
+        .major(nation)
+        .common
+        .home_tile
+        .is_none()
+    {
+        return;
+    }
+    world.access(
+        |turn: Res<TurnState>,
+         map: Res<MapMgr>,
+         diplomacy: Res<DiplomacyState>,
+         mut nations: ResMut<Nations>,
+         navy: Res<Navy>| {
+            rebuild_nation_resource_yields(nation, &turn, &map, &diplomacy, &mut nations, &navy);
+            allocate_transport_needs(nation, &mut nations);
+        },
+    );
+    if world.resource::<TurnState>().scenario_map.is_none() {
+        grant_opening_civilians_for_nation(nation, world);
+    }
+    world.access(
+        |mut diplomacy: ResMut<DiplomacyState>, nations: Res<Nations>| {
+            set_relationship(
+                nation.nation(),
+                nation.nation(),
+                0x100,
+                &mut diplomacy,
+                &nations,
+            )
+        },
+    );
+    initial_militia(nation.nation(), world);
+}
+
+/// One nation's prospector/engineer pair, plus the Introductory human extras.
+pub fn grant_opening_civilians_for_nation(nation: MajorNationId, world: &mut World) {
+    if world
+        .resource::<Nations>()
+        .major(nation)
+        .common
+        .home_tile
+        .is_none()
+    {
+        return;
+    }
+    spawn_opening_civilian(nation, CivilianUnitKind::Prospector, false, world);
+    spawn_opening_civilian(nation, CivilianUnitKind::Engineer, true, world);
+    world
+        .resource_mut::<Nations>()
+        .city_mut(nation)
+        .ship_order_count_by_type[ShipType::Trader] += 2;
+    if world.access(|turn: Res<TurnState>, nations: Res<Nations>| {
+        turn.difficulty == Difficulty::Introductory
+            && nations.major(nation).economy.diplomacy_eligible
+    }) {
+        world
+            .resource_mut::<Nations>()
+            .city_mut(nation)
+            .ship_order_count_by_type[ShipType::Trader] += 6;
+        spawn_opening_civilian(nation, CivilianUnitKind::Prospector, false, world);
+        spawn_opening_civilian(nation, CivilianUnitKind::Miner, false, world);
+        spawn_opening_civilian(nation, CivilianUnitKind::Farmer, false, world);
+    }
+}
+
+fn spawn_opening_civilian(
+    nation: MajorNationId,
+    kind: CivilianUnitKind,
+    allow_reserved: bool,
+    world: &mut World,
+) {
+    let nation_id = nation.nation();
+    let home = world
+        .resource::<Nations>()
+        .major(nation)
+        .common
+        .home_tile
+        .expect("opening civilians require a home town tile");
+    let location = world.access(|map: Res<MapMgr>, civilian_units: Res<CivilianUnits>| {
+        find_reachable_recruit_spawn_tile(home, allow_reserved, &map, &civilian_units)
+            .map(CivilianLocation::OnMap)
+            .unwrap_or(CivilianLocation::OffMap)
+    });
+    insert_idle_civilian(nation_id, kind, location, world);
+}
+
+pub(crate) fn insert_idle_civilian(
+    nation_id: NationId,
+    kind: CivilianUnitKind,
+    location: CivilianLocation,
+    world: &mut World,
+) {
+    let id = world.resource_mut::<UnitIdAllocator>().next_civilian();
+    insert_civilian_unit(
+        id,
+        CivilianUnitState::idle(nation_id, kind, location),
+        world,
+    );
+}
+
+/// `TCountry::InitialMilitia`.
+fn initial_militia(nation: NationId, world: &mut World) {
+    if world.resource::<TurnState>().scenario_map.is_some() {
+        world.access(|mut map: ResMut<MapMgr>, nations: Res<Nations>| {
+            if let Some(home) = nations.home_tile(nation)
+                && let Some(province) = map[home].province
+            {
+                set_province_capital_fortification(province, &mut map);
             }
-            self.assign_land_unit_names(nation);
-        }
+        });
+        return;
     }
 
-    fn set_province_capital_fortification(&mut self, province: ProvinceId) {
-        if let Some(capital) = self.map.provinces[province].city_tile() {
-            self.map[capital]
+    let owned = world
+        .resource::<Nations>()
+        .common(nation)
+        .expect("initial militia requires a present nation")
+        .owned_regions()
+        .to_vec();
+    let garrison_orders = matches!(
+        world.resource::<TurnState>().difficulty,
+        Difficulty::Introductory | Difficulty::Easy
+    );
+    let garrison_order = if garrison_orders {
+        MilitaryOrderCode::Sleep
+    } else {
+        MilitaryOrderCode::Idle
+    };
+    let major = MajorNationId::from_nation(nation);
+    let diplomacy_eligible = major.is_some_and(|major| {
+        world
+            .resource::<Nations>()
+            .major(major)
+            .economy
+            .diplomacy_eligible
+    });
+    let extra_ai_army = major.is_some()
+        && !diplomacy_eligible
+        && world.resource::<TurnState>().difficulty == Difficulty::NighOnImpossible;
+    let introductory_navy = major.is_some()
+        && diplomacy_eligible
+        && world.resource::<TurnState>().difficulty == Difficulty::Introductory;
+    let extra_militia = matches!(
+        world.resource::<TurnState>().difficulty,
+        Difficulty::Hard | Difficulty::NighOnImpossible
+    );
+    let militia_count = if extra_militia { 4 } else { 3 };
+    let bonus_regulars =
+        major.is_some() && world.resource::<MapMgr>().scenario_tag.starts_with('+');
+
+    for province in owned {
+        if let Some(capital) = world.resource::<MapMgr>().provinces[province].city_tile()
+            && world.resource::<MapMgr>()[capital]
                 .flags
-                .insert(TileFlags::PROVINCE_CAPITAL_FORTIFICATION);
+                .has_base_transport()
+        {
+            for kind in [
+                MilitaryUnitKind::Regulars,
+                MilitaryUnitKind::Regulars,
+                MilitaryUnitKind::Artillery,
+            ] {
+                insert_land_unit(nation, kind, Some(province), garrison_order, world);
+            }
+            set_province_capital_fortification(province, &mut world.resource_mut::<MapMgr>());
+            if extra_ai_army {
+                for kind in [
+                    MilitaryUnitKind::LightArtillery,
+                    MilitaryUnitKind::Cuirassiers,
+                ] {
+                    insert_land_unit(nation, kind, Some(province), garrison_order, world);
+                }
+                if let Some(home) = world.resource::<Nations>().home_tile(nation)
+                    && let Some(port) = world.resource::<Ocean>().port_zone_for_tile(home)
+                {
+                    spawn_opening_frigate(nation, port, world);
+                }
+            }
+            if introductory_navy
+                && let Some(home) = world.resource::<Nations>().home_tile(nation)
+                && let Some(port) = world.resource::<Ocean>().port_zone_for_tile(home)
+                && let Some(&neighbor) = world.resource::<Ocean>().zones[usize::from(port.get())]
+                    .zone()
+                    .primary_neighbors
+                    .first()
+            {
+                spawn_opening_frigate(nation, neighbor, world);
+            }
         }
-        self.map.provinces[province].increment_fort_level();
+        for _ in 0..militia_count {
+            add_militia(nation, province, world);
+        }
+        if extra_militia && major.is_none() {
+            insert_land_unit(
+                nation,
+                MilitaryUnitKind::Artillery,
+                Some(province),
+                MilitaryOrderCode::Idle,
+                world,
+            );
+        }
+        if bonus_regulars {
+            insert_land_unit(
+                nation,
+                MilitaryUnitKind::Regulars,
+                Some(province),
+                MilitaryOrderCode::Sleep,
+                world,
+            );
+        }
     }
+    world.access(
+        |mut rng: ResMut<RngState>,
+         mut nations: ResMut<Nations>,
+         mut military_units: ResMut<MilitaryUnits>| {
+            if major.is_some() {
+                name_land_units(nation, &mut rng, &mut nations, &mut military_units);
+            }
+        },
+    )
+}
 
-    fn spawn_opening_frigate(&mut self, nation: NationId, location: OceanZoneId) {
-        if !crate::city::ship_creates_navy_object(ShipType::Frigate) {
-            return;
+/// `RebuildSecondaryNationStateForSlot` adds a final pair of Regulars at home.
+/// Starting minor rosters are numbered locally, leaving recruitment counters at one.
+pub(crate) fn grant_minor_starting_units(world: &mut World) {
+    for nation in MinorNationId::all().map(MinorNationId::nation) {
+        let Some(home) = world.resource::<Nations>().home_tile(nation) else {
+            continue;
+        };
+        initial_militia(nation, world);
+        for _ in 0..2 {
+            insert_land_unit(
+                nation,
+                MilitaryUnitKind::Regulars,
+                world.resource::<MapMgr>()[home].province,
+                MilitaryOrderCode::Sleep,
+                world,
+            );
         }
-        self.insert_named_ship(ShipState {
+        world.access(
+            |mut rng: ResMut<RngState>,
+             nations: Res<Nations>,
+             mut military_units: ResMut<MilitaryUnits>| {
+                assign_land_unit_names(nation, &mut rng, &nations, &mut military_units)
+            },
+        );
+    }
+}
+
+fn set_province_capital_fortification(province: ProvinceId, map: &mut MapMgr) {
+    if let Some(capital) = map.provinces[province].city_tile() {
+        map[capital]
+            .flags
+            .insert(TileFlags::PROVINCE_CAPITAL_FORTIFICATION);
+    }
+    map.provinces[province].increment_fort_level();
+}
+
+fn spawn_opening_frigate(nation: NationId, location: OceanZoneId, world: &mut World) {
+    if !crate::city::ship_creates_navy_object(ShipType::Frigate) {
+        return;
+    }
+    insert_named_ship(
+        ShipState {
             ship_type: ShipType::Frigate,
             location,
             aggression: NavalAggression::Cautious,
@@ -320,123 +410,144 @@ impl GameState {
             strength: crate::city::ship_stock_cap(ShipType::Frigate),
             experience: 0,
             selection: ShipSelection::Available,
-        });
-    }
+        },
+        world,
+    );
+}
 
-    pub(crate) fn name_land_units(&mut self, nation: NationId) {
-        let (ordinals, counter) = self.assign_land_unit_names(nation);
-        let common = self
-            .nations
-            .common_mut(nation)
+pub(crate) fn name_land_units(
+    nation: NationId,
+    rng: &mut RngState,
+    nations: &mut Nations,
+    military_units: &mut MilitaryUnits,
+) {
+    let (ordinals, counter) = assign_land_unit_names(nation, rng, nations, military_units);
+    let common = nations
+        .common_mut(nation)
+        .expect("naming units requires a present nation");
+    common.unit_name_ordinal_by_type = ordinals;
+    common.unit_name_counter = counter;
+}
+
+fn assign_land_unit_names(
+    nation: NationId,
+    rng: &mut RngState,
+    nations: &Nations,
+    military_units: &mut MilitaryUnits,
+) -> (MilitaryUnitTable<i16>, i16) {
+    let (mut ordinals, mut counter) = {
+        let common = nations
+            .common(nation)
             .expect("naming units requires a present nation");
-        common.unit_name_ordinal_by_type = ordinals;
-        common.unit_name_counter = counter;
-    }
-
-    fn assign_land_unit_names(&mut self, nation: NationId) -> (MilitaryUnitTable<i16>, i16) {
-        let (mut ordinals, mut counter) = {
-            let common = self
-                .nations
-                .common(nation)
-                .expect("naming units requires a present nation");
-            (common.unit_name_ordinal_by_type, common.unit_name_counter)
-        };
-        for unit in self
-            .military_units
-            .values_mut()
-            .filter(|unit| unit.nation == nation && unit.roster_id == 0)
-        {
-            let name = if let Some(type_name) = unit.unit_type.roster_name() {
-                let ordinal = ordinals[unit.unit_type];
-                ordinals[unit.unit_type] = ordinal + 1;
-                format!("{} {type_name}", english_ordinal(ordinal))
-            } else {
-                let candidate = loop {
-                    let candidate = crate::mapped_flavor_text::generate_ethnic_name(
-                        &mut self.rng.zone_status,
-                        nation,
-                    );
-                    if candidate.chars().count() <= 7 {
-                        break candidate;
-                    }
-                };
-                format!("General  {candidate}")
-            };
-            unit.name = name;
-            unit.roster_id = counter;
-            counter += 1;
-        }
-        (ordinals, counter)
-    }
-
-    pub fn produce_military_recruits(
-        &mut self,
-        nation: MajorNationId,
-        unit_kind: MilitaryUnitKind,
-        pending_delta: i16,
-    ) {
-        let nation_id = nation.nation();
-        if pending_delta == 0 {
-            return;
-        }
-        let major_nation = &self.nations.majors[&nation];
-        let major = &major_nation.economy;
-        let military_start = if pending_delta > 0 {
-            let home_tile = major_nation
-                .common
-                .home_tile
-                .expect("military recruit production requires a home town tile");
-            let province = self.map[home_tile]
-                .province
-                .expect("military recruit production requires the home town's province");
-            let action_6 =
-                major.pending_actions[PendingActionKind::ConqueredCapitalArmoryUpgrade].status();
-            Some((
-                province,
-                action_6.has_reached(crate::PendingActionStatus::HANDLED),
-            ))
+        (common.unit_name_ordinal_by_type, common.unit_name_counter)
+    };
+    for unit in military_units
+        .values_mut()
+        .filter(|unit| unit.nation == nation && unit.roster_id == 0)
+    {
+        let name = if let Some(type_name) = unit.unit_type.roster_name() {
+            let ordinal = ordinals[unit.unit_type];
+            ordinals[unit.unit_type] = ordinal + 1;
+            format!("{} {type_name}", english_ordinal(ordinal))
         } else {
-            None
-        };
-
-        if let Some((home_province, experienced)) = military_start {
-            for _ in 0..pending_delta {
-                let id = self.unit_ids.next_military();
-                let mut unit = MilitaryUnitState::spawn(
-                    nation_id,
-                    unit_kind,
-                    Some(home_province),
-                    MilitaryOrderCode::Idle,
-                );
-                if experienced {
-                    unit.experience = 100;
+            let candidate = loop {
+                let candidate =
+                    crate::mapped_flavor_text::generate_ethnic_name(&mut rng.zone_status, nation);
+                if candidate.chars().count() <= 7 {
+                    break candidate;
                 }
-                self.military_units.insert(id, unit);
+            };
+            format!("General  {candidate}")
+        };
+        unit.name = name;
+        unit.roster_id = counter;
+        counter += 1;
+    }
+    (ordinals, counter)
+}
 
-                let pending = self.nations.majors[&nation].economy.pending_actions
-                    [PendingActionKind::ArmyGrowthReward];
-                if let Some(current_level) = pending.growth_reward_level() {
-                    let military_power = self.selected_military_power_score(nation_id);
-                    if let Some(payload) =
-                        pending_military_action_payload(military_power, i32::from(current_level))
-                    {
-                        let major = &mut self.nations.majors[&nation].economy;
-                        major.pending_actions[PendingActionKind::ArmyGrowthReward]
-                            .queue_with_payload(payload);
+pub fn produce_military_recruits(
+    nation: MajorNationId,
+    unit_kind: MilitaryUnitKind,
+    pending_delta: i16,
+    world: &mut World,
+) {
+    let nation_id = nation.nation();
+    if pending_delta == 0 {
+        return;
+    }
+    let major_nation = &world.resource::<Nations>().majors[&nation];
+    let major = &major_nation.economy;
+    let military_start = if pending_delta > 0 {
+        let home_tile = major_nation
+            .common
+            .home_tile
+            .expect("military recruit production requires a home town tile");
+        let province = world.resource::<MapMgr>()[home_tile]
+            .province
+            .expect("military recruit production requires the home town's province");
+        let action_6 =
+            major.pending_actions[PendingActionKind::ConqueredCapitalArmoryUpgrade].status();
+        Some((
+            province,
+            action_6.has_reached(crate::PendingActionStatus::HANDLED),
+        ))
+    } else {
+        None
+    };
+
+    world.access(
+        |turn: Res<TurnState>,
+         mut unit_ids: ResMut<UnitIdAllocator>,
+         mut nations: ResMut<Nations>,
+         mut military_units: ResMut<MilitaryUnits>,
+         mut pending_state: ResMut<PendingWorkState>| {
+            if let Some((home_province, experienced)) = military_start {
+                for _ in 0..pending_delta {
+                    let id = unit_ids.next_military();
+                    let mut unit = MilitaryUnitState::spawn(
+                        nation_id,
+                        unit_kind,
+                        Some(home_province),
+                        MilitaryOrderCode::Idle,
+                    );
+                    if experienced {
+                        unit.experience = 100;
+                    }
+                    military_units.insert(id, unit);
+
+                    let pending = nations.majors[&nation].economy.pending_actions
+                        [PendingActionKind::ArmyGrowthReward];
+                    if let Some(current_level) = pending.growth_reward_level() {
+                        let military_power =
+                            selected_military_power_score(nation_id, &military_units);
+                        if let Some(payload) = pending_military_action_payload(
+                            military_power,
+                            i32::from(current_level),
+                        ) {
+                            let major = &mut nations.majors[&nation].economy;
+                            major.pending_actions[PendingActionKind::ArmyGrowthReward]
+                                .queue_with_payload(payload);
+                        }
                     }
                 }
             }
-        }
 
-        self.announce_later(
-            nation,
-            ProducedUnit::MilitaryRecruit(unit_kind),
-            pending_delta,
-        );
-        if unit_kind == MilitaryUnitKind::Minutemen {
-            let city = self.nations.city_mut(nation);
-            city.serialized_state += 1;
-        }
+            announce_later(
+                nation,
+                ProducedUnit::MilitaryRecruit(unit_kind),
+                pending_delta,
+                &turn,
+                &nations,
+                &mut pending_state,
+            );
+        },
+    );
+    if unit_kind == MilitaryUnitKind::Minutemen {
+        world
+            .resource_mut::<Nations>()
+            .city_mut(nation)
+            .serialized_state += 1;
     }
 }
 
@@ -463,8 +574,8 @@ mod tests {
     use super::*;
     use crate::test_support::{game_state, push_unit};
     use crate::{
-        LaborPool, MapGeometry, MapTopology, PopulationState, RetailCrtRng, RetailLcg, RngState,
-        TileState,
+        GameSnapshot, LaborPool, MapGeometry, MapTopology, PopulationState, RetailCrtRng,
+        RetailLcg, RngState, TileState,
     };
 
     fn civilian(nation: u8, tile: TileId) -> CivilianUnitState {
@@ -475,7 +586,7 @@ mod tests {
         )
     }
 
-    fn game(home_town_tile: TileId) -> GameState {
+    fn game(home_town_tile: TileId) -> GameSnapshot {
         let mut state = game_state();
         let nation = state.nations.major_mut(MajorNationId::new(0));
         nation.common.treasury = 0;
@@ -519,7 +630,7 @@ mod tests {
             .insert(CivilianUnitId::new(1), civilian(0, start));
 
         assert_eq!(
-            state.find_reachable_recruit_spawn_tile(start, false),
+            find_reachable_recruit_spawn_tile(start, false, &state.map, &state.civilian_units),
             Some(first_neighbor)
         );
     }
@@ -531,9 +642,12 @@ mod tests {
         state.map[start].owner_nation = Some(crate::TileOwnerTag::new(0));
         state.map[start].flags = TileFlags::RECRUITMENT_RESERVED;
 
-        assert_eq!(state.find_reachable_recruit_spawn_tile(start, false), None);
         assert_eq!(
-            state.find_reachable_recruit_spawn_tile(start, true),
+            find_reachable_recruit_spawn_tile(start, false, &state.map, &state.civilian_units),
+            None
+        );
+        assert_eq!(
+            find_reachable_recruit_spawn_tile(start, true, &state.map, &state.civilian_units),
             Some(start)
         );
     }
@@ -548,7 +662,7 @@ mod tests {
             .insert(CivilianUnitId::new(1), civilian(1, start));
 
         assert_eq!(
-            state.find_reachable_recruit_spawn_tile(start, false),
+            find_reachable_recruit_spawn_tile(start, false, &state.map, &state.civilian_units),
             Some(start)
         );
     }
@@ -566,7 +680,9 @@ mod tests {
         state
             .civilian_units
             .insert(CivilianUnitId::new(40), civilian(0, start));
-        state.produce_civilian_recruits(MajorNationId::new(0), CivilianUnitKind::Forester, 2);
+        state.run(|world| {
+            produce_civilian_recruits(MajorNationId::new(0), CivilianUnitKind::Forester, 2, world)
+        });
 
         assert_eq!(state.civilian_units.len(), 2);
         // The entire order is announced, including a recruit with no open tile.
@@ -601,9 +717,11 @@ mod tests {
         let nation = MajorNationId::new(0);
         state.map[home].province = Some(ProvinceId::new(17));
         let rng = state.rng;
-        state.produce_civilian_recruits(nation, CivilianUnitKind::Farmer, 1);
-        state.produce_military_recruits(nation, MilitaryUnitKind::Hussars, 2);
-        state.produce_military_recruits(nation, MilitaryUnitKind::Skirmishers, 3);
+        state.run(|world| produce_civilian_recruits(nation, CivilianUnitKind::Farmer, 1, world));
+        state.run(|world| produce_military_recruits(nation, MilitaryUnitKind::Hussars, 2, world));
+        state.run(|world| {
+            produce_military_recruits(nation, MilitaryUnitKind::Skirmishers, 3, world)
+        });
         assert_eq!(state.rng, rng);
         assert_eq!(
             state.pending.nations[nation]
@@ -626,8 +744,10 @@ mod tests {
         let nation = MajorNationId::new(0);
         state.map[home].province = Some(ProvinceId::new(17));
         state.nations.major_mut(nation).auto = Some(crate::AutoGreatPowerState::default());
-        state.produce_civilian_recruits(nation, CivilianUnitKind::Miner, 1);
-        state.produce_military_recruits(nation, MilitaryUnitKind::Skirmishers, 1);
+        state.run(|world| produce_civilian_recruits(nation, CivilianUnitKind::Miner, 1, world));
+        state.run(|world| {
+            produce_military_recruits(nation, MilitaryUnitKind::Skirmishers, 1, world)
+        });
         assert_eq!(state.civilian_units.len(), 1);
         assert_eq!(state.military_units.len(), 1);
         assert!(state.pending.nations[nation].turn_summary.is_empty());
@@ -638,7 +758,9 @@ mod tests {
         let start = TileId::new(200);
         let mut state = game(start);
         state.map[start].owner_nation = Some(crate::TileOwnerTag::new(0));
-        state.produce_civilian_recruits(MajorNationId::new(0), CivilianUnitKind::Miner, -2);
+        state.run(|world| {
+            produce_civilian_recruits(MajorNationId::new(0), CivilianUnitKind::Miner, -2, world)
+        });
 
         assert!(state.civilian_units.is_empty());
         assert_eq!(
@@ -654,7 +776,7 @@ mod tests {
         );
     }
 
-    fn game_with_skirmishers() -> GameState {
+    fn game_with_skirmishers() -> GameSnapshot {
         let home_tile = TileId::new(200);
         let mut state = game(home_tile);
         state.map[home_tile].province = Some(ProvinceId::new(17));
@@ -668,9 +790,19 @@ mod tests {
     #[test]
     fn military_recruitment_queues_only_the_first_reached_power_threshold() {
         let mut state = game_with_skirmishers();
-        state.produce_military_recruits(MajorNationId::new(0), MilitaryUnitKind::Skirmishers, 2);
+        state.run(|world| {
+            produce_military_recruits(
+                MajorNationId::new(0),
+                MilitaryUnitKind::Skirmishers,
+                2,
+                world,
+            )
+        });
 
-        assert_eq!(state.selected_military_power_score(NationId::new(0)), 16);
+        assert_eq!(
+            selected_military_power_score(NationId::new(0), &state.military_units),
+            16
+        );
         assert!(state.military_units.contains_key(&MilitaryUnitId::new(55)));
         assert!(state.military_units.contains_key(&MilitaryUnitId::new(56)));
         let major = &state.nations.major(MajorNationId::new(0)).economy;
@@ -693,7 +825,14 @@ mod tests {
             .economy
             .pending_actions[PendingActionKind::ArmyGrowthReward] =
             crate::PendingActionState::new(crate::PendingActionStatus::HANDLED, Some(6));
-        state.produce_military_recruits(MajorNationId::new(0), MilitaryUnitKind::Skirmishers, 1);
+        state.run(|world| {
+            produce_military_recruits(
+                MajorNationId::new(0),
+                MilitaryUnitKind::Skirmishers,
+                1,
+                world,
+            )
+        });
 
         let pending = state
             .nations
@@ -735,7 +874,14 @@ mod tests {
     fn negative_military_quantity_runs_only_the_retail_tail() {
         let home_tile = TileId::new(200);
         let mut state = game(home_tile);
-        state.produce_military_recruits(MajorNationId::new(0), MilitaryUnitKind::Minutemen, -2);
+        state.run(|world| {
+            produce_military_recruits(
+                MajorNationId::new(0),
+                MilitaryUnitKind::Minutemen,
+                -2,
+                world,
+            )
+        });
 
         assert!(state.military_units.is_empty());
         assert_eq!(

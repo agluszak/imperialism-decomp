@@ -1,5 +1,4 @@
 use super::*;
-use imperialism_core::GameState;
 
 /// Bound to the proposal text only when the turn is paused for a letter.
 #[derive(Component)]
@@ -75,22 +74,27 @@ pub(super) fn answer_diplomacy_offer<const ACCEPT: bool>(
     }
 }
 
-pub(super) fn pose_next_letter(mut screen: Single<&mut DiplomacyScreen>, session: Res<GameState>) {
-    screen.pose_pending(&session);
+pub(super) fn pose_next_letter(
+    mut screen: Single<&mut DiplomacyScreen>,
+    pending: Res<PendingWorkState>,
+    continuation: Res<TurnContinuation>,
+) {
+    screen.pose_pending(&pending, &continuation);
 }
 
 fn diplomacy_offer_message(
-    state: &GameState,
     assets: &RetailAssetsResource,
     prompt: DiplomacyOfferPrompt,
+    diplomacy: &DiplomacyState,
+    nations: &Nations,
 ) -> String {
-    let target = nation_label(state, prompt.source);
+    let target = nation_label(prompt.source, nations);
     let (group, index) = match prompt.policy {
         DiplomacyPolicy::JoinEmpire => (0x274a, 0),
-        DiplomacyPolicy::Alliance if prompt.warns_of_entanglements(state) => (0x274a, 8),
+        DiplomacyPolicy::Alliance if prompt.warns_of_entanglements(diplomacy) => (0x274a, 8),
         DiplomacyPolicy::Alliance => (0x274a, 1),
         DiplomacyPolicy::NonAggressionPact => (0x274a, 2),
-        DiplomacyPolicy::PeaceTreaty if prompt.warns_of_entanglements(state) => (0x274a, 9),
+        DiplomacyPolicy::PeaceTreaty if prompt.warns_of_entanglements(diplomacy) => (0x274a, 9),
         DiplomacyPolicy::PeaceTreaty => (0x274a, 3),
         DiplomacyPolicy::JoinEmpireWithWarEntanglements => (0x274a, 4),
         // A saved proposal queue can also contain unilateral orders.
@@ -103,13 +107,14 @@ fn diplomacy_offer_message(
 }
 
 fn diplomacy_war_join_message(
-    state: &GameState,
     assets: &RetailAssetsResource,
     prompt: DiplomacyWarJoinPrompt,
+    diplomacy: &DiplomacyState,
+    nations: &Nations,
 ) -> String {
-    let minor = nation_label(state, prompt.target);
-    let enemy = nation_label(state, prompt.source);
-    let entangled = prompt.warns_of_entanglements(state);
+    let minor = nation_label(prompt.target, nations);
+    let enemy = nation_label(prompt.source, nations);
+    let entangled = prompt.warns_of_entanglements(diplomacy);
     let (index, args): (u16, [&str; 4]) = match prompt.kind {
         DiplomacyWarJoinKind::DefendMinor => {
             (if entangled { 4 } else { 0 }, [&enemy, &minor, &enemy, ""])
@@ -129,13 +134,19 @@ fn diplomacy_war_join_message(
 
 pub(super) fn render_diplomacy_letter(
     mut text: Single<&mut Text, With<DiplomacyLetter>>,
-    session: Res<GameState>,
+    diplomacy: Res<DiplomacyState>,
+    nations: Res<Nations>,
+    pending: Res<PendingWorkState>,
+    continuation: Res<TurnContinuation>,
     assets: Res<RetailAssetsResource>,
 ) {
-    let game = &*session;
-    text.0 = match game.diplomacy_phase_result() {
-        DiplomacyPhaseResult::Offer(prompt) => diplomacy_offer_message(game, &assets, prompt),
-        DiplomacyPhaseResult::WarJoin(prompt) => diplomacy_war_join_message(game, &assets, prompt),
+    text.0 = match diplomacy_phase_result(&pending, &continuation) {
+        DiplomacyPhaseResult::Offer(prompt) => {
+            diplomacy_offer_message(&assets, prompt, &diplomacy, &nations)
+        }
+        DiplomacyPhaseResult::WarJoin(prompt) => {
+            diplomacy_war_join_message(&assets, prompt, &diplomacy, &nations)
+        }
         DiplomacyPhaseResult::Resolved => unreachable!("bound letter requires a diplomacy prompt"),
     };
 }

@@ -1,5 +1,6 @@
 use crate::map_geometry::civilian_sea_scan_neighbor;
 use crate::*;
+use bevy_ecs::prelude::Resource;
 use serde::{Deserialize, Serialize};
 
 const ACTION_STATE_ANCHOR: i16 = 3;
@@ -10,7 +11,7 @@ pub(crate) const PORT_ZONE_MARKER: Option<TileAction> = TileAction::try_from_ret
 ///
 /// The position of each entry in `zones` is its `TZone::contextOrdinal14`.
 /// Routes retain their serialized order because it is also their drawing order.
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Resource, Serialize)]
 pub struct Ocean {
     pub zones: Vec<ZoneKind>,
     pub routes: Vec<OceanRoute>,
@@ -253,46 +254,47 @@ impl Ocean {
     }
 }
 
-impl GameState {
-    pub(crate) fn first_port_zone_for_nation(&self, nation: NationId) -> Option<OceanZoneId> {
-        self.ocean.first_port_for_nation(&self.map, nation)
+pub(crate) fn first_port_zone_for_nation(
+    nation: NationId,
+    map: &MapMgr,
+    ocean: &Ocean,
+) -> Option<OceanZoneId> {
+    ocean.first_port_for_nation(map, nation)
+}
+
+/// `TOcean::EnsurePortZoneForTile` (0x005635e0).
+pub(crate) fn ensure_port_zone_for_tile(
+    tile: TileId,
+    map: &mut MapMgr,
+    ocean: &mut Ocean,
+    rng: &mut RngState,
+    nations: &mut Nations,
+) {
+    if !map[tile].flags.has_base_transport() || ocean.port_zone_for_tile(tile).is_some() {
+        return;
+    }
+    let Some(seed_owner) = map[tile].owner_nation else {
+        return;
+    };
+    if let Some(nation) = seed_owner.nation() {
+        let home = nations.home_tile(nation);
+        if let Some(representative) = map.representative_tile_index_for_nation(nation, home, false)
+        {
+            map[representative].action = PORT_ZONE_MARKER;
+        }
     }
 
-    /// `TOcean::EnsurePortZoneForTile` (0x005635e0).
-    pub(crate) fn ensure_port_zone_for_tile(&mut self, tile: TileId) {
-        if !self.map[tile].flags.has_base_transport()
-            || self.ocean.port_zone_for_tile(tile).is_some()
+    let Some(sea) = select_port_sea_tile(map, tile, |candidate| {
+        HexDirection::ALL.map(|direction| Some(civilian_sea_scan_neighbor(candidate, direction)))
+    }) else {
+        return;
+    };
+    let ordinal = ocean.add_port(map, tile, sea, &mut rng.zone_status);
+    for nation in nations.majors.values_mut() {
+        if let Some(auto) = nation.auto.as_mut()
+            && auto.zone_targets.len() == usize::from(ordinal.get())
         {
-            return;
-        }
-        let Some(seed_owner) = self.map[tile].owner_nation else {
-            return;
-        };
-        if let Some(nation) = seed_owner.nation() {
-            let home = self.nations.home_tile(nation);
-            if let Some(representative) = self
-                .map
-                .representative_tile_index_for_nation(nation, home, false)
-            {
-                self.map[representative].action = PORT_ZONE_MARKER;
-            }
-        }
-
-        let Some(sea) = select_port_sea_tile(&self.map, tile, |candidate| {
-            HexDirection::ALL
-                .map(|direction| Some(civilian_sea_scan_neighbor(candidate, direction)))
-        }) else {
-            return;
-        };
-        let ordinal = self
-            .ocean
-            .add_port(&mut self.map, tile, sea, &mut self.rng.zone_status);
-        for nation in self.nations.majors.values_mut() {
-            if let Some(auto) = nation.auto.as_mut()
-                && auto.zone_targets.len() == usize::from(ordinal.get())
-            {
-                auto.zone_targets.push(AiTargetState::Unmarked);
-            }
+            auto.zone_targets.push(AiTargetState::Unmarked);
         }
     }
 }

@@ -15,6 +15,6 @@ native!(
         province_owner_ocean_context
     ],
     |state, case: ProvinceOwnerCase| {
-        state.change_province_owner(case.province, case.new_owner);
+        state.run(|world| change_province_owner(case.province, case.new_owner, world));
     }
 );

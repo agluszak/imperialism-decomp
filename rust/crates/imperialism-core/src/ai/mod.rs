@@ -1,4 +1,4 @@
-mod interior;
+pub(crate) mod interior;
 
 use crate::*;
 use serde::{Deserialize, Serialize};

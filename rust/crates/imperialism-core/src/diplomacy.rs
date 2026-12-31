@@ -1,4 +1,12 @@
+use crate::diplomacy_phase::relationships::apply_peace_relationship;
+use crate::diplomacy_phase::{
+    at_war, has_alliance_guard, owner_slot, set_colony_boycott, war_stamp_stale,
+};
+use crate::military::military_power_score;
+use crate::military_phase::nation_is_eligible_for_optional_phase;
+use crate::trade::{set_diplomacy_grant, set_trade_policy};
 use crate::*;
+use bevy_ecs::prelude::Resource;
 use enum_map::Enum;
 use serde::{Deserialize, Serialize};
 
@@ -75,7 +83,7 @@ pub struct DiplomaticCongressState {
 
 /// Diplomacy state. Retail regenerates the vote tiers for every ballot and
 /// does not store them in v62 saves.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Resource, Serialize)]
 pub struct DiplomacyState {
     pub standings: NationTable<NationTable<i16>>,
     pub relationships: NationTable<NationTable<DiplomaticRelationship>>,
@@ -366,7 +374,7 @@ pub enum DiplomacyWarJoinKind {
 impl DiplomacyOfferPrompt {
     /// Whether the incoming proposal warns about a third major power.
     /// Peace can cost an alliance, whereas an alliance can start a war.
-    pub fn warns_of_entanglements(self, state: &GameState) -> bool {
+    pub fn warns_of_entanglements(self, diplomacy: &DiplomacyState) -> bool {
         let player = self.nation.nation();
         match self.policy {
             DiplomacyPolicy::Alliance | DiplomacyPolicy::PeaceTreaty => {
@@ -374,11 +382,11 @@ impl DiplomacyOfferPrompt {
                     let other = major.nation();
                     other != player
                         && other != self.source
-                        && state.at_war(other, self.source)
+                        && at_war(other, self.source, diplomacy)
                         && if self.policy == DiplomacyPolicy::Alliance {
-                            !state.at_war(player, other)
+                            !at_war(player, other, diplomacy)
                         } else {
-                            state.diplomacy.relationships[player][other]
+                            diplomacy.relationships[player][other]
                                 == DiplomaticRelationship::Alliance
                         }
                 })
@@ -391,17 +399,17 @@ impl DiplomacyOfferPrompt {
 
 impl DiplomacyWarJoinPrompt {
     /// TOffersPanelView::PoseWarOffer excludes existing enemies from the warning.
-    pub fn warns_of_entanglements(self, state: &GameState) -> bool {
+    pub fn warns_of_entanglements(self, diplomacy: &DiplomacyState) -> bool {
         let player = self.nation.nation();
         MajorNationId::all().any(|major| {
             let other = major.nation();
-            !state.at_war(other, player)
+            !at_war(other, player, diplomacy)
                 && match self.kind {
                     DiplomacyWarJoinKind::DefendMinor | DiplomacyWarJoinKind::AnnexMinor => {
-                        other != self.source && state.at_war(other, self.target)
+                        other != self.source && at_war(other, self.target, diplomacy)
                     }
                     DiplomacyWarJoinKind::JoinTargetAlly => {
-                        state.diplomacy.relationships[self.source][other]
+                        diplomacy.relationships[self.source][other]
                             == DiplomaticRelationship::Alliance
                     }
                     // Retail always uses the ordinary letter for the aggressor's ally.
@@ -543,513 +551,544 @@ impl DiplomacyPolicy {
     }
 }
 
-impl GameState {
-    /// Toggles one grant selected on the player diplomacy map.
-    ///
-    /// Retail lets an existing matching grant be withdrawn directly. Posting or
-    /// replacing a grant requires an independent foreign nation and an embassy.
-    pub fn toggle_player_diplomacy_grant(
-        &mut self,
-        source: MajorNationId,
-        target: NationId,
-        grant: DiplomacyGrant,
-    ) -> Result<(), PlayerDiplomacyRefusal> {
-        assert!(
-            self.nations.majors[&source].economy.diplomacy_eligible,
-            "player diplomacy orders require a diplomacy-eligible major nation"
-        );
-        assert!(
-            DiplomacyGrant::PLAYER_AMOUNTS.contains(&grant.amount),
-            "player diplomacy grants use one of the four recovered amounts"
-        );
-        if source.nation() == target {
-            return Err(PlayerDiplomacyRefusal::SelectedNation);
-        }
-
-        if self.nations.majors[&source]
-            .economy
-            .diplomacy_grants_by_nation[target]
-            == Some(grant)
-        {
-            let removed = self.set_diplomacy_grant(source, target, None);
-            debug_assert!(removed, "removing a grant cannot fail");
-            return Ok(());
-        }
-
-        let action = if grant.recurring {
-            DiplomacyMapAction::RecurringGrant
-        } else {
-            DiplomacyMapAction::OneTimeGrant
-        };
-        if let Err(rejection) = self.validate_player_diplomacy_action(source, target, action) {
-            return Err(PlayerDiplomacyRefusal::Rejected(rejection));
-        }
-
-        if self.set_diplomacy_grant(source, target, Some(grant)) {
-            Ok(())
-        } else {
-            Err(PlayerDiplomacyRefusal::Rejected(
-                PlayerDiplomacyRejection::InsufficientGrantFunds,
-            ))
-        }
+/// Toggles one grant selected on the player diplomacy map.
+///
+/// Retail lets an existing matching grant be withdrawn directly. Posting or
+/// replacing a grant requires an independent foreign nation and an embassy.
+pub fn toggle_player_diplomacy_grant(
+    source: MajorNationId,
+    target: NationId,
+    grant: DiplomacyGrant,
+    turn: &TurnState,
+    diplomacy: &DiplomacyState,
+    nations: &mut Nations,
+) -> Result<(), PlayerDiplomacyRefusal> {
+    assert!(
+        nations.majors[&source].economy.diplomacy_eligible,
+        "player diplomacy orders require a diplomacy-eligible major nation"
+    );
+    assert!(
+        DiplomacyGrant::PLAYER_AMOUNTS.contains(&grant.amount),
+        "player diplomacy grants use one of the four recovered amounts"
+    );
+    if source.nation() == target {
+        return Err(PlayerDiplomacyRefusal::SelectedNation);
     }
 
-    /// TDiplomacyMapView::DoMouseCommand validates the selected row even
-    /// when the player asks for the least subsidy that wins a minor's trade.
-    pub fn apply_player_trade_policy(
-        &mut self,
-        source: MajorNationId,
-        target: NationId,
-        policy: TradePolicyScore,
-        seek_favorite: bool,
-    ) -> Result<(), PlayerDiplomacyRefusal> {
-        assert!(
-            self.nations.majors[&source].economy.diplomacy_eligible,
-            "player diplomacy orders require a diplomacy-eligible major nation"
-        );
-        assert!(
-            TradePolicyScore::PLAYER_CHOICES.contains(&policy),
-            "player trade policy uses one of the seven recovered scores"
-        );
-        if source.nation() == target {
-            return Err(PlayerDiplomacyRefusal::SelectedNation);
-        }
-        let action = if policy == TradePolicyScore::BOYCOTT {
-            DiplomacyMapAction::Boycott
-        } else {
-            DiplomacyMapAction::TradeSubsidy
-        };
-        if let Err(rejection) = self.validate_player_diplomacy_action(source, target, action) {
-            return Err(PlayerDiplomacyRefusal::Rejected(rejection));
-        }
+    if nations.majors[&source].economy.diplomacy_grants_by_nation[target] == Some(grant) {
+        let removed = set_diplomacy_grant(source, target, None, nations);
+        debug_assert!(removed, "removing a grant cannot fail");
+        return Ok(());
+    }
 
-        if seek_favorite && let Some(minor) = MinorNationId::try_new(target.get()) {
-            self.set_trade_policy(source, target, TradePolicyScore::NEUTRAL);
-            for subsidy in TradePolicyScore::PLAYER_CHOICES {
-                if subsidy == TradePolicyScore::BOYCOTT
-                    || self.favorite_trade_partner(minor) == Some(source)
-                {
-                    break;
-                }
-                self.set_trade_policy(source, target, subsidy);
-            }
-            return Ok(());
-        }
+    let action = if grant.recurring {
+        DiplomacyMapAction::RecurringGrant
+    } else {
+        DiplomacyMapAction::OneTimeGrant
+    };
+    if let Err(rejection) =
+        validate_player_diplomacy_action(source, target, action, turn, diplomacy, nations)
+    {
+        return Err(PlayerDiplomacyRefusal::Rejected(rejection));
+    }
 
-        let current = self.nations.majors[&source].common.trade_policy_by_nation[target];
-        let next = if current == policy {
-            TradePolicyScore::NEUTRAL
-        } else {
-            policy
-        };
-        self.set_trade_policy(source, target, next);
+    if set_diplomacy_grant(source, target, Some(grant), nations) {
         Ok(())
+    } else {
+        Err(PlayerDiplomacyRefusal::Rejected(
+            PlayerDiplomacyRejection::InsufficientGrantFunds,
+        ))
+    }
+}
+
+/// TDiplomacyMapView::DoMouseCommand validates the selected row even
+/// when the player asks for the least subsidy that wins a minor's trade.
+pub fn apply_player_trade_policy(
+    source: MajorNationId,
+    target: NationId,
+    policy: TradePolicyScore,
+    seek_favorite: bool,
+    turn: &TurnState,
+    diplomacy: &DiplomacyState,
+    nations: &mut Nations,
+) -> Result<(), PlayerDiplomacyRefusal> {
+    assert!(
+        nations.majors[&source].economy.diplomacy_eligible,
+        "player diplomacy orders require a diplomacy-eligible major nation"
+    );
+    assert!(
+        TradePolicyScore::PLAYER_CHOICES.contains(&policy),
+        "player trade policy uses one of the seven recovered scores"
+    );
+    if source.nation() == target {
+        return Err(PlayerDiplomacyRefusal::SelectedNation);
+    }
+    let action = if policy == TradePolicyScore::BOYCOTT {
+        DiplomacyMapAction::Boycott
+    } else {
+        DiplomacyMapAction::TradeSubsidy
+    };
+    if let Err(rejection) =
+        validate_player_diplomacy_action(source, target, action, turn, diplomacy, nations)
+    {
+        return Err(PlayerDiplomacyRefusal::Rejected(rejection));
     }
 
-    /// Toggles one treaty selected on the player diplomacy map.
-    ///
-    /// Matching a posted policy retracts it, including the consulate/embassy
-    /// treasury refund. Alliance and join-empire inherit the target's wars only
-    /// after `confirm_entanglements`.
-    pub fn toggle_player_diplomacy_policy(
-        &mut self,
-        source: MajorNationId,
-        target: NationId,
-        policy: DiplomacyPolicy,
-        confirm_entanglements: bool,
-    ) -> Result<(), PlayerDiplomacyRefusal> {
-        assert!(
-            self.nations.majors[&source].economy.diplomacy_eligible,
-            "player diplomacy orders require a diplomacy-eligible major nation"
-        );
-        let action = policy
-            .map_action()
-            .expect("player diplomacy map posts one of the seven treaty actions");
-        if source.nation() == target {
-            return Err(PlayerDiplomacyRefusal::SelectedNation);
-        }
-
-        if self.nations.majors[&source]
-            .economy
-            .diplomacy_policy_by_nation[target]
-            == Some(policy)
-        {
-            let major = self.nations.major_mut(source);
-            major.economy.diplomacy_policy_by_nation[target] = None;
-            if let Some((cost, _)) = policy.construction_cost() {
-                major.common.treasury += cost;
-            }
-            return Ok(());
-        }
-
-        if let Err(rejection) = self.validate_player_diplomacy_action(source, target, action) {
-            return Err(PlayerDiplomacyRefusal::Rejected(rejection));
-        }
-        if policy.requires_entanglement_check()
-            && !confirm_entanglements
-            && self.has_alliance_guard(target, source.nation())
-        {
-            return Err(PlayerDiplomacyRefusal::NeedsEntanglementConfirmation);
-        }
-
-        // The map records the declaration now. Diplomacy resolution queues the war.
-        if policy == DiplomacyPolicy::DeclareWar {
-            if self.diplomacy.relationships[target][source.nation()]
-                == DiplomaticRelationship::Alliance
+    if seek_favorite && let Some(minor) = MinorNationId::try_new(target.get()) {
+        set_trade_policy(source, target, TradePolicyScore::NEUTRAL, nations);
+        for subsidy in TradePolicyScore::PLAYER_CHOICES {
+            if subsidy == TradePolicyScore::BOYCOTT
+                || favorite_trade_partner(minor, turn, diplomacy, nations) == Some(source)
             {
-                self.apply_peace_relationship(source.nation(), target, true);
+                break;
             }
-            self.set_diplomacy_grant(source, target, None);
+            set_trade_policy(source, target, subsidy, nations);
         }
-        match self.apply_diplomacy_policy(source, target, policy) {
-            Ok(()) => Ok(()),
-            Err(reason) => Err(PlayerDiplomacyRefusal::NotApplied(reason)),
-        }
+        return Ok(());
     }
 
-    /// Toggles the colony-boycott flag for a foreign nation that the player does
-    /// not itself control.
-    pub fn toggle_player_colony_boycott(
-        &mut self,
-        source: MajorNationId,
-        target: NationId,
-    ) -> Result<(), PlayerDiplomacyRefusal> {
-        assert!(
-            self.nations.majors[&source].economy.diplomacy_eligible,
-            "player diplomacy orders require a diplomacy-eligible major nation"
-        );
-        if source.nation() == target {
-            return Err(PlayerDiplomacyRefusal::SelectedNation);
-        }
-        if self.nation(target).is_none() {
-            return Err(PlayerDiplomacyRefusal::Rejected(
-                PlayerDiplomacyRejection::TargetIsNotIndependent,
-            ));
-        }
-        if self.owner_slot(target) == source.nation() {
-            return Ok(());
-        }
-        let enabled = self.nations.majors[&source].economy.colony_boycott_flags[target] == 0;
-        self.set_colony_boycott(source, target, enabled);
-        Ok(())
+    let current = nations.majors[&source].common.trade_policy_by_nation[target];
+    let next = if current == policy {
+        TradePolicyScore::NEUTRAL
+    } else {
+        policy
+    };
+    set_trade_policy(source, target, next, nations);
+    Ok(())
+}
+
+/// Toggles one treaty selected on the player diplomacy map.
+///
+/// Matching a posted policy retracts it, including the consulate/embassy
+/// treasury refund. Alliance and join-empire inherit the target's wars only
+/// after `confirm_entanglements`.
+pub fn toggle_player_diplomacy_policy(
+    source: MajorNationId,
+    target: NationId,
+    policy: DiplomacyPolicy,
+    confirm_entanglements: bool,
+    turn: &TurnState,
+    map: &mut MapMgr,
+    ocean: &Ocean,
+    rng: &mut RngState,
+    diplomacy: &mut DiplomacyState,
+    nations: &mut Nations,
+    military_units: &mut MilitaryUnits,
+    civilian_units: &mut CivilianUnits,
+    pending: &mut PendingWorkState,
+) -> Result<(), PlayerDiplomacyRefusal> {
+    assert!(
+        nations.majors[&source].economy.diplomacy_eligible,
+        "player diplomacy orders require a diplomacy-eligible major nation"
+    );
+    let action = policy
+        .map_action()
+        .expect("player diplomacy map posts one of the seven treaty actions");
+    if source.nation() == target {
+        return Err(PlayerDiplomacyRefusal::SelectedNation);
     }
 
-    pub fn diplomacy_standing(&self, source: NationId, target: NationId) -> i16 {
-        self.diplomacy.standings[source][target]
+    if nations.majors[&source].economy.diplomacy_policy_by_nation[target] == Some(policy) {
+        let major = nations.major_mut(source);
+        major.economy.diplomacy_policy_by_nation[target] = None;
+        if let Some((cost, _)) = policy.construction_cost() {
+            major.common.treasury += cost;
+        }
+        return Ok(());
     }
 
-    /// Retail previews only `IsActionAllowed`. Include the later posting check
-    /// so the cursor reflects grants already committed, and allow retraction
-    /// even if the player could no longer pay for a new mission.
-    pub fn player_diplomacy_map_action_is_valid(
-        &self,
-        source: MajorNationId,
-        target: NationId,
-        action: DiplomacyMapAction,
-    ) -> bool {
-        if source.nation() == target {
+    if let Err(rejection) =
+        validate_player_diplomacy_action(source, target, action, turn, diplomacy, nations)
+    {
+        return Err(PlayerDiplomacyRefusal::Rejected(rejection));
+    }
+    if policy.requires_entanglement_check()
+        && !confirm_entanglements
+        && has_alliance_guard(target, source.nation(), diplomacy)
+    {
+        return Err(PlayerDiplomacyRefusal::NeedsEntanglementConfirmation);
+    }
+
+    // The map records the declaration now. Diplomacy resolution queues the war.
+    if policy == DiplomacyPolicy::DeclareWar {
+        if diplomacy.relationships[target][source.nation()] == DiplomaticRelationship::Alliance {
+            apply_peace_relationship(
+                source.nation(),
+                target,
+                true,
+                turn,
+                map,
+                ocean,
+                rng,
+                diplomacy,
+                nations,
+                military_units,
+                civilian_units,
+                pending,
+            );
+        }
+        set_diplomacy_grant(source, target, None, nations);
+    }
+    match apply_diplomacy_policy(source, target, policy, diplomacy, nations) {
+        Ok(()) => Ok(()),
+        Err(reason) => Err(PlayerDiplomacyRefusal::NotApplied(reason)),
+    }
+}
+
+/// Toggles the colony-boycott flag for a foreign nation that the player does
+/// not itself control.
+pub fn toggle_player_colony_boycott(
+    source: MajorNationId,
+    target: NationId,
+    nations: &mut Nations,
+) -> Result<(), PlayerDiplomacyRefusal> {
+    assert!(
+        nations.majors[&source].economy.diplomacy_eligible,
+        "player diplomacy orders require a diplomacy-eligible major nation"
+    );
+    if source.nation() == target {
+        return Err(PlayerDiplomacyRefusal::SelectedNation);
+    }
+    if nations.common(target).is_none() {
+        return Err(PlayerDiplomacyRefusal::Rejected(
+            PlayerDiplomacyRejection::TargetIsNotIndependent,
+        ));
+    }
+    if owner_slot(target, nations) == source.nation() {
+        return Ok(());
+    }
+    let enabled = nations.majors[&source].economy.colony_boycott_flags[target] == 0;
+    set_colony_boycott(source, target, enabled, nations);
+    Ok(())
+}
+
+pub fn diplomacy_standing(source: NationId, target: NationId, diplomacy: &DiplomacyState) -> i16 {
+    diplomacy.standings[source][target]
+}
+
+/// Retail previews only `IsActionAllowed`. Include the later posting check
+/// so the cursor reflects grants already committed, and allow retraction
+/// even if the player could no longer pay for a new mission.
+pub fn player_diplomacy_map_action_is_valid(
+    source: MajorNationId,
+    target: NationId,
+    action: DiplomacyMapAction,
+    turn: &TurnState,
+    diplomacy: &DiplomacyState,
+    nations: &Nations,
+) -> bool {
+    if source.nation() == target {
+        return false;
+    }
+    if let Some(policy) = action.policy() {
+        if nations.major(source).economy.diplomacy_policy_by_nation[target] == Some(policy) {
+            return true;
+        }
+        if diplomacy_policy_charge(source, target, policy, diplomacy, nations).is_err() {
             return false;
         }
-        if let Some(policy) = action.policy() {
-            if self
-                .nations
-                .major(source)
-                .economy
-                .diplomacy_policy_by_nation[target]
-                == Some(policy)
-            {
-                return true;
-            }
-            if self
-                .diplomacy_policy_charge(source, target, policy)
-                .is_err()
-            {
-                return false;
-            }
+    }
+    validate_player_diplomacy_action(source, target, action, turn, diplomacy, nations).is_ok()
+}
+
+fn validate_player_diplomacy_action(
+    source: MajorNationId,
+    target: NationId,
+    action: DiplomacyMapAction,
+    turn: &TurnState,
+    diplomacy: &DiplomacyState,
+    nations: &Nations,
+) -> Result<(), PlayerDiplomacyRejection> {
+    let source_nation = source.nation();
+    match nations.country_status(target) {
+        Some(CountryStatus::ColonyOf(_)) => {
+            return Err(PlayerDiplomacyRejection::TargetIsColony);
         }
-        self.validate_player_diplomacy_action(source, target, action)
-            .is_ok()
+        Some(CountryStatus::ProtectorateOf(_)) | None => {
+            return Err(PlayerDiplomacyRejection::TargetIsNotIndependent);
+        }
+        Some(CountryStatus::Independent) => {}
     }
 
-    fn validate_player_diplomacy_action(
-        &self,
-        source: MajorNationId,
-        target: NationId,
-        action: DiplomacyMapAction,
-    ) -> Result<(), PlayerDiplomacyRejection> {
-        let source_nation = source.nation();
-        match self.nations.country_status(target) {
-            Some(CountryStatus::ColonyOf(_)) => {
-                return Err(PlayerDiplomacyRejection::TargetIsColony);
+    let mission = diplomacy.mission_levels[source_nation][target];
+    let relationship = diplomacy.relationships[source_nation][target];
+    let at_war = relationship == DiplomaticRelationship::War;
+    match action {
+        DiplomacyMapAction::JoinEmpire => {
+            if mission != DiplomaticMissionLevel::Embassy {
+                return Err(PlayerDiplomacyRejection::EmbassyRequired);
             }
-            Some(CountryStatus::ProtectorateOf(_)) | None => {
-                return Err(PlayerDiplomacyRejection::TargetIsNotIndependent);
+            if at_war {
+                return Err(PlayerDiplomacyRejection::AlreadyAtWar);
             }
-            Some(CountryStatus::Independent) => {}
+            if MajorNationId::from_nation(target).is_some() {
+                return Err(PlayerDiplomacyRejection::JoinEmpireRequiresMinor);
+            }
         }
-
-        let mission = self.diplomacy.mission_levels[source_nation][target];
-        let relationship = self.diplomacy.relationships[source_nation][target];
-        let at_war = relationship == DiplomaticRelationship::War;
-        match action {
-            DiplomacyMapAction::JoinEmpire => {
-                if mission != DiplomaticMissionLevel::Embassy {
-                    return Err(PlayerDiplomacyRejection::EmbassyRequired);
-                }
-                if at_war {
-                    return Err(PlayerDiplomacyRejection::AlreadyAtWar);
-                }
-                if MajorNationId::from_nation(target).is_some() {
-                    return Err(PlayerDiplomacyRejection::JoinEmpireRequiresMinor);
-                }
+        DiplomacyMapAction::Alliance => {
+            if MajorNationId::from_nation(target).is_none() {
+                return Err(PlayerDiplomacyRejection::AllianceRequiresGreatPower);
             }
-            DiplomacyMapAction::Alliance => {
-                if MajorNationId::from_nation(target).is_none() {
-                    return Err(PlayerDiplomacyRejection::AllianceRequiresGreatPower);
-                }
-                if at_war {
-                    return Err(PlayerDiplomacyRejection::AlreadyAtWar);
-                }
-                if relationship == DiplomaticRelationship::Alliance {
-                    return Err(PlayerDiplomacyRejection::AlreadyAllied);
-                }
+            if at_war {
+                return Err(PlayerDiplomacyRejection::AlreadyAtWar);
             }
-            DiplomacyMapAction::NonAggressionPact => {
-                if mission != DiplomaticMissionLevel::Embassy {
-                    return Err(PlayerDiplomacyRejection::EmbassyRequired);
-                }
-                if at_war {
-                    return Err(PlayerDiplomacyRejection::AlreadyAtWar);
-                }
-                if relationship == DiplomaticRelationship::NonAggressionPact {
-                    return Err(PlayerDiplomacyRejection::AlreadyHaveNonAggressionPact);
-                }
-                if MajorNationId::from_nation(target).is_some() {
-                    return Err(PlayerDiplomacyRejection::NonAggressionPactRequiresMinor);
-                }
+            if relationship == DiplomaticRelationship::Alliance {
+                return Err(PlayerDiplomacyRejection::AlreadyAllied);
             }
-            DiplomacyMapAction::PeaceTreaty => {
-                if !self.war_stamp_stale(source_nation, target) {
-                    return Err(PlayerDiplomacyRejection::PeaceRequiresOngoingWar);
-                }
-            }
-            DiplomacyMapAction::DeclareWar => {
-                if at_war {
-                    return Err(PlayerDiplomacyRejection::AlreadyDeclaringWar);
-                }
-            }
-            DiplomacyMapAction::OneTimeGrant | DiplomacyMapAction::RecurringGrant => {
-                if mission != DiplomaticMissionLevel::Embassy {
-                    return Err(PlayerDiplomacyRejection::EmbassyRequired);
-                }
-            }
-            DiplomacyMapAction::TradeSubsidy => {
-                if mission == DiplomaticMissionLevel::None {
-                    return Err(PlayerDiplomacyRejection::TradeConsulateRequired);
-                }
-            }
-            DiplomacyMapAction::Boycott => {
-                if relationship == DiplomaticRelationship::Alliance {
-                    return Err(PlayerDiplomacyRejection::AlliedNationCannotBeBoycotted);
-                }
-            }
-            DiplomacyMapAction::BuildConsulate => {
-                if mission != DiplomaticMissionLevel::None {
-                    return Err(PlayerDiplomacyRejection::ConsulateAlreadyPresent);
-                }
-                if at_war {
-                    return Err(PlayerDiplomacyRejection::AlreadyAtWar);
-                }
-            }
-            DiplomacyMapAction::BuildEmbassy => {
-                if mission == DiplomaticMissionLevel::None {
-                    return Err(PlayerDiplomacyRejection::EmbassyRequiresConsulate);
-                }
-                if mission == DiplomaticMissionLevel::Embassy {
-                    return Err(PlayerDiplomacyRejection::EmbassyAlreadyPresent);
-                }
-                if at_war {
-                    return Err(PlayerDiplomacyRejection::AlreadyAtWar);
-                }
-            }
-            DiplomacyMapAction::None
-            | DiplomacyMapAction::SelectedNation
-            | DiplomacyMapAction::TradePolicy
-            | DiplomacyMapAction::LinkTradePolicy
-            | DiplomacyMapAction::InspectNation => {}
         }
-        // IsActionAllowed requires cash on hand for player construction even
-        // when the additional diplomacy budget would cover the difference.
-        if let Some((cost, reason)) = action.policy().and_then(DiplomacyPolicy::construction_cost)
-            && self.nations.major(source).common.treasury < cost
-        {
-            return Err(reason);
+        DiplomacyMapAction::NonAggressionPact => {
+            if mission != DiplomaticMissionLevel::Embassy {
+                return Err(PlayerDiplomacyRejection::EmbassyRequired);
+            }
+            if at_war {
+                return Err(PlayerDiplomacyRejection::AlreadyAtWar);
+            }
+            if relationship == DiplomaticRelationship::NonAggressionPact {
+                return Err(PlayerDiplomacyRejection::AlreadyHaveNonAggressionPact);
+            }
+            if MajorNationId::from_nation(target).is_some() {
+                return Err(PlayerDiplomacyRejection::NonAggressionPactRequiresMinor);
+            }
         }
-        Ok(())
+        DiplomacyMapAction::PeaceTreaty => {
+            if !war_stamp_stale(source_nation, target, turn, diplomacy) {
+                return Err(PlayerDiplomacyRejection::PeaceRequiresOngoingWar);
+            }
+        }
+        DiplomacyMapAction::DeclareWar => {
+            if at_war {
+                return Err(PlayerDiplomacyRejection::AlreadyDeclaringWar);
+            }
+        }
+        DiplomacyMapAction::OneTimeGrant | DiplomacyMapAction::RecurringGrant => {
+            if mission != DiplomaticMissionLevel::Embassy {
+                return Err(PlayerDiplomacyRejection::EmbassyRequired);
+            }
+        }
+        DiplomacyMapAction::TradeSubsidy => {
+            if mission == DiplomaticMissionLevel::None {
+                return Err(PlayerDiplomacyRejection::TradeConsulateRequired);
+            }
+        }
+        DiplomacyMapAction::Boycott => {
+            if relationship == DiplomaticRelationship::Alliance {
+                return Err(PlayerDiplomacyRejection::AlliedNationCannotBeBoycotted);
+            }
+        }
+        DiplomacyMapAction::BuildConsulate => {
+            if mission != DiplomaticMissionLevel::None {
+                return Err(PlayerDiplomacyRejection::ConsulateAlreadyPresent);
+            }
+            if at_war {
+                return Err(PlayerDiplomacyRejection::AlreadyAtWar);
+            }
+        }
+        DiplomacyMapAction::BuildEmbassy => {
+            if mission == DiplomaticMissionLevel::None {
+                return Err(PlayerDiplomacyRejection::EmbassyRequiresConsulate);
+            }
+            if mission == DiplomaticMissionLevel::Embassy {
+                return Err(PlayerDiplomacyRejection::EmbassyAlreadyPresent);
+            }
+            if at_war {
+                return Err(PlayerDiplomacyRejection::AlreadyAtWar);
+            }
+        }
+        DiplomacyMapAction::None
+        | DiplomacyMapAction::SelectedNation
+        | DiplomacyMapAction::TradePolicy
+        | DiplomacyMapAction::LinkTradePolicy
+        | DiplomacyMapAction::InspectNation => {}
     }
-
-    /// The posting rules from `TGreatPower::SetDiplomacyPolicyTo` apply both
-    /// to the player and to the foreign minister.
-    fn diplomacy_policy_charge(
-        &self,
-        source: MajorNationId,
-        target: NationId,
-        policy: DiplomacyPolicy,
-    ) -> Result<i32, PlayerDiplomacyRejection> {
-        if matches!(
-            policy,
-            DiplomacyPolicy::JoinEmpire
-                | DiplomacyPolicy::Alliance
-                | DiplomacyPolicy::NonAggressionPact
-        ) && self.diplomacy.mission_levels[source.nation()][target]
-            != DiplomaticMissionLevel::Embassy
-        {
-            return Err(PlayerDiplomacyRejection::EmbassyRequired);
-        }
-        let Some((cost, reason)) = policy.construction_cost() else {
-            return Ok(0);
-        };
-        let major = self.nations.major(source);
-        let available = major
-            .economy
-            .available_diplomacy_budget(major.common.treasury)
-            - major.economy.grant_total_cost;
-        if available < cost {
-            return Err(reason);
-        }
-        Ok(cost)
+    // IsActionAllowed requires cash on hand for player construction even
+    // when the additional diplomacy budget would cover the difference.
+    if let Some((cost, reason)) = action.policy().and_then(DiplomacyPolicy::construction_cost)
+        && nations.major(source).common.treasury < cost
+    {
+        return Err(reason);
     }
+    Ok(())
+}
 
-    pub(crate) fn apply_diplomacy_policy(
-        &mut self,
-        source: MajorNationId,
-        target: NationId,
-        policy: DiplomacyPolicy,
-    ) -> Result<(), PlayerDiplomacyRejection> {
-        let cost = self.diplomacy_policy_charge(source, target, policy)?;
-        let major = self.nations.major_mut(source);
-        major.common.treasury -= cost;
-        major.economy.diplomacy_policy_by_nation[target] = Some(policy);
-        Ok(())
+/// The posting rules from `TGreatPower::SetDiplomacyPolicyTo` apply both
+/// to the player and to the foreign minister.
+fn diplomacy_policy_charge(
+    source: MajorNationId,
+    target: NationId,
+    policy: DiplomacyPolicy,
+    diplomacy: &DiplomacyState,
+    nations: &Nations,
+) -> Result<i32, PlayerDiplomacyRejection> {
+    if matches!(
+        policy,
+        DiplomacyPolicy::JoinEmpire
+            | DiplomacyPolicy::Alliance
+            | DiplomacyPolicy::NonAggressionPact
+    ) && diplomacy.mission_levels[source.nation()][target] != DiplomaticMissionLevel::Embassy
+    {
+        return Err(PlayerDiplomacyRejection::EmbassyRequired);
     }
+    let Some((cost, reason)) = policy.construction_cost() else {
+        return Ok(0);
+    };
+    let major = nations.major(source);
+    let available = major
+        .economy
+        .available_diplomacy_budget(major.common.treasury)
+        - major.economy.grant_total_cost;
+    if available < cost {
+        return Err(reason);
+    }
+    Ok(cost)
+}
 
-    /// Exports shown on the diplomacy map's trade key. TInfoPanelView::SetInfoCountry
-    /// uses the third market offer table for major nations and resource abundance
-    /// for minors. TMapKey suppresses the icons for nations in anarchy.
-    pub fn diplomacy_exports(&self, nation: NationId) -> [Option<ResourceKind>; 4] {
-        let mut exports = [None; 4];
-        if matches!(
-            self.nations.country_status(nation),
-            None | Some(CountryStatus::ProtectorateOf(_))
-        ) {
-            return exports;
+pub(crate) fn apply_diplomacy_policy(
+    source: MajorNationId,
+    target: NationId,
+    policy: DiplomacyPolicy,
+    diplomacy: &DiplomacyState,
+    nations: &mut Nations,
+) -> Result<(), PlayerDiplomacyRejection> {
+    let cost = diplomacy_policy_charge(source, target, policy, diplomacy, nations)?;
+    let major = nations.major_mut(source);
+    major.common.treasury -= cost;
+    major.economy.diplomacy_policy_by_nation[target] = Some(policy);
+    Ok(())
+}
+
+/// Exports shown on the diplomacy map's trade key. TInfoPanelView::SetInfoCountry
+/// uses the third market offer table for major nations and resource abundance
+/// for minors. TMapKey suppresses the icons for nations in anarchy.
+pub fn diplomacy_exports(
+    nation: NationId,
+    market: &TradeMarketState,
+    technology: &TechnologyState,
+    nations: &Nations,
+) -> [Option<ResourceKind>; 4] {
+    let mut exports = [None; 4];
+    if matches!(
+        nations.country_status(nation),
+        None | Some(CountryStatus::ProtectorateOf(_))
+    ) {
+        return exports;
+    }
+    if MajorNationId::from_nation(nation).is_some() {
+        use TradeCommodity::{Arms, Clothing, Furniture, Hardware};
+        let goods = [Clothing, Furniture, Hardware, Arms]
+            .into_iter()
+            .filter(|&good| market.rows[good].maximum_offer_by_nation[nation] != 0);
+        for (slot, good) in exports.iter_mut().zip(goods) {
+            *slot = Some(good.resource());
         }
-        if MajorNationId::from_nation(nation).is_some() {
-            use TradeCommodity::{Arms, Clothing, Furniture, Hardware};
-            let goods = [Clothing, Furniture, Hardware, Arms]
-                .into_iter()
-                .filter(|&good| self.market.rows[good].maximum_offer_by_nation[nation] != 0);
-            for (slot, good) in exports.iter_mut().zip(goods) {
-                *slot = Some(good.resource());
+    } else {
+        use ResourceKind::{Coal, Cotton, Horses, Iron, Oil, Timber, Wool};
+        let minor = nations
+            .minor(MinorNationId::new(nation.get()))
+            .expect("present minor");
+        let mut counts = minor.trade.independent_resource_counts;
+        if !technology.advanced_production_unlocked() {
+            counts[Oil] = 0;
+        }
+        // Retail swaps on each strictly larger count. A stable sort would
+        // produce different results for tied resources after a swap.
+        let mut goods = [Cotton, Wool, Timber, Coal, Iron, Horses, Oil];
+        for (i, slot) in exports.iter_mut().enumerate() {
+            for j in i + 1..goods.len() {
+                if counts[goods[j]] > counts[goods[i]] {
+                    goods.swap(i, j);
+                }
+            }
+            *slot = (counts[goods[i]] > 0).then_some(goods[i]);
+        }
+    }
+    exports
+}
+
+/// Retail nation information panel military classification.
+pub fn diplomacy_military_power_band(
+    nation: MajorNationId,
+    nations: &Nations,
+    military_units: &MilitaryUnits,
+    navy: &Navy,
+) -> u8 {
+    let scores = MajorNationId::all()
+        .filter(|&candidate| nation_is_eligible_for_optional_phase(candidate.nation(), nations))
+        .map(|candidate| military_power_score(candidate, military_units, navy) as f32)
+        .collect::<Vec<_>>();
+    classify_diplomacy_information_band(
+        military_power_score(nation, military_units, navy) as f32,
+        &scores,
+    )
+}
+
+/// Retail nation information panel industry classification.
+pub fn diplomacy_industry_band(nation: MajorNationId, nations: &Nations) -> u8 {
+    let scores = MajorNationId::all()
+        .filter(|&candidate| nation_is_eligible_for_optional_phase(candidate.nation(), nations))
+        .map(|candidate| diplomacy_industry_score(candidate, nations) as f32)
+        .collect::<Vec<_>>();
+    classify_diplomacy_information_band(diplomacy_industry_score(nation, nations) as f32, &scores)
+}
+
+/// Retail `TDiplomacyMgr::GetFavoriteTradePartner` read model.
+pub fn favorite_trade_partner(
+    minor: MinorNationId,
+    turn: &TurnState,
+    diplomacy: &DiplomacyState,
+    nations: &Nations,
+) -> Option<MajorNationId> {
+    let minor_nation = minor.nation();
+    let mut best_score = 0;
+    let mut selected = None;
+    for major in MajorNationId::all()
+        .filter(|&major| nation_is_eligible_for_optional_phase(major.nation(), nations))
+    {
+        let policy = nations.majors[&major].common.trade_policy_by_nation[minor_nation];
+        let score =
+            (200 - policy.retail()) * i32::from(diplomacy.standings[minor_nation][major.nation()]);
+        let select = if score > best_score {
+            true
+        } else if score == best_score {
+            if nations.minors.get(&minor).is_some_and(|nation| {
+                nation.common.status() == CountryStatus::ColonyOf(major.nation())
+            }) {
+                true
+            } else {
+                let mut tie_seed = i32::from(minor.get()) * 7
+                    + i32::from(major.get())
+                    + turn.economic_turn
+                    + score;
+                if tie_seed == 0 {
+                    tie_seed = i32::from(minor.get());
+                }
+                let draw = (tie_seed as u32).wrapping_mul(0x015a_4e35).wrapping_add(1);
+                (draw >> 12) & 1 != 0
             }
         } else {
-            use ResourceKind::{Coal, Cotton, Horses, Iron, Oil, Timber, Wool};
-            let minor = self
-                .nations
-                .minor(MinorNationId::new(nation.get()))
-                .expect("present minor");
-            let mut counts = minor.trade.independent_resource_counts;
-            if !self.technology.advanced_production_unlocked() {
-                counts[Oil] = 0;
-            }
-            // Retail swaps on each strictly larger count. A stable sort would
-            // produce different results for tied resources after a swap.
-            let mut goods = [Cotton, Wool, Timber, Coal, Iron, Horses, Oil];
-            for (i, slot) in exports.iter_mut().enumerate() {
-                for j in i + 1..goods.len() {
-                    if counts[goods[j]] > counts[goods[i]] {
-                        goods.swap(i, j);
-                    }
-                }
-                *slot = (counts[goods[i]] > 0).then_some(goods[i]);
-            }
+            false
+        };
+        if select {
+            best_score = score;
+            selected = Some(major);
         }
-        exports
     }
+    selected
+}
 
-    /// Retail nation information panel military classification.
-    pub fn diplomacy_military_power_band(&self, nation: MajorNationId) -> u8 {
-        let scores = MajorNationId::all()
-            .filter(|&candidate| self.nation_is_eligible_for_optional_phase(candidate.nation()))
-            .map(|candidate| self.military_power_score(candidate) as f32)
-            .collect::<Vec<_>>();
-        classify_diplomacy_information_band(self.military_power_score(nation) as f32, &scores)
-    }
-
-    /// Retail nation information panel industry classification.
-    pub fn diplomacy_industry_band(&self, nation: MajorNationId) -> u8 {
-        let scores = MajorNationId::all()
-            .filter(|&candidate| self.nation_is_eligible_for_optional_phase(candidate.nation()))
-            .map(|candidate| self.diplomacy_industry_score(candidate) as f32)
-            .collect::<Vec<_>>();
-        classify_diplomacy_information_band(self.diplomacy_industry_score(nation) as f32, &scores)
-    }
-
-    /// Retail `TDiplomacyMgr::GetFavoriteTradePartner` read model.
-    pub fn favorite_trade_partner(&self, minor: MinorNationId) -> Option<MajorNationId> {
-        let minor_nation = minor.nation();
-        let mut best_score = 0;
-        let mut selected = None;
-        for major in MajorNationId::all()
-            .filter(|&major| self.nation_is_eligible_for_optional_phase(major.nation()))
-        {
-            let policy = self.nations.majors[&major].common.trade_policy_by_nation[minor_nation];
-            let score = (200 - policy.retail())
-                * i32::from(self.diplomacy.standings[minor_nation][major.nation()]);
-            let select = if score > best_score {
-                true
-            } else if score == best_score {
-                if self.nations.minors.get(&minor).is_some_and(|nation| {
-                    nation.common.status() == CountryStatus::ColonyOf(major.nation())
-                }) {
-                    true
-                } else {
-                    let mut tie_seed = i32::from(minor.get()) * 7
-                        + i32::from(major.get())
-                        + self.turn.economic_turn
-                        + score;
-                    if tie_seed == 0 {
-                        tie_seed = i32::from(minor.get());
-                    }
-                    let draw = (tie_seed as u32).wrapping_mul(0x015a_4e35).wrapping_add(1);
-                    (draw >> 12) & 1 != 0
-                }
-            } else {
-                false
-            };
-            if select {
-                best_score = score;
-                selected = Some(major);
-            }
-        }
-        selected
-    }
-
-    fn diplomacy_industry_score(&self, nation: MajorNationId) -> i32 {
-        let major = &self.nations.majors[&nation];
-        4 + [
-            CityFacilitySlot::TextileMill,
-            CityFacilitySlot::ClothingFactory,
-            CityFacilitySlot::SteelMill,
-            CityFacilitySlot::Metalworks,
-            CityFacilitySlot::LumberMill,
-            CityFacilitySlot::FurnitureFactory,
-            CityFacilitySlot::OilRefinery,
-        ]
-        .into_iter()
-        .map(|slot| i32::from(major.city.production_orders[slot]))
-        .sum::<i32>()
-    }
+fn diplomacy_industry_score(nation: MajorNationId, nations: &Nations) -> i32 {
+    let major = &nations.majors[&nation];
+    4 + [
+        CityFacilitySlot::TextileMill,
+        CityFacilitySlot::ClothingFactory,
+        CityFacilitySlot::SteelMill,
+        CityFacilitySlot::Metalworks,
+        CityFacilitySlot::LumberMill,
+        CityFacilitySlot::FurnitureFactory,
+        CityFacilitySlot::OilRefinery,
+    ]
+    .into_iter()
+    .map(|slot| i32::from(major.city.production_orders[slot]))
+    .sum::<i32>()
 }
 
 fn classify_diplomacy_information_band(own_score: f32, scores: &[f32]) -> u8 {
@@ -1075,6 +1114,42 @@ fn classify_diplomacy_information_band(own_score: f32, scores: &[f32]) -> u8 {
     }
 }
 
+/// `ComputeRepresentativeTileIndexForNation` used by the strategic `X` key and mode-3 `C`.
+pub fn representative_tile_for_nation(
+    nation: NationId,
+    map: &MapMgr,
+    nations: &Nations,
+) -> Option<TileId> {
+    map.representative_tile_index_for_nation(nation, nations.home_tile(nation), false)
+}
+
+/// `TCountry::GetOrComputeOverlayAnchorTileIndex`: the country's diplomacy-map
+/// overlay anchor. Computed once (from the wrapped-world representative tile)
+/// and cached in `NationCommonState`, matching retail's lazy, serialized cache.
+/// The original fills this serialized cache once, on the first screen that
+/// labels countries. Later changes of territory keep the old anchors.
+pub fn remember_overlay_anchors(map: &MapMgr, nations: &mut Nations) {
+    for nation in NationId::all() {
+        overlay_anchor_for_nation(nation, map, nations);
+    }
+}
+
+pub fn overlay_anchor_for_nation(
+    nation: NationId,
+    map: &MapMgr,
+    nations: &mut Nations,
+) -> Option<TileId> {
+    if let Some(anchor) = nations.common(nation)?.overlay_anchor_tile {
+        return Some(anchor);
+    }
+    let home = nations.home_tile(nation);
+    let computed = map.representative_tile_index_for_nation(nation, home, true);
+    if let Some(common) = nations.common_mut(nation) {
+        common.overlay_anchor_tile = computed;
+    }
+    computed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1094,15 +1169,15 @@ mod tests {
             policy: DiplomacyPolicy::PeaceTreaty,
             ..alliance
         };
-        assert!(!alliance.warns_of_entanglements(&state));
+        assert!(!alliance.warns_of_entanglements(&state.diplomacy));
         state.diplomacy.relationships[other][source] = DiplomaticRelationship::War;
-        assert!(alliance.warns_of_entanglements(&state));
-        assert!(!peace.warns_of_entanglements(&state));
+        assert!(alliance.warns_of_entanglements(&state.diplomacy));
+        assert!(!peace.warns_of_entanglements(&state.diplomacy));
         state.diplomacy.relationships[player.nation()][other] = DiplomaticRelationship::Alliance;
-        assert!(peace.warns_of_entanglements(&state));
+        assert!(peace.warns_of_entanglements(&state.diplomacy));
         state.diplomacy.relationships[player.nation()][other] = DiplomaticRelationship::War;
-        assert!(!alliance.warns_of_entanglements(&state));
-        assert!(!peace.warns_of_entanglements(&state));
+        assert!(!alliance.warns_of_entanglements(&state.diplomacy));
+        assert!(!peace.warns_of_entanglements(&state.diplomacy));
     }
 
     #[test]
@@ -1120,22 +1195,22 @@ mod tests {
             cursor: 0,
         };
         state.diplomacy.relationships[source][target] = DiplomaticRelationship::War;
-        assert!(!prompt.warns_of_entanglements(&state));
+        assert!(!prompt.warns_of_entanglements(&state.diplomacy));
         state.diplomacy.relationships[other][target] = DiplomaticRelationship::War;
-        assert!(prompt.warns_of_entanglements(&state));
+        assert!(prompt.warns_of_entanglements(&state.diplomacy));
         prompt.kind = DiplomacyWarJoinKind::AnnexMinor;
-        assert!(prompt.warns_of_entanglements(&state));
+        assert!(prompt.warns_of_entanglements(&state.diplomacy));
         state.diplomacy.relationships[other][nation.nation()] = DiplomaticRelationship::War;
-        assert!(!prompt.warns_of_entanglements(&state));
+        assert!(!prompt.warns_of_entanglements(&state.diplomacy));
         prompt.kind = DiplomacyWarJoinKind::JoinTargetAlly;
         prompt.target = NationId::new(3);
         state.diplomacy.relationships[source][other] = DiplomaticRelationship::Alliance;
-        assert!(!prompt.warns_of_entanglements(&state));
+        assert!(!prompt.warns_of_entanglements(&state.diplomacy));
         state.diplomacy.relationships[other][nation.nation()] = DiplomaticRelationship::Peace;
-        assert!(prompt.warns_of_entanglements(&state));
+        assert!(prompt.warns_of_entanglements(&state.diplomacy));
         prompt.kind = DiplomacyWarJoinKind::JoinSourceAlly;
         state.diplomacy.relationships[prompt.target][other] = DiplomaticRelationship::Alliance;
-        assert!(!prompt.warns_of_entanglements(&state));
+        assert!(!prompt.warns_of_entanglements(&state.diplomacy));
     }
 
     #[test]

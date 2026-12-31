@@ -26,10 +26,14 @@ struct CityItemOrderResult {
     fabric_tracking: i16,
 }
 
-fn set_item_order(state: &mut GameState, case: CityItemOrderCase) -> CityItemOrderResult {
-    let result =
-        state.set_city_order_quantity(case.nation, CityOrderId::Item(case.output), case.quantity);
-    let order = &state.city(case.nation).orders.items[case.output];
+fn set_item_order(state: &mut GameSnapshot, case: CityItemOrderCase) -> CityItemOrderResult {
+    let result = set_city_order_quantity(
+        case.nation,
+        CityOrderId::Item(case.output),
+        case.quantity,
+        &mut state.nations,
+    );
+    let order = &state.nations.major(case.nation).city.orders.items[case.output];
     CityItemOrderResult {
         applied: u8::from(result.is_ok()),
         quantity: order.progress.quantity,
@@ -44,9 +48,9 @@ native!(
 );
 
 native!(power_plant_upgrade, |state, case: PowerPlantUpgradeCase| {
-    state.set_power_plant_upgrade(case.nation, case.enabled);
+    set_power_plant_upgrade(case.nation, case.enabled, &mut state.nations);
 });
 
 native!(created_items_phase, |state, case: NationCase| {
-    state.add_created_items(case.nation);
+    add_created_items(case.nation, &mut state.nations);
 });

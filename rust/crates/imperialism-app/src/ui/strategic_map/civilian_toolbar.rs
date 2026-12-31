@@ -2,12 +2,13 @@
 
 use super::super::format_currency;
 use super::super::retail::{RetailTextAssets, RetailUiAssets, absolute_node};
+use super::MapSelection;
 use super::map_modals::{spawn_civilian_disband, spawn_civilian_roster};
 use super::toolbar::ToolbarWidgets;
-use super::{MapInteraction, MapSelection};
 use crate::ui::generated::CivToolbar;
 use crate::ui::input::{ScreenAction, bind_screen_action};
 use crate::ui::retail::resources::CivilianUnitKindRetailResources;
+use crate::ui::strategic_map::map_interaction::{order_from_map, show_next_cycle};
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 use imperialism_core::*;
@@ -95,14 +96,12 @@ pub(super) fn bind_civilian_toolbar(
         bind_screen_action(
             commands,
             entity,
-            move |_: On<ScreenAction>,
-                  mut commands: Commands,
-                  mut session: ResMut<GameState>,
-                  mut map: MapInteraction| {
-                let from = map.selection.0;
-                if let Ok(cycle) = session.finish_civilian(from, mode) {
-                    map.show_cycle(&session, &mut commands, cycle);
-                }
+            move |_: On<ScreenAction>, mut commands: Commands| {
+                order_from_map(
+                    &mut commands,
+                    move |from, world| imperialism_core::finish_civilian(from, mode, world).ok(),
+                    show_next_cycle,
+                );
             },
         );
         entity
@@ -154,10 +153,10 @@ struct SpecialistLegend {
 }
 
 impl LegendLayout {
-    fn new(game: &GameState, kind: CivilianUnitKind) -> Self {
-        let nation = MajorNationId::from_nation(game.turn().active_nation)
+    fn new(kind: CivilianUnitKind, turn: &TurnState, technology_state: &TechnologyState) -> Self {
+        let nation = MajorNationId::from_nation(turn.active_nation)
             .expect("civilian toolbar requires an active major nation");
-        let technology = game.technology();
+        let technology = technology_state;
         match kind {
             CivilianUnitKind::Engineer => {
                 let steam = technology.researched(nation, Technology::CompoundSteamEngine);
@@ -208,11 +207,16 @@ impl CivilianToolbarView {
         &mut self,
         commands: &mut Commands,
         widgets: &mut ToolbarWidgets,
-        state: &GameState,
         unit_id: Option<CivilianUnitId>,
+        turn: &TurnState,
+        map: &MapMgr,
+        technology: &TechnologyState,
+        diplomacy: &DiplomacyState,
+        nations: &Nations,
+        civilian_units: &CivilianUnits,
     ) {
         let Some((id, unit)) =
-            unit_id.and_then(|id| state.civilian_unit(id).map(|unit| (id, unit)))
+            unit_id.and_then(|id| civilian_units.get(&id).map(|unit| (id, unit)))
         else {
             if self.layout.take().is_some() {
                 self.count_labels = [None; 5];
@@ -225,11 +229,19 @@ impl CivilianToolbarView {
             return;
         };
         let kind = unit.unit_type();
-        let layout = LegendLayout::new(state, kind);
+        let layout = LegendLayout::new(kind, turn, technology);
         let counts = match layout {
             LegendLayout::Prospector { .. }
             | LegendLayout::Specialist(SpecialistLegend { rows: 1.., .. }) => {
-                civilian_legend_target_counts(state, id, unit)
+                civilian_legend_target_counts(
+                    id,
+                    unit,
+                    map,
+                    technology,
+                    diplomacy,
+                    nations,
+                    civilian_units,
+                )
             }
             _ => [0; 5],
         };
@@ -259,31 +271,40 @@ impl CivilianToolbarView {
 }
 
 fn civilian_legend_target_counts(
-    state: &GameState,
     unit_id: CivilianUnitId,
     unit: &CivilianUnitState,
+    map: &MapMgr,
+    technology: &TechnologyState,
+    diplomacy: &DiplomacyState,
+    nations: &Nations,
+    civilian_units: &CivilianUnits,
 ) -> [i16; 5] {
     let mut counts = [0; 5];
     let Some(tile) = unit.location().tile() else {
         return counts;
     };
-    let Some(owner) = state.map()[tile]
-        .owner_nation
-        .and_then(TileOwnerTag::nation)
-    else {
+    let Some(owner) = map[tile].owner_nation.and_then(TileOwnerTag::nation) else {
         return counts;
     };
-    let Some(common) = state.nation(owner) else {
+    let Some(common) = nations.common(owner) else {
         return counts;
     };
     let profiles = TARGET_TILE_PROFILES[unit.unit_type()];
     for &province in common.owned_regions() {
-        for &linked in &state.map().provinces[province].linked_tiles {
-            let profile = i16::from(state.map()[linked].gate);
+        for &linked in &map.provinces[province].linked_tiles {
+            let profile = i16::from(map[linked].gate);
             if let Some(slot) = profiles
                 .iter()
                 .position(|&expected| expected == Some(profile))
-                && state.is_civilian_target_eligible(unit_id, linked)
+                && is_civilian_target_eligible(
+                    unit_id,
+                    linked,
+                    map,
+                    technology,
+                    diplomacy,
+                    nations,
+                    civilian_units,
+                )
             {
                 counts[slot] += 1;
             }
@@ -722,16 +743,17 @@ mod tests {
         beginning_of_game_parts_with, beginning_of_game_with, strategic_map_beginning_context,
     };
 
-    fn fixture_state() -> GameState {
+    fn fixture_state() -> GameSnapshot {
         beginning_of_game_with(strategic_map_beginning_context())
     }
 
     #[test]
     fn legend_counts_owned_unvisited_profile_tiles() {
         let state = fixture_state();
-        let nation = state.turn().active_nation;
+        let nation = state.turn.active_nation;
         let (id, unit) = state
-            .civilian_units()
+            .civilian_units
+            .entries()
             .find(|(_, unit)| {
                 unit.owner_nation() == nation
                     && matches!(
@@ -749,12 +771,21 @@ mod tests {
                 panic!(
                     "civilians: {:?}",
                     state
-                        .civilian_units()
+                        .civilian_units
+                        .entries()
                         .map(|(_, unit)| (unit.owner_nation(), unit.nation(), unit.unit_type()))
                         .collect::<Vec<_>>()
                 )
             });
-        let counts = civilian_legend_target_counts(&state, id, unit);
+        let counts = civilian_legend_target_counts(
+            id,
+            unit,
+            &state.map,
+            &state.technology,
+            &state.diplomacy,
+            &state.nations,
+            &state.civilian_units,
+        );
         let profiles = TARGET_TILE_PROFILES[unit.unit_type()];
         for (slot, profile) in profiles.iter().copied().enumerate() {
             if profile.is_none() {
@@ -780,17 +811,19 @@ mod tests {
             let nation = MajorNationId::from_nation(parts.turn.active_nation).unwrap();
             parts.technology.research_status_by_nation[nation][Technology::StreamlinedHulls] =
                 status;
-            GameState::from_parts(parts)
+            parts.with_loaded_stacks()
         };
         let before = game(TechnologyResearchStatus::Pending);
         let after = game(TechnologyResearchStatus::Researched);
+        let layout =
+            |game: &GameSnapshot, kind| LegendLayout::new(kind, &game.turn, &game.technology);
         let prospector = CivilianUnitKind::Prospector;
         assert!(matches!(
-            LegendLayout::new(&before, prospector),
+            layout(&before, prospector),
             LegendLayout::Prospector { columns: 2 }
         ));
         assert!(matches!(
-            LegendLayout::new(&after, prospector),
+            layout(&after, prospector),
             LegendLayout::Prospector { columns: 5 }
         ));
         for kind in [
@@ -798,7 +831,7 @@ mod tests {
             CivilianUnitKind::Miner,
             CivilianUnitKind::Developer,
         ] {
-            assert!(LegendLayout::new(&before, kind) == LegendLayout::new(&after, kind));
+            assert!(layout(&before, kind) == layout(&after, kind));
         }
     }
 }

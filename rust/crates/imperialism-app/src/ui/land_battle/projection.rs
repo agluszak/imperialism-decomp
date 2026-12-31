@@ -1,7 +1,6 @@
 use super::*;
 use crate::ui::tactical_viewport::UNIT_SPRITE_LIFT_PX;
 use bevy::platform::collections::HashMap;
-use imperialism_core::GameState;
 
 #[derive(Component)]
 pub(super) struct LandBattleSelection {
@@ -165,7 +164,8 @@ pub(super) struct PieceScratch {
 pub(super) fn project_land_battle(
     mut commands: Commands,
     time: Res<Time>,
-    session: Res<GameState>,
+    turn: Res<TurnState>,
+    continuation: Res<TurnContinuation>,
     field: Single<(&LandBattlefield, Ref<LandBattleVisuals>)>,
     children: Query<&Children>,
     mut graphics: Query<(Entity, &TileGraphic, &mut ImageNode, &mut ZIndex)>,
@@ -176,7 +176,7 @@ pub(super) fn project_land_battle(
     mut scratch: Local<PieceScratch>,
 ) {
     let (view, visuals) = field.into_inner();
-    let Some(battle) = session.army_battle() else {
+    let Some(battle) = army_battle(&continuation) else {
         return;
     };
 
@@ -220,7 +220,7 @@ pub(super) fn project_land_battle(
     project_guides(
         battle,
         &visuals,
-        session.selected_army_unit_reachable_hexes(),
+        selected_army_unit_reachable_hexes(&turn, &continuation),
         |hex, deployment, colors| {
             let entity = if let Some(entity) = markers.remove(&(hex, deployment)) {
                 let (_, guide) = guides.get(entity).expect("retained guide");
@@ -238,7 +238,7 @@ pub(super) fn project_land_battle(
             order.push(entity);
         },
     );
-    let selected = session.selected_army_unit().map(|unit| unit.id);
+    let selected = selected_army_unit(&continuation).map(|unit| unit.id);
     let mut selected_root = None;
     for unit in battle.units() {
         let Some(hex) = unit.hex else { continue };

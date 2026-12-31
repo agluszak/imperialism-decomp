@@ -129,58 +129,53 @@ impl StrategicView {
         matches!(self, Self::Overview(_))
     }
 
-    pub(crate) fn detailed_origin(self, game: &GameState) -> TileId {
+    pub(crate) fn detailed_origin(self, map: &MapMgr) -> TileId {
         match self {
             Self::Detailed { origin } => origin,
-            Self::Overview(ocean) => game
-                .map()
-                .viewport_origin_centered_on(ocean.center_tile(&game.map().geometry())),
+            Self::Overview(ocean) => {
+                map.viewport_origin_centered_on(ocean.center_tile(&map.geometry()))
+            }
         }
     }
 
-    pub(super) fn toggle_zoom(&mut self, game: &GameState) {
+    pub(super) fn toggle_zoom(&mut self, map: &MapMgr) {
         *self = match *self {
             Self::Detailed { origin } => {
                 let mut ocean = OceanViewport::default();
-                ocean.center_on(detailed_center_tile(game, origin), &game.map().geometry());
+                ocean.center_on(detailed_center_tile(origin, map), &map.geometry());
                 Self::Overview(ocean)
             }
             Self::Overview(_) => Self::Detailed {
-                origin: self.detailed_origin(game),
+                origin: self.detailed_origin(map),
             },
         };
     }
 
-    pub(in crate::ui) fn center_on(&mut self, game: &GameState, tile: TileId) {
+    pub(in crate::ui) fn center_on(&mut self, tile: TileId, map: &MapMgr) {
         match self {
             Self::Detailed { origin } => {
-                *origin = game.map().viewport_origin_centered_on(tile);
+                *origin = map.viewport_origin_centered_on(tile);
             }
-            Self::Overview(ocean) => ocean.center_on(tile, &game.map().geometry()),
+            Self::Overview(ocean) => ocean.center_on(tile, &map.geometry()),
         }
     }
 
-    pub(super) fn set_upper_left(&mut self, game: &GameState, upper_left: IVec2) {
+    pub(super) fn set_upper_left(&mut self, upper_left: IVec2, map: &MapMgr) {
         match self {
             Self::Detailed { origin } => {
-                *origin = game
-                    .map()
-                    .viewport_origin_from_upper_left(upper_left.x, upper_left.y);
+                *origin = map.viewport_origin_from_upper_left(upper_left.x, upper_left.y);
             }
-            Self::Overview(ocean) => ocean.set_upper_left(upper_left, &game.map().geometry()),
+            Self::Overview(ocean) => ocean.set_upper_left(upper_left, &map.geometry()),
         }
     }
 
-    pub(super) fn scroll(&mut self, game: &GameState, edges: MapEdges) {
+    pub(super) fn scroll(&mut self, edges: MapEdges, map: &MapMgr) {
         match self {
             Self::Detailed { origin } => {
-                *origin = game.map().scrolled_viewport_origin(
-                    *origin,
-                    edges.row_delta(),
-                    edges.column_delta(),
-                );
+                *origin =
+                    map.scrolled_viewport_origin(*origin, edges.row_delta(), edges.column_delta());
             }
-            Self::Overview(ocean) => ocean.nudge(edges, &game.map().geometry()),
+            Self::Overview(ocean) => ocean.nudge(edges, &map.geometry()),
         }
     }
 }
@@ -199,73 +194,170 @@ pub(in crate::ui) struct MapInteraction<'w, 's> {
 }
 
 impl MapInteraction<'_, '_> {
-    pub(super) fn center_on(&mut self, game: &GameState, tile: TileId) {
+    pub(super) fn center_on(&mut self, tile: TileId, map: &MapMgr) {
         let mut next = *self.view;
-        next.center_on(game, tile);
+        next.center_on(tile, map);
         self.view.set_if_neq(next);
     }
 
     /// Show the selection that core moved to. Civilians need the detailed map.
-    pub(super) fn show(&mut self, game: &GameState, next: StrategicSelection) {
+    pub(super) fn show(&mut self, next: StrategicSelection, map: &MapMgr) {
         if matches!(next, StrategicSelection::Civilian(_))
             && !matches!(self.selection.0, StrategicSelection::Civilian(_))
             && self.view.is_overview()
         {
-            self.view.toggle_zoom(game);
+            self.view.toggle_zoom(map);
         }
         self.selection.set_if_neq(MapSelection(next));
     }
 
-    pub(super) fn show_centered(&mut self, game: &GameState, next: StrategicSelection) {
-        self.show(game, next);
-        self.center_selection(game);
+    pub(super) fn show_centered(
+        &mut self,
+        next: StrategicSelection,
+        turn: &TurnState,
+        map: &MapMgr,
+        ocean: &Ocean,
+        nations: &Nations,
+        civilian_units: &CivilianUnits,
+        navy: &Navy,
+    ) {
+        self.show(next, map);
+        self.center_selection(turn, map, ocean, nations, civilian_units, navy);
     }
 
     /// The order cycle leaves the camera alone when no unit is left.
     pub(in crate::ui) fn show_cycle(
         &mut self,
-        game: &GameState,
         commands: &mut Commands,
         (next, completion): StrategicCycle,
+        turn: &TurnState,
+        map: &MapMgr,
+        ocean: &Ocean,
+        nations: &Nations,
+        civilian_units: &CivilianUnits,
+        navy: &Navy,
     ) {
-        self.show(game, next);
+        self.show(next, map);
         if next != StrategicSelection::None {
-            self.center_selection(game);
+            self.center_selection(turn, map, ocean, nations, civilian_units, navy);
         }
         if let Some(completion) = completion {
             crate::ui::turn_messages::queue_completion(commands, completion);
         }
     }
 
-    pub(super) fn center_selection(&mut self, game: &GameState) {
+    pub(super) fn center_selection(
+        &mut self,
+        turn: &TurnState,
+        map: &MapMgr,
+        ocean: &Ocean,
+        nations: &Nations,
+        civilian_units: &CivilianUnits,
+        navy: &Navy,
+    ) {
         let tile = match self.selection.0 {
             StrategicSelection::Civilian(unit) => unit
-                .and_then(|id| game.civilian_unit(id))
+                .and_then(|id| civilian_units.get(&id))
                 .and_then(|unit| unit.location().tile()),
-            StrategicSelection::Army(province) => game.map().provinces[province].city_tile(),
+            StrategicSelection::Army(province) => map.provinces[province].city_tile(),
             StrategicSelection::Navy(focus) => focus
-                .and_then(|focus| focus.zone(game))
-                .and_then(|zone| navy_zone_center_tile(game, zone)),
+                .and_then(|focus| focus.zone(navy))
+                .and_then(|zone| navy_zone_center_tile(zone, ocean)),
             StrategicSelection::None => {
-                game.representative_tile_for_nation(game.turn().active_nation)
+                representative_tile_for_nation(turn.active_nation, map, nations)
             }
         };
         if let Some(tile) = tile {
-            self.center_on(game, tile);
+            self.center_on(tile, map);
         }
     }
 }
 
-pub(crate) fn detailed_center_tile(game: &GameState, origin: TileId) -> TileId {
-    let geometry = game.map().geometry();
+/// Gives an order to the units selected on the open map and hands the outcome to
+/// `show`. An order can change any unit, so it needs the whole world.
+pub(super) fn order_from_map<T, M>(
+    commands: &mut Commands,
+    order: impl FnOnce(StrategicSelection, &mut World) -> Option<T> + Send + 'static,
+    show: impl IntoSystem<In<T>, (), M> + Send + 'static,
+) where
+    T: Send + 'static,
+    M: 'static,
+{
+    commands.queue(move |world: &mut World| {
+        let mut maps = world.query::<&MapSelection>();
+        let Ok(&MapSelection(selection)) = maps.single(world) else {
+            return;
+        };
+        if let Some(outcome) = order(selection, world) {
+            world
+                .run_system_cached_with(show, outcome)
+                .expect("the map is open");
+        }
+    });
+}
+
+pub(super) fn show_next(
+    In(next): In<StrategicSelection>,
+    mut map: MapInteraction,
+    map_state: Res<MapMgr>,
+) {
+    map.show(next, &map_state);
+}
+
+pub(super) fn show_next_centered(
+    In(next): In<StrategicSelection>,
+    mut map: MapInteraction,
+    turn: Res<TurnState>,
+    map_state: Res<MapMgr>,
+    ocean: Res<Ocean>,
+    nations: Res<Nations>,
+    civilian_units: Res<CivilianUnits>,
+    navy: Res<Navy>,
+) {
+    map.show_centered(
+        next,
+        &turn,
+        &map_state,
+        &ocean,
+        &nations,
+        &civilian_units,
+        &navy,
+    );
+}
+
+pub(in crate::ui) fn show_next_cycle(
+    In(cycle): In<StrategicCycle>,
+    mut commands: Commands,
+    mut map: MapInteraction,
+    turn: Res<TurnState>,
+    map_state: Res<MapMgr>,
+    ocean: Res<Ocean>,
+    nations: Res<Nations>,
+    civilian_units: Res<CivilianUnits>,
+    navy: Res<Navy>,
+) {
+    map.show_cycle(
+        &mut commands,
+        cycle,
+        &turn,
+        &map_state,
+        &ocean,
+        &nations,
+        &civilian_units,
+        &navy,
+    );
+}
+
+pub(crate) fn detailed_center_tile(origin: TileId, map: &MapMgr) -> TileId {
+    let geometry = map.geometry();
     let (row, column) = geometry.row_column(origin);
     geometry
         .tile(row + 4, (column + 4) % STRATEGIC_MAP_WIDTH)
         .expect("retail detailed-map center is inside the map")
 }
 
-pub(crate) fn navy_zone_center_tile(state: &GameState, zone: OceanZoneId) -> Option<TileId> {
-    let zone = state.ocean().zones.get(usize::from(zone.get()))?;
+pub(crate) fn navy_zone_center_tile(zone: OceanZoneId, ocean: &Ocean) -> Option<TileId> {
+    let zone = ocean.zones.get(usize::from(zone.get()))?;
     match zone {
         imperialism_core::ZoneKind::PortZone(port) => {
             port.zone.target_tile.or(Some(port.port_tile))
@@ -288,7 +380,7 @@ mod tests {
     use super::*;
     use crate::ui::test_support::{beginning_of_game_with, strategic_map_beginning_context};
 
-    fn session() -> GameState {
+    fn session() -> GameSnapshot {
         beginning_of_game_with(strategic_map_beginning_context())
     }
 
@@ -298,47 +390,44 @@ mod tests {
         let mut world = World::new();
         let mut state = test_map(&mut world);
         let mut map = state.get_mut(&mut world).unwrap();
-        map.view.set_upper_left(&session, IVec2::new(10, 10));
+        map.view.set_upper_left(IVec2::new(10, 10), &session.map);
         let StrategicView::Detailed { origin } = *map.view else {
             panic!("loaded origin is detailed");
         };
-        let detailed_center = detailed_center_tile(&session, origin);
+        let detailed_center = detailed_center_tile(origin, &session.map);
 
-        map.view.toggle_zoom(&session);
+        map.view.toggle_zoom(&session.map);
         let StrategicView::Overview(ocean) = *map.view else {
             panic!("toggle zoom from detailed enters overview");
         };
-        assert_eq!(
-            ocean.center_tile(&session.map().geometry()),
-            detailed_center
-        );
+        assert_eq!(ocean.center_tile(&session.map.geometry()), detailed_center);
 
-        map.view.scroll(&session, MapEdges::RIGHT);
+        map.view.scroll(MapEdges::RIGHT, &session.map);
         let StrategicView::Overview(ocean) = *map.view else {
             panic!("scroll keeps overview");
         };
-        let ocean_center = ocean.center_tile(&session.map().geometry());
-        map.view.toggle_zoom(&session);
+        let ocean_center = ocean.center_tile(&session.map.geometry());
+        map.view.toggle_zoom(&session.map);
         let StrategicView::Detailed { origin } = *map.view else {
             panic!("toggle zoom from overview enters detailed");
         };
-        let (ocean_row, ocean_column) = session.map().geometry().row_column(ocean_center);
+        let (ocean_row, ocean_column) = session.map.geometry().row_column(ocean_center);
         let (detailed_row, detailed_column) = session
-            .map()
+            .map
             .geometry()
-            .row_column(detailed_center_tile(&session, origin));
+            .row_column(detailed_center_tile(origin, &session.map));
         assert_eq!(detailed_column, ocean_column);
         assert_eq!(detailed_row, ocean_row + 1);
 
-        map.show(&session, StrategicSelection::Army(ProvinceId::new(1)));
-        map.view.toggle_zoom(&session);
-        map.show(&session, StrategicSelection::Civilian(None));
+        map.show(StrategicSelection::Army(ProvinceId::new(1)), &session.map);
+        map.view.toggle_zoom(&session.map);
+        map.show(StrategicSelection::Civilian(None), &session.map);
         assert!(
             !map.view.is_overview(),
             "switching into civilian from overview forces detailed"
         );
-        map.view.toggle_zoom(&session);
-        map.show(&session, StrategicSelection::Civilian(None));
+        map.view.toggle_zoom(&session.map);
+        map.show(StrategicSelection::Civilian(None), &session.map);
         assert!(
             map.view.is_overview(),
             "already-civilian select leaves overview in place"
@@ -360,7 +449,7 @@ mod tests {
         let mut world = World::new();
         let mut state = test_map(&mut world);
         let mut map = state.get_mut(&mut world).unwrap();
-        map.view.set_upper_left(&session, IVec2::new(10, 10));
+        map.view.set_upper_left(IVec2::new(10, 10), &session.map);
         let StrategicView::Detailed {
             origin: origin_before,
         } = *map.view
@@ -369,18 +458,23 @@ mod tests {
         };
         let zone = OceanZoneId::new(0);
         map.show_centered(
-            &session,
             StrategicSelection::Navy(Some(NavyFocus::Zone(zone))),
+            &session.turn,
+            &session.map,
+            &session.ocean,
+            &session.nations,
+            &session.civilian_units,
+            &session.navy,
         );
         assert_eq!(
             map.selection.0,
             StrategicSelection::Navy(Some(NavyFocus::Zone(zone)))
         );
-        let center = navy_zone_center_tile(&session, zone).expect("zone 0 has a center tile");
+        let center = navy_zone_center_tile(zone, &session.ocean).expect("zone 0 has a center tile");
         let StrategicView::Detailed { origin } = *map.view else {
             panic!("navy center stays on the detailed map");
         };
-        assert_eq!(origin, session.map().viewport_origin_centered_on(center));
+        assert_eq!(origin, session.map.viewport_origin_centered_on(center));
         assert_ne!(origin, origin_before);
     }
 }

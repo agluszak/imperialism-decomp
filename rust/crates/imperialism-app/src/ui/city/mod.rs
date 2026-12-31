@@ -1,6 +1,4 @@
-use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_management_nav};
-use super::generated;
 use super::hover_help::HoverHelpText;
 use super::retail::resources::{
     CityFacilityRetailResources, CivilianUnitKindRetailResources, MilitaryUnitKindRetailResources,
@@ -13,7 +11,7 @@ use super::window::{
     CaptionedWindow, CaptionedWindowParts, bind_captioned_close, bind_modal_keys, open_dialog,
     set_window_position, window_position,
 };
-use super::{CityWindows, set_child_visible};
+use super::{CityWindows, format_currency, generated, set_child_visible};
 use crate::{AppState, RetailAssetsResource};
 use bevy::ecs::system::SystemParam;
 use bevy::log::warn;
@@ -113,28 +111,55 @@ impl Plugin for CityPlugin {
             (
                 (render_city_summary, render_city_summary_help)
                     .chain()
-                    .run_if(game_or_view_changed::<Added<CitySummaryUi>>),
+                    .run_if(game_or_view_changed::<(TurnState, Nations), Added<CitySummaryUi>>),
                 render_city_hover.run_if(
-                    game_or_view_changed::<(
-                        With<CityCanvas>,
-                        Or<(Changed<RelativeCursorPosition>, Changed<DirectlyHovered>)>,
-                    )>,
+                    game_or_view_changed::<
+                        (TurnState, TechnologyState, Nations),
+                        (
+                            With<CityCanvas>,
+                            Or<(Changed<RelativeCursorPosition>, Changed<DirectlyHovered>)>,
+                        ),
+                    >,
                 ),
                 (
-                    render_city_buildings.run_if(game_or_view_changed::<Added<CityCanvas>>),
+                    render_city_buildings.run_if(
+                        game_or_view_changed::<
+                            (TurnState, TechnologyState, Nations),
+                            Added<CityCanvas>,
+                        >,
+                    ),
                     animate_city_building_actions,
                 )
                     .chain(),
-                render_industry.run_if(game_or_view_changed::<Added<IndustryControls>>),
-                render_training.run_if(game_or_view_changed::<Added<generated::Citydlog9209>>),
-                render_armory.run_if(game_or_view_changed::<Changed<ArmoryUi>>),
-                render_university.run_if(game_or_view_changed::<Changed<UniversityUi>>),
-                render_shipyard.run_if(game_or_view_changed::<Changed<ShipyardUi>>),
-                render_warehouse.run_if(game_or_view_changed::<Added<generated::Citydlog9213>>),
-                render_food.run_if(game_or_view_changed::<Added<generated::Citydlog9212>>),
-                render_order_bars.run_if(game_or_view_changed::<Added<OrderBar>>),
-                render_transport.run_if(game_or_view_changed::<Added<generated::Citydlog9214>>),
-                render_population.run_if(game_or_view_changed::<Added<generated::Citydlog9215>>),
+                render_industry
+                    .run_if(game_or_view_changed::<(TurnState, Nations), Added<IndustryControls>>),
+                render_training.run_if(
+                    game_or_view_changed::<(TurnState, Nations), Added<generated::Citydlog9209>>,
+                ),
+                render_armory
+                    .run_if(game_or_view_changed::<(TurnState, Nations), Changed<ArmoryUi>>),
+                render_university.run_if(
+                    game_or_view_changed::<
+                        (TurnState, TechnologyState, Nations),
+                        Changed<UniversityUi>,
+                    >,
+                ),
+                render_shipyard
+                    .run_if(game_or_view_changed::<(TurnState, Nations), Changed<ShipyardUi>>),
+                render_warehouse.run_if(
+                    game_or_view_changed::<(TurnState, Nations), Added<generated::Citydlog9213>>,
+                ),
+                render_food.run_if(
+                    game_or_view_changed::<(TurnState, Nations), Added<generated::Citydlog9212>>,
+                ),
+                render_order_bars
+                    .run_if(game_or_view_changed::<(TurnState, Nations), Added<OrderBar>>),
+                render_transport.run_if(
+                    game_or_view_changed::<(TurnState, Nations), Added<generated::Citydlog9214>>,
+                ),
+                render_population.run_if(
+                    game_or_view_changed::<(TurnState, Nations), Added<generated::Citydlog9215>>,
+                ),
             )
                 .run_if(in_state(AppState::City)),
         );
@@ -150,7 +175,9 @@ fn generated_city_dialogs_bind_and_leave_text_unchanged_on_idle_frames() -> anyh
 
     let mut app = test_support::retail_app(AppState::City)?;
     insert_game_session_world(app.world_mut(), test_support::beginning_of_game());
-    let nation = app.world().resource::<GameState>().active_major_nation();
+    let nation = GameSnapshot::capture(app.world())
+        .turn
+        .active_major_nation();
     for (_, position) in &mut app.world_mut().resource_mut::<CityWindows>().0[nation] {
         *position = Some(CityWindowPosition { left: 0, top: 0 });
     }
@@ -225,9 +252,11 @@ fn generated_city_dialogs_bind_and_leave_text_unchanged_on_idle_frames() -> anyh
 
     let order = CityOrderId::Item(ManufacturedItem::Lumber);
     let amount = |app: &App| {
-        app.world()
-            .resource::<GameState>()
-            .city_order_quantity(nation, order)
+        imperialism_core::city_order_quantity(
+            nation,
+            order,
+            &GameSnapshot::capture(app.world()).nations,
+        )
     };
     let initial = amount(&app);
     app.world_mut().entity_mut(mill).insert(Visibility::Hidden);
@@ -253,9 +282,8 @@ fn generated_city_dialogs_bind_and_leave_text_unchanged_on_idle_frames() -> anyh
         value.to_string()
     );
 
-    let game = app.world().resource::<GameState>();
-    let capacity =
-        game.nations().major(nation).city.production_orders[CityFacilitySlot::LumberMill];
+    let game = GameSnapshot::capture(app.world());
+    let capacity = game.nations.major(nation).city.production_orders[CityFacilitySlot::LumberMill];
     let span = |value| px((150 * i32::from(value) / i32::from(capacity)).clamp(0, 150));
     assert_eq!(
         app.world().get::<Node>(parts.fill).unwrap().width,
@@ -263,7 +291,7 @@ fn generated_city_dialogs_bind_and_leave_text_unchanged_on_idle_frames() -> anyh
     );
     assert_eq!(
         app.world().get::<Node>(parts.limit).unwrap().left,
-        span(game.city_order_limit(nation, order).maximum)
+        span(city_order_limit(nation, order, &game.nations).maximum)
     );
     assert!(text_ticks(app.world()).keys().eq(ticks.keys()));
     assert_eq!(images(app.world()), artwork);

@@ -1,14 +1,14 @@
 //! Deterministic city production-order state and rules.
 
-mod api;
-mod order_capacity;
-mod order_items;
-mod order_recruitment;
-mod order_ships;
-mod order_training;
-mod pipeline;
-mod specs;
-mod types;
+pub(crate) mod api;
+pub(crate) mod order_capacity;
+pub(crate) mod order_items;
+pub(crate) mod order_recruitment;
+pub(crate) mod order_ships;
+pub(crate) mod order_training;
+pub(crate) mod pipeline;
+pub(crate) mod specs;
+pub(crate) mod types;
 
 #[cfg(test)]
 mod tests;

@@ -38,21 +38,27 @@ const TACTICAL_TERRAIN: [&str; 4] = [
 ];
 
 impl Battle {
-    pub(super) fn init(state: &mut GameState) -> Self {
-        let TurnContinuation::LandBattle(continuation) = &state.continuation else {
+    pub(super) fn init(
+        turn: &TurnState,
+        map: &MapMgr,
+        rng: &mut RngState,
+        nations: &Nations,
+        military_units: &MilitaryUnits,
+        continuation_state: &TurnContinuation,
+    ) -> Self {
+        let TurnContinuation::LandBattle(continuation) = continuation_state else {
             panic!("army battle requires a pending land battle");
         };
         let battle = &continuation.battle;
-        let fort_level = state.map.provinces[battle.province].fort_level();
-        let composition = classify_city_gate_terrain(state, battle.province);
+        let fort_level = map.provinces[battle.province].fort_level();
+        let composition = classify_city_gate_terrain(battle.province, map);
 
         let empty_side = |nation: NationId, retreat_toward_north: bool| Side {
             ready: false,
-            auto_play: nation != state.turn.active_nation,
-            at_home_capital: state
-                .nations
+            auto_play: nation != turn.active_nation,
+            at_home_capital: nations
                 .home_tile(nation)
-                .is_some_and(|home| state.map[home].province == Some(battle.province)),
+                .is_some_and(|home| map[home].province == Some(battle.province)),
             nation,
             deployment_cursor: 0,
             units: Vec::new(),
@@ -64,8 +70,8 @@ impl Battle {
             retreat_toward_north,
             cached_bombard_tile: -1,
         };
-        let our_retreat_toward_north = state.rng.next_crt_rand() & 1 != 0;
-        let enemy_retreat_toward_north = state.rng.next_crt_rand() & 1 != 0;
+        let our_retreat_toward_north = rng.next_crt_rand() & 1 != 0;
+        let enemy_retreat_toward_north = rng.next_crt_rand() & 1 != 0;
         let mut this = Self {
             tiles: [Tile {
                 terrain: TacticalTerrain::Class0,
@@ -104,8 +110,8 @@ impl Battle {
             (BattleSide::Defender, &battle.defender_units),
         ] {
             for &source in ids {
-                if let Some(unit) = state.military_units.get(&source) {
-                    let initiative_roll = state.rng.next_crt_rand() as i16;
+                if let Some(unit) = military_units.get(&source) {
+                    let initiative_roll = rng.next_crt_rand() as i16;
                     this.push_unit(unit, source, side, initiative_roll);
                 }
             }
@@ -454,10 +460,10 @@ impl Battle {
     }
 }
 
-fn classify_city_gate_terrain(state: &GameState, province: ProvinceId) -> i32 {
-    let city = &state.map.provinces[province];
+fn classify_city_gate_terrain(province: ProvinceId, map: &MapMgr) -> i32 {
+    let city = &map.provinces[province];
     if let Some(tile) = city.city_tile()
-        && state.map[tile].flags.has_base_transport()
+        && map[tile].flags.has_base_transport()
     {
         return 3;
     }
@@ -465,7 +471,7 @@ fn classify_city_gate_terrain(state: &GameState, province: ProvinceId) -> i32 {
     let mut tally_b = 0;
     let mut tally_c = 0;
     for &tile in &city.linked_tiles {
-        let gate = i32::from(state.map[tile].gate);
+        let gate = i32::from(map[tile].gate);
         if !(1..=15).contains(&gate) {
             continue;
         }

@@ -5,7 +5,7 @@ use super::*;
 use crate::ui::test_support::{self, beginning_of_game};
 use crate::ui::window::ModalWindow;
 use bevy::ui_widgets::Activate;
-use imperialism_core::GameState;
+use imperialism_core::GameSnapshot;
 
 #[test]
 fn stock_bar_source_switches_strips_and_caps_width() {
@@ -46,9 +46,9 @@ fn battle_report_marker_spiral_matches_retail_placement_order() {
 #[test]
 fn battle_report_result_string_index_follows_retail_decision_tree() {
     let state = beginning_of_game();
-    let report = land_report(state.turn().active_nation, NationId::new(0), 0);
+    let report = land_report(state.turn.active_nation, NationId::new(0), 0);
     assert_eq!(
-        battle_report_result_string_index(&state, &report),
+        battle_report_result_string_index(&report, &state.turn, &state.map, &state.nations),
         (0x273d, 47)
     );
     // The enemy's capitol, won by that enemy while the active nation is the
@@ -59,7 +59,7 @@ fn battle_report_result_string_index_follows_retail_decision_tree() {
         ..report
     };
     assert_eq!(
-        battle_report_result_string_index(&state, &report),
+        battle_report_result_string_index(&report, &state.turn, &state.map, &state.nations),
         (0x273d, 1)
     );
     // Sea-battle strings key off the winner/active relation alone.
@@ -69,7 +69,7 @@ fn battle_report_result_string_index_follows_retail_decision_tree() {
         ..report
     };
     assert_eq!(
-        battle_report_result_string_index(&state, &report),
+        battle_report_result_string_index(&report, &state.turn, &state.map, &state.nations),
         (0x273c, 8)
     );
 }
@@ -190,7 +190,7 @@ fn intercepted_convoys_list_the_partner_and_merchant_and_cargo_losses() -> anyho
     let app = test_support::retail_app(AppState::BattleReport)?;
     let assets = app.world().resource::<RetailAssetsResource>();
     let state = beginning_of_game();
-    let partner = state.turn().active_nation;
+    let partner = state.turn.active_nation;
     let mut report = land_report(partner, NationId::new(1), 0);
     report.kind = BattleReportKind::MerchantInterception(OceanZoneId::new(0));
     let convoy = BattleReportSideSlot::Right;
@@ -209,12 +209,14 @@ fn intercepted_convoys_list_the_partner_and_merchant_and_cargo_losses() -> anyho
         row(trader, 1, BATTLE_REPORT_MERC_IDENTITY),
         row(resource, 4, BATTLE_REPORT_ITEM_IDENTITY),
     ];
-    let overlay = generate_battle_report_caption(assets, &state, &report, convoy).overlay;
+    let overlay =
+        generate_battle_report_caption(assets, &report, convoy, &state.ocean, &state.nations)
+            .overlay;
     let lines = overlay.lines().collect::<Vec<_>>();
     let timber = assets.get_string(0x2711, u16::from(ResourceKind::Timber.retail()));
     assert_eq!(lines.len(), 3);
     assert!(lines[0].contains(&timber));
-    assert!(lines[0].contains(state.nations().display_name(partner).unwrap()));
+    assert!(lines[0].contains(state.nations.display_name(partner).unwrap()));
     assert!(lines[1].contains(&assets.get_string(0x271a, u16::from(ShipType::Trader.retail()))));
     assert!(lines[2].ends_with(&format!("4 {timber}")));
     Ok(())
@@ -225,11 +227,13 @@ fn report_app() -> anyhow::Result<App> {
     let mut parts = test_support::beginning_of_game_parts();
     let player = parts.turn.active_nation;
     let mut others = NationId::all().filter(|nation| *nation != player);
-    parts.battle_reports = vec![
+    parts.battle_reports = [
         land_report(player, NationId::new(2), 7),
         land_report(player, NationId::new(2), 1),
         land_report(others.next().unwrap(), others.next().unwrap(), 1),
-    ];
+    ]
+    .into_iter()
+    .collect();
     // The middle report was saved with one deliberately blank side.
     parts.battle_reports[1].sides[BattleReportSideSlot::Left].children[0].name = "Old Guard".into();
     parts.battle_reports[1].sides[BattleReportSideSlot::Left].caption =
@@ -240,7 +244,7 @@ fn report_app() -> anyhow::Result<App> {
             overlay: "Imported summary".into(),
         });
     let mut app = test_support::retail_app(AppState::BattleReport)?;
-    crate::ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+    crate::ui::insert_game_session_world(app.world_mut(), parts.with_loaded_stacks());
     app.add_plugins(BattleReportPlugin)
         .insert_resource(TimeUpdateStrategy::ManualDuration(
             std::time::Duration::ZERO,
@@ -266,10 +270,10 @@ fn land_report_resolves_the_province_and_country_in_the_location_caption() -> an
     let mut app = report_app()?;
     let location = test_support::scene::<generated::Diplo1351>(app.world_mut()).loca;
     let text = &app.world().get::<Text>(location).unwrap().0;
-    let game = app.world().resource::<GameState>();
-    let province = &game.map().provinces[ProvinceId::new(21)];
+    let game = GameSnapshot::capture(app.world());
+    let province = &game.map.provinces[ProvinceId::new(21)];
     let name = game
-        .nations()
+        .nations
         .display_name(province.owner().unwrap())
         .unwrap();
     let assets = app.world().resource::<RetailAssetsResource>();
@@ -306,7 +310,7 @@ fn only_the_selected_report_blinks_and_idle_markers_stay_unchanged() -> anyhow::
     assert_eq!(rect(app.world(), first), Some(marker_rect(1)));
     assert_eq!(rect(app.world(), second), Some(marker_rect(0)));
 
-    app.world_mut().resource_mut::<GameState>().set_changed();
+    test_support::touch_game(app.world_mut());
     app.world_mut().trigger(Activate { entity: previous });
     app.update();
     assert_eq!(
@@ -563,9 +567,15 @@ fn battle_report_tile_zone_prefers_target_tile() {
             ..default()
         });
     }
-    let game = GameState::from_parts(parts);
+    let game = parts.with_loaded_stacks();
     let battle = BattleReportKind::SeaBattle(OceanZoneId::new(0));
     let interception = BattleReportKind::MerchantInterception(OceanZoneId::new(1));
-    assert_eq!(battle_report_tile(&game, battle), Some(target));
-    assert_eq!(battle_report_tile(&game, interception), None);
+    assert_eq!(
+        battle_report_tile(battle, &game.map, &game.ocean),
+        Some(target)
+    );
+    assert_eq!(
+        battle_report_tile(interception, &game.map, &game.ocean),
+        None
+    );
 }

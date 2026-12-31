@@ -1,12 +1,21 @@
 //! Retail-substep entry points and map-generation traces for C++ integration tests.
 //!
-//! These are not the gameplay API. Call `GameState::do_military`,
+//! These are not the gameplay API. Call `GameSnapshot::do_military`,
 //! `do_military_cleanup`, `do_combat_moves`, `auto_resolve_land_battle`,
 //! `pay_for_military`, and `finish_player_orders` from production code.
 
+use crate::combat_moves::{
+    do_combat_moves, enter_land_battle, resume_combat_moves, take_land_battle_continuation,
+};
+use crate::diplomacy_phase::scores::{
+    army_ratio_with_secondary, navy_ratio_with_secondary, peace_threat,
+};
 use crate::military_cleanup::NationOrderPriorityMetrics as Metrics;
+use crate::navy_orders::player::coastal_tile_score;
+use crate::navy_orders::zone_hop_distances_from;
+use crate::tactical_battle::{army_battle_differential_snapshot, start_army_battle};
 use crate::{
-    ArmyAction, ArmyActionRejection, CombatMovesContinuation, GameState, MajorNationId,
+    ArmyAction, ArmyActionRejection, CombatMovesContinuation, GameSnapshot, MajorNationId,
     MilitaryUnitId, TacticalHex, TaskForceId,
 };
 use serde::{Deserialize, Serialize};
@@ -22,39 +31,68 @@ pub use crate::random_map_terrain::{
 pub use crate::trade_phase::{RankedDeal, take_first_category_deals};
 
 /// The exact suspended phase, including any input needed to resume it.
-pub fn continuation(state: &GameState) -> &crate::TurnContinuation {
+pub fn continuation(state: &GameSnapshot) -> &crate::TurnContinuation {
     &state.continuation
 }
 
 pub fn diplomacy_ally_scores(
-    state: &GameState,
+    state: &GameSnapshot,
     nation: MajorNationId,
     target: MajorNationId,
     secondary: crate::NationId,
 ) -> (f32, f32, f32) {
     (
-        state.army_ratio_with_secondary(nation, target.nation(), secondary),
-        state.navy_ratio_with_secondary(nation, target.nation(), secondary),
-        state.peace_threat(nation, target),
+        army_ratio_with_secondary(
+            nation,
+            target.nation(),
+            secondary,
+            &state.map,
+            &state.technology,
+            &state.diplomacy,
+            &state.nations,
+            &state.military_units,
+            &state.navy,
+        ),
+        navy_ratio_with_secondary(
+            nation,
+            target.nation(),
+            secondary,
+            &state.map,
+            &state.technology,
+            &state.diplomacy,
+            &state.nations,
+            &state.military_units,
+            &state.navy,
+        ),
+        peace_threat(
+            nation,
+            target,
+            &state.map,
+            &state.technology,
+            &state.diplomacy,
+            &state.nations,
+            &state.military_units,
+            &state.navy,
+        ),
     )
 }
 
 pub fn navy_coastal_score(
-    state: &GameState,
+    state: &GameSnapshot,
     tile: crate::TileId,
     zone: crate::OceanZoneId,
     province: crate::ProvinceId,
 ) -> i32 {
-    state.coastal_tile_score(tile, zone, province)
+    coastal_tile_score(tile, zone, province, &state.map, &state.ocean)
 }
 
 /// The distance used for naval target checks, before comparing it to the slowest ship.
 pub fn zone_distance(
-    state: &GameState,
+    state: &GameSnapshot,
     origin: crate::OceanZoneId,
     destination: crate::OceanZoneId,
 ) -> i16 {
-    state.zone_hop_distances_from(origin)[usize::from(destination.get())]
+    zone_hop_distances_from(origin, &state.ocean)[usize::from(destination.get())]
 }
 
 /// Ordered unit and ship memberships retained by a saved mission.
@@ -67,27 +105,35 @@ pub fn mission_rosters(
     (data.army(), data.navy())
 }
 
-pub fn select_and_queue_advisory_map_missions(state: &mut GameState) {
-    state.select_and_queue_advisory_map_missions();
+pub fn select_and_queue_advisory_map_missions(state: &mut GameSnapshot) {
+    state.run(crate::advisory_missions::select_and_queue_advisory_map_missions);
 }
 
-pub fn do_army_movement(state: &mut GameState, nation: MajorNationId) {
-    state.do_army_movement(nation);
+pub fn do_army_movement(state: &mut GameSnapshot, nation: MajorNationId) {
+    state.run(|world| crate::military_phase::do_army_movement(nation, world));
 }
 
 /// Native `ResolveNextMove` captures the stacks after `StartBattle` has
 /// already deployed both unwatched sides, before the first tactical move.
 pub fn combat_moves(
-    state: &mut GameState,
+    state: &mut GameSnapshot,
     continuation: Option<CombatMovesContinuation>,
 ) -> Option<CombatMovesContinuation> {
     let next = match continuation {
-        Some(previous) => state.resume_combat_moves(previous),
-        None => state.do_combat_moves(),
+        Some(previous) => state.run(|world| resume_combat_moves(previous, world)),
+        None => state.run(do_combat_moves),
     }?;
-    state.enter_land_battle(next);
-    state.start_army_battle(false);
-    Some(state.take_land_battle_continuation())
+    enter_land_battle(next, &mut state.continuation);
+    start_army_battle(
+        false,
+        &state.turn,
+        &state.map,
+        &mut state.rng,
+        &state.nations,
+        &state.military_units,
+        &mut state.continuation,
+    );
+    Some(take_land_battle_continuation(&mut state.continuation))
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -112,17 +158,22 @@ pub struct ArmyBattleSnapshot {
     pub crt_rand: u32,
 }
 
-pub fn army_battle_snapshot(state: &GameState) -> Option<ArmyBattleSnapshot> {
-    state.army_battle_differential_snapshot()
+pub fn army_battle_snapshot(state: &GameSnapshot) -> Option<ArmyBattleSnapshot> {
+    army_battle_differential_snapshot(&state.rng, &state.continuation)
 }
 
 /// The native attack capture observes the terminal tactical grid before
 /// the next `NextMove` commits its outcome and releases the battle.
 pub fn army_action_before_commit(
-    state: &mut GameState,
+    state: &mut GameSnapshot,
     target: TacticalHex,
 ) -> Result<ArmyAction, ArmyActionRejection> {
-    state.army_action_before_commit(target)
+    crate::tactical_battle::army_action_before_commit(
+        target,
+        &state.turn,
+        &mut state.rng,
+        &mut state.continuation,
+    )
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -138,15 +189,31 @@ pub struct NavyTacticalInitSnapshot {
 }
 
 pub fn navy_tactical_init_snapshot(
-    state: &mut GameState,
+    state: &mut GameSnapshot,
     our: TaskForceId,
     enemy: TaskForceId,
 ) -> NavyTacticalInitSnapshot {
-    state.navy_tactical_init_snapshot(our, enemy)
+    crate::navy_orders::naval_battle::navy_tactical_init_snapshot(
+        our,
+        enemy,
+        &state.turn,
+        &mut state.rng,
+        &state.navy,
+    )
 }
 
-pub fn reassess_control_sea_missions(state: &mut GameState) {
-    state.reassess_control_sea_missions();
+pub fn reassess_control_sea_missions(state: &mut GameSnapshot) {
+    crate::military_cleanup::reassess_control_sea_missions(
+        &state.turn,
+        &state.map,
+        &state.ocean,
+        &state.technology,
+        &state.diplomacy,
+        &state.nations,
+        &state.military_units,
+        &state.navy,
+        &mut state.missions,
+    );
 }
 
 /// IEEE-754 bits of `RecomputeNationOrderPriorityMetrics` for native comparison.
@@ -177,12 +244,23 @@ impl From<&Metrics> for NationOrderPriorityMetrics {
     }
 }
 
-pub fn recompute_nation_order_priority_metrics(state: &GameState) -> NationOrderPriorityMetrics {
-    NationOrderPriorityMetrics::from(&state.recompute_nation_order_priority_metrics())
+pub fn recompute_nation_order_priority_metrics(state: &GameSnapshot) -> NationOrderPriorityMetrics {
+    NationOrderPriorityMetrics::from(
+        &crate::military_cleanup::recompute_nation_order_priority_metrics(
+            &state.map,
+            &state.ocean,
+            &state.technology,
+            &state.diplomacy,
+            &state.nations,
+            &state.military_units,
+            &state.navy,
+            &state.missions,
+        ),
+    )
 }
 
 pub fn plan_ai_military_development(
-    state: &mut GameState,
+    state: &mut GameSnapshot,
     nation: MajorNationId,
     average_allocation: i32,
 ) {
@@ -194,7 +272,16 @@ pub fn plan_ai_military_development(
         .economy
         .interior_civilian
         .average_development_order_allocation = average_allocation;
-    state.plan_ai_military_development(nation);
+    crate::military_cleanup::plan_ai_military_development(
+        nation,
+        &state.ocean,
+        &state.market,
+        &state.technology,
+        &mut state.nations,
+        &state.military_units,
+        &state.navy,
+        &state.missions,
+    );
     state.nations.majors[&nation]
         .economy
         .interior_civilian

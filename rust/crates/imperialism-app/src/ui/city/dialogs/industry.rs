@@ -1,7 +1,6 @@
 use super::*;
 use crate::ui::generated::OrderRow;
 use crate::ui::input::{ScreenAction, bind_screen_action};
-use imperialism_core::GameState;
 
 /// The controls every capacity-center dialog has. The seven dialogs differ in
 /// their products and inputs.
@@ -183,7 +182,8 @@ pub(in crate::ui::city) fn bind_industry<T: IndustryScene>(
     mut commands: Commands,
     scenes: SceneParts<T>,
     assets: RetailUiAssets,
-    session: Res<GameState>,
+    turn: Res<TurnState>,
+    nations: Res<Nations>,
 ) {
     let controls = scenes.of(root).controls();
     let slot = T::FACILITY.slot();
@@ -202,7 +202,7 @@ pub(in crate::ui::city) fn bind_industry<T: IndustryScene>(
         bind_input_marker(&mut commands, &assets, control);
     }
     for &(item, row) in &controls.orders {
-        bind_order_bar(&mut commands, row, &session, CityOrderId::Item(item));
+        bind_order_bar(&mut commands, row, CityOrderId::Item(item), &turn, &nations);
     }
     bind_screen_action(
         &mut commands,
@@ -216,14 +216,15 @@ pub(in crate::ui::city) fn bind_industry<T: IndustryScene>(
 
 pub(in crate::ui::city) fn render_industry(
     dialogs: Query<(&CityBuildingDialog, &IndustryControls)>,
-    session: Res<GameState>,
+    turn: Res<TurnState>,
+    nations: Res<Nations>,
     assets: Res<RetailAssetsResource>,
     mut ui: CityUi,
 ) {
-    let nation = session.active_major_nation();
+    let nation = turn.active_major_nation();
     for (dialog, view) in &dialogs {
         let slot = dialog.slot;
-        let city = &session.nations().major(nation).city;
+        let city = &nations.major(nation).city;
         let capacity_template = city_text(&assets, 0x10);
         ui.text(
             view.capacity,

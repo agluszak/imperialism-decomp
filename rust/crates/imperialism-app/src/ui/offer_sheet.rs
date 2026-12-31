@@ -1,7 +1,5 @@
 use super::deal_book::{DealBookView, bind_offer_book};
-use super::format_currency;
 use super::game_shell::bind_game_status_display;
-use super::generated;
 use super::hover_help::bind_hover_help_texts;
 use super::input::{ScreenAction, bind_screen_action, screen_control_accepts_input};
 use super::linger::spawn_text_notice;
@@ -9,6 +7,7 @@ use super::retail::RetailUiAssets;
 use super::retail::resources::ResourceKindRetailResources;
 use super::session::{Briefings, TurnResponse, next_prompt};
 use super::widgets::RetailPictureSwap;
+use super::{format_currency, generated};
 use crate::AppState;
 use bevy::input_focus::AutoFocus;
 use bevy::input_focus::tab_navigation::TabIndex;
@@ -53,10 +52,22 @@ fn bind_offer_sheet(
     scene: Single<(Entity, &generated::Flagview8500), Added<generated::Flagview8500>>,
     images: Query<&ImageNode>,
     mut assets: RetailUiAssets,
-    session: Res<GameState>,
+    turn: Res<TurnState>,
+    market: Res<TradeMarketState>,
+    technology: Res<TechnologyState>,
+    nations: Res<Nations>,
 ) {
     let (root, scene) = *scene;
-    bind_offer_book(&mut commands, root, scene, &mut assets, &session);
+    bind_offer_book(
+        &mut commands,
+        root,
+        scene,
+        &mut assets,
+        &turn,
+        &market,
+        &technology,
+        &nations,
+    );
     bind_screen_action(
         &mut commands,
         scene.quer,
@@ -123,14 +134,23 @@ fn bind_offer_sheet(
 
 fn render_advice(
     scene: Single<&generated::Flagview8500>,
-    session: Res<GameState>,
+    turn: Res<TurnState>,
+    diplomacy: Res<DiplomacyState>,
+    nations: Res<Nations>,
+    continuation: Res<TurnContinuation>,
     briefings: Res<Briefings>,
     assets: Res<crate::RetailAssetsResource>,
     mut advice: Query<(&mut Text, &mut TextLayout)>,
 ) {
     let (mut text, mut layout) = advice.get_mut(scene.info).expect("bound trade advice");
-    (text.0, layout.justify) =
-        trade_advice(&assets, &session, briefings.0.trade_advice_detail_level());
+    (text.0, layout.justify) = trade_advice(
+        &assets,
+        briefings.0.trade_advice_detail_level(),
+        &turn,
+        &diplomacy,
+        &nations,
+        &continuation,
+    );
 }
 
 fn render_offer_sheet(
@@ -141,19 +161,17 @@ fn render_offer_sheet(
     mut texts: Query<&mut Text>,
     mut images: Query<&mut ImageNode>,
     mut assets: RetailUiAssets,
-    session: Res<GameState>,
+    turn: Res<TurnState>,
+    nations: Res<Nations>,
+    continuation: Res<TurnContinuation>,
 ) {
     // Enter and Escape can answer an offer while its book is open.
     // Always show the editor when presenting the next offer.
     book.into_inner().set_if_neq(DealBookView::Home);
-    let game = &*session;
-    let offer = game
-        .pending_trade_offer()
-        .expect("Offer Sheet requires a core trade continuation");
-    let seller = game
-        .nations()
-        .display_name(offer.seller)
-        .unwrap_or_default();
+
+    let offer =
+        pending_trade_offer(&continuation).expect("Offer Sheet requires a core trade continuation");
+    let seller = nations.display_name(offer.seller).unwrap_or_default();
     let commodity = assets.string(offer.commodity.resource().name_string());
     let amount = offer.amount.to_string();
     let price = format_currency(i32::from(offer.price));
@@ -163,7 +181,7 @@ fn render_offer_sheet(
     );
     texts.get_mut(scene.noof).expect("bound no-offer label").0 =
         assets.fill_brackets(&assets.get_string(OFFER_STRING_GROUP, 0xf), &[&commodity]);
-    let major = game.nations().major(session.active_major_nation());
+    let major = nations.major(turn.active_major_nation());
     texts
         .get_mut(scene.mcap)
         .expect("bound merchant capacity")
@@ -180,21 +198,19 @@ fn render_offer_sheet(
 
 fn trade_advice(
     assets: &crate::RetailAssetsResource,
-    game: &GameState,
     level: i16,
+    turn: &TurnState,
+    diplomacy: &DiplomacyState,
+    nations: &Nations,
+    continuation: &TurnContinuation,
 ) -> (String, Justify) {
     if level == 0 {
         return (assets.get_string(OFFER_STRING_GROUP, 9), Justify::Center);
     }
-    let offer = game
-        .pending_trade_offer()
-        .expect("trade advice requires an offer");
-    let seller = game
-        .nations()
-        .display_name(offer.seller)
-        .unwrap_or_default();
+    let offer = pending_trade_offer(continuation).expect("trade advice requires an offer");
+    let seller = nations.display_name(offer.seller).unwrap_or_default();
     let commodity = &*assets.string(offer.commodity.resource().name_string());
-    let advice = offer.advice(game);
+    let advice = offer.advice(diplomacy, nations);
     let clause =
         |offset, args: &[&str]| assets.fill_brackets(&assets.get_string(0x2764, offset), args);
     if level == 1 {
@@ -226,12 +242,17 @@ fn trade_advice(
     let mut message = if MajorNationId::from_nation(offer.seller).is_some() {
         clause(8, &[seller])
     } else {
-        let partner = game.favorite_trade_partner(MinorNationId::new(offer.seller.get()));
+        let partner = favorite_trade_partner(
+            MinorNationId::new(offer.seller.get()),
+            turn,
+            diplomacy,
+            nations,
+        );
         if partner.map(MajorNationId::nation) == Some(offer.buyer) {
             clause(14, &[seller])
         } else {
             let name = partner
-                .and_then(|id| game.nations().display_name(id.nation()))
+                .and_then(|id| nations.display_name(id.nation()))
                 .unwrap_or_default();
             clause(9, &[seller, name])
         }
@@ -275,10 +296,11 @@ fn bind_offer_answer(commands: &mut Commands, button: Entity, accept: bool) {
                        scene: Single<&generated::Flagview8500>,
                        amounts: Query<&EditableText>,
                        stop_buying: Query<Has<Checked>>,
+                       continuation: Res<TurnContinuation>,
                        turn: TurnResponse,
                        assets: Res<crate::RetailAssetsResource>,
                        mut commands: Commands| {
-        let Some(offer) = turn.game().pending_trade_offer() else {
+        let Some(offer) = pending_trade_offer(&continuation) else {
             return;
         };
         let amount = if accept {
@@ -314,12 +336,11 @@ fn bind_offer_answer(commands: &mut Commands, button: Entity, accept: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::test_support::OPTIONS;
-    use crate::ui::test_support::{self, beginning_of_game_parts};
+    use crate::ui::test_support::{self, OPTIONS, beginning_of_game_parts};
     use bevy::ui_widgets::{Activate, CheckboxPlugin, ToggleChecked, ValueChange};
     use indexmap::IndexMap;
 
-    fn offer_sheet_app() -> anyhow::Result<(App, GameState)> {
+    fn offer_sheet_app() -> anyhow::Result<(App, GameSnapshot)> {
         let mut parts = beginning_of_game_parts();
         let buyer =
             MajorNationId::from_nation(parts.turn.active_nation).expect("active nation is a major");
@@ -345,8 +366,24 @@ mod tests {
             major
         });
         parts.nations = Nations::new(majors, IndexMap::new());
-        let mut state = GameState::from_parts(parts);
-        assert!(matches!(state.begin_trade_phase(), TradeProgress::Offer(_)));
+        let mut state = parts.with_loaded_stacks();
+        assert!(matches!(
+            begin_trade_phase(
+                &state.turn,
+                &mut state.map,
+                &state.ocean,
+                &mut state.rng,
+                &mut state.market,
+                &state.technology,
+                &mut state.diplomacy,
+                &mut state.nations,
+                &mut state.military_units,
+                &mut state.civilian_units,
+                &mut state.pending,
+                &mut state.continuation
+            ),
+            TradeProgress::Offer(_)
+        ));
         let mut app = crate::ui::test_support::retail_app(AppState::OfferSheet)?;
         crate::ui::insert_game_session_world(app.world_mut(), state.clone());
         app.add_plugins((CheckboxPlugin, OfferSheetPlugin, crate::ui::DealBookPlugin));
@@ -432,7 +469,7 @@ mod tests {
             world.get::<ImageNode>(stop).unwrap().image,
             world.get::<RetailPictureSwap>(stop).unwrap().active
         );
-        assert_eq!(*world.resource::<GameState>(), state);
+        assert_eq!(GameSnapshot::capture(world), state);
 
         // TOfferDeskPicture::DoKeyEvent still answers the offer from the book.
         select(app.world_mut(), 0.);
@@ -449,16 +486,19 @@ mod tests {
             .trigger(FocusedInput::new(amount, key, window));
         app.update();
         state
-            .answer(
-                TurnAnswer::Trade {
-                    quantity: 0,
-                    stop_buying: true,
-                },
-                OPTIONS,
-            )
+            .run(|world| {
+                answer(
+                    TurnAnswer::Trade {
+                        quantity: 0,
+                        stop_buying: true,
+                    },
+                    OPTIONS,
+                    world,
+                )
+            })
             .unwrap();
         let world = app.world();
-        assert_eq!(*world.resource::<GameState>(), state);
+        assert_eq!(GameSnapshot::capture(world), state);
         assert_eq!(world.get::<Visibility>(book), Some(&Visibility::Hidden));
         Ok(())
     }
@@ -504,10 +544,10 @@ mod tests {
             assert_eq!(world.get::<Checked>(stop).is_some(), checked);
             assert_eq!(mark_visible(world), checked);
         }
-        let offer = state.pending_trade_offer().unwrap();
+        let offer = pending_trade_offer(&state.continuation).unwrap();
         let buyer = MajorNationId::from_nation(offer.buyer).unwrap();
         assert_eq!(
-            state.player_trade_order(buyer, offer.commodity),
+            player_trade_order(buyer, offer.commodity, &state.nations),
             PlayerTradeOrder::Buy
         );
         world.trigger(Activate { entity: accept });
@@ -517,13 +557,15 @@ mod tests {
             quantity: purchase_limit(offer),
             stop_buying: true,
         };
-        state.answer(answer, OPTIONS).unwrap();
-        let game = world.resource::<GameState>();
+        state
+            .run(|world| imperialism_core::answer(answer, OPTIONS, world))
+            .unwrap();
+        let game = GameSnapshot::capture(world);
         assert_eq!(
-            game.player_trade_order(buyer, offer.commodity),
+            player_trade_order(buyer, offer.commodity, &game.nations),
             PlayerTradeOrder::None
         );
-        assert_eq!(*game, state);
+        assert_eq!(game, state);
         Ok(())
     }
 
@@ -548,7 +590,7 @@ mod tests {
             .entity_mut(amount)
             .insert(EditableText::new("1"));
         app.world_mut().trigger(ToggleChecked { entity: stop });
-        app.world_mut().resource_mut::<GameState>().set_changed();
+        test_support::touch_game(app.world_mut());
         app.update();
         for (expected, justify) in [
             ("Industrial Need:", Justify::Left),
@@ -576,7 +618,7 @@ mod tests {
             );
             assert!(app.world().get::<Checked>(stop).is_some());
         }
-        assert_eq!(*app.world().resource::<GameState>(), state);
+        assert_eq!(GameSnapshot::capture(app.world()), state);
         Ok(())
     }
 
@@ -620,7 +662,7 @@ mod tests {
         }
         app.update();
         assert!(app.world().get_entity(modal).is_err());
-        assert_eq!(*app.world().resource::<GameState>(), state);
+        assert_eq!(GameSnapshot::capture(app.world()), state);
         assert_eq!(
             app.world()
                 .resource::<Briefings>()
@@ -640,15 +682,18 @@ mod tests {
         app.world_mut().trigger(Activate { entity: reject });
         app.world_mut().flush();
         state
-            .answer(
-                TurnAnswer::Trade {
-                    quantity: 0,
-                    stop_buying: true,
-                },
-                OPTIONS,
-            )
+            .run(|world| {
+                answer(
+                    TurnAnswer::Trade {
+                        quantity: 0,
+                        stop_buying: true,
+                    },
+                    OPTIONS,
+                    world,
+                )
+            })
             .unwrap();
-        assert_eq!(*app.world().resource::<GameState>(), state);
+        assert_eq!(GameSnapshot::capture(app.world()), state);
         Ok(())
     }
 
@@ -662,32 +707,34 @@ mod tests {
         app.world_mut()
             .entity_mut(quantity)
             .insert(EditableText::new("0"));
-        let initial = state.pending_trade_offer().unwrap();
+        let initial = pending_trade_offer(&state.continuation).unwrap();
         app.world_mut().trigger(ValueChange {
             source: stop,
             value: true,
             is_final: true,
         });
         state
-            .answer(
-                TurnAnswer::Trade {
-                    quantity: 0,
-                    stop_buying: true,
-                },
-                OPTIONS,
-            )
+            .run(|world| {
+                answer(
+                    TurnAnswer::Trade {
+                        quantity: 0,
+                        stop_buying: true,
+                    },
+                    OPTIONS,
+                    world,
+                )
+            })
             .unwrap();
         app.world_mut().trigger(Activate { entity: reject });
-        let next = state
-            .pending_trade_offer()
-            .expect("fixture has a second commodity");
+        let next =
+            pending_trade_offer(&state.continuation).expect("fixture has a second commodity");
         assert_ne!(initial.commodity, next.commodity);
         app.world_mut().trigger(Activate { entity: reject });
         app.world_mut().flush();
-        assert_eq!(*app.world().resource::<GameState>(), state);
+        assert_eq!(GameSnapshot::capture(app.world()), state);
         // AI sellers may make further offers. Compare each pair of activations
         // to exactly one core reply, including the final one that closes the sheet.
-        while let Some(offer) = state.pending_trade_offer() {
+        while let Some(offer) = pending_trade_offer(&state.continuation) {
             app.update();
             assert_eq!(
                 app.world()
@@ -699,18 +746,21 @@ mod tests {
             );
             assert!(app.world().get::<Checked>(stop).is_none());
             state
-                .answer(
-                    TurnAnswer::Trade {
-                        quantity: 0,
-                        stop_buying: false,
-                    },
-                    OPTIONS,
-                )
+                .run(|world| {
+                    answer(
+                        TurnAnswer::Trade {
+                            quantity: 0,
+                            stop_buying: false,
+                        },
+                        OPTIONS,
+                        world,
+                    )
+                })
                 .unwrap();
             app.world_mut().trigger(Activate { entity: reject });
             app.world_mut().trigger(Activate { entity: reject });
             app.world_mut().flush();
-            assert_eq!(*app.world().resource::<GameState>(), state);
+            assert_eq!(GameSnapshot::capture(app.world()), state);
         }
         Ok(())
     }

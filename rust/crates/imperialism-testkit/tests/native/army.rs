@@ -21,7 +21,11 @@ struct ArmyToolbarResult {
 }
 
 native!(army_toolbar_counts, |state, case: ArmyProvinceCase| {
-    let counts = state.army_toolbar_counts(case.province);
+    let counts = imperialism_core::army_toolbar_counts(
+        case.province,
+        &state.technology,
+        &state.military_units,
+    );
     ArmyToolbarResult {
         pending_index: province_index(None),
         totals: counts.totals,
@@ -46,10 +50,11 @@ struct ArmyCategoryResult {
 
 native!(army_select_category, |state, case: ArmyCategoryCase| {
     ArmyCategoryResult {
-        remaining: state.adjust_army_availability(
+        remaining: adjust_army_availability(
             case.province,
             case.category,
             ArmyAvailabilityChange::Decrease,
+            &mut state.military_units,
         ),
         pending_index: province_index(None),
     }
@@ -76,14 +81,14 @@ native!(army_set_order_mode, |state, case: ArmyOrderModeCase| {
         4 => ArmyIdleOrderMode::Done,
         other => panic!("unproven army idle order mode {other}"),
     };
-    state.set_idle_unit_orders_on_province(case.province, mode);
+    set_idle_unit_orders_on_province(case.province, mode, &mut state.military_units);
     ArmySelectionResult {
         pending_index: case.province,
     }
 });
 
 native!(army_select_province, |state, case: ArmyProvinceCase| {
-    state.apply_army_province_selection(Some(case.province));
+    apply_army_province_selection(Some(case.province), &mut state.military_units);
     ArmySelectionResult {
         pending_index: case.province,
     }
@@ -103,15 +108,19 @@ struct ArmyCursorResult {
 }
 
 native!(army_click_blocked, |state, case: ArmyTileCase| {
-    let cursor = state
-        .army_map_cursor_state(
-            state.turn().active_nation,
-            Some(case.province),
-            case.tile,
-            0,
-            true,
-        )
-        .retail();
+    let cursor = army_map_cursor_state(
+        state.turn.active_nation,
+        Some(case.province),
+        case.tile,
+        0,
+        true,
+        &state.map,
+        &state.diplomacy,
+        &state.nations,
+        &state.military_units,
+        &state.civilian_units,
+    )
+    .retail();
     ArmyCursorResult {
         cursor,
         pending_index: case.province,
@@ -126,7 +135,12 @@ struct ArmyTargetCase {
 
 native!(army_click_friendly, |state, case: ArmyTargetCase| {
     assert_eq!(
-        state.issue_army_redeploy(case.province, case.target),
+        issue_army_redeploy(
+            case.province,
+            case.target,
+            &mut state.map,
+            &mut state.military_units
+        ),
         ArmyOrderIssue::Issued
     );
     ArmySelectionResult {
@@ -136,7 +150,16 @@ native!(army_click_friendly, |state, case: ArmyTargetCase| {
 
 native!(army_click_hostile, |state, case: ArmyTargetCase| {
     assert_eq!(
-        state.issue_army_hostile_order(state.turn().active_nation, case.province, case.target),
+        issue_army_hostile_order(
+            state.turn.active_nation,
+            case.province,
+            case.target,
+            &state.turn,
+            &mut state.map,
+            &state.diplomacy,
+            &mut state.military_units,
+            &state.navy
+        ),
         ArmyOrderIssue::Issued
     );
     ArmySelectionResult {
@@ -152,8 +175,13 @@ struct ArmyCycleResult {
 }
 
 native!(army_selection_cycling, |state, case: ArmyProvinceCase| {
-    let next =
-        state.find_next_selectable_army_province(state.turn().active_nation, Some(case.province));
+    let next = find_next_selectable_army_province(
+        state.turn.active_nation,
+        Some(case.province),
+        &state.map,
+        &state.nations,
+        &state.military_units,
+    );
     ArmyCycleResult {
         next: province_index(next),
         pending_index: case.province,

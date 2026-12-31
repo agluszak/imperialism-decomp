@@ -6,7 +6,10 @@ use super::window::{bind_modal_keys, bind_window_action, open_dialog};
 use crate::AppState;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
-use imperialism_core::GameState;
+use imperialism_core::{
+    BattleReports, Nations, NewsState, TurnState, can_reopen_newspaper, has_battles_involving,
+    nation_is_eligible_for_optional_phase,
+};
 use imperialism_formats::RetailTextStylePreset;
 
 pub(crate) fn bind_query_floater_control(commands: &mut Commands, query: Entity) {
@@ -42,7 +45,7 @@ fn bind_query_floater(
     mut commands: Commands,
     scenes: SceneParts<generated::Linger4122>,
     assets: RetailTextAssets,
-    session: Option<Res<GameState>>,
+    session: Option<Res<TurnState>>,
 ) {
     let scene = scenes.of(root);
     for (control, index) in [
@@ -84,11 +87,7 @@ fn bind_query_floater(
             &mut commands,
             root,
             button,
-            move |_: On<ScreenAction>,
-                  session: Option<Res<GameState>>,
-                  state: Res<State<AppState>>,
-                  mut next: ResMut<NextState<AppState>>,
-                  mut commands: Commands| {
+            move |_: On<ScreenAction>, state: Res<State<AppState>>, mut commands: Commands| {
                 match action {
                     Action::Cancel => commands.entity(root).try_despawn(),
                     Action::Help(show) => {
@@ -96,16 +95,7 @@ fn bind_query_floater(
                         show(&mut commands, *state.get());
                     }
                     Action::Report(report) => {
-                        if let Some(session) = session {
-                            open_report(
-                                &mut commands,
-                                root,
-                                report,
-                                &session,
-                                *state.get(),
-                                &mut next,
-                            );
-                        }
+                        commands.run_system_cached_with(open_report, (root, report));
                     }
                 }
             },
@@ -117,30 +107,38 @@ fn bind_query_floater(
 }
 
 fn open_report(
-    commands: &mut Commands,
-    menu: Entity,
-    report: AppState,
-    game: &imperialism_core::GameState,
-    state: AppState,
-    next: &mut NextState<AppState>,
+    In((menu, report)): In<(Entity, AppState)>,
+    turn: Res<TurnState>,
+    nations: Res<Nations>,
+    news: Res<NewsState>,
+    battle_reports: Res<BattleReports>,
+    state: Res<State<AppState>>,
+    mut next: ResMut<NextState<AppState>>,
+    mut commands: Commands,
 ) {
-    let player = game.turn().active_nation;
+    let player = turn.active_nation;
     // TQueryFloater leaves the menu under the military minister's notices.
     // A request for the paper always closes the menu.
     let notice = match report {
-        AppState::BattleReport if !game.has_battles_involving(player) => {
+        AppState::BattleReport if !has_battles_involving(player, &battle_reports) => {
             Some(UnavailableReport::Battle)
         }
-        AppState::DealBook if game.turn().economic_turn == 1 => Some(UnavailableReport::DealBook),
-        AppState::Newspaper if !game.can_reopen_newspaper() => Some(UnavailableReport::Newspaper),
+        AppState::DealBook if turn.economic_turn == 1 => Some(UnavailableReport::DealBook),
+        AppState::Newspaper if !can_reopen_newspaper(&turn, &news) => {
+            Some(UnavailableReport::Newspaper)
+        }
         _ => None,
     };
     if matches!(notice, None | Some(UnavailableReport::Newspaper)) {
         commands.entity(menu).try_despawn();
     }
     if let Some(notice) = notice {
-        open_linger_dialog(commands, state, bind_notice, |root| (root, notice));
-    } else if report != AppState::DealBook || game.nation_is_eligible_for_optional_phase(player) {
+        open_linger_dialog(&mut commands, *state.get(), bind_notice, |root| {
+            (root, notice)
+        });
+    } else if report != AppState::DealBook
+        || nation_is_eligible_for_optional_phase(player, &nations)
+    {
         next.set(report);
     }
 }
@@ -150,9 +148,9 @@ fn bind_notice(
     mut commands: Commands,
     scenes: SceneParts<generated::Linger2020>,
     mut assets: RetailUiAssets,
-    session: Res<GameState>,
+    turn_state: Res<TurnState>,
 ) {
-    let turn = session.turn();
+    let turn = &*turn_state;
     let (minister, text) = match report {
         UnavailableReport::Newspaper => (Minister::Interior, assets.ui_string(0x275e, 6)),
         UnavailableReport::DealBook => (Minister::Military, assets.get_string(0x2741, 9)),
@@ -172,8 +170,9 @@ mod tests {
     use crate::ui::window::ModalWindow;
     use crate::ui::{self, test_support};
     use bevy::ui_widgets::Activate;
+    use imperialism_core::GameSnapshot;
 
-    fn open_menu(game: imperialism_core::GameState) -> anyhow::Result<App> {
+    fn open_menu(game: GameSnapshot) -> anyhow::Result<App> {
         let mut app = test_support::retail_app(AppState::StrategicMap)?;
         ui::insert_game_session_world(app.world_mut(), game);
         let query = app.world_mut().spawn(Node::default()).id();
@@ -278,7 +277,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(*app.world().resource::<GameState>(), game);
+        assert_eq!(GameSnapshot::capture(app.world()), game);
         Ok(())
     }
 }

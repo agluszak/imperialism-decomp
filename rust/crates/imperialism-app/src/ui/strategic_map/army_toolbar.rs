@@ -1,11 +1,12 @@
 //! Right-hand army command page (`uarm` / `TArmyToolbar`).
 
+use super::MapSelection;
 use super::map_modals::{spawn_army_roster, spawn_garrison};
 use super::toolbar::{ToolbarWidgets, UnitRow, UnitRowParts};
-use super::{MapInteraction, MapSelection};
 use crate::ui::generated::ArmyToolbar;
 use crate::ui::input::{ScreenAction, bind_screen_action};
 use crate::ui::retail::resources::MilitaryUnitKindRetailResources;
+use crate::ui::strategic_map::map_interaction::{order_from_map, show_next_cycle};
 use bevy::prelude::*;
 use imperialism_core::*;
 use imperialism_formats::*;
@@ -43,10 +44,10 @@ pub(super) fn bind_army_toolbar(
                 commands,
                 button,
                 move |_: On<ScreenAction>,
-                      mut session: ResMut<GameState>,
+                      mut military_units: ResMut<MilitaryUnits>,
                       selection: Single<&MapSelection>| {
                     if let Some(province) = selection.army() {
-                        session.adjust_army_availability(province, category, change);
+                        adjust_army_availability(province, category, change, &mut military_units);
                     }
                 },
             );
@@ -62,14 +63,12 @@ pub(super) fn bind_army_toolbar(
         bind_screen_action(
             commands,
             control,
-            move |_: On<ScreenAction>,
-                  mut commands: Commands,
-                  mut session: ResMut<GameState>,
-                  mut map: MapInteraction| {
-                let from = map.selection.0;
-                if let Ok(cycle) = session.finish_army(from, mode) {
-                    map.show_cycle(&session, &mut commands, cycle);
-                }
+            move |_: On<ScreenAction>, mut commands: Commands| {
+                order_from_map(
+                    &mut commands,
+                    move |from, world| imperialism_core::finish_army(from, mode, world).ok(),
+                    show_next_cycle,
+                );
             },
         );
     }
@@ -98,12 +97,13 @@ impl ArmyToolbarView {
     pub(super) fn render(
         &self,
         widgets: &mut ToolbarWidgets,
-        session: &GameState,
         province: ProvinceId,
+        turn: &TurnState,
+        technology: &TechnologyState,
+        military_units: &MilitaryUnits,
     ) {
-        let counts = session.army_toolbar_counts(province);
-        let capabilities =
-            &session.technology().selected_capability_slots[session.active_major_nation()];
+        let counts = army_toolbar_counts(province, technology, military_units);
+        let capabilities = &technology.selected_capability_slots[turn.active_major_nation()];
         for (category, row) in &self.rows {
             let total = counts.totals[category];
             widgets.set_picture(

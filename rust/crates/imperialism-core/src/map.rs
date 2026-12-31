@@ -1,4 +1,5 @@
 use crate::*;
+use bevy_ecs::prelude::Resource;
 use enum_map::{Enum, EnumMap};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::ops::{Index, IndexMut};
@@ -14,7 +15,7 @@ pub(crate) enum BorderInfluenceMode {
 /// The terrain and province tables deliberately live together: retail map
 /// operations update both tables as one object, while each country's ordered
 /// province list remains a separate, observable index.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Resource, Serialize)]
 pub struct MapMgr {
     pub topology: MapTopology,
     pub map_data_ready: bool,
@@ -1033,6 +1034,7 @@ impl TileDevelopment {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::diplomacy::overlay_anchor_for_nation;
 
     #[test]
     fn tile_yield_uses_the_retail_offset_even_after_a_fourth_development() {
@@ -1207,8 +1209,7 @@ mod tests {
             state.map[tile].owner_nation = Some(owner);
             state.map[tile].province = Some(ProvinceId::new(0));
         }
-        let cached = state
-            .overlay_anchor_for_nation(nation)
+        let cached = overlay_anchor_for_nation(nation, &state.map, &mut state.nations)
             .expect("nation 0 has an overlay anchor");
 
         // A second, far-away owned tile in the same home region would shift a
@@ -1216,7 +1217,10 @@ mod tests {
         let far = TileId::new(400);
         state.map[far].owner_nation = Some(owner);
         state.map[far].province = Some(ProvinceId::new(0));
-        assert_eq!(state.overlay_anchor_for_nation(nation), Some(cached));
+        assert_eq!(
+            overlay_anchor_for_nation(nation, &state.map, &mut state.nations),
+            Some(cached)
+        );
         assert_ne!(cached, far);
     }
 }

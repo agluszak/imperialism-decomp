@@ -67,44 +67,47 @@ pub(super) fn compose_strategic_railways(
 }
 
 pub(super) fn compose_strategic_improvements(
-    state: &GameState,
     tile: TileId,
     city_overlay_visible: bool,
     sprites: &StrategicTerrainArt,
     surface: &mut IndexedPicture,
+    turn: &TurnState,
+    map: &MapMgr,
+    nations: &Nations,
 ) {
-    let tile_state = state.map()[tile];
+    let tile_state = map[tile];
     let flags = tile_state.flags.bits();
     let city_or_town = flags & 3 != 0 && tile_state.gate != 0;
 
     if city_or_town
         && city_overlay_visible
-        && let Some(offset) = city_marker_offset(state, tile)
+        && let Some(offset) = city_marker_offset(tile, map)
     {
         blit_improvement_sprite(&sprites.improvements, offset, surface);
     }
 
     if flags & 0x14 != 0
         && flags & 1 == 0
-        && let Some(offset) = transport_marker_offset(flags, town_transport_linked(state, tile))
+        && let Some(offset) =
+            transport_marker_offset(flags, town_transport_linked(tile, map, nations))
     {
         blit_improvement_sprite(&sprites.improvements, offset, surface);
     }
 
     if !city_or_town {
-        compose_strategic_resource_indicators(state, tile, sprites, surface);
-    } else if let Some(offset) = fort_marker_offset(state, tile) {
+        compose_strategic_resource_indicators(tile, sprites, surface, turn, map);
+    } else if let Some(offset) = fort_marker_offset(tile, map) {
         blit_improvement_sprite(&sprites.improvements, offset, surface);
     }
 }
 
 pub(super) fn compose_strategic_activity_overlay(
-    state: &GameState,
     tile: TileId,
     atlas: &IndexedPicture,
     surface: &mut IndexedPicture,
+    map: &MapMgr,
 ) {
-    let tile = state.map()[tile];
+    let tile = map[tile];
     if tile.flags.bits() & 3 != 0 && tile.gate != 0 {
         return;
     }
@@ -134,12 +137,12 @@ pub(super) fn compose_strategic_activity_overlay(
 }
 
 pub(super) fn compose_strategic_order_overlay(
-    state: &GameState,
     tile: TileId,
     sprites: &StrategicTerrainArt,
     surface: &mut IndexedPicture,
+    map: &MapMgr,
 ) {
-    let tile_state = state.map()[tile];
+    let tile_state = map[tile];
     if tile_state.per_tile_visited > 0 {
         let source_x = (i32::from(tile_state.per_tile_visited) - 1) * TILE_SIZE;
         surface.blit_keyed(
@@ -148,21 +151,22 @@ pub(super) fn compose_strategic_order_overlay(
             IVec2::ZERO,
             RIVER_MASK_TRANSPARENT_INDEX,
         );
-    } else if state.map().pending_river_mouth_tile == Some(tile)
-        && tile_state.terrain == TerrainKind::Water
+    } else if map.pending_river_mouth_tile == Some(tile) && tile_state.terrain == TerrainKind::Water
     {
         surface.put(IVec2::splat(TILE_SIZE / 2), 3);
     }
 }
 
 pub(super) fn compose_strategic_survey_feedback(
-    state: &GameState,
     tile: TileId,
     selected: Option<CivilianUnitId>,
     atlas: &IndexedPicture,
     surface: &mut IndexedPicture,
+    turn: &TurnState,
+    map: &MapMgr,
+    civilian_units: &CivilianUnits,
 ) {
-    let Some(unit) = selected.and_then(|unit| state.civilian_unit(unit)) else {
+    let Some(unit) = selected.and_then(|unit| civilian_units.get(&unit)) else {
         return;
     };
     if !matches!(
@@ -171,10 +175,10 @@ pub(super) fn compose_strategic_survey_feedback(
     ) {
         return;
     }
-    let Some(active) = MajorNationId::from_nation(state.turn().active_nation) else {
+    let Some(active) = MajorNationId::from_nation(turn.active_nation) else {
         return;
     };
-    let tile = state.map()[tile];
+    let tile = map[tile];
     let city_or_town = tile.flags.bits() & 3 != 0 && tile.gate != 0;
     if city_or_town
         || tile.edge_resources[0].is_some_and(|resource| resource_is_prospectable(&resource))
@@ -195,8 +199,8 @@ pub(super) fn compose_strategic_survey_feedback(
     );
 }
 
-pub(super) fn city_marker_offset(state: &GameState, tile: TileId) -> Option<u16> {
-    let tile_state = state.map()[tile];
+pub(super) fn city_marker_offset(tile: TileId, map: &MapMgr) -> Option<u16> {
+    let tile_state = map[tile];
     let flags = tile_state.flags.bits();
     let minor_sprites = tile_state
         .former_owner_nation
@@ -208,7 +212,7 @@ pub(super) fn city_marker_offset(state: &GameState, tile: TileId) -> Option<u16>
         if flags & 2 != 0 {
             let stage = tile_state
                 .province
-                .map(|province| state.map().provinces[province].development_stage())
+                .map(|province| map.provinces[province].development_stage())
                 .unwrap_or(ProvinceDevelopmentStage::None);
             return match stage {
                 ProvinceDevelopmentStage::None => Some(0x700),
@@ -241,10 +245,10 @@ pub(super) fn transport_marker_offset(flags: u16, linked: bool) -> Option<u16> {
     }
 }
 
-fn fort_marker_offset(state: &GameState, tile: TileId) -> Option<u16> {
-    let fort_level = state.map()[tile]
+fn fort_marker_offset(tile: TileId, map: &MapMgr) -> Option<u16> {
+    let fort_level = map[tile]
         .province
-        .map(|province| state.map().provinces[province].fort_level())
+        .map(|province| map.provinces[province].fort_level())
         .unwrap_or(FortLevel::None);
     let picture = match fort_level {
         FortLevel::None => return None,
@@ -257,12 +261,12 @@ fn fort_marker_offset(state: &GameState, tile: TileId) -> Option<u16> {
 
 /// TMapMgr::GetTown returns no town for a missing owner. GetTownOffset
 /// uses the linked sprite whenever there is no corresponding town marker.
-fn town_transport_linked(state: &GameState, tile: TileId) -> bool {
-    state.map()[tile]
+fn town_transport_linked(tile: TileId, map: &MapMgr, nations: &Nations) -> bool {
+    map[tile]
         .owner_nation
         .and_then(TileOwnerTag::nation)
         .and_then(MajorNationId::from_nation)
-        .and_then(|major| state.nations().try_major(major))
+        .and_then(|major| nations.try_major(major))
         .and_then(|major| major.towns.get(&tile))
         .is_none_or(|town| town.transport_linked)
 }
@@ -273,12 +277,13 @@ fn blit_improvement_sprite(pictures: &[IndexedPicture], offset: u16, surface: &m
 }
 
 fn compose_strategic_resource_indicators(
-    state: &GameState,
     tile: TileId,
     sprites: &StrategicTerrainArt,
     surface: &mut IndexedPicture,
+    turn: &TurnState,
+    map: &MapMgr,
 ) {
-    let tile_state = state.map()[tile];
+    let tile_state = map[tile];
     let surface_level = tile_state.development.surface.get();
     let extractive = tile_state.development.extractive.get();
     let first = tile_state.edge_resources[0];
@@ -294,7 +299,7 @@ fn compose_strategic_resource_indicators(
                 2,
                 surface,
             );
-        } else if resource_visible_to_active_nation(state, tile) {
+        } else if resource_visible_to_active_nation(tile, turn, map) {
             blit_resource_icon(&sprites.resource_icons, resource, 0, 0, surface);
         }
     } else if surface_level != 0
@@ -320,7 +325,7 @@ fn compose_strategic_resource_indicators(
                 0x1c,
                 surface,
             );
-        } else if resource_visible_to_active_nation(state, tile) {
+        } else if resource_visible_to_active_nation(tile, turn, map) {
             blit_resource_icon(&sprites.resource_icons, resource, 0, 0x1c, surface);
         }
     }
@@ -351,9 +356,9 @@ fn resource_is_prospectable(resource: &ResourceKind) -> bool {
     )
 }
 
-fn resource_visible_to_active_nation(state: &GameState, tile: TileId) -> bool {
-    MajorNationId::from_nation(state.turn().active_nation)
-        .is_some_and(|nation| state.map()[tile].development.resource_visible_to_majors[nation])
+fn resource_visible_to_active_nation(tile: TileId, turn: &TurnState, map: &MapMgr) -> bool {
+    MajorNationId::from_nation(turn.active_nation)
+        .is_some_and(|nation| map[tile].development.resource_visible_to_majors[nation])
 }
 
 fn blit_resource_icon(
@@ -426,8 +431,12 @@ mod tests {
             indexmap::indexmap! { live => major },
             indexmap::IndexMap::new(),
         );
-        let game = GameState::from_parts(parts);
-        assert!(!town_transport_linked(&game, disconnected));
-        assert!(town_transport_linked(&game, stale));
+        let game = parts.with_loaded_stacks();
+        assert!(!town_transport_linked(
+            disconnected,
+            &game.map,
+            &game.nations
+        ));
+        assert!(town_transport_linked(stale, &game.map, &game.nations));
     }
 }

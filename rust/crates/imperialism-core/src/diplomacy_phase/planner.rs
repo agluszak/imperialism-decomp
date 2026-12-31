@@ -1,320 +1,621 @@
 use super::*;
+use crate::diplomacy::{apply_diplomacy_policy, favorite_trade_partner};
+use crate::diplomacy_phase::relationships::apply_peace_relationship;
+use crate::diplomacy_phase::scores::{
+    allied_forces, deserves_to_be_enemy, peace_threat, seek_alliance_number, seek_peace_number,
+};
+use crate::diplomacy_phase::war::set_enemy;
+use crate::military::{military_power, naval_force};
+use crate::territory::are_nations_border_linked;
+use crate::trade::{decrement_trade_policy_score, set_diplomacy_grant, set_trade_policy};
 
-impl GameState {
-    pub(super) fn set_ai_diplomacy_policies(&mut self, nation: MajorNationId) {
-        if self.turn.economic_turn == 2 {
-            self.do_second_turn_diplomacy(nation);
-        }
-        self.set_empire_policies(nation);
-        self.do_propose_treaties(nation);
-        self.goods_match_shipping(nation);
-        self.do_development_grants(nation);
+pub(super) fn set_ai_diplomacy_policies(
+    nation: MajorNationId,
+    turn: &TurnState,
+    map: &mut MapMgr,
+    ocean: &Ocean,
+    rng: &mut RngState,
+    market: &TradeMarketState,
+    technology: &TechnologyState,
+    diplomacy: &mut DiplomacyState,
+    nations: &mut Nations,
+    military_units: &mut MilitaryUnits,
+    civilian_units: &mut CivilianUnits,
+    navy: &Navy,
+    pending: &mut PendingWorkState,
+) {
+    if turn.economic_turn == 2 {
+        do_second_turn_diplomacy(nation, diplomacy, nations);
+    }
+    set_empire_policies(
+        nation,
+        turn,
+        map,
+        ocean,
+        rng,
+        market,
+        diplomacy,
+        nations,
+        military_units,
+        civilian_units,
+        pending,
+    );
+    do_propose_treaties(
+        nation,
+        turn,
+        map,
+        ocean,
+        rng,
+        technology,
+        diplomacy,
+        nations,
+        military_units,
+        civilian_units,
+        navy,
+        pending,
+    );
+    goods_match_shipping(nation, diplomacy, nations);
+    do_development_grants(
+        nation,
+        turn,
+        map,
+        ocean,
+        rng,
+        diplomacy,
+        nations,
+        military_units,
+        civilian_units,
+        pending,
+    );
+}
+
+fn do_second_turn_diplomacy(
+    nation: MajorNationId,
+    diplomacy: &DiplomacyState,
+    nations: &mut Nations,
+) {
+    if nations.majors[&nation].economy.foreign_minister_personality
+        != ForeignMinisterPersonality::Bill
+    {
+        return;
     }
 
-    fn do_second_turn_diplomacy(&mut self, nation: MajorNationId) {
-        if self.nations.majors[&nation]
-            .economy
-            .foreign_minister_personality
-            != ForeignMinisterPersonality::Bill
-        {
-            return;
+    let mut selected = 0;
+    for minor in MinorNationId::all() {
+        if selected == 2 {
+            break;
         }
+        let target = minor.nation();
+        if diplomacy.mission_levels[nation.nation()][target] != DiplomaticMissionLevel::None {
+            set_trade_policy(nation, target, TradePolicyScore::new(0x5a), nations);
+            selected += 1;
+        }
+    }
+}
 
-        let mut selected = 0;
-        for minor in MinorNationId::all() {
-            if selected == 2 {
+pub(super) fn set_empire_policies(
+    nation: MajorNationId,
+    turn: &TurnState,
+    map: &mut MapMgr,
+    ocean: &Ocean,
+    rng: &mut RngState,
+    market: &TradeMarketState,
+    diplomacy: &mut DiplomacyState,
+    nations: &mut Nations,
+    military_units: &mut MilitaryUnits,
+    civilian_units: &mut CivilianUnits,
+    pending: &mut PendingWorkState,
+) {
+    if turn.planning_quarter() == 0 && !manufactured_offers_exhausted(nation, nations) {
+        let ranked = ranked_independents(nation.nation(), false, rng, diplomacy, nations);
+        for &minor in ranked.iter().rev() {
+            let favorite =
+                favorite_trade_partner(MinorNationId::new(minor.get()), turn, diplomacy, nations);
+            let standing = diplomacy.standings[nation.nation()][minor];
+            let trade = nations.majors[&nation].common.trade_policy_by_nation[minor];
+            if favorite != Some(nation) && standing > 0x31 && trade != TradePolicyScore::BOYCOTT {
+                decrement_trade_policy_score(nation, minor, nations);
                 break;
             }
-            let target = minor.nation();
-            if self.diplomacy.mission_levels[nation.nation()][target]
-                != DiplomaticMissionLevel::None
-            {
-                self.set_trade_policy(nation, target, TradePolicyScore::new(0x5a));
-                selected += 1;
-            }
         }
     }
 
-    pub(super) fn set_empire_policies(&mut self, nation: MajorNationId) {
-        if self.turn.planning_quarter() == 0 && !self.manufactured_offers_exhausted(nation) {
-            let ranked = self.ranked_independents(nation.nation(), false);
-            for &minor in ranked.iter().rev() {
-                let favorite = self.favorite_trade_partner(MinorNationId::new(minor.get()));
-                let standing = self.diplomacy.standings[nation.nation()][minor];
-                let trade = self.nations.majors[&nation].common.trade_policy_by_nation[minor];
-                if favorite != Some(nation) && standing > 0x31 && trade != TradePolicyScore::BOYCOTT
-                {
-                    self.decrement_trade_policy_score(nation, minor);
-                    break;
-                }
-            }
-        }
-
-        if self.nations.majors[&nation]
-            .economy
-            .capacities
-            .available_merchant
-            > 0
-        {
-            let shortage = RAW_TRADE.into_iter().find(|&commodity| {
-                self.nations.majors[&nation]
-                    .economy
-                    .unfilled_trade_turns_by_resource[commodity.resource()]
-                    > 2
-            });
-            if let Some(commodity) = shortage {
-                let ranked = self.ranked_independents(nation.nation(), false);
-                let selected = ranked.iter().copied().rev().find(|&minor| {
-                    self.market.rows[commodity].current_offer_by_nation[minor] != 0
-                        && self.nations.majors[&nation].common.trade_policy_by_nation[minor]
-                            != TradePolicyScore::BOYCOTT
-                });
-                if let Some(minor) = selected {
-                    if self.diplomacy.mission_levels[nation.nation()][minor]
-                        == DiplomaticMissionLevel::None
-                    {
-                        self.post_policy(nation, minor, DiplomacyPolicy::BuildConsulate);
-                    } else {
-                        self.decrement_trade_policy_score(nation, minor);
-                    }
-                }
-            }
-        }
-
-        for minor in MinorNationId::all().map(MinorNationId::nation) {
-            let trade = self.nations.majors[&nation].common.trade_policy_by_nation[minor];
-            if self.diplomacy.mission_levels[nation.nation()][minor] != DiplomaticMissionLevel::None
-                && trade.get() > 0x5f
-                && trade.get() < 300
-                && self.is_independent(minor)
-            {
-                self.set_one_trade(nation.nation(), minor, TradePolicyScore::new(0x5f));
-            }
-        }
-
-        if self.nations.majors[&nation].common.treasury < 0 {
-            for minor in MinorNationId::all().map(MinorNationId::nation) {
-                if self.nations.majors[&nation].common.trade_policy_by_nation[minor].get() < 0x4b {
-                    self.set_one_trade(nation.nation(), minor, TradePolicyScore::new(0x4b));
-                }
-            }
-        }
-    }
-
-    pub(super) fn do_propose_treaties(&mut self, nation: MajorNationId) {
-        for minor in MinorNationId::all().map(MinorNationId::nation) {
-            if self.diplomacy.mission_levels[nation.nation()][minor]
-                != DiplomaticMissionLevel::Embassy
-            {
-                continue;
-            }
-            if self.minor_would_accept_join_empire(minor, nation.nation()) {
-                if !self.has_alliance_guard(minor, nation.nation()) {
-                    self.post_policy(nation, minor, DiplomacyPolicy::JoinEmpire);
-                }
-            } else if self.diplomacy.relationships[nation.nation()][minor]
-                == DiplomaticRelationship::Peace
-            {
-                self.post_policy(nation, minor, DiplomacyPolicy::NonAggressionPact);
-            }
-        }
-
-        if !self.has_active_candidates(nation) {
-            self.do_select_enemy(nation);
-        }
-
-        if self.turn.planning_quarter() != PLANNING_QUARTER[nation] {
-            return;
-        }
-
-        let army = at_least_one(self.military_power(nation));
-        let navy = at_least_one(self.naval_force(nation));
-        let (allied_army, allied_navy) = self.allied_forces(nation);
-        let mut stronger = false;
-        for target in majors() {
-            if target == nation || !self.event_eligible(target.nation()) {
-                continue;
-            }
-            let ratio = if self.are_nations_border_linked(nation.nation(), target.nation()) {
-                self.military_power(target) / (army + allied_army * 0.25)
-            } else {
-                self.naval_force(target) / (navy + allied_navy * 0.25)
-            };
-            if self.seek_alliance_number(nation) < ratio {
-                stronger = true;
-            }
-        }
-        if stronger {
-            let ranked = self.ranked_independents(nation.nation(), true);
-            if let Some(selected) = ranked.iter().copied().rev().find(|&candidate| {
-                self.diplomacy.relationships[nation.nation()][candidate]
-                    != DiplomaticRelationship::Alliance
-                    && !self.has_alliance_guard(candidate, nation.nation())
-            }) {
-                self.post_policy(nation, selected, DiplomacyPolicy::Alliance);
-            }
-        }
-
-        for target in majors() {
-            if target == nation
-                || !self.event_eligible(target.nation())
-                || !self.war_stamp_stale(nation.nation(), target.nation())
-            {
-                continue;
-            }
-            if self.seek_peace_number(nation) < self.peace_threat(nation, target) {
-                self.post_policy(nation, target.nation(), DiplomacyPolicy::PeaceTreaty);
-                continue;
-            }
-            if self.turn.year_quarters() >= 0x46 || self.deserves_to_be_enemy(nation, target) {
-                continue;
-            }
-            if self.owns_former_province_of(target, nation.nation()) {
-                continue;
-            }
-            let recovered = self.recovered_province_count(nation, target.nation());
-            let required = (self.turn.year_quarters() + 10) / 10;
-            if recovered >= required {
-                self.post_policy(nation, target.nation(), DiplomacyPolicy::PeaceTreaty);
-            }
-        }
-    }
-
-    pub(super) fn goods_match_shipping(&mut self, nation: MajorNationId) {
-        let has_colony = MinorNationId::all().any(|minor| {
-            self.nations
-                .common(minor.nation())
-                .is_some_and(|common| common.status() == CountryStatus::ColonyOf(nation.nation()))
+    if nations.majors[&nation]
+        .economy
+        .capacities
+        .available_merchant
+        > 0
+    {
+        let shortage = RAW_TRADE.into_iter().find(|&commodity| {
+            nations.majors[&nation]
+                .economy
+                .unfilled_trade_turns_by_resource[commodity.resource()]
+                > 2
         });
-        for target in majors() {
-            if target == nation || !self.event_eligible(target.nation()) {
-                continue;
+        if let Some(commodity) = shortage {
+            let ranked = ranked_independents(nation.nation(), false, rng, diplomacy, nations);
+            let selected = ranked.iter().copied().rev().find(|&minor| {
+                market.rows[commodity].current_offer_by_nation[minor] != 0
+                    && nations.majors[&nation].common.trade_policy_by_nation[minor]
+                        != TradePolicyScore::BOYCOTT
+            });
+            if let Some(minor) = selected {
+                if diplomacy.mission_levels[nation.nation()][minor] == DiplomaticMissionLevel::None
+                {
+                    post_policy(
+                        nation,
+                        minor,
+                        DiplomacyPolicy::BuildConsulate,
+                        turn,
+                        map,
+                        ocean,
+                        rng,
+                        diplomacy,
+                        nations,
+                        military_units,
+                        civilian_units,
+                        pending,
+                    );
+                } else {
+                    decrement_trade_policy_score(nation, minor, nations);
+                }
             }
-            let boycott =
-                has_colony && self.diplomacy.standings[nation.nation()][target.nation()] < 0x96;
-            self.set_colony_boycott(nation, target.nation(), boycott);
         }
     }
 
-    pub(super) fn do_development_grants(&mut self, nation: MajorNationId) {
-        let mut budget =
-            ((self.nations.majors[&nation].common.treasury - 10_000) as f32 * 0.5) as i32;
-        if budget <= 1000 {
-            return;
+    for minor in MinorNationId::all().map(MinorNationId::nation) {
+        let trade = nations.majors[&nation].common.trade_policy_by_nation[minor];
+        if diplomacy.mission_levels[nation.nation()][minor] != DiplomaticMissionLevel::None
+            && trade.get() > 0x5f
+            && trade.get() < 300
+            && is_independent(minor, nations)
+        {
+            set_one_trade(nation.nation(), minor, TradePolicyScore::new(0x5f), nations);
         }
-        let ranked = self.ranked_independents(nation.nation(), false);
+    }
+
+    if nations.majors[&nation].common.treasury < 0 {
+        for minor in MinorNationId::all().map(MinorNationId::nation) {
+            if nations.majors[&nation].common.trade_policy_by_nation[minor].get() < 0x4b {
+                set_one_trade(nation.nation(), minor, TradePolicyScore::new(0x4b), nations);
+            }
+        }
+    }
+}
+
+pub(super) fn do_propose_treaties(
+    nation: MajorNationId,
+    turn: &TurnState,
+    map: &mut MapMgr,
+    ocean: &Ocean,
+    rng: &mut RngState,
+    technology: &TechnologyState,
+    diplomacy: &mut DiplomacyState,
+    nations: &mut Nations,
+    military_units: &mut MilitaryUnits,
+    civilian_units: &mut CivilianUnits,
+    navy_state: &Navy,
+    pending: &mut PendingWorkState,
+) {
+    for minor in MinorNationId::all().map(MinorNationId::nation) {
+        if diplomacy.mission_levels[nation.nation()][minor] != DiplomaticMissionLevel::Embassy {
+            continue;
+        }
+        if minor_would_accept_join_empire(minor, nation.nation(), diplomacy, nations) {
+            if !has_alliance_guard(minor, nation.nation(), diplomacy) {
+                post_policy(
+                    nation,
+                    minor,
+                    DiplomacyPolicy::JoinEmpire,
+                    turn,
+                    map,
+                    ocean,
+                    rng,
+                    diplomacy,
+                    nations,
+                    military_units,
+                    civilian_units,
+                    pending,
+                );
+            }
+        } else if diplomacy.relationships[nation.nation()][minor] == DiplomaticRelationship::Peace {
+            post_policy(
+                nation,
+                minor,
+                DiplomacyPolicy::NonAggressionPact,
+                turn,
+                map,
+                ocean,
+                rng,
+                diplomacy,
+                nations,
+                military_units,
+                civilian_units,
+                pending,
+            );
+        }
+    }
+
+    if !has_active_candidates(nation, turn, diplomacy, nations, pending) {
+        do_select_enemy(
+            nation,
+            turn,
+            map,
+            ocean,
+            technology,
+            diplomacy,
+            nations,
+            military_units,
+            navy_state,
+            pending,
+        );
+    }
+
+    if turn.planning_quarter() != PLANNING_QUARTER[nation] {
+        return;
+    }
+
+    let army = at_least_one(military_power(nation, nations, military_units));
+    let navy = at_least_one(naval_force(
+        nation,
+        technology,
+        nations,
+        military_units,
+        navy_state,
+    ));
+    let (allied_army, allied_navy) = allied_forces(
+        nation,
+        technology,
+        diplomacy,
+        nations,
+        military_units,
+        navy_state,
+    );
+    let mut stronger = false;
+    for target in majors() {
+        if target == nation || !event_eligible(target.nation(), nations) {
+            continue;
+        }
+        let ratio = if are_nations_border_linked(nation.nation(), target.nation(), map, nations) {
+            military_power(target, nations, military_units) / (army + allied_army * 0.25)
+        } else {
+            naval_force(target, technology, nations, military_units, navy_state)
+                / (navy + allied_navy * 0.25)
+        };
+        if seek_alliance_number(nation, nations) < ratio {
+            stronger = true;
+        }
+    }
+    if stronger {
+        let ranked = ranked_independents(nation.nation(), true, rng, diplomacy, nations);
+        if let Some(selected) = ranked.iter().copied().rev().find(|&candidate| {
+            diplomacy.relationships[nation.nation()][candidate] != DiplomaticRelationship::Alliance
+                && !has_alliance_guard(candidate, nation.nation(), diplomacy)
+        }) {
+            post_policy(
+                nation,
+                selected,
+                DiplomacyPolicy::Alliance,
+                turn,
+                map,
+                ocean,
+                rng,
+                diplomacy,
+                nations,
+                military_units,
+                civilian_units,
+                pending,
+            );
+        }
+    }
+
+    for target in majors() {
+        if target == nation
+            || !event_eligible(target.nation(), nations)
+            || !war_stamp_stale(nation.nation(), target.nation(), turn, diplomacy)
+        {
+            continue;
+        }
+        if seek_peace_number(nation, nations)
+            < peace_threat(
+                nation,
+                target,
+                map,
+                technology,
+                diplomacy,
+                nations,
+                military_units,
+                navy_state,
+            )
+        {
+            post_policy(
+                nation,
+                target.nation(),
+                DiplomacyPolicy::PeaceTreaty,
+                turn,
+                map,
+                ocean,
+                rng,
+                diplomacy,
+                nations,
+                military_units,
+                civilian_units,
+                pending,
+            );
+            continue;
+        }
+        if turn.year_quarters() >= 0x46
+            || deserves_to_be_enemy(
+                nation,
+                target,
+                turn,
+                map,
+                technology,
+                diplomacy,
+                nations,
+                military_units,
+                navy_state,
+            )
+        {
+            continue;
+        }
+        if owns_former_province_of(target, nation.nation(), map, nations) {
+            continue;
+        }
+        let recovered = recovered_province_count(nation, target.nation(), map, nations);
+        let required = (turn.year_quarters() + 10) / 10;
+        if recovered >= required {
+            post_policy(
+                nation,
+                target.nation(),
+                DiplomacyPolicy::PeaceTreaty,
+                turn,
+                map,
+                ocean,
+                rng,
+                diplomacy,
+                nations,
+                military_units,
+                civilian_units,
+                pending,
+            );
+        }
+    }
+}
+
+pub(super) fn goods_match_shipping(
+    nation: MajorNationId,
+    diplomacy: &DiplomacyState,
+    nations: &mut Nations,
+) {
+    let has_colony = MinorNationId::all().any(|minor| {
+        nations
+            .common(minor.nation())
+            .is_some_and(|common| common.status() == CountryStatus::ColonyOf(nation.nation()))
+    });
+    for target in majors() {
+        if target == nation || !event_eligible(target.nation(), nations) {
+            continue;
+        }
+        let boycott = has_colony && diplomacy.standings[nation.nation()][target.nation()] < 0x96;
+        set_colony_boycott(nation, target.nation(), boycott, nations);
+    }
+}
+
+pub(super) fn do_development_grants(
+    nation: MajorNationId,
+    turn: &TurnState,
+    map: &mut MapMgr,
+    ocean: &Ocean,
+    rng: &mut RngState,
+    diplomacy: &mut DiplomacyState,
+    nations: &mut Nations,
+    military_units: &mut MilitaryUnits,
+    civilian_units: &mut CivilianUnits,
+    pending: &mut PendingWorkState,
+) {
+    let mut budget = ((nations.majors[&nation].common.treasury - 10_000) as f32 * 0.5) as i32;
+    if budget <= 1000 {
+        return;
+    }
+    let ranked = ranked_independents(nation.nation(), false, rng, diplomacy, nations);
+    for &minor in ranked.iter().rev() {
+        if budget <= 1000 {
+            break;
+        }
+        let standing = diplomacy.standings[nation.nation()][minor];
+        if standing < 0xff
+            && diplomacy.mission_levels[nation.nation()][minor] == DiplomaticMissionLevel::Embassy
+        {
+            let amount = select_grant_amount(budget);
+            budget -= amount;
+            let _ = set_diplomacy_grant(
+                nation,
+                minor,
+                Some(DiplomacyGrant {
+                    amount,
+                    recurring: false,
+                }),
+                nations,
+            );
+            // DoDevelopmentGrants narrows the running total to a signed short.
+            let total = &mut nations.majors[&nation].economy.development_grant_by_nation[minor];
+            *total = total.wrapping_add(amount as i16);
+        }
+    }
+    if budget > 1000 {
         for &minor in ranked.iter().rev() {
             if budget <= 1000 {
                 break;
             }
-            let standing = self.diplomacy.standings[nation.nation()][minor];
-            if standing < 0xff
-                && self.diplomacy.mission_levels[nation.nation()][minor]
-                    == DiplomaticMissionLevel::Embassy
+            if diplomacy.mission_levels[nation.nation()][minor]
+                == DiplomaticMissionLevel::TradeConsulate
             {
                 let amount = select_grant_amount(budget);
                 budget -= amount;
-                let _ = self.set_diplomacy_grant(
+                let _ = set_diplomacy_grant(
                     nation,
                     minor,
                     Some(DiplomacyGrant {
                         amount,
                         recurring: false,
                     }),
+                    nations,
                 );
-                // DoDevelopmentGrants narrows the running total to a signed short.
-                let total = &mut self.nations.majors[&nation]
-                    .economy
-                    .development_grant_by_nation[minor];
+                let total = &mut nations.majors[&nation].economy.development_grant_by_nation[minor];
                 *total = total.wrapping_add(amount as i16);
-            }
-        }
-        if budget > 1000 {
-            for &minor in ranked.iter().rev() {
-                if budget <= 1000 {
-                    break;
-                }
-                if self.diplomacy.mission_levels[nation.nation()][minor]
-                    == DiplomaticMissionLevel::TradeConsulate
-                {
-                    let amount = select_grant_amount(budget);
-                    budget -= amount;
-                    let _ = self.set_diplomacy_grant(
-                        nation,
+                if *total >= 5000 {
+                    set_mission_level(
+                        nation.nation(),
                         minor,
-                        Some(DiplomacyGrant {
-                            amount,
-                            recurring: false,
-                        }),
+                        DiplomaticMissionLevel::Embassy,
+                        diplomacy,
                     );
-                    let total = &mut self.nations.majors[&nation]
-                        .economy
-                        .development_grant_by_nation[minor];
-                    *total = total.wrapping_add(amount as i16);
-                    if *total >= 5000 {
-                        self.set_mission_level(
-                            nation.nation(),
-                            minor,
-                            DiplomaticMissionLevel::Embassy,
-                        );
-                        self.add_treaty_event(
-                            InterNationNewsKind::EmbassyEstablished,
-                            nation.nation(),
-                            minor,
-                        );
-                    }
-                }
-            }
-        }
-        if budget > 1000 {
-            for &minor in ranked.iter().rev() {
-                if self.diplomacy.standings[nation.nation()][minor] < 0xff
-                    && self.diplomacy.mission_levels[nation.nation()][minor]
-                        == DiplomaticMissionLevel::None
-                {
-                    self.post_policy(nation, minor, DiplomacyPolicy::BuildConsulate);
-                    break;
+                    add_treaty_event(
+                        InterNationNewsKind::EmbassyEstablished,
+                        nation.nation(),
+                        minor,
+                        pending,
+                    );
                 }
             }
         }
     }
-
-    pub(super) fn do_select_enemy(&mut self, nation: MajorNationId) {
-        for target in majors() {
-            if self.has_active_candidates(nation) {
-                return;
-            }
-            if target != nation
-                && self.event_eligible(target.nation())
-                && self.deserves_to_be_enemy(nation, target)
+    if budget > 1000 {
+        for &minor in ranked.iter().rev() {
+            if diplomacy.standings[nation.nation()][minor] < 0xff
+                && diplomacy.mission_levels[nation.nation()][minor] == DiplomaticMissionLevel::None
             {
-                self.set_enemy(nation, target.nation());
+                post_policy(
+                    nation,
+                    minor,
+                    DiplomacyPolicy::BuildConsulate,
+                    turn,
+                    map,
+                    ocean,
+                    rng,
+                    diplomacy,
+                    nations,
+                    military_units,
+                    civilian_units,
+                    pending,
+                );
+                break;
             }
         }
     }
+}
 
-    pub(crate) fn post_policy(
-        &mut self,
-        nation: MajorNationId,
-        target: NationId,
-        policy: DiplomacyPolicy,
-    ) {
-        if policy == DiplomacyPolicy::DeclareWar {
-            self.queue_war(nation.nation(), target, None);
-            if self.diplomacy.relationships[target][nation.nation()]
-                == DiplomaticRelationship::Alliance
-            {
-                self.apply_peace_relationship(nation.nation(), target, true);
-            }
-            if let CountryStatus::ColonyOf(master) = self.status_of(target)
-                && !self.at_war(nation.nation(), master)
-            {
-                self.post_policy(nation, master, DiplomacyPolicy::DeclareWar);
-            }
-            if self.nations.majors[&nation].auto.is_none() {
-                let _ = self.set_diplomacy_grant(nation, target, None);
-            }
+pub(super) fn do_select_enemy(
+    nation: MajorNationId,
+    turn: &TurnState,
+    map: &MapMgr,
+    ocean: &Ocean,
+    technology: &TechnologyState,
+    diplomacy: &mut DiplomacyState,
+    nations: &mut Nations,
+    military_units: &MilitaryUnits,
+    navy: &Navy,
+    pending: &mut PendingWorkState,
+) {
+    for target in majors() {
+        if has_active_candidates(nation, turn, diplomacy, nations, pending) {
+            return;
         }
-        let _ = self.apply_diplomacy_policy(nation, target, policy);
+        if target != nation
+            && event_eligible(target.nation(), nations)
+            && deserves_to_be_enemy(
+                nation,
+                target,
+                turn,
+                map,
+                technology,
+                diplomacy,
+                nations,
+                military_units,
+                navy,
+            )
+        {
+            set_enemy(
+                nation,
+                target.nation(),
+                turn,
+                map,
+                ocean,
+                diplomacy,
+                nations,
+                pending,
+            );
+        }
     }
+}
+
+pub(crate) fn post_policy(
+    nation: MajorNationId,
+    target: NationId,
+    policy: DiplomacyPolicy,
+    turn: &TurnState,
+    map: &mut MapMgr,
+    ocean: &Ocean,
+    rng: &mut RngState,
+    diplomacy: &mut DiplomacyState,
+    nations: &mut Nations,
+    military_units: &mut MilitaryUnits,
+    civilian_units: &mut CivilianUnits,
+    pending: &mut PendingWorkState,
+) {
+    if policy == DiplomacyPolicy::DeclareWar {
+        queue_war(
+            nation.nation(),
+            target,
+            None,
+            turn,
+            map,
+            ocean,
+            rng,
+            diplomacy,
+            nations,
+            military_units,
+            civilian_units,
+            pending,
+        );
+        if diplomacy.relationships[target][nation.nation()] == DiplomaticRelationship::Alliance {
+            apply_peace_relationship(
+                nation.nation(),
+                target,
+                true,
+                turn,
+                map,
+                ocean,
+                rng,
+                diplomacy,
+                nations,
+                military_units,
+                civilian_units,
+                pending,
+            );
+        }
+        if let CountryStatus::ColonyOf(master) = status_of(target, nations)
+            && !at_war(nation.nation(), master, diplomacy)
+        {
+            post_policy(
+                nation,
+                master,
+                DiplomacyPolicy::DeclareWar,
+                turn,
+                map,
+                ocean,
+                rng,
+                diplomacy,
+                nations,
+                military_units,
+                civilian_units,
+                pending,
+            );
+        }
+        if nations.majors[&nation].auto.is_none() {
+            let _ = set_diplomacy_grant(nation, target, None, nations);
+        }
+    }
+    let _ = apply_diplomacy_policy(nation, target, policy, diplomacy, nations);
 }

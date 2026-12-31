@@ -5,6 +5,7 @@ use super::map_modals::{spawn_army_roster, spawn_civilian_roster, spawn_navy_ros
 use super::map_search::MapSearch;
 use crate::AppState;
 use crate::ui::input::screen_accepts_input;
+use crate::ui::strategic_map::map_interaction::{order_from_map, show_next, show_next_cycle};
 use bevy::input::{
     ButtonState,
     keyboard::{Key, KeyboardInput},
@@ -12,7 +13,10 @@ use bevy::input::{
 use bevy::input_focus::FocusedInput;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use imperialism_core::{GameState, NavyRosterKind, TileId};
+use imperialism_core::{
+    CivilianUnits, MapMgr, Nations, Navy, NavyRosterKind, Ocean, TileId, TurnState,
+    representative_tile_for_nation,
+};
 
 pub(super) fn register(app: &mut App) {
     app.add_observer(
@@ -73,7 +77,12 @@ fn map_hotkeys(
 fn apply_shortcut(
     shortcut: On<MapShortcut>,
     mut commands: Commands,
-    mut session: ResMut<GameState>,
+    turn: Res<TurnState>,
+    map_state: Res<MapMgr>,
+    ocean: Res<Ocean>,
+    nations: Res<Nations>,
+    civilian_units: Res<CivilianUnits>,
+    navy: Res<Navy>,
     mut map: MapInteraction,
 ) {
     match *shortcut {
@@ -82,28 +91,38 @@ fn apply_shortcut(
         MapShortcut::ArmyRoster => spawn_army_roster(&mut commands),
         MapShortcut::NavyRoster => spawn_navy_roster(&mut commands, NavyRosterKind::Nation),
         MapShortcut::WakeArmies => {
-            if let Some(cycle) = session.wake_armies(map.selection.0) {
-                map.show_cycle(&session, &mut commands, cycle);
-            }
+            order_from_map(
+                &mut commands,
+                imperialism_core::wake_armies,
+                show_next_cycle,
+            );
         }
         MapShortcut::WakeCivilians => {
-            if let Some(cycle) = session.wake_civilians(map.selection.0) {
-                map.show_cycle(&session, &mut commands, cycle);
-            }
+            order_from_map(
+                &mut commands,
+                imperialism_core::wake_civilians,
+                show_next_cycle,
+            );
         }
-        MapShortcut::CenterTile(tile) => map.center_on(&session, tile),
-        MapShortcut::CenterSelection => map.center_selection(&session),
+        MapShortcut::CenterTile(tile) => map.center_on(tile, &map_state),
+        MapShortcut::CenterSelection => {
+            map.center_selection(&turn, &map_state, &ocean, &nations, &civilian_units, &navy)
+        }
         MapShortcut::CenterHome => {
-            let game = &*session;
-            if let Some(tile) = game.representative_tile_for_nation(game.turn().active_nation) {
-                map.center_on(&session, tile);
+            if let Some(tile) =
+                representative_tile_for_nation(turn.active_nation, &map_state, &nations)
+            {
+                map.center_on(tile, &map_state);
             }
         }
         MapShortcut::FreeShips => {
-            let next = session.free_player_ships(map.selection.0);
-            map.show(&session, next);
+            order_from_map(
+                &mut commands,
+                |from, world| Some(imperialism_core::free_player_ships(from, world)),
+                show_next,
+            );
         }
-        MapShortcut::ToggleZoom => map.view.toggle_zoom(&session),
+        MapShortcut::ToggleZoom => map.view.toggle_zoom(&map_state),
     }
 }
 
@@ -195,7 +214,7 @@ mod tests {
         let mut app = test_support::retail_app(AppState::StrategicMap)?;
         let (game, engineer, tile, _) = two_engineers();
         let mut centered = OceanViewport::default();
-        centered.center_on(tile, &game.map().geometry());
+        centered.center_on(tile, &game.map.geometry());
         ui::insert_game_session_world(app.world_mut(), game);
         app.init_resource::<ButtonInput<KeyCode>>()
             .add_plugins(super::super::StrategicMapPlugin);
@@ -213,12 +232,9 @@ mod tests {
             .get_ref::<MapSelection>()
             .unwrap()
             .last_changed();
-        let initial_tick = app.world().resource_ref::<GameState>().last_changed();
+        let initial_tick = test_support::game_ticks(app.world());
         let camera = |app: &App| {
-            assert_eq!(
-                app.world().resource_ref::<GameState>().last_changed(),
-                initial_tick
-            );
+            assert_eq!(test_support::game_ticks(app.world()), initial_tick);
             let selection = app.world().entity(root).get_ref::<MapSelection>().unwrap();
             assert_eq!(selection.0, selected);
             assert_eq!(selection.last_changed(), selection_tick);

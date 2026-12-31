@@ -36,12 +36,16 @@ pub(super) fn tile_at_pixel(x: i32, y: i32) -> Option<TileId> {
 }
 
 /// A click can follow a border change before the next image update.
-pub(super) fn nation_at_normalized(game: &GameState, normalized: Vec2) -> Option<NationId> {
+pub(super) fn nation_at_normalized(
+    normalized: Vec2,
+    map: &MapMgr,
+    nations: &Nations,
+) -> Option<NationId> {
     let x = ((normalized.x + 0.5) * DIPLOMACY_MAP_WIDTH as f32).floor() as i32;
     let y = ((normalized.y + 0.5) * DIPLOMACY_MAP_HEIGHT as f32).floor() as i32;
     let tile = tile_at_pixel(x, y)?;
-    let owner = game.map()[tile].owner_nation?.nation()?;
-    game.nations().common(owner).map(|_| owner)
+    let owner = map[tile].owner_nation?.nation()?;
+    nations.common(owner).map(|_| owner)
 }
 
 pub fn diplomacy_tile_pixel(row: u16, column: u16) -> IVec2 {
@@ -84,28 +88,28 @@ fn label_colors(nation: NationId, status: CountryStatus) -> (u8, u8) {
 }
 
 /// Retail keeps the first anchor it computes for each country in the save.
-pub(super) fn prepare_map_labels(mut session: ResMut<GameState>) {
-    session.remember_overlay_anchors();
+pub(super) fn prepare_map_labels(map: Res<MapMgr>, mut nations: ResMut<Nations>) {
+    remember_overlay_anchors(&map, &mut nations);
 }
 
 pub fn spawn_diplomacy_nation_labels(
     commands: &mut Commands,
     assets: &RetailTextAssets,
     map: Entity,
-    game: &GameState,
     nations: impl IntoIterator<Item = NationId>,
+    map_state: &MapMgr,
+    nations_state: &Nations,
 ) {
     let (font, layout, line_height, _) =
         assets.text_style(RetailTextStylePreset::explicit(1, 0, 10, 1));
     for nation in nations {
-        let Some(status) = game.nations().country_status(nation) else {
+        let Some(status) = nations_state.country_status(nation) else {
             continue;
         };
-        let Some(anchor) = game.nations().overlay_anchor_tile(nation) else {
+        let Some(anchor) = nations_state.overlay_anchor_tile(nation) else {
             continue;
         };
-        let Some(name) = game
-            .nations()
+        let Some(name) = nations_state
             .display_name(nation)
             .map(|name| assets.assets().language().plain_country_name(name))
             .filter(|name| !name.is_empty())
@@ -113,7 +117,7 @@ pub fn spawn_diplomacy_nation_labels(
             continue;
         };
         let (ink, shadow) = label_colors(nation, status);
-        let (row, column) = game.map().geometry().row_column(anchor);
+        let (row, column) = map_state.geometry().row_column(anchor);
         let point = diplomacy_label_anchor(row, column);
         commands.spawn((
             Node {
@@ -188,10 +192,13 @@ pub fn layout_diplomacy_nation_label_entities(
 
 /// TDiplomacyMapView::CreateDrawGeometries unions only live country regions.
 /// A tile can retain an eliminated owner's tag after its nation slot clears.
-pub(super) fn diplomacy_map_owners(game: &GameState) -> impl Fn(TileId) -> Option<NationId> + '_ {
-    let present = NationTable::from_fn(|nation| game.nations().common(nation).is_some());
+pub(super) fn diplomacy_map_owners<'a>(
+    map: &'a MapMgr,
+    nations: &Nations,
+) -> impl Fn(TileId) -> Option<NationId> + use<'a> {
+    let present = NationTable::from_fn(|nation| nations.common(nation).is_some());
     move |tile| {
-        game.map()[tile]
+        map[tile]
             .owner_nation
             .and_then(TileOwnerTag::nation)
             .filter(|&nation| present[nation])
@@ -362,13 +369,17 @@ mod tests {
         for (tile, owner) in TileId::all().zip([eliminated, survivor.nation(), minor.nation()]) {
             parts.map[tile].owner_nation = Some(TileOwnerTag::from_nation(owner));
         }
-        let game = GameState::from_parts(parts);
-        let owners = diplomacy_map_owners(&game);
+        let game = parts.with_loaded_stacks();
+        let owners = diplomacy_map_owners(&game.map, &game.nations);
         let picture = compose_diplomacy_map(|tile| {
             owners(tile).map_or(TileInk::Empty, |_| TileInk::Fill(0x16))
         });
         let hit = |x: f32| {
-            nation_at_normalized(&game, Vec2::new(x / DIPLOMACY_MAP_WIDTH as f32 - 0.5, -0.5))
+            nation_at_normalized(
+                Vec2::new(x / DIPLOMACY_MAP_WIDTH as f32 - 0.5, -0.5),
+                &game.map,
+                &game.nations,
+            )
         };
         assert_eq!(picture.pixels[0], OFF_MAP);
         assert_eq!(hit(0.5), None);

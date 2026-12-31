@@ -2,11 +2,11 @@ use super::GamePreferences;
 use super::strategic_map::StrategicView;
 use crate::AppState;
 use bevy::ecs::query::QueryFilter;
-use bevy::ecs::system::SystemParam;
+use bevy::ecs::system::{ReadOnlySystemParam, StaticSystemParam, SystemParam, SystemParamItem};
 use bevy::prelude::*;
 use imperialism_core::{
-    GameData, GameState, MajorNationId, PhaseCode, TileId, TurnAnswer, TurnOptions, TurnStop,
-    capital_selection_view_origin,
+    GameData, GameSnapshot, MajorNationId, PhaseCode, TileId, TurnAnswer, TurnState, TurnStop,
+    begin_campaign, capital_selection_view_origin,
 };
 use imperialism_formats::{CityWindowLayout, HelpIndex, LoadedGame};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -35,22 +35,57 @@ pub(super) fn clock_seed() -> u32 {
 #[derive(Resource)]
 pub(crate) struct GameCatalog(pub GameData);
 
-/// Redraw condition for a view of the game: the game changed or a view matches
-/// `F`. Bevy evaluates it every frame, even when another condition skips the
+/// Whether one of the resources `R` of the game changed.
+pub(super) fn game_changed<R: GameParts>(game: StaticSystemParam<R::Param>) -> bool {
+    R::changed(&game)
+}
+
+/// Redraw condition for a view of the game: one of the resources `R` that it
+/// shows changed, or a view matches `F`. Bevy evaluates it every frame, even when another condition skips the
 /// system. Pair it with the screen's state, whose views are new on each entry.
 /// A system also held back by a modal must check its inputs itself, or it would
 /// miss what changed in the meantime.
-pub(super) fn game_or_view_changed<F: QueryFilter + 'static>(
-    session: Option<Res<GameState>>,
+pub(super) fn game_or_view_changed<R: GameParts, F: QueryFilter + 'static>(
+    game: StaticSystemParam<R::Param>,
     views: Query<(), F>,
 ) -> bool {
-    session.is_some_and(|session| session.is_changed()) || !views.is_empty()
+    R::changed(&game) || !views.is_empty()
 }
+
+/// The resources of the game that a view shows. None exist before a game starts.
+pub(super) trait GameParts {
+    type Param: ReadOnlySystemParam + 'static;
+
+    fn changed(parts: &SystemParamItem<Self::Param>) -> bool;
+}
+
+macro_rules! game_parts {
+    ($($part:ident)+) => {
+        impl<$($part: Resource),+> GameParts for ($($part,)+) {
+            type Param = ($(Option<Res<'static, $part>>,)+);
+
+            #[expect(non_snake_case)]
+            fn changed(($($part,)+): &SystemParamItem<Self::Param>) -> bool {
+                false $(|| $part.as_ref().is_some_and(|part| part.is_changed()))+
+            }
+        }
+    };
+}
+
+game_parts!(A);
+game_parts!(A B);
+game_parts!(A B C);
+game_parts!(A B C D);
+game_parts!(A B C D E);
+game_parts!(A B C D E G);
+game_parts!(A B C D E G H);
+game_parts!(A B C D E G H I);
+game_parts!(A B C D E G H I J);
 
 /// Preferences and Load can be opened from either menu. Only the flag
 /// menu has a running game to return to.
-pub(super) fn menu_destination(session: Option<&GameState>) -> AppState {
-    if session.is_some() {
+pub(super) fn menu_destination(game: Option<Res<TurnState>>) -> AppState {
+    if game.is_some() {
         AppState::StrategicMap
     } else {
         AppState::MainMenu
@@ -67,8 +102,8 @@ pub(crate) struct Briefings(pub HelpIndex);
 
 /// Saves and optional reports can resume one of the two interactive map phases.
 /// Reports encountered during turn processing must instead resume their continuation.
-pub(super) fn player_map(game: &GameState) -> Option<AppState> {
-    match game.turn().phase() {
+pub(super) fn player_map(turn: &TurnState) -> Option<AppState> {
+    match turn.phase() {
         PhaseCode::STRATEGIC_MAP => Some(AppState::StrategicMap),
         PhaseCode::CAPITAL_SELECTION => Some(AppState::CitySite),
         _ => None,
@@ -80,7 +115,7 @@ pub(crate) fn restore_game(
     catalog: Res<GameCatalog>,
     mut commands: Commands,
 ) {
-    loaded.game.set_game_data(catalog.0.clone());
+    loaded.game.data = catalog.0.clone();
     commands.run_system_cached_with(install_session, loaded);
 }
 
@@ -91,10 +126,10 @@ fn install_session(
 ) {
     commands.run_system_cached_with(
         super::retail::select_map_art,
-        loaded.game.turn().selected_asset_set,
+        loaded.game.turn.selected_asset_set,
     );
     preferences.restore_settings(loaded.settings);
-    commands.insert_resource(loaded.game);
+    commands.queue(|world: &mut World| loaded.game.install(world));
     commands.insert_resource(StrategicView::Detailed {
         origin: loaded.map_view_origin,
     });
@@ -103,7 +138,7 @@ fn install_session(
 }
 
 #[cfg(test)]
-pub(crate) fn insert_game_session_world(world: &mut World, game: GameState) {
+pub(crate) fn insert_game_session_world(world: &mut World, game: GameSnapshot) {
     world.init_resource::<GamePreferences>();
     world
         .run_system_cached_with(new_session, (game, TileId::new(1)))
@@ -112,20 +147,20 @@ pub(crate) fn insert_game_session_world(world: &mut World, game: GameState) {
 
 pub(crate) fn remove_game_session(commands: &mut Commands) {
     commands.run_system_cached_with(super::retail::select_map_art, 0);
-    commands.remove_resource::<GameState>();
+    commands.queue(GameSnapshot::remove);
     commands.remove_resource::<StrategicView>();
     commands.remove_resource::<CityWindows>();
     commands.insert_resource(Briefings::default());
 }
 
 fn new_session(
-    In((game, map_view_origin)): In<(GameState, TileId)>,
+    In((game, map_view_origin)): In<(GameSnapshot, TileId)>,
     retail: Option<Res<crate::RetailAssetsResource>>,
     mut commands: Commands,
 ) {
     // TSimMgr::SetDifficultyLevel runs for both random and scenario starts.
     let settings = imperialism_formats::SavedSettings {
-        automatic_help: Some(game.turn().difficulty == imperialism_core::Difficulty::Introductory),
+        automatic_help: Some(game.turn.difficulty == imperialism_core::Difficulty::Introductory),
         language_code: retail.map_or_else(
             || imperialism_formats::SavedSettings::default().language_code,
             |retail| retail.assets().language_code(),
@@ -147,24 +182,20 @@ fn new_session(
 /// its resulting stop always use the same session, including for repeated prompts.
 #[derive(SystemParam)]
 pub(super) struct TurnResponse<'w, 's> {
-    session: ResMut<'w, GameState>,
+    turn: Option<Res<'w, TurnState>>,
     navigation: TurnNavigation<'w, 's>,
 }
 
 impl TurnResponse<'_, '_> {
-    pub(super) fn game(&self) -> &GameState {
-        &self.session
-    }
-
     pub(super) fn answer(mut self, answer: TurnAnswer) {
         if self.navigation.transition_pending() {
             return;
         }
-        self.navigation.answer(&mut self.session, answer);
+        self.navigation.answer(answer);
     }
 
     pub(super) fn close_report(mut self, answer: TurnAnswer) {
-        if let Some(map) = player_map(self.game()) {
+        if let Some(map) = self.turn.as_deref().and_then(player_map) {
             if !self.navigation.transition_pending() {
                 self.navigation.enter(map);
             }
@@ -172,6 +203,26 @@ impl TurnResponse<'_, '_> {
             self.answer(answer);
         }
     }
+}
+
+/// Only the first answer reaches the stop that the current screen shows.
+fn answer_turn(In(answer): In<TurnAnswer>, world: &mut World) {
+    if !matches!(
+        world.resource::<NextState<AppState>>(),
+        NextState::Unchanged
+    ) {
+        return;
+    }
+    let options = world.resource::<GamePreferences>().turn_options();
+    let stop = imperialism_core::answer(answer, options, world)
+        .expect("a screen answers the stop it shows");
+    world
+        .run_system_cached_with(present_stop, stop)
+        .expect("navigation needs only resources");
+}
+
+pub(super) fn present_stop(In(stop): In<TurnStop>, mut navigation: TurnNavigation) {
+    navigation.present(stop);
 }
 
 /// Route a core continuation before scheduling any screen or playing its music.
@@ -189,13 +240,13 @@ impl TurnNavigation<'_, '_> {
         !matches!(*self.next, NextState::Unchanged)
     }
 
-    pub(super) fn start_game(&mut self, mut game: GameState, catalog: &GameCatalog) {
-        game.set_game_data(catalog.0.clone());
-        let nation = MajorNationId::from_nation(game.turn().active_nation)
+    pub(super) fn start_game(&mut self, mut game: GameSnapshot, catalog: &GameCatalog) {
+        game.data = catalog.0.clone();
+        let nation = MajorNationId::from_nation(game.turn.active_nation)
             .expect("a new game starts with the human major nation");
-        let stop = game.begin_campaign(self.preferences.turn_options());
+        let stop = game.run(|world| begin_campaign(self.preferences.turn_options(), world));
         let origin = if stop == TurnStop::CapitalSite {
-            capital_selection_view_origin(game.map(), nation)
+            capital_selection_view_origin(&game.map, nation)
         } else {
             TileId::new(1)
         };
@@ -205,16 +256,8 @@ impl TurnNavigation<'_, '_> {
     }
 
     /// Answer the stop that the current screen shows, and go to the next one.
-    pub(super) fn answer(&mut self, game: &mut GameState, answer: TurnAnswer) {
-        let stop = game
-            .answer(answer, self.turn_options())
-            .expect("a screen answers the stop it shows");
-        self.present(stop);
-    }
-
-    /// For the battle actions, which can finish a battle and resume the turn.
-    pub(super) fn turn_options(&self) -> TurnOptions {
-        self.preferences.turn_options()
+    pub(super) fn answer(&mut self, answer: TurnAnswer) {
+        self.commands.run_system_cached_with(answer_turn, answer);
     }
 
     /// Go where the turn stopped. A battlefield can finish its animation first.
@@ -296,7 +339,7 @@ mod tests {
         help_index.mark_shown(0x1a0a, parts.turn.active_nation);
         LoadedGame {
             settings: SavedSettings::default(),
-            game: GameState::from_parts(parts),
+            game: parts.with_loaded_stacks(),
             map_view_origin: TileId::new(origin),
             city_windows,
             help_index,
@@ -304,7 +347,7 @@ mod tests {
     }
 
     type SessionState = (
-        Option<GameState>,
+        Option<GameSnapshot>,
         Option<StrategicView>,
         Option<CityWindowLayout>,
         HelpIndex,
@@ -327,7 +370,9 @@ mod tests {
         let mut owned = world.query::<&DespawnOnExit<AppState>>();
         assert!(owned.iter(world).all(|owner| owner.0 == screen));
         (
-            world.get_resource::<GameState>().cloned(),
+            world
+                .contains_resource::<TurnState>()
+                .then(|| GameSnapshot::capture(world)),
             world.get_resource::<StrategicView>().copied(),
             world.get_resource::<CityWindows>().map(|windows| windows.0),
             world.resource::<Briefings>().0.clone(),

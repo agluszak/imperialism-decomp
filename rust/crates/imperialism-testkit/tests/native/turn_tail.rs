@@ -4,13 +4,12 @@ use super::NationCase;
 use imperialism_core::*;
 
 native!(great_power_pressure_human_debt, |state, (): ()| {
-    state
-        .do_great_power_pressure_phase()
+    do_great_power_pressure_phase(&state.turn, &state.market, &mut state.nations)
         .contains(&DebtNotice::Bankruptcy)
 });
 
 native!(great_power_pressure_forced_sale, |state, (): ()| {
-    let notices = state.do_great_power_pressure_phase();
+    let notices = do_great_power_pressure_phase(&state.turn, &state.market, &mut state.nations);
     assert_eq!(notices.front(), Some(&DebtNotice::ForcedSale));
     let Some(DebtNotice::Sale { proceeds, sold }) = notices.get(1) else {
         panic!("missing forced-sale report");
@@ -21,50 +20,77 @@ native!(great_power_pressure_forced_sale, |state, (): ()| {
 });
 
 native!(great_power_pressure_bankruptcy, |state, (): ()| {
-    let notices = state.do_great_power_pressure_phase();
+    let notices = do_great_power_pressure_phase(&state.turn, &state.market, &mut state.nations);
     assert_eq!(notices, [DebtNotice::Bankruptcy]);
     notices.contains(&DebtNotice::Bankruptcy)
 });
 
 native!(great_power_pressure_ai_noop, |state, case: NationCase| {
-    state
-        .update_great_power_pressure(case.nation)
+    update_great_power_pressure(case.nation, &state.turn, &state.market, &mut state.nations)
         .contains(&DebtNotice::Bankruptcy)
 });
 
 native!(season_advance_clears_status_flags, |state, (): ()| {
-    state.advance_season_phase();
+    advance_season_phase(&mut state.turn);
 });
 
 native!(turn_alerts_skip_first_economic_turn, |state, (): ()| {
-    !state.show_turn_alerts(true).is_empty()
+    !show_turn_alerts(
+        true,
+        &mut state.turn,
+        &state.map,
+        &state.ocean,
+        &state.technology,
+        &state.diplomacy,
+        &state.nations,
+        &state.military_units,
+        &state.navy,
+    )
+    .is_empty()
 });
 
 native!(turn_alerts_later_turn, |state, (): ()| {
-    state
-        .show_turn_alerts(true)
-        .into_iter()
-        .map(|alert| match alert {
-            TurnAlert::LandCapitolThreatened => 0x29,
-            TurnAlert::NavalCapitolThreatened => 0x2b,
-            TurnAlert::Treasury { prompt_code } => prompt_code,
-            TurnAlert::CommodityShortage => 0x47,
-            TurnAlert::TransportShortage => 0x23,
-            TurnAlert::Starvation => 0x21,
-        })
-        .collect::<Vec<i16>>()
+    show_turn_alerts(
+        true,
+        &mut state.turn,
+        &state.map,
+        &state.ocean,
+        &state.technology,
+        &state.diplomacy,
+        &state.nations,
+        &state.military_units,
+        &state.navy,
+    )
+    .into_iter()
+    .map(|alert| match alert {
+        TurnAlert::LandCapitolThreatened => 0x29,
+        TurnAlert::NavalCapitolThreatened => 0x2b,
+        TurnAlert::Treasury { prompt_code } => prompt_code,
+        TurnAlert::CommodityShortage => 0x47,
+        TurnAlert::TransportShortage => 0x23,
+        TurnAlert::Starvation => 0x21,
+    })
+    .collect::<Vec<i16>>()
 });
 
 native!(diplomacy_offer_gate, |state, (): ()| {
-    state.diplomacy_offer_gate()
+    imperialism_core::diplomacy_offer_gate(&state.turn, &state.nations, &state.battle_reports)
 });
 
 native!(quarter_gate_off_decade, |state, (): ()| {
-    state.quarter_gate() == QuarterGateResult::DecadeCinematic
+    quarter_gate(&mut state.turn, &state.diplomacy) == QuarterGateResult::DecadeCinematic
 });
 
 native!(return_to_map_clears_notice_queues, |state, (): ()| {
-    state.return_to_map();
+    return_to_map(
+        &mut state.turn,
+        &mut state.map,
+        &state.ocean,
+        &state.nations,
+        &state.navy,
+        &mut state.news,
+        &mut state.pending,
+    );
 });
 
 native!(
@@ -73,25 +99,28 @@ native!(
         newspaper_pending_status
     ],
     |state, (): ()| {
-        state.mark_all_pending_status_flags_handled();
+        mark_all_pending_status_flags_handled(&state.technology, &mut state.nations);
     }
 );
 
 native!(opening_civilian_grant, |state, (): ()| {
-    let nation = MajorNationId::from_nation(state.turn().active_nation)
+    let nation = MajorNationId::from_nation(state.turn.active_nation)
         .expect("active nation is a great power");
-    state.grant_opening_civilians_for_nation(nation);
+    state.run(|world| grant_opening_civilians_for_nation(nation, world));
 });
 
 native!(opening_home_city_setup, |state, (): ()| {
     for index in 0..MajorNationId::COUNT {
-        state.finalize_home_city_setup(MajorNationId::new(index));
+        state.run(|world| finalize_home_city_setup(MajorNationId::new(index), world));
     }
 });
 
 native!(
     elimination_phase_with_landed_great_powers,
     |state, (): ()| {
-        assert_eq!(state.do_elimination_phase(), EliminationOutcome::Continue);
+        assert_eq!(
+            state.run(do_elimination_phase),
+            EliminationOutcome::Continue
+        );
     }
 );

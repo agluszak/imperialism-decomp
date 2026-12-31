@@ -12,7 +12,7 @@ fn parse_fixture(bytes: &[u8]) -> LegacySaveV62 {
     LegacySaveV62::parse(bytes).expect("complete retail save fixture")
 }
 
-fn export_fixture(source: &LegacySaveV62, game: &GameState) -> LegacySaveV62 {
+fn export_fixture(source: &LegacySaveV62, game: &GameSnapshot) -> LegacySaveV62 {
     LegacySaveV62::from_game_state(
         game,
         source.map_view_origin(),
@@ -66,11 +66,11 @@ fn game_context() -> RngState {
 
 // A second load constructs the same units again, then restores their IDs.
 // Keep comparing the entire game, including the advanced allocator.
-fn expected_after_reload(source: &LegacySaveV62) -> GameState {
+fn expected_after_reload(source: &LegacySaveV62) -> GameSnapshot {
     let mut parts = source.game_state_parts(game_context()).unwrap();
     let units = parts.military_units.len() + parts.civilian_units.len();
     parts.unit_ids = UnitIdAllocator::from_retail(parts.unit_ids.current() + units as i32);
-    GameState::from_parts(parts)
+    parts.with_loaded_stacks()
 }
 
 #[test]
@@ -113,9 +113,9 @@ fn saves_write_the_live_unit_counter_and_each_load_advances_it() {
     };
     assert_eq!(counter(RETAIL_FIXTURE), 475);
     let mut session = load_game_from_bytes(RETAIL_FIXTURE, game_context()).unwrap();
-    assert_eq!(session.game.military_units().len(), 461);
-    assert_eq!(session.game.civilian_units().len(), 14);
-    assert_eq!(session.game.unit_ids().current(), 950);
+    assert_eq!(session.game.military_units.entries().len(), 461);
+    assert_eq!(session.game.civilian_units.entries().len(), 14);
+    assert_eq!(session.game.unit_ids.current(), 950);
 
     for (slot, saved, loaded) in [
         (SaveSlot::Numbered(0), 950, 1_425),
@@ -131,18 +131,19 @@ fn saves_write_the_live_unit_counter_and_each_load_advances_it() {
             slot,
         );
         assert_eq!(counter(&bytes), saved);
-        assert_eq!(session.game.unit_ids().current(), saved);
+        assert_eq!(session.game.unit_ids.current(), saved);
         session = load_game_from_bytes(&bytes, game_context()).unwrap();
-        assert_eq!(session.game.unit_ids().current(), loaded);
+        assert_eq!(session.game.unit_ids.current(), loaded);
     }
 
-    session
-        .game
-        .produce_civilian_recruits(MajorNationId::new(0), CivilianUnitKind::Engineer, 1);
+    session.game.run(|world| {
+        produce_civilian_recruits(MajorNationId::new(0), CivilianUnitKind::Engineer, 1, world)
+    });
     assert!(
         session
             .game
-            .civilian_unit(CivilianUnitId::from_serialized(1_901))
+            .civilian_units
+            .get(&CivilianUnitId::from_serialized(1_901))
             .is_some()
     );
 }
@@ -158,7 +159,7 @@ fn malformed_preview_difficulty_keeps_the_slot_and_uses_the_simulation_value() {
     assert_eq!(header.preview.unwrap().difficulty(), None);
     let loaded = load_game_from_bytes(&bytes, game_context()).unwrap();
     assert_eq!(
-        loaded.game.turn().difficulty.retail(),
+        loaded.game.turn.difficulty.retail(),
         save.simulation.difficulty
     );
 }
@@ -561,7 +562,7 @@ fn retail_manual_and_autosave_phases_resume_on_the_strategic_map() {
 
         let loaded = load_game_from_bytes(&save.to_bytes(), game_context()).unwrap();
 
-        assert_eq!(loaded.game.turn().phase(), PhaseCode::STRATEGIC_MAP);
+        assert_eq!(loaded.game.turn.phase(), PhaseCode::STRATEGIC_MAP);
     }
 }
 
@@ -697,7 +698,7 @@ fn attack_and_naval_missions_retain_their_archive_classes_and_payloads() {
         beachhead: Some(navy),
     };
 
-    let bytes = export_fixture(&source, &GameState::from_parts(parts)).to_bytes();
+    let bytes = export_fixture(&source, &parts.with_loaded_stacks()).to_bytes();
     for class in [
         "TAttackProvinceMission",
         "TInvadeMission",
@@ -722,7 +723,7 @@ fn turn_flow_status_flags_project_and_persist_through_v62() {
     let mut retail = parse_fixture(RETAIL_FIXTURE);
     retail.simulation.turn_flow_status_flags = 0x1051;
     let state = retail.game_state(game_context()).unwrap();
-    assert_eq!(state.turn().turn_flow_status_flags, 0x1051);
+    assert_eq!(state.turn.turn_flow_status_flags, 0x1051);
 
     let written = export_fixture(&retail, &state);
     assert_eq!(written.simulation.turn_flow_status_flags, 0x1051);
@@ -974,11 +975,11 @@ fn reads_phase_six_inputs_from_their_exact_v62_offsets() {
 
     let save = parse_fixture(&bytes);
     let state = save.game_state(game_context()).unwrap();
-    assert_eq!(state.turn().diplomacy_year_term_raw, -1234);
-    assert!(state.technology().industry_enabled_by_slot[IndustryCapabilitySlot::Armory]);
-    assert!(state.technology().industry_enabled_by_slot[IndustryCapabilitySlot::PowerPlant]);
+    assert_eq!(state.turn.diplomacy_year_term_raw, -1234);
+    assert!(state.technology.industry_enabled_by_slot[IndustryCapabilitySlot::Armory]);
+    assert!(state.technology.industry_enabled_by_slot[IndustryCapabilitySlot::PowerPlant]);
     assert_eq!(
-        state.market().rows[TradeCommodity::Oil].maximum_offer_by_nation[NationId::new(22)],
+        state.market.rows[TradeCommodity::Oil].maximum_offer_by_nation[NationId::new(22)],
         321
     );
 }
@@ -1061,8 +1062,8 @@ fn technology_round_trip_preserves_independent_university_and_industry_rows() {
         [usize::from(IndustryCapabilitySlot::PowerPlant.retail())] = 1;
 
     let parts = save.game_state_parts(game_context()).unwrap();
-    let game = GameState::from_parts(parts);
-    let technology = game.technology();
+    let game = parts.with_loaded_stacks();
+    let technology = &game.technology;
     assert_eq!(technology.fort_level_cap(nation), FortLevel::Two);
     assert!(!technology.researched(nation, Technology::OilDrilling));
     let university = &technology.university_by_nation[nation];
@@ -1077,7 +1078,7 @@ fn technology_round_trip_preserves_independent_university_and_industry_rows() {
     let loaded = parse_fixture(&written.to_bytes())
         .game_state(game_context())
         .unwrap();
-    assert_eq!(loaded.technology(), technology);
+    assert_eq!(&loaded.technology, technology);
 }
 
 #[test]
@@ -1086,11 +1087,11 @@ fn projects_advanced_production_unlock_from_the_exact_v62_flag() {
     let offset = TECH_ABSOLUTE_OFFSET_V62 + TECH_GLOBAL_UNLOCK_FLAGS_OFFSET_V62;
     bytes[offset + TECH_OIL_DRILLING_ID] = 0;
     let locked = parse_fixture(&bytes).game_state(game_context()).unwrap();
-    assert!(!locked.technology().advanced_production_unlocked());
+    assert!(!locked.technology.advanced_production_unlocked());
 
     bytes[offset + TECH_OIL_DRILLING_ID] = 1;
     let unlocked = parse_fixture(&bytes).game_state(game_context()).unwrap();
-    assert!(unlocked.technology().advanced_production_unlocked());
+    assert!(unlocked.technology.advanced_production_unlocked());
 }
 
 #[test]
@@ -1100,11 +1101,11 @@ fn market_shorts_match_when_projecting_directly_or_through_bytes() {
     let row = &mut parts.market.rows[TradeCommodity::Arms];
     row.price = 32_768;
     row.offer_count = -32_769;
-    let save = export_fixture(&source, &GameState::from_parts(parts));
+    let save = export_fixture(&source, &parts.with_loaded_stacks());
     let game = save.game_state(game_context()).unwrap();
-    let row = &game.market().rows[TradeCommodity::Arms];
+    let row = &game.market.rows[TradeCommodity::Arms];
     assert_eq!((row.price, row.offer_count), (-32_768, 32_767));
-    assert_eq!(game.market(), &parse_fixture(&save.to_bytes()).market);
+    assert_eq!(&game.market, &parse_fixture(&save.to_bytes()).market);
 }
 
 #[test]
@@ -1250,7 +1251,7 @@ fn relationship_queues_round_trip_in_stable_source_order_without_rng_draws() {
     // Exercise the writer's ordering independently of the loader.
     pending.turn_events.rotate_left(1);
     pending.proposals.rotate_left(1);
-    let state = GameState::from_parts(parts);
+    let state = parts.with_loaded_stacks();
     let written = LegacySaveV62::from_game_state(
         &state,
         save.map_view_origin(),
@@ -1277,7 +1278,7 @@ fn relationship_queues_round_trip_in_stable_source_order_without_rng_draws() {
             relationship_record(0x12e, 5)
         ]
     );
-    assert_eq!(*state.rng(), rng);
+    assert_eq!(state.rng, rng);
 }
 
 #[test]
@@ -1300,7 +1301,7 @@ fn projects_exact_fixture_phase_ten_inputs_and_ocean() {
         .zip(expected_provinces)
         .enumerate()
     {
-        let major = state.nations().major(MajorNationId::new(slot as u8));
+        let major = state.nations.major(MajorNationId::new(slot as u8));
         let auto = major.auto.as_ref().unwrap();
         let targets = &auto.zone_targets;
         assert_eq!(targets.len(), 83);
@@ -1321,28 +1322,28 @@ fn projects_exact_fixture_phase_ten_inputs_and_ocean() {
         }
         assert_eq!(major.economy.army_movement_budget, 15);
     }
-    let human = state.nations().major(MajorNationId::new(6));
+    let human = state.nations.major(MajorNationId::new(6));
     assert!(human.auto.is_none());
     assert_eq!(human.economy.army_movement_budget, 15);
     for province in ProvinceId::all() {
         assert_eq!(
-            state.map().provinces[province].development_stage(),
+            state.map.provinces[province].development_stage(),
             ProvinceDevelopmentStage::None
         );
         assert!(
             MajorNationId::all()
-                .all(|nation| !state.map().provinces[province].explored_by_majors()[nation])
+                .all(|nation| !state.map.provinces[province].explored_by_majors()[nation])
         );
     }
-    assert_eq!(state.ocean().zones.len(), 83);
+    assert_eq!(state.ocean.zones.len(), 83);
     for saved in &save.ocean.zones {
-        let ZoneKind::Zone(zone) = &state.ocean().zones[saved.context_ordinal as usize] else {
+        let ZoneKind::Zone(zone) = &state.ocean.zones[saved.context_ordinal as usize] else {
             panic!("saved base zone projected as a port zone")
         };
         assert_projected_zone(zone, saved);
     }
     for saved in &save.ocean.port_zones {
-        let ZoneKind::PortZone(port) = &state.ocean().zones[saved.zone.context_ordinal as usize]
+        let ZoneKind::PortZone(port) = &state.ocean.zones[saved.zone.context_ordinal as usize]
         else {
             panic!("saved port zone projected as a base zone")
         };
@@ -1350,7 +1351,7 @@ fn projects_exact_fixture_phase_ten_inputs_and_ocean() {
         assert_eq!(port.port_tile.get(), saved.port_tile_index as u16);
         assert_eq!(port.zone.primary_neighbors.len(), 1);
         let linked = usize::from(port.zone.primary_neighbors[0].get());
-        let ZoneKind::Zone(linked_zone) = &state.ocean().zones[linked] else {
+        let ZoneKind::Zone(linked_zone) = &state.ocean.zones[linked] else {
             panic!("port zone linked to another port zone")
         };
         assert!(
@@ -1360,7 +1361,7 @@ fn projects_exact_fixture_phase_ten_inputs_and_ocean() {
         );
         let tile = usize::from(port.port_tile.get());
         assert_eq!(
-            state.map()[port.port_tile]
+            state.map[port.port_tile]
                 .former_owner_nation
                 .and_then(TileOwnerTag::nation)
                 .unwrap()
@@ -1368,9 +1369,9 @@ fn projects_exact_fixture_phase_ten_inputs_and_ocean() {
             save.map.tiles[tile].former_owner_nation as u8,
         );
     }
-    assert_eq!(state.ocean().routes.len(), save.ocean.route_segments.len());
+    assert_eq!(state.ocean.routes.len(), save.ocean.route_segments.len());
     for (route, &[start_row, start_column, end_row, end_column]) in
-        state.ocean().routes.iter().zip(&save.ocean.route_segments)
+        state.ocean.routes.iter().zip(&save.ocean.route_segments)
     {
         assert_eq!(
             *route,
@@ -1425,7 +1426,7 @@ fn interior_order_metrics_keep_retail_slots_and_big_endian_values() {
 
     let game = save.game_state(game_context()).unwrap();
     let minister = &game
-        .nations()
+        .nations
         .major(MajorNationId::new(0))
         .economy
         .interior_civilian;
@@ -1457,7 +1458,7 @@ fn retail_projection_preserves_minister_identity_and_direct_state() {
     );
     assert_eq!(
         state
-            .nations()
+            .nations
             .major(MajorNationId::new(2))
             .auto
             .as_ref()
@@ -1471,7 +1472,7 @@ fn retail_projection_preserves_minister_identity_and_direct_state() {
     );
     assert_eq!(
         state
-            .nations()
+            .nations
             .majors()
             .map(|nation| nation.economy.foreign_minister_personality)
             .collect::<Vec<_>>(),
@@ -1487,13 +1488,13 @@ fn retail_projection_preserves_minister_identity_and_direct_state() {
     );
     assert_eq!(
         state
-            .nations()
+            .nations
             .majors()
             .map(|nation| nation.economy.foreign_minister_skill_index)
             .collect::<Vec<_>>(),
         [0, 4, 0, 4, 0, 5, 0]
     );
-    assert!(state.nations().majors().enumerate().all(|(index, nation)| {
+    assert!(state.nations.majors().enumerate().all(|(index, nation)| {
         let expansions = if index < 6 {
             ExpansionOrderTable::from_array([2, 1, 2, 0, 2, 0, 0])
         } else {
@@ -1507,7 +1508,7 @@ fn retail_projection_preserves_minister_identity_and_direct_state() {
     }));
     assert_eq!(
         state
-            .nations()
+            .nations
             .majors()
             .map(|nation| nation.towns.keys().next().copied())
             .collect::<Vec<_>>(),
@@ -1515,7 +1516,7 @@ fn retail_projection_preserves_minister_identity_and_direct_state() {
     );
     assert_eq!(
         state
-            .nations()
+            .nations
             .major(MajorNationId::new(6))
             .economy
             .foreign_minister_personality,
@@ -1536,14 +1537,15 @@ fn projects_mission_holds_and_ordered_pending_development_actions() {
 
     let state = save.game_state(game_context()).unwrap();
     let held_mission_indices = state
-        .missions()
+        .missions
+        .entries()
         .enumerate()
         .filter_map(|(index, (_, mission))| mission.held.then_some(index))
         .collect::<Vec<_>>();
     assert_eq!(held_mission_indices, [62, 63, 64]);
     let interior_civilian = serde_json::to_value(
-        &*state
-            .nations()
+        &state
+            .nations
             .major(MajorNationId::new(0))
             .economy
             .interior_civilian,
@@ -1561,7 +1563,8 @@ fn projects_mission_holds_and_ordered_pending_development_actions() {
         serde_json::json!(0)
     );
     assert_eq!(
-        serde_json::to_value(state.missions().nth(62).expect("fixture mission").1).unwrap()["held"],
+        serde_json::to_value(state.missions.entries().nth(62).expect("fixture mission").1).unwrap()
+            ["held"],
         serde_json::json!(true)
     );
 }
@@ -1571,7 +1574,7 @@ fn retail_projection_preserves_country_and_province_semantics() {
     let save = parse_fixture(RETAIL_FIXTURE);
     let state = save.game_state(game_context()).unwrap();
 
-    let nation_zero = &state.nations().major(MajorNationId::new(0)).common;
+    let nation_zero = &state.nations.major(MajorNationId::new(0)).common;
     assert_eq!(nation_zero.status(), CountryStatus::Independent);
     assert_eq!(
         nation_zero.owned_regions(),
@@ -1580,7 +1583,7 @@ fn retail_projection_preserves_country_and_province_semantics() {
             .to_vec()
     );
 
-    let province_zero = &state.map().provinces[ProvinceId::new(0)];
+    let province_zero = &state.map.provinces[ProvinceId::new(0)];
     assert_eq!(province_zero.owner(), Some(NationId::new(12)));
     assert_eq!(province_zero.former_owner(), Some(NationId::new(12)));
     assert_eq!(province_zero.adjacency(), [8, 1, 17].map(ProvinceId::new));
@@ -1593,7 +1596,7 @@ fn retail_projection_preserves_country_and_province_semantics() {
     );
     assert_eq!(province_zero.city_score(), 0);
 
-    let province_seventy_nine = &state.map().provinces[ProvinceId::new(79)];
+    let province_seventy_nine = &state.map.provinces[ProvinceId::new(79)];
     assert_eq!(province_seventy_nine.owner(), Some(NationId::new(0)));
     assert_eq!(
         province_seventy_nine.adjacency(),
@@ -1610,15 +1613,35 @@ fn retail_projection_preserves_country_and_province_semantics() {
 
     for province in 120..PROVINCE_COUNT {
         assert_eq!(
-            state.map().provinces[ProvinceId::new(province as u16)],
+            state.map.provinces[ProvinceId::new(province as u16)],
             ProvinceState::default()
         );
     }
 
-    assert!(state.do_nation_territories_share_region_class(NationId::new(0), NationId::new(19)));
-    assert!(!state.do_nation_territories_share_region_class(NationId::new(0), NationId::new(1)));
-    assert!(state.are_nations_border_linked(NationId::new(0), NationId::new(19)));
-    assert!(!state.are_nations_border_linked(NationId::new(0), NationId::new(1)));
+    assert!(do_nation_territories_share_region_class(
+        NationId::new(0),
+        NationId::new(19),
+        &state.map,
+        &state.nations
+    ));
+    assert!(!do_nation_territories_share_region_class(
+        NationId::new(0),
+        NationId::new(1),
+        &state.map,
+        &state.nations
+    ));
+    assert!(are_nations_border_linked(
+        NationId::new(0),
+        NationId::new(19),
+        &state.map,
+        &state.nations
+    ));
+    assert!(!are_nations_border_linked(
+        NationId::new(0),
+        NationId::new(1),
+        &state.map,
+        &state.nations
+    ));
 }
 
 #[test]
@@ -1650,12 +1673,12 @@ fn preserves_and_projects_the_one_based_scenario_map_index() {
     let mut save = parse_fixture(RETAIL_FIXTURE);
     save.simulation.game_setup.scenario_map_index_plus_one = 1;
     assert_eq!(
-        save.game_state(game_context()).unwrap().turn().scenario_map,
+        save.game_state(game_context()).unwrap().turn.scenario_map,
         Some(ScenarioMapId::new(0))
     );
     save.simulation.game_setup.scenario_map_index_plus_one = -1;
     assert_eq!(
-        save.game_state(game_context()).unwrap().turn().scenario_map,
+        save.game_state(game_context()).unwrap().turn.scenario_map,
         None
     );
 }
@@ -1671,7 +1694,7 @@ fn semantic_projection_preserves_inactive_pending_action_payload() {
     let state = save.game_state(game_context()).unwrap();
     assert_eq!(
         state
-            .nations()
+            .nations
             .majors()
             .next()
             .unwrap()
@@ -1692,7 +1715,7 @@ fn navy_growth_handled_reward_levels_round_trip_through_retail_save() {
 
     let state = save.game_state(game_context()).unwrap();
     let pending = state
-        .nations()
+        .nations
         .major(MajorNationId::new(0))
         .economy
         .pending_actions[PendingActionKind::NavyGrowthReward];
@@ -1713,7 +1736,7 @@ fn navy_growth_handled_reward_levels_round_trip_through_retail_save() {
         load_game_from_bytes(&bytes, game_context()).expect("rust-written save loads");
     let pending = round_tripped
         .game
-        .nations()
+        .nations
         .major(MajorNationId::new(0))
         .economy
         .pending_actions[PendingActionKind::NavyGrowthReward];
@@ -1729,7 +1752,7 @@ fn navy_growth_handled_reward_levels_round_trip_through_retail_save() {
         .pending_action_payload_by_action[action] = 6;
     let level_six = save.game_state(game_context()).unwrap();
     let pending = level_six
-        .nations()
+        .nations
         .major(MajorNationId::new(0))
         .economy
         .pending_actions[PendingActionKind::NavyGrowthReward];
@@ -1756,11 +1779,7 @@ fn deal_book_projection_reconstructs_retail_sorted_load_order() {
 
     let state = save.game_state(game_context()).unwrap();
     assert_eq!(
-        state
-            .nations()
-            .major(MajorNationId::new(0))
-            .economy
-            .deal_book[TradeCommodity::Cotton],
+        state.nations.major(MajorNationId::new(0)).economy.deal_book[TradeCommodity::Cotton],
         vec![
             TradeDealBookEntry {
                 kind: DealBookEntryKind::Accept,
@@ -1834,8 +1853,10 @@ fn reload_preserves_each_nations_unit_order_and_first_idle_civilian() {
     // and append recruits to an earlier nation's roster after the other nations.
     parts.civilian_units.swap_indices(0, 1);
     parts.military_units.swap_indices(0, 1);
-    let mut game = GameState::from_parts(parts);
-    game.produce_civilian_recruits(MajorNationId::new(0), CivilianUnitKind::Engineer, 2);
+    let mut game = parts.with_loaded_stacks();
+    game.run(|world| {
+        produce_civilian_recruits(MajorNationId::new(0), CivilianUnitKind::Engineer, 2, world)
+    });
     let bytes = write_game_state(
         &game,
         TileId::new(1),
@@ -1847,16 +1868,18 @@ fn reload_preserves_each_nations_unit_order_and_first_idle_civilian() {
     );
     let reloaded = load_game_from_bytes(&bytes, game_context()).unwrap().game;
     for nation in NationId::all() {
-        let civilians = |state: &GameState| {
+        let civilians = |state: &GameSnapshot| {
             state
-                .civilian_units()
+                .civilian_units
+                .entries()
                 .filter(|(_, unit)| unit.nation() == nation)
                 .map(|(id, _)| id)
                 .collect::<Vec<_>>()
         };
-        let military = |state: &GameState| {
+        let military = |state: &GameSnapshot| {
             state
-                .military_units()
+                .military_units
+                .entries()
                 .filter(|(_, unit)| unit.nation() == nation)
                 .map(|(id, _)| id)
                 .collect::<Vec<_>>()
@@ -1864,8 +1887,8 @@ fn reload_preserves_each_nations_unit_order_and_first_idle_civilian() {
         assert_eq!(civilians(&game), civilians(&reloaded));
         assert_eq!(military(&game), military(&reloaded));
         assert_eq!(
-            game.first_idle_civilian(nation),
-            reloaded.first_idle_civilian(nation)
+            first_idle_civilian(nation, &game.civilian_units),
+            first_idle_civilian(nation, &reloaded.civilian_units)
         );
     }
 }
@@ -1897,7 +1920,7 @@ fn full_width_western_town_name_survives_load_and_resave() {
                 .any(|field| field == b"123456789012345\xe9")
         );
         let session = load_game_from_bytes(&bytes, game_context()).unwrap();
-        let town = &session.game.nations().major(MajorNationId::new(0)).towns[&TileId::new(42)];
+        let town = &session.game.nations.major(MajorNationId::new(0)).towns[&TileId::new(42)];
         assert_eq!(town.name, name);
         bytes = write_game_state(
             &session.game,
@@ -1985,7 +2008,7 @@ fn merchant_report_rows_keep_their_ship_or_commodity_identity_on_load() {
         }),
     }];
     let loaded = load_game_from_bytes(&save.to_bytes(), game_context()).unwrap();
-    let sides = &loaded.game.battle_reports()[0].sides;
+    let sides = &loaded.game.battle_reports[0].sides;
     assert_eq!(
         sides[BattleReportSideSlot::Left].children[0].kind,
         BattleReportUnitKind::Ship(ShipType::Frigate)
@@ -2035,7 +2058,7 @@ fn retained_battle_report_sides_keep_captions_through_load_and_resave() {
     ];
     let loaded = load_game_from_bytes(&save.to_bytes(), game_context()).unwrap();
     let game = loaded.game;
-    let [report] = game.battle_reports() else {
+    let [report] = game.battle_reports.as_slice() else {
         panic!("one supported report");
     };
     assert_eq!(
@@ -2069,17 +2092,16 @@ fn retained_battle_report_sides_keep_captions_through_load_and_resave() {
     let loaded = load_game_from_bytes(&bytes, game_context()).expect("rust-written save loads");
 
     assert_eq!(loaded.game, expected_after_reload(&save));
-    assert_eq!(loaded.game.battle_reports(), game.battle_reports());
+    assert_eq!(&loaded.game.battle_reports, &game.battle_reports);
 }
 
 #[test]
 fn cached_overlay_anchor_round_trips_through_save_and_load() {
     let save = parse_fixture(RETAIL_FIXTURE);
     let parts = save.game_state_parts(game_context()).unwrap();
-    let mut game = GameState::from_parts(parts);
+    let mut game = parts.with_loaded_stacks();
     let nation = NationId::new(0);
-    let anchor = game
-        .overlay_anchor_for_nation(nation)
+    let anchor = overlay_anchor_for_nation(nation, &game.map, &mut game.nations)
         .expect("the active nation has an overlay anchor");
     let bytes = LegacySaveV62::from_game_state(
         &game,
@@ -2092,7 +2114,7 @@ fn cached_overlay_anchor_round_trips_through_save_and_load() {
     .to_bytes();
     let loaded = load_game_from_bytes(&bytes, game_context()).expect("rust-written save loads");
     assert_eq!(
-        loaded.game.nations().overlay_anchor_tile(nation),
+        loaded.game.nations.overlay_anchor_tile(nation),
         Some(anchor)
     );
 }
@@ -2108,8 +2130,8 @@ fn eliminated_major_slot_stays_absent_through_save_and_load() {
     let state = parse_fixture(&save.to_bytes())
         .game_state(game_context())
         .unwrap();
-    assert!(!state.nations().major_is_present(eliminated));
-    assert!(state.nations().major_is_present(MajorNationId::new(1)));
+    assert!(!state.nations.major_is_present(eliminated));
+    assert!(state.nations.major_is_present(MajorNationId::new(1)));
 
     let bytes = LegacySaveV62::from_game_state(
         &state,
@@ -2121,7 +2143,7 @@ fn eliminated_major_slot_stays_absent_through_save_and_load() {
     )
     .to_bytes();
     let round_tripped = parse_fixture(&bytes).game_state(game_context()).unwrap();
-    assert!(!round_tripped.nations().major_is_present(eliminated));
+    assert!(!round_tripped.nations.major_is_present(eliminated));
 }
 
 #[test]
@@ -2148,7 +2170,7 @@ fn protectorate_keeps_its_slot_without_city_or_ministers_after_an_elimination() 
     power.post_city.civilian_units.clear();
 
     let loaded = load_game_from_bytes(&save.to_bytes(), game_context()).unwrap();
-    let nations = loaded.game.nations();
+    let nations = &loaded.game.nations;
     assert!(!nations.major_is_present(eliminated));
     let subject = nations.major(protectorate);
     assert_eq!(
@@ -2198,8 +2220,8 @@ fn eliminated_minor_slot_stays_absent_through_save_and_load() {
     let state = parse_fixture(&save.to_bytes())
         .game_state(game_context())
         .unwrap();
-    assert!(state.nations().minor(eliminated).is_none());
-    assert!(state.nations().minor(MinorNationId::new(8)).is_some());
+    assert!(state.nations.minor(eliminated).is_none());
+    assert!(state.nations.minor(MinorNationId::new(8)).is_some());
 
     let bytes = LegacySaveV62::from_game_state(
         &state,
@@ -2211,13 +2233,8 @@ fn eliminated_minor_slot_stays_absent_through_save_and_load() {
     )
     .to_bytes();
     let round_tripped = parse_fixture(&bytes).game_state(game_context()).unwrap();
-    assert!(round_tripped.nations().minor(eliminated).is_none());
-    assert!(
-        round_tripped
-            .nations()
-            .minor(MinorNationId::new(8))
-            .is_some()
-    );
+    assert!(round_tripped.nations.minor(eliminated).is_none());
+    assert!(round_tripped.nations.minor(MinorNationId::new(8)).is_some());
 }
 
 #[test]
@@ -2225,7 +2242,7 @@ fn slot_headers_use_elapsed_years_and_standalone_session_word() {
     let source = parse_fixture(RETAIL_FIXTURE);
     let mut parts = source.game_state_parts(game_context()).unwrap();
     parts.turn.economic_turn = 43;
-    let state = GameState::from_parts(parts);
+    let state = parts.with_loaded_stacks();
     for (slot, phase, mode) in [
         (SaveSlot::Numbered(7), 4, 0x6f),
         (SaveSlot::Autosave, 0x12, 0xf),
@@ -2260,17 +2277,19 @@ fn slot_headers_use_elapsed_years_and_standalone_session_word() {
         assert_eq!(save.simulation.turn_state_code, phase);
         assert_eq!(save.simulation.mode, mode);
         let loaded = load_game_from_bytes(&bytes, game_context()).unwrap();
-        assert_eq!(loaded.game.turn().phase(), PhaseCode::STRATEGIC_MAP);
-        assert_eq!(loaded.game.turn().economic_turn, 43);
+        assert_eq!(loaded.game.turn.phase(), PhaseCode::STRATEGIC_MAP);
+        assert_eq!(loaded.game.turn.economic_turn, 43);
     }
 }
 
 #[test]
 fn management_visits_and_advice_history_survive_a_v62_save() {
     let mut session = load_game_from_bytes(RETAIL_FIXTURE, game_context()).unwrap();
-    session
-        .game
-        .visit_management_screen(ManagementScreen::Diplomacy);
+    visit_management_screen(
+        ManagementScreen::Diplomacy,
+        &mut session.game.turn,
+        &mut session.game.diplomacy,
+    );
     session.settings = SavedSettings {
         language_code: u32::from_le_bytes(*b"fra\0"),
         automatic_help: Some(true),
@@ -2291,8 +2310,8 @@ fn management_visits_and_advice_history_survive_a_v62_save() {
     .to_bytes();
     let mut reloaded = load_game_from_bytes(&bytes, game_context()).unwrap();
     assert_eq!(
-        reloaded.game.diplomacy().last_diplomatic_effort_turn,
-        session.game.turn().economic_turn as i16
+        reloaded.game.diplomacy.last_diplomatic_effort_turn,
+        session.game.turn.economic_turn as i16
     );
     assert_eq!(reloaded.help_index, *history);
     assert_eq!(reloaded.settings, session.settings);

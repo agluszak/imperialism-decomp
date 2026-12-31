@@ -9,7 +9,7 @@ use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 #[cfg(test)]
 use bevy::ui_widgets::Activate;
-use imperialism_core::GameState;
+use imperialism_core::{TurnContinuation, current_technology_report};
 
 pub(crate) struct TechnologyAdvancePlugin;
 
@@ -51,15 +51,13 @@ fn bind_technology_advance(
 }
 
 fn render_technology_advance(
-    session: Res<GameState>,
+    continuation: Res<TurnContinuation>,
     scene: Single<&generated::Tech2200>,
     mut assets: RetailUiAssets,
     mut pictures: Query<&mut ImageNode>,
     mut texts: Query<&mut Text>,
 ) {
-    let tech = session
-        .current_technology_report()
-        .expect("technology report continuation");
+    let tech = current_technology_report(&continuation).expect("technology report continuation");
     let picture = assets.picture(tech.status_picture());
     let status = assets.string(tech.name_string());
     let prefix = assets.string(tech.description_string());
@@ -84,7 +82,8 @@ mod tests {
     use crate::ui::test_support::OPTIONS;
     use crate::ui::{self, test_support};
     use imperialism_core::{
-        GameState, MajorNationId, Technology, TechnologyResearchStatus, TurnContinuation,
+        GameSnapshot, MajorNationId, Technology, TechnologyResearchStatus, TurnContinuation,
+        answer, resume_retail_save_on_strategic_map,
     };
 
     #[test]
@@ -95,8 +94,8 @@ mod tests {
         parts.continuation = TurnContinuation::TechnologyReport(Technology::SeedDrill);
         parts.technology.research_status_by_nation[nation][Technology::CottonGin] =
             TechnologyResearchStatus::Pending;
-        let mut expected = GameState::from_parts(parts);
-        expected.resume_retail_save_on_strategic_map();
+        let mut expected = parts.with_loaded_stacks();
+        resume_retail_save_on_strategic_map(&mut expected.turn);
         let mut app = test_support::retail_app(AppState::TechnologyAdvance)?;
         ui::insert_game_session_world(app.world_mut(), expected.clone());
         app.add_plugins(TechnologyAdvancePlugin);
@@ -105,24 +104,30 @@ mod tests {
         let modal = app.world_mut().spawn(crate::ui::window::ModalWindow).id();
         app.world_mut().trigger(Activate { entity: end });
         app.update();
-        assert!(*app.world().resource::<GameState>() == expected);
+        assert!(GameSnapshot::capture(app.world()) == expected);
         app.world_mut().despawn(modal);
         for next in [Some(Technology::CottonGin), None] {
-            let current = expected.current_technology_report().unwrap();
+            let current = current_technology_report(&expected.continuation).unwrap();
             let title = app
                 .world()
                 .resource::<crate::RetailAssetsResource>()
                 .string(current.name_string());
             assert!(app.world().get::<Text>(text).unwrap().0.starts_with(&title));
             expected
-                .answer(imperialism_core::TurnAnswer::AcknowledgeTechnology, OPTIONS)
+                .run(|world| {
+                    answer(
+                        imperialism_core::TurnAnswer::AcknowledgeTechnology,
+                        OPTIONS,
+                        world,
+                    )
+                })
                 .unwrap();
-            assert_eq!(expected.current_technology_report(), next);
+            assert_eq!(current_technology_report(&expected.continuation), next);
             for _ in 0..2 {
                 app.world_mut().trigger(Activate { entity: end });
             }
             app.world_mut().flush();
-            assert_eq!(*app.world().resource::<GameState>(), expected);
+            assert_eq!(GameSnapshot::capture(app.world()), expected);
             app.update();
         }
         Ok(())

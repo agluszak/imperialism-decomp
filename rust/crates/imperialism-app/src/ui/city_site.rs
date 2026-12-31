@@ -1,6 +1,3 @@
-use crate::ui::RetailUiAssets;
-use crate::ui::StrategicView;
-use crate::ui::generated;
 use crate::ui::hover_help::bind_hover_help_texts;
 use crate::ui::input::{ScreenAction, bind_screen_action, screen_accepts_input};
 use crate::ui::linger::{Minister, bind_linger_dialog, open_linger_dialog};
@@ -11,9 +8,9 @@ use crate::ui::strategic_map::{
     MapHover, SelectMapTile, StrategicBaseTerrainCanvas, bind_map_layers, project_map_layers,
     sync_strategic_selection,
 };
-use crate::ui::widgets::ResourceDialog;
-use crate::ui::widgets::ResourceDialogControls;
+use crate::ui::widgets::{ResourceDialog, ResourceDialogControls};
 use crate::ui::window::{DialogChoice, no_modal, open_dialog};
+use crate::ui::{RetailUiAssets, StrategicView, generated};
 use crate::{AppState, RetailAssetsResource};
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
@@ -26,23 +23,17 @@ const BAD_CITY_SITE_STRINGS: StringGroup = StringGroup::new(0x273b);
 const MINISTER_STRING_GROUP: u16 = 0x2749;
 const COAT_PICTURE_BASE: PictureId = PictureId::new(9500);
 
-fn city_site_error_string(
-    error: CitySiteError,
-    state: &GameState,
-    tile: TileId,
-) -> StringResourceId {
+fn city_site_error_string(error: CitySiteError, tile: TileId, map: &MapMgr) -> StringResourceId {
     let offset = match error {
         CitySiteError::NotOwned => {
-            if state.map()[tile].terrain == TerrainKind::Water {
+            if map[tile].terrain == TerrainKind::Water {
                 3
             } else {
                 0
             }
         }
         CitySiteError::UnsupportedTerrain | CitySiteError::InvalidHomeSite => {
-            if supports_city_site_terrain(state.map()[tile].terrain)
-                && state.can_build_port_at_tile(tile)
-            {
+            if supports_city_site_terrain(map[tile].terrain) && can_build_port_at_tile(tile, map) {
                 2
             } else {
                 1
@@ -140,10 +131,10 @@ fn bind_city_site_message(
     mut commands: Commands,
     scenes: SceneParts<generated::Linger2020>,
     mut assets: RetailUiAssets,
-    session: Res<GameState>,
+    turn: Res<TurnState>,
 ) {
     let linger = bind_linger_dialog(&mut commands, root, scenes.of(root));
-    let coat = COAT_PICTURE_BASE.offset(i16::from(session.active_major_nation().get()));
+    let coat = COAT_PICTURE_BASE.offset(i16::from(turn.active_major_nation().get()));
     commands
         .entity(linger.coat)
         .insert(ImageNode::new(assets.picture(coat)));
@@ -171,36 +162,41 @@ fn bind_city_site_message(
 }
 
 fn sync_city_site_hover(
-    session: Res<GameState>,
+    turn: Res<TurnState>,
+    map_state: Res<MapMgr>,
     map: Res<StrategicView>,
     cursor: Single<Ref<RelativeCursorPosition>, With<StrategicBaseTerrainCanvas>>,
     mut hover: Single<&mut MapHover>,
 ) {
-    if !session.is_changed() && !map.is_changed() && !cursor.is_changed() && !hover.is_added() {
+    if !(turn.is_changed() || map_state.is_changed())
+        && !map.is_changed()
+        && !cursor.is_changed()
+        && !hover.is_added()
+    {
         return;
     }
-    let nation = session.active_major_nation();
+    let nation = turn.active_major_nation();
     let highlighted = cursor
         .normalized
         .filter(|_| cursor.cursor_over())
-        .and_then(|pos| map.tile_at(&session, pos))
-        .filter(|&tile| highlights_city_site_candidate(&session, nation, tile));
-    hover.set_if_neq(MapHover::city_site(&session, nation, highlighted));
+        .and_then(|pos| map.tile_at(pos, &map_state))
+        .filter(|&tile| highlights_city_site_candidate(nation, tile, &map_state));
+    hover.set_if_neq(MapHover::city_site(nation, highlighted, &map_state));
 }
 
-fn highlights_city_site_candidate(state: &GameState, nation: MajorNationId, tile: TileId) -> bool {
-    let tile_state = state.map()[tile];
+fn highlights_city_site_candidate(nation: MajorNationId, tile: TileId, map: &MapMgr) -> bool {
+    let tile_state = map[tile];
     tile_state.owner_nation == Some(TileOwnerTag::from_nation(nation.nation()))
         && !matches!(
             tile_state.terrain,
             TerrainKind::Hills | TerrainKind::Mountain | TerrainKind::Swamp
         )
-        && is_valid_secondary_nation_home_tile_candidate(state.map(), tile)
+        && is_valid_secondary_nation_home_tile_candidate(map, tile)
 }
 
 fn on_city_site_map_click(
     click: On<PointerClick>,
-    session: Res<GameState>,
+    map_state: Res<MapMgr>,
     map: Res<StrategicView>,
     mut commands: Commands,
 ) {
@@ -210,7 +206,7 @@ fn on_city_site_map_click(
     let Some(tile) = click
         .hit
         .position
-        .and_then(|hit| map.tile_at(&session, hit.truncate()))
+        .and_then(|hit| map.tile_at(hit.truncate(), &map_state))
     else {
         return;
     };
@@ -220,10 +216,15 @@ fn on_city_site_map_click(
     });
 }
 
-fn select_city_site(selection: On<SelectMapTile>, session: Res<GameState>, mut commands: Commands) {
+fn select_city_site(
+    selection: On<SelectMapTile>,
+    turn: Res<TurnState>,
+    map: Res<MapMgr>,
+    mut commands: Commands,
+) {
     let tile = selection.tile;
-    let nation = session.active_major_nation();
-    match validate_capital_site_selection(&session, nation, tile) {
+    let nation = turn.active_major_nation();
+    match validate_capital_site_selection(nation, tile, &map) {
         Ok(site) => {
             open_dialog(
                 &mut commands,
@@ -234,7 +235,7 @@ fn select_city_site(selection: On<SelectMapTile>, session: Res<GameState>, mut c
             );
         }
         Err(error) => {
-            let id = city_site_error_string(error, &session, tile);
+            let id = city_site_error_string(error, tile, &map);
             CitySiteMessage::InvalidSite(id).show(&mut commands);
         }
     }
@@ -246,10 +247,11 @@ fn bind_new_city_dialog(
     scenes: SceneParts<generated::Startup953>,
     mut nodes: Query<(&mut Node, Option<&mut ImageNode>)>,
     assets: RetailTextAssets,
-    session: Res<GameState>,
+    map: Res<MapMgr>,
+    technology: Res<TechnologyState>,
 ) {
     let scene = scenes.of(root);
-    let report = capital_site_report(&session, site);
+    let report = capital_site_report(site, &map, &technology);
     let [okay, cancel] = ResourceDialog::CityGrid.bind(
         &mut commands,
         root,
@@ -310,15 +312,15 @@ mod tests {
     fn city_site_accepts_only_the_first_map_pick_and_dialog_choice() -> anyhow::Result<()> {
         let mut app = test_support::retail_app(AppState::CitySite)?;
         let game = test_support::beginning_of_game();
-        let nation = MajorNationId::from_nation(game.turn().active_nation).unwrap();
+        let nation = MajorNationId::from_nation(game.turn.active_nation).unwrap();
         let site = TileId::all()
-            .find_map(|tile| validate_capital_site_selection(&game, nation, tile).ok())
+            .find_map(|tile| validate_capital_site_selection(nation, tile, &game.map).ok())
             .expect("fixture has a valid coastal site");
-        let report = capital_site_report(&game, site);
+        let report = capital_site_report(site, &game.map, &game.technology);
         let water = TileId::all()
             .find(|&tile| {
-                game.map()[tile].terrain == TerrainKind::Water
-                    && game.map()[tile].owner_nation
+                game.map[tile].terrain == TerrainKind::Water
+                    && game.map[tile].owner_nation
                         != Some(TileOwnerTag::from_nation(nation.nation()))
             })
             .expect("fixture has water outside the player's territory");
@@ -373,13 +375,13 @@ mod tests {
         );
         app.update();
         let world = app.world_mut();
-        let before = world.resource_ref::<GameState>().last_changed();
+        let before = test_support::game_ticks(world);
         for entity in [cancel, okay] {
             world.trigger(Activate { entity });
         }
         world.flush();
         assert!(modals.iter(world).next().is_none());
-        assert_eq!(world.resource_ref::<GameState>().last_changed(), before);
+        assert_eq!(test_support::game_ticks(world), before);
         assert!(matches!(
             world.resource::<NextState<AppState>>(),
             NextState::Unchanged
@@ -405,9 +407,9 @@ mod tests {
     fn city_hover_paints_the_bound_outline_and_leaves_terrain_intact() -> anyhow::Result<()> {
         let mut app = test_support::retail_app(AppState::CitySite)?;
         let game = test_support::beginning_of_game();
-        let nation = MajorNationId::from_nation(game.turn().active_nation).unwrap();
+        let nation = MajorNationId::from_nation(game.turn.active_nation).unwrap();
         let origin = TileId::all()
-            .find(|&tile| highlights_city_site_candidate(&game, nation, tile))
+            .find(|&tile| highlights_city_site_candidate(nation, tile, &game.map))
             .expect("fixture contains a valid coastal site");
         crate::ui::insert_game_session_world(app.world_mut(), game);
         app.insert_resource(StrategicView::Detailed { origin })
@@ -458,10 +460,10 @@ mod tests {
             normalized: Some(Vec2::new(-0.41, -0.43)),
         };
         app.update();
-        let game = app.world().resource::<GameState>();
+        let game = GameSnapshot::capture(app.world());
         assert!(
             app.world().get::<MapHover>(overlay).unwrap()
-                == &MapHover::city_site(game, nation, Some(origin))
+                == &MapHover::city_site(nation, Some(origin), &game.map)
         );
         assert_eq!(
             app.world().get::<Visibility>(overlay),

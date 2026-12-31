@@ -6,7 +6,6 @@ use crate::ui::widgets::amount_bar::{
     quantize_amount_bar_value,
 };
 use crate::ui::widgets::{AmountBarParts, bind_step_pair};
-use imperialism_core::GameState;
 
 /// Interactive bar for a single order. The generated widget owns its fill
 /// and limit, while quantity is the counter in the surrounding row.
@@ -30,19 +29,20 @@ impl OrderBar {
 pub(in crate::ui::city) fn bind_order_bar(
     commands: &mut Commands,
     row: generated::OrderRow,
-    session: &GameState,
     order: CityOrderId,
+    turn: &TurnState,
+    nations: &Nations,
 ) {
     // TRailAmtBar::DoPostCreate captures auxValueA when the dialog opens.
     // UpdateMax moves the limit marker without rescaling clicks or the fill.
-    let nation = session.active_major_nation();
-    let city = &session.nations().major(nation).city;
+    let nation = turn.active_major_nation();
+    let city = &nations.major(nation).city;
     let range = match order {
         CityOrderId::Item(item) => city.production_orders[item.facility()],
         CityOrderId::FoodProcessing | CityOrderId::TransportCapacity => {
             city.population.available_labor() / 2
         }
-        _ => session.city_order_limit(nation, order).maximum,
+        _ => city_order_limit(nation, order, nations).maximum,
     };
     let bar = OrderBar {
         order,
@@ -52,9 +52,9 @@ pub(in crate::ui::city) fn bind_order_bar(
     let step = bar.step();
     bind_step_pair(commands, [row.left, row.rght], move |direction| {
         let delta = direction * step;
-        move |_: On<ScreenAction>, mut session: ResMut<GameState>| {
-            let nation = session.active_major_nation();
-            let _ = session.adjust_city_order(nation, order, delta);
+        move |_: On<ScreenAction>, turn: Res<TurnState>, mut nations: ResMut<Nations>| {
+            let nation = turn.active_major_nation();
+            let _ = adjust_city_order(nation, order, delta, &mut nations);
         }
     });
     let gauge = row.bar;
@@ -65,30 +65,32 @@ pub(in crate::ui::city) fn bind_order_bar(
 fn on_order_bar_click(
     click: On<AmountBarClick>,
     bars: Query<&OrderBar>,
-    mut session: ResMut<GameState>,
+    turn: Res<TurnState>,
+    mut nations: ResMut<Nations>,
 ) {
     let bar = bars.get(click.entity).expect("bound city order bar");
-    let nation = session.active_major_nation();
-    let game = &*session;
-    let previous = game.city_order_quantity(nation, bar.order);
+    let nation = turn.active_major_nation();
+
+    let previous = city_order_quantity(nation, bar.order, &nations);
     let geometry = bar.geometry;
     let x = amount_bar_x_from_normalized(geometry, click.x);
     let value = amount_bar_click_value(geometry, x, previous);
     let quantity = quantize_amount_bar_value(value, bar.step());
-    let _ = session.set_city_order_quantity(nation, bar.order, quantity);
+    let _ = set_city_order_quantity(nation, bar.order, quantity, &mut nations);
 }
 
 pub(in crate::ui::city) fn render_order_bars(
-    session: Res<GameState>,
+    turn: Res<TurnState>,
+    nations: Res<Nations>,
     bars: Query<(&OrderBar, &AmountBarParts, &Node)>,
     mut children: Query<&mut Node, Without<AmountBarParts>>,
     mut texts: Query<&mut Text>,
 ) {
-    let nation = session.active_major_nation();
-    let game = &*session;
+    let nation = turn.active_major_nation();
+
     for (bar, parts, node) in &bars {
-        let value = game.city_order_quantity(nation, bar.order);
-        let maximum = game.city_order_limit(nation, bar.order).maximum;
+        let value = city_order_quantity(nation, bar.order, &nations);
+        let maximum = city_order_limit(nation, bar.order, &nations).maximum;
         let geometry = bar.geometry;
         children
             .get_mut(parts.fill)
@@ -189,15 +191,17 @@ pub(super) fn bind_recruitment_order_row<
     };
     bind_radio_action(commands, button, on_select);
     for (control, delta) in [(row.minus, -1), (row.plus, 1)] {
-        let adjust =
-            move |_: On<ScreenAction>, mut views: Query<&mut V>, mut session: ResMut<GameState>| {
-                let Ok(view) = views.get_mut(root) else {
-                    return;
-                };
-                select(view);
-                let nation = session.active_major_nation();
-                let _ = session.adjust_city_order(nation, order, delta);
+        let adjust = move |_: On<ScreenAction>,
+                           mut views: Query<&mut V>,
+                           turn: Res<TurnState>,
+                           mut nations: ResMut<Nations>| {
+            let Ok(view) = views.get_mut(root) else {
+                return;
             };
+            select(view);
+            let nation = turn.active_major_nation();
+            let _ = adjust_city_order(nation, order, delta, &mut nations);
+        };
         bind_screen_action(commands, control, adjust);
     }
 }
@@ -215,15 +219,15 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<ButtonInput<KeyCode>>();
         app.add_plugins((MinimalPlugins, ButtonPlugin))
-            .init_resource::<NextState<AppState>>()
-            .insert_resource(beginning_of_game());
+            .init_resource::<NextState<AppState>>();
+        beginning_of_game().install(app.world_mut());
         enable_visibility(&mut app);
         app
     }
 
     fn quantity(app: &App) -> i16 {
-        let session = app.world().resource::<GameState>();
-        session.city_order_quantity(session.active_major_nation(), ORDER)
+        let session = GameSnapshot::capture(app.world());
+        city_order_quantity(session.turn.active_major_nation(), ORDER, &session.nations)
     }
 
     #[test]
@@ -300,8 +304,8 @@ mod tests {
         world.entity_mut(bar).insert(AmountBarParts { fill, limit });
         app.add_systems(
             Startup,
-            move |mut commands: Commands, session: Res<GameState>| {
-                bind_order_bar(&mut commands, controls, &session, ORDER);
+            move |mut commands: Commands, turn: Res<TurnState>, nations: Res<Nations>| {
+                bind_order_bar(&mut commands, controls, ORDER, &turn, &nations);
             },
         );
         app.update();

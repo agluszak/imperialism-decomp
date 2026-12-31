@@ -1,3 +1,4 @@
+use bevy_ecs::prelude::Resource;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 
@@ -124,7 +125,7 @@ pub fn hash_retail_scenario_tag(bytes: &[u8]) -> i32 {
         })
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Resource, Serialize)]
 pub struct RngState {
     pub crt_rand: RetailCrtRng,
     pub map_generation: RetailLcg,

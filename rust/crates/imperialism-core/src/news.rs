@@ -1,4 +1,5 @@
 use crate::*;
+use bevy_ecs::prelude::Resource;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -11,101 +12,95 @@ impl PendingWorkState {
     }
 }
 
-impl GameState {
-    /// `TNewsMgr::AddTreatyEvent` for a single-player pass.
-    pub(crate) fn add_treaty_event(
-        &mut self,
-        event: InterNationNewsKind,
-        nation_a: NationId,
-        nation_b: NationId,
-    ) {
-        if event.concatenates_into_existing_story() {
-            self.concatenate_treaty(event, nation_a, nation_b);
-            return;
-        }
-
-        if self.treaty_event_already_queued(event, nation_a, nation_b) {
-            return;
-        }
-
-        if let Some(subject) = MajorNationId::from_nation(nation_a) {
-            self.pending
-                .queue_newspaper_event(inter_nation_event(event, subject, nation_b));
-        }
-        if event.also_queues_for_second_major()
-            && let Some(subject) = MajorNationId::from_nation(nation_b)
-        {
-            self.pending
-                .queue_newspaper_event(inter_nation_event(event, subject, nation_a));
-        }
+/// `TNewsMgr::AddTreatyEvent` for a single-player pass.
+pub(crate) fn add_treaty_event(
+    event: InterNationNewsKind,
+    nation_a: NationId,
+    nation_b: NationId,
+    pending: &mut PendingWorkState,
+) {
+    if event.concatenates_into_existing_story() {
+        concatenate_treaty(event, nation_a, nation_b, pending);
+        return;
     }
 
-    fn concatenate_treaty(
-        &mut self,
-        event: InterNationNewsKind,
-        nation_a: NationId,
-        nation_b: NationId,
-    ) {
-        let mut nation_a_handled = MajorNationId::from_nation(nation_a).is_none();
-        let mut nation_b_handled = MajorNationId::from_nation(nation_b).is_none();
-        if event.concatenate_skips_second_major() {
+    if treaty_event_already_queued(event, nation_a, nation_b, pending) {
+        return;
+    }
+
+    if let Some(subject) = MajorNationId::from_nation(nation_a) {
+        pending.queue_newspaper_event(inter_nation_event(event, subject, nation_b));
+    }
+    if event.also_queues_for_second_major()
+        && let Some(subject) = MajorNationId::from_nation(nation_b)
+    {
+        pending.queue_newspaper_event(inter_nation_event(event, subject, nation_a));
+    }
+}
+
+fn concatenate_treaty(
+    event: InterNationNewsKind,
+    nation_a: NationId,
+    nation_b: NationId,
+    pending_state: &mut PendingWorkState,
+) {
+    let mut nation_a_handled = MajorNationId::from_nation(nation_a).is_none();
+    let mut nation_b_handled = MajorNationId::from_nation(nation_b).is_none();
+    if event.concatenate_skips_second_major() {
+        nation_b_handled = true;
+    }
+
+    for pending in &mut pending_state.newspaper_events {
+        let PendingNewspaperEvent::InterNation {
+            event: queued,
+            subject,
+            related_nations,
+        } = pending
+        else {
+            continue;
+        };
+        if *queued != event {
+            continue;
+        }
+        if !nation_a_handled && subject.nation() == nation_a {
+            related_nations[nation_b] = true;
+            nation_a_handled = true;
+        }
+        if !nation_b_handled && subject.nation() == nation_b {
+            related_nations[nation_a] = true;
             nation_b_handled = true;
         }
-
-        for pending in &mut self.pending.newspaper_events {
-            let PendingNewspaperEvent::InterNation {
-                event: queued,
-                subject,
-                related_nations,
-            } = pending
-            else {
-                continue;
-            };
-            if *queued != event {
-                continue;
-            }
-            if !nation_a_handled && subject.nation() == nation_a {
-                related_nations[nation_b] = true;
-                nation_a_handled = true;
-            }
-            if !nation_b_handled && subject.nation() == nation_b {
-                related_nations[nation_a] = true;
-                nation_b_handled = true;
-            }
-        }
-
-        if !nation_a_handled {
-            let subject = MajorNationId::from_nation(nation_a).expect("major subject");
-            self.pending
-                .queue_newspaper_event(inter_nation_event(event, subject, nation_b));
-        }
-        if !nation_b_handled {
-            let subject = MajorNationId::from_nation(nation_b).expect("major subject");
-            self.pending
-                .queue_newspaper_event(inter_nation_event(event, subject, nation_a));
-        }
     }
 
-    fn treaty_event_already_queued(
-        &self,
-        event: InterNationNewsKind,
-        nation_a: NationId,
-        nation_b: NationId,
-    ) -> bool {
-        self.pending.newspaper_events.iter().any(|pending| {
-            let PendingNewspaperEvent::InterNation {
-                event: queued,
-                subject,
-                related_nations,
-            } = pending
-            else {
-                return false;
-            };
-            *queued == event
-                && ((subject.nation() == nation_a && related_nations[nation_b])
-                    || (subject.nation() == nation_b && related_nations[nation_a]))
-        })
+    if !nation_a_handled {
+        let subject = MajorNationId::from_nation(nation_a).expect("major subject");
+        pending_state.queue_newspaper_event(inter_nation_event(event, subject, nation_b));
     }
+    if !nation_b_handled {
+        let subject = MajorNationId::from_nation(nation_b).expect("major subject");
+        pending_state.queue_newspaper_event(inter_nation_event(event, subject, nation_a));
+    }
+}
+
+fn treaty_event_already_queued(
+    event: InterNationNewsKind,
+    nation_a: NationId,
+    nation_b: NationId,
+    pending_state: &PendingWorkState,
+) -> bool {
+    pending_state.newspaper_events.iter().any(|pending| {
+        let PendingNewspaperEvent::InterNation {
+            event: queued,
+            subject,
+            related_nations,
+        } = pending
+        else {
+            return false;
+        };
+        *queued == event
+            && ((subject.nation() == nation_a && related_nations[nation_b])
+                || (subject.nation() == nation_b && related_nations[nation_a]))
+    })
 }
 
 fn inter_nation_event(
@@ -122,7 +117,7 @@ fn inter_nation_event(
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Resource, Serialize)]
 pub struct PendingWorkState {
     pub nations: MajorNationTable<NationPendingWork>,
     pub newspaper_events: Vec<PendingNewspaperEvent>,
@@ -132,7 +127,7 @@ pub struct PendingWorkState {
 pub const NEWS_TEMPLATE_COUNT: usize = 360;
 const PAGE_SIDE: usize = 3;
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Resource, Serialize)]
 pub struct NewsState {
     pub pages: MajorNationTable<Option<NewsPage>>,
     #[serde(with = "template_history")]
@@ -331,21 +326,26 @@ pub enum ProducedUnit {
     Admiral,
 }
 
-impl GameState {
-    /// TGreatPower::AnnounceLater. TAutoGreatPower overrides this with a no-op.
-    pub(crate) fn announce_later(&mut self, nation: MajorNationId, unit: ProducedUnit, count: i16) {
-        if self.nations.major(nation).is_auto() {
-            return;
-        }
-        let entry = TurnSummary {
-            turn_tick: self.turn.economic_turn,
-            count,
-            unit,
-        };
-        // TPtrList inserts a stack packet before its heap copies. Comparing the
-        // pointers consumes no random draws, even for two units of the same kind.
-        self.pending.nations[nation].turn_summary.insert(0, entry);
+/// TGreatPower::AnnounceLater. TAutoGreatPower overrides this with a no-op.
+pub(crate) fn announce_later(
+    nation: MajorNationId,
+    unit: ProducedUnit,
+    count: i16,
+    turn: &TurnState,
+    nations: &Nations,
+    pending: &mut PendingWorkState,
+) {
+    if nations.major(nation).is_auto() {
+        return;
     }
+    let entry = TurnSummary {
+        turn_tick: turn.economic_turn,
+        count,
+        unit,
+    };
+    // TPtrList inserts a stack packet before its heap copies. Comparing the
+    // pointers consumes no random draws, even for two units of the same kind.
+    pending.nations[nation].turn_summary.insert(0, entry);
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -371,53 +371,58 @@ pub struct LandSale {
     pub nation: NationId,
 }
 
-impl GameState {
-    /// The current edition only exists after StartNewsPhase. Retail leaves it out of saves.
-    pub fn can_reopen_newspaper(&self) -> bool {
-        MajorNationId::from_nation(self.turn.active_nation)
-            .is_some_and(|nation| self.news.pages[nation].is_some())
+/// The current edition only exists after StartNewsPhase. Retail leaves it out of saves.
+pub fn can_reopen_newspaper(turn: &TurnState, news: &NewsState) -> bool {
+    MajorNationId::from_nation(turn.active_nation)
+        .is_some_and(|nation| news.pages[nation].is_some())
+}
+
+/// Mirrors `TNewsMgr::StartNewsPhase`. Consume the queue once, then draw
+/// battle reports and features in live nation order using the shared RNG.
+pub fn construct_newspaper_pages(
+    turn: &TurnState,
+    rng: &mut RngState,
+    nations: &Nations,
+    news: &mut NewsState,
+    pending: &mut PendingWorkState,
+    battle_reports: &BattleReports,
+    data: &GameData,
+) {
+    let templates = &data.news;
+    let mut events = IssueEvents::default();
+    for event in pending.newspaper_events.drain(..) {
+        events.add(event, templates);
     }
 
-    /// Mirrors `TNewsMgr::StartNewsPhase`. Consume the queue once, then draw
-    /// battle reports and features in live nation order using the shared RNG.
-    pub fn construct_newspaper_pages(&mut self) {
-        let templates = &self.data.news;
-        let mut events = IssueEvents::default();
-        for event in self.pending.newspaper_events.drain(..) {
-            events.add(event, templates);
+    let active = MajorNationId::from_nation(turn.active_nation);
+    news.pages = MajorNationTable::from_fn(|nation| {
+        if active != Some(nation)
+            && !nations
+                .try_major(nation)
+                .is_some_and(|major| major.economy.diplomacy_eligible)
+        {
+            return None;
         }
 
-        let active = MajorNationId::from_nation(self.turn.active_nation);
-        self.news.pages = MajorNationTable::from_fn(|nation| {
-            if active != Some(nation)
-                && !self
-                    .nations
-                    .try_major(nation)
-                    .is_some_and(|major| major.economy.diplomacy_eligible)
-            {
-                return None;
-            }
-
-            let mut page = PageBuilder::default();
-            page.extend(events.treaties_for(nation));
-            page.extend(events.shortages[nation].drain(..));
-            if !page.full() && !self.battle_reports.is_empty() {
-                let pick = self.rng.next_crt_rand() as usize % self.battle_reports.len();
-                page.extend(templates.battle_story(&self.battle_reports[pick]));
-            }
-            page.extend(events.local[nation].drain(..));
-            page.extend(events.world.iter().cloned());
-            page.fill_features(
-                nation,
-                &self.nations,
-                self.turn.economic_turn,
-                templates.story_ids(),
-                self.news.last_used_turn_by_nation_and_template[nation].as_mut(),
-                &mut self.rng,
-            );
-            page.finish()
-        });
-    }
+        let mut page = PageBuilder::default();
+        page.extend(events.treaties_for(nation));
+        page.extend(events.shortages[nation].drain(..));
+        if !page.full() && !battle_reports.is_empty() {
+            let pick = rng.next_crt_rand() as usize % battle_reports.len();
+            page.extend(templates.battle_story(&battle_reports[pick]));
+        }
+        page.extend(events.local[nation].drain(..));
+        page.extend(events.world.iter().cloned());
+        page.fill_features(
+            nation,
+            nations,
+            turn.economic_turn,
+            templates.story_ids(),
+            news.last_used_turn_by_nation_and_template[nation].as_mut(),
+            rng,
+        );
+        page.finish()
+    });
 }
 
 /// Events use the first matching ID. Features draw physical rows, including

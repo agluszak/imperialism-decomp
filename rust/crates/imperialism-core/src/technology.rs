@@ -1,4 +1,8 @@
+use crate::military_phase::nation_is_eligible_for_optional_phase;
+use crate::navy_orders::execution::retire_ship_and_reassign_admiral;
+use crate::turn_advice::visit_management_screen;
 use crate::*;
+use bevy_ecs::prelude::{Res, ResMut, Resource, World};
 use enum_map::{Enum, EnumMap};
 use serde::{Deserialize, Serialize};
 
@@ -229,7 +233,7 @@ pub enum TechnologyResearchRejection {
 }
 
 /// Global technology milestones and the city capabilities of every major nation.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Resource, Serialize)]
 pub struct TechnologyState {
     pub scheduled_unlock_turn_by_technology: TechnologyTable<i16>,
     pub global_unlocks_by_technology: TechnologyTable<bool>,
@@ -441,600 +445,876 @@ impl TechnologyState {
     }
 }
 
-impl GameState {
-    pub(crate) fn apply_scenario_technology(
-        &mut self,
-        technology: Technology,
-        forced_nation: MajorNationId,
-    ) {
-        apply_city_order_capability_unlock(&mut self.technology, technology);
+pub(crate) fn apply_scenario_technology(
+    technology: Technology,
+    forced_nation: MajorNationId,
+    world: &mut World,
+) {
+    apply_city_order_capability_unlock(&mut world.resource_mut::<TechnologyState>(), technology);
+    for nation in MajorNationId::all() {
+        if !world
+            .resource::<Nations>()
+            .major(nation)
+            .economy
+            .diplomacy_eligible
+            || nation == forced_nation
+        {
+            world.access(
+                |turn: Res<TurnState>, mut technology_state: ResMut<TechnologyState>| {
+                    technology_state.completion_year_by_nation[nation][technology] =
+                        (turn.economic_turn / 4) as i16
+                },
+            );
+            apply_ability_unlock(technology, nation, world);
+        }
+    }
+}
+
+/// Return the new state of the activated offer. Only a successful purchase
+/// or refund changes the treasury, and neither completes research this turn.
+pub fn toggle_technology_research(
+    nation: MajorNationId,
+    technology: Technology,
+    turn: &TurnState,
+    technology_state: &mut TechnologyState,
+    nations: &mut Nations,
+) -> Result<TechnologyOffer, TechnologyResearchRejection> {
+    use TechnologyResearchRejection as Reject;
+    match technology_state
+        .store_offer(nation, technology)
+        .ok_or(Reject::Locked)?
+    {
+        TechnologyOffer::Researched { .. } => Err(Reject::AlreadyResearched),
+        TechnologyOffer::Missing { .. } => Err(Reject::MissingPrerequisite),
+        TechnologyOffer::Pending => {
+            let cost = TECH_ITEM_PURCHASE_COST[technology];
+            nations.major_mut(nation).common.treasury += cost;
+            technology_state.research_status_by_nation[nation][technology] =
+                TechnologyResearchStatus::NotStarted;
+            technology_state.completion_year_by_nation[nation][technology] = 0;
+            Ok(TechnologyOffer::Available { cost })
+        }
+        TechnologyOffer::Available { cost } => {
+            let major = nations.major(nation);
+            if cost
+                > major
+                    .economy
+                    .available_diplomacy_budget(major.common.treasury)
+            {
+                return Err(Reject::InsufficientFunds { cost });
+            }
+            purchase_technology(nation, technology, turn, technology_state, nations);
+            Ok(TechnologyOffer::Pending)
+        }
+    }
+}
+
+fn purchase_technology(
+    nation: MajorNationId,
+    technology: Technology,
+    turn: &TurnState,
+    technology_state: &mut TechnologyState,
+    nations: &mut Nations,
+) {
+    nations.major_mut(nation).common.treasury -= TECH_ITEM_PURCHASE_COST[technology];
+    technology_state.research_status_by_nation[nation][technology] =
+        TechnologyResearchStatus::Pending;
+    technology_state.completion_year_by_nation[nation][technology] =
+        (turn.economic_turn / 4) as i16;
+}
+
+/// Mirrors `TTechMgr::CheckForAdvances`.
+pub fn check_technology_advances(
+    turn: &TurnState,
+    technology: &mut TechnologyState,
+    nations: &mut Nations,
+    pending: &mut PendingWorkState,
+) {
+    let economic_turn = turn.economic_turn;
+    for tech_id in Technology::all().skip(3) {
+        if !technology.global_unlocks_by_technology[tech_id] {
+            if i32::from(technology.scheduled_unlock_turn_by_technology[tech_id]) == economic_turn {
+                apply_city_order_capability_unlock(technology, tech_id);
+                pending.queue_newspaper_event(PendingNewspaperEvent::Miscellaneous {
+                    audience: None,
+                    story_code: tech_id as i32,
+                });
+            }
+            continue;
+        }
+
         for nation in MajorNationId::all() {
-            if !self.nations.major(nation).economy.diplomacy_eligible || nation == forced_nation {
-                self.technology.completion_year_by_nation[nation][technology] =
-                    (self.turn.economic_turn / 4) as i16;
-                self.apply_ability_unlock(technology, nation);
-            }
-        }
-    }
-
-    /// Return the new state of the activated offer. Only a successful purchase
-    /// or refund changes the treasury, and neither completes research this turn.
-    pub fn toggle_technology_research(
-        &mut self,
-        nation: MajorNationId,
-        technology: Technology,
-    ) -> Result<TechnologyOffer, TechnologyResearchRejection> {
-        use TechnologyResearchRejection as Reject;
-        match self
-            .technology
-            .store_offer(nation, technology)
-            .ok_or(Reject::Locked)?
-        {
-            TechnologyOffer::Researched { .. } => Err(Reject::AlreadyResearched),
-            TechnologyOffer::Missing { .. } => Err(Reject::MissingPrerequisite),
-            TechnologyOffer::Pending => {
-                let cost = TECH_ITEM_PURCHASE_COST[technology];
-                self.nations.major_mut(nation).common.treasury += cost;
-                self.technology.research_status_by_nation[nation][technology] =
-                    TechnologyResearchStatus::NotStarted;
-                self.technology.completion_year_by_nation[nation][technology] = 0;
-                Ok(TechnologyOffer::Available { cost })
-            }
-            TechnologyOffer::Available { cost } => {
-                let major = self.nations.major(nation);
-                if cost
-                    > major
-                        .economy
-                        .available_diplomacy_budget(major.common.treasury)
-                {
-                    return Err(Reject::InsufficientFunds { cost });
-                }
-                self.purchase_technology(nation, technology);
-                Ok(TechnologyOffer::Pending)
-            }
-        }
-    }
-
-    fn purchase_technology(&mut self, nation: MajorNationId, technology: Technology) {
-        self.nations.major_mut(nation).common.treasury -= TECH_ITEM_PURCHASE_COST[technology];
-        self.technology.research_status_by_nation[nation][technology] =
-            TechnologyResearchStatus::Pending;
-        self.technology.completion_year_by_nation[nation][technology] =
-            (self.turn.economic_turn / 4) as i16;
-    }
-
-    /// Mirrors `TTechMgr::CheckForAdvances`.
-    pub fn check_technology_advances(&mut self) {
-        let economic_turn = self.turn.economic_turn;
-        for tech_id in Technology::all().skip(3) {
-            if !self.technology.global_unlocks_by_technology[tech_id] {
-                if i32::from(self.technology.scheduled_unlock_turn_by_technology[tech_id])
-                    == economic_turn
-                {
-                    apply_city_order_capability_unlock(&mut self.technology, tech_id);
-                    self.pending
-                        .queue_newspaper_event(PendingNewspaperEvent::Miscellaneous {
-                            audience: None,
-                            story_code: tech_id as i32,
-                        });
-                }
+            if !nation_is_eligible_for_optional_phase(nation.nation(), nations) {
                 continue;
             }
-
-            for nation in MajorNationId::all() {
-                if !self.nation_is_eligible_for_optional_phase(nation.nation()) {
-                    continue;
-                }
-                if self.nations.major(nation).economy.diplomacy_eligible {
-                    continue;
-                }
-                if self.technology.research_status_by_nation[nation][tech_id]
-                    == TechnologyResearchStatus::Researched
-                {
-                    continue;
-                }
-                self.purchase_technology(nation, tech_id);
-            }
-        }
-    }
-
-    pub fn first_pending_technology_unlock(&self, nation: NationId) -> Option<Technology> {
-        let nation = MajorNationId::from_nation(nation)?;
-        Technology::all().find(|&tech| {
-            self.technology.research_status_by_nation[nation][tech]
-                == TechnologyResearchStatus::Pending
-        })
-    }
-
-    /// Mirrors `TTechMgr::ConsumeFirstPendingAbilityUnlock` for one nation.
-    pub fn acknowledge_technology_unlock(&mut self, nation: MajorNationId) -> Option<Technology> {
-        let tech_id = self.first_pending_technology_unlock(nation.nation())?;
-        self.apply_ability_unlock(tech_id, nation);
-        Some(tech_id)
-    }
-
-    pub(crate) fn apply_technology_advances_phase(&mut self) {
-        let marker_before = self.technology.latest_global_unlock;
-        self.check_technology_advances();
-        if self.technology.latest_global_unlock == marker_before {
-            self.visit_management_screen(ManagementScreen::Technology);
-        }
-        self.consume_non_interactive_technology_unlocks();
-    }
-
-    pub(crate) fn consume_interactive_technology_unlock(&mut self) -> Option<Technology> {
-        let nation = MajorNationId::from_nation(self.turn.active_nation)?;
-        if self.turn.turn_cooldown_defer_counter < 1
-            && self.nation_is_eligible_for_optional_phase(nation.nation())
-        {
-            self.turn.turn_cooldown_defer_counter = 0;
-            self.acknowledge_technology_unlock(nation)
-        } else {
-            None
-        }
-    }
-
-    pub(crate) fn consume_non_interactive_technology_unlocks(&mut self) {
-        let active = MajorNationId::from_nation(self.turn.active_nation);
-        for nation in MajorNationId::all() {
-            if !self.nations.major_is_present(nation) {
+            if nations.major(nation).economy.diplomacy_eligible {
                 continue;
             }
-            let interactive = active == Some(nation)
-                && self.turn.turn_cooldown_defer_counter < 1
-                && self.nation_is_eligible_for_optional_phase(nation.nation());
-            if interactive {
+            if technology.research_status_by_nation[nation][tech_id]
+                == TechnologyResearchStatus::Researched
+            {
                 continue;
             }
-            while self.acknowledge_technology_unlock(nation).is_some() {}
+            purchase_technology(nation, tech_id, turn, technology, nations);
         }
     }
+}
 
-    fn apply_ability_unlock(&mut self, tech_id: Technology, nation: MajorNationId) {
-        if self.technology.research_status_by_nation[nation][tech_id]
-            == TechnologyResearchStatus::Researched
-        {
-            return;
-        }
-        self.technology.research_status_by_nation[nation][tech_id] =
-            TechnologyResearchStatus::Researched;
+pub fn first_pending_technology_unlock(
+    nation: NationId,
+    technology: &TechnologyState,
+) -> Option<Technology> {
+    let nation = MajorNationId::from_nation(nation)?;
+    Technology::all().find(|&tech| {
+        technology.research_status_by_nation[nation][tech] == TechnologyResearchStatus::Pending
+    })
+}
 
-        let difficulty = self.turn.difficulty.retail();
-        let era_offset =
-            if difficulty >= 3 && !self.nations.major(nation).economy.diplomacy_eligible {
-                i16::from(difficulty) - 2
-            } else {
-                0
-            };
+/// Mirrors `TTechMgr::ConsumeFirstPendingAbilityUnlock` for one nation.
+pub fn acknowledge_technology_unlock(
+    nation: MajorNationId,
+    world: &mut World,
+) -> Option<Technology> {
+    let tech_id =
+        first_pending_technology_unlock(nation.nation(), world.resource::<TechnologyState>())?;
+    apply_ability_unlock(tech_id, nation, world);
+    Some(tech_id)
+}
 
-        match tech_id {
-            Technology::StreamlinedHulls => {
-                self.update_naval_capability(ShipType::Clipper, nation);
+pub(crate) fn apply_technology_advances_phase(world: &mut World) {
+    let marker_before = world.resource::<TechnologyState>().latest_global_unlock;
+    world.access(
+        |mut turn: ResMut<TurnState>,
+         mut technology: ResMut<TechnologyState>,
+         mut diplomacy: ResMut<DiplomacyState>,
+         mut nations: ResMut<Nations>,
+         mut pending: ResMut<PendingWorkState>| {
+            check_technology_advances(&turn, &mut technology, &mut nations, &mut pending);
+            if technology.latest_global_unlock == marker_before {
+                visit_management_screen(ManagementScreen::Technology, &mut turn, &mut diplomacy);
             }
-            Technology::CottonGin => self.set_requirement_level(
+        },
+    );
+    consume_non_interactive_technology_unlocks(world);
+}
+
+pub(crate) fn consume_interactive_technology_unlock(world: &mut World) -> Option<Technology> {
+    let nation = MajorNationId::from_nation(world.resource::<TurnState>().active_nation)?;
+    if world.access(|turn: Res<TurnState>, nations: Res<Nations>| {
+        turn.turn_cooldown_defer_counter < 1
+            && nation_is_eligible_for_optional_phase(nation.nation(), &nations)
+    }) {
+        world
+            .resource_mut::<TurnState>()
+            .turn_cooldown_defer_counter = 0;
+        acknowledge_technology_unlock(nation, world)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn consume_non_interactive_technology_unlocks(world: &mut World) {
+    let active = MajorNationId::from_nation(world.resource::<TurnState>().active_nation);
+    for nation in MajorNationId::all() {
+        if !world.resource::<Nations>().major_is_present(nation) {
+            continue;
+        }
+        let interactive = world.access(|turn: Res<TurnState>, nations: Res<Nations>| {
+            active == Some(nation)
+                && turn.turn_cooldown_defer_counter < 1
+                && nation_is_eligible_for_optional_phase(nation.nation(), &nations)
+        });
+        if interactive {
+            continue;
+        }
+        while acknowledge_technology_unlock(nation, world).is_some() {}
+    }
+}
+
+fn apply_ability_unlock(tech_id: Technology, nation: MajorNationId, world: &mut World) {
+    if world
+        .resource::<TechnologyState>()
+        .research_status_by_nation[nation][tech_id]
+        == TechnologyResearchStatus::Researched
+    {
+        return;
+    }
+    world
+        .resource_mut::<TechnologyState>()
+        .research_status_by_nation[nation][tech_id] = TechnologyResearchStatus::Researched;
+
+    let difficulty = world.resource::<TurnState>().difficulty.retail();
+    let era_offset = if difficulty >= 3
+        && !world
+            .resource::<Nations>()
+            .major(nation)
+            .economy
+            .diplomacy_eligible
+    {
+        i16::from(difficulty) - 2
+    } else {
+        0
+    };
+
+    match tech_id {
+        Technology::StreamlinedHulls => {
+            update_naval_capability(ShipType::Clipper, nation, world);
+        }
+        Technology::CottonGin => set_requirement_level(
+            nation,
+            ResourceKind::Cotton,
+            UniversityRequirementLevel::One,
+            &mut world.resource_mut::<TechnologyState>(),
+        ),
+        Technology::SeedDrill => set_requirement_level(
+            nation,
+            ResourceKind::Grain,
+            UniversityRequirementLevel::One,
+            &mut world.resource_mut::<TechnologyState>(),
+        ),
+        Technology::SquareSetTimbering => {
+            set_requirement_level(
                 nation,
-                ResourceKind::Cotton,
-                UniversityRequirementLevel::One,
-            ),
-            Technology::SeedDrill => self.set_requirement_level(
+                ResourceKind::Coal,
+                UniversityRequirementLevel::Two,
+                &mut world.resource_mut::<TechnologyState>(),
+            );
+            set_requirement_level(
                 nation,
-                ResourceKind::Grain,
-                UniversityRequirementLevel::One,
-            ),
-            Technology::SquareSetTimbering => {
-                self.set_requirement_level(
-                    nation,
-                    ResourceKind::Coal,
-                    UniversityRequirementLevel::Two,
-                );
-                self.set_requirement_level(
-                    nation,
-                    ResourceKind::Iron,
-                    UniversityRequirementLevel::Two,
-                );
-                self.set_requirement_level(
-                    nation,
-                    ResourceKind::Gold,
-                    UniversityRequirementLevel::Two,
-                );
-                self.set_requirement_level(
-                    nation,
-                    ResourceKind::Gems,
-                    UniversityRequirementLevel::Two,
-                );
-            }
-            Technology::IronRailroadBridge => {
-                self.set_requirement_level(
+                ResourceKind::Iron,
+                UniversityRequirementLevel::Two,
+                &mut world.resource_mut::<TechnologyState>(),
+            );
+            set_requirement_level(
+                nation,
+                ResourceKind::Gold,
+                UniversityRequirementLevel::Two,
+                &mut world.resource_mut::<TechnologyState>(),
+            );
+            set_requirement_level(
+                nation,
+                ResourceKind::Gems,
+                UniversityRequirementLevel::Two,
+                &mut world.resource_mut::<TechnologyState>(),
+            );
+        }
+        Technology::IronRailroadBridge => {
+            world.access(|mut technology: ResMut<TechnologyState>| {
+                set_requirement_level(
                     nation,
                     ResourceKind::Timber,
                     UniversityRequirementLevel::One,
+                    &mut technology,
                 );
-                self.set_university_available(nation, CivilianUnitKind::Forester, true);
-            }
-            Technology::SteelPlows => {
-                self.set_requirement_level(
-                    nation,
-                    ResourceKind::Fruit,
-                    UniversityRequirementLevel::Two,
-                );
-                self.set_requirement_level(
-                    nation,
-                    ResourceKind::Grain,
-                    UniversityRequirementLevel::Two,
-                );
-            }
-            Technology::FeedGrasses => {
-                self.set_requirement_level(
-                    nation,
-                    ResourceKind::Livestock,
-                    UniversityRequirementLevel::One,
-                );
-                self.set_requirement_level(
-                    nation,
-                    ResourceKind::Wool,
-                    UniversityRequirementLevel::One,
-                );
-                self.set_university_available(nation, CivilianUnitKind::Rancher, true);
-            }
-            Technology::SpinningJenny => {
-                self.set_requirement_level(
-                    nation,
-                    ResourceKind::Cotton,
-                    UniversityRequirementLevel::Two,
-                );
-                self.set_requirement_level(
-                    nation,
-                    ResourceKind::Wool,
-                    UniversityRequirementLevel::Two,
-                );
-            }
-            Technology::Paddlewheels => {
-                self.update_naval_capability(ShipType::Raider, nation);
-                self.update_naval_capability(ShipType::Paddlewheeler, nation);
-            }
-            Technology::CompoundSteamEngine => self.set_requirement_level(
-                nation,
-                ResourceKind::Timber,
-                UniversityRequirementLevel::Two,
-            ),
-            Technology::MechanicalReaper => self.set_requirement_level(
-                nation,
-                ResourceKind::Grain,
-                UniversityRequirementLevel::Three,
-            ),
-            Technology::CommercialFertilizer => self.set_requirement_level(
+                set_university_available(nation, CivilianUnitKind::Forester, true, &mut technology);
+            });
+        }
+        Technology::SteelPlows => {
+            set_requirement_level(
                 nation,
                 ResourceKind::Fruit,
-                UniversityRequirementLevel::Three,
-            ),
-            Technology::BarbedWire => self.set_requirement_level(
-                nation,
-                ResourceKind::Livestock,
                 UniversityRequirementLevel::Two,
-            ),
-            Technology::BessemerConverter => {
-                self.activate_military_ability(nation, MilitaryUnitKind::Scouts);
-                self.activate_military_ability(nation, MilitaryUnitKind::Sharpshooters);
-                self.activate_military_ability(nation, MilitaryUnitKind::CombatEngineers);
-                self.activate_military_ability(nation, MilitaryUnitKind::GeneralEra2);
-            }
-            Technology::AdvancedIronWorking => {
-                self.update_naval_capability(ShipType::Ironclad, nation);
-            }
-            Technology::PowerLoom => {
-                self.set_requirement_level(
+                &mut world.resource_mut::<TechnologyState>(),
+            );
+            set_requirement_level(
+                nation,
+                ResourceKind::Grain,
+                UniversityRequirementLevel::Two,
+                &mut world.resource_mut::<TechnologyState>(),
+            );
+        }
+        Technology::FeedGrasses => {
+            world.access(|mut technology: ResMut<TechnologyState>| {
+                set_requirement_level(
                     nation,
-                    ResourceKind::Cotton,
-                    UniversityRequirementLevel::Three,
+                    ResourceKind::Livestock,
+                    UniversityRequirementLevel::One,
+                    &mut technology,
                 );
-                self.set_requirement_level(
+                set_requirement_level(
                     nation,
                     ResourceKind::Wool,
-                    UniversityRequirementLevel::Three,
+                    UniversityRequirementLevel::One,
+                    &mut technology,
                 );
-            }
-            Technology::RifledArtillery => {
-                self.activate_military_ability(nation, MilitaryUnitKind::FieldArtillery);
-                self.activate_military_ability(nation, MilitaryUnitKind::SiegeArtillery);
-                self.add_era_arms(nation, era_offset, 10);
-            }
-            Technology::SteelArmorPlate => {
-                self.update_naval_capability(ShipType::AdvancedIronclad, nation);
-            }
-            Technology::Dynamite => {
-                self.set_requirement_level(
-                    nation,
-                    ResourceKind::Coal,
-                    UniversityRequirementLevel::Three,
-                );
-                self.set_requirement_level(
-                    nation,
-                    ResourceKind::Iron,
-                    UniversityRequirementLevel::Three,
-                );
-                self.set_requirement_level(
-                    nation,
-                    ResourceKind::Gold,
-                    UniversityRequirementLevel::Three,
-                );
-                self.set_requirement_level(
-                    nation,
-                    ResourceKind::Gems,
-                    UniversityRequirementLevel::Three,
-                );
-                self.set_requirement_level(
-                    nation,
-                    ResourceKind::Timber,
-                    UniversityRequirementLevel::Three,
-                );
-                self.activate_military_ability(nation, MilitaryUnitKind::Saboteurs);
-            }
-            Technology::OilDrilling => {
-                self.set_requirement_level(
+                set_university_available(nation, CivilianUnitKind::Rancher, true, &mut technology);
+            });
+        }
+        Technology::SpinningJenny => {
+            set_requirement_level(
+                nation,
+                ResourceKind::Cotton,
+                UniversityRequirementLevel::Two,
+                &mut world.resource_mut::<TechnologyState>(),
+            );
+            set_requirement_level(
+                nation,
+                ResourceKind::Wool,
+                UniversityRequirementLevel::Two,
+                &mut world.resource_mut::<TechnologyState>(),
+            );
+        }
+        Technology::Paddlewheels => {
+            update_naval_capability(ShipType::Raider, nation, world);
+            update_naval_capability(ShipType::Paddlewheeler, nation, world);
+        }
+        Technology::CompoundSteamEngine => set_requirement_level(
+            nation,
+            ResourceKind::Timber,
+            UniversityRequirementLevel::Two,
+            &mut world.resource_mut::<TechnologyState>(),
+        ),
+        Technology::MechanicalReaper => set_requirement_level(
+            nation,
+            ResourceKind::Grain,
+            UniversityRequirementLevel::Three,
+            &mut world.resource_mut::<TechnologyState>(),
+        ),
+        Technology::CommercialFertilizer => set_requirement_level(
+            nation,
+            ResourceKind::Fruit,
+            UniversityRequirementLevel::Three,
+            &mut world.resource_mut::<TechnologyState>(),
+        ),
+        Technology::BarbedWire => set_requirement_level(
+            nation,
+            ResourceKind::Livestock,
+            UniversityRequirementLevel::Two,
+            &mut world.resource_mut::<TechnologyState>(),
+        ),
+        Technology::BessemerConverter => {
+            world.access(
+                |mut technology: ResMut<TechnologyState>,
+                 mut nations: ResMut<Nations>,
+                 mut military_units: ResMut<MilitaryUnits>| {
+                    activate_military_ability(
+                        nation,
+                        MilitaryUnitKind::Scouts,
+                        &mut technology,
+                        &mut nations,
+                        &mut military_units,
+                    );
+                    activate_military_ability(
+                        nation,
+                        MilitaryUnitKind::Sharpshooters,
+                        &mut technology,
+                        &mut nations,
+                        &mut military_units,
+                    );
+                    activate_military_ability(
+                        nation,
+                        MilitaryUnitKind::CombatEngineers,
+                        &mut technology,
+                        &mut nations,
+                        &mut military_units,
+                    );
+                    activate_military_ability(
+                        nation,
+                        MilitaryUnitKind::GeneralEra2,
+                        &mut technology,
+                        &mut nations,
+                        &mut military_units,
+                    );
+                },
+            );
+        }
+        Technology::AdvancedIronWorking => {
+            update_naval_capability(ShipType::Ironclad, nation, world);
+        }
+        Technology::PowerLoom => {
+            set_requirement_level(
+                nation,
+                ResourceKind::Cotton,
+                UniversityRequirementLevel::Three,
+                &mut world.resource_mut::<TechnologyState>(),
+            );
+            set_requirement_level(
+                nation,
+                ResourceKind::Wool,
+                UniversityRequirementLevel::Three,
+                &mut world.resource_mut::<TechnologyState>(),
+            );
+        }
+        Technology::RifledArtillery => {
+            world.access(
+                |mut technology: ResMut<TechnologyState>,
+                 mut nations: ResMut<Nations>,
+                 mut military_units: ResMut<MilitaryUnits>| {
+                    activate_military_ability(
+                        nation,
+                        MilitaryUnitKind::FieldArtillery,
+                        &mut technology,
+                        &mut nations,
+                        &mut military_units,
+                    );
+                    activate_military_ability(
+                        nation,
+                        MilitaryUnitKind::SiegeArtillery,
+                        &mut technology,
+                        &mut nations,
+                        &mut military_units,
+                    );
+                    add_era_arms(nation, era_offset, 10, &mut nations);
+                },
+            );
+        }
+        Technology::SteelArmorPlate => {
+            update_naval_capability(ShipType::AdvancedIronclad, nation, world);
+        }
+        Technology::Dynamite => {
+            world.access(
+                |mut technology: ResMut<TechnologyState>,
+                 mut nations: ResMut<Nations>,
+                 mut military_units: ResMut<MilitaryUnits>| {
+                    set_requirement_level(
+                        nation,
+                        ResourceKind::Coal,
+                        UniversityRequirementLevel::Three,
+                        &mut technology,
+                    );
+                    set_requirement_level(
+                        nation,
+                        ResourceKind::Iron,
+                        UniversityRequirementLevel::Three,
+                        &mut technology,
+                    );
+                    set_requirement_level(
+                        nation,
+                        ResourceKind::Gold,
+                        UniversityRequirementLevel::Three,
+                        &mut technology,
+                    );
+                    set_requirement_level(
+                        nation,
+                        ResourceKind::Gems,
+                        UniversityRequirementLevel::Three,
+                        &mut technology,
+                    );
+                    set_requirement_level(
+                        nation,
+                        ResourceKind::Timber,
+                        UniversityRequirementLevel::Three,
+                        &mut technology,
+                    );
+                    activate_military_ability(
+                        nation,
+                        MilitaryUnitKind::Saboteurs,
+                        &mut technology,
+                        &mut nations,
+                        &mut military_units,
+                    );
+                },
+            );
+        }
+        Technology::OilDrilling => {
+            world.access(|mut technology: ResMut<TechnologyState>| {
+                set_requirement_level(
                     nation,
                     ResourceKind::Oil,
                     UniversityRequirementLevel::One,
+                    &mut technology,
                 );
-                self.set_university_available(nation, CivilianUnitKind::Driller, true);
-            }
-            Technology::BreechLoadingRifles => {
-                self.activate_military_ability(nation, MilitaryUnitKind::Militia);
-                self.activate_military_ability(nation, MilitaryUnitKind::CarbineCavalry);
-                self.activate_military_ability(nation, MilitaryUnitKind::RifleInfantry);
-                self.activate_military_ability(nation, MilitaryUnitKind::Guards);
-                self.add_era_arms(nation, era_offset, 10);
-            }
-            Technology::Chemistry => {
-                self.set_requirement_level(
-                    nation,
-                    ResourceKind::Oil,
-                    UniversityRequirementLevel::Two,
-                );
-                self.set_requirement_level(
-                    nation,
-                    ResourceKind::Livestock,
-                    UniversityRequirementLevel::Three,
-                );
-            }
-            Technology::LargeArtillery => {
-                self.activate_military_ability(nation, MilitaryUnitKind::MobileArtillery);
-                self.activate_military_ability(nation, MilitaryUnitKind::RailroadGuns);
-                self.add_era_arms(nation, era_offset, 20);
-            }
-            Technology::MarineEngineering => {
-                self.update_naval_capability(ShipType::ArmoredCruiser, nation);
-                self.update_naval_capability(ShipType::Freighter, nation);
-            }
-            Technology::ImprovedRangeFinding => {
-                self.update_naval_capability(ShipType::Dreadnought, nation);
-                self.update_naval_capability(ShipType::Battlecruiser, nation);
-            }
-            Technology::InternalCombustion => {
-                self.set_requirement_level(
-                    nation,
-                    ResourceKind::Oil,
-                    UniversityRequirementLevel::Three,
-                );
-                self.activate_military_ability(nation, MilitaryUnitKind::MechanizedInfantry);
-                self.activate_military_ability(nation, MilitaryUnitKind::Armor);
-            }
-            Technology::MachineGuns => {
-                self.activate_military_ability(nation, MilitaryUnitKind::Conscripts);
-                self.activate_military_ability(nation, MilitaryUnitKind::Rangers);
-                self.activate_military_ability(nation, MilitaryUnitKind::Infantry);
-                self.activate_military_ability(nation, MilitaryUnitKind::MachineGunners);
-                self.activate_military_ability(nation, MilitaryUnitKind::GeneralEra3);
-                self.add_era_arms(nation, era_offset, 20);
-            }
-            _ => {}
+                set_university_available(nation, CivilianUnitKind::Driller, true, &mut technology);
+            });
         }
-        self.upgrade_owned_surface_development(nation);
+        Technology::BreechLoadingRifles => {
+            world.access(
+                |mut technology: ResMut<TechnologyState>,
+                 mut nations: ResMut<Nations>,
+                 mut military_units: ResMut<MilitaryUnits>| {
+                    activate_military_ability(
+                        nation,
+                        MilitaryUnitKind::Militia,
+                        &mut technology,
+                        &mut nations,
+                        &mut military_units,
+                    );
+                    activate_military_ability(
+                        nation,
+                        MilitaryUnitKind::CarbineCavalry,
+                        &mut technology,
+                        &mut nations,
+                        &mut military_units,
+                    );
+                    activate_military_ability(
+                        nation,
+                        MilitaryUnitKind::RifleInfantry,
+                        &mut technology,
+                        &mut nations,
+                        &mut military_units,
+                    );
+                    activate_military_ability(
+                        nation,
+                        MilitaryUnitKind::Guards,
+                        &mut technology,
+                        &mut nations,
+                        &mut military_units,
+                    );
+                    add_era_arms(nation, era_offset, 10, &mut nations);
+                },
+            );
+        }
+        Technology::Chemistry => {
+            set_requirement_level(
+                nation,
+                ResourceKind::Oil,
+                UniversityRequirementLevel::Two,
+                &mut world.resource_mut::<TechnologyState>(),
+            );
+            set_requirement_level(
+                nation,
+                ResourceKind::Livestock,
+                UniversityRequirementLevel::Three,
+                &mut world.resource_mut::<TechnologyState>(),
+            );
+        }
+        Technology::LargeArtillery => {
+            world.access(
+                |mut technology: ResMut<TechnologyState>,
+                 mut nations: ResMut<Nations>,
+                 mut military_units: ResMut<MilitaryUnits>| {
+                    activate_military_ability(
+                        nation,
+                        MilitaryUnitKind::MobileArtillery,
+                        &mut technology,
+                        &mut nations,
+                        &mut military_units,
+                    );
+                    activate_military_ability(
+                        nation,
+                        MilitaryUnitKind::RailroadGuns,
+                        &mut technology,
+                        &mut nations,
+                        &mut military_units,
+                    );
+                    add_era_arms(nation, era_offset, 20, &mut nations);
+                },
+            );
+        }
+        Technology::MarineEngineering => {
+            update_naval_capability(ShipType::ArmoredCruiser, nation, world);
+            update_naval_capability(ShipType::Freighter, nation, world);
+        }
+        Technology::ImprovedRangeFinding => {
+            update_naval_capability(ShipType::Dreadnought, nation, world);
+            update_naval_capability(ShipType::Battlecruiser, nation, world);
+        }
+        Technology::InternalCombustion => {
+            world.access(
+                |mut technology: ResMut<TechnologyState>,
+                 mut nations: ResMut<Nations>,
+                 mut military_units: ResMut<MilitaryUnits>| {
+                    set_requirement_level(
+                        nation,
+                        ResourceKind::Oil,
+                        UniversityRequirementLevel::Three,
+                        &mut technology,
+                    );
+                    activate_military_ability(
+                        nation,
+                        MilitaryUnitKind::MechanizedInfantry,
+                        &mut technology,
+                        &mut nations,
+                        &mut military_units,
+                    );
+                    activate_military_ability(
+                        nation,
+                        MilitaryUnitKind::Armor,
+                        &mut technology,
+                        &mut nations,
+                        &mut military_units,
+                    );
+                },
+            );
+        }
+        Technology::MachineGuns => {
+            world.access(
+                |mut technology: ResMut<TechnologyState>,
+                 mut nations: ResMut<Nations>,
+                 mut military_units: ResMut<MilitaryUnits>| {
+                    activate_military_ability(
+                        nation,
+                        MilitaryUnitKind::Conscripts,
+                        &mut technology,
+                        &mut nations,
+                        &mut military_units,
+                    );
+                    activate_military_ability(
+                        nation,
+                        MilitaryUnitKind::Rangers,
+                        &mut technology,
+                        &mut nations,
+                        &mut military_units,
+                    );
+                    activate_military_ability(
+                        nation,
+                        MilitaryUnitKind::Infantry,
+                        &mut technology,
+                        &mut nations,
+                        &mut military_units,
+                    );
+                    activate_military_ability(
+                        nation,
+                        MilitaryUnitKind::MachineGunners,
+                        &mut technology,
+                        &mut nations,
+                        &mut military_units,
+                    );
+                    activate_military_ability(
+                        nation,
+                        MilitaryUnitKind::GeneralEra3,
+                        &mut technology,
+                        &mut nations,
+                        &mut military_units,
+                    );
+                    add_era_arms(nation, era_offset, 20, &mut nations);
+                },
+            );
+        }
+        _ => {}
     }
+    world.access(
+        |mut map: ResMut<MapMgr>, technology: Res<TechnologyState>| {
+            upgrade_owned_surface_development(nation, &mut map, &technology)
+        },
+    );
+}
 
-    /// Retail `TTechMgr::UpdateSelectionAndRecalculateScores`.
-    fn update_naval_capability(&mut self, ship_type: ShipType, nation: MajorNationId) {
-        let group = crate::navy_orders::NAVY_DESCRIPTORS[ship_type].toolbar_class;
+/// Retail `TTechMgr::UpdateSelectionAndRecalculateScores`.
+fn update_naval_capability(ship_type: ShipType, nation: MajorNationId, world: &mut World) {
+    let group = crate::navy_orders::NAVY_DESCRIPTORS[ship_type].toolbar_class;
+    world.access(|mut technology: ResMut<TechnologyState>| {
         for candidate in (0..ShipType::LENGTH).map(ShipType::from_usize) {
             if candidate != ship_type
                 && crate::navy_orders::NAVY_DESCRIPTORS[candidate].toolbar_class == group
             {
-                self.technology.selected_ship_types_by_nation[nation][candidate] = false;
+                technology.selected_ship_types_by_nation[nation][candidate] = false;
             }
         }
-        self.technology.selected_ship_types_by_nation[nation][ship_type] = true;
+        technology.selected_ship_types_by_nation[nation][ship_type] = true;
+    });
 
-        const ORDER_SLOT_BY_SHIP_TYPE: [usize; ShipType::LENGTH] =
-            [0, 0, 1, 4, 5, 2, 3, 6, 7, 7, 2, 6, 7, 6];
-        let slot = ORDER_SLOT_BY_SHIP_TYPE[usize::from(ship_type.retail())];
-        if slot >= 6 {
-            let advanced = ShipOrderSlot::from_usize(slot);
-            let advanced_type = self.nations.city(nation).orders.ships[advanced].ship_type;
-            if advanced_type != ShipType::NoShip {
-                let carried = ShipOrderSlot::from_usize(slot - 2);
-                let displaced = self.nations.city(nation).orders.ships[carried].ship_type;
-                self.technology.selected_ship_types_by_nation[nation][displaced] = false;
-                self.nations.city_mut(nation).orders.ships[carried].ship_type = advanced_type;
+    const ORDER_SLOT_BY_SHIP_TYPE: [usize; ShipType::LENGTH] =
+        [0, 0, 1, 4, 5, 2, 3, 6, 7, 7, 2, 6, 7, 6];
+    let slot = ORDER_SLOT_BY_SHIP_TYPE[usize::from(ship_type.retail())];
+    world.access(
+        |mut technology: ResMut<TechnologyState>, mut nations: ResMut<Nations>| {
+            if slot >= 6 {
+                let advanced = ShipOrderSlot::from_usize(slot);
+                let advanced_type = nations.city(nation).orders.ships[advanced].ship_type;
+                if advanced_type != ShipType::NoShip {
+                    let carried = ShipOrderSlot::from_usize(slot - 2);
+                    let displaced = nations.city(nation).orders.ships[carried].ship_type;
+                    technology.selected_ship_types_by_nation[nation][displaced] = false;
+                    nations.city_mut(nation).orders.ships[carried].ship_type = advanced_type;
+                }
+            } else if ship_type == ShipType::Freighter {
+                let orders = &mut nations.city_mut(nation).orders.ships;
+                orders[ShipOrderSlot::MerchantEarlyPrimary].ship_type = ShipType::Paddlewheeler;
+                orders[ShipOrderSlot::MerchantEarlySecondary].ship_type = ShipType::Clipper;
+                orders[ShipOrderSlot::MerchantAdvancedSecondary].ship_type = ShipType::NoShip;
             }
-        } else if ship_type == ShipType::Freighter {
-            let orders = &mut self.nations.city_mut(nation).orders.ships;
-            orders[ShipOrderSlot::MerchantEarlyPrimary].ship_type = ShipType::Paddlewheeler;
-            orders[ShipOrderSlot::MerchantEarlySecondary].ship_type = ShipType::Clipper;
-            orders[ShipOrderSlot::MerchantAdvancedSecondary].ship_type = ShipType::NoShip;
-        }
-        self.nations.city_mut(nation).orders.ships[ShipOrderSlot::from_usize(slot)].ship_type =
-            ship_type;
+            nations.city_mut(nation).orders.ships[ShipOrderSlot::from_usize(slot)].ship_type =
+                ship_type;
+        },
+    );
 
-        let owner = nation.nation();
-        let retired = self
-            .ships_in_retail_order()
+    let owner = nation.nation();
+    let retired = world.access(|technology: Res<TechnologyState>, navy: Res<Navy>| {
+        navy.ships()
+            .rev()
             .filter_map(|(id, ship)| {
                 (ship.nation == owner
-                    && !self.technology.selected_ship_types_by_nation[nation][ship.ship_type])
+                    && !technology.selected_ship_types_by_nation[nation][ship.ship_type])
                     .then_some((id, ship.experience / 100))
             })
-            .collect::<Vec<_>>();
-        let score = retired
-            .iter()
-            .map(|(_, score)| i32::from(*score))
-            .sum::<i32>();
-        for (ship, _) in retired {
-            self.retire_ship_and_reassign_admiral(ship);
-        }
-
-        let survivors = self
-            .ships_in_retail_order()
-            .filter_map(|(id, ship)| (ship.nation == owner).then_some(id))
-            .collect::<Vec<_>>();
-        if !survivors.is_empty() {
-            let gain = (score / survivors.len() as i32) as i16;
-            for ship in survivors {
-                let experience = &mut self
-                    .navy
-                    .ship_mut(ship)
-                    .expect("surviving ship exists")
-                    .experience;
-                *experience = experience.wrapping_add(gain).min(499);
-            }
-        }
+            .collect::<Vec<_>>()
+    });
+    let score = retired
+        .iter()
+        .map(|(_, score)| i32::from(*score))
+        .sum::<i32>();
+    for (ship, _) in retired {
+        retire_ship_and_reassign_admiral(ship, world);
     }
 
-    fn upgrade_owned_surface_development(&mut self, nation: MajorNationId) {
-        let requirements = self.technology.university_by_nation[nation].requirement_levels;
-        let owner = TileOwnerTag::from_nation(nation.nation());
-        for tile in self.map.tiles.iter_mut() {
-            if tile.owner_nation != Some(owner) || !tile.flags.contains(TileFlags::BASE_TRANSPORT) {
-                continue;
-            }
-            let level = tile
-                .edge_resources
-                .into_iter()
-                .flatten()
-                .filter(|resource| !resource.is_extractive())
-                .map(|resource| requirements[resource])
-                .max()
-                .unwrap_or(UniversityRequirementLevel::None);
-            if tile.development.surface.get() < level.retail() {
-                tile.development.surface = DevelopmentLevel::new(level.retail());
-            }
+    let survivors = world
+        .resource::<Navy>()
+        .ships()
+        .rev()
+        .filter_map(|(id, ship)| (ship.nation == owner).then_some(id))
+        .collect::<Vec<_>>();
+    if !survivors.is_empty() {
+        let gain = (score / survivors.len() as i32) as i16;
+        for ship in survivors {
+            let mut navy = world.resource_mut::<Navy>();
+            let experience = &mut navy
+                .ship_mut(ship)
+                .expect("surviving ship exists")
+                .experience;
+            *experience = experience.wrapping_add(gain).min(499);
         }
     }
+}
 
-    fn set_requirement_level(
-        &mut self,
-        nation: MajorNationId,
-        resource: ResourceKind,
-        level: UniversityRequirementLevel,
-    ) {
-        self.technology.university_by_nation[nation].requirement_levels[resource] = level;
+fn upgrade_owned_surface_development(
+    nation: MajorNationId,
+    map: &mut MapMgr,
+    technology: &TechnologyState,
+) {
+    let requirements = technology.university_by_nation[nation].requirement_levels;
+    let owner = TileOwnerTag::from_nation(nation.nation());
+    for tile in map.tiles.iter_mut() {
+        if tile.owner_nation != Some(owner) || !tile.flags.contains(TileFlags::BASE_TRANSPORT) {
+            continue;
+        }
+        let level = tile
+            .edge_resources
+            .into_iter()
+            .flatten()
+            .filter(|resource| !resource.is_extractive())
+            .map(|resource| requirements[resource])
+            .max()
+            .unwrap_or(UniversityRequirementLevel::None);
+        if tile.development.surface.get() < level.retail() {
+            tile.development.surface = DevelopmentLevel::new(level.retail());
+        }
     }
+}
 
-    fn set_university_available(
-        &mut self,
-        nation: MajorNationId,
-        kind: CivilianUnitKind,
-        available: bool,
-    ) {
-        self.technology.university_by_nation[nation].available[kind] = available;
-    }
+fn set_requirement_level(
+    nation: MajorNationId,
+    resource: ResourceKind,
+    level: UniversityRequirementLevel,
+    technology: &mut TechnologyState,
+) {
+    technology.university_by_nation[nation].requirement_levels[resource] = level;
+}
 
-    /// Retail `TTechMgr::ActivateSlotAndUpdateUI`.
-    pub fn activate_slot_and_update_ui(&mut self, nation: MajorNationId, kind: MilitaryUnitKind) {
-        self.activate_military_ability(nation, kind);
-    }
+fn set_university_available(
+    nation: MajorNationId,
+    kind: CivilianUnitKind,
+    available: bool,
+    technology: &mut TechnologyState,
+) {
+    technology.university_by_nation[nation].available[kind] = available;
+}
 
-    fn activate_military_ability(&mut self, nation: MajorNationId, kind: MilitaryUnitKind) {
-        self.technology.military_unit_ability_active_by_nation[nation][kind] = true;
-        let group = kind.tactical_category();
-        self.technology.selected_capability_slots[nation][group] = kind;
-        if let Some(category) = military_recruitment_category(group) {
-            let previous =
-                self.nations.city(nation).orders.military_recruitment[category].unit_kind;
-            if previous != kind {
-                self.technology.military_unit_ability_active_by_nation[nation][previous] = false;
-            }
-            self.nations.city_mut(nation).orders.military_recruitment[category].unit_kind = kind;
-        } else if self.nation_is_eligible_for_optional_phase(nation.nation()) {
-            self.upgrade_matching_category_units(nation, group);
-        }
-    }
+/// Retail `TTechMgr::ActivateSlotAndUpdateUI`.
+pub fn activate_slot_and_update_ui(
+    nation: MajorNationId,
+    kind: MilitaryUnitKind,
+    technology: &mut TechnologyState,
+    nations: &mut Nations,
+    military_units: &mut MilitaryUnits,
+) {
+    activate_military_ability(nation, kind, technology, nations, military_units);
+}
 
-    fn upgrade_matching_category_units(&mut self, nation: MajorNationId, group: ArmyUnitCategory) {
-        let mut ids = Vec::new();
-        for (&id, unit) in &self.military_units {
-            if unit.nation() == nation.nation() && unit.unit_type().tactical_category() == group {
-                ids.push(id);
-            }
+fn activate_military_ability(
+    nation: MajorNationId,
+    kind: MilitaryUnitKind,
+    technology: &mut TechnologyState,
+    nations: &mut Nations,
+    military_units: &mut MilitaryUnits,
+) {
+    technology.military_unit_ability_active_by_nation[nation][kind] = true;
+    let group = kind.tactical_category();
+    technology.selected_capability_slots[nation][group] = kind;
+    if let Some(category) = military_recruitment_category(group) {
+        let previous = nations.city(nation).orders.military_recruitment[category].unit_kind;
+        if previous != kind {
+            technology.military_unit_ability_active_by_nation[nation][previous] = false;
         }
-        for id in ids {
-            self.upgrade_military_unit(nation, id);
-        }
+        nations.city_mut(nation).orders.military_recruitment[category].unit_kind = kind;
+    } else if nation_is_eligible_for_optional_phase(nation.nation(), nations) {
+        upgrade_matching_category_units(nation, group, technology, nations, military_units);
     }
+}
 
-    pub(crate) fn upgrade_military_unit(
-        &mut self,
-        nation: MajorNationId,
-        id: MilitaryUnitId,
-    ) -> bool {
-        let Some(candidate) = self.upgrade_type(nation, self.military_units[&id].unit_type())
-        else {
-            return false;
-        };
-        let (arms_cost, cash_cost, fuel_cost) = upgrade_resource_costs(candidate);
-        let city = self.nations.city(nation);
-        if arms_cost > city.stockpile[ResourceKind::Arms] {
-            return false;
+fn upgrade_matching_category_units(
+    nation: MajorNationId,
+    group: ArmyUnitCategory,
+    technology: &TechnologyState,
+    nations: &mut Nations,
+    military_units: &mut MilitaryUnits,
+) {
+    let mut ids = Vec::new();
+    for (id, unit) in military_units.entries() {
+        if unit.nation() == nation.nation() && unit.unit_type().tactical_category() == group {
+            ids.push(id);
         }
-        if fuel_cost > city.stockpile[ResourceKind::Fuel] {
-            return false;
-        }
-        let diplomacy_eligible = self.nations.majors[&nation].economy.diplomacy_eligible;
-        let treasury = self.nations.majors[&nation].common.treasury;
-        if diplomacy_eligible
-            && i32::from(cash_cost)
-                > self.nations.majors[&nation]
-                    .economy
-                    .available_diplomacy_budget(treasury)
-        {
-            return false;
-        }
-        self.nations
-            .city_mut(nation)
-            .stockpile
-            .wrapping_add_and_verify(ResourceKind::Arms, -arms_cost);
-        self.nations
-            .city_mut(nation)
-            .stockpile
-            .wrapping_add_and_verify(ResourceKind::Fuel, -fuel_cost);
-        self.nations.majors[&nation].common.treasury -= i32::from(cash_cost);
-        self.military_units
-            .get_mut(&id)
-            .expect("upgraded unit remains present")
-            .unit_type = candidate;
-        true
     }
+    for id in ids {
+        upgrade_military_unit(nation, id, technology, nations, military_units);
+    }
+}
 
-    pub(crate) fn upgrade_type(
-        &self,
-        nation: MajorNationId,
-        unit_type: MilitaryUnitKind,
-    ) -> Option<MilitaryUnitKind> {
-        let candidate = unit_type.upgrade_successor()?;
-        let active = &self.technology.military_unit_ability_active_by_nation[nation];
-        if !active[candidate] && active[unit_type] {
-            return None;
-        }
-        Some(candidate)
+pub(crate) fn upgrade_military_unit(
+    nation: MajorNationId,
+    id: MilitaryUnitId,
+    technology: &TechnologyState,
+    nations: &mut Nations,
+    military_units: &mut MilitaryUnits,
+) -> bool {
+    let Some(candidate) = upgrade_type(nation, military_units[&id].unit_type(), technology) else {
+        return false;
+    };
+    let (arms_cost, cash_cost, fuel_cost) = upgrade_resource_costs(candidate);
+    let city = nations.city(nation);
+    if arms_cost > city.stockpile[ResourceKind::Arms] {
+        return false;
     }
+    if fuel_cost > city.stockpile[ResourceKind::Fuel] {
+        return false;
+    }
+    let diplomacy_eligible = nations.majors[&nation].economy.diplomacy_eligible;
+    let treasury = nations.majors[&nation].common.treasury;
+    if diplomacy_eligible
+        && i32::from(cash_cost)
+            > nations.majors[&nation]
+                .economy
+                .available_diplomacy_budget(treasury)
+    {
+        return false;
+    }
+    nations
+        .city_mut(nation)
+        .stockpile
+        .wrapping_add_and_verify(ResourceKind::Arms, -arms_cost);
+    nations
+        .city_mut(nation)
+        .stockpile
+        .wrapping_add_and_verify(ResourceKind::Fuel, -fuel_cost);
+    nations.majors[&nation].common.treasury -= i32::from(cash_cost);
+    military_units
+        .get_mut(&id)
+        .expect("upgraded unit remains present")
+        .unit_type = candidate;
+    true
+}
 
-    fn add_era_arms(&mut self, nation: MajorNationId, era_offset: i16, scale: i16) {
-        if era_offset == 0 {
-            return;
-        }
-        self.nations
-            .city_mut(nation)
-            .stockpile
-            .wrapping_add_and_verify(ResourceKind::Arms, era_offset * scale);
+pub(crate) fn upgrade_type(
+    nation: MajorNationId,
+    unit_type: MilitaryUnitKind,
+    technology: &TechnologyState,
+) -> Option<MilitaryUnitKind> {
+    let candidate = unit_type.upgrade_successor()?;
+    let active = &technology.military_unit_ability_active_by_nation[nation];
+    if !active[candidate] && active[unit_type] {
+        return None;
     }
+    Some(candidate)
+}
+
+fn add_era_arms(nation: MajorNationId, era_offset: i16, scale: i16, nations: &mut Nations) {
+    if era_offset == 0 {
+        return;
+    }
+    nations
+        .city_mut(nation)
+        .stockpile
+        .wrapping_add_and_verify(ResourceKind::Arms, era_offset * scale);
 }
 
 fn military_recruitment_category(group: ArmyUnitCategory) -> Option<MilitaryRecruitmentCategory> {
@@ -1148,7 +1428,12 @@ mod tests {
     fn check_for_advances_unlocks_a_scheduled_technology_and_queues_news() {
         let mut state = crate::test_support::game_state();
         state.technology.scheduled_unlock_turn_by_technology[Technology::StreamlinedHulls] = 1;
-        state.check_technology_advances();
+        check_technology_advances(
+            &state.turn,
+            &mut state.technology,
+            &mut state.nations,
+            &mut state.pending,
+        );
 
         assert!(state.technology.global_unlocks_by_technology[Technology::StreamlinedHulls]);
         assert!(state.technology.industry_enabled_by_slot[IndustryCapabilitySlot::OilRefinery]);
@@ -1164,13 +1449,13 @@ mod tests {
     #[test]
     fn technology_phase_sets_status_bit_only_when_global_marker_is_unchanged() {
         let mut unchanged = crate::test_support::game_state();
-        unchanged.apply_technology_advances_phase();
+        unchanged.run(apply_technology_advances_phase);
         assert_eq!(unchanged.turn.turn_flow_status_flags & 0x40, 0x40);
 
         let mut unlocked = crate::test_support::game_state();
         unlocked.turn.economic_turn = 12;
         unlocked.technology.scheduled_unlock_turn_by_technology[Technology::CottonGin] = 12;
-        unlocked.apply_technology_advances_phase();
+        unlocked.run(apply_technology_advances_phase);
         assert_eq!(
             unlocked.technology.latest_global_unlock,
             Technology::CottonGin
@@ -1201,7 +1486,13 @@ mod tests {
             );
             let before = state.clone();
             assert_eq!(
-                state.toggle_technology_research(nation, tech),
+                toggle_technology_research(
+                    nation,
+                    tech,
+                    &state.turn,
+                    &mut state.technology,
+                    &mut state.nations
+                ),
                 Err(TechnologyResearchRejection::MissingPrerequisite)
             );
             assert_eq!(state, before);
@@ -1211,10 +1502,25 @@ mod tests {
         let before = state.technology.store_offer(nation, tech).unwrap();
         assert_eq!(before, TechnologyOffer::Available { cost: 3000 });
         assert_eq!(
-            state.toggle_technology_research(nation, tech),
+            toggle_technology_research(
+                nation,
+                tech,
+                &state.turn,
+                &mut state.technology,
+                &mut state.nations
+            ),
             Ok(TechnologyOffer::Pending)
         );
-        assert_eq!(state.toggle_technology_research(nation, tech), Ok(before));
+        assert_eq!(
+            toggle_technology_research(
+                nation,
+                tech,
+                &state.turn,
+                &mut state.technology,
+                &mut state.nations
+            ),
+            Ok(before)
+        );
     }
 
     #[test]
@@ -1227,7 +1533,13 @@ mod tests {
         state.turn.economic_turn = 8;
 
         assert_eq!(
-            state.toggle_technology_research(nation, technology),
+            toggle_technology_research(
+                nation,
+                technology,
+                &state.turn,
+                &mut state.technology,
+                &mut state.nations
+            ),
             Ok(TechnologyOffer::Pending)
         );
         assert_eq!(state.nations.major(nation).common.treasury, 9_000);
@@ -1241,7 +1553,13 @@ mod tests {
         );
 
         assert_eq!(
-            state.toggle_technology_research(nation, technology),
+            toggle_technology_research(
+                nation,
+                technology,
+                &state.turn,
+                &mut state.technology,
+                &mut state.nations
+            ),
             Ok(TechnologyOffer::Available { cost: 1_000 })
         );
         assert_eq!(state.nations.major(nation).common.treasury, 10_000);
@@ -1305,7 +1623,16 @@ mod tests {
             (LargeArtillery, Available { cost: 40_000 }, FortLevel::Two),
             (BessemerConverter, Available { cost: 6_000 }, FortLevel::One),
         ] {
-            assert_eq!(state.toggle_technology_research(nation, tech), Ok(toggle));
+            assert_eq!(
+                toggle_technology_research(
+                    nation,
+                    tech,
+                    &state.turn,
+                    &mut state.technology,
+                    &mut state.nations
+                ),
+                Ok(toggle)
+            );
             assert_eq!(state.technology.fort_level_cap(nation), cap);
         }
     }
@@ -1324,7 +1651,13 @@ mod tests {
             .diplomacy_budget_base = 0;
 
         assert_eq!(
-            state.toggle_technology_research(nation, technology),
+            toggle_technology_research(
+                nation,
+                technology,
+                &state.turn,
+                &mut state.technology,
+                &mut state.nations
+            ),
             Err(TechnologyResearchRejection::InsufficientFunds { cost: 1_000 })
         );
         assert_eq!(state.nations.major(nation).common.treasury, 999);
@@ -1338,7 +1671,12 @@ mod tests {
         state.nations.major_mut(ai).common.treasury = 50_000;
         state.turn.economic_turn = 44;
         state.technology.global_unlocks_by_technology[Technology::CottonGin] = true;
-        state.check_technology_advances();
+        check_technology_advances(
+            &state.turn,
+            &mut state.technology,
+            &mut state.nations,
+            &mut state.pending,
+        );
 
         assert_eq!(state.nations.major(ai).common.treasury, 49_000);
         assert_eq!(
@@ -1365,13 +1703,13 @@ mod tests {
             TechnologyResearchStatus::Pending;
         state.technology.completion_year_by_nation[active][Technology::CottonGin] = 77;
 
-        state.consume_non_interactive_technology_unlocks();
+        state.run(consume_non_interactive_technology_unlocks);
         assert_eq!(
-            state.first_pending_technology_unlock(active.nation()),
+            first_pending_technology_unlock(active.nation(), &state.technology),
             Some(Technology::CottonGin)
         );
         assert_eq!(
-            state.consume_interactive_technology_unlock(),
+            state.run(consume_interactive_technology_unlock),
             Some(Technology::CottonGin)
         );
         assert_eq!(
@@ -1388,16 +1726,24 @@ mod tests {
         state.technology.research_status_by_nation[active][Technology::CottonGin] =
             TechnologyResearchStatus::Pending;
 
-        state.consume_non_interactive_technology_unlocks();
-        assert_eq!(state.first_pending_technology_unlock(active.nation()), None);
-        assert_eq!(state.consume_interactive_technology_unlock(), None);
+        state.run(consume_non_interactive_technology_unlocks);
+        assert_eq!(
+            first_pending_technology_unlock(active.nation(), &state.technology),
+            None
+        );
+        assert_eq!(state.run(consume_interactive_technology_unlock), None);
     }
 
     #[test]
     fn ironclad_unlock_advances_the_navy_growth_hull() {
         let mut state = crate::test_support::game_state();
         state.technology.scheduled_unlock_turn_by_technology[Technology::AdvancedIronWorking] = 1;
-        state.check_technology_advances();
+        check_technology_advances(
+            &state.turn,
+            &mut state.technology,
+            &mut state.nations,
+            &mut state.pending,
+        );
         assert_eq!(state.technology.navy_growth_ship_type, ShipType::Ironclad);
     }
 
@@ -1415,7 +1761,7 @@ mod tests {
             state.technology.research_status_by_nation[nation][technology] =
                 TechnologyResearchStatus::Pending;
             assert_eq!(
-                state.acknowledge_technology_unlock(nation),
+                state.run(|world| acknowledge_technology_unlock(nation, world)),
                 Some(technology)
             );
         }
@@ -1473,7 +1819,7 @@ mod tests {
         state.technology.research_status_by_nation[nation][Technology::BessemerConverter] =
             TechnologyResearchStatus::Pending;
         assert_eq!(
-            state.acknowledge_technology_unlock(nation),
+            state.run(|world| acknowledge_technology_unlock(nation, world)),
             Some(Technology::BessemerConverter)
         );
         assert_eq!(
@@ -1496,7 +1842,13 @@ mod tests {
                 .unit_kind,
             MilitaryUnitKind::Skirmishers
         );
-        state.activate_slot_and_update_ui(nation, MilitaryUnitKind::Sharpshooters);
+        activate_slot_and_update_ui(
+            nation,
+            MilitaryUnitKind::Sharpshooters,
+            &mut state.technology,
+            &mut state.nations,
+            &mut state.military_units,
+        );
         assert_eq!(
             state.nations.city(nation).orders.military_recruitment
                 [MilitaryRecruitmentCategory::LightInfantry]
@@ -1531,7 +1883,13 @@ mod tests {
                 0,
             ),
         );
-        state.activate_slot_and_update_ui(nation, MilitaryUnitKind::GeneralEra2);
+        activate_slot_and_update_ui(
+            nation,
+            MilitaryUnitKind::GeneralEra2,
+            &mut state.technology,
+            &mut state.nations,
+            &mut state.military_units,
+        );
         assert_eq!(
             state.military_units[0].unit_type(),
             MilitaryUnitKind::GeneralEra2

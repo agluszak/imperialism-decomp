@@ -16,7 +16,7 @@ pub(crate) use scenario_map::decode_scenario_map;
 mod tests;
 
 use imperialism_core::{
-    GameState, MajorNationId, MajorNationTable, MinorNationId, ProductionTable, TileId,
+    GameSnapshot, MajorNationId, MajorNationTable, MinorNationId, ProductionTable, TileId,
     TradeCommodity, TradeMarketState,
 };
 use indexmap::IndexMap;
@@ -102,7 +102,7 @@ impl Default for SavedSettings {
 #[derive(Debug, PartialEq)]
 pub struct LoadedGame {
     pub settings: SavedSettings,
-    pub game: GameState,
+    pub game: GameSnapshot,
     pub map_view_origin: TileId,
     pub city_windows: CityWindowLayout,
     pub help_index: HelpIndex,

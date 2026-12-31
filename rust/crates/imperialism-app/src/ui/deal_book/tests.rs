@@ -1,6 +1,5 @@
 use super::*;
 use bevy::ecs::system::RunSystemOnce;
-use imperialism_core::GameState;
 
 fn controls(history: [Entity; 2], previous: Entity, next: Entity) -> DealBookControls {
     DealBookControls {
@@ -165,7 +164,7 @@ fn history_and_tab_images_survive_paging_hover_and_category_changes() -> anyhow:
     });
     parts.nations = Nations::new(majors, indexmap::IndexMap::new());
     let mut app = test_support::retail_app(AppState::DealBook)?;
-    insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+    insert_game_session_world(app.world_mut(), parts.with_loaded_stacks());
     app.world_mut().register_component::<Window>();
     app.add_plugins(DealBookPlugin);
     app.update();

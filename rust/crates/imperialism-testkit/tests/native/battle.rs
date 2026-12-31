@@ -41,9 +41,10 @@ struct CombatMovesResult {
     units: Vec<MilitaryUnitPosition>,
 }
 
-fn combat_moves_result(state: &GameState, battles: Vec<PendingLandBattle>) -> CombatMovesResult {
+fn combat_moves_result(state: &GameSnapshot, battles: Vec<PendingLandBattle>) -> CombatMovesResult {
     let units = state
-        .military_units()
+        .military_units
+        .entries()
         .map(|(id, unit)| MilitaryUnitPosition {
             id,
             tile: province_index(unit.stationed_province()),
@@ -64,35 +65,39 @@ native!(combat_moves_creates_battle, |state, _: EmptyCase| {
 
 native!(auto_resolve_land_battle, |state, _: EmptyCase| {
     let continuation = state
-        .do_combat_moves()
+        .run(do_combat_moves)
         .expect("hostile stack creates a battle");
-    state.enter_land_battle(continuation);
-    let _ = state.auto_resolve_land_battle(turn_options(state));
+    enter_land_battle(continuation, &mut state.continuation);
+    let options = turn_options(state);
+    let _ = state.run(|world| imperialism_core::auto_resolve_land_battle(options, world));
 });
 
-fn enter_battle(state: &mut GameState) {
+fn enter_battle(state: &mut GameSnapshot) {
     let continuation = state
-        .do_combat_moves()
+        .run(do_combat_moves)
         .expect("hostile stack creates a battle");
-    state.enter_land_battle(continuation);
-    state.ensure_army_battle(turn_options(state));
+    enter_land_battle(continuation, &mut state.continuation);
+    let options = turn_options(state);
+    state.run(|world| ensure_army_battle(options, world));
+    let options = turn_options(state);
     assert_eq!(
         state
-            .apply_army_control(ArmyBattleControl::Auto, turn_options(state))
+            .run(|world| apply_army_control(ArmyBattleControl::Auto, options, world))
             .unwrap()
             .completion,
         None
     );
 }
 
-fn snapshot(state: &GameState) -> differential::ArmyBattleSnapshot {
+fn snapshot(state: &GameSnapshot) -> differential::ArmyBattleSnapshot {
     differential::army_battle_snapshot(state).expect("battle still in progress")
 }
 
-fn finish_action(state: &mut GameState) {
+fn finish_action(state: &mut GameSnapshot) {
+    let options = turn_options(state);
     assert_eq!(
         state
-            .apply_army_control(ArmyBattleControl::Done, turn_options(state))
+            .run(|world| apply_army_control(ArmyBattleControl::Done, options, world))
             .unwrap()
             .completion,
         None
@@ -104,16 +109,18 @@ native!(interactive_army_battle_done, |state, _: EmptyCase| {
     let initial = snapshot(state);
     finish_action(state);
     let snapshots = vec![initial, snapshot(state)];
-    let _ = state.auto_resolve_land_battle(turn_options(state));
+    let options = turn_options(state);
+    let _ = state.run(|world| imperialism_core::auto_resolve_land_battle(options, world));
     InteractiveBattleResult { snapshots }
 });
 
 native!(interactive_army_battle_retreat, |state, _: EmptyCase| {
     enter_battle(state);
     let snapshots = vec![snapshot(state)];
+    let options = turn_options(state);
     assert!(
         state
-            .apply_army_control(ArmyBattleControl::Retreat, turn_options(state))
+            .run(|world| apply_army_control(ArmyBattleControl::Retreat, options, world))
             .unwrap()
             .completion
             .is_some()
@@ -121,10 +128,12 @@ native!(interactive_army_battle_retreat, |state, _: EmptyCase| {
     InteractiveBattleResult { snapshots }
 });
 
-fn move_unit(state: &mut GameState, target: i32) -> i32 {
+fn move_unit(state: &mut GameSnapshot, target: i32) -> i32 {
     let target = TacticalHex::from_index(target).unwrap();
     let options = turn_options(state);
-    let (action, _) = state.army_action_at(target, options).unwrap();
+    let (action, _) = state
+        .run(|world| army_action_at(target, options, world))
+        .unwrap();
     let ArmyAction::Move(moved) = action else {
         panic!("native move target must classify as Move");
     };
@@ -145,7 +154,8 @@ oracle!(interactive_army_battle_move, |name| {
             snapshots.push(snapshot(state));
         }
         assert_ne!(targets.last(), actuals.last());
-        let _ = state.auto_resolve_land_battle(turn_options(state));
+        let options = turn_options(state);
+        let _ = state.run(|world| imperialism_core::auto_resolve_land_battle(options, world));
         InteractiveMoveResult {
             targets,
             actuals,
@@ -186,10 +196,9 @@ oracle!(
                             HoverAction::Attack
                         };
                         assert_eq!(
-                            state
-                                .army_battle()
+                            imperialism_core::army_battle(&state.continuation)
                                 .unwrap()
-                                .hover_action(target, state.turn().active_nation),
+                                .hover_action(target, state.turn.active_nation),
                             cursor
                         );
                         let action =
@@ -201,7 +210,8 @@ oracle!(
                 });
                 snapshots.push(snapshot(state));
             }
-            let _ = state.auto_resolve_land_battle(turn_options(state));
+            let options = turn_options(state);
+            let _ = state.run(|world| imperialism_core::auto_resolve_land_battle(options, world));
             InteractiveAttackResult {
                 kinds,
                 targets,

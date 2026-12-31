@@ -11,11 +11,11 @@ fn ocean_fallback_uses_language_pack_grammar_only_for_generated_names() {
         ..Zone::default()
     })];
     let tag = b"Planet";
-    generate_zone_display_names(&mut zones, game.map(), tag, 1, false, &names);
+    generate_zone_display_names(&mut zones, &game.map, tag, 1, false, &names);
     let mut rng = RetailLcg::from_state(hash_retail_scenario_tag(tag) as u32);
     let expected = generate_ethnic_name(&mut rng, names.name_nation);
     assert_eq!(zones[0].zone().display_name, format!("S0 {expected}"));
-    generate_zone_display_names(&mut zones, game.map(), tag, 1, true, &names);
+    generate_zone_display_names(&mut zones, &game.map, tag, 1, true, &names);
     assert!(zones[0].zone().display_name.starts_with("S0 Ocean"));
 }
 
@@ -258,7 +258,7 @@ fn minor_home_garrison_preserves_the_base_state_and_marks_the_capital() {
     assert_eq!(state.map[tile].flags, TileFlags::MINOR_HOME_STATE);
     state.nations.minors[&minor].common.home_tile = Some(tile);
     state.map.scenario_tag = "+".to_owned(); // Bonus Regulars apply to majors only.
-    state.grant_minor_starting_units();
+    state.run(grant_minor_starting_units);
 
     use MilitaryUnitKind::{Artillery, Minutemen, Regulars};
     let units = &state.military_units;

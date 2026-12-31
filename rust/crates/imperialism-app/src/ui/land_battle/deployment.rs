@@ -1,6 +1,5 @@
 use super::*;
 use crate::ui::satellite_preview::SatellitePreview;
-use imperialism_core::GameState;
 
 /// TTacticalHolaPicture offers automatic placement before manual deployment.
 pub(super) fn bind_deployment_choice(
@@ -8,10 +7,12 @@ pub(super) fn bind_deployment_choice(
     mut commands: Commands,
     scenes: SceneParts<generated::Tactical3865>,
     mut assets: RetailUiAssets,
-    session: Res<GameState>,
+    turn: Res<TurnState>,
+    map_state: Res<MapMgr>,
+    nations: Res<Nations>,
+    continuation: Res<TurnContinuation>,
 ) {
-    let game = &*session;
-    let pending = game.pending_land_battle().expect("pending deployment");
+    let pending = pending_land_battle(&continuation).expect("pending deployment");
     let scene = scenes.of(root);
     for (coat, nation) in [
         (scene.acoa, pending.attacker_nation),
@@ -21,8 +22,8 @@ pub(super) fn bind_deployment_choice(
             assets.picture(tactical_coat_picture(nation)),
         ));
     }
-    let province = &game.map().provinces[pending.province];
-    let (index, enemy) = if pending.attacker_nation == game.turn().active_nation {
+    let province = &map_state.provinces[pending.province];
+    let (index, enemy) = if pending.attacker_nation == turn.active_nation {
         (0xc, pending.defender_nation)
     } else {
         (0xd, pending.attacker_nation)
@@ -31,7 +32,7 @@ pub(super) fn bind_deployment_choice(
         &assets.get_string(0x273d, index),
         &[
             &province.name,
-            game.nations().display_name(enemy).unwrap_or_default(),
+            nations.display_name(enemy).unwrap_or_default(),
         ],
     );
     let (font, layout, height, _) = assets.text_style(RetailTextStylePreset::built(12, 0));
@@ -57,7 +58,7 @@ pub(super) fn bind_deployment_choice(
     ));
 
     let map = scene.pmap;
-    let preview = SatellitePreview::compose(|tile| game.map()[tile].owner_nation);
+    let preview = SatellitePreview::compose(|tile| map_state[tile].owner_nation);
     let image = preview.to_image(assets.default_dib_palette());
     commands
         .entity(map)
@@ -67,7 +68,7 @@ pub(super) fn bind_deployment_choice(
     if let Some(tile) = province.city_tile() {
         // TMapPreviewView::Draw places the fifth marker in overlay strip 3
         // over the province's city on the staggered satellite raster.
-        let (row, column) = game.map().geometry().row_column(tile);
+        let (row, column) = map_state.geometry().row_column(tile);
         let x = 3 * i32::from(column) + i32::from(row & 1);
         commands.spawn((
             ChildOf(map),
@@ -86,8 +87,8 @@ pub(super) fn bind_deployment_choice(
     for button in [okay, cancel] {
         bind_dialog_choice(&mut commands, button, root);
     }
-    let deploy = |_: On<DialogChoice>, mut input: LandBattleInput| {
-        input.apply(ArmyBattleControl::Auto);
+    let deploy = |_: On<DialogChoice>, mut commands: Commands| {
+        control_land_battle(&mut commands, ArmyBattleControl::Auto);
     };
     commands.entity(okay).observe(deploy.run_if(playback_idle));
     bind_modal_keys(&mut commands, root, Some(okay), Some(cancel));

@@ -1,15 +1,16 @@
 use super::*;
+use crate::battle_report::append_land_battle_report;
 use crate::test_support::game_state;
 
 const READER: MajorNationId = MajorNationId::new(0);
 
-fn one_reader(ids: Vec<i32>) -> GameState {
+fn one_reader(ids: Vec<i32>) -> GameSnapshot {
     let mut game = game_state();
     // Only the active player gets a page, but every other major can appear in it.
     for nation in MajorNationId::all() {
         game.nations.major_mut(nation).economy.diplomacy_eligible = false;
     }
-    game.set_game_data(GameData::from_news_story_ids(ids));
+    game.data = GameData::from_news_story_ids(ids);
     game
 }
 
@@ -26,7 +27,15 @@ fn no_possible_filler_or_repeat_preserves_events_without_drawing() {
             });
         let before = game.rng;
 
-        game.construct_newspaper_pages();
+        construct_newspaper_pages(
+            &game.turn,
+            &mut game.rng,
+            &game.nations,
+            &mut game.news,
+            &mut game.pending,
+            &game.battle_reports,
+            &game.data,
+        );
 
         let page = game.news.pages[READER].as_ref().unwrap();
         let event = page.stories[0][0].as_ref().unwrap();
@@ -47,7 +56,15 @@ fn a_repeat_counts_as_a_miss_even_outside_its_decade() {
         expected.next_crt_rand();
     }
 
-    game.construct_newspaper_pages();
+    construct_newspaper_pages(
+        &game.turn,
+        &mut game.rng,
+        &game.nations,
+        &mut game.news,
+        &mut game.pending,
+        &game.battle_reports,
+        &game.data,
+    );
 
     assert!(game.news.pages[READER].is_none());
     assert_eq!(game.rng, expected);
@@ -62,7 +79,15 @@ fn duplicate_features_keep_separate_history_and_retail_tie_order() {
     // The first three draws of template ranks with this seed are 2, 1, 0.
     game.rng.seed_crt(1);
 
-    game.construct_newspaper_pages();
+    construct_newspaper_pages(
+        &game.turn,
+        &mut game.rng,
+        &game.nations,
+        &mut game.news,
+        &mut game.pending,
+        &game.battle_reports,
+        &game.data,
+    );
 
     let page = game.news.pages[READER].as_ref().unwrap();
     let slots = page
@@ -81,15 +106,17 @@ fn events_fill_the_grid_by_priority_then_queue_order_before_any_filler_draws() {
     let mut game = one_reader(vec![
         -100, -102, -1001, -1002, -1003, -1004, -1005, -1006, -1007, -1008, 1,
     ]);
-    game.add_treaty_event(
+    add_treaty_event(
         InterNationNewsKind::WarDeclaredBySubject,
         READER.nation(),
         NationId::new(1),
+        &mut game.pending,
     );
-    game.add_treaty_event(
+    add_treaty_event(
         InterNationNewsKind::PeaceTreatyAccepted,
         READER.nation(),
         NationId::new(2),
+        &mut game.pending,
     );
     for story_code in 1..=8 {
         game.pending
@@ -100,7 +127,15 @@ fn events_fill_the_grid_by_priority_then_queue_order_before_any_filler_draws() {
     }
     let before = game.rng;
 
-    game.construct_newspaper_pages();
+    construct_newspaper_pages(
+        &game.turn,
+        &mut game.rng,
+        &game.nations,
+        &mut game.news,
+        &mut game.pending,
+        &game.battle_reports,
+        &game.data,
+    );
 
     let page = game.news.pages[READER].as_ref().unwrap();
     let stories: [i16; 9] =
@@ -135,8 +170,16 @@ fn foreign_story_naming_only_the_reader_skips_the_rest_of_its_kind() {
         ),
     ];
     state.turn.active_nation = reader.nation();
-    state.set_game_data(GameData::from_news_story_ids(vec![-128, -129]));
-    state.construct_newspaper_pages();
+    state.data = GameData::from_news_story_ids(vec![-128, -129]);
+    construct_newspaper_pages(
+        &state.turn,
+        &mut state.rng,
+        &state.nations,
+        &mut state.news,
+        &mut state.pending,
+        &state.battle_reports,
+        &state.data,
+    );
     let page = state.news.pages[reader].as_ref().unwrap();
     assert_eq!(page.stories[0][0].as_ref().unwrap().story_id, -129);
     assert!(page.stories[1][0].is_none());
@@ -170,8 +213,16 @@ fn world_misc_event_occupies_the_first_slot_on_every_human_page() {
             audience: None,
             story_code: 3,
         });
-    state.set_game_data(filler_catalog());
-    state.construct_newspaper_pages();
+    state.data = filler_catalog();
+    construct_newspaper_pages(
+        &state.turn,
+        &mut state.rng,
+        &state.nations,
+        &mut state.news,
+        &mut state.pending,
+        &state.battle_reports,
+        &state.data,
+    );
 
     let page = state.news.pages[MajorNationId::new(0)]
         .as_ref()
@@ -194,15 +245,31 @@ fn features_draw_only_present_companions_and_stop_at_the_last_power() {
         game.nations.remove_major(id);
     }
     game.turn.economic_turn = 5;
-    game.set_game_data(filler_catalog());
-    game.construct_newspaper_pages();
+    game.data = filler_catalog();
+    construct_newspaper_pages(
+        &game.turn,
+        &mut game.rng,
+        &game.nations,
+        &mut game.news,
+        &mut game.pending,
+        &game.battle_reports,
+        &game.data,
+    );
     let page = game.news.pages[player].as_ref().unwrap();
     for story in page.stories.iter().flatten().flatten() {
         assert_eq!(story.arguments[1], nation_mask_arg(1 << other.get()));
     }
     game.nations.remove_major(other);
     let rng = game.rng;
-    game.construct_newspaper_pages();
+    construct_newspaper_pages(
+        &game.turn,
+        &mut game.rng,
+        &game.nations,
+        &mut game.news,
+        &mut game.pending,
+        &game.battle_reports,
+        &game.data,
+    );
     assert_eq!(game.rng, rng);
     assert!(game.news.pages[player].is_none());
 }
@@ -222,8 +289,16 @@ fn shortage_story_preserves_the_resource_and_affected_countries() {
         });
     let mut ids = vec![1; NEWS_TEMPLATE_COUNT];
     ids[0] = -0x15;
-    game.set_game_data(GameData::from_news_story_ids(ids));
-    game.construct_newspaper_pages();
+    game.data = GameData::from_news_story_ids(ids);
+    construct_newspaper_pages(
+        &game.turn,
+        &mut game.rng,
+        &game.nations,
+        &mut game.news,
+        &mut game.pending,
+        &game.battle_reports,
+        &game.data,
+    );
     let page = game.news.pages[player].as_ref().unwrap();
     let story = page.stories[0][0].as_ref().unwrap();
     assert_eq!(
@@ -244,17 +319,25 @@ fn shortage_story_preserves_the_resource_and_affected_countries() {
 fn newspaper_construction_does_not_own_the_turn_phase() {
     let mut state = game_state();
     state.turn.phase = PhaseCode::RETURN_TO_MAP;
-    assert!(!state.can_reopen_newspaper());
+    assert!(!can_reopen_newspaper(&state.turn, &state.news));
     state
         .pending
         .queue_newspaper_event(PendingNewspaperEvent::Miscellaneous {
             audience: None,
             story_code: 3,
         });
-    state.set_game_data(filler_catalog());
-    state.construct_newspaper_pages();
+    state.data = filler_catalog();
+    construct_newspaper_pages(
+        &state.turn,
+        &mut state.rng,
+        &state.nations,
+        &mut state.news,
+        &mut state.pending,
+        &state.battle_reports,
+        &state.data,
+    );
     assert_eq!(state.turn.phase, PhaseCode::RETURN_TO_MAP);
-    assert!(state.can_reopen_newspaper());
+    assert!(can_reopen_newspaper(&state.turn, &state.news));
     assert!(state.pending.newspaper_events.is_empty());
     assert!(state.news.pages[MajorNationId::new(0)].is_some());
 }
@@ -262,7 +345,7 @@ fn newspaper_construction_does_not_own_the_turn_phase() {
 #[test]
 fn newspaper_uses_battle_location_participants_and_report_variant() {
     let mut state = game_state();
-    state.append_land_battle_report(
+    append_land_battle_report(
         LandBattleOutcome::Fought,
         ProvinceId::new(4),
         NationId::new(1),
@@ -270,13 +353,23 @@ fn newspaper_uses_battle_location_participants_and_report_variant() {
         &[],
         &[],
         false,
+        &state.military_units,
+        &mut state.battle_reports,
     );
     let mut ids = vec![1; NEWS_TEMPLATE_COUNT];
     ids[0] = -1003;
     ids[1] = -0x19;
-    state.set_game_data(GameData::from_news_story_ids(ids));
+    state.data = GameData::from_news_story_ids(ids);
 
-    state.construct_newspaper_pages();
+    construct_newspaper_pages(
+        &state.turn,
+        &mut state.rng,
+        &state.nations,
+        &mut state.news,
+        &mut state.pending,
+        &state.battle_reports,
+        &state.data,
+    );
 
     let story = state.news.pages[MajorNationId::new(0)]
         .as_ref()
@@ -302,7 +395,7 @@ fn newspaper_uses_battle_location_participants_and_report_variant() {
 #[test]
 fn the_battle_draw_depends_on_space_even_when_its_template_is_missing() {
     let mut game = one_reader(vec![-0x14]);
-    game.append_land_battle_report(
+    append_land_battle_report(
         LandBattleOutcome::Fought,
         ProvinceId::new(4),
         NationId::new(1),
@@ -310,6 +403,8 @@ fn the_battle_draw_depends_on_space_even_when_its_template_is_missing() {
         &[],
         &[],
         false,
+        &game.military_units,
+        &mut game.battle_reports,
     );
     let mut affected_nations = NationTable::default();
     affected_nations[NationId::new(2)] = true;
@@ -322,7 +417,15 @@ fn the_battle_draw_depends_on_space_even_when_its_template_is_missing() {
         9
     ];
     let mut expected = game.rng;
-    game.construct_newspaper_pages();
+    construct_newspaper_pages(
+        &game.turn,
+        &mut game.rng,
+        &game.nations,
+        &mut game.news,
+        &mut game.pending,
+        &game.battle_reports,
+        &game.data,
+    );
     let page = game.news.pages[READER].as_ref().unwrap();
     assert!(page.stories.iter().flatten().all(Option::is_some));
     assert_eq!(game.rng, expected);
@@ -330,7 +433,15 @@ fn the_battle_draw_depends_on_space_even_when_its_template_is_missing() {
     // With no shortages in the next issue, a report is drawn before the
     // missing text row is discovered. The empty page replaces the old one.
     expected.next_crt_rand();
-    game.construct_newspaper_pages();
+    construct_newspaper_pages(
+        &game.turn,
+        &mut game.rng,
+        &game.nations,
+        &mut game.news,
+        &mut game.pending,
+        &game.battle_reports,
+        &game.data,
+    );
     assert!(game.news.pages[READER].is_none());
     assert_eq!(game.rng, expected);
 }
@@ -358,7 +469,15 @@ fn invalid_miscellaneous_codes_do_not_suppress_valid_events() {
             story_code,
         })
         .into();
-    game.construct_newspaper_pages();
+    construct_newspaper_pages(
+        &game.turn,
+        &mut game.rng,
+        &game.nations,
+        &mut game.news,
+        &mut game.pending,
+        &game.battle_reports,
+        &game.data,
+    );
     let page = game.news.pages[READER].as_ref().unwrap();
     assert_eq!(page.stories[0][0].as_ref().unwrap().story_id, -1003);
     assert!(page.stories[1][0].is_none());

@@ -1,9 +1,23 @@
 //! Strategic-map order selection (`TMapUberPicture::CycleSelection`).
 
-use crate::{
-    CivilianCompletion, CivilianUnitId, GameState, NavyFocus, OceanZoneId, ProvinceId, TaskForceId,
-    TaskForceOrder,
+use crate::army_orders::{
+    apply_army_province_selection, find_next_selectable_army_province, reset_army_cycle,
 };
+use crate::civilian_work::{
+    activate_civilian_selection, reset_civilian_cycle, take_civilian_completion,
+};
+use crate::diplomacy::remember_overlay_anchors;
+use crate::military::task_force;
+use crate::military_phase::nation_is_eligible_for_optional_phase;
+use crate::navy_orders::map_action::focus_navy_zone;
+use crate::navy_orders::player::next_navy_order_zone;
+use crate::navy_orders::roster::free_task_force;
+use crate::{
+    CivilianCompletion, CivilianUnitId, CivilianUnitState, CivilianUnits, CivilianWorkOrder,
+    MapMgr, MilitaryUnits, NationId, Nations, Navy, NavyFocus, Ocean, OceanZoneId, ProvinceId,
+    TaskForceId, TaskForceOrder, TileId, TurnState, WorldAccess,
+};
+use bevy_ecs::prelude::{Res, ResMut, World};
 
 /// The active map tool and its current target. The map keeps this cursor
 /// between orders, while units and their orders belong to the game.
@@ -54,132 +68,211 @@ impl StrategicSelection {
     }
 }
 
-impl GameState {
-    /// `TViewMgr::ShowTerrainMap` and `TMapUberPicture` start a new pass.
-    /// Release the temporary fleet from the previous visit before finding orders.
-    pub fn enter_terrain_map(&mut self) -> StrategicCycle {
-        let nation = self.turn.active_nation;
-        if !self.nation_is_eligible_for_optional_phase(nation) {
-            self.turn.turn_flow_status_flags = u32::MAX;
+/// `TViewMgr::ShowTerrainMap` and `TMapUberPicture` start a new pass.
+/// Release the temporary fleet from the previous visit before finding orders.
+pub fn enter_terrain_map(world: &mut World) -> StrategicCycle {
+    let nation = world.resource::<TurnState>().active_nation;
+    world.access(|mut turn: ResMut<TurnState>, nations: Res<Nations>| {
+        if !nation_is_eligible_for_optional_phase(nation, &nations) {
+            turn.turn_flow_status_flags = u32::MAX;
         }
-        // A loaded game has the roster but no map cursor. Reclaim the player's
-        // temporary ships even when no presentation selection survived.
-        for id in self.navy.task_force_ids() {
-            let force = &self.navy[id];
-            if force.nation == nation && force.order == TaskForceOrder::None {
-                self.free_task_force(id);
-            }
+    });
+    // A loaded game has the roster but no map cursor. Reclaim the player's
+    // temporary ships even when no presentation selection survived.
+    for id in world.resource::<Navy>().task_force_ids() {
+        let force = &world.resource::<Navy>()[id];
+        if force.nation == nation && force.order == TaskForceOrder::None {
+            free_task_force(id, world);
         }
-        let selection = self.cycle_strategic_selection(StrategicSelection::None);
-        self.remember_overlay_anchors();
-        selection
+    }
+    let selection = cycle_strategic_selection(StrategicSelection::None, world);
+    world.access(|map: Res<MapMgr>, mut nations: ResMut<Nations>| {
+        remember_overlay_anchors(&map, &mut nations)
+    });
+    selection
+}
+
+/// Finish the current pass in civilian, army, navy order, then wrap.
+/// Deferred orders become available only when re-entering their list.
+pub(crate) fn cycle_strategic_selection(
+    from: StrategicSelection,
+    world: &mut World,
+) -> StrategicCycle {
+    use StrategicSelection::{Army, Civilian};
+
+    let nation = world.resource::<TurnState>().active_nation;
+    let navy_cursor = from.navy().and_then(|focus| {
+        let zone = world.access(|navy: Res<Navy>| focus.zone(&navy))?;
+        release_navy_focus(focus, world);
+        // The walk follows prevZone. A null predecessor starts at the head.
+        (zone.get() != 0).then_some(zone)
+    });
+    if world
+        .access(|nations: Res<Nations>| !nation_is_eligible_for_optional_phase(nation, &nations))
+    {
+        // Retail still checks for naval orders when the player is a protectorate.
+        return (cycle_navy(navy_cursor, world), None);
     }
 
-    /// Finish the current pass in civilian, army, navy order, then wrap.
-    /// Deferred orders become available only when re-entering their list.
-    pub(crate) fn cycle_strategic_selection(&mut self, from: StrategicSelection) -> StrategicCycle {
-        use StrategicSelection::{Army, Civilian};
-
-        let nation = self.turn.active_nation;
-        let navy_cursor = from.navy().and_then(|focus| {
-            let zone = focus.zone(self)?;
-            self.release_navy_focus(focus);
-            // The walk follows prevZone. A null predecessor starts at the head.
-            (zone.get() != 0).then_some(zone)
-        });
-        if !self.nation_is_eligible_for_optional_phase(nation) {
-            // Retail still checks for naval orders when the player is a protectorate.
-            return (self.cycle_navy(navy_cursor), None);
-        }
-
-        let from_civilians = matches!(from, Civilian(_));
-        if from_civilians && let Some(next) = self.cycle_idle_civilian() {
-            return next;
-        }
-        if matches!(from, Civilian(_) | Army(_))
-            && let Some(province) = self.cycle_army_province(from.army())
-        {
-            return (Army(province), None);
-        }
-        if from != StrategicSelection::None {
-            let next = self.cycle_navy(navy_cursor);
-            if next != StrategicSelection::None {
-                return (next, None);
-            }
-        }
-
-        self.reset_civilian_cycle(nation);
-        if let Some(next) = self.cycle_idle_civilian() {
-            return next;
-        }
-        // Starting with civilians already gave the army a full pass.
-        if !from_civilians && let Some(province) = self.cycle_army_province(None) {
-            return (Army(province), None);
-        }
-        // Only a new cycle or a partial naval pass can have unvisited zones.
-        if from == StrategicSelection::None || navy_cursor.is_some() {
-            return (self.cycle_navy(None), None);
-        }
-        (StrategicSelection::None, None)
+    let from_civilians = matches!(from, Civilian(_));
+    if from_civilians
+        && let Some(next) = world.access(
+            |turn: Res<TurnState>, mut civilian_units: ResMut<CivilianUnits>| {
+                cycle_idle_civilian(&turn, &mut civilian_units)
+            },
+        )
+    {
+        return next;
     }
-
-    fn cycle_idle_civilian(&mut self) -> Option<StrategicCycle> {
-        let (id, _) = self.first_idle_civilian(self.turn.active_nation)?;
-        let completion = self.take_civilian_completion(id);
-        self.activate_civilian_selection(id);
-        Some((StrategicSelection::Civilian(Some(id)), completion))
+    if matches!(from, Civilian(_) | Army(_))
+        && let Some(province) = world.access(
+            |turn: Res<TurnState>,
+             map: Res<MapMgr>,
+             nations: Res<Nations>,
+             mut military_units: ResMut<MilitaryUnits>| {
+                cycle_army_province(from.army(), &turn, &map, &nations, &mut military_units)
+            },
+        )
+    {
+        return (Army(province), None);
     }
-
-    fn cycle_army_province(&mut self, from: Option<ProvinceId>) -> Option<ProvinceId> {
-        let nation = self.turn.active_nation;
-        if from.is_none() {
-            self.reset_army_cycle(nation);
-        }
-        let province = self.find_next_selectable_army_province(nation, from)?;
-        self.apply_army_province_selection(Some(province));
-        Some(province)
-    }
-
-    /// `TOcean::AssembleUIForce(NULL)` detaches the temporary force. A fleet
-    /// that already has orders must stay in the queue when its focus changes.
-    pub(crate) fn release_navy_focus(&mut self, focus: NavyFocus) {
-        if let Some(id) = focus.force()
-            && let Some(force) = self.task_force(id)
-            && force.nation == self.turn.active_nation
-            && force.order == TaskForceOrder::None
-        {
-            self.free_task_force(id);
+    if from != StrategicSelection::None {
+        let next = cycle_navy(navy_cursor, world);
+        if next != StrategicSelection::None {
+            return (next, None);
         }
     }
 
-    fn cycle_navy(&mut self, after: Option<OceanZoneId>) -> StrategicSelection {
-        match self.next_navy_order_zone(self.turn.active_nation, after) {
-            Some(zone) => StrategicSelection::Navy(Some(self.focus_navy_zone(zone))),
-            None => StrategicSelection::None,
-        }
+    world.access(|mut civilian_units: ResMut<CivilianUnits>| {
+        reset_civilian_cycle(nation, &mut civilian_units)
+    });
+    if let Some(next) = world.access(
+        |turn: Res<TurnState>, mut civilian_units: ResMut<CivilianUnits>| {
+            cycle_idle_civilian(&turn, &mut civilian_units)
+        },
+    ) {
+        return next;
     }
+    // Starting with civilians already gave the army a full pass.
+    if !from_civilians
+        && let Some(province) = world.access(
+            |turn: Res<TurnState>,
+             map: Res<MapMgr>,
+             nations: Res<Nations>,
+             mut military_units: ResMut<MilitaryUnits>| {
+                cycle_army_province(None, &turn, &map, &nations, &mut military_units)
+            },
+        )
+    {
+        return (Army(province), None);
+    }
+    // Only a new cycle or a partial naval pass can have unvisited zones.
+    if from == StrategicSelection::None || navy_cursor.is_some() {
+        return (cycle_navy(None, world), None);
+    }
+    (StrategicSelection::None, None)
+}
+
+fn cycle_idle_civilian(
+    turn: &TurnState,
+    civilian_units: &mut CivilianUnits,
+) -> Option<StrategicCycle> {
+    let (id, _) = first_idle_civilian(turn.active_nation, civilian_units)?;
+    let completion = take_civilian_completion(id, turn, civilian_units);
+    activate_civilian_selection(id, civilian_units);
+    Some((StrategicSelection::Civilian(Some(id)), completion))
+}
+
+fn cycle_army_province(
+    from: Option<ProvinceId>,
+    turn: &TurnState,
+    map: &MapMgr,
+    nations: &Nations,
+    military_units: &mut MilitaryUnits,
+) -> Option<ProvinceId> {
+    let nation = turn.active_nation;
+    if from.is_none() {
+        reset_army_cycle(nation, military_units);
+    }
+    let province = find_next_selectable_army_province(nation, from, map, nations, military_units)?;
+    apply_army_province_selection(Some(province), military_units);
+    Some(province)
+}
+
+/// `TOcean::AssembleUIForce(NULL)` detaches the temporary force. A fleet
+/// that already has orders must stay in the queue when its focus changes.
+pub(crate) fn release_navy_focus(focus: NavyFocus, world: &mut World) {
+    if let Some(id) = focus.force()
+        && let Some(force) = task_force(id, world.resource::<Navy>())
+        && force.nation == world.resource::<TurnState>().active_nation
+        && force.order == TaskForceOrder::None
+    {
+        free_task_force(id, world);
+    }
+}
+
+fn cycle_navy(after: Option<OceanZoneId>, world: &mut World) -> StrategicSelection {
+    match world.access(|turn: Res<TurnState>, ocean: Res<Ocean>, navy: Res<Navy>| {
+        next_navy_order_zone(turn.active_nation, after, &ocean, &navy)
+    }) {
+        Some(zone) => StrategicSelection::Navy(Some(focus_navy_zone(zone, world))),
+        None => StrategicSelection::None,
+    }
+}
+
+/// First idle civilian for `nation` that is on the map, if any.
+pub fn first_idle_civilian_tile(
+    nation: NationId,
+    civilian_units: &CivilianUnits,
+) -> Option<TileId> {
+    first_idle_civilian(nation, civilian_units).and_then(|(_, unit)| unit.location().tile())
+}
+
+/// First idle, on-map candidate in `TCivMgr::SelectFirstAvailableCivilianForNation` list order.
+pub fn first_idle_civilian(
+    nation: NationId,
+    civilian_units: &CivilianUnits,
+) -> Option<(CivilianUnitId, &CivilianUnitState)> {
+    civilian_units.iter().find_map(|(&id, unit)| {
+        (unit.nation() == nation
+            && *unit.order() == CivilianWorkOrder::Idle
+            && unit.location().tile().is_some())
+        .then_some((id, unit))
+    })
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::army_orders::set_idle_unit_orders_on_province;
+    use crate::civilian_work::{
+        civilian_chain_head_on_tile, insert_civilian_unit, set_civilian_idle_order,
+    };
+    use crate::military::{insert_ship, task_force};
+    use crate::navy_orders::player::{drop_task_force_ships, submit_navy_order};
+    use crate::order_cycle::{cycle_strategic_selection, enter_terrain_map};
+    use crate::territory::set_country_status;
     use crate::test_support::{game_state, push_unit, seed_province};
     use crate::*;
     use StrategicSelection::{Army, Civilian, Navy};
 
-    fn add_regulars(game: &mut GameState, province: ProvinceId) -> MilitaryUnitId {
+    fn add_regulars(game: &mut GameSnapshot, province: ProvinceId) -> MilitaryUnitId {
         push_unit(game, 0, province.get(), MilitaryUnitKind::Regulars, None)
     }
 
-    fn add_civilian(game: &mut GameState) -> CivilianUnitId {
+    fn add_civilian(game: &mut GameSnapshot) -> CivilianUnitId {
         let id = game.unit_ids.next_civilian();
-        game.insert_civilian_unit(
-            id,
-            CivilianUnitState::idle(
-                game.turn.active_nation,
-                CivilianUnitKind::Miner,
-                CivilianLocation::OnMap(TileId::new(1)),
-            ),
-        );
+        let nation = game.turn.active_nation;
+        game.run(|world| {
+            insert_civilian_unit(
+                id,
+                CivilianUnitState::idle(
+                    nation,
+                    CivilianUnitKind::Miner,
+                    CivilianLocation::OnMap(TileId::new(1)),
+                ),
+                world,
+            )
+        });
         id
     }
 
@@ -192,19 +285,23 @@ mod tests {
             add_regulars(&mut game, province)
         });
         assert_eq!(
-            game.cycle_strategic_selection(Army(current)),
+            game.run(|world| cycle_strategic_selection(Army(current), world)),
             (Army(current), None)
         );
 
-        game.set_idle_unit_orders_on_province(current, ArmyIdleOrderMode::Done);
+        set_idle_unit_orders_on_province(
+            current,
+            ArmyIdleOrderMode::Done,
+            &mut game.military_units,
+        );
         assert_eq!(
-            game.cycle_strategic_selection(Army(current)),
+            game.run(|world| cycle_strategic_selection(Army(current), world)),
             (Army(last), None)
         );
 
-        game.set_idle_unit_orders_on_province(last, ArmyIdleOrderMode::Latr);
+        set_idle_unit_orders_on_province(last, ArmyIdleOrderMode::Latr, &mut game.military_units);
         assert_eq!(
-            game.cycle_strategic_selection(Army(last)),
+            game.run(|world| cycle_strategic_selection(Army(last), world)),
             (Army(first), None)
         );
         assert_eq!(
@@ -223,12 +320,20 @@ mod tests {
         let province = ProvinceId::new(3);
         seed_province(&mut game, province.get(), 0, &[]);
         let done = add_regulars(&mut game, province);
-        game.set_idle_unit_orders_on_province(province, ArmyIdleOrderMode::Done);
+        set_idle_unit_orders_on_province(
+            province,
+            ArmyIdleOrderMode::Done,
+            &mut game.military_units,
+        );
         let later = add_regulars(&mut game, province);
-        game.set_idle_unit_orders_on_province(province, ArmyIdleOrderMode::Latr);
+        set_idle_unit_orders_on_province(
+            province,
+            ArmyIdleOrderMode::Latr,
+            &mut game.military_units,
+        );
         let civilian = add_civilian(&mut game);
 
-        let (next, _) = game.cycle_strategic_selection(Army(province));
+        let (next, _) = game.run(|world| cycle_strategic_selection(Army(province), world));
         assert_eq!(next, Civilian(Some(civilian)));
         assert_eq!(
             game.military_units[&later].order.code,
@@ -240,10 +345,17 @@ mod tests {
         );
 
         assert!(
-            game.set_civilian_idle_order(civilian, CivilianIdleOrderMode::Done)
-                .is_ok()
+            set_civilian_idle_order(
+                civilian,
+                CivilianIdleOrderMode::Done,
+                &mut game.civilian_units
+            )
+            .is_ok()
         );
-        assert_eq!(game.cycle_strategic_selection(next), (Army(province), None));
+        assert_eq!(
+            game.run(|world| cycle_strategic_selection(next, world)),
+            (Army(province), None)
+        );
         for id in [later, done] {
             assert_eq!(game.military_units[&id].order.code, MilitaryOrderCode::Idle);
         }
@@ -254,22 +366,30 @@ mod tests {
         let mut game = game_state();
         let [sleep, done, later, idle] = std::array::from_fn(|_| add_civilian(&mut game));
         assert!(
-            game.set_civilian_idle_order(sleep, CivilianIdleOrderMode::Sleep)
+            set_civilian_idle_order(
+                sleep,
+                CivilianIdleOrderMode::Sleep,
+                &mut game.civilian_units
+            )
+            .is_ok()
+        );
+        assert!(
+            set_civilian_idle_order(done, CivilianIdleOrderMode::Done, &mut game.civilian_units)
                 .is_ok()
         );
         assert!(
-            game.set_civilian_idle_order(done, CivilianIdleOrderMode::Done)
-                .is_ok()
-        );
-        assert!(
-            game.set_civilian_idle_order(later, CivilianIdleOrderMode::Later)
-                .is_ok()
+            set_civilian_idle_order(
+                later,
+                CivilianIdleOrderMode::Later,
+                &mut game.civilian_units
+            )
+            .is_ok()
         );
 
-        let (next, _) = game.cycle_strategic_selection(Civilian(None));
+        let (next, _) = game.run(|world| cycle_strategic_selection(Civilian(None), world));
         assert_eq!(next, Civilian(Some(idle)));
         assert_eq!(game.civilian_units[&later].order, CivilianWorkOrder::Later);
-        let (next, _) = game.cycle_strategic_selection(Navy(None));
+        let (next, _) = game.run(|world| cycle_strategic_selection(Navy(None), world));
         assert_eq!(next, Civilian(Some(later)));
         assert_eq!(game.civilian_units[&later].order, CivilianWorkOrder::Idle);
         assert_eq!(game.civilian_units[&sleep].order, CivilianWorkOrder::Sleep);
@@ -283,41 +403,56 @@ mod tests {
         let other = add_civilian(&mut game);
         let tile = TileId::new(1);
         assert!(
-            game.set_civilian_idle_order(other, CivilianIdleOrderMode::Done)
+            set_civilian_idle_order(other, CivilianIdleOrderMode::Done, &mut game.civilian_units)
                 .is_ok()
         );
         game.civilian_units[&miner].completion = Some(CivilianCompletion::MineralsDiscovered);
-        assert_eq!(game.civilian_chain_head_on_tile(tile), Some(other));
+        assert_eq!(
+            civilian_chain_head_on_tile(tile, &game.civilian_units),
+            Some(other)
+        );
 
         let selected = Civilian(Some(miner));
         assert_eq!(
-            game.cycle_strategic_selection(StrategicSelection::None),
+            game.run(|world| cycle_strategic_selection(StrategicSelection::None, world)),
             (selected, Some(CivilianCompletion::MineralsDiscovered))
         );
-        assert_eq!(game.civilian_chain_head_on_tile(tile), Some(miner));
-        assert_eq!(game.cycle_strategic_selection(selected), (selected, None));
+        assert_eq!(
+            civilian_chain_head_on_tile(tile, &game.civilian_units),
+            Some(miner)
+        );
+        assert_eq!(
+            game.run(|world| cycle_strategic_selection(selected, world)),
+            (selected, None)
+        );
         assert!(
-            game.set_civilian_idle_order(miner, CivilianIdleOrderMode::Done)
+            set_civilian_idle_order(miner, CivilianIdleOrderMode::Done, &mut game.civilian_units)
                 .is_ok()
         );
         assert_eq!(
-            game.cycle_strategic_selection(selected),
+            game.run(|world| cycle_strategic_selection(selected, world)),
             (StrategicSelection::None, None)
         );
     }
 
-    fn add_frigate(game: &mut GameState) -> ShipId {
+    fn add_frigate(game: &mut GameSnapshot) -> ShipId {
         let zone = OceanZoneId::new(game.ocean.zones.len() as u16);
         game.ocean.zones.push(ZoneKind::Zone(Zone::default()));
-        game.insert_ship(ShipState {
-            ship_type: ShipType::Frigate,
-            location: zone,
-            aggression: NavalAggression::Balanced,
-            nation: game.turn.active_nation,
-            name: String::new(),
-            strength: 900,
-            experience: 0,
-            selection: ShipSelection::Available,
+        let nation = game.turn.active_nation;
+        game.run(|world| {
+            insert_ship(
+                ShipState {
+                    ship_type: ShipType::Frigate,
+                    location: zone,
+                    aggression: NavalAggression::Balanced,
+                    nation,
+                    name: String::new(),
+                    strength: 900,
+                    experience: 0,
+                    selection: ShipSelection::Available,
+                },
+                world,
+            )
         })
     }
 
@@ -327,32 +462,32 @@ mod tests {
         let first = add_frigate(&mut game);
         let second = add_frigate(&mut game);
         let civilian = add_civilian(&mut game);
-        let (high, _) = game.cycle_strategic_selection(Navy(None));
+        let (high, _) = game.run(|world| cycle_strategic_selection(Navy(None), world));
         let original = high.navy_force().unwrap();
         assert_eq!(game.navy.task_force_of_ship(second), Some(original));
-        let (low, _) = game.cycle_strategic_selection(high);
-        assert!(game.task_force(original).is_none());
+        let (low, _) = game.run(|world| cycle_strategic_selection(high, world));
+        assert!(task_force(original, &game.navy).is_none());
         assert_eq!(game.navy.task_force_of_ship(second), None);
         assert_eq!(
             game.navy.task_force_of_ship(first),
             Some(low.navy_force().unwrap())
         );
 
-        let (wrapped, _) = game.cycle_strategic_selection(low);
+        let (wrapped, _) = game.run(|world| cycle_strategic_selection(low, world));
         let committed = wrapped.navy_force().unwrap();
         assert_eq!(game.navy.task_force_of_ship(second), Some(committed));
-        assert!(game.submit_navy_order(committed, NavyOrder::Patrol));
-        let (next, _) = game.cycle_strategic_selection(wrapped);
+        assert!(game.run(|world| submit_navy_order(committed, NavyOrder::Patrol, world)));
+        let (next, _) = game.run(|world| cycle_strategic_selection(wrapped, world));
         assert_eq!(game.navy.task_force_of_ship(second), Some(committed));
         assert_eq!(
-            game.task_force(committed).unwrap().order,
+            task_force(committed, &game.navy).unwrap().order,
             TaskForceOrder::Patrol
         );
         let remaining = next.navy_force().unwrap();
         assert_eq!(game.navy.task_force_of_ship(first), Some(remaining));
-        game.drop_task_force_ships(remaining, true);
+        game.run(|world| drop_task_force_ships(remaining, true, world));
         assert_eq!(
-            game.cycle_strategic_selection(next),
+            game.run(|world| cycle_strategic_selection(next, world)),
             (Civilian(Some(civilian)), None)
         );
     }
@@ -361,11 +496,14 @@ mod tests {
     fn reentering_the_map_releases_the_old_temporary_fleet_before_starting_a_new_pass() {
         let mut game = crate::test_support::game_with_home_provinces();
         let ship = add_frigate(&mut game);
-        let (selected, _) = game.enter_terrain_map();
+        let (selected, _) = game.run(enter_terrain_map);
         assert!(selected.navy_force().is_some());
         assert_eq!(game.navy.task_force_of_ship(ship), selected.navy_force());
         let civilian = add_civilian(&mut game);
-        assert_eq!(game.enter_terrain_map(), (Civilian(Some(civilian)), None));
+        assert_eq!(
+            game.run(enter_terrain_map),
+            (Civilian(Some(civilian)), None)
+        );
         assert_eq!(game.navy.task_force_of_ship(ship), None);
     }
 
@@ -373,11 +511,12 @@ mod tests {
     fn a_stale_navy_selection_cannot_release_another_nations_force() {
         let mut game = game_state();
         let ship = add_frigate(&mut game);
-        let (selected, _) = game.cycle_strategic_selection(StrategicSelection::None);
+        let (selected, _) =
+            game.run(|world| cycle_strategic_selection(StrategicSelection::None, world));
         let force = selected.navy_force().unwrap();
         game.turn.active_nation = NationId::new(1);
         assert_eq!(
-            game.cycle_strategic_selection(selected),
+            game.run(|world| cycle_strategic_selection(selected, world)),
             (StrategicSelection::None, None)
         );
         assert_eq!(game.navy.task_force_of_ship(ship), Some(force));
@@ -391,10 +530,11 @@ mod tests {
         ] {
             let mut game = game_state();
             let ship = add_frigate(&mut game);
-            let (selected, _) = game.cycle_strategic_selection(StrategicSelection::None);
-            game.drop_task_force_ships(selected.navy_force().unwrap(), done);
+            let (selected, _) =
+                game.run(|world| cycle_strategic_selection(StrategicSelection::None, world));
+            game.run(|world| drop_task_force_ships(selected.navy_force().unwrap(), done, world));
             assert_eq!(
-                game.cycle_strategic_selection(selected),
+                game.run(|world| cycle_strategic_selection(selected, world)),
                 (StrategicSelection::None, None)
             );
             assert_eq!(game.navy.task_force_of_ship(ship), None);
@@ -406,18 +546,23 @@ mod tests {
     fn protectorate_skips_land_orders_but_can_still_focus_a_naval_force() {
         let mut game = game_state();
         let nation = game.turn.active_nation;
-        game.set_country_status(nation, CountryStatus::ProtectorateOf(NationId::new(1)));
+        set_country_status(
+            nation,
+            CountryStatus::ProtectorateOf(NationId::new(1)),
+            &mut game.nations,
+        );
         let civilian = add_civilian(&mut game);
         let zone = OceanZoneId::new(0);
         let ship = add_frigate(&mut game);
 
-        let (next, _) = game.cycle_strategic_selection(Civilian(Some(civilian)));
+        let (next, _) =
+            game.run(|world| cycle_strategic_selection(Civilian(Some(civilian)), world));
         assert!(next.has_target());
         let force = next
             .navy_force()
             .expect("free ship joined the selected force");
         assert_eq!(game.navy.task_force_of_ship(ship), Some(force));
-        assert_eq!(next.navy().unwrap().zone(&game), Some(zone));
+        assert_eq!(next.navy().unwrap().zone(&game.navy), Some(zone));
         assert!(!Navy(Some(NavyFocus::Zone(zone))).has_target());
     }
 }
