@@ -373,7 +373,7 @@ pub(super) fn animate_civilian_work(
                 continue;
             };
             let Some(frame) = animation.advance(kind, time.delta(), || {
-                session.draw(GameState::next_civilian_animation_rand)
+                session.next_civilian_animation_rand()
             }) else {
                 continue;
             };

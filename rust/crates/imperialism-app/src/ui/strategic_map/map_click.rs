@@ -133,9 +133,8 @@ pub(super) fn select_map_tile(
 ) {
     use StrategicMapClick as Click;
     let tile = event.tile;
-    // A report, confirmation or blocked tile does not redraw the map.
     let selection = map.selection.0;
-    let effect = session.order(|game| game.click_strategic_map(selection, tile));
+    let effect = session.apply(|game| game.click_strategic_map(selection, tile));
     match effect {
         Click::Ignored | Click::StaleMarker | Click::ArmyOrderRejected(_) | Click::Marched => {}
         Click::SelectProvince(province) => {
@@ -374,13 +373,14 @@ mod tests {
             (1000, None)
         );
         assert_eq!(
-            game.click_strategic_map(StrategicSelection::None, tile),
+            game.click_strategic_map(StrategicSelection::None, tile)
+                .into_inner(),
             StrategicMapClick::SelectProvince(province)
         );
         let selection = StrategicSelection::Army(province);
         assert_eq!(map_hover(&game, selection, Some(tile)), (1011, None));
         assert_eq!(
-            game.click_strategic_map(selection, tile),
+            game.click_strategic_map(selection, tile).into_inner(),
             StrategicMapClick::Garrison(province)
         );
     }
@@ -723,7 +723,7 @@ mod tests {
             )
             .expect("selected frigates can reach open sea");
         assert_eq!(
-            session.edit(|game| game.click_strategic_map(map.selection.0, tile)),
+            session.edit(|game| game.click_strategic_map(map.selection.0, tile).into_inner()),
             StrategicMapClick::OrdersIssued
         );
         let fleet = session.game().task_force(force).expect("committed force");

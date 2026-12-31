@@ -1664,12 +1664,12 @@ mod tests {
             CivilianTileAction::Blocked
         );
         assert_eq!(
-            game.click_strategic_map(stale, destination),
+            game.click_strategic_map(stale, destination).into_inner(),
             StrategicMapClick::CivilianOrderRejected(missing, CivilianOrderRejection::Blocked)
         );
         game.remove_civilian_unit(missing);
         assert_eq!(
-            game.click_strategic_map(stale, destination),
+            game.click_strategic_map(stale, destination).into_inner(),
             StrategicMapClick::SelectCivilian(None)
         );
     }
@@ -1697,20 +1697,26 @@ mod tests {
             game.strategic_map_action(civilian, tile),
             Action::Army(ArmyMapCursorState::MarchOverlay)
         );
-        assert_eq!(game.click_strategic_map(civilian, tile), Click::Marched);
+        assert_eq!(
+            game.click_strategic_map(civilian, tile).into_inner(),
+            Click::Marched
+        );
 
         game.map[tile].per_tile_visited = 0;
         assert_eq!(
             game.strategic_map_action(civilian, tile),
             Action::Navy(NavyMapAction::InspectForce)
         );
-        assert_eq!(game.click_strategic_map(civilian, tile), Click::StaleMarker);
+        assert_eq!(
+            game.click_strategic_map(civilian, tile).into_inner(),
+            Click::StaleMarker
+        );
         assert_eq!(
             game.strategic_map_action(army, tile),
             Action::Civilian(CivilianTileAction::SelectUnit(unit))
         );
         assert_eq!(
-            game.click_strategic_map(army, tile),
+            game.click_strategic_map(army, tile).into_inner(),
             Click::SelectCivilian(Some(unit))
         );
         assert_eq!(
@@ -1739,12 +1745,16 @@ mod tests {
             CivilianTileAction::SelectUnit(other)
         );
         assert_eq!(
-            state.click_strategic_map(StrategicSelection::Civilian(Some(engineer)), tile),
+            state
+                .click_strategic_map(StrategicSelection::Civilian(Some(engineer)), tile)
+                .into_inner(),
             StrategicMapClick::CivilianReport(other)
         );
         state.set_civilian_work_order(other, CivilianWorkOrder::Idle);
         assert_eq!(
-            state.click_strategic_map(StrategicSelection::Civilian(Some(engineer)), tile),
+            state
+                .click_strategic_map(StrategicSelection::Civilian(Some(engineer)), tile)
+                .into_inner(),
             StrategicMapClick::SelectCivilian(Some(other))
         );
         assert_eq!(
@@ -1768,7 +1778,9 @@ mod tests {
             .insert_direction(HexDirection::NorthEast);
 
         assert_eq!(
-            state.click_strategic_map(StrategicSelection::Civilian(Some(unit)), destination),
+            state
+                .click_strategic_map(StrategicSelection::Civilian(Some(unit)), destination)
+                .into_inner(),
             StrategicMapClick::CivilianOrderIssued(CivilianTileAction::EngineerDirection14)
         );
 
@@ -1981,7 +1993,9 @@ mod tests {
             CivilianTileAction::EngineerSameTile
         );
         assert_eq!(
-            state.click_strategic_map(StrategicSelection::Civilian(Some(engineer)), origin),
+            state
+                .click_strategic_map(StrategicSelection::Civilian(Some(engineer)), origin)
+                .into_inner(),
             StrategicMapClick::CivilianOrderRejected(
                 engineer,
                 CivilianOrderRejection::ConstructionRequiresChoice
@@ -2027,7 +2041,9 @@ mod tests {
             CivilianTileAction::MoveUnit
         );
         assert_eq!(
-            state.click_strategic_map(StrategicSelection::Civilian(Some(miner)), move_tile),
+            state
+                .click_strategic_map(StrategicSelection::Civilian(Some(miner)), move_tile)
+                .into_inner(),
             StrategicMapClick::CivilianOrderIssued(CivilianTileAction::MoveUnit)
         );
         assert_eq!(
@@ -2068,7 +2084,9 @@ mod tests {
 
         state.nations.major_mut(major).common.treasury = 100;
         assert_eq!(
-            state.click_strategic_map(StrategicSelection::Civilian(Some(miner)), target),
+            state
+                .click_strategic_map(StrategicSelection::Civilian(Some(miner)), target)
+                .into_inner(),
             StrategicMapClick::CivilianOrderIssued(CivilianTileAction::DevelopResource(
                 CivilianUnitKind::Miner
             ))

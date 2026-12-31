@@ -7,7 +7,7 @@ use bevy::ecs::system::{IntoObserverSystem, SystemParam};
 use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
 use imperialism_core::{
-    GameData, GameState, MajorNationId, PhaseCode, StrategicMapClick, TileId, TurnStop,
+    Change, GameData, GameState, MajorNationId, PhaseCode, TileId, TurnStop,
     capital_selection_view_origin, enter_strategic_map_without_capital_selection,
     requires_capital_site_selection,
 };
@@ -28,8 +28,8 @@ pub(super) fn clock_seed() -> u32 {
 pub(crate) struct GameCatalog(pub GameData);
 
 /// Authoritative in-memory game owned by the running Bevy app. Screens redraw
-/// when its change tick moves, so the state can only be written through `edit`,
-/// `order` and `draw`, which decide whether it does.
+/// when its change tick moves, so the state can only be written through `edit`
+/// and [`GameOrders`], which decide whether it does.
 #[derive(Resource, Debug, PartialEq)]
 pub(crate) struct GameSession {
     game: GameState,
@@ -47,47 +47,46 @@ pub(super) fn game_or_view_changed<F: QueryFilter + 'static>(
     session.is_some_and(|session| session.is_changed()) || !views.is_empty()
 }
 
-/// What core made of an order. A refused order leaves the game as it was. Orders
-/// return `Result`. A click on the map can also do something other than order.
-pub(super) trait OrderOutcome {
-    fn accepted(&self) -> bool;
-}
-
-impl<T, E> OrderOutcome for Result<T, E> {
-    fn accepted(&self) -> bool {
-        self.is_ok()
-    }
-}
-
-impl OrderOutcome for StrategicMapClick {
-    fn accepted(&self) -> bool {
-        matches!(
-            self,
-            Self::Marched | Self::CivilianOrderIssued(_) | Self::OrdersIssued
-        )
-    }
-}
-
 pub(super) trait GameOrders {
-    /// Issue an order that core can reject. Only an accepted one redraws.
-    fn order<T: OrderOutcome>(&mut self, order: impl FnOnce(&mut GameState) -> T) -> T;
+    /// Issue an order that leaves the game alone when core refuses it.
+    fn order<T, E>(&mut self, order: impl FnOnce(&mut GameState) -> Result<T, E>) -> Result<T, E>;
 
-    /// Consume a random number for an animation. This advances a stream the
-    /// simulation shares, but changes nothing that a screen displays.
-    fn draw<T>(&mut self, draw: impl FnOnce(&mut GameState) -> T) -> T;
+    /// Run an operation that reports for itself whether it changed the game.
+    fn apply<T>(&mut self, operation: impl FnOnce(&mut GameState) -> Change<T>) -> T;
+
+    /// Animations draw from a random stream that they share with the simulation.
+    /// This changes nothing that a screen displays.
+    fn next_civilian_animation_rand(&mut self) -> i32;
 }
 
 impl<S: DetectChangesMut<Inner = GameSession>> GameOrders for S {
-    fn order<T: OrderOutcome>(&mut self, order: impl FnOnce(&mut GameState) -> T) -> T {
-        let outcome = order(&mut self.bypass_change_detection().game);
-        if outcome.accepted() {
-            self.set_changed();
-        }
-        outcome
+    fn order<T, E>(&mut self, order: impl FnOnce(&mut GameState) -> Result<T, E>) -> Result<T, E> {
+        self.apply(|game| match order(game) {
+            Ok(value) => Change::Changed(Ok(value)),
+            Err(refusal) => Change::Unchanged(Err(refusal)),
+        })
     }
 
-    fn draw<T>(&mut self, draw: impl FnOnce(&mut GameState) -> T) -> T {
-        draw(&mut self.bypass_change_detection().game)
+    fn apply<T>(&mut self, operation: impl FnOnce(&mut GameState) -> Change<T>) -> T {
+        let game = &mut self.bypass_change_detection().game;
+        #[cfg(test)]
+        let before = game.clone();
+        let change = operation(game);
+        #[cfg(test)]
+        assert!(
+            matches!(change, Change::Changed(_)) || *game == before,
+            "an operation changed the game without reporting it"
+        );
+        if matches!(change, Change::Changed(_)) {
+            self.set_changed();
+        }
+        change.into_inner()
+    }
+
+    fn next_civilian_animation_rand(&mut self) -> i32 {
+        self.bypass_change_detection()
+            .game
+            .next_civilian_animation_rand()
     }
 }
 
@@ -194,7 +193,7 @@ fn screen_actions_require_a_live_button_at_both_ends_of_the_queue() {
 }
 
 #[test]
-fn only_an_accepted_order_or_edit_marks_the_game_changed() {
+fn only_operations_that_change_the_game_mark_it_changed() {
     let mut world = World::new();
     world.insert_resource(GameSession::new(super::test_support::beginning_of_game()));
     let mut changes = |write: fn(&mut Mut<GameSession>)| {
@@ -209,8 +208,10 @@ fn only_an_accepted_order_or_edit_marks_the_game_changed() {
     assert!(changes(|session| assert!(
         session.order(|_| Ok::<_, ()>(())).is_ok()
     )));
+    assert!(changes(|session| session.apply(|_| Change::Changed(()))));
+    assert!(!changes(|session| session.apply(|_| Change::Unchanged(()))));
     assert!(!changes(|session| {
-        session.draw(GameState::next_civilian_animation_rand);
+        session.next_civilian_animation_rand();
     }));
     assert!(changes(|session| session.edit(|_| ())));
 }

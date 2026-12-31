@@ -180,32 +180,35 @@ impl GameState {
         tile: TileId,
         focus: Option<NavyFocus>,
         action: NavyMapAction,
-    ) -> StrategicMapClick {
+    ) -> Change<StrategicMapClick> {
         use NavyMapAction as Action;
         use StrategicMapClick as Click;
 
         let force = focus.and_then(NavyFocus::force);
         let order = match action {
-            Action::None | Action::Blocked => return Click::Ignored,
+            Action::None | Action::Blocked => return Change::Unchanged(Click::Ignored),
             Action::SelectZone(Some(zone)) => {
-                return Click::SelectZone(self.switch_navy_zone(focus, zone));
+                return Change::Changed(Click::SelectZone(self.switch_navy_zone(focus, zone)));
             }
-            Action::SelectZone(None) => return Click::StaleMarker,
+            Action::SelectZone(None) => return Change::Unchanged(Click::StaleMarker),
             Action::Roster => {
-                return force
-                    .filter(|&id| self.task_force(id).is_some())
-                    .map_or(Click::StaleMarker, Click::Roster);
+                return Change::Unchanged(
+                    force
+                        .filter(|&id| self.task_force(id).is_some())
+                        .map_or(Click::StaleMarker, Click::Roster),
+                );
             }
             Action::InspectForce => {
-                return self
-                    .task_forces_in_retail_order()
-                    .find(|(_, entry)| entry.order_marker == Some(tile))
-                    .map(|(id, _)| Click::FleetReport(FleetReportKind::Friendly(id)))
-                    .unwrap_or(Click::StaleMarker);
+                return Change::Unchanged(
+                    self.task_forces_in_retail_order()
+                        .find(|(_, entry)| entry.order_marker == Some(tile))
+                        .map(|(id, _)| Click::FleetReport(FleetReportKind::Friendly(id)))
+                        .unwrap_or(Click::StaleMarker),
+                );
             }
             Action::Intelligence(nation) => {
                 let Some(zone) = self.zone_for_sea_tile(tile) else {
-                    return Click::StaleMarker;
+                    return Change::Unchanged(Click::StaleMarker);
                 };
                 // GetMapContextActionCode counts all forces of this nation, including
                 // those outside the clicked zone. Resolve it on click, never on hover.
@@ -216,19 +219,29 @@ impl GameState {
                         .nth(usize::from(index))
                     && matches!(entry.target, TaskForceTarget::Province(_))
                 {
-                    return Click::FleetReport(FleetReportKind::Invasion { zone, force });
+                    return Change::Unchanged(Click::FleetReport(FleetReportKind::Invasion {
+                        zone,
+                        force,
+                    }));
                 }
-                return Click::FleetReport(FleetReportKind::Intelligence { zone, nation });
+                return Change::Unchanged(Click::FleetReport(FleetReportKind::Intelligence {
+                    zone,
+                    nation,
+                }));
             }
             Action::Patrol => NavyOrder::Patrol,
             Action::SailToPort(zone) | Action::SailToSea(zone) => NavyOrder::Sail(zone),
             Action::Blockade(zone) => NavyOrder::Blockade(zone),
             Action::Marines(province) => NavyOrder::Marines(province),
         };
-        if force.is_some_and(|id| self.submit_navy_order(id, order)) {
+        let Some(force) = force else {
+            return Change::Unchanged(Click::Ignored);
+        };
+        // A refused order can still release a force that lost its last ship.
+        Change::Changed(if self.submit_navy_order(force, order) {
             Click::OrdersIssued
         } else {
             Click::Ignored
-        }
+        })
     }
 }

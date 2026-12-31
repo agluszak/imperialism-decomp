@@ -188,19 +188,7 @@ impl NavalBattleInput<'_, '_> {
             return;
         }
         let previous = selected_tile(self.session.game());
-        // Rejected deployment leaves the board alone. A live click can
-        // refresh reachable tiles after a sinking, even on rejection.
-        let deploying = self
-            .session
-            .game()
-            .navy_battle()
-            .is_some_and(|b| b.stage() == NavyBattleStage::Deploying);
-        let act = |game: &mut GameState| game.apply_navy_action(action);
-        let result = if deploying {
-            self.session.order(act)
-        } else {
-            self.session.edit(act)
-        };
+        let result = self.session.apply(|game| game.apply_navy_action(action));
         let Ok(progress) = result else {
             return;
         };
@@ -1005,7 +993,9 @@ mod tests {
                 .unwrap();
             let mut expected = game.clone();
             assert_eq!(
-                expected.apply_navy_action(NavalBattleAction::Click(destination)),
+                expected
+                    .apply_navy_action(NavalBattleAction::Click(destination))
+                    .into_inner(),
                 Ok(NavyBattleProgress::default())
             );
             click_tile(&mut app, destination);

@@ -618,7 +618,7 @@ mod tests {
         game.map[tile].owner_nation = Some(TileOwnerTag::from_ocean_zone(destination));
         let stale = StrategicSelection::Navy(Some(NavyFocus::Force(committed)));
         assert_eq!(
-            game.click_strategic_map(stale, tile),
+            game.click_strategic_map(stale, tile).into_inner(),
             StrategicMapClick::SelectZone(NavyFocus::Zone(destination))
         );
         assert_eq!(
@@ -657,12 +657,12 @@ mod tests {
         );
         assert_eq!(focus.zone(&game), Some(zone));
         assert_eq!(
-            game.click_strategic_map(selected, tile),
+            game.click_strategic_map(selected, tile).into_inner(),
             StrategicMapClick::Roster(force)
         );
 
         assert_eq!(
-            game.click_strategic_map(selected, other_tile),
+            game.click_strategic_map(selected, other_tile).into_inner(),
             StrategicMapClick::SelectZone(focus)
         );
         let moved = &game.task_forces[&force];
@@ -700,7 +700,8 @@ mod tests {
         game.map[tile].owner_nation = Some(TileOwnerTag::from_ocean_zone(zone));
         let focus = NavyFocus::Zone(zone);
         assert_eq!(
-            game.click_strategic_map(StrategicSelection::None, tile),
+            game.click_strategic_map(StrategicSelection::None, tile)
+                .into_inner(),
             StrategicMapClick::SelectZone(focus)
         );
         assert_eq!(
@@ -708,7 +709,8 @@ mod tests {
             NavyMapAction::Roster
         );
         assert_eq!(
-            game.click_strategic_map(StrategicSelection::Navy(Some(focus)), tile),
+            game.click_strategic_map(StrategicSelection::Navy(Some(focus)), tile)
+                .into_inner(),
             StrategicMapClick::StaleMarker
         );
 
@@ -718,7 +720,8 @@ mod tests {
         for focus in [None, Some(stale)] {
             assert_eq!(game.navy_map_action(tile, focus), NavyMapAction::Roster);
             assert_eq!(
-                game.click_strategic_map(StrategicSelection::Navy(focus), tile),
+                game.click_strategic_map(StrategicSelection::Navy(focus), tile)
+                    .into_inner(),
                 StrategicMapClick::StaleMarker
             );
         }
@@ -743,8 +746,10 @@ mod tests {
         game.map[tile].owner_nation = Some(TileOwnerTag::from_ocean_zone(destination));
         let focus = Some(NavyFocus::Force(force));
         let action = |game: &GameState| game.navy_map_action(tile, focus);
-        let click =
-            |game: &mut GameState| game.click_strategic_map(StrategicSelection::Navy(focus), tile);
+        let click = |game: &mut GameState| {
+            game.click_strategic_map(StrategicSelection::Navy(focus), tile)
+                .into_inner()
+        };
 
         assert_eq!(action(&game), NavyMapAction::SailToSea(destination));
         for marker in [2, 4, 5, 6] {
@@ -812,7 +817,8 @@ mod tests {
                 NavyMapAction::Intelligence(nation)
             );
             assert_eq!(
-                game.click_strategic_map(StrategicSelection::None, tile),
+                game.click_strategic_map(StrategicSelection::None, tile)
+                    .into_inner(),
                 StrategicMapClick::FleetReport(report)
             );
             assert_eq!(game, before);
