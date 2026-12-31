@@ -30,6 +30,23 @@ pub(in crate::ui) fn draw_map_image(
     }
 }
 
+/// The pixels that a map last sent to its texture. Painting is cheap next to the
+/// conversion and upload, so repaint after any change that could matter and send
+/// only a picture that differs.
+#[derive(Default)]
+pub(in crate::ui) struct ShownPicture(Option<IndexedPicture>);
+
+impl ShownPicture {
+    /// Whether the texture needs this picture, which it then shows.
+    pub(in crate::ui) fn replace(&mut self, picture: &IndexedPicture) -> bool {
+        let differs = self.0.as_ref() != Some(picture);
+        if differs {
+            self.0 = Some(picture.clone());
+        }
+        differs
+    }
+}
+
 pub(in crate::ui) fn indexed_picture(width: i32, height: i32, fill: u8) -> IndexedPicture {
     assert!(width >= 0 && height >= 0);
     IndexedPicture {

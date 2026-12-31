@@ -719,3 +719,42 @@ fn the_map_projection_reflects_live_markers_and_river_outlets() {
     let outlet = render(&fixture);
     assert!(outlet != marker && outlet != initial);
 }
+
+#[test]
+#[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+fn only_a_change_that_shows_on_the_map_sends_a_new_picture() -> anyhow::Result<()> {
+    use crate::ui::{insert_game_session_world, test_support};
+
+    let mut app = test_support::retail_app(crate::AppState::StrategicMap)?;
+    insert_game_session_world(app.world_mut(), test_support::beginning_of_game());
+    app.add_plugins(StrategicMapPlugin);
+    app.world_mut()
+        .spawn((bevy::window::PrimaryWindow, Window::default()));
+    app.update();
+    let detailed = *app.world().resource::<StrategicView>();
+    for view in [detailed, StrategicView::Overview(Default::default())] {
+        app.insert_resource(view);
+        app.update();
+        app.update();
+        let mut sends_picture = |change: &dyn Fn(&mut GameStateParts)| {
+            let before = app.world().resource_ref::<Assets<Image>>().last_changed();
+            let mut parts = test_support::beginning_of_game_parts();
+            change(&mut parts);
+            app.world_mut()
+                .resource_mut::<GameSession>()
+                .edit(|game| *game = GameState::from_parts(parts));
+            app.update();
+            app.world().resource_ref::<Assets<Image>>().last_changed() != before
+        };
+        assert!(!sends_picture(&|parts| parts.turn.economic_turn += 1));
+        let survey = |parts: &mut GameStateParts| {
+            for tile in TileId::all() {
+                parts.map[tile].per_tile_visited = 1;
+            }
+        };
+        assert!(sends_picture(&survey));
+        assert!(!sends_picture(&survey));
+        assert!(sends_picture(&|_| ()));
+    }
+    Ok(())
+}

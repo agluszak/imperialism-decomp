@@ -8,7 +8,7 @@ use super::{
     VIEWPORT_WIDTH,
 };
 use crate::ui::GameSession;
-use crate::ui::retail::raster::draw_map_image;
+use crate::ui::retail::raster::{ShownPicture, draw_map_image};
 use crate::ui::retail::{RetailTextAssets, absolute_node};
 use bevy::prelude::*;
 use bevy::text::LineHeight;
@@ -21,6 +21,7 @@ const LAND_POS: Vec2 = Vec2::new(5.0, 0x1b as f32);
 #[derive(Component)]
 pub(super) struct OceanMapCanvas {
     last_view: Option<OceanProjection>,
+    shown: ShownPicture,
     labels: Vec<OceanLabel>,
     // The target tile and up to six engineer neighbors.
     frames: [Entity; 7],
@@ -51,6 +52,7 @@ pub(super) fn bind_ocean_view(
             labels,
             frames,
             last_view: None,
+            shown: ShownPicture::default(),
         },
         Visibility::Hidden,
         RelativeCursorPosition::default(),
@@ -135,15 +137,17 @@ pub(super) fn sync_ocean_canvas(
     if moved || session.is_changed() || retail.is_changed() {
         let art = art.get_or_insert_with(|| OceanRenderAssets::load(&retail));
         let picture = raster.paint(session.game(), &projection, art);
-        draw_map_image(
-            &mut commands,
-            &mut images,
-            entity,
-            image,
-            picture,
-            retail.default_dib_palette(),
-            None,
-        );
+        if canvas.shown.replace(picture) || retail.is_changed() {
+            draw_map_image(
+                &mut commands,
+                &mut images,
+                entity,
+                image,
+                picture,
+                retail.default_dib_palette(),
+                None,
+            );
+        }
     }
     if moved {
         canvas.last_view = Some(projection);
@@ -377,6 +381,7 @@ mod tests {
                 OceanMapCanvas {
                     labels: Vec::new(),
                     last_view: None,
+                    shown: ShownPicture::default(),
                     frames: [Entity::PLACEHOLDER; 7],
                 },
                 RelativeCursorPosition::default(),
