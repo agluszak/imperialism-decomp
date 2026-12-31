@@ -74,7 +74,12 @@ impl Plugin for BattleReportPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             OnEnter(AppState::BattleReport),
-            (spawn_battle_report, bind_battle_report).chain(),
+            (
+                prepare_battle_report,
+                spawn_battle_report,
+                bind_battle_report,
+            )
+                .chain(),
         )
         .add_systems(
             Update,
@@ -95,22 +100,29 @@ fn spawn_battle_report(mut commands: Commands) {
         .insert(DespawnOnExit(AppState::BattleReport));
 }
 
+fn prepare_battle_report(
+    mut session: ResMut<GameSession>,
+    assets: super::retail::RetailTextAssets,
+) {
+    session.edit(|game| {
+        game.remember_overlay_anchors();
+        // Every surviving player with reports visits this screen before the
+        // newspaper autosave. Reopening the book preserves the original captions.
+        game.capture_battle_report_captions(|game, report, side| {
+            generate_battle_report_caption(&assets, game, report, side)
+        });
+    });
+}
+
 fn bind_battle_report(
     mut commands: Commands,
     scene: Single<(Entity, &generated::Diplo1351), Added<generated::Diplo1351>>,
     mut assets: super::RetailUiAssets,
-    mut session: ResMut<GameSession>,
+    session: Res<GameSession>,
 ) {
     let (root, scene) = *scene;
     let main = scene.main;
-    spawn_battle_report_map(&mut commands, &mut assets, main, &mut session.game);
-    // Every surviving player with reports visits this screen before the
-    // newspaper autosave. Reopening the book preserves the original captions.
-    session
-        .game
-        .capture_battle_report_captions(|game, report, side| {
-            generate_battle_report_caption(&assets, game, report, side)
-        });
+    spawn_battle_report_map(&mut commands, &mut assets, main, session.game());
     let okay = scene.okay;
     let query = scene.quer;
     commands.entity(query).remove::<InteractionDisabled>();
@@ -123,7 +135,7 @@ fn bind_battle_report(
     );
     bind_modal_keys(&mut commands, root, Some(okay), None);
     bind_screen_action(&mut commands, scene.info, on_battle_report_detail);
-    let last = session.game.battle_reports().len().saturating_sub(1);
+    let last = session.game().battle_reports().len().saturating_sub(1);
     for (entity, is_previous) in [(scene.prev, true), (scene.next, false)] {
         bind_screen_action(
             &mut commands,
@@ -161,7 +173,7 @@ fn render_battle_report(
     mut flags: Query<&mut ImageNode>,
 ) {
     let (scene, view) = *screen;
-    let reports = session.game.battle_reports();
+    let reports = session.game().battle_reports();
     let Some(report) = reports.get(view.selected) else {
         for entity in [
             scene.resu, scene.loca, scene.fadm, scene.eadm, scene.fshp, scene.eshp,
@@ -179,11 +191,11 @@ fn render_battle_report(
     let mut set_text = |entity, value| {
         texts.get_mut(entity).expect("bound battle-report text").0 = value;
     };
-    let (group, index) = battle_report_result_string_index(&session.game, report);
+    let (group, index) = battle_report_result_string_index(session.game(), report);
     set_text(scene.resu, assets.get_string(group, index));
     set_text(
         scene.loca,
-        battle_report_location_text(&assets, &session.game, report.kind),
+        battle_report_location_text(&assets, session.game(), report.kind),
     );
     for (name, overlay, flag, slot) in [
         (scene.fadm, scene.fshp, scene.fflg, participant),
@@ -200,7 +212,7 @@ fn render_battle_report(
     for (entity, visible) in [
         (scene.prev, view.selected != 0),
         (scene.next, view.selected + 1 < count),
-        (scene.info, view.has_details(&session.game)),
+        (scene.info, view.has_details(session.game())),
     ] {
         set_control_visible(&mut commands, entity, visible);
     }
@@ -216,7 +228,7 @@ fn spawn_battle_report_map(
     commands: &mut Commands,
     assets: &mut super::RetailUiAssets,
     main: Entity,
-    state: &mut GameState,
+    state: &GameState,
 ) {
     let marker_atlas = assets.keyed_picture(MARKER_ATLAS, KEYED_TRANSPARENT);
     let map_entity = commands
@@ -549,7 +561,7 @@ fn on_battle_report_detail(
     view: Single<&BattleReportView>,
 ) {
     // The info button may still reflect the prior selection until Update.
-    if !view.has_details(&session.game) {
+    if !view.has_details(session.game()) {
         return;
     }
     let root = spawn_modal_window(
@@ -569,7 +581,7 @@ fn bind_detail(
     session: Res<GameSession>,
 ) {
     let scene = scenes.of(root);
-    let report = &session.game.battle_reports()[selected];
+    let report = &session.game().battle_reports()[selected];
     let page_panel = scene.page;
     let pagf_panel = scene.pagf;
     let okay = scene.okay;
@@ -614,7 +626,7 @@ fn bind_detail(
             spawn_detail_row(
                 &mut commands,
                 &mut assets,
-                &session.game,
+                session.game(),
                 &art,
                 panel,
                 index,
@@ -1346,7 +1358,7 @@ mod tests {
         let mut app = report_app()?;
         let location = test_support::scene::<generated::Diplo1351>(app.world_mut()).loca;
         let text = &app.world().get::<Text>(location).unwrap().0;
-        let game = &app.world().resource::<GameSession>().game;
+        let game = app.world().resource::<GameSession>().game();
         let province = &game.map().provinces[ProvinceId::new(21)];
         let name = game
             .nations()

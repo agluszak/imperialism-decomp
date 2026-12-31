@@ -215,7 +215,7 @@ fn generated_city_dialogs_bind_and_leave_text_unchanged_on_idle_frames() -> anyh
     let amount = |app: &App| {
         app.world()
             .resource::<GameSession>()
-            .game
+            .game()
             .city_order_quantity(nation, order)
     };
     let initial = amount(&app);
@@ -242,7 +242,7 @@ fn generated_city_dialogs_bind_and_leave_text_unchanged_on_idle_frames() -> anyh
         value.to_string()
     );
 
-    let game = &app.world().resource::<GameSession>().game;
+    let game = app.world().resource::<GameSession>().game();
     let capacity =
         game.nations().major(nation).city.production_orders[CityFacilitySlot::LumberMill];
     let span = |value| px((150 * i32::from(value) / i32::from(capacity)).clamp(0, 150));

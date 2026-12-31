@@ -105,7 +105,7 @@ fn scroll_strategic_map(
     }
     *last_scroll_tick = Some(tick16);
     let mut view = *map;
-    view.scroll(&session.game, edges);
+    view.scroll(session.game(), edges);
     map.set_if_neq(view);
 }
 
@@ -144,10 +144,10 @@ fn enter_strategic_map_view(
     mut session: ResMut<GameSession>,
     mut map: MapInteraction,
 ) {
-    let origin = map.view.detailed_origin(&session.game);
-    let result = session.game.enter_terrain_map();
+    let origin = map.view.detailed_origin(session.game());
+    let result = session.edit(|game| game.enter_terrain_map());
     map.view.set_if_neq(StrategicView::Detailed { origin });
-    map.show_selection(&session.game, &mut commands, result);
+    map.show_selection(session.game(), &mut commands, result);
 }
 
 fn bind_strategic_map(
@@ -161,7 +161,7 @@ fn bind_strategic_map(
     bind_map_nav(&mut commands, root, scene.flag, scene.quer, |i| {
         assets.get_string(0x2730, i)
     });
-    bind_map_management_controls(&mut commands, &mut assets, scene, session.game.turn());
+    bind_map_management_controls(&mut commands, &mut assets, scene, session.game().turn());
     let end = scene.done;
     commands
         .entity(end)
@@ -207,7 +207,7 @@ fn on_ocean_toggle(
     mut map: ResMut<StrategicView>,
 ) {
     if keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight) {
-        let tag = session.game.map().scenario_tag.as_str();
+        let tag = session.game().map().scenario_tag.as_str();
         let mut body = String::new();
         if !tag.is_empty() {
             body = assets.fill_brackets(&assets.get_string(0x273f, 1), &[tag]);
@@ -228,7 +228,7 @@ fn on_ocean_toggle(
         }
         return;
     }
-    map.toggle_zoom(&session.game);
+    map.toggle_zoom(session.game());
 }
 
 // TAssetMgr::FormatVersionStringFromVersionResource omits trailing zeros.
@@ -311,7 +311,7 @@ mod tests {
         let root = world.spawn(MapSelection::default()).id();
         world.run_system_once(enter_strategic_map_view).unwrap();
         let map = world.resource::<StrategicView>();
-        let game = &world.resource::<GameSession>().game;
+        let game = world.resource::<GameSession>().game();
         assert_eq!(
             world.get::<MapSelection>(root).unwrap().0,
             StrategicSelection::Army(province)
@@ -439,10 +439,10 @@ mod tests {
             app.world().resource::<NextState<AppState>>(),
             NextState::Pending(_)
         ));
-        let after = app.world().resource::<GameSession>().game.clone();
+        let after = app.world().resource::<GameSession>().game().clone();
         app.world_mut().trigger(Activate { entity });
         app.world_mut().flush();
-        assert_eq!(app.world().resource::<GameSession>().game, after);
+        assert_eq!(*app.world().resource::<GameSession>().game(), after);
     }
 
     #[test]
@@ -471,11 +471,11 @@ mod tests {
             app.world_mut().trigger(Activate { entity: end });
         }
         app.update();
-        assert!(app.world().resource::<GameSession>().game == expected);
+        assert!(*app.world().resource::<GameSession>().game() == expected);
         assert!(app.world().get_entity(end).is_ok());
         // The message queue takes over the guard after the transition.
         app.world_mut().trigger(Activate { entity: end });
-        assert!(app.world().resource::<GameSession>().game == expected);
+        assert!(*app.world().resource::<GameSession>().game() == expected);
     }
 
     #[test]
@@ -528,7 +528,7 @@ mod tests {
         assert!(
             app.world()
                 .resource::<GameSession>()
-                .game
+                .game()
                 .battle_reports()
                 .is_empty()
         );

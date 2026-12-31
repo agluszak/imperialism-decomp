@@ -7,8 +7,9 @@ use bevy::ecs::world::World;
 use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
 use imperialism_core::{
-    GameData, GameState, MajorNationId, PhaseCode, TileId, TurnStop, capital_selection_view_origin,
-    enter_strategic_map_without_capital_selection, requires_capital_site_selection,
+    CityOrderUpdate, GameData, GameState, MajorNationId, PhaseCode, StrategicMapClick, TileId,
+    TurnStop, capital_selection_view_origin, enter_strategic_map_without_capital_selection,
+    requires_capital_site_selection,
 };
 use imperialism_formats::{CityWindowLayout, HelpIndex, LoadedGame};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -26,10 +27,67 @@ pub(super) fn clock_seed() -> u32 {
 #[derive(Resource)]
 pub(crate) struct GameCatalog(pub GameData);
 
-/// Authoritative in-memory game owned by the running Bevy app.
+/// Authoritative in-memory game owned by the running Bevy app. Screens redraw
+/// when its change tick moves, so the state can only be written through `edit`,
+/// `order` and `draw`, which decide whether it does.
 #[derive(Resource, Debug, PartialEq)]
 pub(crate) struct GameSession {
-    pub(crate) game: GameState,
+    game: GameState,
+}
+
+/// What core made of an order. A rejected order leaves the game as it was.
+pub(super) trait OrderOutcome {
+    fn accepted(&self) -> bool;
+}
+
+impl OrderOutcome for bool {
+    fn accepted(&self) -> bool {
+        *self
+    }
+}
+
+impl<T, E> OrderOutcome for Result<T, E> {
+    fn accepted(&self) -> bool {
+        self.is_ok()
+    }
+}
+
+impl OrderOutcome for CityOrderUpdate {
+    fn accepted(&self) -> bool {
+        *self == Self::Applied
+    }
+}
+
+impl OrderOutcome for StrategicMapClick {
+    fn accepted(&self) -> bool {
+        matches!(
+            self,
+            Self::Marched | Self::CivilianOrderIssued(_) | Self::OrdersIssued
+        )
+    }
+}
+
+pub(super) trait GameOrders {
+    /// Issue an order that core can reject. Only an accepted one redraws.
+    fn order<T: OrderOutcome>(&mut self, order: impl FnOnce(&mut GameState) -> T) -> T;
+
+    /// Consume a random number for an animation. This advances a stream the
+    /// simulation shares, but changes nothing that a screen displays.
+    fn draw<T>(&mut self, draw: impl FnOnce(&mut GameState) -> T) -> T;
+}
+
+impl<S: DetectChangesMut<Inner = GameSession>> GameOrders for S {
+    fn order<T: OrderOutcome>(&mut self, order: impl FnOnce(&mut GameState) -> T) -> T {
+        let outcome = order(&mut self.bypass_change_detection().game);
+        if outcome.accepted() {
+            self.set_changed();
+        }
+        outcome
+    }
+
+    fn draw<T>(&mut self, draw: impl FnOnce(&mut GameState) -> T) -> T {
+        draw(&mut self.bypass_change_detection().game)
+    }
 }
 
 /// Preferences and Load can be opened from either menu. Only the flag
@@ -147,6 +205,15 @@ impl GameSession {
         Self { game }
     }
 
+    pub(crate) fn game(&self) -> &GameState {
+        &self.game
+    }
+
+    /// Advance the game with an operation that always takes effect.
+    pub(crate) fn edit<T>(&mut self, edit: impl FnOnce(&mut GameState) -> T) -> T {
+        edit(&mut self.game)
+    }
+
     pub(crate) fn active_major_nation(&self) -> MajorNationId {
         MajorNationId::from_nation(self.game.turn().active_nation)
             .expect("interactive screens require an active major nation")
@@ -230,16 +297,23 @@ pub(super) struct TurnResponse<'w, 's> {
 
 impl TurnResponse<'_, '_> {
     pub(super) fn game(&self) -> &GameState {
-        &self.session.game
+        self.session.game()
     }
 
-    pub(super) fn answer(mut self, action: impl FnOnce(&mut GameState) -> TurnStop) {
+    pub(super) fn answer(self, action: impl FnOnce(&mut GameState) -> TurnStop) {
+        self.answer_if(|game| Some(action(game)));
+    }
+
+    /// Answer with a decision that core can refuse. The prompt then stays open.
+    pub(super) fn answer_if(mut self, action: impl FnOnce(&mut GameState) -> Option<TurnStop>) {
         if self.navigation.transition_pending() {
             return;
         }
-        let game = &mut self.session.game;
-        let stop = action(game);
-        self.navigation.apply(game, stop);
+        self.session.edit(|game| {
+            if let Some(stop) = action(game) {
+                self.navigation.apply(game, stop);
+            }
+        });
     }
 
     pub(super) fn close_report(mut self, resume: impl FnOnce(&mut GameState) -> TurnStop) {

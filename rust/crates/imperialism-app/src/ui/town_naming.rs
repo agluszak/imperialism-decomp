@@ -1,7 +1,7 @@
 use crate::ui::GameSession;
 use crate::ui::generated;
 use crate::ui::retail::SceneParts;
-use crate::ui::session::TurnNavigation;
+use crate::ui::session::TurnResponse;
 use crate::ui::widgets::ResourceDialog;
 use crate::ui::widgets::ResourceDialogControls;
 use crate::ui::window::{DialogChoice, spawn_modal_window};
@@ -38,14 +38,14 @@ fn bind_town_naming(
     mut session: ResMut<GameSession>,
 ) {
     let scene = scenes.of(root);
-    let Some((nation, tile)) = session.game.prepare_pending_town_naming() else {
+    let Some((nation, tile, suggestion)) = session.edit(|game| {
+        let (nation, tile) = game.prepare_pending_town_naming()?;
+        Some((nation, tile, game.roll_pending_town_name_suggestion()))
+    }) else {
         return;
     };
-    let suggestion = retail_assets.ui_string(
-        0x1c52,
-        u16::from(session.game.roll_pending_town_name_suggestion()),
-    );
-    let yields = session.game.nations().major(nation).towns[&tile].resource_yield_by_type;
+    let suggestion = retail_assets.ui_string(0x1c52, u16::from(suggestion));
+    let yields = session.game().nations().major(nation).towns[&tile].resource_yield_by_type;
     let name = scene.name;
     commands.entity(name).insert((
         AutoFocus,
@@ -71,16 +71,10 @@ fn bind_town_naming(
         yields,
     ) {
         commands.entity(button).observe(
-            move |_: On<DialogChoice>,
-                  fields: Query<&EditableText>,
-                  mut session: ResMut<GameSession>,
-                  mut navigation: TurnNavigation| {
+            move |_: On<DialogChoice>, fields: Query<&EditableText>, turn: TurnResponse| {
                 let field = fields.get(name).expect("bound town name");
                 let name = normalize_town_name(&field.value().to_string());
-                if session.game.name_pending_town(name) {
-                    let stop = session.game.advance_turn();
-                    navigation.apply(&mut session.game, stop);
-                }
+                turn.answer_if(|game| game.name_pending_town(name).then(|| game.advance_turn()));
             },
         );
     }

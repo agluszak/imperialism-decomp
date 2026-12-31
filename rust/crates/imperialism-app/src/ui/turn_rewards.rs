@@ -39,7 +39,7 @@ fn bind(
             .entity(control)
             .insert(ImageNode::new(assets.picture(PictureId::new(id))));
     }
-    let body = reward_text(reward, &assets, &session.game);
+    let body = reward_text(reward, &assets, session.game());
     insert_linger_text(&mut commands, &assets, scene.info, body, 0);
     audio.play(&mut commands, sound);
 }
@@ -178,7 +178,7 @@ mod tests {
         }
         app.update();
         assert_eq!(notices.iter(app.world()).count(), 0);
-        assert_eq!(app.world().resource::<GameSession>().game, game);
+        assert_eq!(*app.world().resource::<GameSession>().game(), game);
         Ok(())
     }
 }

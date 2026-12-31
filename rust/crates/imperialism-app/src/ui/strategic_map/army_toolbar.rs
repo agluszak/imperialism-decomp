@@ -48,8 +48,7 @@ pub(super) fn bind_army_toolbar(
                       selection: Single<&MapSelection>| {
                     if let Some(province) = selection.army() {
                         session
-                            .game
-                            .adjust_army_availability(province, category, change);
+                            .edit(|game| game.adjust_army_availability(province, category, change));
                     }
                 },
             );
@@ -72,10 +71,8 @@ pub(super) fn bind_army_toolbar(
                 let Some(province) = map.selection.army() else {
                     return;
                 };
-                session
-                    .game
-                    .set_idle_unit_orders_on_province(province, mode);
-                map.cycle_selection(&mut session.game, &mut commands);
+                session.edit(|game| game.set_idle_unit_orders_on_province(province, mode));
+                session.edit(|game| map.cycle_selection(game, &mut commands));
             },
         );
     }
@@ -110,9 +107,9 @@ impl ArmyToolbarView {
         session: &GameSession,
         province: ProvinceId,
     ) {
-        let counts = session.game.army_toolbar_counts(province);
+        let counts = session.game().army_toolbar_counts(province);
         let capabilities =
-            &session.game.technology().selected_capability_slots[session.active_major_nation()];
+            &session.game().technology().selected_capability_slots[session.active_major_nation()];
         for (category, row) in &self.rows {
             let total = counts.totals[category];
             widgets.set_picture(

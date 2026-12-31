@@ -178,7 +178,7 @@ pub(super) fn project_land_battle(
     if !session.is_changed() && !visuals.is_added() {
         return;
     }
-    let Some(battle) = session.game.army_battle() else {
+    let Some(battle) = session.game().army_battle() else {
         return;
     };
 
@@ -222,7 +222,7 @@ pub(super) fn project_land_battle(
     project_guides(
         battle,
         &visuals,
-        session.game.selected_army_unit_reachable_hexes(),
+        session.game().selected_army_unit_reachable_hexes(),
         |hex, deployment, colors| {
             let entity = if let Some(entity) = markers.remove(&(hex, deployment)) {
                 let (_, guide) = guides.get(entity).expect("retained guide");
@@ -240,7 +240,7 @@ pub(super) fn project_land_battle(
             order.push(entity);
         },
     );
-    let selected = session.game.selected_army_unit().map(|unit| unit.id);
+    let selected = session.game().selected_army_unit().map(|unit| unit.id);
     let mut selected_root = None;
     for unit in battle.units() {
         let Some(hex) = unit.hex else { continue };

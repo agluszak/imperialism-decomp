@@ -101,8 +101,10 @@ fn close(
         return;
     }
     if let Some(mut session) = session {
-        let stop = session.game.close_high_scores();
-        navigation.apply(&mut session.game, stop);
+        session.edit(|game| {
+            let stop = game.close_high_scores();
+            navigation.apply(game, stop);
+        });
     } else {
         navigation.next.set(AppState::MainMenu);
     }

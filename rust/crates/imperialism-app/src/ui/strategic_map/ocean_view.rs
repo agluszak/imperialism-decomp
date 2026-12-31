@@ -128,13 +128,13 @@ pub(super) fn sync_ocean_canvas(
     };
     let (entity, mut canvas, image) = canvas.into_inner();
     let hover = hover.into_inner();
-    let projection = OceanProjection::new(session.game.map().geometry(), &ocean);
+    let projection = OceanProjection::new(session.game().map().geometry(), &ocean);
     let moved = canvas.last_view != Some(projection);
     // Hover and tool selection do not affect the raster. Decode the overview
     // art and allocate its image only when the player first zooms out.
     if moved || session.is_changed() || retail.is_changed() {
         let art = art.get_or_insert_with(|| OceanRenderAssets::load(&retail));
-        let picture = raster.paint(&session.game, &projection, art);
+        let picture = raster.paint(session.game(), &projection, art);
         draw_map_image(
             &mut commands,
             &mut images,
@@ -209,7 +209,7 @@ fn spawn_ocean_labels(
     let mut labels = Vec::new();
 
     commands.entity(canvas).with_children(|parent| {
-        for zone in session.game.ocean().zones.iter().rev() {
+        for zone in session.game().ocean().zones.iter().rev() {
             let Some(tile) = zone.zone().target_tile else {
                 continue;
             };
@@ -233,7 +233,7 @@ fn spawn_ocean_labels(
 
         // Retail draws the nation name once in the main color with a +1,+1
         // shadow copy; model it as a single Text + TextShadow entity.
-        for (_, common) in session.game.nations().common_states() {
+        for (_, common) in session.game().nations().common_states() {
             let Some(tile) = common.overlay_anchor_tile else {
                 continue;
             };
@@ -321,7 +321,7 @@ mod tests {
                   mut widgets: Query<(&mut Node, &mut Visibility)>| {
                 if let StrategicView::Overview(ocean) = *map {
                     label.place(
-                        &OceanProjection::new(session.game.map().geometry(), &ocean),
+                        &OceanProjection::new(session.game().map().geometry(), &ocean),
                         &mut widgets,
                     );
                 }
@@ -566,7 +566,7 @@ mod tests {
     #[test]
     fn ocean_labels_persist_when_the_viewport_moves() {
         let session = GameSession::new(beginning_of_game_with(strategic_map_beginning_context()));
-        let tile = session.game.map().geometry().tile(10, 10).unwrap();
+        let tile = session.game().map().geometry().tile(10, 10).unwrap();
         let mut app = App::new();
         app.insert_resource(session);
         app.insert_resource(StrategicView::Overview(default()));
@@ -611,7 +611,7 @@ mod tests {
         keep_only_owned_tile(&mut first_parts.map, owner, first_tile);
         let mut first = GameSession::new(GameState::from_parts(first_parts));
         assert_eq!(
-            first.game.overlay_anchor_for_nation(nation),
+            first.edit(|game| game.overlay_anchor_for_nation(nation)),
             Some(first_tile)
         );
 
@@ -619,7 +619,7 @@ mod tests {
         keep_only_owned_tile(&mut second_parts.map, owner, second_tile);
         let mut second = GameSession::new(GameState::from_parts(second_parts));
         assert_eq!(
-            second.game.overlay_anchor_for_nation(nation),
+            second.edit(|game| game.overlay_anchor_for_nation(nation)),
             Some(second_tile)
         );
 

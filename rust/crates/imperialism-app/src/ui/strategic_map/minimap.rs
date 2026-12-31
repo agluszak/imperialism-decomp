@@ -106,7 +106,7 @@ pub(super) fn sync_minimap(
     retail_assets: Res<RetailAssetsResource>,
     mut minimaps: Query<MiniMapCanvas<'_>>,
 ) {
-    let game = &session.game;
+    let game = session.game();
     for (entity, input, mut surface, node) in &mut minimaps {
         // A new canvas samples the live view (including ocean zoom) on its
         // first update. Panning only samples the existing ownership atlas.
@@ -168,11 +168,11 @@ fn commit_minimap(
         minimap.drag_pixel = None;
         // DragEnd has no hit when the pointer leaves the minimap.
         let pixel = hit.or(cursor.normalized).map(minimap_pixel).unwrap_or(last);
-        let (window, marker) = active_minimap_view(&session.game, *map);
+        let (window, marker) = active_minimap_view(session.game(), *map);
         let (column, row) =
             minimap_release_cell(pixel, window.source_column, window.source_row, marker);
         let mut view = *map;
-        view.set_upper_left(&session.game, IVec2::new(column, row));
+        view.set_upper_left(session.game(), IVec2::new(column, row));
         map.set_if_neq(view);
     }
 }
@@ -485,7 +485,7 @@ mod tests {
             painted
         );
         map.scroll(
-            &app.world().resource::<GameSession>().game,
+            app.world().resource::<GameSession>().game(),
             super::super::MapEdges::RIGHT,
         );
         app.insert_resource(map);

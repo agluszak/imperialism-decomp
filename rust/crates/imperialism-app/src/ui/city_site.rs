@@ -178,9 +178,9 @@ fn sync_city_site_hover(
     let highlighted = cursor
         .normalized
         .filter(|_| cursor.cursor_over())
-        .and_then(|pos| map.tile_at(&session.game, pos))
-        .filter(|&tile| highlights_city_site_candidate(&session.game, nation, tile));
-    hover.set_if_neq(MapHover::city_site(&session.game, nation, highlighted));
+        .and_then(|pos| map.tile_at(session.game(), pos))
+        .filter(|&tile| highlights_city_site_candidate(session.game(), nation, tile));
+    hover.set_if_neq(MapHover::city_site(session.game(), nation, highlighted));
 }
 
 fn highlights_city_site_candidate(state: &GameState, nation: MajorNationId, tile: TileId) -> bool {
@@ -205,7 +205,7 @@ fn on_city_site_map_click(
     let Some(tile) = click
         .hit
         .position
-        .and_then(|hit| map.tile_at(&session.game, hit.truncate()))
+        .and_then(|hit| map.tile_at(session.game(), hit.truncate()))
     else {
         return;
     };
@@ -222,14 +222,14 @@ fn select_city_site(
 ) {
     let tile = selection.tile;
     let nation = session.active_major_nation();
-    match validate_capital_site_selection(&session.game, nation, tile) {
+    match validate_capital_site_selection(session.game(), nation, tile) {
         Ok(site) => {
             let root =
                 spawn_modal_window(&mut commands, generated::startup_953(), AppState::CitySite);
             commands.run_system_cached_with(bind_new_city_dialog, (root, site));
         }
         Err(error) => {
-            let id = city_site_error_string(error, &session.game, tile);
+            let id = city_site_error_string(error, session.game(), tile);
             CitySiteMessage::InvalidSite(id).show(&mut commands);
         }
     }
@@ -244,7 +244,7 @@ fn bind_new_city_dialog(
     session: Res<GameSession>,
 ) {
     let scene = scenes.of(root);
-    let report = capital_site_report(&session.game, site);
+    let report = capital_site_report(session.game(), site);
     let [okay, cancel] = ResourceDialog::CityGrid.bind(
         &mut commands,
         root,
@@ -453,7 +453,7 @@ mod tests {
             normalized: Some(Vec2::new(-0.41, -0.43)),
         };
         app.update();
-        let game = &app.world().resource::<GameSession>().game;
+        let game = app.world().resource::<GameSession>().game();
         assert!(
             app.world().get::<MapHover>(overlay).unwrap()
                 == &MapHover::city_site(game, nation, Some(origin))

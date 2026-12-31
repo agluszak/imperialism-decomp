@@ -132,7 +132,7 @@ fn finish_random_setup_step(
         AppState::RandomSetup => crate::ui::remove_game_session(&mut commands),
         // Reports change screens without advancing capital selection.
         _ if session.is_some_and(|s| {
-            crate::ui::session::player_map(&s.game) == Some(AppState::CitySite)
+            crate::ui::session::player_map(s.game()) == Some(AppState::CitySite)
         }) => {}
         _ => {
             commands.remove_resource::<RandomPlanet>();
@@ -748,7 +748,7 @@ mod tests {
         world.trigger(Activate { entity: okay });
         world.flush();
         assert!(world.get_entity(root).is_err());
-        let game = &world.resource::<crate::ui::GameSession>().game;
+        let game = world.resource::<crate::ui::GameSession>().game();
         assert_eq!(game.nations().display_name(nation), Some("BAtlantis"));
         assert_eq!(game.turn().difficulty, Difficulty::Hard);
         assert_eq!(

@@ -60,7 +60,7 @@ fn inspect_tile(
     windows: Query<Entity, With<TerrainHelp>>,
 ) {
     let tile = event.0;
-    let game = &session.game;
+    let game = session.game();
     if game.map().pending_river_mouth_tile == Some(tile) {
         let root = spawn_modal_window(
             &mut commands,
@@ -267,7 +267,7 @@ fn render_terrain(
 ) {
     let (root, help, mut selected) = window.into_inner();
     let scene = scenes.of(root);
-    let game = &session.game;
+    let game = session.game();
     // A new tile always refreshes the description, even if topic zero was selected.
     selected.0 = 0;
     for (index, entity) in topic_buttons(scene).into_iter().enumerate() {
