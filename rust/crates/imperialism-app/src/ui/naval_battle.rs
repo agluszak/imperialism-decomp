@@ -589,36 +589,42 @@ mod tests {
                 selection: ShipSelection::Available,
             },
         );
-        parts.navy.insert_task_force(
-            attacker_force,
-            TaskForceState::from_parts(
-                NavalAggression::Balanced,
-                TaskForceOrder::Patrol,
-                TaskForceTarget::None,
-                location,
-                hostile,
-                false,
-                None,
-                [(attacker_ship, true)]
-                    .into_iter()
-                    .collect::<IndexMap<_, _>>(),
-            ),
-        );
-        parts.navy.insert_task_force(
-            defender_force,
-            TaskForceState::from_parts(
-                NavalAggression::Balanced,
-                TaskForceOrder::Blockade,
-                TaskForceTarget::None,
-                location,
-                player,
-                false,
-                None,
-                [(defender_ship, true)]
-                    .into_iter()
-                    .collect::<IndexMap<_, _>>(),
-            ),
-        );
+        parts
+            .navy
+            .insert_task_force(
+                attacker_force,
+                TaskForceState::from_parts(
+                    NavalAggression::Balanced,
+                    TaskForceOrder::Patrol,
+                    TaskForceTarget::None,
+                    location,
+                    hostile,
+                    false,
+                    None,
+                    [(attacker_ship, true)]
+                        .into_iter()
+                        .collect::<IndexMap<_, _>>(),
+                ),
+            )
+            .unwrap();
+        parts
+            .navy
+            .insert_task_force(
+                defender_force,
+                TaskForceState::from_parts(
+                    NavalAggression::Balanced,
+                    TaskForceOrder::Blockade,
+                    TaskForceTarget::None,
+                    location,
+                    player,
+                    false,
+                    None,
+                    [(defender_ship, true)]
+                        .into_iter()
+                        .collect::<IndexMap<_, _>>(),
+                ),
+            )
+            .unwrap();
         parts.turn = TurnState::new(
             parts.turn.scenario_map,
             parts.turn.economic_turn,

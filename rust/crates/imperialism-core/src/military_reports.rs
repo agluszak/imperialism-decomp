@@ -921,29 +921,35 @@ mod tests {
         let frigate = add_ship(&mut state, ShipType::Frigate, zone, nation, "Valiant");
         let extra = add_ship(&mut state, ShipType::Frigate, zone, nation, "Second");
         add_ship(&mut state, ShipType::Raider, zone, nation, "Raider");
-        state.navy.insert_admiral(
-            state.object_ids.admiral(),
-            AdmiralState {
-                nation,
-                name: "Nelson".into(),
-                experience: 150,
-                ship: Some(frigate),
-            },
-        );
+        state
+            .navy
+            .insert_admiral(
+                state.object_ids.admiral(),
+                AdmiralState {
+                    nation,
+                    name: "Nelson".into(),
+                    experience: 150,
+                    ship: Some(frigate),
+                },
+            )
+            .unwrap();
         let force = state.object_ids.task_force();
-        state.navy.insert_task_force(
-            force,
-            TaskForceState::from_parts(
-                NavalAggression::Aggressive,
-                TaskForceOrder::Sail,
-                TaskForceTarget::Zone(target),
-                zone,
-                nation,
-                false,
-                None,
-                [(frigate, true), (extra, false)].into_iter().collect(),
-            ),
-        );
+        state
+            .navy
+            .insert_task_force(
+                force,
+                TaskForceState::from_parts(
+                    NavalAggression::Aggressive,
+                    TaskForceOrder::Sail,
+                    TaskForceTarget::Zone(target),
+                    zone,
+                    nation,
+                    false,
+                    None,
+                    [(frigate, true), (extra, false)].into_iter().collect(),
+                ),
+            )
+            .unwrap();
         let FleetReportModel::Friendly(report) = state
             .fleet_report_model(FleetReportKind::Friendly(force))
             .expect("friendly force")
@@ -993,19 +999,22 @@ mod tests {
         let mut ships = IndexMap::new();
         ships.insert(first, true);
         ships.insert(second, false);
-        state.navy.insert_task_force(
-            force,
-            TaskForceState::from_parts(
-                NavalAggression::Balanced,
-                TaskForceOrder::Patrol,
-                TaskForceTarget::None,
-                zone,
-                nation,
-                false,
-                None,
-                ships,
-            ),
-        );
+        state
+            .navy
+            .insert_task_force(
+                force,
+                TaskForceState::from_parts(
+                    NavalAggression::Balanced,
+                    TaskForceOrder::Patrol,
+                    TaskForceTarget::None,
+                    zone,
+                    nation,
+                    false,
+                    None,
+                    ships,
+                ),
+            )
+            .unwrap();
         let roster = state.navy_roster_rows(NavyRosterKind::TaskForce(force));
         assert_eq!(
             roster

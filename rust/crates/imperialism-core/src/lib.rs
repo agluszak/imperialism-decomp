@@ -156,7 +156,7 @@ pub use nation_economy::{
     ForeignTradeBid, ForeignTradeState, GreatPowerState, MinorTradeState, MinorTradeThresholds,
 };
 pub use nations::{AutoGreatPowerState, MajorNation, MinorNation, NationCommonState, Nations};
-pub use navy::{Navy, TaskForceState};
+pub use navy::{InvalidNavy, Navy, TaskForceState};
 pub(crate) use navy_orders::NavyRosterTarget;
 pub use navy_orders::{
     NavalBattleAction, NavyActionRejection, NavyBattle, NavyBattleProgress, NavyBattleStage,

@@ -405,7 +405,9 @@ impl LegacyTaskForce {
         let mut ships = IndexMap::with_capacity(self.ships.len());
         for &[ordinal, selected] in &self.ships {
             let &ship = ship_ids.get(usize::try_from(ordinal).ok()?)?;
-            ships.insert(ship, selected != 0);
+            if ships.insert(ship, selected != 0).is_some() {
+                return None;
+            }
         }
         Some(TaskForceState::from_parts(
             NavalAggression::from_retail(self.aggression)?,
@@ -994,7 +996,7 @@ impl LegacySaveV62 {
             military_units,
             civilian_units,
             object_ids,
-            navy: Navy::from_parts(ships, admirals, task_forces),
+            navy: Navy::from_parts(ships, admirals, task_forces)?,
             missions,
             news: NewsState::default(),
             pending,

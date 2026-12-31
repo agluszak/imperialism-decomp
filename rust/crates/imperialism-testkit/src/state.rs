@@ -385,6 +385,7 @@ mod tests {
             navy.admirals().map(|(id, admiral)| (id, admiral.clone())),
             navy.task_forces().map(|(id, force)| (id, force.clone())),
         )
+        .unwrap()
     }
 
     #[test]

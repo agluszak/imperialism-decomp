@@ -424,19 +424,22 @@ pub(super) mod tests {
         state
             .navy
             .insert_ship(ship, frigate(nation, location, NavalAggression::Balanced));
-        state.navy.insert_task_force(
-            force,
-            TaskForceState::from_parts(
-                NavalAggression::Balanced,
-                order,
-                TaskForceTarget::None,
-                location,
-                nation,
-                false,
-                None,
-                [(ship, true)].into_iter().collect(),
-            ),
-        );
+        state
+            .navy
+            .insert_task_force(
+                force,
+                TaskForceState::from_parts(
+                    NavalAggression::Balanced,
+                    order,
+                    TaskForceTarget::None,
+                    location,
+                    nation,
+                    false,
+                    None,
+                    [(ship, true)].into_iter().collect(),
+                ),
+            )
+            .unwrap();
         (ship, force)
     }
 

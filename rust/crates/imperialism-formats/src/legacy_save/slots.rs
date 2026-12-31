@@ -5,7 +5,7 @@ use super::{SavePreview, SavedSettings};
 use crate::legacy_stream::LegacyStream;
 use crate::windows_1252::decode_fixed as fixed_text;
 use imperialism_core::{
-    GameState, MajorNationId, PhaseCode, RngState, STRATEGIC_TILE_COUNT, TileId,
+    GameState, InvalidNavy, MajorNationId, PhaseCode, RngState, STRATEGIC_TILE_COUNT, TileId,
 };
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -98,6 +98,8 @@ pub enum LoadGameError {
     InvalidDifficulty(u8),
     #[error("invalid task force at navy queue index {index}")]
     InvalidTaskForce { index: usize },
+    #[error("invalid fleet in save file: {0}")]
+    InvalidNavy(#[from] InvalidNavy),
     #[error(transparent)]
     Io(#[from] io::Error),
 }

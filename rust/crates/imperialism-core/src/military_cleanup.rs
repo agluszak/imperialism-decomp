@@ -1489,32 +1489,38 @@ mod tests {
         state
             .navy
             .insert_ship(ShipId::new(1), ship(1, ShipSelection::Available));
-        state.navy.insert_task_force(
-            TaskForceId::new(0),
-            TaskForceState::from_parts(
-                NavalAggression::Cautious,
-                TaskForceOrder::Patrol,
-                TaskForceTarget::Zone(OceanZoneId::new(0)),
-                OceanZoneId::new(0),
-                NationId::new(0),
-                false,
-                None,
-                [(ShipId::new(0), true)].into_iter().collect(),
-            ),
-        );
-        state.navy.insert_task_force(
-            TaskForceId::new(1),
-            TaskForceState::from_parts(
-                NavalAggression::Cautious,
-                TaskForceOrder::Sail,
-                TaskForceTarget::Zone(OceanZoneId::new(1)),
-                OceanZoneId::new(0),
-                NationId::new(0),
-                false,
-                None,
-                [(ShipId::new(1), true)].into_iter().collect(),
-            ),
-        );
+        state
+            .navy
+            .insert_task_force(
+                TaskForceId::new(0),
+                TaskForceState::from_parts(
+                    NavalAggression::Cautious,
+                    TaskForceOrder::Patrol,
+                    TaskForceTarget::Zone(OceanZoneId::new(0)),
+                    OceanZoneId::new(0),
+                    NationId::new(0),
+                    false,
+                    None,
+                    [(ShipId::new(0), true)].into_iter().collect(),
+                ),
+            )
+            .unwrap();
+        state
+            .navy
+            .insert_task_force(
+                TaskForceId::new(1),
+                TaskForceState::from_parts(
+                    NavalAggression::Cautious,
+                    TaskForceOrder::Sail,
+                    TaskForceTarget::Zone(OceanZoneId::new(1)),
+                    OceanZoneId::new(0),
+                    NationId::new(0),
+                    false,
+                    None,
+                    [(ShipId::new(1), true)].into_iter().collect(),
+                ),
+            )
+            .unwrap();
 
         state.do_military_cleanup();
 
