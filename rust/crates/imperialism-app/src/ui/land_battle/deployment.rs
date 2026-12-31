@@ -9,7 +9,7 @@ pub(super) fn bind_deployment_choice(
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
 ) {
-    let game = &session.game;
+    let game = session.game();
     let pending = game.pending_land_battle().expect("pending deployment");
     let scene = scenes.of(root);
     for (coat, nation) in [

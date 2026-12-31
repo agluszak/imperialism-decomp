@@ -13,7 +13,8 @@ use super::retail::palette::view_mgr_color;
 use super::retail::resources::MilitaryUnitKindRetailResources;
 use super::retail::{RetailTextAssets, absolute_node};
 use super::session::{
-    GameSession, ScreenAction, TurnNavigation, bind_control_action, screen_accepts_input,
+    GameOrders, GameSession, ScreenAction, TurnNavigation, bind_control_action,
+    screen_accepts_input,
 };
 #[cfg(test)]
 use super::tactical_viewport::BATTLEFIELD_WIDTH_PX;
@@ -220,31 +221,27 @@ fn synchronize_interactive_army_battle(
     // The core can already be at the next encounter while the previous one's
     // movement and attacks are still playing on this surface.
     let (field, mut view, mut timeline) = field.into_inner();
-    if timeline.active.is_some() || session.game.pending_land_battle().is_none() {
+    if timeline.active.is_some() || session.game().pending_land_battle().is_none() {
         return;
     }
-    if session.game.army_battle().is_some() {
+    if session.game().army_battle().is_some() {
         if view.is_added() {
-            LandBattlefield::follow_selection(view, &session.game, None);
+            LandBattlefield::follow_selection(view, session.game(), None);
         }
         return;
     }
-    let Some(progress) = session.game.synchronize_army_battle() else {
+    let Some(progress) = session.edit(GameState::synchronize_army_battle) else {
         return;
     };
     music.cue_land_battle();
-    if session.game.army_battle().is_some() {
+    if session.game().army_battle().is_some() {
         commands.entity(field).remove::<LandBattleVisuals>();
         view.view_origin_x = 0;
-        LandBattlefield::follow_selection(view, &session.game, None);
+        LandBattlefield::follow_selection(view, session.game(), None);
     }
-    queue_land_battle_progress(
-        &mut timeline,
-        progress,
-        &mut navigation,
-        &mut session.game,
-        &mut music,
-    );
+    session.edit(|game| {
+        queue_land_battle_progress(&mut timeline, progress, &mut navigation, game, &mut music)
+    });
 }
 
 fn spawn_land_battle(mut commands: Commands) {
@@ -304,7 +301,7 @@ fn bind_land_battle_controls(
             if control == ArmyBattleControl::Retreat
                 && input
                     .session
-                    .game
+                    .game()
                     .army_battle()
                     .is_some_and(|battle| battle.stage() == ArmyBattleStage::Live)
             {
@@ -385,7 +382,7 @@ fn bind_land_battle_result(
     session: Res<GameSession>,
 ) {
     let scene = scenes.of(root);
-    let game = &session.game;
+    let game = session.game();
     let player = game.turn().active_nation;
     let won = summary.winner == player;
     // TTacticalAdiosPicture::DoPostCreate centers all three labels and
@@ -497,7 +494,7 @@ fn synchronize_land_battle_visuals(
     fields: Query<Entity, (With<LandBattlefield>, Without<LandBattleVisuals>)>,
     mut assets: RetailUiAssets,
 ) {
-    let (Ok(field), Some(battle)) = (fields.single(), session.game.army_battle()) else {
+    let (Ok(field), Some(battle)) = (fields.single(), session.game().army_battle()) else {
         return;
     };
     let composition_class = battle.composition_class();
@@ -611,7 +608,7 @@ fn track_land_battle_hover(
     if !session.is_changed() && !field.is_changed() && !cursor.is_changed() && !hover.is_added() {
         return;
     }
-    let battle = session.game.army_battle();
+    let battle = session.game().army_battle();
     let hovered = battle.and_then(|battle| {
         let point = battlefield_cursor_pixel(&cursor)?;
         hex_at_pixel(
@@ -630,7 +627,9 @@ fn track_land_battle_hover(
         return;
     }
     let resource = battle.zip(hovered).and_then(|(battle, hex)| {
-        land_battle_cursor_resource_id(battle.hover_action(hex, session.game.turn().active_nation))
+        land_battle_cursor_resource_id(
+            battle.hover_action(hex, session.game().turn().active_nation),
+        )
     });
     requested.set_if_neq(resource.map_or(RequestedCursor::Arrow, RequestedCursor::TurnEvent));
 }
@@ -648,13 +647,13 @@ fn project_land_battle_toolbar(
     if !session.is_changed() && !visuals.is_added() {
         return;
     }
-    let Some(battle) = session.game.army_battle() else {
+    let Some(battle) = session.game().army_battle() else {
         return;
     };
     let name = session
-        .game
+        .game()
         .selected_army_unit()
-        .and_then(|unit| session.game.military_unit(unit.id.source()))
+        .and_then(|unit| session.game().military_unit(unit.id.source()))
         .map_or("", MilitaryUnitState::name);
     if field_help.0 != name {
         name.clone_into(&mut field_help.0);
@@ -729,7 +728,7 @@ impl BattlePortraits<'_, '_> {
         if !refresh && !self.hover.is_changed() {
             return;
         }
-        let Some(battle) = session.game.army_battle() else {
+        let Some(battle) = session.game().army_battle() else {
             return;
         };
         let mut draw = |portrait: &BattlePortrait, unit: Option<ArmyUnitView>| {
@@ -747,7 +746,7 @@ impl BattlePortraits<'_, '_> {
                 .map_unchanged(|n| &mut n.image)
                 .set_if_neq(picture(unit.unit_type.tactical_portrait_picture(defender)));
             let experience = session
-                .game
+                .game()
                 .military_unit(unit.id.source())
                 .map_or(0, MilitaryUnitState::experience);
             let width = i32::from(unit.quality) * 11 + i32::from(experience % 100 > 0x31) * 5;
@@ -765,7 +764,7 @@ impl BattlePortraits<'_, '_> {
             }
         };
         if refresh {
-            draw(&self.portraits.current, session.game.selected_army_unit());
+            draw(&self.portraits.current, session.game().selected_army_unit());
         }
         draw(
             &self.portraits.other,
@@ -791,7 +790,7 @@ fn scroll_land_battle(
     mut view: Single<&mut LandBattlefield>,
     session: Res<GameSession>,
 ) {
-    if let Some(battle) = session.game.army_battle()
+    if let Some(battle) = session.game().army_battle()
         && let Some(direction) = scroll.step(IVec2::X)
     {
         let origin = tactical_scroll_origin(view.view_origin_x, battle.column_count(), direction);
@@ -831,31 +830,32 @@ impl LandBattleInput<'_, '_> {
         &mut self,
         action: impl FnOnce(&mut GameState) -> Result<ArmyBattleProgress, ArmyActionRejection>,
     ) {
-        let previous = selected_position(&self.session.game);
+        let previous = selected_position(self.session.game());
         // A live hit refreshes reachable hexes even if the order is rejected.
         // Only deployment can reject a hit without changing the battle.
-        let game = if self
+        let deploying = self
             .session
-            .game
+            .game()
             .army_battle()
-            .is_some_and(|b| b.stage() == ArmyBattleStage::Deploying)
-        {
-            &mut self.session.bypass_change_detection().game
+            .is_some_and(|b| b.stage() == ArmyBattleStage::Deploying);
+        let result = if deploying {
+            self.session.order(action)
         } else {
-            &mut self.session.game
+            self.session.edit(action)
         };
-        let Ok(progress) = action(game) else {
+        let Ok(progress) = result else {
             return;
         };
-        self.session.set_changed();
-        LandBattlefield::follow_selection(self.field.reborrow(), &self.session.game, previous);
-        queue_land_battle_progress(
-            &mut self.timeline,
-            progress,
-            &mut self.navigation,
-            &mut self.session.game,
-            &mut self.music,
-        );
+        LandBattlefield::follow_selection(self.field.reborrow(), self.session.game(), previous);
+        self.session.edit(|game| {
+            queue_land_battle_progress(
+                &mut self.timeline,
+                progress,
+                &mut self.navigation,
+                game,
+                &mut self.music,
+            )
+        });
     }
 }
 
@@ -867,7 +867,7 @@ fn on_battlefield_click(
     let Some(point) = battlefield_click_pixel(&click) else {
         return;
     };
-    let Some(battle) = input.session.game.army_battle() else {
+    let Some(battle) = input.session.game().army_battle() else {
         return;
     };
     // A previous order can have requested a pan before the displayed surface moves.
@@ -891,19 +891,14 @@ fn cycle_land_battle_target(
     mut field: Single<&mut LandBattlefield>,
     mut audio: crate::media::RetailAudioAssets,
 ) {
-    let Ok(cycle) = session
-        .bypass_change_detection()
-        .game
-        .cycle_selected_army_target()
-    else {
+    let Ok(cycle) = session.order(GameState::cycle_selected_army_target) else {
         return;
     };
-    session.set_changed();
     if !cycle.has_target {
         audio.play(&mut commands, SoundId::new(0x1b5a));
     }
     if let Some(center) = cycle.center
-        && let Some(battle) = session.game.army_battle()
+        && let Some(battle) = session.game().army_battle()
     {
         field.view_origin_x =
             center_land_origin(field.view_origin_x, battle.column_count(), center);

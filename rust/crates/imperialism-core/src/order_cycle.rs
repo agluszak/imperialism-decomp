@@ -1,8 +1,8 @@
 //! Strategic-map order selection (`TMapUberPicture::CycleSelection`).
 
 use crate::{
-    CivilianCompletion, CivilianUnitId, GameState, NationId, NavyFocus, OceanZoneId, ProvinceId,
-    TaskForceId, TaskForceOrder,
+    CivilianCompletion, CivilianUnitId, GameState, NavyFocus, OceanZoneId, ProvinceId, TaskForceId,
+    TaskForceOrder,
 };
 
 /// The active map tool and its current target. The map keeps this cursor
@@ -67,10 +67,7 @@ impl GameState {
             self.free_task_force(id);
         }
         let selection = self.cycle_strategic_selection(StrategicSelection::None);
-        // The original fills this serialized cache once on map entry.
-        for nation in NationId::all() {
-            self.overlay_anchor_for_nation(nation);
-        }
+        self.remember_overlay_anchors();
         selection
     }
 

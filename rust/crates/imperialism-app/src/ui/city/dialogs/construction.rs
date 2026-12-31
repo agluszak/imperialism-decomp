@@ -17,7 +17,7 @@ pub(in crate::ui::city) fn open_city_construction_dialog(
     let dialog = if slot == CityFacilitySlot::PowerPlant {
         // Reopening first refunds a pending upgrade, even if the player cancels.
         let nation = session.active_major_nation();
-        session.game.set_power_plant_upgrade(nation, false);
+        session.edit(|game| game.set_power_plant_upgrade(nation, false));
         BuildingChangeDialog::PowerPlant
     } else {
         BuildingChangeDialog::Construction(
@@ -53,14 +53,12 @@ impl BuildingChangeDialog {
         let nation = session.active_major_nation();
         match self {
             Self::PowerPlant => {
-                if accept && session.game.can_afford_power_plant_upgrade(nation) {
-                    session.game.set_power_plant_upgrade(nation, true);
+                if accept && session.game().can_afford_power_plant_upgrade(nation) {
+                    session.edit(|game| game.set_power_plant_upgrade(nation, true));
                 }
             }
             Self::Construction(facility) | Self::Expansion(facility) => {
-                session
-                    .game
-                    .set_facility_expansion(nation, facility, accept);
+                session.edit(|game| game.set_facility_expansion(nation, facility, accept));
             }
         }
     }
@@ -97,7 +95,7 @@ fn bind_construction_dialog(
     bind_building_change(
         &mut commands,
         &mut assets,
-        &session.game,
+        session.game(),
         root,
         dialog,
         controls,
@@ -124,7 +122,7 @@ fn bind_expansion_dialog(
     bind_building_change(
         &mut commands,
         &mut assets,
-        &session.game,
+        session.game(),
         root,
         dialog,
         controls,
@@ -263,7 +261,10 @@ mod tests {
 
     fn major(app: &App) -> &MajorNation {
         let session = app.world().resource::<GameSession>();
-        session.game.nations().major(session.active_major_nation())
+        session
+            .game()
+            .nations()
+            .major(session.active_major_nation())
     }
 
     /// A single modal has fully bound controls in the spawning flush.
@@ -403,7 +404,7 @@ mod tests {
             assert!(app.world().get_entity(okay).is_err());
             let session = app.world().resource::<GameSession>();
             assert_eq!(
-                session.game.city_order_quantity(
+                session.game().city_order_quantity(
                     session.active_major_nation(),
                     CityOrderId::Expansion(facility)
                 ),

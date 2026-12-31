@@ -95,7 +95,7 @@ fn bind_query_floater(
                                 &mut commands,
                                 root,
                                 report,
-                                &session.game,
+                                session.game(),
                                 *state.get(),
                                 &mut next,
                             );
@@ -147,7 +147,7 @@ fn bind_notice(
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
 ) {
-    let turn = session.game.turn();
+    let turn = session.game().turn();
     let (minister, text) = match report {
         UnavailableReport::Newspaper => (Minister::Interior, assets.ui_string(0x275e, 6)),
         UnavailableReport::DealBook => (Minister::Military, assets.get_string(0x2741, 9)),
@@ -273,7 +273,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(app.world().resource::<GameSession>().game, game);
+        assert_eq!(*app.world().resource::<GameSession>().game(), game);
         Ok(())
     }
 }

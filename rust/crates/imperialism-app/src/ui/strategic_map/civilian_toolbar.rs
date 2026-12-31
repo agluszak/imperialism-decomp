@@ -8,7 +8,7 @@ use super::{MapInteraction, MapSelection};
 use crate::ui::GameSession;
 use crate::ui::generated::CivToolbar;
 use crate::ui::retail::resources::CivilianUnitKindRetailResources;
-use crate::ui::session::{ScreenAction, bind_screen_action};
+use crate::ui::session::{GameOrders, ScreenAction, bind_screen_action};
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 use imperialism_core::*;
@@ -103,8 +103,8 @@ pub(super) fn bind_civilian_toolbar(
                 let Some(unit) = map.selection.civilian() else {
                     return;
                 };
-                if session.game.set_civilian_idle_order(unit, mode) {
-                    map.cycle_selection(&mut session.game, &mut commands);
+                if session.order(|game| game.set_civilian_idle_order(unit, mode)) {
+                    session.edit(|game| map.cycle_selection(game, &mut commands));
                 }
             },
         );

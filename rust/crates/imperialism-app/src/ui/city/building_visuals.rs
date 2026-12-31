@@ -271,7 +271,7 @@ fn bind_city_screen(
         ChildOf(main),
     ));
     let summary = bind_city_summary_values(&mut commands, scene);
-    let buildings = spawn_city_buildings(&mut commands, main, &session.game, nation, &mut assets);
+    let buildings = spawn_city_buildings(&mut commands, main, session.game(), nation, &mut assets);
     commands.entity(main).insert((
         CityCanvas {
             buildings,
@@ -349,7 +349,7 @@ pub(super) fn render_city_summary_help(
         }
     }
 
-    let game = &session.game;
+    let game = session.game();
     let nation = session.active_major_nation();
     let template = assets.get_string(0x2734, 0x1e);
     for &(resource, placard) in &summary.needs {
@@ -601,7 +601,7 @@ pub(super) fn render_city_summary(
         }
     };
     let city = &session
-        .game
+        .game()
         .nations()
         .major(session.active_major_nation())
         .city;
@@ -679,9 +679,9 @@ pub(super) fn render_city_hover(
         .normalized
         .filter(|_| hovered.get() && cursor.cursor_over())
         .and_then(|position| canvas.building_at(position))
-        .filter(|&slot| city_oil_industry_unlocked(&session.game, nation, slot));
+        .filter(|&slot| city_oil_industry_unlocked(session.game(), nation, slot));
     let title = selected
-        .map(|slot| city_building_help(&assets, &session.game, nation, slot))
+        .map(|slot| city_building_help(&assets, session.game(), nation, slot))
         .unwrap_or_default();
     help.set_if_neq(HoverHelpText(title));
     for building in &canvas.buildings {
@@ -708,13 +708,13 @@ pub(super) fn render_city_buildings(
         return;
     }
     let nation = session.active_major_nation();
-    let city = &session.game.nations().major(nation).city;
+    let city = &session.game().nations().major(nation).city;
     for building in &canvas.buildings {
         let slot = building.layout.slot;
         let (image, mut visibility) = pictures
             .get_mut(building.node)
             .expect("bound city building");
-        let level = city_building_level(&session.game, nation, slot);
+        let level = city_building_level(session.game(), nation, slot);
         if let Some(picture) = city_building_picture(city, slot, level) {
             image
                 .map_unchanged(|node| &mut node.image)
@@ -840,7 +840,7 @@ mod tests {
         let summary = world.query::<&CitySummaryUi>().single(world)?;
         let power = summary.power;
         let assets = world.resource::<RetailAssetsResource>();
-        let game = &world.resource::<GameSession>().game;
+        let game = world.resource::<GameSession>().game();
         for (placard, value, help) in [(summary.sick, "2", 1), (summary.dead, "1", 3)] {
             assert!(world.get::<InheritedVisibility>(placard).unwrap().get());
             let label = world.get::<PlacardParts>(placard).unwrap().text;
@@ -911,11 +911,9 @@ mod tests {
         ));
         assert!(!world.get::<InheritedVisibility>(power).unwrap().get());
         assert_eq!(
-            world.resource_mut::<GameSession>().game.adjust_city_order(
-                nation,
-                CityOrderId::PowerPlant,
-                6
-            ),
+            world
+                .resource_mut::<GameSession>()
+                .edit(|game| game.adjust_city_order(nation, CityOrderId::PowerPlant, 6)),
             CityOrderUpdate::Applied
         );
         app.update();

@@ -1,6 +1,7 @@
 use super::*;
 use crate::ui::generated;
 use crate::ui::retail::SceneParts;
+use crate::ui::session::GameOrders;
 
 pub(super) fn bind_civilian_ledger(
     In(root): In<Entity>,
@@ -12,8 +13,8 @@ pub(super) fn bind_civilian_ledger(
     let scene = scenes.of(root);
     let mut roster = RosterBuilder::new(scene, CIVILIAN_LAYOUT);
     spawn_roster_title(&mut commands, scene.dlog, &assets, 0x2746, 0xa);
-    let nation = session.game.turn().active_nation;
-    for (_, unit) in session.game.civilian_units() {
+    let nation = session.game().turn().active_nation;
+    for (_, unit) in session.game().civilian_units() {
         if unit.owner_nation() != nation {
             continue;
         }
@@ -21,16 +22,16 @@ pub(super) fn bind_civilian_ledger(
             continue;
         };
         let row = roster.spawn_row_container(&mut commands);
-        let mut location = city_name(&session.game, tile);
-        if let Some(country) = session.game.map()[tile]
+        let mut location = city_name(session.game(), tile);
+        if let Some(country) = session.game().map()[tile]
             .owner_nation
             .and_then(TileOwnerTag::nation)
-            .and_then(|owner| session.game.nations().display_name(owner))
+            .and_then(|owner| session.game().nations().display_name(owner))
         {
             location.push_str(", ");
             location.push_str(country);
         }
-        let (work, _) = work_description(&assets, &session.game, unit, tile, "");
+        let (work, _) = work_description(&assets, session.game(), unit, tile, "");
         if let Some(picture) = super::super::units::civilian_ledger_picture(unit) {
             commands.spawn((
                 ChildOf(row),
@@ -71,13 +72,13 @@ pub(super) fn bind_civilian_ledger(
                   mut session: ResMut<GameSession>,
                   mut commands: Commands,
                   mut audio: RetailAudioAssets| {
-                map.center_on(&session.game, tile);
-                let nation = session.game.turn().active_nation;
-                if let Some((id, unit)) = session.game.civilian_on_tile_for_nation(tile, nation)
+                map.center_on(session.game(), tile);
+                let nation = session.game().turn().active_nation;
+                if let Some((id, unit)) = session.game().civilian_on_tile_for_nation(tile, nation)
                     && unit.order().is_selectable()
                 {
-                    map.select(&mut session.game, StrategicSelection::Civilian(Some(id)));
-                    session.game.activate_civilian_selection(id);
+                    session.edit(|game| map.select(game, StrategicSelection::Civilian(Some(id))));
+                    session.edit(|game| game.activate_civilian_selection(id));
                     audio.play(&mut commands, SoundId::new(0x2338));
                 }
             },
@@ -121,7 +122,7 @@ pub(super) fn bind_civilian_report(
             width: percent(100),
             ..default()
         },
-        Text::new(civilian_report_text(&assets, &session.game, unit)),
+        Text::new(civilian_report_text(&assets, session.game(), unit)),
         font,
         layout,
         height,
@@ -132,8 +133,11 @@ pub(super) fn bind_civilian_report(
     let cancel = scene.canc;
     commands.entity(cancel).observe(
         move |_: On<DialogChoice>, mut map: MapInteraction, mut session: ResMut<GameSession>| {
-            if session.game.cancel_civilian_work_order(unit).is_ok() {
-                map.select(&mut session.game, StrategicSelection::Civilian(Some(unit)));
+            if session
+                .order(|game| game.cancel_civilian_work_order(unit))
+                .is_ok()
+            {
+                session.edit(|game| map.select(game, StrategicSelection::Civilian(Some(unit))));
             }
         },
     );
@@ -266,7 +270,7 @@ mod tests {
         world.trigger(Activate { entity: cancel });
         world.flush();
         assert!(world.get_entity(root).is_err());
-        assert_eq!(world.resource::<GameSession>().game, game);
+        assert_eq!(*world.resource::<GameSession>().game(), game);
         Ok(())
     }
 
@@ -323,7 +327,7 @@ mod tests {
             }
             world.flush();
             assert!(world.get_entity(root).is_ok());
-            let game = &world.resource::<GameSession>().game;
+            let game = world.resource::<GameSession>().game();
             assert_eq!(game.civilian_unit(id).unwrap().order(), &order);
             assert_eq!(game.nations().major(major).common.treasury, treasury);
             world.despawn(cover);
@@ -331,7 +335,7 @@ mod tests {
             world.commands().trigger(Activate { entity: cancel });
             world.flush();
             assert!(world.get_entity(root).is_err());
-            let game = &world.resource::<GameSession>().game;
+            let game = world.resource::<GameSession>().game();
             let unit = game.civilian_unit(id).unwrap();
             let money = game.nations().major(major).common.treasury;
             if !cancel_order {

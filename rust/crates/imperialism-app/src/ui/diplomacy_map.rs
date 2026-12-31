@@ -83,11 +83,16 @@ fn label_colors(nation: NationId, status: CountryStatus) -> (u8, u8) {
     }
 }
 
+/// Retail keeps the first anchor it computes for each country in the save.
+pub(super) fn prepare_map_labels(mut session: ResMut<super::GameSession>) {
+    session.edit(GameState::remember_overlay_anchors);
+}
+
 pub fn spawn_diplomacy_nation_labels(
     commands: &mut Commands,
     assets: &RetailTextAssets,
     map: Entity,
-    game: &mut GameState,
+    game: &GameState,
     nations: impl IntoIterator<Item = NationId>,
 ) {
     let (font, layout, line_height, _) =
@@ -96,7 +101,7 @@ pub fn spawn_diplomacy_nation_labels(
         let Some(status) = game.nations().country_status(nation) else {
             continue;
         };
-        let Some(anchor) = game.overlay_anchor_for_nation(nation) else {
+        let Some(anchor) = game.nations().overlay_anchor_tile(nation) else {
             continue;
         };
         let Some(name) = game

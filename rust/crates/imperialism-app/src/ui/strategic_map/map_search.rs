@@ -98,8 +98,8 @@ fn bind_search(
                 .expect("bound map search field")
                 .value()
                 .to_string();
-            if let Some(tile) = kind.target(&session.game, &name) {
-                map.center_on(&session.game, tile);
+            if let Some(tile) = kind.target(session.game(), &name) {
+                map.center_on(session.game(), tile);
             } else if !name.is_empty() {
                 let root = spawn_linger_dialog(&mut commands, AppState::StrategicMap);
                 commands.run_system_cached_with(bind_search_miss, (root, kind, name));
@@ -124,7 +124,7 @@ fn bind_search_miss(
     dialog.set_minister(
         &mut commands,
         &mut assets,
-        session.game.turn().active_nation,
+        session.game().turn().active_nation,
         crate::ui::linger::Minister::Foreign,
     );
     dialog.set_notice_body(&mut commands, &assets, body);

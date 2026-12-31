@@ -56,7 +56,7 @@ fn render_technology_advance(
     mut texts: Query<&mut Text>,
 ) {
     let tech = session
-        .game
+        .game()
         .current_technology_report()
         .expect("technology report continuation");
     let picture = assets.picture(tech.status_picture());
@@ -103,7 +103,7 @@ mod tests {
         let modal = app.world_mut().spawn(crate::ui::window::ModalWindow).id();
         app.world_mut().trigger(Activate { entity: end });
         app.update();
-        assert!(app.world().resource::<GameSession>().game == expected);
+        assert!(*app.world().resource::<GameSession>().game() == expected);
         app.world_mut().despawn(modal);
         for next in [Some(Technology::CottonGin), None] {
             let current = expected.current_technology_report().unwrap();
@@ -118,7 +118,7 @@ mod tests {
                 app.world_mut().trigger(Activate { entity: end });
             }
             app.world_mut().flush();
-            assert_eq!(app.world().resource::<GameSession>().game, expected);
+            assert_eq!(*app.world().resource::<GameSession>().game(), expected);
             app.update();
         }
         Ok(())

@@ -41,7 +41,7 @@ fn bind_newspaper(
     let (root, scene) = *scene;
     // TViewMgr::ShowNewspaper plays the page sound for both entry paths.
     audio.play(&mut commands, SoundId::new(0x14b4));
-    let game = &session.game;
+    let game = session.game();
     let turn = game.turn().economic_turn;
     let nation = MajorNationId::from_nation(game.turn().active_nation)
         .filter(|&id| game.nations().major_is_present(id));
@@ -243,7 +243,7 @@ mod tests {
             *app.world().resource::<State<AppState>>().get(),
             AppState::StrategicMap
         );
-        assert_eq!(app.world().resource::<GameSession>().game, game);
+        assert_eq!(*app.world().resource::<GameSession>().game(), game);
     }
 
     #[test]
@@ -320,13 +320,13 @@ mod tests {
             .remove::<bevy::ui::InteractionDisabled>();
         world.trigger(Activate { entity: end });
         world.flush();
-        assert_eq!(world.resource::<GameSession>().game, game);
+        assert_eq!(*world.resource::<GameSession>().game(), game);
         app.update();
         assert_eq!(
             *app.world().resource::<State<AppState>>().get(),
             AppState::StrategicMap
         );
-        assert_eq!(app.world().resource::<GameSession>().game, game);
+        assert_eq!(*app.world().resource::<GameSession>().game(), game);
         Ok(())
     }
 
@@ -377,7 +377,7 @@ mod tests {
             }
             app.update();
             assert_eq!(app.world().resource::<Briefings>().0, history);
-            assert_eq!(app.world().resource::<GameSession>().game, expected);
+            assert_eq!(*app.world().resource::<GameSession>().game(), expected);
         }
         app.world_mut().trigger(Activate { entity: help });
         app.update();
@@ -392,7 +392,7 @@ mod tests {
             *app.world().resource::<State<AppState>>().get(),
             AppState::StrategicMap
         );
-        assert_eq!(app.world().resource::<GameSession>().game, expected);
+        assert_eq!(*app.world().resource::<GameSession>().game(), expected);
         Ok(())
     }
 }

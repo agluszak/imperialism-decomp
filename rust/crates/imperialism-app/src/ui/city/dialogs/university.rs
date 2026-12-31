@@ -32,7 +32,7 @@ pub(in crate::ui::city) fn bind_university(
     let labels = [scene.titl, scene.fix0, scene.fix1];
     bind_recruitment_labels(&mut commands, &assets, labels, 0x2723, 0xa);
     let nation = session.active_major_nation();
-    let available = session.game.technology().university_by_nation[nation].available;
+    let available = session.game().technology().university_by_nation[nation].available;
     for (kind, row) in university_rows(scene) {
         bind_recruitment_order_row(
             &mut commands,
@@ -101,12 +101,12 @@ pub(in crate::ui::city) fn render_university(
             &mut ui,
             kind == view.selected,
             session
-                .game
+                .game()
                 .city_order_quantity(nation, CityOrderId::CivilianRecruit(kind)),
         );
     }
     let kind = view.selected;
-    let major = session.game.nations().major(nation);
+    let major = session.game().nations().major(nation);
     let city = &major.city;
     let spec = civilian_recruitment_spec(kind);
     let production = city.population.production_labor();
@@ -149,7 +149,7 @@ pub(in crate::ui::city) fn render_university(
         ui.text(entity, value);
     }
     let specialties = CIVILIAN_RESOURCE_SPECIALTIES[kind];
-    let levels = &session.game.technology().university_by_nation[nation].requirement_levels;
+    let levels = &session.game().technology().university_by_nation[nation].requirement_levels;
     let maximum = specialties
         .iter()
         .flatten()

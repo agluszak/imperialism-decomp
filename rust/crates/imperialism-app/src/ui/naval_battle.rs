@@ -6,7 +6,8 @@ use super::generated;
 use super::retail::absolute_node;
 use super::retail::resources::{SHIP_ROSTER_ATLAS, ShipTypeRetailResources};
 use super::session::{
-    GameSession, ScreenAction, TurnNavigation, bind_control_action, screen_accepts_input,
+    GameOrders, GameSession, ScreenAction, TurnNavigation, bind_control_action,
+    screen_accepts_input,
 };
 #[cfg(test)]
 use super::tactical_viewport::BATTLEFIELD_HEIGHT_PX;
@@ -128,20 +129,20 @@ fn synchronize_interactive_navy_battle(
     mut field: Single<&mut NavalBattlefield>,
     mut captions: Query<&mut Text>,
 ) {
-    if !field.is_added() && session.game.navy_battle().is_some() {
+    if !field.is_added() && session.game().navy_battle().is_some() {
         return;
     }
-    let Some(pending) = session.game.pending_naval_battle() else {
+    let Some(pending) = session.game().pending_naval_battle() else {
         return;
     };
     commands.entity(field.surface).despawn_children();
     field.viewport.origin = IVec2::ZERO;
     captions.get_mut(field.caption).expect("caption").0 =
-        navy_battle_caption(&session.game, pending);
-    if let Some(result) = session.game.synchronize_navy_battle() {
-        finish_naval_battle(&mut session.game, result, &mut navigation, &mut music);
+        navy_battle_caption(session.game(), pending);
+    if let Some(result) = session.edit(GameState::synchronize_navy_battle) {
+        session.edit(|game| finish_naval_battle(game, result, &mut navigation, &mut music));
     } else {
-        field.follow_selection(&session.game, None);
+        field.follow_selection(session.game(), None);
     }
 }
 
@@ -183,35 +184,32 @@ impl NavalBattleInput<'_, '_> {
     fn apply(&mut self, action: NavalBattleAction) {
         // Auto can initialize an encounter itself. A second activation before
         // the next Update must neither replay a result nor skip the next fight.
-        if self.navigation.transition_pending() || self.session.game.navy_battle().is_none() {
+        if self.navigation.transition_pending() || self.session.game().navy_battle().is_none() {
             return;
         }
-        let previous = selected_tile(&self.session.game);
+        let previous = selected_tile(self.session.game());
         // Rejected deployment leaves the board alone. A live click can
         // refresh reachable tiles after a sinking, even on rejection.
-        let game = if self
+        let deploying = self
             .session
-            .game
+            .game()
             .navy_battle()
-            .is_some_and(|b| b.stage() == NavyBattleStage::Deploying)
-        {
-            &mut self.session.bypass_change_detection().game
+            .is_some_and(|b| b.stage() == NavyBattleStage::Deploying);
+        let act = |game: &mut GameState| game.apply_navy_action(action);
+        let result = if deploying {
+            self.session.order(act)
         } else {
-            &mut self.session.game
+            self.session.edit(act)
         };
-        let Ok(progress) = game.apply_navy_action(action) else {
+        let Ok(progress) = result else {
             return;
         };
-        self.session.set_changed();
         if let Some(result) = progress.completion {
-            finish_naval_battle(
-                &mut self.session.game,
-                result,
-                &mut self.navigation,
-                &mut self.music,
-            );
+            self.session.edit(|game| {
+                finish_naval_battle(game, result, &mut self.navigation, &mut self.music)
+            });
         } else {
-            self.field.follow_selection(&self.session.game, previous);
+            self.field.follow_selection(self.session.game(), previous);
         }
         for tile in progress.damaged_tiles {
             show_ship_damage(
@@ -354,7 +352,7 @@ fn project_naval_battle(
     if !session.is_changed() && !field.is_added() {
         return;
     }
-    let Some(battle) = session.game.navy_battle() else {
+    let Some(battle) = session.game().navy_battle() else {
         return;
     };
     let surface = field.surface;
@@ -443,7 +441,7 @@ fn project_naval_portraits(
     if !session.is_changed() && !cursor.is_changed() && !field.is_changed() {
         return;
     }
-    let Some(battle) = session.game.navy_battle() else {
+    let Some(battle) = session.game().navy_battle() else {
         return;
     };
     let hovered = battlefield_cursor_pixel(&cursor)
@@ -500,7 +498,7 @@ fn scroll_naval_battle(
     mut field: Single<&mut NavalBattlefield>,
     session: Res<GameSession>,
 ) {
-    if session.game.navy_battle().is_none() {
+    if session.game().navy_battle().is_none() {
         return;
     }
     let Some(direction) = scroll.step(IVec2::Y) else {
@@ -773,7 +771,7 @@ mod tests {
         let reachable = app
             .world()
             .resource::<GameSession>()
-            .game
+            .game()
             .navy_battle()
             .unwrap()
             .selected_reachable_tiles()
@@ -838,10 +836,10 @@ mod tests {
         let expected_caption = {
             let session = app.world().resource::<GameSession>();
             let pending = session
-                .game
+                .game()
                 .pending_naval_battle()
                 .expect("pending encounter");
-            navy_battle_caption(&session.game, pending)
+            navy_battle_caption(session.game(), pending)
         };
         assert_eq!(caption(&mut app), expected_caption);
     }
@@ -891,14 +889,14 @@ mod tests {
             .insert(RelativeCursorPosition::default());
         // The visible tile immediately before the deployment band is invalid.
         // A rejected click must leave the session and manually panned camera alone.
-        let before = app.world().resource::<GameSession>().game.clone();
+        let before = app.world().resource::<GameSession>().game().clone();
         click_tile(&mut app, 144);
         app.update();
         assert_eq!(
             app.world().resource_ref::<GameSession>().last_changed(),
             tick
         );
-        assert!(app.world().resource::<GameSession>().game == before);
+        assert!(*app.world().resource::<GameSession>().game() == before);
         assert_eq!(app.world().get::<Node>(surface).unwrap().top, top);
         app.world_mut().resource_mut::<GameSession>().set_changed();
         app.update();
@@ -922,7 +920,7 @@ mod tests {
         let ship = {
             let session = app.world().resource::<GameSession>();
             let unit = session
-                .game
+                .game()
                 .navy_battle()
                 .unwrap()
                 .selected_unit()
@@ -933,7 +931,7 @@ mod tests {
         let destination = app
             .world()
             .resource::<GameSession>()
-            .game
+            .game()
             .navy_battle()
             .unwrap()
             .selected_reachable_tiles()
@@ -948,7 +946,7 @@ mod tests {
         let after = app
             .world()
             .resource::<GameSession>()
-            .game
+            .game()
             .navy_battle()
             .and_then(|battle| {
                 battle
@@ -999,7 +997,7 @@ mod tests {
             let start = 145;
             click_tile(&mut app, start);
             app.update();
-            let game = &app.world().resource::<GameSession>().game;
+            let game = app.world().resource::<GameSession>().game();
             let destination = game
                 .navy_battle()
                 .unwrap()
@@ -1038,7 +1036,7 @@ mod tests {
             }
             assert_eq!(position(&app), Val2::ZERO);
             assert!(app.world().get::<ShipGlide>(ship).is_none());
-            assert!(app.world().resource::<GameSession>().game == expected);
+            assert!(*app.world().resource::<GameSession>().game() == expected);
         }
         Ok(())
     }
@@ -1108,7 +1106,7 @@ mod tests {
         let tile = app
             .world()
             .resource::<GameSession>()
-            .game
+            .game()
             .navy_battle()
             .unwrap()
             .selected_unit()
@@ -1154,7 +1152,7 @@ mod tests {
         let tile = app
             .world()
             .resource::<GameSession>()
-            .game
+            .game()
             .navy_battle()
             .unwrap()
             .selected_reachable_tiles()
@@ -1190,7 +1188,7 @@ mod tests {
         assert!(
             app.world()
                 .resource::<GameSession>()
-                .game
+                .game()
                 .navy_battle()
                 .unwrap()
                 .units()
@@ -1211,12 +1209,12 @@ mod tests {
         app.insert_resource(GameSession::new(pending.clone()));
         app.world_mut().trigger(Activate { entity: auto });
         app.world_mut().flush();
-        assert!(app.world().resource::<GameSession>().game == pending);
+        assert!(*app.world().resource::<GameSession>().game() == pending);
         app.update();
         assert!(
             app.world()
                 .resource::<GameSession>()
-                .game
+                .game()
                 .navy_battle()
                 .is_some()
         );
@@ -1235,15 +1233,15 @@ mod tests {
         app.world_mut().trigger(Activate { entity: auto });
         app.world_mut().flush();
         // The old button still exists until Bevy applies NextState.
-        let after = app.world().resource::<GameSession>().game.clone();
+        let after = app.world().resource::<GameSession>().game().clone();
         app.world_mut().trigger(Activate { entity: auto });
         app.world_mut().flush();
-        assert!(app.world().resource::<GameSession>().game == after);
+        assert!(*app.world().resource::<GameSession>().game() == after);
         app.update();
 
         let session = app.world().resource::<GameSession>();
         assert!(
-            session.game.navy_battle().is_none(),
+            session.game().navy_battle().is_none(),
             "auto-resolve commits the encounter"
         );
         assert_ne!(

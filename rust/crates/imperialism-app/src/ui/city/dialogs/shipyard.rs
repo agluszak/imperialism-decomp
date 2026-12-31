@@ -58,7 +58,7 @@ pub(in crate::ui::city) fn bind_shipyard(
     let labels = [scene.titl, scene.fix0, scene.fix1];
     bind_recruitment_labels(&mut commands, &assets, labels, 0x2736, 0xe);
     let nation = session.active_major_nation();
-    let city = &session.game.nations().major(nation).city;
+    let city = &session.game().nations().major(nation).city;
     let queue_icons = assets.indexed_picture(PictureId::new(9807));
     for (slot, row) in shipyard_rows(scene) {
         let ship_type = city.orders.ships[slot].ship_type;
@@ -144,11 +144,11 @@ pub(in crate::ui::city) fn render_shipyard(
             &mut ui,
             slot == view.selected,
             session
-                .game
+                .game()
                 .city_order_quantity(nation, CityOrderId::Ship(slot)),
         );
     }
-    let major = session.game.nations().major(nation);
+    let major = session.game().nations().major(nation);
     let city = &major.city;
     let ship_type = city.orders.ships[view.selected].ship_type;
     if ship_type == ShipType::NoShip {

@@ -3,9 +3,8 @@ use super::RetailUiAssets;
 use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_management_nav};
 use super::generated::{self, TradeCluster};
-use super::management::{ManagementOrders, close_trade, open_trade};
 use super::retail::absolute_node;
-use super::session::screen_control_accepts_input;
+use super::session::{GameOrders, screen_control_accepts_input};
 use super::widgets::amount_bar::{
     amount_bar_x_from_normalized, trade_amount_bar_click_value, trade_amount_bar_geometry,
 };
@@ -74,7 +73,7 @@ impl Plugin for TradePlugin {
 }
 
 fn enter_trade_screen(mut commands: Commands, session: Res<GameSession>) {
-    let root = if session.game.technology().advanced_production_unlocked() {
+    let root = if session.game().technology().advanced_production_unlocked() {
         commands.spawn_scene(generated::trade_2010()).id()
     } else {
         commands.spawn_scene(generated::trade_2009()).id()
@@ -105,7 +104,7 @@ fn bind_trade_screen(
 
     // Editing orders leaves cargo capacity, stock, prices and supply needs
     // fixed until we leave the board. Bind those displays once.
-    let board = session.game.trade_board(session.active_major_nation());
+    let board = session.game().trade_board(session.active_major_nation());
     let capacity = board.capacity;
     let geometry = trade_amount_bar_geometry(capacity);
     commands
@@ -167,6 +166,21 @@ fn bind_trade_screen(
     });
 }
 
+fn open_trade(mut session: ResMut<GameSession>) {
+    let nation = session.active_major_nation();
+    session.edit(|game| game.open_trade_board(nation));
+}
+
+fn close_trade(mut session: ResMut<GameSession>) {
+    let nation = session.active_major_nation();
+    session.edit(|game| game.remember_trade_bids(nation));
+}
+
+fn edit_order(session: &mut ResMut<GameSession>, commodity: TradeCommodity, edit: TradeOrderEdit) {
+    let nation = session.active_major_nation();
+    session.order(|game| game.edit_trade_order(nation, commodity, edit));
+}
+
 fn bind_trade_row(
     commands: &mut Commands,
     row: &TradeCluster,
@@ -179,20 +193,24 @@ fn bind_trade_row(
     bind_trade_card(commands, row.offr, commodity, TradeCardKind::Offer);
 
     bind_step_pair(commands, [row.left, row.rght], move |delta| {
-        move |_: On<Step>, mut orders: ManagementOrders| {
-            orders.trade(commodity, TradeOrderEdit::StepOffer(delta));
+        move |_: On<Step>, mut session: ResMut<GameSession>| {
+            edit_order(&mut session, commodity, TradeOrderEdit::StepOffer(delta));
         }
     });
 
     let geometry = trade_amount_bar_geometry(capacity);
-    let on_gauge_click = move |mut click: On<PointerClick>, mut orders: ManagementOrders| {
+    let on_gauge_click = move |mut click: On<PointerClick>, mut session: ResMut<GameSession>| {
         let Some(position) = click.hit.position else {
             return;
         };
         click.propagate(false);
         let x = amount_bar_x_from_normalized(geometry, position.x);
         let quantity = trade_amount_bar_click_value(geometry, x);
-        orders.trade(commodity, TradeOrderEdit::SetOfferQuantity(quantity));
+        edit_order(
+            &mut session,
+            commodity,
+            TradeOrderEdit::SetOfferQuantity(quantity),
+        );
     };
     commands
         .entity(row.bar)
@@ -235,7 +253,7 @@ fn render_trade(
     if !session.is_changed() && !scene.is_added() {
         return;
     }
-    let board = session.game.trade_board(session.active_major_nation());
+    let board = session.game().trade_board(session.active_major_nation());
     let capacity = board.capacity;
     let geometry = trade_amount_bar_geometry(capacity);
     let mut show = |entity, visible| {
@@ -346,8 +364,8 @@ fn bind_trade_card(
         TradeCardKind::Bid => TradeOrderEdit::ToggleBid,
         TradeCardKind::Offer => TradeOrderEdit::ToggleOffer,
     };
-    let on_activate = move |_: On<Activate>, mut orders: ManagementOrders| {
-        orders.trade(commodity, edit);
+    let on_activate = move |_: On<Activate>, mut session: ResMut<GameSession>| {
+        edit_order(&mut session, commodity, edit);
     };
     commands
         .entity(entity)
@@ -383,10 +401,8 @@ mod tests {
         let nation = session.active_major_nation();
         // Exercise an unlocked commodity so a core technology check cannot mask an input bug.
         let commodity = TradeCommodity::Timber;
-        session.game.refresh_merchant_capacity(nation);
-        session
-            .game
-            .set_player_trade_order(nation, commodity, PlayerTradeOrder::None);
+        session.edit(|game| game.refresh_merchant_capacity(nation));
+        session.edit(|game| game.set_player_trade_order(nation, commodity, PlayerTradeOrder::None));
         app.insert_resource(session);
 
         let world = app.world_mut();
@@ -400,7 +416,7 @@ mod tests {
         let order = |app: &App| {
             app.world()
                 .resource::<GameSession>()
-                .game
+                .game()
                 .player_trade_order(nation, commodity)
         };
         assert!(!app.world().get::<InheritedVisibility>(card).unwrap().get());

@@ -102,7 +102,7 @@ pub(in crate::ui::city) fn bind_armory(
 ) {
     let scene = scenes.of(root);
     let nation = session.active_major_nation();
-    let city = &session.game.nations().major(nation).city;
+    let city = &session.game().nations().major(nation).city;
     let normal_color = assets.palette_color(0xd2);
     let (title_font, _, title_line_height, _) = assets.text_style(ARMORY_TITLE_TEXT_STYLE);
     let (unit_font, _, unit_line_height, _) = assets.text_style(ARMORY_UNIT_TEXT_STYLE);
@@ -179,7 +179,7 @@ pub(in crate::ui::city) fn render_training(
         return;
     }
     let nation = session.active_major_nation();
-    let major = session.game.nations().major(nation);
+    let major = session.game().nations().major(nation);
     let city = &major.city;
     let production = city.population.production_labor();
     let strength = city.population.strength();
@@ -212,11 +212,11 @@ pub(in crate::ui::city) fn render_armory(
             &mut ui,
             category == view.selected,
             session
-                .game
+                .game()
                 .city_order_quantity(nation, CityOrderId::MilitaryRecruit(category)),
         );
     }
-    let major = session.game.nations().major(nation);
+    let major = session.game().nations().major(nation);
     let city = &major.city;
     let order = &city.orders.military_recruitment[view.selected];
     let spec = military_recruitment_spec(order.unit_kind).expect("recruit recipe");

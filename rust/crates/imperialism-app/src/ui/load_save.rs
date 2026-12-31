@@ -118,7 +118,7 @@ struct CurrentGame<'w> {
 
 impl CurrentGame<'_> {
     fn save(&self, directory: &Path, slot: SaveSlot, label: &str) -> Result<(), SaveFileError> {
-        let game = &self.session.game;
+        let game = self.session.game();
         let bytes = write_game_state(
             game,
             self.map.detailed_origin(game),
@@ -141,7 +141,7 @@ fn autosave_newspaper(
     directory: Res<SaveDirectory>,
     assets: Res<RetailAssetsResource>,
 ) {
-    if !current.session.game.turn().newspaper_autosave_due() {
+    if !current.session.game().turn().newspaper_autosave_due() {
         return;
     }
     let label = assets.ui_string(0x2758, 9);
@@ -211,10 +211,8 @@ fn bind_load_save(
                 .map(|label| Some(label.as_deref().unwrap_or(&empty_label))),
         );
         bind_save_actions(&mut commands, scene, empty_label);
-        let game = &session
-            .expect("saving requires an active game")
-            .into_inner()
-            .game;
+        let session = session.expect("saving requires an active game");
+        let game = session.game();
         SatellitePreview::selected(
             |tile| game.map()[tile].owner_nation,
             game.turn().active_nation,
@@ -592,7 +590,7 @@ fn bind_confirm_load(commands: &mut Commands, okay: Entity, slot: SaveSlot) {
             &mut commands,
             &save_dir.0,
             slot,
-            Some(&session.game),
+            Some(session.game()),
             &mut next_state,
         );
     };
@@ -626,7 +624,7 @@ mod tests {
 
     fn save_fixture(directory: &Path, slot: SaveSlot, session: &GameSession, label: &str) {
         let mut world = World::new();
-        insert_game_session_world(&mut world, session.game.clone());
+        insert_game_session_world(&mut world, session.game().clone());
         let mut current = bevy::ecs::system::SystemState::<CurrentGame>::new(&mut world);
         current
             .get(&world)
@@ -1085,7 +1083,7 @@ mod tests {
                 .run_system_once(crate::ui::window::no_modal)
                 .unwrap()
         );
-        assert_eq!(app.world().resource::<GameSession>().game, original);
+        assert_eq!(*app.world().resource::<GameSession>().game(), original);
         assert_eq!(
             app.world().resource::<State<AppState>>().get(),
             &AppState::LoadGame
@@ -1162,7 +1160,7 @@ mod tests {
         menu.update();
         assert_eq!(menu.world().resource::<Briefings>().0, loaded.help_index);
         assert_eq!(
-            menu.world().resource::<GameSession>().game.game_data(),
+            menu.world().resource::<GameSession>().game().game_data(),
             &catalog
         );
         assert_eq!(
@@ -1241,7 +1239,7 @@ mod tests {
         app.update();
         let mut expected = reloaded_fixture_state();
         expected.set_game_data(catalog);
-        assert_eq!(app.world().resource::<GameSession>().game, expected);
+        assert_eq!(*app.world().resource::<GameSession>().game(), expected);
         assert_eq!(
             app.world().resource::<State<AppState>>().get(),
             &AppState::StrategicMap
@@ -1308,7 +1306,7 @@ mod tests {
                 .insert_resource(GameCatalog(catalog.clone()));
             crate::initialize_app_state(&mut app, Some(loaded));
             assert_eq!(app.world().resource::<State<AppState>>().get(), &expected);
-            let restored = &app.world().resource::<GameSession>().game;
+            let restored = app.world().resource::<GameSession>().game();
             assert_eq!(restored.turn().phase(), phase);
             assert_eq!(restored.game_data(), &catalog);
             assert_eq!(restored.rng(), game.rng());
@@ -1400,7 +1398,7 @@ mod tests {
         let end = newspaper.end;
         app.world_mut().trigger(Activate { entity: end });
         app.update();
-        let after = app.world().resource::<GameSession>().game.clone();
+        let after = app.world().resource::<GameSession>().game().clone();
         assert!(after.can_reopen_newspaper());
         std::fs::write(&path, b"previous save")?;
         app.world_mut()
@@ -1408,7 +1406,7 @@ mod tests {
             .set(AppState::Newspaper);
         app.update();
         assert_eq!(std::fs::read(&path)?, b"previous save");
-        assert_eq!(app.world().resource::<GameSession>().game, after);
+        assert_eq!(*app.world().resource::<GameSession>().game(), after);
 
         std::fs::write(&path, bytes)?;
         ui::remove_game_session(&mut app.world_mut().commands());
@@ -1422,7 +1420,7 @@ mod tests {
             app.world_mut().trigger(Activate { entity });
             app.update();
         }
-        let loaded = &app.world().resource::<GameSession>().game;
+        let loaded = app.world().resource::<GameSession>().game();
         assert_eq!(loaded.turn().phase(), PhaseCode::STRATEGIC_MAP);
         assert_eq!(loaded.turn().economic_turn, 10);
         let assets = app.world().resource::<RetailAssetsResource>();

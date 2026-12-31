@@ -1,5 +1,5 @@
 use super::*;
-use crate::ui::session::screen_control_accepts_input;
+use crate::ui::session::{GameOrders, screen_control_accepts_input};
 use crate::ui::widgets::amount_bar::{
     AmountBarGeometry, amount_bar_click_value, amount_bar_counter_offset,
     amount_bar_x_from_normalized, production_amount_bar_geometry, quantize_amount_bar_value,
@@ -35,14 +35,14 @@ pub(in crate::ui::city) fn bind_order_bar(
     // TRailAmtBar::DoPostCreate captures auxValueA when the dialog opens.
     // UpdateMax moves the limit marker without rescaling clicks or the fill.
     let nation = session.active_major_nation();
-    let city = &session.game.nations().major(nation).city;
+    let city = &session.game().nations().major(nation).city;
     let range = match order {
         CityOrderId::Item(item) => city.production_orders[item.facility()],
         CityOrderId::FoodProcessing | CityOrderId::TransportCapacity => {
             let labor = city.population.production_labor();
             ((labor.high * 2 + labor.medium) * 2 + city.population.extra() + labor.low) / 2
         }
-        _ => session.game.city_order_limit(nation, order).maximum,
+        _ => session.game().city_order_limit(nation, order).maximum,
     };
     let bar = OrderBar {
         order,
@@ -54,7 +54,7 @@ pub(in crate::ui::city) fn bind_order_bar(
         let delta = direction * step;
         move |_: On<Step>, mut session: ResMut<GameSession>| {
             let nation = session.active_major_nation();
-            session.game.adjust_city_order(nation, order, delta);
+            session.order(|game| game.adjust_city_order(nation, order, delta));
         }
     });
     let gauge = row.bar;
@@ -75,15 +75,13 @@ fn on_order_bar_click(
     click.propagate(false);
     let bar = bars.get(click.entity).expect("bound city order bar");
     let nation = session.active_major_nation();
-    let game = &session.game;
+    let game = session.game();
     let previous = game.city_order_quantity(nation, bar.order);
     let geometry = bar.geometry;
     let x = amount_bar_x_from_normalized(geometry, position.x);
     let value = amount_bar_click_value(geometry, x, previous);
     let quantity = quantize_amount_bar_value(value, bar.step());
-    session
-        .game
-        .set_city_order_quantity(nation, bar.order, quantity);
+    session.order(|game| game.set_city_order_quantity(nation, bar.order, quantity));
 }
 
 pub(in crate::ui::city) fn render_order_bars(
@@ -93,7 +91,7 @@ pub(in crate::ui::city) fn render_order_bars(
     mut texts: Query<&mut Text>,
 ) {
     let nation = session.active_major_nation();
-    let game = &session.game;
+    let game = session.game();
     for (bar, parts, node) in &bars {
         if !session.is_changed() && !bar.is_added() {
             continue;
@@ -211,7 +209,7 @@ pub(super) fn bind_recruitment_order_row<
                 };
                 select(view);
                 let nation = session.active_major_nation();
-                session.game.adjust_city_order(nation, order, delta);
+                session.order(|game| game.adjust_city_order(nation, order, delta));
             };
         commands
             .entity(control)
@@ -239,7 +237,7 @@ mod tests {
     fn quantity(app: &App) -> i16 {
         let session = app.world().resource::<GameSession>();
         session
-            .game
+            .game()
             .city_order_quantity(session.active_major_nation(), ORDER)
     }
 

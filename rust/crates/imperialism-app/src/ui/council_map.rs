@@ -50,7 +50,7 @@ pub(super) fn update_council_vote_flags(
     mut flags: Query<(Entity, &BallotFlag, &mut Visibility, &mut ImageNode)>,
 ) {
     let Some(current) = tier else { return };
-    let ballot = session.game.diplomacy();
+    let ballot = session.game().diplomacy();
     for (entity, flag, mut visibility, image) in &mut flags {
         let tier = ballot.council_vote_tiers[flag.0];
         if tier.is_some_and(|tier| tier > current) {
@@ -72,7 +72,7 @@ pub(super) fn spawn_council_map(
     commands: &mut Commands,
     assets: &mut RetailUiAssets,
     parent: Entity,
-    game: &mut GameState,
+    game: &GameState,
     visible_tier: Option<i16>,
 ) {
     let (countries, origins) = {

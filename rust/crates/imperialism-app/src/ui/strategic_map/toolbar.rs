@@ -50,7 +50,7 @@ pub(super) fn sync_toolbars(
         StrategicSelection::Civilian(unit) => {
             views
                 .civilian
-                .render(&mut commands, &mut widgets, &session.game, unit);
+                .render(&mut commands, &mut widgets, session.game(), unit);
             Some(views.civilian.page)
         }
         StrategicSelection::Army(province) => {
@@ -61,7 +61,7 @@ pub(super) fn sync_toolbars(
             views.navy.render(
                 &mut commands,
                 &mut widgets,
-                &session.game,
+                session.game(),
                 selection.navy_force(),
             );
             Some(views.navy.page)
@@ -264,9 +264,9 @@ mod tests {
                     move |mut map: ResMut<super::super::StrategicView>,
                           session: Res<GameSession>| {
                         if zoom {
-                            map.toggle_zoom(&session.game);
+                            map.toggle_zoom(session.game());
                         } else {
-                            map.scroll(&session.game, MapEdges::RIGHT);
+                            map.scroll(session.game(), MapEdges::RIGHT);
                         }
                     },
                 )
