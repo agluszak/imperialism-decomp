@@ -248,11 +248,11 @@ impl GameState {
             .and_then(TileOwnerTag::ocean_zone)
             .expect("reachable sea tile must name a base ocean zone");
         let mut active_nations = 0_u32;
-        for (&ship_id, ship) in &self.ships {
+        for (ship_id, ship) in self.navy.ships() {
             if ship.location != zone {
                 continue;
             }
-            let Some(task_force) = self.task_force_of_ship(ship_id) else {
+            let Some(task_force) = self.navy.task_force_of_ship(ship_id) else {
                 continue;
             };
             let Some(task_force) = self.task_force(task_force) else {
@@ -453,21 +453,7 @@ mod tests {
         let hostile = NationId::new(0);
         state.diplomacy.relationships[hostile][origin] = DiplomaticRelationship::War;
         state.diplomacy.relationship_turns[hostile][origin] = Some(9);
-        state.task_forces.insert(
-            TaskForceId::new(0),
-            TaskForceState {
-                aggression: NavalAggression::Balanced,
-                order: TaskForceOrder::Patrol,
-                target: TaskForceTarget::None,
-                location: OceanZoneId::new(0),
-                nation: hostile,
-                defeated: false,
-                order_marker: None,
-                flagship: None,
-                ships: [(ShipId::new(0), true)].into_iter().collect(),
-            },
-        );
-        state.ships.insert(
+        state.navy.insert_ship(
             ShipId::new(0),
             ShipState {
                 ship_type: ShipType::Frigate,
@@ -480,6 +466,19 @@ mod tests {
                 selection: ShipSelection::Available,
             },
         );
+        state.navy.insert_task_force(
+            TaskForceId::new(0),
+            TaskForceState::from_parts(
+                NavalAggression::Balanced,
+                TaskForceOrder::Patrol,
+                TaskForceTarget::None,
+                OceanZoneId::new(0),
+                hostile,
+                false,
+                None,
+                [(ShipId::new(0), true)].into_iter().collect(),
+            ),
+        );
 
         assert!(!state.has_reachable_sea_outside_beginning_turn_mask(home));
 
@@ -487,7 +486,7 @@ mod tests {
         assert!(state.has_reachable_sea_outside_beginning_turn_mask(home));
 
         state.diplomacy.relationship_turns[hostile][origin] = Some(9);
-        state.task_forces[&TaskForceId::new(0)].defeated = true;
+        state.navy[TaskForceId::new(0)].defeated = true;
         assert!(state.has_reachable_sea_outside_beginning_turn_mask(home));
     }
 }

@@ -160,12 +160,12 @@ pub struct NavyBattle {
 
 impl NavyBattle {
     fn new(
-        forces: [&TaskForceState; 2],
-        ships: &IndexMap<ShipId, ShipState>,
+        navy: &Navy,
+        forces: [TaskForceId; 2],
         player: Option<NationId>,
         rng: &mut RetailCrtRng,
     ) -> Self {
-        let forces = EnumMap::from_array(forces);
+        let forces = EnumMap::from_array(forces.map(|force| &navy[force]));
         let mut units = Vec::new();
         let mut sides = EnumMap::<BattleSide, _>::from_fn(|side| {
             let nation = forces[side].nation;
@@ -181,7 +181,7 @@ impl NavyBattle {
         });
         for (side, force) in forces {
             for (ship_id, _) in force.ships() {
-                let ship = &ships[&ship_id];
+                let ship = &navy[ship_id];
                 let unit_type = UNIT_TYPE_BY_SHIP_TYPE[usize::from(ship.ship_type.retail())];
                 if unit_type < 0 {
                     continue;
@@ -792,12 +792,12 @@ impl NavyBattle {
 
     pub(super) fn commit_outcome(&self, state: &mut GameState, pending: &PendingNavalBattle) {
         for unit in &self.units {
-            if let Some(ship) = state.ships.get_mut(&unit.ship) {
+            if let Some(ship) = state.navy.ship_mut(unit.ship) {
                 ship.strength = unit.strength.clamp(0, i32::from(i16::MAX)) as i16;
             }
         }
         for force in [pending.attacker, pending.defender] {
-            if let Some(force_state) = state.task_forces.get_mut(&force) {
+            if let Some(force_state) = state.navy.task_force_mut(force) {
                 force_state.defeated = true;
             }
             state.prune_sunk_force_ships(force);
@@ -815,17 +815,13 @@ impl NavyUnit {
 impl NavyOrdersContinuation {
     fn start_battle(
         &mut self,
-        forces: &IndexMap<TaskForceId, TaskForceState>,
-        ships: &IndexMap<ShipId, ShipState>,
+        navy: &Navy,
         player: Option<NationId>,
         rng: &mut RetailCrtRng,
     ) -> &mut NavyBattle {
         let mut battle = Box::new(NavyBattle::new(
-            [
-                &forces[&self.battle.attacker],
-                &forces[&self.battle.defender],
-            ],
-            ships,
+            navy,
+            [self.battle.attacker, self.battle.defender],
             player,
             rng,
         ));
@@ -866,8 +862,7 @@ impl GameState {
         }
         let active = self.turn.active_nation;
         let mut exchange = Exchange::new(&mut self.rng.crt_rand, false);
-        let battle =
-            orders.start_battle(&self.task_forces, &self.ships, Some(active), exchange.rng);
+        let battle = orders.start_battle(&self.navy, Some(active), exchange.rng);
         let side = battle.pump_until_active_input(active, &mut exchange)?;
         let winner = battle.sides[side].nation;
         Some(self.finish_navy_battle(winner))
@@ -915,7 +910,7 @@ impl GameState {
             battle.apply(action, active, &mut exchange)?;
             battle.as_mut()
         } else if action == NavalBattleAction::Auto {
-            orders.start_battle(&self.task_forces, &self.ships, None, exchange.rng)
+            orders.start_battle(&self.navy, None, exchange.rng)
         } else {
             return Err(NavyActionRejection::NoLiveBattle);
         };
@@ -946,8 +941,8 @@ impl GameState {
         enemy: TaskForceId,
     ) -> crate::differential::NavyTacticalInitSnapshot {
         let battle = NavyBattle::new(
-            [&self.task_forces[&our], &self.task_forces[&enemy]],
-            &self.ships,
+            &self.navy,
+            [our, enemy],
             Some(self.turn.active_nation),
             &mut self.rng.crt_rand,
         );
@@ -1424,14 +1419,9 @@ mod tests {
         let player = state.turn.active_nation;
         let [(ship, attacker), (target, defender)] =
             opposing_forces(&mut state, player, NationId::new(1), OceanZoneId::new(0));
-        state.ships[&target].strength = 1;
+        state.navy[target].strength = 1;
         let mut orders = NavyOrdersContinuation::player_encounter(attacker, defender);
-        orders.start_battle(
-            &state.task_forces,
-            &state.ships,
-            Some(player),
-            &mut state.rng.crt_rand,
-        );
+        orders.start_battle(&state.navy, Some(player), &mut state.rng.crt_rand);
         // Frigate attacker deployment rows fall outside the retail board.
         // Start from an already deployed tactical position for live input.
         let battle = orders.navy_battle.as_mut().unwrap();

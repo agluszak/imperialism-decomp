@@ -192,13 +192,13 @@ mod tests {
         let cautious = parts.object_ids.task_force();
         let aggressive = parts.object_ids.task_force();
         parts
-            .ships
-            .insert(cautious_ship, ship("Cautious", NavalAggression::Cautious));
-        parts.ships.insert(
+            .navy
+            .insert_ship(cautious_ship, ship("Cautious", NavalAggression::Cautious));
+        parts.navy.insert_ship(
             aggressive_ship,
             ship("Aggressive", NavalAggression::Aggressive),
         );
-        parts.task_forces.insert(
+        parts.navy.insert_task_force(
             cautious,
             TaskForceState::from_parts(
                 NavalAggression::Cautious,
@@ -213,7 +213,7 @@ mod tests {
                     .collect::<IndexMap<_, _>>(),
             ),
         );
-        parts.task_forces.insert(
+        parts.navy.insert_task_force(
             aggressive,
             TaskForceState::from_parts(
                 NavalAggression::Aggressive,

@@ -563,7 +563,7 @@ mod tests {
         let defender_ship = parts.object_ids.ship();
         let attacker_force = parts.object_ids.task_force();
         let defender_force = parts.object_ids.task_force();
-        parts.ships.insert(
+        parts.navy.insert_ship(
             attacker_ship,
             ShipState {
                 ship_type: ShipType::Frigate,
@@ -576,7 +576,7 @@ mod tests {
                 selection: ShipSelection::Available,
             },
         );
-        parts.ships.insert(
+        parts.navy.insert_ship(
             defender_ship,
             ShipState {
                 ship_type: ShipType::Frigate,
@@ -589,7 +589,7 @@ mod tests {
                 selection: ShipSelection::Available,
             },
         );
-        parts.task_forces.insert(
+        parts.navy.insert_task_force(
             attacker_force,
             TaskForceState::from_parts(
                 NavalAggression::Balanced,
@@ -604,7 +604,7 @@ mod tests {
                     .collect::<IndexMap<_, _>>(),
             ),
         );
-        parts.task_forces.insert(
+        parts.navy.insert_task_force(
             defender_force,
             TaskForceState::from_parts(
                 NavalAggression::Balanced,
