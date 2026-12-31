@@ -238,7 +238,10 @@ mod tests {
             MilitaryOrderCode::Done
         );
 
-        assert!(game.set_civilian_idle_order(civilian, CivilianIdleOrderMode::Done));
+        assert!(
+            game.set_civilian_idle_order(civilian, CivilianIdleOrderMode::Done)
+                .is_ok()
+        );
         assert_eq!(game.cycle_strategic_selection(next), (Army(province), None));
         for id in [later, done] {
             assert_eq!(game.military_units[&id].order.code, MilitaryOrderCode::Idle);
@@ -249,9 +252,18 @@ mod tests {
     fn cycling_back_to_civilians_reactivates_only_deferred_orders() {
         let mut game = game_state();
         let [sleep, done, later, idle] = std::array::from_fn(|_| add_civilian(&mut game));
-        assert!(game.set_civilian_idle_order(sleep, CivilianIdleOrderMode::Sleep));
-        assert!(game.set_civilian_idle_order(done, CivilianIdleOrderMode::Done));
-        assert!(game.set_civilian_idle_order(later, CivilianIdleOrderMode::Later));
+        assert!(
+            game.set_civilian_idle_order(sleep, CivilianIdleOrderMode::Sleep)
+                .is_ok()
+        );
+        assert!(
+            game.set_civilian_idle_order(done, CivilianIdleOrderMode::Done)
+                .is_ok()
+        );
+        assert!(
+            game.set_civilian_idle_order(later, CivilianIdleOrderMode::Later)
+                .is_ok()
+        );
 
         let (next, _) = game.cycle_strategic_selection(Civilian(None));
         assert_eq!(next, Civilian(Some(idle)));
@@ -269,7 +281,10 @@ mod tests {
         let miner = add_civilian(&mut game);
         let other = add_civilian(&mut game);
         let tile = TileId::new(1);
-        assert!(game.set_civilian_idle_order(other, CivilianIdleOrderMode::Done));
+        assert!(
+            game.set_civilian_idle_order(other, CivilianIdleOrderMode::Done)
+                .is_ok()
+        );
         game.civilian_units[&miner].completion = Some(CivilianCompletion::MineralsDiscovered);
         assert_eq!(game.civilian_chain_head_on_tile(tile), Some(other));
 
@@ -280,7 +295,10 @@ mod tests {
         );
         assert_eq!(game.civilian_chain_head_on_tile(tile), Some(miner));
         assert_eq!(game.cycle_strategic_selection(selected), (selected, None));
-        assert!(game.set_civilian_idle_order(miner, CivilianIdleOrderMode::Done));
+        assert!(
+            game.set_civilian_idle_order(miner, CivilianIdleOrderMode::Done)
+                .is_ok()
+        );
         assert_eq!(
             game.cycle_strategic_selection(selected),
             (StrategicSelection::None, None)

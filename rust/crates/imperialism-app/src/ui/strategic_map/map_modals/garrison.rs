@@ -140,7 +140,7 @@ fn bind_unit(
                   keys: Res<ButtonInput<KeyCode>>,
                   mut session: ResMut<GameSession>| {
                 let dismiss = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
-                session.edit(|game| game.toggle_garrison_unit_ready(unit, dismiss));
+                let _ = session.order(|game| game.toggle_garrison_unit_ready(unit, dismiss));
             },
         );
     }
@@ -282,11 +282,11 @@ pub(super) fn spawn_upgrade(
               mut commands: Commands,
               assets: Res<crate::RetailAssetsResource>,
               mut lines: Query<&mut UnitLine>| {
-            let success = match book {
+            let upgrade = match book {
                 ArmyBook::Garrison => session.order(|game| game.upgrade_garrison_unit(unit)),
                 ArmyBook::National => session.order(|game| game.upgrade_army_roster_unit(unit)),
             };
-            if success {
+            if upgrade.is_ok() {
                 // TArmyUnitView resets the checked frame to +64 on upgrade.
                 // Subsequent checkbox transitions still move by frameWidth (63).
                 if let Ok(mut line) = lines.get_mut(parent)
@@ -393,12 +393,12 @@ fn bind_rename(
               fields: Query<&EditableText>,
               mut session: ResMut<GameSession>| {
             let value = fields.get(name).expect("unit name").value().to_string();
-            match target {
-                NameTarget::Unit(id) => session.edit(|game| game.rename_garrison_unit(id, &value)),
+            let _ = match target {
+                NameTarget::Unit(id) => session.order(|game| game.rename_garrison_unit(id, &value)),
                 NameTarget::Ship(force, ship) => {
-                    session.edit(|game| game.rename_task_force_ship(force, ship, &value))
+                    session.order(|game| game.rename_task_force_ship(force, ship, &value))
                 }
-            }
+            };
         },
     );
     bind_close_buttons(&mut commands, root, okay, Some(cancel));

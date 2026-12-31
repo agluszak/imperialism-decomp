@@ -97,13 +97,13 @@ struct PlayerColonyBoycottCase {
     target: NationId,
 }
 
-fn player_order_result(result: PlayerDiplomacyOrderResult) -> i32 {
+fn player_order_result(result: Result<(), PlayerDiplomacyRefusal>) -> i32 {
     match result {
-        PlayerDiplomacyOrderResult::Applied => 1,
-        PlayerDiplomacyOrderResult::NotApplied(_) => 0,
-        PlayerDiplomacyOrderResult::NeedsEntanglementConfirmation => 2,
-        PlayerDiplomacyOrderResult::SelectedNation => 3,
-        PlayerDiplomacyOrderResult::Rejected(rejection) => -i32::from(rejection.proposal_mode()),
+        Ok(()) => 1,
+        Err(PlayerDiplomacyRefusal::NotApplied(_)) => 0,
+        Err(PlayerDiplomacyRefusal::NeedsEntanglementConfirmation) => 2,
+        Err(PlayerDiplomacyRefusal::SelectedNation) => 3,
+        Err(PlayerDiplomacyRefusal::Rejected(rejection)) => -i32::from(rejection.proposal_mode()),
     }
 }
 
@@ -172,14 +172,13 @@ native!(
         player_diplomacy_policy_rejects_consulate_on_major
     ],
     |state, case: PlayerDiplomacyPolicyCase| {
-        matches!(
-            state.toggle_player_diplomacy_policy(
+        state
+            .toggle_player_diplomacy_policy(
                 case.source,
                 case.target,
                 case.policy,
                 case.confirm_entanglements,
-            ),
-            PlayerDiplomacyOrderResult::Applied
-        )
+            )
+            .is_ok()
     }
 );

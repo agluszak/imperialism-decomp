@@ -107,7 +107,7 @@ native!(navy_toolbar_counts, |state, _: NavyZoneCase| {
 });
 
 native!(navy_select_ship, |state, case: NavySelectCase| {
-    state.select_task_force_toolbar_class(
+    let _ = state.select_task_force_toolbar_class(
         first_task_force(state),
         NavyToolbarClass::from_retail(case.class)
             .expect("native navy toolbar fixture class is in 0..=3"),
@@ -116,7 +116,7 @@ native!(navy_select_ship, |state, case: NavySelectCase| {
 });
 
 native!(navy_set_aggression, |state, case: NavyAggressionCase| {
-    state.set_task_force_aggression(
+    let _ = state.set_task_force_aggression(
         first_task_force(state),
         NavalAggression::from_retail(case.aggression)
             .expect("native navy aggression fixture is in 0..=2"),

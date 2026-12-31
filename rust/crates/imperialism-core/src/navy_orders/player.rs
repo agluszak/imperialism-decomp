@@ -34,8 +34,13 @@ impl GameState {
     }
 
     /// The roster may stay open across multiple clicks or a toolbar change.
-    pub fn toggle_task_force_ship(&mut self, force: TaskForceId, ship: ShipId) -> Option<bool> {
+    pub fn toggle_task_force_ship(
+        &mut self,
+        force: TaskForceId,
+        ship: ShipId,
+    ) -> Result<bool, OrderRefused> {
         self.update_ship_selection(force, ship, |selected| !selected)
+            .ok_or(OrderRefused)
     }
 
     fn update_ship_selection(
@@ -59,18 +64,19 @@ impl GameState {
         force: TaskForceId,
         class: NavyToolbarClass,
         selecting: bool,
-    ) {
+    ) -> Result<(), OrderRefused> {
         let Some(entry) = self.task_force(force) else {
-            return;
+            return Err(OrderRefused);
         };
         let Some(ship_id) = entry.ships.iter().find_map(|(&ship_id, &selected)| {
             let ship = self.ship(ship_id)?;
             (toolbar_class(ship.ship_type) == Some(class) && selected != selecting)
                 .then_some(ship_id)
         }) else {
-            return;
+            return Err(OrderRefused);
         };
         self.set_task_force_ship_selected(force, ship_id, selecting);
+        Ok(())
     }
 
     /// `TTaskForce::GetSelected` plus `shipCountsByToolbarSlot`.
@@ -100,10 +106,14 @@ impl GameState {
     }
 
     /// `TTaskForce::SetAggression`.
-    pub fn set_task_force_aggression(&mut self, force: TaskForceId, aggression: NavalAggression) {
-        if let Some(entry) = self.task_force_mut(force) {
-            entry.aggression = aggression;
-        }
+    pub fn set_task_force_aggression(
+        &mut self,
+        force: TaskForceId,
+        aggression: NavalAggression,
+    ) -> Result<(), OrderRefused> {
+        let entry = self.task_force_mut(force).ok_or(OrderRefused)?;
+        entry.aggression = aggression;
+        Ok(())
     }
 
     /// `TTaskForce::IsValidTarget(TZone*)`.
@@ -524,15 +534,18 @@ mod tests {
     fn roster_toggles_the_live_ship_and_only_selection_releases_a_reservation() {
         let (mut game, force, first, second) = two_selected_frigates();
         game.ship_mut(first).unwrap().selection = ShipSelection::Reserved;
-        assert_eq!(game.toggle_task_force_ship(force, first), Some(false));
+        assert_eq!(game.toggle_task_force_ship(force, first), Ok(false));
         assert_eq!(game.ship(first).unwrap().selection, ShipSelection::Reserved);
-        assert_eq!(game.toggle_task_force_ship(force, first), Some(true));
+        assert_eq!(game.toggle_task_force_ship(force, first), Ok(true));
         assert_eq!(
             game.ship(first).unwrap().selection,
             ShipSelection::Available
         );
-        game.select_task_force_toolbar_class(force, NavyToolbarClass::Class1, false);
-        assert_eq!(game.toggle_task_force_ship(force, first), Some(true));
+        assert!(
+            game.select_task_force_toolbar_class(force, NavyToolbarClass::Class1, false)
+                .is_ok()
+        );
+        assert_eq!(game.toggle_task_force_ship(force, first), Ok(true));
         assert!(
             game.task_force(force)
                 .unwrap()
@@ -540,7 +553,10 @@ mod tests {
                 .eq([(first, true), (second, true)])
         );
         let absent = game.object_ids.ship();
-        assert_eq!(game.toggle_task_force_ship(force, absent), None);
+        assert_eq!(
+            game.toggle_task_force_ship(force, absent),
+            Err(OrderRefused)
+        );
     }
 
     #[test]
@@ -629,7 +645,10 @@ mod tests {
             location: destination,
             ..game.ships[&ship].clone()
         });
-        game.set_task_force_aggression(force, NavalAggression::Aggressive);
+        assert!(
+            game.set_task_force_aggression(force, NavalAggression::Aggressive)
+                .is_ok()
+        );
         let focus = NavyFocus::Force(force);
         let selected = StrategicSelection::Navy(Some(focus));
         assert_eq!(

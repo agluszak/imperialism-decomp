@@ -31,7 +31,7 @@ fn set_item_order(state: &mut GameState, case: CityItemOrderCase) -> CityItemOrd
         state.set_city_order_quantity(case.nation, CityOrderId::Item(case.output), case.quantity);
     let order = &state.city(case.nation).orders.items[case.output];
     CityItemOrderResult {
-        applied: u8::from(update == CityOrderUpdate::Applied),
+        applied: u8::from(update.is_ok()),
         quantity: order.progress.quantity,
         requested: order.requested_quantity,
         fabric_tracking: order.tracking_by_resource[ResourceKind::Fabric],

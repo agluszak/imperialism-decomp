@@ -443,7 +443,7 @@ fn project_naval_portraits(
     let Some(battle) = session.game().navy_battle() else {
         return;
     };
-    let hovered = battlefield_cursor_pixel(&cursor)
+    let hovered = battlefield_cursor_pixel(cursor)
         .and_then(|point| navy_tile_at_pixel(&field.viewport, point))
         .and_then(|tile| battle.unit_at(tile));
     for (entity, ship) in [
