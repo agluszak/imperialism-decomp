@@ -65,11 +65,28 @@ selection, window positions and other presentation state have a distinct
 screen-local resource/component owner. Hover, press, focus and slider state
 belong to the widget.
 
-Trade, Transport and the Technology Store submit input through
-`ManagementOrders`. It selects the active nation and marks the session
-changed only when core accepts an edit that changes the game. A rejection
-can still produce feedback such as the insufficient funds notice.
-The screens read the session to render, including after orders issued
+The state inside `GameSession` is private, so its change tick is a reliable
+signal to redraw. Read it with `game()` and write it in one of three ways:
+
+- `edit` runs an operation that always takes effect and marks the change.
+- `order` submits something that core can refuse. It marks a change only when
+  the result is accepted. `OrderOutcome` defines that for each result type. A
+  refusal must leave the game as it was. It can still produce feedback, such
+  as the insufficient funds notice.
+- `draw` consumes shared random numbers for an animation without a redraw.
+
+Do not bypass change detection or call `set_changed` in a screen. Use
+`TurnResponse` when the operation returns a `TurnStop`. Systems that build or
+bind a view take `Res<GameSession>`. If entry to a screen must first change the
+game, do it in a separate system ordered before them, as Trade, Diplomacy and
+the battle reports do.
+
+Request `World` only where Bevy requires it, such as `FromWorld`. Work that
+needs other resources after an observer or a dialog runs as an ordinary system
+through `run_system_cached_with`. New, loaded and scenario games are all
+installed by `install_session` this way.
+
+Screens read the session to render, including after orders issued
 outside a button handler. On entering Trade, core refreshes capacity before
 recalling orders. Its borrowed `TradeBoard` shares one bid count across
 the rows of a render. Each edit checks the live ledger again, so a sale

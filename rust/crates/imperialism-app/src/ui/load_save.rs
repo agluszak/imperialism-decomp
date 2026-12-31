@@ -530,7 +530,7 @@ fn apply_load(
     match load_game_from_path(&path, rng_for_load(existing)) {
         Ok(loaded) => {
             let destination = loaded_game_destination(&loaded.game);
-            commands.queue(move |world: &mut World| restore_game(world, loaded));
+            commands.run_system_cached_with(restore_game, loaded);
             next_state.set(destination);
         }
         Err(error) => spawn_notice(commands, LoadSaveNotice::LoadError(error)),
@@ -635,7 +635,8 @@ mod tests {
 
     fn test_app(initial: AppState) -> App {
         let mut app = crate::ui::test_support::scene_app();
-        app.add_plugins(bevy::ui_widgets::ButtonPlugin)
+        app.init_resource::<crate::ui::GamePreferences>()
+            .add_plugins(bevy::ui_widgets::ButtonPlugin)
             .add_plugins(crate::ui::UiWindowPlugin)
             .add_observer(load_save_key.run_if(
                 any_with_component::<generated::Linger1502>.and_then(screen_accepts_input()),
@@ -1303,6 +1304,7 @@ mod tests {
             let catalog = GameData::from_news_story_ids(vec![8, 3, 5]);
             let mut app = App::new();
             app.add_plugins(bevy::state::app::StatesPlugin)
+                .init_resource::<crate::ui::GamePreferences>()
                 .insert_resource(GameCatalog(catalog.clone()));
             crate::initialize_app_state(&mut app, Some(loaded));
             assert_eq!(app.world().resource::<State<AppState>>().get(), &expected);

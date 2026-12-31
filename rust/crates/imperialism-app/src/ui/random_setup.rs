@@ -457,15 +457,20 @@ impl RandomStart<'_, '_> {
             super::session::clock_seed(),
             &self.names.0,
         );
-        self.commands.queue(move |world: &mut World| {
-            world
-                .resource_mut::<GamePreferences>()
-                .remember_setup(difficulty, name_mode, &country);
-            if let Some(directory) = world.get_resource::<SaveDirectory>() {
-                world.resource::<GamePreferences>().persist(&directory.0);
-            }
-        });
+        self.commands
+            .run_system_cached_with(remember_setup, (difficulty, name_mode, country));
         self.navigation.start_game(game, &self.catalog);
+    }
+}
+
+fn remember_setup(
+    In((difficulty, name_mode, country)): In<(Difficulty, NationNameMode, String)>,
+    mut preferences: ResMut<GamePreferences>,
+    directory: Option<Res<SaveDirectory>>,
+) {
+    preferences.remember_setup(difficulty, name_mode, &country);
+    if let Some(directory) = directory {
+        preferences.persist(&directory.0);
     }
 }
 
