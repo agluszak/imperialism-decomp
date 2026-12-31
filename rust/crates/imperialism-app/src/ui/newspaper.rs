@@ -348,7 +348,7 @@ mod tests {
             Difficulty::Normal,
             turn.active_nation,
         );
-        parts.continuation = TurnContinuation::Newspaper;
+        parts.continuation = TurnContinuation::Newspaper { advice: None };
         parts.news.rewards = vec![
             TurnReward::ShipyardIronworkingUpgrade,
             TurnReward::RailyardExpansion,
