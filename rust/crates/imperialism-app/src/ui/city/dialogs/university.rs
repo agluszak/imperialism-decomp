@@ -90,9 +90,6 @@ pub(in crate::ui::city) fn render_university(
     mut ui: CityUi,
 ) {
     let (scene, view) = dialog.into_inner();
-    if !view.is_changed() && !session.is_changed() {
-        return;
-    }
     let normal_color = assets.palette_color(0xd2);
     let warning_color = assets.palette_color(0xcb);
     let nation = session.active_major_nation();

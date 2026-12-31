@@ -321,9 +321,6 @@ pub(super) fn render_city_summary_help(
     assets: Res<RetailAssetsResource>,
     mut sources: Query<(Ref<Visibility>, &mut HoverHelpText)>,
 ) {
-    if !session.is_changed() && !summary.is_added() {
-        return;
-    }
     // A counter is hidden exactly when its value is zero. Its two captions
     // only switch when the counter appears or disappears.
     let mut caption = |entity: Entity, offset: u16| {
@@ -575,13 +572,10 @@ pub(super) fn animate_city_building_actions(
 
 pub(super) fn render_city_summary(
     session: Res<GameSession>,
-    summary: Single<Ref<CitySummaryUi>>,
+    summary: Single<&CitySummaryUi>,
     mut placards: Query<(&Node, &mut Visibility, &PlacardParts)>,
     mut labels: Query<(&mut Node, &mut Text), Without<PlacardParts>>,
 ) {
-    if !session.is_changed() && !summary.is_added() {
-        return;
-    }
     let mut show = |entity, value: i16| {
         let (node, mut visibility, parts) = placards.get_mut(entity).expect("bound placard");
         if value == 0 {
@@ -662,18 +656,15 @@ fn city_building_help(
 pub(super) fn render_city_hover(
     session: Res<GameSession>,
     canvas: Single<(
-        Ref<RelativeCursorPosition>,
+        &RelativeCursorPosition,
         &CityCanvas,
-        Ref<bevy::picking::hover::DirectlyHovered>,
+        &DirectlyHovered,
         &mut HoverHelpText,
     )>,
     assets: Res<RetailAssetsResource>,
     mut outlines: Query<&mut Visibility>,
 ) {
     let (cursor, canvas, hovered, mut help) = canvas.into_inner();
-    if !session.is_changed() && !hovered.is_changed() && !cursor.is_changed() {
-        return;
-    }
     let nation = session.active_major_nation();
     let selected = cursor
         .normalized
@@ -699,14 +690,11 @@ pub(super) fn render_city_hover(
 
 pub(super) fn render_city_buildings(
     session: Res<GameSession>,
-    canvas: Single<Ref<CityCanvas>>,
+    canvas: Single<&CityCanvas>,
     mut assets: RetailUiAssets,
     mut pictures: Query<(&mut ImageNode, &mut Visibility), Without<CityAction>>,
     mut actions: Query<(&CityAction, &mut Visibility)>,
 ) {
-    if !session.is_changed() && !canvas.is_added() {
-        return;
-    }
     let nation = session.active_major_nation();
     let city = &session.game().nations().major(nation).city;
     for building in &canvas.buildings {
@@ -945,7 +933,11 @@ mod tests {
         app.insert_resource(GameSession::new(
             crate::ui::test_support::beginning_of_game(),
         ))
-        .add_systems(Update, render_city_summary);
+        .add_systems(
+            Update,
+            render_city_summary
+                .run_if(crate::ui::session::game_or_view_changed::<Added<CitySummaryUi>>),
+        );
         let mut placard = || {
             let text = app
                 .world_mut()

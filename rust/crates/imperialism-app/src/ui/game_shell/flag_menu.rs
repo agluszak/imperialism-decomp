@@ -2,10 +2,10 @@
 
 use crate::AppState;
 use crate::ui::generated;
-use crate::ui::linger::{bind_linger_dialog, spawn_linger_dialog};
+use crate::ui::linger::{bind_linger_dialog, open_linger_dialog};
 use crate::ui::retail::{RetailTextAssets, SceneParts};
 use crate::ui::session::{ScreenAction, bind_screen_action, remove_game_session};
-use crate::ui::window::{DialogChoice, bind_modal_keys, bind_window_action, spawn_modal_window};
+use crate::ui::window::{DialogChoice, bind_modal_keys, bind_window_action, open_dialog};
 use bevy::app::AppExit;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
@@ -30,12 +30,13 @@ pub(super) fn bind_open_control(commands: &mut Commands, flag: Entity) {
 }
 
 fn open_flag_menu(_: On<ScreenAction>, mut commands: Commands) {
-    let root = spawn_modal_window(
+    open_dialog(
         &mut commands,
-        generated::linger_4140(),
         AppState::StrategicMap,
+        generated::linger_4140(),
+        bind_flag_menu,
+        |root| root,
     );
-    commands.run_system_cached_with(bind_flag_menu, root);
 }
 
 fn bind_flag_menu(
@@ -115,8 +116,12 @@ fn bind_flag_menu(
                 match action {
                     Action::Open(screen) => next.set(screen),
                     Action::Confirm(prompt) => {
-                        let dialog = spawn_linger_dialog(&mut commands, AppState::StrategicMap);
-                        commands.run_system_cached_with(bind_prompt, (dialog, prompt));
+                        open_linger_dialog(
+                            &mut commands,
+                            AppState::StrategicMap,
+                            bind_prompt,
+                            |root| (root, prompt),
+                        );
                     }
                     Action::Cancel => commands.entity(root).try_despawn(),
                 }

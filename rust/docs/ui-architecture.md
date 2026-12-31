@@ -86,6 +86,16 @@ needs other resources after an observer or a dialog runs as an ordinary system
 through `run_system_cached_with`. New, loaded and scenario games are all
 installed by `install_session` this way.
 
+Declare when a view redraws where its system is registered. Use
+`game_or_view_changed::<F>`, where `F` matches the views and inputs that can
+change without the game, instead of an early return in the system. Bevy
+evaluates run conditions even when another one skips the system. A system also
+gated by an open modal must therefore check its own inputs, or it would miss
+what changed behind the modal.
+
+Open a dialog with `open_dialog` or `open_linger_dialog`. They spawn the modal
+and run its binder, so a dialog cannot appear with unbound controls.
+
 Screens read the session to render, including after orders issued
 outside a button handler. On entering Trade, core refreshes capacity before
 recalling orders. Its borrowed `TradeBoard` shares one bid count across

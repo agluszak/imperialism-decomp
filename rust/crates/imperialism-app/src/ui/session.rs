@@ -2,6 +2,7 @@ use super::GamePreferences;
 use super::strategic_map::StrategicView;
 use super::window::no_modal;
 use crate::AppState;
+use bevy::ecs::query::QueryFilter;
 use bevy::ecs::system::{IntoObserverSystem, SystemParam};
 use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
@@ -32,6 +33,18 @@ pub(crate) struct GameCatalog(pub GameData);
 #[derive(Resource, Debug, PartialEq)]
 pub(crate) struct GameSession {
     game: GameState,
+}
+
+/// Redraw condition for a view of the game: the game changed or a view matches
+/// `F`. Bevy evaluates it every frame, even when another condition skips the
+/// system. Pair it with the screen's state, whose views are new on each entry.
+/// A system also held back by a modal must check its inputs itself, or it would
+/// miss what changed in the meantime.
+pub(super) fn game_or_view_changed<F: QueryFilter + 'static>(
+    session: Option<Res<GameSession>>,
+    views: Query<(), F>,
+) -> bool {
+    session.is_some_and(|session| session.is_changed()) || !views.is_empty()
 }
 
 /// What core made of an order. A rejected order leaves the game as it was.

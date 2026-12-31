@@ -135,9 +135,6 @@ pub(in crate::ui::city) fn render_shipyard(
     mut ui: CityUi,
 ) {
     let (scene, view) = dialog.into_inner();
-    if !view.is_changed() && !session.is_changed() {
-        return;
-    }
     let nation = session.active_major_nation();
     for (slot, row) in shipyard_rows(scene) {
         row.render(

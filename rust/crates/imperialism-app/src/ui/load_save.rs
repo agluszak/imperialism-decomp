@@ -2,7 +2,7 @@ use crate::AppState;
 use crate::RetailAssetsResource;
 use crate::ui::generated;
 use crate::ui::hover_help::HoverHelpText;
-use crate::ui::linger::{bind_linger_dialog, spawn_linger_dialog};
+use crate::ui::linger::{bind_linger_dialog, open_linger_dialog};
 use crate::ui::retail::{RetailTextAssets, RetailUiAssets, SceneParts};
 use crate::ui::satellite_preview::SatellitePreview;
 use crate::ui::session::{
@@ -553,8 +553,9 @@ fn spawn_notice(commands: &mut Commands, notice: LoadSaveNotice) {
         LoadSaveNotice::PickSlot | LoadSaveNotice::SaveError(_) => AppState::SaveGame,
         LoadSaveNotice::ConfirmLoad(_) | LoadSaveNotice::LoadError(_) => AppState::LoadGame,
     };
-    let root = spawn_linger_dialog(commands, screen);
-    commands.run_system_cached_with(bind_load_save_notice, (root, notice));
+    open_linger_dialog(commands, screen, bind_load_save_notice, |root| {
+        (root, notice)
+    });
 }
 
 fn bind_load_save_notice(

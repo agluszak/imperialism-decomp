@@ -1,8 +1,8 @@
 use super::generated;
-use super::linger::{Minister, bind_linger_dialog, spawn_linger_dialog};
+use super::linger::{Minister, bind_linger_dialog, open_linger_dialog};
 use super::retail::{RetailTextAssets, RetailUiAssets, SceneParts};
 use super::session::{GameSession, ScreenAction, bind_screen_action};
-use super::window::{bind_modal_keys, bind_window_action, spawn_modal_window};
+use super::window::{bind_modal_keys, bind_window_action, open_dialog};
 use crate::AppState;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
@@ -14,8 +14,13 @@ pub(crate) fn bind_query_floater_control(commands: &mut Commands, query: Entity)
 }
 
 fn open_query_floater(_: On<ScreenAction>, state: Res<State<AppState>>, mut commands: Commands) {
-    let root = spawn_modal_window(&mut commands, generated::linger_4122(), *state.get());
-    commands.run_system_cached_with(bind_query_floater, root);
+    open_dialog(
+        &mut commands,
+        *state.get(),
+        generated::linger_4122(),
+        bind_query_floater,
+        |root| root,
+    );
 }
 
 enum UnavailableReport {
@@ -133,8 +138,7 @@ fn open_report(
         commands.entity(menu).try_despawn();
     }
     if let Some(notice) = notice {
-        let root = spawn_linger_dialog(commands, state);
-        commands.run_system_cached_with(bind_notice, (root, notice));
+        open_linger_dialog(commands, state, bind_notice, |root| (root, notice));
     } else if report != AppState::DealBook || game.nation_is_eligible_for_optional_phase(player) {
         next.set(report);
     }

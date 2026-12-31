@@ -86,16 +86,13 @@ fn on_order_bar_click(
 
 pub(in crate::ui::city) fn render_order_bars(
     session: Res<GameSession>,
-    bars: Query<(Ref<OrderBar>, &AmountBarParts, &Node)>,
+    bars: Query<(&OrderBar, &AmountBarParts, &Node)>,
     mut children: Query<&mut Node, Without<AmountBarParts>>,
     mut texts: Query<&mut Text>,
 ) {
     let nation = session.active_major_nation();
     let game = session.game();
     for (bar, parts, node) in &bars {
-        if !session.is_changed() && !bar.is_added() {
-            continue;
-        }
         let value = game.city_order_quantity(nation, bar.order);
         let maximum = game.city_order_limit(nation, bar.order).maximum;
         let geometry = bar.geometry;

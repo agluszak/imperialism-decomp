@@ -155,9 +155,27 @@ pub fn set_window_position(node: &mut Node, position: IVec2) {
     node.top = px(position.y);
 }
 
-/// The barrier owns the recovered scene and its screen lifetime. Queue
-/// the binder after spawning so it sees the completed child hierarchy.
-pub fn spawn_modal_window(commands: &mut Commands, scene: impl Scene, screen: AppState) -> Entity {
+/// Open a modal over `screen` and run `bind` on it. The binder sees the completed
+/// child hierarchy and receives whatever `input` makes of the dialog's root.
+pub fn open_dialog<I, M, B>(
+    commands: &mut Commands,
+    screen: AppState,
+    scene: impl Scene,
+    bind: B,
+    input: impl FnOnce(Entity) -> I,
+) -> Entity
+where
+    I: Send + 'static,
+    M: 'static,
+    B: IntoSystem<In<I>, (), M> + Send + 'static,
+{
+    let root = spawn_modal_window(commands, scene, screen);
+    commands.run_system_cached_with(bind, input(root));
+    root
+}
+
+/// The barrier owns the recovered scene and its screen lifetime.
+fn spawn_modal_window(commands: &mut Commands, scene: impl Scene, screen: AppState) -> Entity {
     let modal = commands.spawn((ModalWindow, DespawnOnExit(screen))).id();
     commands.spawn_scene(scene).insert(ChildOf(modal));
     modal

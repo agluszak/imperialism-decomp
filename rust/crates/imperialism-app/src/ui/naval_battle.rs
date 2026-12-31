@@ -7,7 +7,7 @@ use super::retail::absolute_node;
 use super::retail::resources::{SHIP_ROSTER_ATLAS, ShipTypeRetailResources};
 use super::session::{
     GameOrders, GameSession, ScreenAction, TurnNavigation, bind_control_action,
-    screen_accepts_input,
+    game_or_view_changed, screen_accepts_input,
 };
 #[cfg(test)]
 use super::tactical_viewport::BATTLEFIELD_HEIGHT_PX;
@@ -110,8 +110,8 @@ impl Plugin for NavalBattlePlugin {
             (
                 synchronize_interactive_navy_battle,
                 scroll_naval_battle.run_if(screen_accepts_input()),
-                project_naval_battle,
-                project_naval_portraits,
+                project_naval_battle.run_if(game_or_view_changed::<Added<NavalBattlefield>>),
+                project_naval_portraits.run_if(game_or_view_changed::<NavalPortraitInput>),
                 animate_naval_battle,
                 position_naval_battle,
             )
@@ -342,16 +342,13 @@ fn position_naval_battle(
 fn project_naval_battle(
     mut commands: Commands,
     session: Res<GameSession>,
-    field: Single<Ref<NavalBattlefield>>,
+    field: Single<&NavalBattlefield>,
     mut pieces: Query<(Entity, &NavalPiece, &mut Node)>,
     mut existing: Local<HashMap<NavalPiece, Entity>>,
     art: Single<&NavalBattleArt>,
     preferences: Res<GamePreferences>,
     time: Res<Time>,
 ) {
-    if !session.is_changed() && !field.is_added() {
-        return;
-    }
     let Some(battle) = session.game().navy_battle() else {
         return;
     };
@@ -432,15 +429,17 @@ fn project_naval_battle(
     }
 }
 
+type NavalPortraitInput = (
+    With<NavalBattlefield>,
+    Or<(Changed<NavalBattlefield>, Changed<RelativeCursorPosition>)>,
+);
+
 fn project_naval_portraits(
     session: Res<GameSession>,
-    field: Single<(Ref<NavalBattlefield>, Ref<RelativeCursorPosition>)>,
+    field: Single<(&NavalBattlefield, &RelativeCursorPosition)>,
     mut portraits: Query<(&mut ImageNode, &mut Visibility)>,
 ) {
     let (field, cursor) = field.into_inner();
-    if !session.is_changed() && !cursor.is_changed() && !field.is_changed() {
-        return;
-    }
     let Some(battle) = session.game().navy_battle() else {
         return;
     };
