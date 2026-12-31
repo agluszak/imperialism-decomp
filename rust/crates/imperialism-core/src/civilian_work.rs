@@ -1375,7 +1375,7 @@ impl GameState {
         yields
     }
 
-    pub fn pending_town_naming(&self) -> Option<(MajorNationId, TileId)> {
+    fn next_unnamed_town(&self) -> Option<(MajorNationId, TileId)> {
         MajorNationId::all().find_map(|nation| {
             self.nations
                 .majors
@@ -1387,32 +1387,24 @@ impl GameState {
     }
 
     /// Retail `TNewTownView::StuffValues` computes raw resources when the naming
-    /// view is actually presented, not when `TTown` is constructed.
-    pub fn prepare_pending_town_naming(&mut self) -> Option<(MajorNationId, TileId)> {
-        let (nation, tile) = self.pending_town_naming()?;
+    /// view is presented, not when `TTown` is constructed. Then
+    /// `TTownNameDialog::DoPostCreate` selects one of eight STR# 7250 entries.
+    pub(crate) fn begin_town_naming(&mut self) -> Option<TownNaming> {
+        let (nation, tile) = self.next_unnamed_town()?;
         self.finish_new_town(tile, nation);
-        Some((nation, tile))
+        Some(TownNaming {
+            nation,
+            tile,
+            suggestion: (self.rng.next_crt_rand() % 8 + 1) as u8,
+        })
     }
 
-    /// Retail `TTownNameDialog::DoPostCreate` selects one of eight STR# 7250 entries.
-    pub fn roll_pending_town_name_suggestion(&mut self) -> u8 {
-        assert!(self.pending_town_naming().is_some(), "a town needs naming");
-        (self.rng.next_crt_rand() % 8 + 1) as u8
-    }
-
-    pub fn name_pending_town(&mut self, name: String) -> Result<(), OrderRefused> {
-        let Some((nation, tile)) = self.pending_town_naming() else {
-            return Err(OrderRefused);
-        };
+    pub(crate) fn name_town(&mut self, naming: TownNaming, name: String) {
         let town = self
-            .nations
-            .major_mut(nation)
-            .towns
-            .get_mut(&tile)
-            .expect("pending town remains present");
+            .find_town_at_mut(naming.nation, naming.tile)
+            .expect("the town being named remains present");
         town.name = name;
         town.needs_naming = false;
-        Ok(())
     }
 
     fn find_town_at_mut(&mut self, nation: MajorNationId, tile: TileId) -> Option<&mut TownState> {
@@ -2642,20 +2634,27 @@ mod tests {
                 .get(&port_tile)
                 .is_some_and(|town| town.enabled == 1 && !town.active)
         );
+        assert_eq!(state.advance_turn(), TurnStop::TownNaming);
+        let depot = state.current_town_naming().expect("the depot town");
         assert_eq!(
-            state.pending_town_naming(),
-            Some((MajorNationId::new(0), depot_tile))
+            (depot.nation, depot.tile),
+            (MajorNationId::new(0), depot_tile)
         );
-        assert!(state.name_pending_town("Depot Name".to_owned()).is_ok());
+        assert!((1..=8).contains(&depot.suggestion));
+        let waiting = state.clone();
+        assert_eq!(state.advance_turn(), TurnStop::TownNaming);
+        assert!(state == waiting, "waiting must not draw another suggestion");
+
+        assert_eq!(
+            state.answer_town_naming("Depot Name".to_owned()),
+            TurnStop::TownNaming
+        );
         assert_eq!(
             state.nations.major(MajorNationId::new(0)).towns[&depot_tile].name,
             "Depot Name"
         );
-        assert_eq!(
-            state.pending_town_naming(),
-            Some((MajorNationId::new(0), port_tile))
-        );
-        assert_eq!(state.advance_turn(), TurnStop::TownNaming);
+        let port = state.current_town_naming().expect("the port town");
+        assert_eq!((port.nation, port.tile), (MajorNationId::new(0), port_tile));
         assert!(
             matches!(
                 &state.ocean.zones[..],

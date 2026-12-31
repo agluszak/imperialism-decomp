@@ -213,7 +213,7 @@ pub use transport::{TransportAllocation, TransportRowStatus};
 pub use turn_advice::{CityGap, ManagementScreen, TurnAdvice};
 pub use turn_flow::{
     CinematicKind, CouncilDecision, CouncilStage, Decade, DecadeTable, PhaseCode, ScenarioMapId,
-    TurnContinuation, TurnState, TurnStop,
+    TownNaming, TurnContinuation, TurnState, TurnStop,
 };
 pub use turn_tail::{DebtNotice, EliminationOutcome, QuarterGateResult, TurnAlert};
 pub use units::{

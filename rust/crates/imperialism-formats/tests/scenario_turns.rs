@@ -293,11 +293,7 @@ fn return_to_orders(game: &mut GameState, mut stop: TurnStop) {
     for _ in 0..256 {
         stop = match stop {
             TurnStop::PlayerOrders => return,
-            TurnStop::TownNaming => {
-                game.prepare_pending_town_naming();
-                assert!(game.name_pending_town("New town".to_owned()).is_ok());
-                game.advance_turn()
-            }
+            TurnStop::TownNaming => game.answer_town_naming("New town".to_owned()),
             TurnStop::DiplomacyOffer | TurnStop::DiplomacyWarJoin => {
                 game.answer_diplomacy_prompt(false)
             }
