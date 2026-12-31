@@ -159,7 +159,10 @@ mod tests {
         parts.continuation = TurnContinuation::HighScores;
         insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
         let entity = app.world_mut().spawn_empty().observe(close).id();
-        app.world_mut().trigger(ScreenAction { entity });
+        app.world_mut().trigger(ScreenAction {
+            entity,
+            ctrl: false,
+        });
         app.update();
         let world = app.world();
         assert_eq!(
@@ -178,7 +181,10 @@ mod tests {
             .init_resource::<crate::ui::GamePreferences>()
             .insert_state(AppState::HighScore);
         let entity = app.world_mut().spawn_empty().observe(close).id();
-        app.world_mut().trigger(ScreenAction { entity });
+        app.world_mut().trigger(ScreenAction {
+            entity,
+            ctrl: false,
+        });
         app.update();
         assert_eq!(
             *app.world().resource::<State<AppState>>().get(),

@@ -10,6 +10,7 @@ use super::{MapInteraction, MapSelection, SelectMapTile, StrategicView};
 use crate::media::RetailAudioAssets;
 use crate::ui::GameSession;
 use crate::ui::cursor::RequestedCursor;
+use crate::ui::input::ctrl_held;
 use crate::ui::session::GameOrders;
 use bevy::picking::events::PointerPress;
 use bevy::picking::pointer::PointerButton;
@@ -76,11 +77,7 @@ enum MapClick {
 fn map_click(button: PointerButton, keys: &ButtonInput<KeyCode>) -> Option<MapClick> {
     match button {
         PointerButton::Secondary => Some(MapClick::Inspect),
-        PointerButton::Primary
-            if keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) =>
-        {
-            Some(MapClick::Center)
-        }
+        PointerButton::Primary if ctrl_held(keys) => Some(MapClick::Center),
         PointerButton::Primary if keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) => {
             Some(MapClick::Inspect)
         }
@@ -493,8 +490,11 @@ mod tests {
         let before = input_ticks(&app, root);
         press_top_left_tile(&mut app, PointerButton::Primary);
         // W would cycle from no selection to a worker and redirect the click.
-        app.world_mut()
-            .trigger(super::super::tests::key_event(window, KeyCode::KeyW, "w"));
+        app.world_mut().trigger(crate::ui::test_support::key_event(
+            window,
+            KeyCode::KeyW,
+            "w",
+        ));
         press_top_left_tile(&mut app, PointerButton::Primary);
         app.update();
         assert_eq!(input_ticks(&app, root), before);

@@ -6,6 +6,7 @@ use super::map::{
 use super::orders::{DiplomacyNotice, spawn_diplomacy_notice};
 use super::panel::DiplomacyPanelContent;
 use super::*;
+use bevy::ui_widgets::ValueChange;
 use indexmap::IndexMap;
 
 #[test]
@@ -32,6 +33,7 @@ fn relationship_type_fill_uses_get_color_of_retail_relation_codes() {
 #[test]
 fn treaty_radio_value_change_selects_that_pact() {
     let mut app = App::new();
+    app.init_resource::<ButtonInput<KeyCode>>();
     app.init_resource::<NextState<AppState>>();
     let screen = app.world_mut().spawn(DiplomacyScreen {
         framed_nation: NationId::new(0),
@@ -39,7 +41,10 @@ fn treaty_radio_value_change_selects_that_pact() {
     });
     let screen_id = screen.id();
     let mode = DiplomacyMode::Treaty(DiplomacyPolicy::NonAggressionPact);
-    let radio = app.world_mut().spawn_empty().id();
+    let radio = app
+        .world_mut()
+        .spawn((Visibility::Inherited, InheritedVisibility::VISIBLE))
+        .id();
     bind_diplomacy_radio(&mut app.world_mut().commands(), radio, mode);
     app.world_mut().commands().trigger(ValueChange {
         source: radio,
@@ -66,6 +71,7 @@ fn idle_cursor_when_the_pointer_is_not_over_a_nation() {
     parts.map[TileId::new(0)].owner_nation = None;
     let game = GameState::from_parts(parts);
     let mut app = App::new();
+    app.init_resource::<ButtonInput<KeyCode>>();
     app.world_mut().spawn(DiplomacyScreen::open(&game));
     let map = app
         .world_mut()
@@ -251,6 +257,7 @@ fn war_join_state() -> GameState {
 fn dialog_app(state: GameState) -> (App, Entity, Entity) {
     let screen = DiplomacyScreen::open(&state);
     let mut app = App::new();
+    app.init_resource::<ButtonInput<KeyCode>>();
     app.add_plugins(MinimalPlugins)
         .add_plugins(bevy::state::app::StatesPlugin)
         .insert_resource(GameSession::new(state))
@@ -751,6 +758,60 @@ fn control_click_on_a_minor_sets_the_first_winning_subsidy() -> anyhow::Result<(
     });
     world.flush();
     assert_eq!(policy(world), TradePolicyScore::new(95));
+    Ok(())
+}
+
+/// Every press here arrives before the commands of the first one are applied.
+#[test]
+#[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+fn a_country_click_issues_the_order_selected_by_the_presses_before_it() -> anyhow::Result<()> {
+    let mut parts = fixture_parts();
+    let player = MajorNationId::from_nation(parts.turn.active_nation).unwrap();
+    let target = NationId::new(7);
+    parts.diplomacy.mission_levels[player.nation()][target] =
+        DiplomaticMissionLevel::TradeConsulate;
+    let mut state = GameState::from_parts(parts);
+    state.set_country_status(target, CountryStatus::Independent);
+    state.set_trade_policy(player, target, TradePolicyScore::NEUTRAL);
+    let (mut app, _) = diplomacy_app(state)?;
+    let scene = controls(&mut app);
+    activate(&mut app, scene.trat);
+    let world = app.world_mut();
+    let policy = |world: &World| {
+        world
+            .resource::<GameSession>()
+            .game()
+            .nations()
+            .major(player)
+            .common
+            .trade_policy_by_nation[target]
+    };
+    let screen = |world: &mut World| *world.query::<&DiplomacyScreen>().single(world).unwrap();
+
+    // The radio decides what the click orders, and the tab leaves it alone.
+    world.trigger(ValueChange {
+        source: scene.trad.trab,
+        value: true,
+        is_final: true,
+    });
+    click_nation(world, target)?;
+    world.trigger(Activate { entity: scene.inft });
+    world.flush();
+    let chosen = policy(world);
+    assert_ne!(chosen, TradePolicyScore::NEUTRAL);
+    assert_eq!(screen(world).mode.topic(), DiplomacyTopic::Information);
+
+    // The same click cannot order anything once the tab has been left.
+    app.update();
+    activate(&mut app, scene.trat);
+    let world = app.world_mut();
+    let framed = screen(world).framed_nation;
+    assert_ne!(framed, target);
+    world.trigger(Activate { entity: scene.inft });
+    click_nation(world, target)?;
+    world.flush();
+    assert_eq!(policy(world), chosen);
+    assert_eq!(screen(world).framed_nation, target);
     Ok(())
 }
 

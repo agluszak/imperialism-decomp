@@ -64,6 +64,9 @@ impl Plugin for GameShellPlugin {
         }
         app.add_observer(
             game_window_key.run_if(screen_accepts_input().and_then(resource_exists::<GameSession>)),
+        )
+        .add_observer(
+            apply_shortcut.run_if(screen_accepts_input().and_then(resource_exists::<GameSession>)),
         );
         app.add_systems(
             Update,
@@ -235,6 +238,14 @@ fn management_destination(key: KeyCode, current: AppState) -> Option<AppState> {
     (current != destination).then_some(destination)
 }
 
+/// A key without a button of its own on the active screen. It takes its turn
+/// behind the controls pressed before it.
+#[derive(Event)]
+enum GameShortcut {
+    Help,
+    Open(AppState),
+}
+
 /// TGameWindow::DoKeyEvent and TWorldView::DoKeyEvent. Only handle keys that
 /// reached the window after focused controls had a chance to consume them.
 fn game_window_key(
@@ -243,10 +254,7 @@ fn game_window_key(
     navigation: Query<&GameNavigation>,
     enabled: EnabledControls,
     state: Res<State<AppState>>,
-    session: Res<GameSession>,
-    mut audio: crate::media::RetailAudioAssets,
     mut commands: Commands,
-    mut next_state: ResMut<NextState<AppState>>,
 ) {
     if !windows.contains(input.focused_entity)
         || input.input.state != ButtonState::Pressed
@@ -263,13 +271,26 @@ fn game_window_key(
         return;
     }
     if help_key(key) {
-        audio.play(&mut commands, SoundId::UI_CLICK);
-        map_help::spawn(&mut commands, *state.get());
+        commands.trigger(GameShortcut::Help);
     } else if !matches!(nav, GameNavigation::Report { .. })
         && let Some(destination) = management_destination(key, *state.get())
     {
-        audio.play(&mut commands, SoundId::UI_CLICK);
-        open_management_screen(&session, destination, &mut next_state);
+        commands.trigger(GameShortcut::Open(destination));
+    }
+}
+
+fn apply_shortcut(
+    shortcut: On<GameShortcut>,
+    state: Res<State<AppState>>,
+    session: Res<GameSession>,
+    mut audio: crate::media::RetailAudioAssets,
+    mut commands: Commands,
+    mut next_state: ResMut<NextState<AppState>>,
+) {
+    audio.play(&mut commands, SoundId::UI_CLICK);
+    match *shortcut {
+        GameShortcut::Help => map_help::spawn(&mut commands, *state.get()),
+        GameShortcut::Open(screen) => open_management_screen(&session, screen, &mut next_state),
     }
 }
 

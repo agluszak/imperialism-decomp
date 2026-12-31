@@ -84,11 +84,32 @@ pub(super) fn bind_minimap(commands: &mut Commands, toolbar: Entity) {
         ))
         .observe(on_minimap_press.run_if(crate::ui::input::screen_accepts_input()))
         .observe(on_minimap_drag)
-        .observe(
-            (|e: On<PointerClick>| (e.entity, e.button, e.hit.position.map(Vec3::truncate)))
-                .pipe(commit_minimap),
-        )
-        .observe((|e: On<PointerDragEnd>| (e.entity, e.button, None)).pipe(commit_minimap));
+        .observe(|click: On<PointerClick>, commands: Commands| {
+            let hit = click.hit.position.map(Vec3::truncate);
+            release_minimap(commands, click.entity, click.button, hit);
+        })
+        .observe(|drag: On<PointerDragEnd>, commands: Commands| {
+            release_minimap(commands, drag.entity, drag.button, None);
+        })
+        .observe(commit_minimap);
+}
+
+/// The primary button was released, over the minimap if there is a hit.
+#[derive(EntityEvent)]
+struct MiniMapRelease {
+    entity: Entity,
+    hit: Option<Vec2>,
+}
+
+fn release_minimap(
+    mut commands: Commands,
+    entity: Entity,
+    button: PointerButton,
+    hit: Option<Vec2>,
+) {
+    if button == PointerButton::Primary {
+        commands.trigger(MiniMapRelease { entity, hit });
+    }
 }
 
 type MiniMapCanvas<'a> = (
@@ -154,20 +175,23 @@ fn on_minimap_drag(
 }
 
 fn commit_minimap(
-    In((entity, button, hit)): In<(Entity, PointerButton, Option<Vec2>)>,
+    release: On<MiniMapRelease>,
     session: Res<GameSession>,
     mut map: ResMut<StrategicView>,
     mut minimaps: Query<(&RelativeCursorPosition, &mut MiniMap)>,
 ) {
     // A drag released over its own target emits both Click and DragEnd.
     // Only the first event can consume the pending drag.
-    if button == PointerButton::Primary
-        && let Ok((cursor, mut minimap)) = minimaps.get_mut(entity)
+    if let Ok((cursor, mut minimap)) = minimaps.get_mut(release.entity)
         && let Some(last) = minimap.drag_pixel
     {
         minimap.drag_pixel = None;
         // DragEnd has no hit when the pointer leaves the minimap.
-        let pixel = hit.or(cursor.normalized).map(minimap_pixel).unwrap_or(last);
+        let pixel = release
+            .hit
+            .or(cursor.normalized)
+            .map(minimap_pixel)
+            .unwrap_or(last);
         let (window, marker) = active_minimap_view(session.game(), *map);
         let (column, row) =
             minimap_release_cell(pixel, window.source_column, window.source_row, marker);
@@ -432,11 +456,14 @@ mod tests {
             button: PointerButton::Secondary,
             ..drag_end.clone()
         });
+        world.flush();
         let view = |world: &World| *world.resource::<StrategicView>();
         assert_eq!(view(&world), StrategicView::Detailed { origin });
         world.trigger(click);
+        world.flush();
         assert_eq!(view(&world), StrategicView::Detailed { origin: target });
         world.trigger(drag_end);
+        world.flush();
         assert_eq!(view(&world), StrategicView::Detailed { origin: target });
     }
 

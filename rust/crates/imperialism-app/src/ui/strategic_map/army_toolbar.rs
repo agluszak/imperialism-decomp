@@ -79,14 +79,11 @@ pub(super) fn bind_army_toolbar(
     bind_screen_action(
         commands,
         garrison,
-        |_: On<ScreenAction>,
-         keys: Res<ButtonInput<KeyCode>>,
-         mut commands: Commands,
-         selection: Single<&MapSelection>| {
+        |press: On<ScreenAction>, mut commands: Commands, selection: Single<&MapSelection>| {
             let Some(province) = selection.army() else {
                 return;
             };
-            if keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight) {
+            if press.ctrl {
                 spawn_army_roster(&mut commands);
             } else {
                 spawn_garrison(&mut commands, province);

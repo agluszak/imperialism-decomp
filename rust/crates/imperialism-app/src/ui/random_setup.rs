@@ -845,7 +845,10 @@ mod tests {
             .spawn_empty()
             .observe(on_random_setup_globe(name_nation))
             .id();
-        app.world_mut().trigger(ScreenAction { entity: globe });
+        app.world_mut().trigger(ScreenAction {
+            entity: globe,
+            ctrl: false,
+        });
         assert_eq!(
             app.world()
                 .resource::<RandomPlanet>()
@@ -856,7 +859,10 @@ mod tests {
         let preview = app.world().resource::<RandomPlanet>();
         assert_ne!(preview.generated, initial_preview);
         assert_eq!(preview.map.nation(), nation);
-        app.world_mut().trigger(ScreenAction { entity: globe });
+        app.world_mut().trigger(ScreenAction {
+            entity: globe,
+            ctrl: false,
+        });
         assert_eq!(
             app.world()
                 .resource::<RandomPlanet>()

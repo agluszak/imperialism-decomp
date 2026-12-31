@@ -1,5 +1,8 @@
 pub(super) use super::retail::stub_picture;
 use crate::RetailAssetsResource;
+use bevy::input::ButtonState;
+use bevy::input::keyboard::{Key, KeyCode, KeyboardInput};
+use bevy::input_focus::FocusedInput;
 use bevy::prelude::{App, Children, Entity, World};
 use imperialism_core::{GameState, GameStateParts, RetailCrtRng, RetailLcg, RngState, TileId};
 use imperialism_formats::{LegacySaveV62, RetailAssets};
@@ -149,7 +152,8 @@ fn headless_app() -> bevy::prelude::App {
         bevy::scene::ScenePlugin,
     ))
     .init_resource::<Assets<Image>>()
-    .init_resource::<Assets<AudioSource>>();
+    .init_resource::<Assets<AudioSource>>()
+    .init_resource::<ButtonInput<KeyCode>>();
     enable_visibility(&mut app);
     app
 }
@@ -159,7 +163,6 @@ pub(super) fn game_app(save_dir: std::path::PathBuf) -> anyhow::Result<bevy::pre
     use bevy::prelude::*;
     let mut app = headless_app();
     app.init_resource::<Assets<Font>>()
-        .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<ButtonInput<MouseButton>>()
         .init_resource::<bevy::input_focus::InputFocus>()
         .init_resource::<bevy::input_focus::InputFocusVisible>();
@@ -251,4 +254,17 @@ pub fn nested_modal(world: &mut World, menu: Entity) -> Entity {
     let dialog = nested.next().expect("dialog above the menu");
     assert!(nested.next().is_none(), "only one nested prompt");
     dialog
+}
+
+/// A key that no focused control consumed, delivered to the window.
+pub fn key_event(window: Entity, key_code: KeyCode, letter: &str) -> FocusedInput<KeyboardInput> {
+    let input = KeyboardInput {
+        key_code,
+        logical_key: Key::Character(letter.into()),
+        state: ButtonState::Pressed,
+        text: Some(letter.into()),
+        repeat: false,
+        window,
+    };
+    FocusedInput::new(window, input, window)
 }

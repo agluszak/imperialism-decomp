@@ -22,8 +22,7 @@ use bevy::picking::hover::DirectlyHovered;
 use bevy::prelude::*;
 use bevy::ui::{Checked, InteractionDisabled, RelativeCursorPosition};
 #[cfg(test)]
-use bevy::ui_widgets::Activate;
-use bevy::ui_widgets::ValueChange;
+use bevy::ui_widgets::{Activate, ValueChange};
 use imperialism_core::*;
 use imperialism_formats::*;
 use std::time::Duration;

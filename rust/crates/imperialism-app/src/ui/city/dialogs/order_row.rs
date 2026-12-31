@@ -1,5 +1,5 @@
 use super::*;
-use crate::ui::input::{ScreenAction, bind_screen_action, screen_control_accepts_input};
+use crate::ui::input::{ScreenAction, bind_radio_action, bind_screen_action};
 use crate::ui::session::GameOrders;
 use crate::ui::widgets::amount_bar::{
     AmountBarClick, AmountBarGeometry, amount_bar_click_value, amount_bar_counter_offset,
@@ -181,17 +181,13 @@ pub(super) fn bind_recruitment_order_row<
         commands.entity(button).insert(InteractionDisabled);
         return;
     }
-    let on_select = move |change: On<ValueChange<bool>>, mut views: Query<&mut V>| {
-        if change.value
-            && let Ok(view) = views.get_mut(root)
-        {
+    commands.entity(button).remove::<InteractionDisabled>();
+    let on_select = move |_: On<ScreenAction>, mut views: Query<&mut V>| {
+        if let Ok(view) = views.get_mut(root) {
             select(view);
         }
     };
-    commands
-        .entity(button)
-        .remove::<InteractionDisabled>()
-        .observe(on_select.run_if(screen_control_accepts_input(button)));
+    bind_radio_action(commands, button, on_select);
     for (control, delta) in [(row.minus, -1), (row.plus, 1)] {
         let adjust = move |_: On<ScreenAction>,
                            mut views: Query<&mut V>,
@@ -218,6 +214,7 @@ mod tests {
 
     fn order_app() -> App {
         let mut app = App::new();
+        app.init_resource::<ButtonInput<KeyCode>>();
         app.add_plugins((MinimalPlugins, ButtonPlugin))
             .init_resource::<NextState<AppState>>()
             .insert_resource(GameSession::new(beginning_of_game()));

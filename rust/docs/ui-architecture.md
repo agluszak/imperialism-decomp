@@ -69,13 +69,14 @@ The state inside `GameSession` is private, so its change tick is a reliable
 signal to redraw. Read it with `game()` and write it in one of these ways:
 
 - `edit` runs an operation that always takes effect and marks the change.
-- `order` submits an order that returns `Result` and leaves the game unchanged
-  on `Err`, so only `Ok` marks a change. Use `OrderRefused` when there is no
-  reason to show. A refusal can still produce feedback, such as the insufficient
-  funds notice.
+- `order` submits an order whose error is a `Refusal`, core's promise that it
+  left the game unchanged, so only `Ok` marks a change. Use `OrderRefused` when
+  there is no reason to show. A refusal can still produce feedback, such as the
+  insufficient funds notice.
 - `apply` runs an operation that returns `Change`. Core uses it where the result
-  does not tell whether the game changed, such as a refused battle click that
-  refreshes the reachable hexes. Never work that out in a screen.
+  does not tell whether the game changed, such as a rejected city quantity that
+  records its limiting constraint, or a refused battle click that refreshes the
+  reachable hexes. Never work that out in a screen.
 - `next_civilian_animation_rand` advances the shared random stream without a
   redraw.
 
@@ -252,7 +253,9 @@ Core performs any work that belongs to presenting a prompt, including random
 draws, before it reports the stop. For example, `current_town_naming` already
 holds the suggested name, so binding the prompt twice cannot draw twice.
 `TurnNavigation` resolves the battles the player does not watch, then
-presents the remaining stop. Presenting never changes the game.
+presents the remaining stop. It also delivers a new edition, which chooses the
+minister messages once with the current alert preference and keeps them in the
+continuation. Presenting never changes the game.
 
 Newspaper selection happens once in `GameState::construct_newspaper_pages`.
 A page records the chosen row for each story. Read both text blocks from
@@ -292,9 +295,14 @@ a screen transition.
 Everything that changes the game or the screen runs in command order,
 whichever control or pointer event it comes from. An immediate observer
 would let a later press overtake the exit or dialog that an earlier press
-requested. When the action also needs the click position or a modifier key,
-capture them in an event with `bind_queued_action`, as `AmountBarClick`
-does. Only feedback local to a widget or view may apply at once.
+requested. The queued event holds the physical input only: `ScreenAction` has
+the control and whether Ctrl was held, and an event of its own adds a position
+or a country through `bind_queued_action`, as `AmountBarClick` does. Decide
+what the input means when it runs, because an earlier tab or radio press can
+change it. Never read the keyboard there. Use `bind_radio_action` for radio
+buttons. A key activates the button it stands for, or triggers an event with
+the same checks at both ends, as `GameShortcut` and `MapShortcut` do. Only
+feedback local to a widget or view may apply at once.
 
 For additional restrictions such as battle playback or a paged parent
 row, supply the scope to `bind_control_action` so both checks include it.
