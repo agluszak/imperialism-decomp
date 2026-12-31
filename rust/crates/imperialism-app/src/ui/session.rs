@@ -7,8 +7,8 @@ use bevy::ecs::system::{IntoObserverSystem, SystemParam};
 use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
 use imperialism_core::{
-    CityOrderUpdate, GameData, GameState, MajorNationId, PhaseCode, StrategicMapClick, TileId,
-    TurnStop, capital_selection_view_origin, enter_strategic_map_without_capital_selection,
+    GameData, GameState, MajorNationId, PhaseCode, StrategicMapClick, TileId, TurnStop,
+    capital_selection_view_origin, enter_strategic_map_without_capital_selection,
     requires_capital_site_selection,
 };
 use imperialism_formats::{CityWindowLayout, HelpIndex, LoadedGame};
@@ -47,26 +47,15 @@ pub(super) fn game_or_view_changed<F: QueryFilter + 'static>(
     session.is_some_and(|session| session.is_changed()) || !views.is_empty()
 }
 
-/// What core made of an order. A rejected order leaves the game as it was.
+/// What core made of an order. A refused order leaves the game as it was. Orders
+/// return `Result`. A click on the map can also do something other than order.
 pub(super) trait OrderOutcome {
     fn accepted(&self) -> bool;
-}
-
-impl OrderOutcome for bool {
-    fn accepted(&self) -> bool {
-        *self
-    }
 }
 
 impl<T, E> OrderOutcome for Result<T, E> {
     fn accepted(&self) -> bool {
         self.is_ok()
-    }
-}
-
-impl OrderOutcome for CityOrderUpdate {
-    fn accepted(&self) -> bool {
-        *self == Self::Applied
     }
 }
 
@@ -214,8 +203,12 @@ fn only_an_accepted_order_or_edit_marks_the_game_changed() {
         write(&mut session);
         session.is_changed()
     };
-    assert!(!changes(|session| assert!(!session.order(|_| false))));
-    assert!(changes(|session| assert!(session.order(|_| true))));
+    assert!(!changes(|session| assert!(
+        session.order(|_| Err::<(), _>(())).is_err()
+    )));
+    assert!(changes(|session| assert!(
+        session.order(|_| Ok::<_, ()>(())).is_ok()
+    )));
     assert!(!changes(|session| {
         session.draw(GameState::next_civilian_animation_rand);
     }));

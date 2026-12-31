@@ -237,7 +237,7 @@ fn bind_disband_dialog(
               mut commands: Commands,
               mut map: MapInteraction,
               mut session: ResMut<GameSession>| {
-            if session.order(|game| game.disband_civilian(unit)) {
+            if session.order(|game| game.disband_civilian(unit)).is_ok() {
                 session.edit(|game| map.cycle_selection(game, &mut commands));
             }
         },

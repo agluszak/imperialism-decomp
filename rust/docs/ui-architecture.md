@@ -69,10 +69,10 @@ The state inside `GameSession` is private, so its change tick is a reliable
 signal to redraw. Read it with `game()` and write it in one of three ways:
 
 - `edit` runs an operation that always takes effect and marks the change.
-- `order` submits something that core can refuse. It marks a change only when
-  the result is accepted. `OrderOutcome` defines that for each result type. A
-  refusal must leave the game as it was. It can still produce feedback, such
-  as the insufficient funds notice.
+- `order` submits something that core can refuse. Player orders return
+  `Result`, and an `Err` promises that the game is unchanged, so only `Ok`
+  marks a change. Use `OrderRefused` when there is no reason to show. A refusal
+  can still produce feedback, such as the insufficient funds notice.
 - `draw` consumes shared random numbers for an animation without a redraw.
 
 Do not bypass change detection or call `set_changed` in a screen. Use

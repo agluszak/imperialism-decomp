@@ -961,25 +961,25 @@ impl GameState {
         &mut self,
         id: CivilianUnitId,
         mode: CivilianIdleOrderMode,
-    ) -> bool {
+    ) -> Result<(), OrderRefused> {
         let Some(unit) = self.civilian_units.get_mut(&id) else {
-            return false;
+            return Err(OrderRefused);
         };
         if !unit.order.is_selectable() {
-            return false;
+            return Err(OrderRefused);
         }
         unit.order = match mode {
             CivilianIdleOrderMode::Sleep => CivilianWorkOrder::Sleep,
             CivilianIdleOrderMode::Later => CivilianWorkOrder::Later,
             CivilianIdleOrderMode::Done => CivilianWorkOrder::Done,
         };
-        true
+        Ok(())
     }
 
     /// `TCivUnit::ResetCivWorkOrderAndRefreshCounters` used by confirmed disband.
-    pub fn disband_civilian(&mut self, id: CivilianUnitId) -> bool {
+    pub fn disband_civilian(&mut self, id: CivilianUnitId) -> Result<(), OrderRefused> {
         let Some(unit) = self.remove_civilian_unit(id) else {
-            return false;
+            return Err(OrderRefused);
         };
         let kind = unit.unit_type;
         let nation = unit.owner_nation;
@@ -995,7 +995,7 @@ impl GameState {
                 .expect("civilian specialists belong to a major nation");
             self.nations.city_mut(nation).population.add_expert(1);
         }
-        true
+        Ok(())
     }
 
     /// Retail `TSimMgr::DoCivilians`.
@@ -1394,9 +1394,9 @@ impl GameState {
         (self.rng.next_crt_rand() % 8 + 1) as u8
     }
 
-    pub fn name_pending_town(&mut self, name: String) -> bool {
+    pub fn name_pending_town(&mut self, name: String) -> Result<(), OrderRefused> {
         let Some((nation, tile)) = self.pending_town_naming() else {
-            return false;
+            return Err(OrderRefused);
         };
         let town = self
             .nations
@@ -1406,7 +1406,7 @@ impl GameState {
             .expect("pending town remains present");
         town.name = name;
         town.needs_naming = false;
-        true
+        Ok(())
     }
 
     fn find_town_at_mut(&mut self, nation: MajorNationId, tile: TileId) -> Option<&mut TownState> {
@@ -2620,7 +2620,7 @@ mod tests {
             state.pending_town_naming(),
             Some((MajorNationId::new(0), depot_tile))
         );
-        assert!(state.name_pending_town("Depot Name".to_owned()));
+        assert!(state.name_pending_town("Depot Name".to_owned()).is_ok());
         assert_eq!(
             state.nations.major(MajorNationId::new(0)).towns[&depot_tile].name,
             "Depot Name"
@@ -2778,7 +2778,7 @@ mod tests {
         assert_eq!(game.civilian_units[&miner].stack_depth, 0);
         assert_eq!(game.civilian_units[&foreign].stack_depth, 1);
         assert_eq!(game.civilian_units[&a].stack_depth, 2);
-        game.disband_civilian(miner);
+        assert!(game.disband_civilian(miner).is_ok());
         assert_eq!(game.civilian_chain_head_on_tile(tile), Some(foreign));
         assert_eq!(game.civilian_units[&foreign].stack_depth, 0);
         assert_eq!(game.civilian_units[&a].stack_depth, 1);
@@ -2848,11 +2848,23 @@ mod tests {
             nation,
         );
 
-        assert!(state.set_civilian_idle_order(unit, CivilianIdleOrderMode::Later));
+        assert!(
+            state
+                .set_civilian_idle_order(unit, CivilianIdleOrderMode::Later)
+                .is_ok()
+        );
         assert_eq!(state.civilian_units[&unit].order, CivilianWorkOrder::Later);
-        assert!(state.set_civilian_idle_order(unit, CivilianIdleOrderMode::Done));
+        assert!(
+            state
+                .set_civilian_idle_order(unit, CivilianIdleOrderMode::Done)
+                .is_ok()
+        );
         assert_eq!(state.civilian_units[&unit].order, CivilianWorkOrder::Done);
-        assert!(!state.set_civilian_idle_order(unit, CivilianIdleOrderMode::Sleep));
+        assert!(
+            state
+                .set_civilian_idle_order(unit, CivilianIdleOrderMode::Sleep)
+                .is_err()
+        );
     }
 
     #[test]
@@ -2871,7 +2883,7 @@ mod tests {
             nation,
         );
 
-        assert!(state.disband_civilian(unit));
+        assert!(state.disband_civilian(unit).is_ok());
         assert!(state.civilian_unit(unit).is_none());
         assert!(!state.civilians_on_tile(tile).any(|(id, _)| id == unit));
         let after = &state.nations.city(major).population;

@@ -398,7 +398,7 @@ fn only_the_first_foreground_choice_can_confirm_an_alliance() -> anyhow::Result<
     let policy = DiplomacyPolicy::Alliance;
     assert_eq!(
         game.toggle_player_diplomacy_policy(source, target, policy, false),
-        PlayerDiplomacyOrderResult::NeedsEntanglementConfirmation
+        Err(PlayerDiplomacyRefusal::NeedsEntanglementConfirmation)
     );
     let (mut app, _) = diplomacy_app(game)?;
     let order = |app: &App| {

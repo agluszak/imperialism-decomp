@@ -63,6 +63,11 @@ pub struct GameState {
     pub(crate) data: GameData,
 }
 
+/// A player order that the game declines without a reason to show, such as one
+/// for a unit that is already gone. A refused order changes nothing.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct OrderRefused;
+
 /// Construction-only parameter object for assembling [`GameState`].
 ///
 /// Formats loaders consume this immediately. It is not a second long-lived game

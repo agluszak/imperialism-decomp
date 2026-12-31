@@ -84,8 +84,8 @@ pub use battle_report::{
 };
 pub(crate) use city::EXPANSION_INPUTS;
 pub use city::{
-    CIVILIAN_RESOURCE_SPECIALTIES, CityFacilitySlot, CityOrderId, CityOrderUpdate, CityOrders,
-    CityState, CityTaskOperation, CityTaskState, CityTransportRequest, ExpandableFacility,
+    CIVILIAN_RESOURCE_SPECIALTIES, CityFacilitySlot, CityOrderId, CityOrders, CityState,
+    CityTaskOperation, CityTaskState, CityTransportRequest, ExpandableFacility,
     ExpansionOrderTable, FacilityExpansion, IndustryCapabilitySlot, IndustryCapabilityTable,
     ItemInputs, ItemOrderTable, ManufacturedItem, MilitaryRecruitOrderState,
     MilitaryRecruitOrderTable, MilitaryRecruitmentCategory, OrderLimit, PowerPlantOrderState,
@@ -119,9 +119,9 @@ pub use diplomacy::{
     DiplomacyGrant, DiplomacyMapAction, DiplomacyOfferPrompt, DiplomacyPhaseResult,
     DiplomacyPolicy, DiplomacyState, DiplomacyWarJoinKind, DiplomacyWarJoinPrompt,
     DiplomaticCongressState, DiplomaticMissionLevel, DiplomaticRelationship,
-    PlayerDiplomacyOrderResult, PlayerDiplomacyRejection, TradePolicyScore,
+    PlayerDiplomacyRefusal, PlayerDiplomacyRejection, TradePolicyScore,
 };
-pub use game::{GameData, GameState, GameStateParts};
+pub use game::{GameData, GameState, GameStateParts, OrderRefused};
 pub use game_score::GameScore;
 pub use ids::{
     AdmiralId, CivilianUnitId, MajorNationId, MilitaryUnitId, MinorNationId, MissionId, NationId,

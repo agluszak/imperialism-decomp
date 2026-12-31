@@ -6,7 +6,7 @@ use super::{MapInteraction, MapSelection};
 use crate::ui::GameSession;
 use crate::ui::generated::NavyToolbarCluster;
 use crate::ui::retail::resources::ShipTypeRetailResources;
-use crate::ui::session::{ScreenAction, bind_screen_action};
+use crate::ui::session::{GameOrders, ScreenAction, bind_screen_action};
 use bevy::prelude::*;
 use bevy::ui::Checked;
 use enum_map::EnumMap;
@@ -41,7 +41,7 @@ pub(super) fn bind_navy_toolbar(
                       mut session: ResMut<GameSession>,
                       selection: Single<&MapSelection>| {
                     if let Some(force) = selection.navy_force() {
-                        session.edit(|game| {
+                        let _ = session.order(|game| {
                             game.select_task_force_toolbar_class(force, class, select)
                         });
                     }
@@ -63,7 +63,7 @@ pub(super) fn bind_navy_toolbar(
                   mut session: ResMut<GameSession>,
                   selection: Single<&MapSelection>| {
                 if let Some(force) = selection.navy_force() {
-                    session.edit(|game| game.set_task_force_aggression(force, level));
+                    let _ = session.order(|game| game.set_task_force_aggression(force, level));
                 }
             },
         );

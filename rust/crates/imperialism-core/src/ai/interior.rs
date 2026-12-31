@@ -221,30 +221,30 @@ impl GameState {
     }
 
     pub(crate) fn clear_ai_city_orders(&mut self, nation: MajorNationId) {
-        self.set_city_order_quantity(nation, CityOrderId::FoodProcessing, 0);
+        let _ = self.set_city_order_quantity(nation, CityOrderId::FoodProcessing, 0);
         for output in ManufacturedItem::ALL {
-            self.set_city_order_quantity(nation, CityOrderId::Item(output), 0);
+            let _ = self.set_city_order_quantity(nation, CityOrderId::Item(output), 0);
         }
         for level in (0..enum_map::enum_len::<TrainingLevel>()).map(TrainingLevel::from_usize) {
-            self.set_city_order_quantity(nation, CityOrderId::Training(level), 0);
+            let _ = self.set_city_order_quantity(nation, CityOrderId::Training(level), 0);
         }
         for category in (0..enum_map::enum_len::<MilitaryRecruitmentCategory>())
             .map(MilitaryRecruitmentCategory::from_usize)
         {
-            self.set_city_order_quantity(nation, CityOrderId::MilitaryRecruit(category), 0);
+            let _ = self.set_city_order_quantity(nation, CityOrderId::MilitaryRecruit(category), 0);
         }
         for kind in (0..CivilianUnitKind::LENGTH).map(CivilianUnitKind::from_usize) {
-            self.set_city_order_quantity(nation, CityOrderId::CivilianRecruit(kind), 0);
+            let _ = self.set_city_order_quantity(nation, CityOrderId::CivilianRecruit(kind), 0);
         }
         for slot in (0..enum_map::enum_len::<ShipOrderSlot>()).map(ShipOrderSlot::from_usize) {
-            self.set_city_order_quantity(nation, CityOrderId::Ship(slot), 0);
+            let _ = self.set_city_order_quantity(nation, CityOrderId::Ship(slot), 0);
         }
-        self.set_city_order_quantity(nation, CityOrderId::TransportCapacity, 0);
-        self.set_city_order_quantity(nation, CityOrderId::PowerPlant, 0);
+        let _ = self.set_city_order_quantity(nation, CityOrderId::TransportCapacity, 0);
+        let _ = self.set_city_order_quantity(nation, CityOrderId::PowerPlant, 0);
         for facility in ExpandableFacility::ALL {
-            self.set_city_order_quantity(nation, CityOrderId::Expansion(facility), 0);
+            let _ = self.set_city_order_quantity(nation, CityOrderId::Expansion(facility), 0);
         }
-        self.set_city_order_quantity(nation, CityOrderId::PopulationGrowth, 0);
+        let _ = self.set_city_order_quantity(nation, CityOrderId::PopulationGrowth, 0);
     }
 
     pub(crate) fn process_ai_city_orders(&mut self, nation: MajorNationId) {
@@ -499,7 +499,7 @@ impl GameState {
         }
         // Reserving arms can invalidate the earlier limit. Retail still deducts
         // the capped quantity from demand if the shipyard rejects the order.
-        self.set_city_order_quantity(nation, CityOrderId::Ship(slot), accepted);
+        let _ = self.set_city_order_quantity(nation, CityOrderId::Ship(slot), accepted);
         accepted
     }
 
@@ -586,7 +586,7 @@ impl GameState {
         let accepted = requested.min(self.city_order_limit(nation, order).maximum);
         assert_eq!(
             self.set_city_order_quantity(nation, order, accepted),
-            CityOrderUpdate::Applied
+            Ok(())
         );
         accepted
     }
@@ -661,7 +661,7 @@ impl GameState {
             let accepted = requested.min(maximum);
             assert_eq!(
                 self.set_city_order_quantity(nation, CityOrderId::Training(level), accepted),
-                CityOrderUpdate::Applied
+                Ok(())
             );
             self.nations.majors[&nation]
                 .economy
@@ -692,7 +692,7 @@ impl GameState {
         let accepted = requested.min(maximum);
         assert_eq!(
             self.set_city_order_quantity(nation, CityOrderId::PopulationGrowth, accepted,),
-            CityOrderUpdate::Applied
+            Ok(())
         );
         self.nations.majors[&nation]
             .economy
@@ -816,7 +816,7 @@ impl GameState {
             let accepted = requested.min(maximum);
             assert_eq!(
                 self.set_city_order_quantity(nation, CityOrderId::Expansion(facility), accepted),
-                CityOrderUpdate::Applied
+                Ok(())
             );
             let interior = self.nations.majors[&nation]
                 .economy
@@ -959,7 +959,7 @@ impl GameState {
         let accepted = requested.min(maximum);
         assert_eq!(
             self.set_city_order_quantity(nation, CityOrderId::FoodProcessing, accepted),
-            CityOrderUpdate::Applied
+            Ok(())
         );
         let metric = &mut self.nations.majors[&nation]
             .economy
@@ -1053,7 +1053,7 @@ impl GameState {
         if accepted >= 0 {
             assert_eq!(
                 self.set_city_order_quantity(nation, CityOrderId::Item(output), accepted),
-                CityOrderUpdate::Applied
+                Ok(())
             );
         }
         let metric = &mut self.nations.majors[&nation]
@@ -1090,7 +1090,7 @@ impl GameState {
         }
         assert_eq!(
             self.set_city_order_quantity(nation, order, current_quantity + increment),
-            CityOrderUpdate::Applied
+            Ok(())
         );
         self.nations
             .city(nation)
@@ -1134,7 +1134,7 @@ impl GameState {
         if spare_fuel > 0 {
             let order = CityOrderId::PowerPlant;
             let quantity = self.city_order_quantity(nation, order) - spare_fuel * 6;
-            self.set_city_order_quantity(nation, order, quantity);
+            let _ = self.set_city_order_quantity(nation, order, quantity);
         }
     }
 

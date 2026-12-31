@@ -1,5 +1,6 @@
 use super::*;
 use crate::ui::generated;
+use crate::ui::session::GameOrders;
 use crate::ui::window::{DialogChoice, bind_dialog_choice};
 
 #[derive(Clone, Copy)]
@@ -68,7 +69,7 @@ impl BuildingChangeDialog {
                 }
             }
             Self::Construction(facility) | Self::Expansion(facility) => {
-                session.edit(|game| game.set_facility_expansion(nation, facility, accept));
+                let _ = session.order(|game| game.set_facility_expansion(nation, facility, accept));
             }
         }
     }

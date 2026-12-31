@@ -54,7 +54,7 @@ pub(in crate::ui::city) fn bind_order_bar(
         let delta = direction * step;
         move |_: On<Step>, mut session: ResMut<GameSession>| {
             let nation = session.active_major_nation();
-            session.order(|game| game.adjust_city_order(nation, order, delta));
+            let _ = session.order(|game| game.adjust_city_order(nation, order, delta));
         }
     });
     let gauge = row.bar;
@@ -81,7 +81,7 @@ fn on_order_bar_click(
     let x = amount_bar_x_from_normalized(geometry, position.x);
     let value = amount_bar_click_value(geometry, x, previous);
     let quantity = quantize_amount_bar_value(value, bar.step());
-    session.order(|game| game.set_city_order_quantity(nation, bar.order, quantity));
+    let _ = session.order(|game| game.set_city_order_quantity(nation, bar.order, quantity));
 }
 
 pub(in crate::ui::city) fn render_order_bars(
@@ -206,7 +206,7 @@ pub(super) fn bind_recruitment_order_row<
                 };
                 select(view);
                 let nation = session.active_major_nation();
-                session.order(|game| game.adjust_city_order(nation, order, delta));
+                let _ = session.order(|game| game.adjust_city_order(nation, order, delta));
             };
         commands
             .entity(control)

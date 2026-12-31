@@ -123,7 +123,10 @@ fn bind_transport_screen(
                   mut audio: RetailAudioAssets,
                   mut commands: Commands| {
                 let nation = session.active_major_nation();
-                if session.order(|game| game.step_transport_allocation(nation, allocation, delta)) {
+                if session
+                    .order(|game| game.step_transport_allocation(nation, allocation, delta))
+                    .is_ok()
+                {
                     audio.play(&mut commands, SoundId::UI_CLICK);
                 }
             }

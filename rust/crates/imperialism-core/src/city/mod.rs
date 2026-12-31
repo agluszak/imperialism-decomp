@@ -8,7 +8,7 @@ pub use buildings::{
     CityFacilitySlot, FacilityExpansion, IndustryCapabilitySlot, IndustryCapabilityTable,
 };
 pub use production::{
-    CIVILIAN_RESOURCE_SPECIALTIES, CityOrderId, CityOrderUpdate, CityOrders, ExpandableFacility,
+    CIVILIAN_RESOURCE_SPECIALTIES, CityOrderId, CityOrders, ExpandableFacility,
     ExpansionOrderTable, ItemInputs, ItemOrderTable, ManufacturedItem, MilitaryRecruitOrderState,
     MilitaryRecruitOrderTable, MilitaryRecruitmentCategory, OrderLimit, PowerPlantOrderState,
     ProductionConstraint, ProductionProgress, RecruitmentOrderSpec, RequestedCityOrderState,

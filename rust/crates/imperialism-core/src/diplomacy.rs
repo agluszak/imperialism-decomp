@@ -411,14 +411,16 @@ impl DiplomacyWarJoinPrompt {
     }
 }
 
+/// Why a click on the diplomacy map posted nothing. The game is unchanged.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PlayerDiplomacyOrderResult {
-    Applied,
+pub enum PlayerDiplomacyRefusal {
+    /// The player clicked their own nation.
+    SelectedNation,
+    Rejected(PlayerDiplomacyRejection),
     /// The map accepted the action, but the power could not post it.
     /// Keep retail's distinct outcome while explaining the failure to the player.
     NotApplied(PlayerDiplomacyRejection),
-    SelectedNation,
-    Rejected(PlayerDiplomacyRejection),
+    /// Repeat the order with the entanglements confirmed to post it.
     NeedsEntanglementConfirmation,
 }
 
@@ -551,7 +553,7 @@ impl GameState {
         source: MajorNationId,
         target: NationId,
         grant: DiplomacyGrant,
-    ) -> PlayerDiplomacyOrderResult {
+    ) -> Result<(), PlayerDiplomacyRefusal> {
         assert!(
             self.nations.majors[&source].economy.diplomacy_eligible,
             "player diplomacy orders require a diplomacy-eligible major nation"
@@ -561,7 +563,7 @@ impl GameState {
             "player diplomacy grants use one of the four recovered amounts"
         );
         if source.nation() == target {
-            return PlayerDiplomacyOrderResult::SelectedNation;
+            return Err(PlayerDiplomacyRefusal::SelectedNation);
         }
 
         if self.nations.majors[&source]
@@ -571,7 +573,7 @@ impl GameState {
         {
             let removed = self.set_diplomacy_grant(source, target, None);
             debug_assert!(removed, "removing a grant cannot fail");
-            return PlayerDiplomacyOrderResult::Applied;
+            return Ok(());
         }
 
         let action = if grant.recurring {
@@ -580,13 +582,15 @@ impl GameState {
             DiplomacyMapAction::OneTimeGrant
         };
         if let Err(rejection) = self.validate_player_diplomacy_action(source, target, action) {
-            return PlayerDiplomacyOrderResult::Rejected(rejection);
+            return Err(PlayerDiplomacyRefusal::Rejected(rejection));
         }
 
         if self.set_diplomacy_grant(source, target, Some(grant)) {
-            PlayerDiplomacyOrderResult::Applied
+            Ok(())
         } else {
-            PlayerDiplomacyOrderResult::Rejected(PlayerDiplomacyRejection::InsufficientGrantFunds)
+            Err(PlayerDiplomacyRefusal::Rejected(
+                PlayerDiplomacyRejection::InsufficientGrantFunds,
+            ))
         }
     }
 
@@ -598,7 +602,7 @@ impl GameState {
         target: NationId,
         policy: TradePolicyScore,
         seek_favorite: bool,
-    ) -> PlayerDiplomacyOrderResult {
+    ) -> Result<(), PlayerDiplomacyRefusal> {
         assert!(
             self.nations.majors[&source].economy.diplomacy_eligible,
             "player diplomacy orders require a diplomacy-eligible major nation"
@@ -608,7 +612,7 @@ impl GameState {
             "player trade policy uses one of the seven recovered scores"
         );
         if source.nation() == target {
-            return PlayerDiplomacyOrderResult::SelectedNation;
+            return Err(PlayerDiplomacyRefusal::SelectedNation);
         }
         let action = if policy == TradePolicyScore::BOYCOTT {
             DiplomacyMapAction::Boycott
@@ -616,7 +620,7 @@ impl GameState {
             DiplomacyMapAction::TradeSubsidy
         };
         if let Err(rejection) = self.validate_player_diplomacy_action(source, target, action) {
-            return PlayerDiplomacyOrderResult::Rejected(rejection);
+            return Err(PlayerDiplomacyRefusal::Rejected(rejection));
         }
 
         if seek_favorite && let Some(minor) = MinorNationId::try_new(target.get()) {
@@ -629,7 +633,7 @@ impl GameState {
                 }
                 self.set_trade_policy(source, target, subsidy);
             }
-            return PlayerDiplomacyOrderResult::Applied;
+            return Ok(());
         }
 
         let current = self.nations.majors[&source].common.trade_policy_by_nation[target];
@@ -639,7 +643,7 @@ impl GameState {
             policy
         };
         self.set_trade_policy(source, target, next);
-        PlayerDiplomacyOrderResult::Applied
+        Ok(())
     }
 
     /// Toggles one treaty selected on the player diplomacy map.
@@ -653,7 +657,7 @@ impl GameState {
         target: NationId,
         policy: DiplomacyPolicy,
         confirm_entanglements: bool,
-    ) -> PlayerDiplomacyOrderResult {
+    ) -> Result<(), PlayerDiplomacyRefusal> {
         assert!(
             self.nations.majors[&source].economy.diplomacy_eligible,
             "player diplomacy orders require a diplomacy-eligible major nation"
@@ -662,7 +666,7 @@ impl GameState {
             .map_action()
             .expect("player diplomacy map posts one of the seven treaty actions");
         if source.nation() == target {
-            return PlayerDiplomacyOrderResult::SelectedNation;
+            return Err(PlayerDiplomacyRefusal::SelectedNation);
         }
 
         if self.nations.majors[&source]
@@ -675,17 +679,17 @@ impl GameState {
             if let Some((cost, _)) = policy.construction_cost() {
                 major.common.treasury += cost;
             }
-            return PlayerDiplomacyOrderResult::Applied;
+            return Ok(());
         }
 
         if let Err(rejection) = self.validate_player_diplomacy_action(source, target, action) {
-            return PlayerDiplomacyOrderResult::Rejected(rejection);
+            return Err(PlayerDiplomacyRefusal::Rejected(rejection));
         }
         if policy.requires_entanglement_check()
             && !confirm_entanglements
             && self.has_alliance_guard(target, source.nation())
         {
-            return PlayerDiplomacyOrderResult::NeedsEntanglementConfirmation;
+            return Err(PlayerDiplomacyRefusal::NeedsEntanglementConfirmation);
         }
 
         // The map records the declaration now. Diplomacy resolution queues the war.
@@ -698,8 +702,8 @@ impl GameState {
             self.set_diplomacy_grant(source, target, None);
         }
         match self.apply_diplomacy_policy(source, target, policy) {
-            Ok(()) => PlayerDiplomacyOrderResult::Applied,
-            Err(reason) => PlayerDiplomacyOrderResult::NotApplied(reason),
+            Ok(()) => Ok(()),
+            Err(reason) => Err(PlayerDiplomacyRefusal::NotApplied(reason)),
         }
     }
 
@@ -709,25 +713,25 @@ impl GameState {
         &mut self,
         source: MajorNationId,
         target: NationId,
-    ) -> PlayerDiplomacyOrderResult {
+    ) -> Result<(), PlayerDiplomacyRefusal> {
         assert!(
             self.nations.majors[&source].economy.diplomacy_eligible,
             "player diplomacy orders require a diplomacy-eligible major nation"
         );
         if source.nation() == target {
-            return PlayerDiplomacyOrderResult::SelectedNation;
+            return Err(PlayerDiplomacyRefusal::SelectedNation);
         }
         if self.nation(target).is_none() {
-            return PlayerDiplomacyOrderResult::Rejected(
+            return Err(PlayerDiplomacyRefusal::Rejected(
                 PlayerDiplomacyRejection::TargetIsNotIndependent,
-            );
+            ));
         }
         if self.owner_slot(target) == source.nation() {
-            return PlayerDiplomacyOrderResult::Applied;
+            return Ok(());
         }
         let enabled = self.nations.majors[&source].economy.colony_boycott_flags[target] == 0;
         self.set_colony_boycott(source, target, enabled);
-        PlayerDiplomacyOrderResult::Applied
+        Ok(())
     }
 
     pub fn diplomacy_standing(&self, source: NationId, target: NationId) -> i16 {

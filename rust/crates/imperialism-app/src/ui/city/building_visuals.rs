@@ -902,7 +902,7 @@ mod tests {
             world
                 .resource_mut::<GameSession>()
                 .edit(|game| game.adjust_city_order(nation, CityOrderId::PowerPlant, 6)),
-            CityOrderUpdate::Applied
+            Ok(())
         );
         app.update();
         let world = app.world();

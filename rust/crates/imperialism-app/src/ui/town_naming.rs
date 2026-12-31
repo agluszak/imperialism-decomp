@@ -75,7 +75,11 @@ fn bind_town_naming(
             move |_: On<DialogChoice>, fields: Query<&EditableText>, turn: TurnResponse| {
                 let field = fields.get(name).expect("bound town name");
                 let name = normalize_town_name(&field.value().to_string());
-                turn.answer_if(|game| game.name_pending_town(name).then(|| game.advance_turn()));
+                turn.answer_if(|game| {
+                    game.name_pending_town(name)
+                        .is_ok()
+                        .then(|| game.advance_turn())
+                });
             },
         );
     }

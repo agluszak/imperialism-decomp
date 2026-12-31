@@ -49,58 +49,59 @@ pub(super) fn apply_diplomacy_target(
 ) {
     let target = click.nation;
     let source = session.active_major_nation();
-    let rejection = match click.mode {
+    let posted = match click.mode {
         DiplomacyMode::Information { .. } | DiplomacyMode::Offers => {
             if screen.mode != click.mode {
                 return;
             }
             let next = screen.inspecting(target);
             screen.into_inner().set_if_neq(next);
-            None
+            Ok(())
         }
         DiplomacyMode::Council => return,
         DiplomacyMode::Treaty(policy) => {
-            match session
-                .edit(|game| game.toggle_player_diplomacy_policy(source, target, policy, false))
-            {
-                PlayerDiplomacyOrderResult::NeedsEntanglementConfirmation => {
-                    spawn_diplomacy_notice(
-                        &mut commands,
-                        DiplomacyNotice::ConfirmEntanglement { target, policy },
-                    );
-                    return;
-                }
-                other => player_diplomacy_rejection(other),
-            }
+            session.order(|game| game.toggle_player_diplomacy_policy(source, target, policy, false))
         }
-        DiplomacyMode::Grant(grant) => player_diplomacy_rejection(
-            session.edit(|game| game.toggle_player_diplomacy_grant(source, target, grant)),
-        ),
-        DiplomacyMode::Trade(TradePolicyChoice::ColonyBoycott) => player_diplomacy_rejection(
-            session.edit(|game| game.toggle_player_colony_boycott(source, target)),
-        ),
-        DiplomacyMode::Trade(TradePolicyChoice::Policy(score)) => player_diplomacy_rejection(
-            session
-                .edit(|game| game.apply_player_trade_policy(source, target, score, click.control)),
-        ),
+        DiplomacyMode::Grant(grant) => {
+            session.order(|game| game.toggle_player_diplomacy_grant(source, target, grant))
+        }
+        DiplomacyMode::Trade(TradePolicyChoice::ColonyBoycott) => {
+            session.order(|game| game.toggle_player_colony_boycott(source, target))
+        }
+        DiplomacyMode::Trade(TradePolicyChoice::Policy(score)) => session
+            .order(|game| game.apply_player_trade_policy(source, target, score, click.control)),
     };
-    if let Some(rejection) = rejection {
-        spawn_diplomacy_notice(&mut commands, DiplomacyNotice::Rejected(rejection));
-    } else {
-        audio.play(&mut commands, SoundId::new(4000));
-    }
+    answer_order(&mut commands, &mut audio, posted, target, click.mode);
 }
 
-fn player_diplomacy_rejection(
-    result: PlayerDiplomacyOrderResult,
-) -> Option<PlayerDiplomacyRejection> {
-    match result {
-        PlayerDiplomacyOrderResult::Rejected(rejection)
-        | PlayerDiplomacyOrderResult::NotApplied(rejection) => Some(rejection),
-        PlayerDiplomacyOrderResult::Applied
-        | PlayerDiplomacyOrderResult::SelectedNation
-        | PlayerDiplomacyOrderResult::NeedsEntanglementConfirmation => None,
-    }
+fn answer_order(
+    commands: &mut Commands,
+    audio: &mut RetailAudioAssets,
+    posted: Result<(), PlayerDiplomacyRefusal>,
+    target: NationId,
+    mode: DiplomacyMode,
+) {
+    let notice = match (posted, mode) {
+        (Ok(()) | Err(PlayerDiplomacyRefusal::SelectedNation), _) => {
+            audio.play(commands, SoundId::new(4000));
+            return;
+        }
+        (
+            Err(PlayerDiplomacyRefusal::NeedsEntanglementConfirmation),
+            DiplomacyMode::Treaty(policy),
+        ) => DiplomacyNotice::ConfirmEntanglement { target, policy },
+        (Err(PlayerDiplomacyRefusal::NeedsEntanglementConfirmation), _) => {
+            unreachable!("only treaties entangle the player")
+        }
+        (
+            Err(
+                PlayerDiplomacyRefusal::Rejected(rejection)
+                | PlayerDiplomacyRefusal::NotApplied(rejection),
+            ),
+            _,
+        ) => DiplomacyNotice::Rejected(rejection),
+    };
+    spawn_diplomacy_notice(commands, notice);
 }
 
 pub(super) fn spawn_diplomacy_notice(commands: &mut Commands, notice: DiplomacyNotice) -> Entity {
@@ -146,13 +147,11 @@ fn bind_diplomacy_notice(
                                mut commands: Commands,
                                mut audio: RetailAudioAssets| {
                 let source = session.active_major_nation();
-                let result = session
-                    .edit(|game| game.toggle_player_diplomacy_policy(source, target, policy, true));
-                if let Some(rejection) = player_diplomacy_rejection(result) {
-                    spawn_diplomacy_notice(&mut commands, DiplomacyNotice::Rejected(rejection));
-                } else {
-                    audio.play(&mut commands, SoundId::new(4000));
-                }
+                let posted = session.order(|game| {
+                    game.toggle_player_diplomacy_policy(source, target, policy, true)
+                });
+                let mode = DiplomacyMode::Treaty(policy);
+                answer_order(&mut commands, &mut audio, posted, target, mode);
             };
             commands.entity(linger.okay).observe(accept);
         }
