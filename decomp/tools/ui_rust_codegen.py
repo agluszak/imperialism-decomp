@@ -737,16 +737,16 @@ def scene_parts(name: str, root: Node) -> Parts:
 
 
 def all_scene_parts(scenes: list[tuple[str, str, Node]]) -> dict[str, Parts]:
-    """Variants of one screen with the same controls share the first one's type."""
-    by_controls: dict[tuple[str, ...], str] = {}
+    """Variants in one resource family with the same controls share the first one's type."""
+    by_controls: dict[tuple[str, tuple[str, ...]], str] = {}
     by_scene = {}
-    for name, _, root in scenes:
+    for name, view, root in scenes:
         parts = scene_parts(name, root)
         controls = tuple(sorted(
             f"{field}:{part.name if isinstance(part, Parts) else ''}"
             for field, part in parts.fields.items()
         ))
-        parts.name = by_controls.setdefault(controls, parts.name)
+        parts.name = by_controls.setdefault((_scene_family(view), controls), parts.name)
         by_scene[name] = parts
     return by_scene
 
