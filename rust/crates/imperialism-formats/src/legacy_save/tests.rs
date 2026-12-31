@@ -598,6 +598,26 @@ fn rejects_broken_task_force_references_before_entering_the_simulation() {
 }
 
 #[test]
+fn only_the_ship_count_marks_an_admiral_without_a_ship() {
+    let mut save = parse_fixture(MIDGAME_NAVY_FIXTURE);
+    let count = save.navy.ships.len() as i16;
+    save.navy.admirals.push(LegacyAdmiral {
+        nation: 0,
+        name: "Nelson".to_owned(),
+        experience: 0,
+        ship_index: count,
+    });
+    assert!(load_game_from_bytes(&save.to_bytes(), game_context()).is_ok());
+    for ordinal in [-1, count + 1] {
+        save.navy.admirals[0].ship_index = ordinal;
+        assert!(matches!(
+            load_game_from_bytes(&save.to_bytes(), game_context()),
+            Err(LoadGameError::InvalidRecord("admiral ship ordinal"))
+        ));
+    }
+}
+
+#[test]
 fn rejects_a_ship_that_sails_in_two_task_forces() {
     let mut save = parse_fixture(MIDGAME_NAVY_FIXTURE);
     let force = parse_fixture(MIDGAME_NAVY_FIXTURE)
