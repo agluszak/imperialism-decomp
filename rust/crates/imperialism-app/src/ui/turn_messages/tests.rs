@@ -105,7 +105,11 @@ fn no_previous_turn_orders_produce_no_message() {
 }
 
 fn news_parts(tick: i32) -> (GameStateParts, MajorNationId) {
-    turn_parts(tick, PhaseCode::RETURN_TO_MAP, TurnContinuation::Newspaper)
+    turn_parts(
+        tick,
+        PhaseCode::RETURN_TO_MAP,
+        TurnContinuation::Newspaper { advice: None },
+    )
 }
 
 fn turn_parts(

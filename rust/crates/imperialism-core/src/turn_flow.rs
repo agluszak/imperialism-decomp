@@ -1,6 +1,6 @@
 use crate::{
     DebtNotice, Difficulty, DiplomacyWarJoinPrompt, EliminationOutcome, GameState, MajorNationId,
-    NationId, QuarterGateResult, Technology,
+    NationId, QuarterGateResult, Technology, TurnAdvice,
 };
 use enum_map::{Enum, EnumMap};
 use serde::{Deserialize, Serialize};
@@ -280,7 +280,10 @@ pub enum TurnContinuation {
     DebtNotices(VecDeque<DebtNotice>),
     DealBook,
     TechnologyReport(Technology),
-    Newspaper,
+    /// The minister messages are chosen once, by `deliver_newspaper`.
+    Newspaper {
+        advice: Option<Vec<TurnAdvice>>,
+    },
     GreatPowerLoss,
     PostCombatReports,
     DecadeCinematic,
@@ -316,7 +319,7 @@ impl TurnContinuation {
             Self::HighScores => Some(TurnStop::HighScores),
             Self::SessionEnded => Some(TurnStop::SessionEnded),
             Self::DealBook => Some(TurnStop::DealBook),
-            Self::Newspaper => Some(TurnStop::Newspaper),
+            Self::Newspaper { .. } => Some(TurnStop::Newspaper),
         }
     }
 }
@@ -409,7 +412,10 @@ impl GameState {
     /// music selection consumes the process-global CRT stream when music is enabled.
     pub fn close_newspaper(&mut self, music_enabled: bool) -> TurnStop {
         assert_eq!(self.turn.phase(), PhaseCode::RETURN_TO_MAP);
-        assert_eq!(self.continuation, TurnContinuation::Newspaper);
+        assert!(matches!(
+            self.continuation,
+            TurnContinuation::Newspaper { .. }
+        ));
         self.continuation = TurnContinuation::None;
         self.return_to_map();
         if let Some((unit, _)) = self.first_idle_civilian(self.turn.active_nation) {
@@ -683,7 +689,7 @@ impl GameState {
                     self.construct_newspaper_pages();
                     self.dispatch_pending_status_prompts();
                     self.mark_all_pending_status_flags_handled();
-                    self.continuation = TurnContinuation::Newspaper;
+                    self.continuation = TurnContinuation::Newspaper { advice: None };
                 }
                 PhaseCode::RETURN_TO_MAP => {
                     self.return_to_map();

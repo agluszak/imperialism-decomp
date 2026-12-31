@@ -294,9 +294,13 @@ impl TurnNavigation<'_, '_> {
         self.present(stop);
     }
 
-    /// Fight the battles that the player does not watch.
+    /// Fight the battles that the player does not watch, and choose the messages
+    /// of a new edition. Its screen only displays them.
     pub(super) fn resolve(&self, game: &mut GameState, stop: TurnStop) -> TurnStop {
-        game.apply_land_battle_watch_policy(stop, self.preferences.tactical_battles_enabled())
+        let stop =
+            game.apply_land_battle_watch_policy(stop, self.preferences.tactical_battles_enabled());
+        game.deliver_newspaper(self.preferences.turn_alerts_enabled());
+        stop
     }
 
     /// Show a resolved stop. A battlefield can finish its animation first.
