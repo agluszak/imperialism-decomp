@@ -102,10 +102,7 @@ fn close(
         return;
     }
     if let Some(mut session) = session {
-        session.edit(|game| {
-            let stop = game.close_high_scores();
-            navigation.apply(game, stop);
-        });
+        navigation.advance(&mut session, imperialism_core::GameState::close_high_scores);
     } else {
         navigation.next.set(AppState::MainMenu);
     }

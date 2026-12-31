@@ -46,25 +46,24 @@ pub(super) fn apply_diplomacy_target(
     let target = click.nation;
     let source = session.active_major_nation();
     let mode = screen.mode;
-    let posted =
-        match mode {
-            DiplomacyMode::Information { .. } | DiplomacyMode::Offers => {
-                let next = screen.inspecting(target);
-                screen.into_inner().set_if_neq(next);
-                Ok(())
-            }
-            DiplomacyMode::Council => return,
-            DiplomacyMode::Treaty(policy) => session
-                .order(|game| game.toggle_player_diplomacy_policy(source, target, policy, false)),
-            DiplomacyMode::Grant(grant) => {
-                session.order(|game| game.toggle_player_diplomacy_grant(source, target, grant))
-            }
-            DiplomacyMode::Trade(TradePolicyChoice::ColonyBoycott) => {
-                session.order(|game| game.toggle_player_colony_boycott(source, target))
-            }
-            DiplomacyMode::Trade(TradePolicyChoice::Policy(score)) => session
-                .order(|game| game.apply_player_trade_policy(source, target, score, click.ctrl)),
-        };
+    let posted = match mode {
+        DiplomacyMode::Information { .. } | DiplomacyMode::Offers => {
+            let next = screen.inspecting(target);
+            screen.into_inner().set_if_neq(next);
+            Ok(())
+        }
+        DiplomacyMode::Council => return,
+        DiplomacyMode::Treaty(policy) => session
+            .act(|player| player.toggle_player_diplomacy_policy(source, target, policy, false)),
+        DiplomacyMode::Grant(grant) => {
+            session.act(|player| player.toggle_player_diplomacy_grant(source, target, grant))
+        }
+        DiplomacyMode::Trade(TradePolicyChoice::ColonyBoycott) => {
+            session.act(|player| player.toggle_player_colony_boycott(source, target))
+        }
+        DiplomacyMode::Trade(TradePolicyChoice::Policy(score)) => session
+            .act(|player| player.apply_player_trade_policy(source, target, score, click.ctrl)),
+    };
     answer_order(&mut commands, &mut audio, posted, target, mode);
 }
 
@@ -141,8 +140,8 @@ fn bind_diplomacy_notice(
                                mut commands: Commands,
                                mut audio: RetailAudioAssets| {
                 let source = session.active_major_nation();
-                let posted = session.order(|game| {
-                    game.toggle_player_diplomacy_policy(source, target, policy, true)
+                let posted = session.act(|player| {
+                    player.toggle_player_diplomacy_policy(source, target, policy, true)
                 });
                 let mode = DiplomacyMode::Treaty(policy);
                 answer_order(&mut commands, &mut audio, posted, target, mode);

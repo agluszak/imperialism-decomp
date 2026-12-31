@@ -1,7 +1,7 @@
 use super::*;
 use crate::ui::generated;
 use crate::ui::retail::SceneParts;
-use crate::ui::session::GameOrders;
+use crate::ui::session::GameActions;
 
 pub(super) fn bind_civilian_ledger(
     In(root): In<Entity>,
@@ -74,7 +74,7 @@ pub(super) fn bind_civilian_ledger(
                   mut audio: RetailAudioAssets| {
                 map.center_on(session.game(), tile);
                 let from = map.selection.0;
-                if let Ok(next) = session.order(|game| game.select_civilian_on_tile(from, tile)) {
+                if let Ok(next) = session.act(|player| player.select_civilian_on_tile(from, tile)) {
                     map.show(session.game(), next);
                     audio.play(&mut commands, SoundId::new(0x2338));
                 }
@@ -131,7 +131,7 @@ pub(super) fn bind_civilian_report(
     commands.entity(cancel).observe(
         move |_: On<DialogChoice>, mut map: MapInteraction, mut session: ResMut<GameSession>| {
             let from = map.selection.0;
-            if let Ok(next) = session.order(|game| game.recall_civilian(from, unit)) {
+            if let Ok(next) = session.act(|player| player.recall_civilian(from, unit)) {
                 map.show(session.game(), next);
             }
         },

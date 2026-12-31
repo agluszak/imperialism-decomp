@@ -6,7 +6,7 @@ use super::hover_help::HoverHelpText;
 use super::input::ScreenAction;
 use super::retail::RetailTextAssets;
 use super::retail::resources::ResourceKindRetailResources;
-use super::session::{GameOrders, game_or_view_changed};
+use super::session::{GameActions, game_or_view_changed};
 use super::widgets::transport_gauge::{
     TRANSPORT_GAUGE_FULL_PALETTE, TRANSPORT_GAUGE_PARTIAL_PALETTE,
 };
@@ -125,7 +125,7 @@ fn bind_transport_screen(
                   mut commands: Commands| {
                 let nation = session.active_major_nation();
                 if session
-                    .order(|game| game.step_transport_allocation(nation, allocation, delta))
+                    .act(|player| player.step_transport_allocation(nation, allocation, delta))
                     .is_ok()
                 {
                     audio.play(&mut commands, SoundId::UI_CLICK);
@@ -137,7 +137,7 @@ fn bind_transport_screen(
 
 fn prepare_transport(mut session: ResMut<GameSession>) {
     let nation = session.active_major_nation();
-    session.edit(|game| game.rebuild_nation_resource_yields(nation));
+    session.act(|player| player.rebuild_nation_resource_yields(nation));
 }
 
 fn render_transport(

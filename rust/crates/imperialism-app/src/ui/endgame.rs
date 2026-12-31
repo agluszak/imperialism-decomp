@@ -155,10 +155,7 @@ fn finish_opening_cinematic(session: Option<ResMut<GameSession>>, mut navigation
         navigation.next.set(AppState::MainMenu);
         return;
     };
-    session.edit(|game| {
-        let stop = game.close_opening_cinematic();
-        navigation.apply(game, stop);
-    });
+    navigation.advance(&mut session, GameState::close_opening_cinematic);
 }
 
 fn spawn_game_score(mut commands: Commands) {

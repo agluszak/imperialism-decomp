@@ -27,7 +27,7 @@ impl GameState {
     ) -> Change<StrategicMapOutcome> {
         use StrategicMapClick as Click;
         let change = self.resolve_strategic_click(selection, tile);
-        let changed = matches!(change, Change::Changed(_));
+        let changed = change.is_changed();
         let click = change.into_inner();
         let (selection, completion) = match click {
             Click::SelectProvince(province) => (

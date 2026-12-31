@@ -184,20 +184,20 @@ impl GameState {
 
         let force = focus.and_then(NavyFocus::force);
         let order = match action {
-            Action::None | Action::Blocked => return Change::Unchanged(Click::Ignored),
+            Action::None | Action::Blocked => return Change::unchanged(Click::Ignored),
             Action::SelectZone(Some(zone)) => {
-                return Change::Changed(Click::SelectZone(self.switch_navy_zone(focus, zone)));
+                return Change::changed(Click::SelectZone(self.switch_navy_zone(focus, zone)));
             }
-            Action::SelectZone(None) => return Change::Unchanged(Click::StaleMarker),
+            Action::SelectZone(None) => return Change::unchanged(Click::StaleMarker),
             Action::Roster => {
-                return Change::Unchanged(
+                return Change::unchanged(
                     force
                         .filter(|&id| self.task_force(id).is_some())
                         .map_or(Click::StaleMarker, Click::Roster),
                 );
             }
             Action::InspectForce => {
-                return Change::Unchanged(
+                return Change::unchanged(
                     self.task_forces_in_retail_order()
                         .find(|(_, entry)| entry.order_marker == Some(tile))
                         .map(|(id, _)| Click::FleetReport(FleetReportKind::Friendly(id)))
@@ -206,7 +206,7 @@ impl GameState {
             }
             Action::Intelligence(nation) => {
                 let Some(zone) = self.zone_for_sea_tile(tile) else {
-                    return Change::Unchanged(Click::StaleMarker);
+                    return Change::unchanged(Click::StaleMarker);
                 };
                 // GetMapContextActionCode counts all forces of this nation, including
                 // those outside the clicked zone. Resolve it on click, never on hover.
@@ -217,12 +217,12 @@ impl GameState {
                         .nth(usize::from(index))
                     && matches!(entry.target, TaskForceTarget::Province(_))
                 {
-                    return Change::Unchanged(Click::FleetReport(FleetReportKind::Invasion {
+                    return Change::unchanged(Click::FleetReport(FleetReportKind::Invasion {
                         zone,
                         force,
                     }));
                 }
-                return Change::Unchanged(Click::FleetReport(FleetReportKind::Intelligence {
+                return Change::unchanged(Click::FleetReport(FleetReportKind::Intelligence {
                     zone,
                     nation,
                 }));
@@ -233,10 +233,10 @@ impl GameState {
             Action::Marines(province) => NavyOrder::Marines(province),
         };
         let Some(force) = force else {
-            return Change::Unchanged(Click::Ignored);
+            return Change::unchanged(Click::Ignored);
         };
         // A refused order can still release a force that lost its last ship.
-        Change::Changed(if self.submit_navy_order(force, order) {
+        Change::changed(if self.submit_navy_order(force, order) {
             Click::OrdersIssued
         } else {
             Click::Ignored

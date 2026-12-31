@@ -314,21 +314,21 @@ pub(super) fn queue_land_battle_progress(
     timeline: &mut BattleTimeline,
     progress: ArmyBattleProgress,
     navigation: &mut TurnNavigation,
-    game: &mut GameState,
+    session: &mut ResMut<GameSession>,
     music: &mut ResMut<MusicDirector>,
 ) {
     let stop = progress.completion.map(|result| {
-        music.cue_tactical_result(game.turn().active_nation, result.winner);
+        music.cue_tactical_result(session.game().turn().active_nation, result.winner);
         result.stop
     });
     if progress.events.is_empty() {
         if let Some(stop) = stop {
-            navigation.apply(game, stop);
+            navigation.follow(session, stop);
         }
         return;
     }
     timeline.active = Some(BattlePlayback {
         events: progress.events.into_iter(),
-        stop: stop.map(|stop| navigation.resolve(game, stop)),
+        stop: stop.map(|stop| navigation.resolve(session, stop)),
     });
 }

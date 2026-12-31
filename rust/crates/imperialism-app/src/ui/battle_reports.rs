@@ -7,7 +7,7 @@ use super::retail::raster::IndexedRasterExt;
 use super::retail::resources::{SHIP_ROSTER_ATLAS, ShipTypeRetailResources};
 use super::retail::{RetailTextAssets, SceneParts, absolute_node};
 use super::satellite_preview::nation_owner_palette;
-use super::session::{GameSession, TurnResponse};
+use super::session::{GameActions, GameSession, TurnResponse};
 use super::widgets::{bind_paged_rows, set_control_visible};
 use super::window::{bind_dialog_choice, bind_modal_keys, open_dialog};
 use crate::{AppState, RetailAssetsResource};
@@ -81,13 +81,13 @@ fn prepare_battle_report(
     mut session: ResMut<GameSession>,
     assets: super::retail::RetailTextAssets,
 ) {
-    session.edit(|game| {
-        game.remember_overlay_anchors();
-        // Every surviving player with reports visits this screen before the
-        // newspaper autosave. Reopening the book preserves the original captions.
-        game.capture_battle_report_captions(|game, report, side| {
+    session.act(|player| player.remember_overlay_anchors());
+    // Every surviving player with reports visits this screen before the
+    // newspaper autosave. Reopening the book preserves the original captions.
+    session.act(|player| {
+        player.capture_battle_report_captions(|game, report, side| {
             generate_battle_report_caption(&assets, game, report, side)
-        });
+        })
     });
 }
 

@@ -5,7 +5,7 @@ use crate::ui::generated;
 use crate::ui::hover_help::HoverHelpText;
 use crate::ui::retail::SceneParts;
 use crate::ui::retail::resources::SHIP_ROSTER_ATLAS;
-use crate::ui::session::GameOrders;
+use crate::ui::session::GameActions;
 use bevy::text::FontSource;
 use imperialism_formats::resolve_retail_text_style;
 
@@ -141,7 +141,7 @@ pub(super) fn bind_army_roster(
             move |_: On<DialogChoice>,
                   mut map: MapInteraction,
                   mut session: ResMut<GameSession>| {
-                let next = session.edit(|game| game.select_army(map.selection.0, province));
+                let next = session.act(|player| player.select_army(map.selection.0, province));
                 map.show_centered(session.game(), next);
             },
         );
@@ -227,7 +227,7 @@ fn bind_mini_ship(
             // The order badge is a snapshot. A ship can leave its force while
             // this book is open, so resolve its current orders on activation.
             let from = map.selection.0;
-            let Ok((next, marker)) = session.order(|game| game.select_roster_ship(from, ship))
+            let Ok((next, marker)) = session.act(|player| player.select_roster_ship(from, ship))
             else {
                 return;
             };
@@ -301,7 +301,7 @@ fn bind_ship(
         parent,
         portrait,
         move |_: On<ScreenAction>, mut session: ResMut<GameSession>| {
-            let _ = session.order(|game| game.toggle_task_force_ship(force, ship));
+            let _ = session.act(|player| player.toggle_task_force_ship(force, ship));
         },
     );
     if let Some(admiral) = row.admiral {

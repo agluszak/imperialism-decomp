@@ -10,7 +10,7 @@ use crate::ui::input::{ScreenAction, bind_screen_action, screen_accepts_input};
 use crate::ui::map_help;
 use crate::ui::query_floater::bind_query_floater_control;
 use crate::ui::retail::RetailTextAssets;
-use crate::ui::session::game_or_view_changed;
+use crate::ui::session::{GameActions, game_or_view_changed};
 use crate::ui::strategic_map::MapSelection;
 use crate::ui::widgets::EnabledControls;
 use bevy::ecs::system::IntoObserverSystem;
@@ -57,7 +57,7 @@ impl Plugin for GameShellPlugin {
                     {
                         audio.play(&mut commands, SoundId::new(id));
                     }
-                    session.edit(|game| game.visit_management_screen(screen));
+                    session.act(|player| player.visit_management_screen(screen));
                 })
                 .run_if(resource_exists::<GameSession>),
             );

@@ -7,7 +7,7 @@ use crate::ui::GameSession;
 use crate::ui::generated::ArmyToolbar;
 use crate::ui::input::{ScreenAction, bind_screen_action};
 use crate::ui::retail::resources::MilitaryUnitKindRetailResources;
-use crate::ui::session::GameOrders;
+use crate::ui::session::GameActions;
 use bevy::prelude::*;
 use imperialism_core::*;
 use imperialism_formats::*;
@@ -48,8 +48,9 @@ pub(super) fn bind_army_toolbar(
                       mut session: ResMut<GameSession>,
                       selection: Single<&MapSelection>| {
                     if let Some(province) = selection.army() {
-                        session
-                            .edit(|game| game.adjust_army_availability(province, category, change));
+                        session.act(|player| {
+                            player.adjust_army_availability(province, category, change)
+                        });
                     }
                 },
             );
@@ -70,7 +71,7 @@ pub(super) fn bind_army_toolbar(
                   mut session: ResMut<GameSession>,
                   mut map: MapInteraction| {
                 let from = map.selection.0;
-                if let Ok(cycle) = session.order(|game| game.finish_army(from, mode)) {
+                if let Ok(cycle) = session.act(|player| player.finish_army(from, mode)) {
                     map.show_cycle(session.game(), &mut commands, cycle);
                 }
             },

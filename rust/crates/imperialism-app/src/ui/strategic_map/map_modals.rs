@@ -18,7 +18,7 @@ use crate::ui::retail::resources::EngineerConstructionChoiceRetailResources;
 use crate::ui::retail::resources::ResourceKindRetailResources;
 use crate::ui::retail::resources::ShipTypeRetailResources;
 use crate::ui::retail::{RetailTextAssets, SceneParts, absolute_node as rect};
-use crate::ui::session::GameOrders;
+use crate::ui::session::GameActions;
 use crate::ui::widgets::{EnabledControls, bind_paged_rows};
 use crate::ui::window::{
     DialogChoice, bind_dialog_choice, bind_modal_keys, open_dialog, window_action_scope,
@@ -239,7 +239,7 @@ fn bind_disband_dialog(
               mut map: MapInteraction,
               mut session: ResMut<GameSession>| {
             let from = map.selection.0;
-            if let Ok(cycle) = session.order(|game| game.disband_civilian(from, unit)) {
+            if let Ok(cycle) = session.act(|player| player.disband_civilian(from, unit)) {
                 map.show_cycle(session.game(), &mut commands, cycle);
             }
         },
@@ -293,7 +293,7 @@ fn bind_engineer_dialog(
                       mut audio: RetailAudioAssets| {
                     let from = map.selection.0;
                     match session
-                        .order(|game| game.order_engineer_construction(from, unit, option.choice))
+                        .act(|player| player.order_engineer_construction(from, unit, option.choice))
                     {
                         Ok(cycle) => {
                             audio.play(&mut commands, option.choice.confirm_sound());
@@ -561,7 +561,7 @@ fn bind_purchase_dialog(
                   mut commands: Commands| {
                 let from = map.selection.0;
                 if let Ok(cycle) =
-                    session.order(|game| game.order_developer_purchase(from, unit, tile))
+                    session.act(|player| player.order_developer_purchase(from, unit, tile))
                 {
                     audio.play(&mut commands, SoundId::new(0x2335));
                     map.show_cycle(session.game(), &mut commands, cycle);
@@ -732,7 +732,7 @@ fn bind_friendly_fleet_report(
     let force = report.force;
     commands.entity(cancel).observe(
         move |_: On<DialogChoice>, mut map: MapInteraction, mut session: ResMut<GameSession>| {
-            let next = session.edit(|game| game.recall_fleet(map.selection.0, force));
+            let next = session.act(|player| player.recall_fleet(map.selection.0, force));
             map.show(session.game(), next);
         },
     );

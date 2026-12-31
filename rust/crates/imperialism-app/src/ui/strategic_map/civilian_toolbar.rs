@@ -9,7 +9,7 @@ use crate::ui::GameSession;
 use crate::ui::generated::CivToolbar;
 use crate::ui::input::{ScreenAction, bind_screen_action};
 use crate::ui::retail::resources::CivilianUnitKindRetailResources;
-use crate::ui::session::GameOrders;
+use crate::ui::session::GameActions;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 use imperialism_core::*;
@@ -102,7 +102,7 @@ pub(super) fn bind_civilian_toolbar(
                   mut session: ResMut<GameSession>,
                   mut map: MapInteraction| {
                 let from = map.selection.0;
-                if let Ok(cycle) = session.order(|game| game.finish_civilian(from, mode)) {
+                if let Ok(cycle) = session.act(|player| player.finish_civilian(from, mode)) {
                     map.show_cycle(session.game(), &mut commands, cycle);
                 }
             },
