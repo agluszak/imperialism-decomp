@@ -198,36 +198,42 @@ mod tests {
             aggressive_ship,
             ship("Aggressive", NavalAggression::Aggressive),
         );
-        parts.navy.insert_task_force(
-            cautious,
-            TaskForceState::from_parts(
-                NavalAggression::Cautious,
-                TaskForceOrder::None,
-                TaskForceTarget::None,
-                location,
-                nation,
-                false,
-                None,
-                [(cautious_ship, true)]
-                    .into_iter()
-                    .collect::<IndexMap<_, _>>(),
-            ),
-        );
-        parts.navy.insert_task_force(
-            aggressive,
-            TaskForceState::from_parts(
-                NavalAggression::Aggressive,
-                TaskForceOrder::None,
-                TaskForceTarget::None,
-                location,
-                nation,
-                false,
-                None,
-                [(aggressive_ship, true)]
-                    .into_iter()
-                    .collect::<IndexMap<_, _>>(),
-            ),
-        );
+        parts
+            .navy
+            .insert_task_force(
+                cautious,
+                TaskForceState::from_parts(
+                    NavalAggression::Cautious,
+                    TaskForceOrder::None,
+                    TaskForceTarget::None,
+                    location,
+                    nation,
+                    false,
+                    None,
+                    [(cautious_ship, true)]
+                        .into_iter()
+                        .collect::<IndexMap<_, _>>(),
+                ),
+            )
+            .unwrap();
+        parts
+            .navy
+            .insert_task_force(
+                aggressive,
+                TaskForceState::from_parts(
+                    NavalAggression::Aggressive,
+                    TaskForceOrder::None,
+                    TaskForceTarget::None,
+                    location,
+                    nation,
+                    false,
+                    None,
+                    [(aggressive_ship, true)]
+                        .into_iter()
+                        .collect::<IndexMap<_, _>>(),
+                ),
+            )
+            .unwrap();
         (GameState::from_parts(parts), cautious, aggressive)
     }
 

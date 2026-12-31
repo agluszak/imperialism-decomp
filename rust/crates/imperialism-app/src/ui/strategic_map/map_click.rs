@@ -572,21 +572,24 @@ mod tests {
         };
         parts.navy.insert_ship(first, ship("Alpha"));
         parts.navy.insert_ship(second, ship("Beta"));
-        parts.navy.insert_task_force(
-            force,
-            TaskForceState::from_parts(
-                NavalAggression::Balanced,
-                TaskForceOrder::None,
-                TaskForceTarget::None,
-                location,
-                nation,
-                false,
-                None,
-                [(first, true), (second, true)]
-                    .into_iter()
-                    .collect::<indexmap::IndexMap<_, _>>(),
-            ),
-        );
+        parts
+            .navy
+            .insert_task_force(
+                force,
+                TaskForceState::from_parts(
+                    NavalAggression::Balanced,
+                    TaskForceOrder::None,
+                    TaskForceTarget::None,
+                    location,
+                    nation,
+                    false,
+                    None,
+                    [(first, true), (second, true)]
+                        .into_iter()
+                        .collect::<indexmap::IndexMap<_, _>>(),
+                ),
+            )
+            .unwrap();
         (GameState::from_parts(parts), location, force, first)
     }
 

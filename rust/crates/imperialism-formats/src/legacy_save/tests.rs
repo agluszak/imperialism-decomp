@@ -589,8 +589,28 @@ fn rejects_broken_task_force_references_before_entering_the_simulation() {
     save.navy.task_forces[index].ingot_tile = TileId::COUNT as i16;
     check(&save);
     save.navy.task_forces[index].ingot_tile = marker;
+    let member = save.navy.task_forces[index].ships[0];
     save.navy.task_forces[index].ships[0][0] = -1;
     check(&save);
+    save.navy.task_forces[index].ships[0] = member;
+    save.navy.task_forces[index].ships.push(member);
+    check(&save);
+}
+
+#[test]
+fn rejects_a_ship_that_sails_in_two_task_forces() {
+    let mut save = parse_fixture(MIDGAME_NAVY_FIXTURE);
+    let force = parse_fixture(MIDGAME_NAVY_FIXTURE)
+        .navy
+        .task_forces
+        .into_iter()
+        .find(|force| !force.ships.is_empty())
+        .unwrap();
+    save.navy.task_forces.push(force);
+    assert!(matches!(
+        load_game_from_bytes(&save.to_bytes(), game_context()),
+        Err(LoadGameError::InvalidNavy(InvalidNavy::SharedShip(_)))
+    ));
 }
 
 #[test]

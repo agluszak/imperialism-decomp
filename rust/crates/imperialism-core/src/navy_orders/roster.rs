@@ -42,7 +42,7 @@ impl GameState {
             count += 1;
         }
         if let Some(entry) = self.navy.task_force_mut(force) {
-            entry.aggression = if count == 0 {
+            *entry.aggression = if count == 0 {
                 NavalAggression::Cautious
             } else {
                 NavalAggression::from_retail((count / 2 + sum) / count)

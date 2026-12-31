@@ -424,19 +424,22 @@ mod tests {
             members.insert(id, false);
         }
         let ship = *members.last().unwrap().0;
-        parts.navy.insert_task_force(
-            force,
-            TaskForceState::from_parts(
-                NavalAggression::Balanced,
-                TaskForceOrder::None,
-                TaskForceTarget::None,
-                location,
-                nation,
-                false,
-                None,
-                members,
-            ),
-        );
+        parts
+            .navy
+            .insert_task_force(
+                force,
+                TaskForceState::from_parts(
+                    NavalAggression::Balanced,
+                    TaskForceOrder::None,
+                    TaskForceTarget::None,
+                    location,
+                    nation,
+                    false,
+                    None,
+                    members,
+                ),
+            )
+            .unwrap();
         (parts, force, ship)
     }
 
@@ -490,19 +493,25 @@ mod tests {
     fn national_navy_book_shows_orders_and_visits_the_patrol_marker() -> anyhow::Result<()> {
         let (mut parts, force, ship) = fleet();
         let marker = TileId::new(2000);
-        let patrol = &mut parts.navy[force];
+        let admirals = parts.navy.admirals().map(|(id, a)| (id, a.clone()));
+        let ships = parts.navy.ships().map(|(id, ship)| (id, ship.clone()));
+        let mut patrol = parts.navy[force].clone();
         patrol.order = TaskForceOrder::Patrol;
         patrol.order_marker = Some(marker);
+        parts.navy = Navy::from_parts(ships, admirals, [(force, patrol)]).unwrap();
         let nation = parts.turn.active_nation;
-        parts.navy.insert_admiral(
-            parts.object_ids.admiral(),
-            AdmiralState {
-                nation,
-                name: "Nelson".into(),
-                experience: 150,
-                ship: Some(ship),
-            },
-        );
+        parts
+            .navy
+            .insert_admiral(
+                parts.object_ids.admiral(),
+                AdmiralState {
+                    nation,
+                    name: "Nelson".into(),
+                    experience: 150,
+                    ship: Some(ship),
+                },
+            )
+            .unwrap();
         let loose = parts.object_ids.ship();
         let mut frigate = parts.navy[ship].clone();
         frigate.name = "Loose ship".into();

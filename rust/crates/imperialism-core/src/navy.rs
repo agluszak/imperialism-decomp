@@ -2,8 +2,8 @@
 //!
 //! A ship belongs to at most one force, a force's flagship is one of its
 //! members, and an admiral commands a ship that exists. Only this module can
-//! change those links; loaders supply the initial ones. Orders, missions, the map and combat belong to
-//! [`GameState`](crate::GameState).
+//! change those links, and it refuses initial ones that break them. Orders,
+//! missions, the map and combat belong to [`GameState`](crate::GameState).
 
 use crate::navy_orders::NAVY_DESCRIPTORS;
 use crate::{
@@ -81,11 +81,69 @@ impl TaskForceState {
     }
 }
 
+/// The orders and standing of a force, for writing. Its members and flagship
+/// only change through [`Navy`].
+pub(crate) struct TaskForceMut<'a> {
+    pub aggression: &'a mut NavalAggression,
+    pub order: &'a mut TaskForceOrder,
+    pub target: &'a mut TaskForceTarget,
+    pub defeated: &'a mut bool,
+    pub order_marker: &'a mut Option<TileId>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum InvalidNavy {
+    #[error("task force {0:?} appears twice")]
+    RepeatedForce(TaskForceId),
+    #[error("task force {0:?} contains the unknown ship {1:?}")]
+    UnknownMember(TaskForceId, ShipId),
+    #[error("ship {0:?} belongs to two task forces")]
+    SharedShip(ShipId),
+    #[error("the flagship of task force {0:?} is not one of its ships")]
+    ForeignFlagship(TaskForceId),
+    #[error("admiral {0:?} commands an unknown ship")]
+    UnknownCommand(AdmiralId),
+}
+
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(try_from = "NavyParts")]
 pub struct Navy {
     ships: IndexMap<ShipId, ShipState>,
     admirals: IndexMap<AdmiralId, AdmiralState>,
     task_forces: IndexMap<TaskForceId, TaskForceState>,
+}
+
+#[derive(Deserialize)]
+struct NavyParts {
+    ships: IndexMap<ShipId, ShipState>,
+    admirals: IndexMap<AdmiralId, AdmiralState>,
+    task_forces: IndexMap<TaskForceId, TaskForceState>,
+}
+
+impl TryFrom<NavyParts> for Navy {
+    type Error = InvalidNavy;
+
+    fn try_from(parts: NavyParts) -> Result<Self, InvalidNavy> {
+        let flagships = parts
+            .task_forces
+            .iter()
+            .map(|(&id, force)| (id, force.flagship))
+            .collect::<Vec<_>>();
+        let mut navy = Self::from_parts(parts.ships, parts.admirals, parts.task_forces)?;
+        // Battle damage changes a ship's rank without electing a new flagship.
+        for (id, flagship) in flagships {
+            let force = &mut navy.task_forces[&id];
+            let valid = match flagship {
+                Some(ship) => force.ships.contains_key(&ship),
+                None => force.ships.is_empty(),
+            };
+            if !valid {
+                return Err(InvalidNavy::ForeignFlagship(id));
+            }
+            force.flagship = flagship;
+        }
+        Ok(navy)
+    }
 }
 
 impl Navy {
@@ -94,16 +152,19 @@ impl Navy {
         ships: impl IntoIterator<Item = (ShipId, ShipState)>,
         admirals: impl IntoIterator<Item = (AdmiralId, AdmiralState)>,
         task_forces: impl IntoIterator<Item = (TaskForceId, TaskForceState)>,
-    ) -> Self {
+    ) -> Result<Self, InvalidNavy> {
         let mut navy = Self {
             ships: ships.into_iter().collect(),
-            admirals: admirals.into_iter().collect(),
-            task_forces: IndexMap::new(),
+            ..Self::default()
         };
-        for (id, force) in task_forces {
-            navy.insert_task_force(id, force);
+        // Admirals come first because they decide which ship leads a force.
+        for (id, admiral) in admirals {
+            navy.insert_admiral(id, admiral)?;
         }
-        navy
+        for (id, force) in task_forces {
+            navy.insert_task_force(id, force)?;
+        }
+        Ok(navy)
     }
 
     pub fn ships(
@@ -146,8 +207,19 @@ impl Navy {
         self.admirals.iter().map(|(&id, admiral)| (id, admiral))
     }
 
-    pub fn insert_admiral(&mut self, id: AdmiralId, admiral: AdmiralState) {
+    pub fn insert_admiral(
+        &mut self,
+        id: AdmiralId,
+        admiral: AdmiralState,
+    ) -> Result<(), InvalidNavy> {
+        if admiral
+            .ship
+            .is_some_and(|ship| !self.ships.contains_key(&ship))
+        {
+            return Err(InvalidNavy::UnknownCommand(id));
+        }
         self.admirals.insert(id, admiral);
+        Ok(())
     }
 
     pub(crate) fn admiral_assigned_to(&self, ship: ShipId) -> Option<(AdmiralId, &AdmiralState)> {
@@ -196,13 +268,20 @@ impl Navy {
         self.task_forces.get(&id)
     }
 
-    /// Members and flagship stay read-only through this reference.
-    pub(crate) fn task_force_mut(&mut self, id: TaskForceId) -> Option<&mut TaskForceState> {
-        self.task_forces.get_mut(&id)
+    pub(crate) fn task_force_mut(&mut self, id: TaskForceId) -> Option<TaskForceMut<'_>> {
+        let force = self.task_forces.get_mut(&id)?;
+        Some(TaskForceMut {
+            aggression: &mut force.aggression,
+            order: &mut force.order,
+            target: &mut force.target,
+            defeated: &mut force.defeated,
+            order_marker: &mut force.order_marker,
+        })
     }
 
-    pub(crate) fn task_forces_mut(&mut self) -> impl Iterator<Item = &mut TaskForceState> {
-        self.task_forces.values_mut()
+    /// The writable part of a force known to exist.
+    pub(crate) fn force_mut(&mut self, id: TaskForceId) -> TaskForceMut<'_> {
+        self.task_force_mut(id).expect("the task force exists")
     }
 
     pub(crate) fn task_force_of_ship(&self, ship: ShipId) -> Option<TaskForceId> {
@@ -218,8 +297,9 @@ impl Navy {
         nation: NationId,
         ship: ShipId,
     ) {
+        assert!(self.ships.contains_key(&ship), "{ship:?} exists");
         self.detach(ship);
-        self.task_forces.insert(
+        let previous = self.task_forces.insert(
             id,
             TaskForceState {
                 // `TTaskForce(TZone*, short)` seeds aggression at 1, then
@@ -235,11 +315,29 @@ impl Navy {
                 ships: [(ship, true)].into_iter().collect(),
             },
         );
+        assert!(previous.is_none(), "{id:?} is a new force");
     }
 
-    pub fn insert_task_force(&mut self, id: TaskForceId, force: TaskForceState) {
+    /// Add a force of loose ships and elect its flagship.
+    pub fn insert_task_force(
+        &mut self,
+        id: TaskForceId,
+        force: TaskForceState,
+    ) -> Result<(), InvalidNavy> {
+        if self.task_forces.contains_key(&id) {
+            return Err(InvalidNavy::RepeatedForce(id));
+        }
+        for ship in force.ship_ids() {
+            if !self.ships.contains_key(&ship) {
+                return Err(InvalidNavy::UnknownMember(id, ship));
+            }
+            if self.task_force_of_ship(ship).is_some() {
+                return Err(InvalidNavy::SharedShip(ship));
+            }
+        }
         self.task_forces.insert(id, force);
         self.elect_flagship(id);
+        Ok(())
     }
 
     /// The ships become loose. The caller settles the force's marker and mission.
@@ -257,15 +355,13 @@ impl Navy {
 
     /// TTaskForce::Add inserts before the first ship of equal or higher
     /// toolbar class. The roster, order execution and save writer all walk
-    /// this same sequence.
+    /// this same sequence. The ship stays where it is if the force is gone.
     pub(crate) fn assign_ship(&mut self, ship: ShipId, id: TaskForceId) {
-        if self.task_force_of_ship(ship) == Some(id) {
+        if self.task_force_of_ship(ship) == Some(id) || !self.task_forces.contains_key(&id) {
             return;
         }
         self.detach(ship);
-        let Some(force) = self.task_force(id) else {
-            return;
-        };
+        let force = &self[id];
         let slot = |id: ShipId| NAVY_DESCRIPTORS[self[id].ship_type].toolbar_class;
         let incoming = slot(ship);
         let index = force
@@ -311,7 +407,7 @@ impl Navy {
         ship: ShipId,
         update: impl FnOnce(bool) -> bool,
     ) -> Option<bool> {
-        let node = self.task_force_mut(id)?.ships.get_mut(&ship)?;
+        let node = self.task_forces.get_mut(&id)?.ships.get_mut(&ship)?;
         let selected = update(*node);
         *node = selected;
         if selected && let Some(state) = self.ship_mut(ship) {
@@ -322,9 +418,16 @@ impl Navy {
 
     /// `TTaskForce::FreeAvailables`.
     pub(crate) fn detach_unselected_ships(&mut self, id: TaskForceId) {
-        if let Some(force) = self.task_force_mut(id) {
+        if let Some(force) = self.task_forces.get_mut(&id) {
             force.ships.retain(|_, selected| *selected);
             self.elect_flagship(id);
+        }
+    }
+
+    /// Mark every force ready to fight again.
+    pub(crate) fn clear_defeats(&mut self) {
+        for force in self.task_forces.values_mut() {
+            force.defeated = false;
         }
     }
 
@@ -398,8 +501,181 @@ impl Index<TaskForceId> for Navy {
     }
 }
 
-impl IndexMut<TaskForceId> for Navy {
-    fn index_mut(&mut self, id: TaskForceId) -> &mut TaskForceState {
-        &mut self.task_forces[&id]
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ShipType;
+
+    const NATION: NationId = NationId::new(0);
+    const ZONE: OceanZoneId = OceanZoneId::new(0);
+    const LINER: ShipId = ShipId::new(0);
+    const FRIGATE: ShipId = ShipId::new(1);
+    const SPARE: ShipId = ShipId::new(2);
+    const MISSING: ShipId = ShipId::new(9);
+    const FIRST: TaskForceId = TaskForceId::new(0);
+    const SECOND: TaskForceId = TaskForceId::new(1);
+
+    fn ship(ship_type: ShipType) -> ShipState {
+        ShipState {
+            ship_type,
+            location: ZONE,
+            aggression: NavalAggression::Balanced,
+            nation: NATION,
+            name: String::new(),
+            strength: 100,
+            experience: 0,
+            selection: ShipSelection::Available,
+        }
+    }
+
+    fn ships() -> [(ShipId, ShipState); 3] {
+        [
+            (LINER, ship(ShipType::ShipOfTheLine)),
+            (FRIGATE, ship(ShipType::Frigate)),
+            (SPARE, ship(ShipType::Frigate)),
+        ]
+    }
+
+    fn force(ships: impl IntoIterator<Item = ShipId>) -> TaskForceState {
+        TaskForceState::from_parts(
+            NavalAggression::Balanced,
+            TaskForceOrder::None,
+            TaskForceTarget::None,
+            ZONE,
+            NATION,
+            false,
+            None,
+            ships.into_iter().map(|ship| (ship, true)).collect(),
+        )
+    }
+
+    fn admiral(ship: ShipId) -> (AdmiralId, AdmiralState) {
+        (
+            crate::ObjectIdAllocator::default().admiral(),
+            AdmiralState {
+                nation: NATION,
+                name: String::new(),
+                experience: 100,
+                ship: Some(ship),
+            },
+        )
+    }
+
+    fn assert_consistent(navy: &Navy) {
+        let mut members = HashSet::new();
+        for (id, force) in navy.task_forces() {
+            for ship in force.ship_ids() {
+                assert!(navy.ship(ship).is_some(), "{id:?} lists {ship:?}");
+                assert!(members.insert(ship), "{ship:?} is in two forces");
+            }
+            assert_eq!(force.flagship().is_none(), force.is_empty());
+            assert!(
+                force
+                    .flagship()
+                    .is_none_or(|ship| force.ship_selected(ship).is_some())
+            );
+        }
+        for (_, admiral) in navy.admirals() {
+            assert!(admiral.ship.is_none_or(|ship| navy.ship(ship).is_some()));
+        }
+    }
+
+    #[test]
+    fn every_operation_keeps_membership_flagships_and_admirals_consistent() {
+        let admiral = admiral(LINER);
+        let commander = admiral.0;
+        let mut navy = Navy::from_parts(ships(), [admiral], [(FIRST, force([FRIGATE]))]).unwrap();
+        let mut run = |operation: &dyn Fn(&mut Navy)| {
+            operation(&mut navy);
+            assert_consistent(&navy);
+        };
+
+        run(&|navy| {
+            navy.assign_ship(LINER, FIRST);
+            assert_eq!(navy[FIRST].flagship(), Some(LINER));
+        });
+        run(&|navy| {
+            // A ship sent to a force that is gone stays where it was.
+            navy.assign_ship(LINER, SECOND);
+            assert_eq!(navy.task_force_of_ship(LINER), Some(FIRST));
+        });
+        run(&|navy| {
+            // A transfer leaves the old force with a flagship of its own.
+            navy.create_task_force(SECOND, ZONE, NATION, LINER);
+            assert_eq!(navy.task_force_of_ship(LINER), Some(SECOND));
+            assert_eq!(navy[FIRST].flagship(), Some(FRIGATE));
+        });
+        run(&|navy| {
+            navy.remove_ship(LINER);
+            assert!(navy[SECOND].is_empty());
+        });
+        run(&|navy| {
+            // The force follows its new admiral.
+            navy.assign_ship(SPARE, FIRST);
+            navy.reassign_admiral(commander);
+            let flagship = navy[FIRST].flagship().unwrap();
+            assert!(navy.admiral_assigned_to(flagship).is_some());
+        });
+        run(&|navy| {
+            let flagship = navy[FIRST].flagship().unwrap();
+            navy.update_ship_selection(FIRST, flagship, |_| false);
+            navy.detach_unselected_ships(FIRST);
+            assert_eq!(navy[FIRST].ships().len(), 1);
+            assert_eq!(navy.task_force_of_ship(flagship), None);
+        });
+        run(&|navy| {
+            navy.empty_task_force_into(FIRST, ZONE);
+            assert_eq!(navy.task_force_of_ship(FRIGATE), None);
+        });
+        run(&|navy| {
+            navy.assign_ship(FRIGATE, FIRST);
+            navy.release_task_force(FIRST);
+            assert_eq!(navy.task_force_of_ship(FRIGATE), None);
+        });
+        run(&|navy| {
+            navy.remove_ship(FRIGATE);
+            navy.remove_ship(SPARE);
+            navy.reassign_admiral(commander);
+            assert_eq!(navy.admirals().len(), 0);
+        });
+    }
+
+    #[test]
+    fn a_fleet_with_broken_links_cannot_be_built() {
+        let build = |forces: Vec<_>| Navy::from_parts(ships(), [], forces);
+        assert_eq!(
+            build(vec![(FIRST, force([LINER])), (SECOND, force([LINER]))]),
+            Err(InvalidNavy::SharedShip(LINER))
+        );
+        assert_eq!(
+            build(vec![(FIRST, force([MISSING]))]),
+            Err(InvalidNavy::UnknownMember(FIRST, MISSING))
+        );
+        assert_eq!(
+            build(vec![(FIRST, force([LINER])), (FIRST, force([SPARE]))]),
+            Err(InvalidNavy::RepeatedForce(FIRST))
+        );
+        let admiral = admiral(MISSING);
+        let id = admiral.0;
+        assert_eq!(
+            Navy::from_parts(ships(), [admiral], []),
+            Err(InvalidNavy::UnknownCommand(id))
+        );
+    }
+
+    #[test]
+    fn a_deserialized_fleet_keeps_its_flagship_and_is_checked() {
+        let mut navy = Navy::from_parts(ships(), [], [(FIRST, force([LINER, FRIGATE]))]).unwrap();
+        // Damage alone does not replace the flagship.
+        navy[LINER].ship_type = ShipType::Frigate;
+        navy[LINER].strength = 1;
+        let mut json = serde_json::to_value(&navy).unwrap();
+        assert_eq!(serde_json::from_value::<Navy>(json.clone()).unwrap(), navy);
+
+        let flagship = json
+            .pointer_mut("/task_forces/0/flagship")
+            .expect("the first force");
+        *flagship = serde_json::to_value(SPARE).unwrap();
+        assert!(serde_json::from_value::<Navy>(json).is_err());
     }
 }
