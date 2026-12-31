@@ -2,12 +2,11 @@ use crate::AppState;
 use crate::RetailAssetsResource;
 use crate::ui::generated;
 use crate::ui::hover_help::HoverHelpText;
+use crate::ui::input::{ScreenAction, bind_screen_action, screen_accepts_input};
 use crate::ui::linger::{bind_linger_dialog, open_linger_dialog};
 use crate::ui::retail::{RetailTextAssets, RetailUiAssets, SceneParts};
 use crate::ui::satellite_preview::SatellitePreview;
-use crate::ui::session::{
-    Briefings, ScreenAction, bind_screen_action, menu_destination, screen_accepts_input,
-};
+use crate::ui::session::{Briefings, menu_destination};
 use crate::ui::widgets::RetailPictureSwap;
 use crate::ui::window::DialogChoice;
 use crate::ui::{CityWindows, GameSession, StrategicView, restore_game};

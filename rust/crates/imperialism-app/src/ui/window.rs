@@ -1,4 +1,4 @@
-use super::session::{ScreenAction, bind_control_action};
+use super::input::{ScreenAction, bind_control_action};
 use super::viewport::RetailCanvas;
 use super::widgets::EnabledControls;
 use crate::AppState;
@@ -132,7 +132,7 @@ pub(super) fn window_accepts_input(root: Entity) -> impl Fn(ModalWindows) -> boo
 }
 
 pub(super) fn window_action_scope(root: Entity) -> impl SystemCondition<()> {
-    window_accepts_input(root).and_then(super::session::no_pending_transition)
+    window_accepts_input(root).and_then(super::input::no_pending_transition)
 }
 
 /// A button must be interactive both when pressed and after prior commands

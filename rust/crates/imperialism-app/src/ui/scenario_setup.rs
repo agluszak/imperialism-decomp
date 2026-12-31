@@ -1,11 +1,10 @@
 use super::generated;
 use super::hover_help::bind_hover_help_texts;
+use super::input::{ScreenAction, bind_screen_action, screen_control_accepts_input};
 use super::retail::palette::view_mgr_color;
 use super::retail::{RetailTextAssets, retail_built_text_style, retail_text_shadow};
 use super::satellite_preview::SetupMap;
-use super::session::{
-    GameCatalog, ScreenAction, TurnNavigation, bind_screen_action, screen_control_accepts_input,
-};
+use super::session::{GameCatalog, TurnNavigation};
 use crate::{AppState, RandomGameNamesResource, RetailAssetsResource};
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;

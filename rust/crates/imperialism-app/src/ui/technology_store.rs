@@ -2,16 +2,16 @@ use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_management_nav};
 use super::generated;
 use super::hover_help::HoverHelpText;
+use super::input::{
+    ScreenAction, bind_control_action, bind_screen_action, screen_control_accepts_input,
+};
 use super::linger::spawn_text_notice;
 use super::map_help;
 use super::retail::resources::TechnologyRetailResources;
 use super::retail::{
     RetailTextAssets, RetailUiAssets, SceneParts, absolute_bounds, retail_text_style,
 };
-use super::session::{
-    GameOrders, GameSession, ScreenAction, bind_control_action, bind_screen_action,
-    game_or_view_changed, screen_control_accepts_input,
-};
+use super::session::{GameOrders, GameSession, game_or_view_changed};
 use super::widgets::{bind_paged_rows, retail_picture_swap};
 use super::window::{bind_modal_keys, dismiss_on_activate, open_dialog};
 use crate::ui::game_shell::ManagementNav;

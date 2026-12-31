@@ -1,11 +1,10 @@
 use crate::ui::generated;
 use crate::ui::hover_help::bind_hover_help_texts;
+use crate::ui::input::{ScreenAction, bind_screen_action, screen_accepts_input};
 use crate::ui::random_setup_map::{bind_random_setup_map, render_map_preview};
 use crate::ui::retail::{RetailUiAssets, SceneParts, retail_built_text_style, retail_text_shadow};
 use crate::ui::satellite_preview::SetupMap;
-use crate::ui::session::{
-    GameCatalog, ScreenAction, TurnNavigation, bind_screen_action, screen_accepts_input,
-};
+use crate::ui::session::{GameCatalog, TurnNavigation};
 use crate::ui::widgets::{RADIO_CLUSTER_FRAME_PALETTE, retail_radio_text_fill};
 use crate::ui::window::{
     DialogChoice, bind_dialog_choice, bind_modal_keys, open_dialog, window_accepts_input,

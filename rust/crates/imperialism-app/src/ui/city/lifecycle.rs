@@ -12,7 +12,7 @@ struct OpenBuilding {
 }
 
 pub(super) fn bind_canvas_input(commands: &mut Commands, canvas: Entity) {
-    use crate::ui::session::screen_control_accepts_input;
+    use crate::ui::input::screen_control_accepts_input;
 
     commands
         .entity(canvas)

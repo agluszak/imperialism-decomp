@@ -11,10 +11,9 @@ use crate::ui::RetailUiAssets;
 use crate::ui::game_shell::{bind_game_status_display, bind_management_control, bind_map_nav};
 use crate::ui::generated;
 use crate::ui::hover_help::HoverHelpText;
+use crate::ui::input::{ScreenAction, bind_screen_action, screen_accepts_input};
 use crate::ui::linger::spawn_text_notice;
-use crate::ui::session::{
-    ScreenAction, TurnResponse, bind_screen_action, game_or_view_changed, screen_accepts_input,
-};
+use crate::ui::session::{TurnResponse, game_or_view_changed};
 use crate::ui::widgets::RetailPictureSwap;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;

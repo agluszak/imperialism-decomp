@@ -2,9 +2,10 @@
 
 use crate::AppState;
 use crate::ui::generated;
+use crate::ui::input::{ScreenAction, bind_screen_action};
 use crate::ui::linger::{bind_linger_dialog, open_linger_dialog};
 use crate::ui::retail::{RetailTextAssets, SceneParts};
-use crate::ui::session::{ScreenAction, bind_screen_action, remove_game_session};
+use crate::ui::session::remove_game_session;
 use crate::ui::window::{DialogChoice, bind_modal_keys, bind_window_action, open_dialog};
 use bevy::app::AppExit;
 use bevy::prelude::*;

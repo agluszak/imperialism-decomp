@@ -1,10 +1,11 @@
 use crate::ui::RetailUiAssets;
 use crate::ui::generated;
 use crate::ui::hover_help::bind_hover_help_texts;
+use crate::ui::input::{ScreenAction, bind_screen_action, screen_accepts_input};
 use crate::ui::linger::{Minister, bind_linger_dialog, open_linger_dialog};
 use crate::ui::query_floater::bind_query_floater_control;
 use crate::ui::retail::{RetailTextAssets, SceneParts};
-use crate::ui::session::{ScreenAction, TurnResponse, bind_screen_action, screen_accepts_input};
+use crate::ui::session::TurnResponse;
 use crate::ui::strategic_map::{
     MapHover, SelectMapTile, StrategicBaseTerrainCanvas, bind_map_layers, project_map_layers,
     sync_strategic_selection,

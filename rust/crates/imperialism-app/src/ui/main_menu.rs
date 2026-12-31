@@ -1,7 +1,7 @@
 use crate::AppState;
 use crate::ui::generated;
 use crate::ui::hover_help::HoverHelpText;
-use crate::ui::session::{ScreenAction, bind_screen_action};
+use crate::ui::input::{ScreenAction, bind_screen_action};
 use bevy::app::AppExit;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;

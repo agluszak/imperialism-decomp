@@ -14,6 +14,7 @@ mod game_status;
 pub(crate) mod generated;
 mod high_scores;
 mod hover_help;
+mod input;
 mod land_battle;
 mod linger;
 pub(crate) mod load_save;

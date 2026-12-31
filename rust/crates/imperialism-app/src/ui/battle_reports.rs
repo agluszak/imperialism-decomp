@@ -2,13 +2,12 @@
 
 use super::diplomacy_map::{TileInk, compose_diplomacy_map};
 use super::generated;
+use super::input::{ScreenAction, bind_screen_action, screen_accepts_input};
 use super::retail::raster::IndexedRasterExt;
 use super::retail::resources::{SHIP_ROSTER_ATLAS, ShipTypeRetailResources};
 use super::retail::{RetailTextAssets, SceneParts, absolute_node};
 use super::satellite_preview::nation_owner_palette;
-use super::session::{
-    GameSession, ScreenAction, TurnResponse, bind_screen_action, screen_accepts_input,
-};
+use super::session::{GameSession, TurnResponse};
 use super::widgets::{bind_paged_rows, set_control_visible};
 use super::window::{bind_dialog_choice, bind_modal_keys, open_dialog};
 use crate::{AppState, RetailAssetsResource};

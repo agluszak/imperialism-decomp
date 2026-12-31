@@ -65,7 +65,7 @@ pub(super) fn diplomacy_offer_key(
 }
 
 pub(super) fn answer_diplomacy_offer<const ACCEPT: bool>(
-    _: On<Activate>,
+    _: On<ScreenAction>,
     screen: Single<&DiplomacyScreen>,
     turn: TurnResponse,
 ) {

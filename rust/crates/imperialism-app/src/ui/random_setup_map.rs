@@ -1,6 +1,6 @@
 use super::RetailUiAssets;
+use super::input::{screen_accepts_input, screen_control_accepts_input};
 use super::random_setup::RandomPlanet;
-use super::session::{screen_accepts_input, screen_control_accepts_input};
 use crate::ui::generated;
 use bevy::math::Rect;
 use bevy::picking::events::PointerClick;

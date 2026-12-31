@@ -1,8 +1,9 @@
 //! Retail cinematics, Council of Governors, Game Score, and high-score screens.
 
 use super::generated;
+use super::input::{ScreenAction, bind_screen_action};
 use super::retail::RetailTextAssets;
-use super::session::{GameSession, ScreenAction, TurnNavigation, TurnResponse, bind_screen_action};
+use super::session::{GameSession, TurnNavigation, TurnResponse};
 use crate::media::{MovieBackend, MusicDirector};
 use crate::ui::load_save::SaveDirectory;
 use crate::{AppState, RetailAssetsResource};

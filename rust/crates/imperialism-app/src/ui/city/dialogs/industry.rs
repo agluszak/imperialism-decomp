@@ -1,6 +1,6 @@
 use super::*;
 use crate::ui::generated::OrderRow;
-use crate::ui::session::{ScreenAction, bind_screen_action};
+use crate::ui::input::{ScreenAction, bind_screen_action};
 
 /// The controls every capacity-center dialog has. The seven dialogs differ in
 /// their products and inputs.
