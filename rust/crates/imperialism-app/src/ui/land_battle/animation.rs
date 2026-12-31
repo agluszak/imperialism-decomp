@@ -314,7 +314,7 @@ pub(super) fn queue_land_battle_progress(
     timeline: &mut BattleTimeline,
     progress: ArmyBattleProgress,
     navigation: &mut TurnNavigation,
-    session: &mut ResMut<GameSession>,
+    session: &GameSession,
     music: &mut ResMut<MusicDirector>,
 ) {
     let stop = progress.completion.map(|result| {
@@ -323,12 +323,12 @@ pub(super) fn queue_land_battle_progress(
     });
     if progress.events.is_empty() {
         if let Some(stop) = stop {
-            navigation.follow(session, stop);
+            navigation.present(stop);
         }
         return;
     }
     timeline.active = Some(BattlePlayback {
         events: progress.events.into_iter(),
-        stop: stop.map(|stop| navigation.resolve(session, stop)),
+        stop,
     });
 }

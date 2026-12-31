@@ -271,7 +271,7 @@ impl GameState {
     }
 
     /// Reserve the whole next step or release the existing reservation on cancel.
-    pub fn set_facility_expansion(
+    pub(crate) fn set_facility_expansion(
         &mut self,
         nation: MajorNationId,
         facility: ExpandableFacility,

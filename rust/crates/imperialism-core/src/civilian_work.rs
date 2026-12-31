@@ -1585,6 +1585,7 @@ fn bounded_seam_tile(map: &MapMgr, tile: TileId) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::OPTIONS;
 
     #[test]
     fn only_development_includes_extractive_specialists() {
@@ -2634,7 +2635,7 @@ mod tests {
                 .get(&port_tile)
                 .is_some_and(|town| town.enabled == 1 && !town.active)
         );
-        assert_eq!(state.advance_turn(), TurnStop::TownNaming);
+        assert_eq!(state.advance_turn(OPTIONS), TurnStop::TownNaming);
         let depot = state.current_town_naming().expect("the depot town");
         assert_eq!(
             (depot.nation, depot.tile),
@@ -2642,11 +2643,16 @@ mod tests {
         );
         assert!((1..=8).contains(&depot.suggestion));
         let waiting = state.clone();
-        assert_eq!(state.advance_turn(), TurnStop::TownNaming);
+        assert_eq!(state.advance_turn(OPTIONS), TurnStop::TownNaming);
         assert!(state == waiting, "waiting must not draw another suggestion");
 
         assert_eq!(
-            state.answer_town_naming("Depot Name".to_owned()),
+            state
+                .answer(
+                    crate::TurnAnswer::TownName("Depot Name".to_owned()),
+                    OPTIONS
+                )
+                .unwrap(),
             TurnStop::TownNaming
         );
         assert_eq!(

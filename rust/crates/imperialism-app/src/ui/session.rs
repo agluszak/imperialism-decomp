@@ -5,9 +5,8 @@ use bevy::ecs::query::QueryFilter;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use imperialism_core::{
-    Change, GameData, GameState, MajorNationId, PhaseCode, PlayerActions, TileId, TurnStop,
-    capital_selection_view_origin, enter_strategic_map_without_capital_selection,
-    requires_capital_site_selection,
+    GameData, GameState, MajorNationId, PhaseCode, PlayerActions, TileId, TurnAnswer, TurnOptions,
+    TurnStop, capital_selection_view_origin,
 };
 use imperialism_formats::{CityWindowLayout, HelpIndex, LoadedGame};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -59,7 +58,7 @@ pub(super) fn game_or_view_changed<F: QueryFilter + 'static>(
 pub(super) trait GameActions {
     /// Perform one action of the player or the current screen. Core reports
     /// whether the game changed, and only a change redraws the screen.
-    fn act<T>(&mut self, action: impl FnOnce(PlayerActions<'_>) -> Change<T>) -> T;
+    fn act<T>(&mut self, action: impl FnOnce(PlayerActions<'_>) -> T) -> T;
 
     /// Animations draw from a random stream that they share with the simulation.
     /// This changes nothing that a screen displays.
@@ -67,20 +66,20 @@ pub(super) trait GameActions {
 }
 
 impl<S: DetectChangesMut<Inner = GameSession>> GameActions for S {
-    fn act<T>(&mut self, action: impl FnOnce(PlayerActions<'_>) -> Change<T>) -> T {
+    fn act<T>(&mut self, action: impl FnOnce(PlayerActions<'_>) -> T) -> T {
         let game = &mut self.bypass_change_detection().game;
         #[cfg(test)]
         let before = game.clone();
-        let change = action(game.player_action());
+        let (result, changed) = game.act(action);
         #[cfg(test)]
         assert!(
-            change.is_changed() || *game == before,
+            changed || *game == before,
             "an action changed the game without reporting it"
         );
-        if change.is_changed() {
+        if changed {
             self.set_changed();
         }
-        change.into_inner()
+        result
     }
 
     fn next_civilian_animation_rand(&mut self) -> i32 {
@@ -220,20 +219,20 @@ impl TurnResponse<'_, '_> {
         self.session.game()
     }
 
-    pub(super) fn answer(mut self, action: impl FnOnce(&mut GameState) -> TurnStop) {
+    pub(super) fn answer(mut self, answer: TurnAnswer) {
         if self.navigation.transition_pending() {
             return;
         }
-        self.navigation.advance(&mut self.session, action);
+        self.navigation.answer(&mut self.session, answer);
     }
 
-    pub(super) fn close_report(mut self, resume: impl FnOnce(&mut GameState) -> TurnStop) {
+    pub(super) fn close_report(mut self, answer: TurnAnswer) {
         if let Some(map) = player_map(self.game()) {
             if !self.navigation.transition_pending() {
                 self.navigation.enter(map);
             }
         } else {
-            self.answer(resume);
+            self.answer(answer);
         }
     }
 }
@@ -257,51 +256,32 @@ impl TurnNavigation<'_, '_> {
         game.set_game_data(catalog.0.clone());
         let nation = MajorNationId::from_nation(game.turn().active_nation)
             .expect("a new game starts with the human major nation");
-        let origin = if game.turn().scenario_map.is_none()
-            && requires_capital_site_selection(game.turn().difficulty)
-        {
-            self.next.set(AppState::CitySite);
+        let stop = game.begin_campaign(self.preferences.turn_options());
+        let origin = if stop == TurnStop::CapitalSite {
             capital_selection_view_origin(game.map(), nation)
         } else {
-            let stop = enter_strategic_map_without_capital_selection(&mut game, nation);
-            let stop = self.resolve_game(&mut game, stop);
-            self.present(stop);
             TileId::new(1)
         };
+        self.present(stop);
         self.commands
             .run_system_cached_with(new_session, (game, origin));
     }
 
-    /// Resume the turn and go where it stops next.
-    pub(super) fn advance(
-        &mut self,
-        session: &mut GameSession,
-        resume: impl FnOnce(&mut GameState) -> TurnStop,
-    ) {
-        let stop = resume(&mut session.game);
-        self.follow(session, stop);
-    }
-
-    /// Go where the turn stopped.
-    pub(super) fn follow(&mut self, session: &mut GameSession, stop: TurnStop) {
-        let stop = self.resolve(session, stop);
+    /// Answer the stop that the current screen shows, and go to the next one.
+    pub(super) fn answer(&mut self, session: &mut GameSession, answer: TurnAnswer) {
+        let stop = session
+            .game
+            .answer(answer, self.turn_options())
+            .expect("a screen answers the stop it shows");
         self.present(stop);
     }
 
-    /// Fight the battles that the player does not watch, and choose the messages
-    /// of a new edition. Its screen only displays them.
-    pub(super) fn resolve(&self, session: &mut GameSession, stop: TurnStop) -> TurnStop {
-        self.resolve_game(&mut session.game, stop)
+    /// For the battle actions, which can finish a battle and resume the turn.
+    pub(super) fn turn_options(&self) -> TurnOptions {
+        self.preferences.turn_options()
     }
 
-    fn resolve_game(&self, game: &mut GameState, stop: TurnStop) -> TurnStop {
-        let stop =
-            game.apply_land_battle_watch_policy(stop, self.preferences.tactical_battles_enabled());
-        game.deliver_newspaper(self.preferences.turn_alerts_enabled());
-        stop
-    }
-
-    /// Show a resolved stop. A battlefield can finish its animation first.
+    /// Go where the turn stopped. A battlefield can finish its animation first.
     pub(super) fn present(&mut self, stop: TurnStop) {
         let screen = turn_screen(&stop);
         if let TurnStop::TurnAlerts(alerts) = stop {
@@ -330,6 +310,7 @@ impl TurnNavigation<'_, '_> {
 const fn turn_screen(stop: &TurnStop) -> AppState {
     match stop {
         TurnStop::PlayerOrders | TurnStop::TurnAlerts(_) => AppState::StrategicMap,
+        TurnStop::CapitalSite => AppState::CitySite,
         TurnStop::TownNaming => AppState::TownNaming,
         TurnStop::TradeOffer => AppState::OfferSheet,
         TurnStop::DealBook => AppState::DealBook,

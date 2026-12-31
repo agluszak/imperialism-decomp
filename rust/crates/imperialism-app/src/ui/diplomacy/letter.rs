@@ -70,7 +70,7 @@ pub(super) fn answer_diplomacy_offer<const ACCEPT: bool>(
     turn: TurnResponse,
 ) {
     if screen.mode == DiplomacyMode::Offers {
-        turn.answer(|game| game.answer_diplomacy_prompt(ACCEPT));
+        turn.answer(TurnAnswer::Diplomacy { accept: ACCEPT });
     }
 }
 

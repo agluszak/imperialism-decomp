@@ -137,7 +137,9 @@ fn synchronize_interactive_navy_battle(
     field.viewport.origin = IVec2::ZERO;
     captions.get_mut(field.caption).expect("caption").0 =
         navy_battle_caption(session.game(), pending);
-    if let Some(result) = session.act(|player| player.synchronize_navy_battle()) {
+    if let Some(result) =
+        session.act(|player| player.synchronize_navy_battle(navigation.turn_options()))
+    {
         finish_naval_battle(&mut session, result, &mut navigation, &mut music);
     } else {
         field.follow_selection(session.game(), None);
@@ -165,7 +167,7 @@ fn finish_naval_battle(
     music: &mut MusicDirector,
 ) {
     music.cue_tactical_result(session.game().turn().active_nation, result.winner);
-    navigation.follow(session, result.stop);
+    navigation.present(result.stop);
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
@@ -186,7 +188,10 @@ impl NavalBattleInput<'_, '_> {
             return;
         }
         let previous = selected_tile(self.session.game());
-        let result = self.session.act(|player| player.apply_navy_action(action));
+        let options = self.navigation.turn_options();
+        let result = self
+            .session
+            .act(|player| player.apply_navy_action(action, options));
         let Ok(progress) = result else {
             return;
         };
@@ -547,6 +552,7 @@ fn apply_naval_battle_target(click: On<NavalBattleTarget>, mut input: NavalBattl
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::test_support::OPTIONS;
     use crate::ui::test_support::{self, beginning_of_game_parts};
     use bevy::state::app::StatesPlugin;
     use indexmap::IndexMap;
@@ -801,7 +807,7 @@ mod tests {
     fn naval_battle_projects_units_onto_stride_six_anchors() {
         let state = player_naval_battle_state();
         let mut probe = state.clone();
-        probe.ensure_navy_battle();
+        probe.ensure_navy_battle(OPTIONS);
         let expected: Vec<_> = probe
             .navy_battle()
             .expect("interactive battle starts on enter")
@@ -1018,8 +1024,8 @@ mod tests {
             let mut expected = game.clone();
             assert_eq!(
                 expected
-                    .apply_navy_action(NavalBattleAction::Click(destination))
-                    .into_inner(),
+                    .act(|p| p.apply_navy_action(NavalBattleAction::Click(destination), OPTIONS))
+                    .0,
                 Ok(NavyBattleProgress::default())
             );
             click_tile(&mut app, destination);

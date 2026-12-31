@@ -2,7 +2,7 @@
 //! against a fresh game process and its own captures.
 #![forbid(unsafe_code)]
 
-use imperialism_core::MajorNationId;
+use imperialism_core::{GameState, MajorNationId, TurnOptions};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -21,6 +21,15 @@ struct NewspaperCase {
 
 fn province_index(province: Option<imperialism_core::ProvinceId>) -> i32 {
     province.map_or(-1, |id| i32::from(id.get()))
+}
+
+/// The preferences of the native process: no turn alerts, and the captured music.
+fn turn_options(state: &GameState) -> TurnOptions {
+    TurnOptions {
+        alerts: false,
+        tactical_battles: true,
+        music: !state.turn().music_muted,
+    }
 }
 
 macro_rules! oracle {

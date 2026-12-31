@@ -150,7 +150,7 @@ mod tests {
             VillageDevelopment(province),
             TownDevelopment(province),
         ];
-        parts.continuation = imperialism_core::TurnContinuation::Newspaper { advice: None };
+        parts.continuation = imperialism_core::TurnContinuation::Newspaper { advice: Vec::new() };
         parts.news.rewards.extend(rewards);
         let game = GameState::from_parts(parts);
         let mut app = test_support::retail_app(AppState::Newspaper)?;

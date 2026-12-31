@@ -228,7 +228,9 @@ fn synchronize_interactive_army_battle(
         }
         return;
     }
-    let Some(progress) = session.act(|player| player.synchronize_army_battle()) else {
+    let Some(progress) =
+        session.act(|player| player.synchronize_army_battle(navigation.turn_options()))
+    else {
         return;
     };
     music.cue_land_battle();
@@ -241,7 +243,7 @@ fn synchronize_interactive_army_battle(
         &mut timeline,
         progress,
         &mut navigation,
-        &mut session,
+        &session,
         &mut music,
     );
 }
@@ -827,9 +829,10 @@ struct LandBattleInput<'w, 's> {
 impl LandBattleInput<'_, '_> {
     fn apply(&mut self, control: ArmyBattleControl) {
         let previous = selected_position(self.session.game());
+        let options = self.navigation.turn_options();
         if let Ok(progress) = self
             .session
-            .act(|player| player.apply_army_control(control))
+            .act(|player| player.apply_army_control(control, options))
         {
             self.present(previous, progress);
         }
@@ -837,7 +840,11 @@ impl LandBattleInput<'_, '_> {
 
     fn act_at(&mut self, target: TacticalHex) {
         let previous = selected_position(self.session.game());
-        if let Ok((_, progress)) = self.session.act(|player| player.army_action_at(target)) {
+        let options = self.navigation.turn_options();
+        if let Ok((_, progress)) = self
+            .session
+            .act(|player| player.army_action_at(target, options))
+        {
             self.present(previous, progress);
         }
     }
@@ -852,7 +859,7 @@ impl LandBattleInput<'_, '_> {
             &mut self.timeline,
             progress,
             &mut self.navigation,
-            &mut self.session,
+            &self.session,
             &mut self.music,
         );
     }

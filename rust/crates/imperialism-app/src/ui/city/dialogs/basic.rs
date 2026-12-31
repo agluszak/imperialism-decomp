@@ -244,6 +244,7 @@ pub(in crate::ui::city) fn render_population(
 #[test]
 #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
 fn food_slider_keeps_its_opening_scale_when_power_changes() -> anyhow::Result<()> {
+    use crate::ui::session::GameActions;
     use crate::ui::test_support;
     use crate::ui::widgets::AmountBarParts;
     let mut parts = test_support::beginning_of_game_parts();
@@ -270,9 +271,9 @@ fn food_slider_keeps_its_opening_scale_when_power_changes() -> anyhow::Result<()
     let width = world.get::<Node>(bar.fill).unwrap().width;
     assert!(matches!(width, Val::Px(value) if value > 0.0));
     assert_eq!(
-        world.resource_mut::<GameSession>().edit(|game| game
-            .adjust_city_order(nation, CityOrderId::PowerPlant, 6)
-            .into_inner()),
+        world
+            .resource_mut::<GameSession>()
+            .act(|player| player.adjust_city_order(nation, CityOrderId::PowerPlant, 6)),
         Ok(())
     );
     app.update();

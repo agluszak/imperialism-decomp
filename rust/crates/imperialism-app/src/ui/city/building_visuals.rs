@@ -724,6 +724,7 @@ pub(super) fn render_city_buildings(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::session::GameActions;
     use imperialism_formats::DibPalette;
 
     #[test]
@@ -899,9 +900,9 @@ mod tests {
         ));
         assert!(!world.get::<InheritedVisibility>(power).unwrap().get());
         assert_eq!(
-            world.resource_mut::<GameSession>().edit(|game| game
-                .adjust_city_order(nation, CityOrderId::PowerPlant, 6)
-                .into_inner()),
+            world
+                .resource_mut::<GameSession>()
+                .act(|player| player.adjust_city_order(nation, CityOrderId::PowerPlant, 6)),
             Ok(())
         );
         app.update();

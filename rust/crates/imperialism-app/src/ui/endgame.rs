@@ -155,7 +155,7 @@ fn finish_opening_cinematic(session: Option<ResMut<GameSession>>, mut navigation
         navigation.next.set(AppState::MainMenu);
         return;
     };
-    navigation.advance(&mut session, GameState::close_opening_cinematic);
+    navigation.answer(&mut session, TurnAnswer::CloseCinematic);
 }
 
 fn spawn_game_score(mut commands: Commands) {
@@ -245,7 +245,7 @@ fn difficulty_multiplier(tenths: i32) -> String {
 }
 
 fn on_game_score_close(_: On<ScreenAction>, turn: TurnResponse) {
-    turn.answer(GameState::close_game_score);
+    turn.answer(TurnAnswer::CloseGameScore);
 }
 
 fn persist_high_score(path: &std::path::Path, score: i32, name: &str) -> Result<(), SaveFileError> {

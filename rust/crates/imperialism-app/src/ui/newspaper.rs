@@ -5,12 +5,12 @@ use super::game_shell::bind_report_navigation;
 use super::generated;
 use super::input::ScreenAction;
 use super::retail::{RetailTextAssets, absolute_node};
-use super::session::{GameSession, TurnResponse};
+use super::session::{GameSession, TurnResponse, player_map};
 use crate::AppState;
 use crate::media::RetailAudioAssets;
 use bevy::prelude::*;
 use bevy::ui_widgets::ScrollArea;
-use imperialism_core::{GameState, MajorNationId, NewsArgument, NewsPage};
+use imperialism_core::{GameState, MajorNationId, NewsArgument, NewsPage, TurnAnswer};
 use imperialism_formats::{RetailTextStylePreset, SoundId};
 use std::borrow::Cow;
 
@@ -190,21 +190,18 @@ fn join_names<'a>(
     list
 }
 
-fn close_newspaper(
-    _: On<ScreenAction>,
-    mut commands: Commands,
-    preferences: Res<super::GamePreferences>,
-    turn: TurnResponse,
-) {
-    turn.close_report(|game| {
-        super::turn_messages::queue_land_sales(&mut commands, game.pending_land_sales());
-        game.close_newspaper(preferences.music_volume() != 0)
-    });
+fn close_newspaper(_: On<ScreenAction>, mut commands: Commands, turn: TurnResponse) {
+    // A back issue opened from the map leaves the turn alone.
+    if player_map(turn.game()).is_none() {
+        super::turn_messages::queue_land_sales(&mut commands, turn.game().pending_land_sales());
+    }
+    turn.close_report(TurnAnswer::CloseNewspaper);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::test_support::OPTIONS;
     use crate::ui::{self, session::Briefings, test_support};
     use crate::ui::{game_shell::GameNavigation, input::bind_screen_action};
 
@@ -349,7 +346,7 @@ mod tests {
             Difficulty::Normal,
             turn.active_nation,
         );
-        parts.continuation = TurnContinuation::Newspaper { advice: None };
+        parts.continuation = TurnContinuation::Newspaper { advice: Vec::new() };
         parts.news.rewards = vec![
             TurnReward::ShipyardIronworkingUpgrade,
             TurnReward::RailyardExpansion,
@@ -385,7 +382,12 @@ mod tests {
         app.update();
         assert_ne!(app.world().resource::<Briefings>().0, history);
         let music = app.world().resource::<ui::GamePreferences>().music_volume() != 0;
-        expected.close_newspaper(music);
+        expected
+            .answer(
+                TurnAnswer::CloseNewspaper,
+                imperialism_core::TurnOptions { music, ..OPTIONS },
+            )
+            .unwrap();
         for entity in [end, end, help] {
             app.world_mut().trigger(Activate { entity });
         }

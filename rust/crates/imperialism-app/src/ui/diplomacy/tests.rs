@@ -6,6 +6,7 @@ use super::map::{
 use super::orders::{DiplomacyNotice, spawn_diplomacy_notice};
 use super::panel::DiplomacyPanelContent;
 use super::*;
+use crate::ui::test_support::OPTIONS;
 use bevy::ui_widgets::ValueChange;
 use indexmap::IndexMap;
 
@@ -216,7 +217,10 @@ fn alliance_offers(count: usize) -> GameState {
         major.economy.diplomacy_policy_by_nation[player.nation()] = Some(DiplomacyPolicy::Alliance);
     });
     let mut state = GameState::from_parts(parts);
-    let TurnStop::DiplomacyOffer = state.finish_player_orders(true) else {
+    let TurnStop::DiplomacyOffer = state
+        .answer(imperialism_core::TurnAnswer::EndOrders, OPTIONS)
+        .unwrap()
+    else {
         panic!("alliance offer must stop for the diplomacy-offer dialog");
     };
     state
@@ -248,7 +252,10 @@ fn war_join_state() -> GameState {
     }
     let mut state = GameState::from_parts(parts);
     state.set_country_status(minor, CountryStatus::Independent);
-    let TurnStop::DiplomacyWarJoin = state.finish_player_orders(true) else {
+    let TurnStop::DiplomacyWarJoin = state
+        .answer(imperialism_core::TurnAnswer::EndOrders, OPTIONS)
+        .unwrap()
+    else {
         panic!("declare-war on the favorite's minor must stop for the war-join dialog");
     };
     state
@@ -571,7 +578,12 @@ fn loaded_unilateral_order_keeps_an_empty_sheet_and_resumes_at_the_next_offer() 
             .map(|policy| DiplomacyProposal { source, policy })
             .into();
     let mut state = GameState::from_parts(parts);
-    assert_eq!(state.finish_player_orders(true), TurnStop::DiplomacyOffer);
+    assert_eq!(
+        state
+            .answer(imperialism_core::TurnAnswer::EndOrders, OPTIONS)
+            .unwrap(),
+        TurnStop::DiplomacyOffer
+    );
     let (mut app, _) = diplomacy_app(state)?;
     let mut letters = app.world_mut().query::<(&DiplomacyLetter, &Text)>();
     let (letter, text) = letters.single(app.world())?;
@@ -600,7 +612,12 @@ fn only_a_displayed_letter_can_be_answered() -> anyhow::Result<()> {
         );
     }
     assert_eq!(
-        expected.answer_diplomacy_prompt(true),
+        expected
+            .answer(
+                imperialism_core::TurnAnswer::Diplomacy { accept: true },
+                OPTIONS
+            )
+            .unwrap(),
         TurnStop::DiplomacyOffer
     );
     let info = controls(&mut app).inft;
@@ -621,7 +638,12 @@ fn only_a_displayed_letter_can_be_answered() -> anyhow::Result<()> {
     let (letter, text) = letters.single(app.world())?;
     assert_eq!((letter.accept, letter.reject), (accept, reject));
     assert_ne!(text.0, first);
-    expected.answer_diplomacy_prompt(false);
+    expected
+        .answer(
+            imperialism_core::TurnAnswer::Diplomacy { accept: false },
+            OPTIONS,
+        )
+        .unwrap();
     activate(&mut app, reject);
     assert!(*app.world().resource::<GameSession>().game() == expected);
     Ok(())
@@ -1037,7 +1059,12 @@ fn browse_information_and_council_then_return_to_the_same_offer() -> anyhow::Res
     assert_eq!(screen(&app).topic(), DiplomacyTopic::Offers);
     assert_eq!(screen(&app).framed_nation, prompt.nation.nation());
     assert!(*app.world().resource::<GameSession>().game() == expected);
-    expected.answer_diplomacy_prompt(true);
+    expected
+        .answer(
+            imperialism_core::TurnAnswer::Diplomacy { accept: true },
+            OPTIONS,
+        )
+        .unwrap();
     press_key(&mut app, window, KeyCode::NumpadEnter);
     assert!(*app.world().resource::<GameSession>().game() == expected);
     Ok(())
@@ -1048,7 +1075,12 @@ fn browse_information_and_council_then_return_to_the_same_offer() -> anyhow::Res
 fn escape_rejects_an_incoming_war_join() -> anyhow::Result<()> {
     let (mut app, window) = diplomacy_app(war_join_state())?;
     let mut expected = app.world().resource::<GameSession>().game().clone();
-    expected.answer_diplomacy_prompt(false);
+    expected
+        .answer(
+            imperialism_core::TurnAnswer::Diplomacy { accept: false },
+            OPTIONS,
+        )
+        .unwrap();
     press_key(&mut app, window, KeyCode::Escape);
     assert!(*app.world().resource::<GameSession>().game() == expected);
     Ok(())

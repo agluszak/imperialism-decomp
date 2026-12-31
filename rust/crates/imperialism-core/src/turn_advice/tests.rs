@@ -1,17 +1,9 @@
 use super::*;
+use crate::test_support::WITHOUT_MUSIC;
 use crate::test_support::game_state;
 
 const PLAYER: MajorNationId = MajorNationId::new(0);
 const RIVAL: MajorNationId = MajorNationId::new(2);
-
-/// The messages of a new edition of the same turn.
-fn delivered(game: &mut GameState) -> Vec<TurnAdvice> {
-    if let TurnContinuation::Newspaper { advice } = &mut game.continuation {
-        *advice = None;
-    }
-    game.deliver_newspaper(true);
-    game.newspaper_advice().to_vec()
-}
 
 #[test]
 fn visits_accumulate_once_and_suppress_only_their_own_warnings() {
@@ -190,8 +182,6 @@ fn oil_requires_a_global_unlock_then_distinguishes_absent_and_undersized_refiner
 fn capability_reminder_checks_the_latest_unlock_every_fifth_turn() {
     use TechnologyResearchStatus::*;
     let mut game = game_state();
-    game.turn.phase = PhaseCode::RETURN_TO_MAP;
-    game.continuation = TurnContinuation::Newspaper { advice: None };
     for (tick, status, shown) in [
         (4, NotStarted, false),
         (5, NotStarted, true),
@@ -204,18 +194,17 @@ fn capability_reminder_checks_the_latest_unlock_every_fifth_turn() {
         game.technology.research_status_by_nation[PLAYER][game.technology.latest_global_unlock] =
             status;
         assert_eq!(
-            delivered(&mut game).contains(&TurnAdvice::TechnologyReminder),
+            game.choose_newspaper_advice(true)
+                .contains(&TurnAdvice::TechnologyReminder),
             shown
         );
     }
 }
 
 #[test]
-fn an_edition_draws_its_messages_once_and_only_when_alerts_are_enabled() {
+fn the_ministers_draw_from_the_random_stream_only_when_alerts_are_enabled() {
     let minor = MinorNationId::new(7);
     let mut game = game_state();
-    game.turn.phase = PhaseCode::RETURN_TO_MAP;
-    game.continuation = TurnContinuation::Newspaper { advice: None };
     // Every great power ties, so finding the favorite takes a random draw.
     for id in MajorNationId::all() {
         game.diplomacy.standings[minor.nation()][id.nation()] = 1;
@@ -225,19 +214,11 @@ fn an_edition_draws_its_messages_once_and_only_when_alerts_are_enabled() {
         code: 0x13a,
     }];
 
-    let mut silent = game.clone();
-    silent.deliver_newspaper(false);
-    assert_eq!(silent.newspaper_advice(), &[]);
-    assert_eq!(silent.rng, game.rng);
-
     let before = game.rng;
-    game.deliver_newspaper(true);
+    assert_eq!(game.choose_newspaper_advice(false), []);
+    assert_eq!(game.rng, before);
+    game.choose_newspaper_advice(true);
     assert_ne!(game.rng, before);
-    let delivered = game.clone();
-    game.deliver_newspaper(true);
-    silent.deliver_newspaper(true);
-    assert_eq!(game, delivered);
-    assert_eq!(silent.rng, before);
 }
 
 #[test]
@@ -267,17 +248,12 @@ fn newspaper_orders_reports_and_suppresses_reminders_after_two_warnings() {
     ];
     game.nations.major_mut(PLAYER).city.food_substitution_count = 1;
     let rng = game.rng;
-    assert!(delivered(&mut game).is_empty());
-    game.turn.phase = PhaseCode::RETURN_TO_MAP;
-    // A resume phase alone does not mean the newspaper was dispatched.
-    assert!(delivered(&mut game).is_empty());
-    game.continuation = TurnContinuation::Newspaper { advice: None };
     game.turn.turn_cooldown_defer_counter = 1;
-    assert!(delivered(&mut game).is_empty());
+    assert!(game.choose_newspaper_advice(true).is_empty());
     assert_eq!(game.rng, rng);
     game.turn.turn_cooldown_defer_counter = 0;
     assert_eq!(
-        delivered(&mut game),
+        game.choose_newspaper_advice(true),
         vec![
             LostTrade {
                 minor,
@@ -293,7 +269,7 @@ fn newspaper_orders_reports_and_suppresses_reminders_after_two_warnings() {
     );
     game.pending.nations[PLAYER].turn_events.drain(0..2);
     assert_eq!(
-        delivered(&mut game),
+        game.choose_newspaper_advice(true),
         vec![WarDeclared(RIVAL.nation()), FoodSubstitution]
     );
     game.nations
@@ -301,7 +277,7 @@ fn newspaper_orders_reports_and_suppresses_reminders_after_two_warnings() {
         .city
         .starvation_population_loss = 1;
     assert_eq!(
-        delivered(&mut game),
+        game.choose_newspaper_advice(true),
         vec![WarDeclared(RIVAL.nation()), TechnologyReminder]
     );
 }
@@ -348,8 +324,6 @@ fn wartime_reports_list_only_exposed_places_and_do_not_count_toward_reminder_lim
     use TurnAdvice::*;
     let mut game = game_state();
     game.turn.economic_turn = 10;
-    game.turn.phase = PhaseCode::RETURN_TO_MAP;
-    game.continuation = TurnContinuation::Newspaper { advice: None };
     game.technology.research_status_by_nation[PLAYER][game.technology.latest_global_unlock] =
         TechnologyResearchStatus::NotStarted;
     let tile = TileId::new(1);
@@ -372,11 +346,11 @@ fn wartime_reports_list_only_exposed_places_and_do_not_count_toward_reminder_lim
         game.insert_ship(frigate(RIVAL.nation(), OceanZoneId::new(id)));
     }
     game.insert_ship(frigate(PLAYER.nation(), OceanZoneId::new(1)));
-    assert_eq!(delivered(&mut game), vec![TechnologyReminder]);
+    assert_eq!(game.choose_newspaper_advice(true), vec![TechnologyReminder]);
     game.diplomacy.relationships[PLAYER.nation()][RIVAL.nation()] = DiplomaticRelationship::War;
     game.diplomacy.relationships[RIVAL.nation()][PLAYER.nation()] = DiplomaticRelationship::War;
     assert_eq!(
-        delivered(&mut game),
+        game.choose_newspaper_advice(true),
         vec![
             UndefendedCoast(vec![OceanZoneId::new(2), OceanZoneId::new(0)]),
             DisconnectedTowns(vec![province]),
@@ -389,7 +363,7 @@ fn wartime_reports_list_only_exposed_places_and_do_not_count_toward_reminder_lim
 fn sale_events_are_available_in_order_until_the_newspaper_closes() {
     let mut game = game_state();
     game.turn.phase = PhaseCode::RETURN_TO_MAP;
-    game.continuation = TurnContinuation::Newspaper { advice: None };
+    game.continuation = TurnContinuation::Newspaper { advice: Vec::new() };
     let sales = [3487, 991].map(|tile| LandSale {
         tile: TileId::new(tile),
         nation: NationId::new(5),
@@ -400,6 +374,7 @@ fn sale_events_are_available_in_order_until_the_newspaper_closes() {
             .push(TurnStartEvent::land_sale(sale));
     }
     assert!(game.pending_land_sales().eq(sales));
-    game.close_newspaper(false);
+    game.answer(crate::TurnAnswer::CloseNewspaper, WITHOUT_MUSIC)
+        .unwrap();
     assert_eq!(game.pending_land_sales().count(), 0);
 }

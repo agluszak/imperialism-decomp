@@ -4,9 +4,18 @@ use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyCode, KeyboardInput};
 use bevy::input_focus::FocusedInput;
 use bevy::prelude::{App, Children, Entity, World};
-use imperialism_core::{GameState, GameStateParts, RetailCrtRng, RetailLcg, RngState, TileId};
+use imperialism_core::{
+    GameState, GameStateParts, RetailCrtRng, RetailLcg, RngState, TileId, TurnOptions,
+};
 use imperialism_formats::{LegacySaveV62, RetailAssets};
 use std::sync::LazyLock;
+
+/// The default preferences, with the player's land battles.
+pub const OPTIONS: TurnOptions = TurnOptions {
+    alerts: true,
+    tactical_battles: true,
+    music: true,
+};
 
 pub const BEGINNING_OF_GAME: &[u8] =
     include_bytes!("../../../../../fixtures/retail/beginning_of_game.imp");
