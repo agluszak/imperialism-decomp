@@ -454,9 +454,13 @@ mod tests {
             let mut parts = test_support::beginning_of_game_parts();
             parts.continuation = TurnContinuation::CouncilOfGovernors(stage);
             let mut app = App::new();
-            app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
-                .init_resource::<crate::ui::GamePreferences>()
-                .insert_state(AppState::CouncilOfGovernors);
+            app.add_plugins((
+                MinimalPlugins,
+                bevy::state::app::StatesPlugin,
+                ui::GameSessionPlugin,
+            ))
+            .init_resource::<crate::ui::GamePreferences>()
+            .insert_state(AppState::CouncilOfGovernors);
             ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
             let entity = app
                 .world_mut()

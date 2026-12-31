@@ -87,6 +87,20 @@ bind a view take `Res<GameSession>`. If entry to a screen must first change the
 game, do it in a separate system ordered before them, as Trade, Diplomacy and
 the battle reports do.
 
+Give state the lifetime of its owner:
+
+- The process owns preferences, the catalog, retail assets, audio, and the few
+  values retail itself never resets. Say so on the type, as `LastCityAdvice`
+  and `AlternateInteriorMinister` do.
+- A game owns `GameSession`, `StrategicView`, `CityWindows` and `Briefings`.
+  `install_session` replaces all of them. Entering the main menu ends them,
+  after the last screen has closed.
+- A screen owns its entities, with their view components, and any resource it
+  removes on exit.
+
+`Local` lasts for the process, so keep only caches, scratch buffers and
+animation phases there. Nothing in it may decide what a later game shows.
+
 Request `World` only where Bevy requires it, such as `FromWorld`. Work that
 needs other resources after an observer or a dialog runs as an ordinary system
 through `run_system_cached_with`. New, loaded and scenario games are all

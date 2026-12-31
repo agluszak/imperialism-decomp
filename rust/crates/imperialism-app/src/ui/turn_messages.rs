@@ -25,7 +25,8 @@ pub(crate) struct TurnMessagesPlugin;
 
 impl Plugin for TurnMessagesPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(OnEnter(AppState::Newspaper), queue_newspaper)
+        app.init_resource::<LastCityAdvice>()
+            .add_systems(OnEnter(AppState::Newspaper), queue_newspaper)
             .add_systems(OnEnter(AppState::City), queue_city_advice)
             .add_systems(OnEnter(AppState::DebtNotice), show_debt_notice)
             .add_systems(
@@ -123,19 +124,24 @@ pub(super) fn queue_land_sales(commands: &mut Commands, sales: impl Iterator<Ite
     commands.run_system_cached_with(append_map_notices, sales.map(Notice::LandSale).collect());
 }
 
+/// The last turn with city advice, across every game of the process. Retail
+/// keeps it at 0x6a31bc, and only HandlePostDispatchTurnStateEventUpdates
+/// touches it. A later game gets no advice until it passes this turn.
+#[derive(Resource, Default)]
+struct LastCityAdvice(i32);
+
 fn queue_city_advice(
     mut commands: Commands,
     session: Res<GameSession>,
     preferences: Res<GamePreferences>,
-    mut last_shown: Local<i32>,
+    mut last_shown: ResMut<LastCityAdvice>,
 ) {
-    // The global advisory tick advances only after a successful comparison.
     let tick = session.game().turn().economic_turn;
     if preferences.turn_alerts_enabled()
-        && *last_shown < tick
+        && last_shown.0 < tick
         && let Some(message) = session.game().city_advice()
     {
-        *last_shown = tick;
+        last_shown.0 = tick;
         PendingTurnMessages {
             notices: VecDeque::from([Notice::Advice(message)]),
             ..default()

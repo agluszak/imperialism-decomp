@@ -12,6 +12,17 @@ use imperialism_core::{
 use imperialism_formats::{CityWindowLayout, HelpIndex, LoadedGame};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// The game ends on reaching the main menu, after its last screen has closed.
+pub(crate) struct GameSessionPlugin;
+
+impl Plugin for GameSessionPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(OnEnter(AppState::MainMenu), |mut commands: Commands| {
+            remove_game_session(&mut commands);
+        });
+    }
+}
+
 /// Only live setup draws a fresh seed. Core operations accept an explicit
 /// value so replay, fixtures and saved game restores remain deterministic.
 pub(super) fn clock_seed() -> u32 {
@@ -318,10 +329,6 @@ impl TurnNavigation<'_, '_> {
     /// tearing down the current screen if the next prompt uses the same scene.
     pub(super) fn enter(&mut self, screen: AppState) {
         match screen {
-            AppState::MainMenu => {
-                remove_game_session(&mut self.commands);
-                self.next.set(screen);
-            }
             AppState::StrategicMap
             | AppState::Diplomacy
             | AppState::CouncilOfGovernors
@@ -364,5 +371,91 @@ pub(super) const fn next_prompt(screen: AppState) -> OnTransition<AppState> {
     OnTransition {
         exited: screen,
         entered: screen,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_support;
+    use super::*;
+    use imperialism_core::CityFacilitySlot;
+    use imperialism_formats::{CityWindowPosition, SavedSettings};
+
+    fn saved_game(economic_turn: i32, origin: u16) -> LoadedGame {
+        let mut parts = test_support::beginning_of_game_parts();
+        parts.turn.economic_turn = economic_turn;
+        let mut city_windows = CityWindowLayout::default();
+        city_windows[MajorNationId::new(0)][CityFacilitySlot::Shipyard] =
+            Some(CityWindowPosition {
+                left: origin as i16,
+                top: 0,
+            });
+        let mut help_index = HelpIndex::default();
+        help_index.mark_shown(0x1a0a, parts.turn.active_nation);
+        LoadedGame {
+            settings: SavedSettings::default(),
+            game: GameState::from_parts(parts),
+            map_view_origin: TileId::new(origin),
+            city_windows,
+            help_index,
+        }
+    }
+
+    type SessionState = (
+        Option<GameState>,
+        Option<StrategicView>,
+        Option<CityWindowLayout>,
+        HelpIndex,
+    );
+
+    /// The game and its presentation after entering a screen.
+    fn enter(app: &mut App, screen: AppState) -> SessionState {
+        app.world_mut()
+            .run_system_cached_with(
+                |In(screen): In<AppState>, mut navigation: TurnNavigation| {
+                    navigation.enter(screen);
+                },
+                screen,
+            )
+            .unwrap();
+        app.update();
+        app.update();
+        let world = app.world_mut();
+        assert_eq!(*world.resource::<State<AppState>>().get(), screen);
+        let mut owned = world.query::<&DespawnOnExit<AppState>>();
+        assert!(owned.iter(world).all(|owner| owner.0 == screen));
+        (
+            world.get_resource::<GameSession>().map(|s| s.game.clone()),
+            world.get_resource::<StrategicView>().copied(),
+            world.get_resource::<CityWindows>().map(|windows| windows.0),
+            world.resource::<Briefings>().0.clone(),
+        )
+    }
+
+    fn play(app: &mut App, saved: LoadedGame) -> [SessionState; 2] {
+        app.world_mut()
+            .run_system_cached_with(restore_game, saved)
+            .unwrap();
+        [AppState::StrategicMap, AppState::City].map(|screen| enter(app, screen))
+    }
+
+    #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn a_second_game_starts_as_it_would_in_a_new_process() -> anyhow::Result<()> {
+        let saves = tempfile::tempdir()?;
+        let mut fresh = test_support::game_app(saves.path().to_owned())?;
+        let expected = play(&mut fresh, saved_game(3, 900));
+        let mut app = test_support::game_app(saves.path().to_owned())?;
+        let first = play(&mut app, saved_game(12, 700));
+        assert!(first != expected);
+        // Load over a running game, then again after leaving for the menu.
+        assert!(play(&mut app, saved_game(3, 900)) == expected);
+        play(&mut app, saved_game(12, 700));
+        assert_eq!(
+            enter(&mut app, AppState::MainMenu),
+            (None, None, None, HelpIndex::default())
+        );
+        assert!(play(&mut app, saved_game(3, 900)) == expected);
+        Ok(())
     }
 }
