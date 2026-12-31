@@ -177,7 +177,7 @@ fn battle_fixture(
 
 fn test_app(state: GameState) -> App {
     let mut app = App::new();
-    let mut preferences = super::super::preferences::GamePreferences::default();
+    let mut preferences = crate::ui::preferences::GamePreferences::default();
     preferences.set_tactical_battles_enabled(true);
     app.add_plugins(MinimalPlugins)
         .add_plugins(StatesPlugin)
