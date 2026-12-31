@@ -17,7 +17,7 @@ use super::input::{
 use super::linger::{Minister, MinisterHeading, bind_linger_dialog, open_linger_dialog};
 use super::retail::resources::ResourceKindRetailResources;
 use super::retail::{RetailTextAssets, SceneParts, absolute_node};
-use super::session::{GameOrders, TurnResponse, game_or_view_changed, next_prompt};
+use super::session::{GameActions, TurnResponse, game_or_view_changed, next_prompt};
 use super::window::DialogChoice;
 use crate::AppState;
 use crate::RetailAssetsResource;

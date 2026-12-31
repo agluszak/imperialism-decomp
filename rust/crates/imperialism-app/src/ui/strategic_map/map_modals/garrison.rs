@@ -1,7 +1,7 @@
 use super::*;
 use crate::ui::generated;
 use crate::ui::retail::SceneParts;
-use crate::ui::session::GameOrders;
+use crate::ui::session::GameActions;
 use crate::ui::{GamePreferences, hover_help::HoverHelpText};
 use bevy::input_focus::AutoFocus;
 use bevy::text::EditableText;
@@ -86,13 +86,14 @@ pub(super) fn bind_garrison(
                     |root| (root, province),
                 );
             } else {
-                session.edit(|game| dismiss_units(&mut commands, game, province));
+                dismiss_units(&mut commands, &mut session, province);
             }
         },
     );
 }
 
-fn dismiss_units(commands: &mut Commands, game: &mut GameState, province: ProvinceId) {
+fn dismiss_units(commands: &mut Commands, session: &mut ResMut<GameSession>, province: ProvinceId) {
+    let game = session.game();
     // TGarrisonView::Close changes the minister portrait only when this specific
     // unit is actually dismissed in the capital, including with alerts disabled.
     let player = game.turn().active_nation;
@@ -104,7 +105,7 @@ fn dismiss_units(commands: &mut Commands, game: &mut GameState, province: Provin
     {
         commands.insert_resource(crate::ui::linger::AlternateInteriorMinister);
     }
-    game.dismiss_garrison_units(province);
+    session.act(|player| player.dismiss_garrison_units(province));
 }
 
 // TArmyUnitLine::InstallViews creates the controls for each stationed unit.
@@ -137,7 +138,7 @@ fn bind_unit(
             parent,
             portrait,
             move |press: On<ScreenAction>, mut session: ResMut<GameSession>| {
-                let _ = session.order(|game| game.toggle_garrison_unit_ready(unit, press.ctrl));
+                let _ = session.act(|player| player.toggle_garrison_unit_ready(unit, press.ctrl));
             },
         );
     }
@@ -280,8 +281,8 @@ pub(super) fn spawn_upgrade(
               assets: Res<crate::RetailAssetsResource>,
               mut lines: Query<&mut UnitLine>| {
             let upgrade = match book {
-                ArmyBook::Garrison => session.order(|game| game.upgrade_garrison_unit(unit)),
-                ArmyBook::National => session.order(|game| game.upgrade_army_roster_unit(unit)),
+                ArmyBook::Garrison => session.act(|player| player.upgrade_garrison_unit(unit)),
+                ArmyBook::National => session.act(|player| player.upgrade_army_roster_unit(unit)),
             };
             if upgrade.is_ok() {
                 // TArmyUnitView resets the checked frame to +64 on upgrade.
@@ -391,9 +392,11 @@ fn bind_rename(
               mut session: ResMut<GameSession>| {
             let value = fields.get(name).expect("unit name").value().to_string();
             let _ = match target {
-                NameTarget::Unit(id) => session.order(|game| game.rename_garrison_unit(id, &value)),
+                NameTarget::Unit(id) => {
+                    session.act(|player| player.rename_garrison_unit(id, &value))
+                }
                 NameTarget::Ship(force, ship) => {
-                    session.order(|game| game.rename_task_force_ship(force, ship, &value))
+                    session.act(|player| player.rename_task_force_ship(force, ship, &value))
                 }
             };
         },
@@ -412,7 +415,7 @@ fn bind_dismissal(
     linger.set_confirmation_body(&mut commands, &assets, body);
     commands.entity(linger.okay).observe(
         move |_: On<DialogChoice>, mut commands: Commands, mut session: ResMut<GameSession>| {
-            session.edit(|game| dismiss_units(&mut commands, game, province));
+            dismiss_units(&mut commands, &mut session, province);
         },
     );
 }

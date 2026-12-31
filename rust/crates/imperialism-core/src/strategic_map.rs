@@ -92,21 +92,21 @@ impl GameState {
             Action::Navy(action) => self.apply_navy_map_action(tile, selection.navy(), action),
             Action::Civilian(CivilianTileAction::SelectUnit(unit)) => {
                 self.activate_civilian_selection(unit);
-                Change::Changed(Click::SelectCivilian(Some(unit)))
+                Change::changed(Click::SelectCivilian(Some(unit)))
             }
             Action::Civilian(CivilianTileAction::ShowOrderReport(unit)) => {
-                Change::Unchanged(Click::CivilianReport(unit))
+                Change::unchanged(Click::CivilianReport(unit))
             }
             Action::Civilian(action) => {
                 let Some(unit) = selection.civilian() else {
-                    return Change::Unchanged(Click::Ignored);
+                    return Change::unchanged(Click::Ignored);
                 };
                 if self.civilian_unit(unit).is_none() {
-                    return Change::Unchanged(Click::SelectCivilian(None));
+                    return Change::unchanged(Click::SelectCivilian(None));
                 }
                 match self.apply_civilian_order(unit, tile, action) {
-                    Ok(()) => Change::Changed(Click::CivilianOrderIssued(action)),
-                    Err(reason) => Change::Unchanged(Click::CivilianOrderRejected(unit, reason)),
+                    Ok(()) => Change::changed(Click::CivilianOrderIssued(action)),
+                    Err(reason) => Change::unchanged(Click::CivilianOrderRejected(unit, reason)),
                 }
             }
         }

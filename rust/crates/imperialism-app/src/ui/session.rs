@@ -5,7 +5,7 @@ use bevy::ecs::query::QueryFilter;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use imperialism_core::{
-    Change, GameData, GameState, MajorNationId, PhaseCode, Refusal, TileId, TurnStop,
+    Change, GameData, GameState, MajorNationId, PhaseCode, PlayerActions, TileId, TurnStop,
     capital_selection_view_origin, enter_strategic_map_without_capital_selection,
     requires_capital_site_selection,
 };
@@ -37,8 +37,8 @@ pub(super) fn clock_seed() -> u32 {
 pub(crate) struct GameCatalog(pub GameData);
 
 /// Authoritative in-memory game owned by the running Bevy app. Screens redraw
-/// when its change tick moves, so the state can only be written through `edit`
-/// and [`GameOrders`], which decide whether it does.
+/// when its change tick moves, so the state can only be written through
+/// [`GameActions`] and [`TurnNavigation`], which decide whether it does.
 #[derive(Resource, Debug, PartialEq)]
 pub(crate) struct GameSession {
     game: GameState,
@@ -56,44 +56,28 @@ pub(super) fn game_or_view_changed<F: QueryFilter + 'static>(
     session.is_some_and(|session| session.is_changed()) || !views.is_empty()
 }
 
-pub(super) trait GameOrders {
-    /// Issue an order that leaves the game alone when core refuses it. An
-    /// operation whose error is not a [`Refusal`] goes through `apply`.
-    fn order<T, E: Refusal>(
-        &mut self,
-        order: impl FnOnce(&mut GameState) -> Result<T, E>,
-    ) -> Result<T, E>;
-
-    /// Run an operation that reports for itself whether it changed the game.
-    fn apply<T>(&mut self, operation: impl FnOnce(&mut GameState) -> Change<T>) -> T;
+pub(super) trait GameActions {
+    /// Perform one action of the player or the current screen. Core reports
+    /// whether the game changed, and only a change redraws the screen.
+    fn act<T>(&mut self, action: impl FnOnce(PlayerActions<'_>) -> Change<T>) -> T;
 
     /// Animations draw from a random stream that they share with the simulation.
     /// This changes nothing that a screen displays.
     fn next_civilian_animation_rand(&mut self) -> i32;
 }
 
-impl<S: DetectChangesMut<Inner = GameSession>> GameOrders for S {
-    fn order<T, E: Refusal>(
-        &mut self,
-        order: impl FnOnce(&mut GameState) -> Result<T, E>,
-    ) -> Result<T, E> {
-        self.apply(|game| match order(game) {
-            Ok(value) => Change::Changed(Ok(value)),
-            Err(refusal) => Change::Unchanged(Err(refusal)),
-        })
-    }
-
-    fn apply<T>(&mut self, operation: impl FnOnce(&mut GameState) -> Change<T>) -> T {
+impl<S: DetectChangesMut<Inner = GameSession>> GameActions for S {
+    fn act<T>(&mut self, action: impl FnOnce(PlayerActions<'_>) -> Change<T>) -> T {
         let game = &mut self.bypass_change_detection().game;
         #[cfg(test)]
         let before = game.clone();
-        let change = operation(game);
+        let change = action(game.player_action());
         #[cfg(test)]
         assert!(
-            matches!(change, Change::Changed(_)) || *game == before,
-            "an operation changed the game without reporting it"
+            change.is_changed() || *game == before,
+            "an action changed the game without reporting it"
         );
-        if matches!(change, Change::Changed(_)) {
+        if change.is_changed() {
             self.set_changed();
         }
         change.into_inner()
@@ -133,7 +117,8 @@ impl GameSession {
         &self.game
     }
 
-    /// Advance the game with an operation that always takes effect.
+    /// Arrange a test with an operation that no screen offers.
+    #[cfg(test)]
     pub(crate) fn edit<T>(&mut self, edit: impl FnOnce(&mut GameState) -> T) -> T {
         edit(&mut self.game)
     }
@@ -239,10 +224,7 @@ impl TurnResponse<'_, '_> {
         if self.navigation.transition_pending() {
             return;
         }
-        self.session.edit(|game| {
-            let stop = action(game);
-            self.navigation.apply(game, stop);
-        });
+        self.navigation.advance(&mut self.session, action);
     }
 
     pub(super) fn close_report(mut self, resume: impl FnOnce(&mut GameState) -> TurnStop) {
@@ -282,21 +264,37 @@ impl TurnNavigation<'_, '_> {
             capital_selection_view_origin(game.map(), nation)
         } else {
             let stop = enter_strategic_map_without_capital_selection(&mut game, nation);
-            self.apply(&mut game, stop);
+            let stop = self.resolve_game(&mut game, stop);
+            self.present(stop);
             TileId::new(1)
         };
         self.commands
             .run_system_cached_with(new_session, (game, origin));
     }
 
-    pub(super) fn apply(&mut self, game: &mut GameState, stop: TurnStop) {
-        let stop = self.resolve(game, stop);
+    /// Resume the turn and go where it stops next.
+    pub(super) fn advance(
+        &mut self,
+        session: &mut GameSession,
+        resume: impl FnOnce(&mut GameState) -> TurnStop,
+    ) {
+        let stop = resume(&mut session.game);
+        self.follow(session, stop);
+    }
+
+    /// Go where the turn stopped.
+    pub(super) fn follow(&mut self, session: &mut GameSession, stop: TurnStop) {
+        let stop = self.resolve(session, stop);
         self.present(stop);
     }
 
     /// Fight the battles that the player does not watch, and choose the messages
     /// of a new edition. Its screen only displays them.
-    pub(super) fn resolve(&self, game: &mut GameState, stop: TurnStop) -> TurnStop {
+    pub(super) fn resolve(&self, session: &mut GameSession, stop: TurnStop) -> TurnStop {
+        self.resolve_game(&mut session.game, stop)
+    }
+
+    fn resolve_game(&self, game: &mut GameState, stop: TurnStop) -> TurnStop {
         let stop =
             game.apply_land_battle_watch_policy(stop, self.preferences.tactical_battles_enabled());
         game.deliver_newspaper(self.preferences.turn_alerts_enabled());
@@ -391,13 +389,13 @@ mod tests {
             let limit = session.game().city_order_limit(nation, recruits);
             assert_ne!(limit.constraint, ProductionConstraint::Resources);
             let result =
-                session.apply(|game| game.set_city_order_quantity(nation, recruits, i16::MAX));
+                session.act(|player| player.set_city_order_quantity(nation, recruits, i16::MAX));
             assert_eq!(result, Err(limit));
         };
         assert!(changes(&reject));
         assert!(!changes(&reject));
         assert!(changes(&|session| {
-            let result = session.apply(|game| game.set_city_order_quantity(nation, recruits, 0));
+            let result = session.act(|player| player.set_city_order_quantity(nation, recruits, 0));
             assert_eq!(result, Ok(()));
         }));
 
@@ -405,7 +403,7 @@ mod tests {
         assert!(!changes(&|session| {
             let edit = TradeOrderEdit::StepOffer(1);
             let result =
-                session.order(|game| game.edit_trade_order(nation, TradeCommodity::Food, edit));
+                session.act(|player| player.edit_trade_order(nation, TradeCommodity::Food, edit));
             assert!(result.is_err());
         }));
 

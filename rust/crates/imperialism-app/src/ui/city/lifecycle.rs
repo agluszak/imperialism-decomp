@@ -55,7 +55,7 @@ fn open_building(
     }
     match city_building_click(session.game(), nation, slot) {
         Some(CityBuildingClick::Construction) => {
-            open_city_construction_dialog(&mut commands, &mut session, slot);
+            open_city_construction_dialog(&mut commands, &mut session, nation, slot);
         }
         Some(CityBuildingClick::Production) => {
             // TCityProductionView::DoMouseCommand, g_cityBuildingSoundCueOffsets

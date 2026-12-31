@@ -1,6 +1,6 @@
 use super::*;
 use crate::ui::input::{ScreenAction, bind_radio_action, bind_screen_action};
-use crate::ui::session::GameOrders;
+use crate::ui::session::GameActions;
 use crate::ui::widgets::amount_bar::{
     AmountBarClick, AmountBarGeometry, amount_bar_click_value, amount_bar_counter_offset,
     amount_bar_x_from_normalized, bind_amount_bar_click, production_amount_bar_geometry,
@@ -54,7 +54,7 @@ pub(in crate::ui::city) fn bind_order_bar(
         let delta = direction * step;
         move |_: On<ScreenAction>, mut session: ResMut<GameSession>| {
             let nation = session.active_major_nation();
-            let _ = session.apply(|game| game.adjust_city_order(nation, order, delta));
+            let _ = session.act(|player| player.adjust_city_order(nation, order, delta));
         }
     });
     let gauge = row.bar;
@@ -75,7 +75,7 @@ fn on_order_bar_click(
     let x = amount_bar_x_from_normalized(geometry, click.x);
     let value = amount_bar_click_value(geometry, x, previous);
     let quantity = quantize_amount_bar_value(value, bar.step());
-    let _ = session.apply(|game| game.set_city_order_quantity(nation, bar.order, quantity));
+    let _ = session.act(|player| player.set_city_order_quantity(nation, bar.order, quantity));
 }
 
 pub(in crate::ui::city) fn render_order_bars(
@@ -197,7 +197,7 @@ pub(super) fn bind_recruitment_order_row<
             };
             select(view);
             let nation = session.active_major_nation();
-            let _ = session.apply(|game| game.adjust_city_order(nation, order, delta));
+            let _ = session.act(|player| player.adjust_city_order(nation, order, delta));
         };
         bind_screen_action(commands, control, adjust);
     }

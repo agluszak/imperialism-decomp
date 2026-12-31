@@ -401,10 +401,7 @@ fn idle_hover_and_pan_keep_the_battle_entities() {
 }
 
 fn resume_battle(mut session: ResMut<GameSession>, mut navigation: TurnNavigation) {
-    session.edit(|game| {
-        let stop = game.advance_turn();
-        navigation.apply(game, stop);
-    });
+    navigation.advance(&mut session, GameState::advance_turn);
 }
 
 #[test]
@@ -478,15 +475,13 @@ fn animation_defers_only_the_report_after_an_unwatched_followup() {
                     completion: Some(TacticalResult { stop, winner: None }),
                     events: vec![ArmyBattleEvent::Rally],
                 };
-                session.edit(|game| {
-                    queue_land_battle_progress(
-                        &mut field,
-                        progress,
-                        &mut navigation,
-                        game,
-                        &mut music,
-                    )
-                });
+                queue_land_battle_progress(
+                    &mut field,
+                    progress,
+                    &mut navigation,
+                    &mut session,
+                    &mut music,
+                );
                 entity
             },
         )

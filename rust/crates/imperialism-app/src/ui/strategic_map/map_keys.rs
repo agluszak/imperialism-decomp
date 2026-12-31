@@ -6,6 +6,7 @@ use super::map_search::MapSearch;
 use crate::AppState;
 use crate::ui::GameSession;
 use crate::ui::input::screen_accepts_input;
+use crate::ui::session::GameActions;
 use bevy::input::{
     ButtonState,
     keyboard::{Key, KeyboardInput},
@@ -83,12 +84,12 @@ fn apply_shortcut(
         MapShortcut::ArmyRoster => spawn_army_roster(&mut commands),
         MapShortcut::NavyRoster => spawn_navy_roster(&mut commands, NavyRosterKind::Nation),
         MapShortcut::WakeArmies => {
-            if let Some(cycle) = session.edit(|game| game.wake_armies(map.selection.0)) {
+            if let Some(cycle) = session.act(|player| player.wake_armies(map.selection.0)) {
                 map.show_cycle(session.game(), &mut commands, cycle);
             }
         }
         MapShortcut::WakeCivilians => {
-            if let Some(cycle) = session.edit(|game| game.wake_civilians(map.selection.0)) {
+            if let Some(cycle) = session.act(|player| player.wake_civilians(map.selection.0)) {
                 map.show_cycle(session.game(), &mut commands, cycle);
             }
         }
@@ -101,7 +102,7 @@ fn apply_shortcut(
             }
         }
         MapShortcut::FreeShips => {
-            let next = session.edit(|game| game.free_player_ships(map.selection.0));
+            let next = session.act(|player| player.free_player_ships(map.selection.0));
             map.show(session.game(), next);
         }
         MapShortcut::ToggleZoom => map.view.toggle_zoom(session.game()),

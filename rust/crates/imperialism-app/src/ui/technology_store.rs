@@ -11,7 +11,7 @@ use super::retail::resources::TechnologyRetailResources;
 use super::retail::{
     RetailTextAssets, RetailUiAssets, SceneParts, absolute_bounds, retail_text_style,
 };
-use super::session::{GameOrders, GameSession, game_or_view_changed};
+use super::session::{GameActions, GameSession, game_or_view_changed};
 use super::widgets::{bind_paged_rows, retail_picture_swap};
 use super::window::{bind_modal_keys, dismiss_on_activate, open_dialog};
 use crate::ui::game_shell::ManagementNav;
@@ -210,7 +210,7 @@ fn on_technology_action(
     };
     let nation = session.active_major_nation();
     if let Err(TechnologyResearchRejection::InsufficientFunds { cost }) =
-        session.order(|game| game.toggle_technology_research(nation, technology))
+        session.act(|player| player.toggle_technology_research(nation, technology))
     {
         let body = assets.fill_brackets(&assets.get_string(0x2745, 8), &[&format_currency(cost)]);
         spawn_text_notice(&mut commands, AppState::TechnologyStore, Some(""), body);

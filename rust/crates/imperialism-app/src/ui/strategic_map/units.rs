@@ -13,7 +13,7 @@ use crate::ui::RetailUiAssets;
 use crate::ui::retail::absolute_node;
 use crate::ui::retail::raster::{IndexedRasterExt, indexed_picture};
 use crate::ui::retail::resources::CivilianUnitKindRetailResources;
-use crate::ui::session::GameOrders;
+use crate::ui::session::GameActions;
 use bevy::prelude::*;
 use enum_map::Enum;
 use imperialism_core::*;
