@@ -3,7 +3,6 @@ use super::strategic_map::StrategicView;
 use super::window::no_modal;
 use crate::AppState;
 use bevy::ecs::system::{IntoObserverSystem, SystemParam};
-use bevy::ecs::world::World;
 use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
 use imperialism_core::{
@@ -192,6 +191,24 @@ fn screen_actions_require_a_live_button_at_both_ends_of_the_queue() {
     assert_eq!(world.get::<Count>(button).unwrap().0, 1);
 }
 
+#[test]
+fn only_an_accepted_order_or_edit_marks_the_game_changed() {
+    let mut world = World::new();
+    world.insert_resource(GameSession::new(super::test_support::beginning_of_game()));
+    let mut changes = |write: fn(&mut Mut<GameSession>)| {
+        world.clear_trackers();
+        let mut session = world.resource_mut::<GameSession>();
+        write(&mut session);
+        session.is_changed()
+    };
+    assert!(!changes(|session| assert!(!session.order(|_| false))));
+    assert!(changes(|session| assert!(session.order(|_| true))));
+    assert!(!changes(|session| {
+        session.draw(GameState::next_civilian_animation_rand);
+    }));
+    assert!(changes(|session| session.edit(|_| ())));
+}
+
 /// Saved city-dialog positions. Presentation only; not gameplay.
 #[derive(Resource, Debug, Default, PartialEq)]
 pub(crate) struct CityWindows(pub CityWindowLayout);
@@ -230,53 +247,64 @@ pub(super) fn player_map(game: &GameState) -> Option<AppState> {
     }
 }
 
-pub(crate) fn restore_game(world: &mut World, mut loaded: LoadedGame) {
-    loaded
-        .game
-        .set_game_data(world.resource::<GameCatalog>().0.clone());
-    install_session(world, loaded);
+pub(crate) fn restore_game(
+    In(mut loaded): In<LoadedGame>,
+    catalog: Res<GameCatalog>,
+    mut commands: Commands,
+) {
+    loaded.game.set_game_data(catalog.0.clone());
+    commands.run_system_cached_with(install_session, loaded);
 }
 
-fn install_session(world: &mut World, loaded: LoadedGame) {
-    super::retail::select_map_art(world, loaded.game.turn().selected_asset_set);
-    world.init_resource::<GamePreferences>();
-    world
-        .resource_mut::<GamePreferences>()
-        .restore_settings(loaded.settings);
-    world.insert_resource(GameSession::new(loaded.game));
-    world.insert_resource(StrategicView::Detailed {
+fn install_session(
+    In(loaded): In<LoadedGame>,
+    mut preferences: ResMut<GamePreferences>,
+    mut commands: Commands,
+) {
+    commands.run_system_cached_with(
+        super::retail::select_map_art,
+        loaded.game.turn().selected_asset_set,
+    );
+    preferences.restore_settings(loaded.settings);
+    commands.insert_resource(GameSession::new(loaded.game));
+    commands.insert_resource(StrategicView::Detailed {
         origin: loaded.map_view_origin,
     });
-    world.insert_resource(CityWindows(loaded.city_windows));
-    world.insert_resource(Briefings(loaded.help_index));
+    commands.insert_resource(CityWindows(loaded.city_windows));
+    commands.insert_resource(Briefings(loaded.help_index));
 }
 
 #[cfg(test)]
 pub(crate) fn insert_game_session_world(world: &mut World, game: GameState) {
-    new_session(world, game, TileId::new(1));
+    world.init_resource::<GamePreferences>();
+    world
+        .run_system_cached_with(new_session, (game, TileId::new(1)))
+        .unwrap();
 }
 
 pub(crate) fn remove_game_session(commands: &mut Commands) {
-    commands.queue(|world: &mut World| super::retail::select_map_art(world, 0));
+    commands.run_system_cached_with(super::retail::select_map_art, 0);
     commands.remove_resource::<GameSession>();
     commands.remove_resource::<StrategicView>();
     commands.remove_resource::<CityWindows>();
     commands.insert_resource(Briefings::default());
 }
 
-fn new_session(world: &mut World, game: GameState, map_view_origin: TileId) {
+fn new_session(
+    In((game, map_view_origin)): In<(GameState, TileId)>,
+    retail: Option<Res<crate::RetailAssetsResource>>,
+    mut commands: Commands,
+) {
     // TSimMgr::SetDifficultyLevel runs for both random and scenario starts.
     let settings = imperialism_formats::SavedSettings {
         automatic_help: Some(game.turn().difficulty == imperialism_core::Difficulty::Introductory),
-        language_code: world
-            .get_resource::<crate::RetailAssetsResource>()
-            .map_or_else(
-                || imperialism_formats::SavedSettings::default().language_code,
-                |retail| retail.assets().language_code(),
-            ),
+        language_code: retail.map_or_else(
+            || imperialism_formats::SavedSettings::default().language_code,
+            |retail| retail.assets().language_code(),
+        ),
     };
-    install_session(
-        world,
+    commands.run_system_cached_with(
+        install_session,
         LoadedGame {
             settings,
             game,
@@ -357,7 +385,7 @@ impl TurnNavigation<'_, '_> {
             TileId::new(1)
         };
         self.commands
-            .queue(move |world: &mut World| new_session(world, game, origin));
+            .run_system_cached_with(new_session, (game, origin));
     }
 
     pub(super) fn apply(&mut self, game: &mut GameState, stop: TurnStop) {

@@ -131,7 +131,9 @@ fn add_game_plugins(app: &mut App) {
 fn initialize_app_state(app: &mut App, initial_game: Option<LoadedGame>) {
     let screen = if let Some(loaded) = initial_game {
         let destination = ui::load_save::loaded_game_destination(&loaded.game);
-        ui::restore_game(app.world_mut(), loaded);
+        app.world_mut()
+            .run_system_cached_with(ui::restore_game, loaded)
+            .expect("the save is restored after the catalog and preferences load");
         destination
     } else {
         AppState::OpeningCinematic

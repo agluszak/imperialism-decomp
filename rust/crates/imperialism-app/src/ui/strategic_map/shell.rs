@@ -521,7 +521,9 @@ mod tests {
             .init_resource::<NextState<AppState>>()
             .init_resource::<GamePreferences>()
             .insert_resource(crate::ui::GameCatalog(game.game_data().clone()));
-        crate::ui::restore_game(app.world_mut(), loaded);
+        app.world_mut()
+            .run_system_cached_with(crate::ui::restore_game, loaded)
+            .unwrap();
         let entity = end_turn_control(app.world_mut());
         app.world_mut().trigger(Activate { entity });
         app.world_mut().flush();
