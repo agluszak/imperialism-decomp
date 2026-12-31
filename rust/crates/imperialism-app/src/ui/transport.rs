@@ -5,7 +5,7 @@ use super::generated::{self, TransportMetalRow, TransportRow};
 use super::hover_help::HoverHelpText;
 use super::retail::RetailTextAssets;
 use super::retail::resources::ResourceKindRetailResources;
-use super::session::GameOrders;
+use super::session::{GameOrders, game_or_view_changed};
 use super::widgets::transport_gauge::{
     TRANSPORT_GAUGE_FULL_PALETTE, TRANSPORT_GAUGE_PARTIAL_PALETTE,
 };
@@ -79,7 +79,9 @@ impl Plugin for TransportPlugin {
         )
         .add_systems(
             Update,
-            render_transport.run_if(in_state(AppState::Transport)),
+            render_transport
+                .run_if(in_state(AppState::Transport))
+                .run_if(game_or_view_changed::<Added<generated::Transport2014>>),
         );
     }
 }
@@ -145,9 +147,6 @@ fn render_transport(
     mut backgrounds: Query<&mut BackgroundColor>,
     assets: Res<crate::RetailAssetsResource>,
 ) {
-    if !session.is_changed() && !scene.is_added() {
-        return;
-    }
     let nation = session.active_major_nation();
     let partial = assets.palette_color(TRANSPORT_GAUGE_PARTIAL_PALETTE);
     let full = assets.palette_color(TRANSPORT_GAUGE_FULL_PALETTE);

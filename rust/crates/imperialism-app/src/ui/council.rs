@@ -7,7 +7,7 @@ use super::diplomacy_map::layout_diplomacy_nation_label_entities;
 use super::game_shell::GameNavigation;
 use super::generated;
 use super::hover_help::HoverHelpText;
-use super::linger::{bind_linger_dialog, spawn_linger_dialog};
+use super::linger::{bind_linger_dialog, open_linger_dialog};
 use super::retail::{RetailUiAssets, SceneParts};
 use super::session::{GameSession, ScreenAction, TurnResponse, bind_screen_action, next_prompt};
 use super::widgets::RetailPictureSwap;
@@ -287,8 +287,12 @@ fn finish_ballot(
         CouncilStage::Vote => reveal_stats(&mut commands, scene, &mut audio),
         CouncilStage::Decided => turn.answer(GameState::close_council_of_governors),
         CouncilStage::VictoryDecision => {
-            let root = spawn_linger_dialog(&mut commands, AppState::CouncilOfGovernors);
-            commands.run_system_cached_with(bind_victory_prompt, root);
+            open_linger_dialog(
+                &mut commands,
+                AppState::CouncilOfGovernors,
+                bind_victory_prompt,
+                |root| root,
+            );
         }
         CouncilStage::Victory | CouncilStage::Defeat => {
             unreachable!("result screens have no ticker")

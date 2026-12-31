@@ -1,7 +1,7 @@
 use crate::ui::RetailUiAssets;
 use crate::ui::generated;
 use crate::ui::hover_help::bind_hover_help_texts;
-use crate::ui::linger::{Minister, bind_linger_dialog, spawn_linger_dialog};
+use crate::ui::linger::{Minister, bind_linger_dialog, open_linger_dialog};
 use crate::ui::query_floater::bind_query_floater_control;
 use crate::ui::retail::{RetailTextAssets, SceneParts};
 use crate::ui::session::{ScreenAction, TurnResponse, bind_screen_action, screen_accepts_input};
@@ -11,7 +11,7 @@ use crate::ui::strategic_map::{
 };
 use crate::ui::widgets::ResourceDialog;
 use crate::ui::widgets::ResourceDialogControls;
-use crate::ui::window::{DialogChoice, no_modal, spawn_modal_window};
+use crate::ui::window::{DialogChoice, no_modal, open_dialog};
 use crate::ui::{GameSession, StrategicView};
 use crate::{AppState, RetailAssetsResource};
 use bevy::picking::events::PointerClick;
@@ -125,8 +125,12 @@ fn cancel_city_site(_: On<ScreenAction>, mut next: ResMut<NextState<AppState>>) 
 
 impl CitySiteMessage {
     fn show(self, commands: &mut Commands) {
-        let root = spawn_linger_dialog(commands, AppState::CitySite);
-        commands.run_system_cached_with(bind_city_site_message, (root, self));
+        open_linger_dialog(
+            commands,
+            AppState::CitySite,
+            bind_city_site_message,
+            |root| (root, self),
+        );
     }
 }
 
@@ -224,9 +228,13 @@ fn select_city_site(
     let nation = session.active_major_nation();
     match validate_capital_site_selection(session.game(), nation, tile) {
         Ok(site) => {
-            let root =
-                spawn_modal_window(&mut commands, generated::startup_953(), AppState::CitySite);
-            commands.run_system_cached_with(bind_new_city_dialog, (root, site));
+            open_dialog(
+                &mut commands,
+                AppState::CitySite,
+                generated::startup_953(),
+                bind_new_city_dialog,
+                |root| (root, site),
+            );
         }
         Err(error) => {
             let id = city_site_error_string(error, session.game(), tile);

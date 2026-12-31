@@ -7,16 +7,18 @@ use super::retail::resources::{
     ResourceKindRetailResources, ShipTypeRetailResources,
 };
 use super::retail::{RetailUiAssets, SceneParts};
+use super::session::game_or_view_changed;
 use super::widgets::placard_text_layout;
 use super::window::{
-    CaptionedWindow, CaptionedWindowParts, bind_captioned_close, bind_modal_keys,
-    set_window_position, spawn_modal_window, window_position,
+    CaptionedWindow, CaptionedWindowParts, bind_captioned_close, bind_modal_keys, open_dialog,
+    set_window_position, window_position,
 };
 use super::{CityWindows, GameSession, set_child_visible};
 use crate::{AppState, RetailAssetsResource};
 use bevy::ecs::system::SystemParam;
 use bevy::log::warn;
 use bevy::picking::events::PointerClick;
+use bevy::picking::hover::DirectlyHovered;
 use bevy::prelude::*;
 use bevy::ui::{Checked, InteractionDisabled, RelativeCursorPosition};
 #[cfg(test)]
@@ -110,19 +112,30 @@ impl Plugin for CityPlugin {
         .add_systems(
             Update,
             (
-                (render_city_summary, render_city_summary_help).chain(),
-                render_city_hover,
-                (render_city_buildings, animate_city_building_actions).chain(),
-                render_industry,
-                render_training,
-                render_armory,
-                render_university,
-                render_shipyard,
-                render_warehouse,
-                render_food,
-                render_order_bars,
-                render_transport,
-                render_population,
+                (render_city_summary, render_city_summary_help)
+                    .chain()
+                    .run_if(game_or_view_changed::<Added<CitySummaryUi>>),
+                render_city_hover.run_if(
+                    game_or_view_changed::<(
+                        With<CityCanvas>,
+                        Or<(Changed<RelativeCursorPosition>, Changed<DirectlyHovered>)>,
+                    )>,
+                ),
+                (
+                    render_city_buildings.run_if(game_or_view_changed::<Added<CityCanvas>>),
+                    animate_city_building_actions,
+                )
+                    .chain(),
+                render_industry.run_if(game_or_view_changed::<Added<IndustryControls>>),
+                render_training.run_if(game_or_view_changed::<Added<generated::Citydlog9209>>),
+                render_armory.run_if(game_or_view_changed::<Changed<ArmoryUi>>),
+                render_university.run_if(game_or_view_changed::<Changed<UniversityUi>>),
+                render_shipyard.run_if(game_or_view_changed::<Changed<ShipyardUi>>),
+                render_warehouse.run_if(game_or_view_changed::<Added<generated::Citydlog9213>>),
+                render_food.run_if(game_or_view_changed::<Added<generated::Citydlog9212>>),
+                render_order_bars.run_if(game_or_view_changed::<Added<OrderBar>>),
+                render_transport.run_if(game_or_view_changed::<Added<generated::Citydlog9214>>),
+                render_population.run_if(game_or_view_changed::<Added<generated::Citydlog9215>>),
             )
                 .run_if(in_state(AppState::City)),
         );

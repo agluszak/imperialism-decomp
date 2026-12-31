@@ -2,9 +2,9 @@
 
 use super::StrategicView;
 use crate::AppState;
-use crate::ui::linger::{bind_linger_dialog, spawn_linger_dialog};
+use crate::ui::linger::{bind_linger_dialog, open_linger_dialog};
 use crate::ui::retail::{RetailTextAssets, RetailUiAssets, SceneParts};
-use crate::ui::window::{DialogChoice, bind_dialog_choice, bind_modal_keys, spawn_modal_window};
+use crate::ui::window::{DialogChoice, bind_dialog_choice, bind_modal_keys, open_dialog};
 use crate::ui::{GameSession, generated};
 use bevy::input_focus::AutoFocus;
 use bevy::input_focus::tab_navigation::TabIndex;
@@ -54,8 +54,13 @@ impl MapSearch {
     }
 
     pub(super) fn open(self, commands: &mut Commands) {
-        let root = spawn_modal_window(commands, generated::linger_954(), AppState::StrategicMap);
-        commands.run_system_cached_with(bind_search, (root, self));
+        open_dialog(
+            commands,
+            AppState::StrategicMap,
+            generated::linger_954(),
+            bind_search,
+            |root| (root, self),
+        );
     }
 }
 
@@ -101,8 +106,12 @@ fn bind_search(
             if let Some(tile) = kind.target(session.game(), &name) {
                 map.center_on(session.game(), tile);
             } else if !name.is_empty() {
-                let root = spawn_linger_dialog(&mut commands, AppState::StrategicMap);
-                commands.run_system_cached_with(bind_search_miss, (root, kind, name));
+                open_linger_dialog(
+                    &mut commands,
+                    AppState::StrategicMap,
+                    bind_search_miss,
+                    |root| (root, kind, name),
+                );
             }
         },
     );

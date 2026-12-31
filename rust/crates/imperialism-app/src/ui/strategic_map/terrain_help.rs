@@ -11,8 +11,8 @@ use crate::ui::retail::{RetailTextAssets, RetailUiAssets, SceneParts};
 use crate::ui::session::{screen_accepts_input, screen_control_accepts_input};
 use crate::ui::widgets::set_control_visible;
 use crate::ui::window::{
-    CaptionedWindowParts, bind_captioned_close, bind_modal_keys, dismiss_on_activate,
-    set_window_position, spawn_modal_window,
+    CaptionedWindowParts, bind_captioned_close, bind_modal_keys, dismiss_on_activate, open_dialog,
+    set_window_position,
 };
 use crate::ui::{GameSession, generated};
 use bevy::prelude::*;
@@ -62,12 +62,13 @@ fn inspect_tile(
     let tile = event.0;
     let game = session.game();
     if game.map().pending_river_mouth_tile == Some(tile) {
-        let root = spawn_modal_window(
+        open_dialog(
             &mut commands,
-            generated::mapview_9465(),
             AppState::StrategicMap,
+            generated::mapview_9465(),
+            bind_info,
+            |root| root,
         );
-        commands.run_system_cached_with(bind_info, root);
         return;
     }
     let civilians = game

@@ -11,7 +11,7 @@ mod university;
 pub(in crate::ui::city) use basic::*;
 pub(in crate::ui::city) use construction::*;
 pub(in crate::ui::city) use industry::*;
-pub(in crate::ui::city) use order_row::render_order_bars;
+pub(in crate::ui::city) use order_row::{OrderBar, render_order_bars};
 use order_row::{RecruitmentRow, bind_order_bar, bind_recruitment_order_row};
 pub(in crate::ui::city) use shipyard::*;
 pub(in crate::ui::city) use training_armory::*;

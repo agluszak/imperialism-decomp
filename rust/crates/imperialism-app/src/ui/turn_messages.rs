@@ -2,7 +2,7 @@
 //! owned by the screen where it is displayed, including notices carried from
 //! the newspaper to the map after the simulation clears its turn events.
 
-use super::linger::{Minister, MinisterHeading, bind_linger_dialog, spawn_linger_dialog};
+use super::linger::{Minister, MinisterHeading, bind_linger_dialog, open_linger_dialog};
 use super::preferences::GamePreferences;
 use super::retail::resources::ResourceKindRetailResources;
 use super::retail::{RetailUiAssets, SceneParts};
@@ -233,9 +233,8 @@ fn acknowledge_debt_notice(_: On<DialogChoice>, turn: TurnResponse) {
 }
 
 fn spawn_notice(commands: &mut Commands, notice: Notice, owner: AppState) {
-    let root = spawn_linger_dialog(commands, owner);
     // Consume the message after scene spawn. The controls own the rendered text.
-    commands.run_system_cached_with(bind_notice, (root, notice));
+    open_linger_dialog(commands, owner, bind_notice, |root| (root, notice));
 }
 
 fn bind_notice(

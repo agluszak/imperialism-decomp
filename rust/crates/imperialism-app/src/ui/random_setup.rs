@@ -8,7 +8,7 @@ use crate::ui::session::{
 };
 use crate::ui::widgets::{RADIO_CLUSTER_FRAME_PALETTE, retail_radio_text_fill};
 use crate::ui::window::{
-    DialogChoice, bind_dialog_choice, bind_modal_keys, spawn_modal_window, window_accepts_input,
+    DialogChoice, bind_dialog_choice, bind_modal_keys, open_dialog, window_accepts_input,
 };
 use crate::ui::{GamePreferences, SaveDirectory};
 use crate::{AppState, RandomGameNamesResource};
@@ -378,12 +378,13 @@ fn open_country_form_dialog(
     country: String,
     forms: Vec<(char, String)>,
 ) -> Entity {
-    let root = spawn_modal_window(commands, generated::startup_966(), AppState::RandomSetup);
-    commands.run_system_cached_with(
+    open_dialog(
+        commands,
+        AppState::RandomSetup,
+        generated::startup_966(),
         bind_country_form_dialog,
-        (root, CountryForms { country, forms }),
-    );
-    root
+        |root| (root, CountryForms { country, forms }),
+    )
 }
 
 struct CountryForms {
@@ -475,12 +476,13 @@ fn remember_setup(
 }
 
 fn open_planet_seed_dialog(_: On<ScreenAction>, mut commands: Commands) {
-    let root = spawn_modal_window(
+    open_dialog(
         &mut commands,
-        generated::linger_954(),
         AppState::RandomSetup,
+        generated::linger_954(),
+        bind_planet_seed_dialog,
+        |root| root,
     );
-    commands.run_system_cached_with(bind_planet_seed_dialog, root);
 }
 
 fn bind_planet_seed_dialog(

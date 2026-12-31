@@ -10,10 +10,10 @@ use super::retail::{
 };
 use super::session::{
     GameOrders, GameSession, ScreenAction, bind_control_action, bind_screen_action,
-    screen_control_accepts_input,
+    game_or_view_changed, screen_control_accepts_input,
 };
 use super::widgets::{bind_paged_rows, retail_picture_swap};
-use super::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};
+use super::window::{bind_modal_keys, dismiss_on_activate, open_dialog};
 use crate::ui::game_shell::ManagementNav;
 use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
@@ -47,10 +47,9 @@ impl Plugin for TechnologyStorePlugin {
         )
         .add_systems(
             Update,
-            render_research.run_if(
-                in_state(AppState::TechnologyStore)
-                    .and_then(resource_exists_and_changed::<GameSession>),
-            ),
+            render_research
+                .run_if(in_state(AppState::TechnologyStore))
+                .run_if(game_or_view_changed::<Added<TechnologyAction>>),
         );
     }
 }
@@ -198,12 +197,13 @@ fn on_technology_action(
         .expect("bound technology button");
     let technology = match action {
         TechnologyAction::History(technology) => {
-            let root = spawn_modal_window(
+            open_dialog(
                 &mut commands,
-                generated::techstore_2370(),
                 AppState::TechnologyStore,
+                generated::techstore_2370(),
+                bind_history,
+                |root| (root, technology),
             );
-            commands.run_system_cached_with(bind_history, (root, technology));
             return;
         }
         TechnologyAction::Purchase(technology) => technology,

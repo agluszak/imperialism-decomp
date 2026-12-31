@@ -9,7 +9,9 @@ use crate::ui::hover_help::HoverHelpText;
 use crate::ui::map_help;
 use crate::ui::query_floater::bind_query_floater_control;
 use crate::ui::retail::RetailTextAssets;
-use crate::ui::session::{ScreenAction, bind_screen_action, screen_accepts_input};
+use crate::ui::session::{
+    ScreenAction, bind_screen_action, game_or_view_changed, screen_accepts_input,
+};
 use crate::ui::strategic_map::MapSelection;
 use crate::ui::widgets::EnabledControls;
 use bevy::ecs::system::IntoObserverSystem;
@@ -66,7 +68,9 @@ impl Plugin for GameShellPlugin {
         );
         app.add_systems(
             Update,
-            render_game_status.run_if(resource_exists::<GameSession>),
+            render_game_status
+                .run_if(resource_exists::<GameSession>)
+                .run_if(game_or_view_changed::<Added<GameStatusView>>),
         )
         .add_systems(
             Update,
@@ -111,20 +115,16 @@ pub(crate) fn bind_game_status_display(
 fn render_game_status(
     session: Res<GameSession>,
     retail: Res<RetailAssetsResource>,
-    views: Query<Ref<GameStatusView>>,
+    views: Query<&GameStatusView>,
     mut texts: Query<&mut Text>,
 ) {
-    let session_changed = session.is_changed();
-    if views.is_empty() || (!session_changed && !views.iter().any(|view| view.is_added())) {
+    if views.is_empty() {
         return;
     }
     let date = retail.turn_date(session.game().turn().economic_turn, ", ");
     let nation = session.active_major_nation();
     let treasury = format_currency(session.game().nations().major(nation).common.treasury);
     for view in &views {
-        if !session_changed && !view.is_added() {
-            continue;
-        }
         for (entity, value) in [(view.date, &date), (view.treasury, &treasury)] {
             let mut caption = texts.get_mut(entity).expect("bound status text");
             if caption.0 != *value {

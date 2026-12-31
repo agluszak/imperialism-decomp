@@ -4,7 +4,7 @@ use crate::ui::retail::SceneParts;
 use crate::ui::session::TurnResponse;
 use crate::ui::widgets::ResourceDialog;
 use crate::ui::widgets::ResourceDialogControls;
-use crate::ui::window::{DialogChoice, spawn_modal_window};
+use crate::ui::window::{DialogChoice, open_dialog};
 use crate::{AppState, RetailAssetsResource};
 use bevy::input_focus::AutoFocus;
 use bevy::prelude::*;
@@ -21,12 +21,13 @@ impl Plugin for TownNamingPlugin {
 }
 
 fn spawn_town_naming(mut commands: Commands) {
-    let root = spawn_modal_window(
+    open_dialog(
         &mut commands,
-        generated::mapview_3508(),
         AppState::TownNaming,
+        generated::mapview_3508(),
+        bind_town_naming,
+        |root| root,
     );
-    commands.run_system_cached_with(bind_town_naming, root);
 }
 
 fn bind_town_naming(

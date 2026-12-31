@@ -10,11 +10,12 @@ use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_management_nav};
 use super::generated;
 use super::hover_help::HoverHelpText;
-use super::linger::{Minister, MinisterHeading, bind_linger_dialog, spawn_linger_dialog};
+use super::linger::{Minister, MinisterHeading, bind_linger_dialog, open_linger_dialog};
 use super::retail::resources::ResourceKindRetailResources;
 use super::retail::{RetailTextAssets, SceneParts, absolute_node};
 use super::session::{
-    TurnResponse, next_prompt, screen_accepts_input, screen_control_accepts_input,
+    TurnResponse, game_or_view_changed, next_prompt, screen_accepts_input,
+    screen_control_accepts_input,
 };
 use super::window::DialogChoice;
 use crate::AppState;
@@ -357,13 +358,17 @@ impl Plugin for DiplomacyPlugin {
                     sync_diplomacy_information,
                     render_diplomacy_map,
                 )
-                    .run_if(
-                        resource_exists_and_changed::<GameSession>
-                            .or_eager(any_match_filter::<Changed<DiplomacyScreen>>),
-                    ),
+                    .run_if(game_or_view_changed::<Changed<DiplomacyScreen>>),
                 layout_diplomacy_panel_text,
                 super::diplomacy_map::layout_diplomacy_nation_label_entities,
-                sync_diplomacy_map_cursor,
+                sync_diplomacy_map_cursor.run_if(
+                    game_or_view_changed::<
+                        Or<(
+                            Changed<DiplomacyScreen>,
+                            (With<DiplomacyMapPicture>, Changed<RelativeCursorPosition>),
+                        )>,
+                    >,
+                ),
             )
                 .run_if(in_state(AppState::Diplomacy)),
         )
@@ -1173,14 +1178,11 @@ fn player_diplomacy_rejection(
 }
 
 fn sync_diplomacy_map_cursor(
-    map: Single<(Ref<RelativeCursorPosition>, &mut RequestedCursor), With<DiplomacyMapPicture>>,
-    screen: Single<Ref<DiplomacyScreen>>,
+    map: Single<(&RelativeCursorPosition, &mut RequestedCursor), With<DiplomacyMapPicture>>,
+    screen: Single<&DiplomacyScreen>,
     session: Res<GameSession>,
 ) {
     let (cursor, mut requested) = map.into_inner();
-    if !cursor.is_changed() && !screen.is_changed() && !session.is_changed() {
-        return;
-    }
     if !cursor.cursor_over() {
         requested.set_if_neq(RequestedCursor::Arrow);
         return;
@@ -1222,9 +1224,12 @@ fn diplomacy_map_cursor_resource_id(
 }
 
 fn spawn_diplomacy_notice(commands: &mut Commands, notice: DiplomacyNotice) -> Entity {
-    let root = spawn_linger_dialog(commands, AppState::Diplomacy);
-    commands.run_system_cached_with(bind_diplomacy_notice, (root, notice));
-    root
+    open_linger_dialog(
+        commands,
+        AppState::Diplomacy,
+        bind_diplomacy_notice,
+        |root| (root, notice),
+    )
 }
 
 fn bind_diplomacy_notice(

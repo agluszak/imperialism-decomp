@@ -35,8 +35,13 @@ pub(super) fn bind_rename_button(
         row,
         button,
         move |_: On<ScreenAction>, mut commands: Commands| {
-            let prompt = spawn_modal(&mut commands, generated::mapview_3508());
-            commands.run_system_cached_with(bind_rename, (prompt, target));
+            open_dialog(
+                &mut commands,
+                AppState::StrategicMap,
+                generated::mapview_3508(),
+                bind_rename,
+                |root| (root, target),
+            );
         },
     );
 }
@@ -74,8 +79,12 @@ pub(super) fn bind_garrison(
                 return;
             }
             if prefs.turn_alerts_enabled() {
-                let root = spawn_linger_dialog(&mut commands, AppState::StrategicMap);
-                commands.run_system_cached_with(bind_dismissal, (root, province));
+                open_linger_dialog(
+                    &mut commands,
+                    AppState::StrategicMap,
+                    bind_dismissal,
+                    |root| (root, province),
+                );
             } else {
                 session.edit(|game| dismiss_units(&mut commands, game, province));
             }

@@ -175,9 +175,6 @@ pub(super) fn project_land_battle(
     mut scratch: Local<PieceScratch>,
 ) {
     let (view, visuals) = field.into_inner();
-    if !session.is_changed() && !visuals.is_added() {
-        return;
-    }
     let Some(battle) = session.game().army_battle() else {
         return;
     };
