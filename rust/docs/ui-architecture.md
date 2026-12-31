@@ -247,12 +247,10 @@ Present the first item in `OnEnter` and the next item in `next_prompt(screen)`
 (the same-screen `OnTransition` schedule). A screen that needs a fresh tree
 on each visit, such as town naming, uses a full transition.
 
-`spawn_modal_window` returns the modal barrier. It owns the generated
+`open_dialog` returns the modal barrier. It owns the generated
 scene through `ChildOf` and leaves with the screen through `DespawnOnExit`.
-Bind shortcuts and dismissal to the barrier. If the dialog needs data at
-creation, queue its binder immediately after the spawn with
-`commands.run_system_cached_with(bind_dialog, (root, payload))`. The binder
-receives the input once, after the scene hierarchy exists. Keep components
+Bind shortcuts and dismissal to the barrier. The binder receives the root
+and the opening data once, after the scene hierarchy exists. Keep components
 for data that the open view still needs, such as a selected page. Text-only
 notices can use `spawn_text_notice` directly.
 
