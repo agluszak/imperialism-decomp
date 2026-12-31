@@ -72,7 +72,8 @@ impl Plugin for StrategicMapPlugin {
                         ),
                     animate_strategic_selection
                         .run_if(any_with_component::<super::units::StrategicSelectionAnimation>),
-                    animate_civilian_work
+                    (animate_civilian_work, super::units::show_civilian_work)
+                        .chain()
                         .run_if(any_with_component::<super::units::CivilianWorkAnimation>),
                 ),
             )
