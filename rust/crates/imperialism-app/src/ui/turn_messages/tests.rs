@@ -1,4 +1,4 @@
-use crate::ui::{self, retail::RetailTag, test_support, window::ModalWindow};
+use crate::ui::{self, generated, test_support, window::ModalWindow};
 use bevy::ecs::system::RunSystemOnce;
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Activate;
@@ -6,7 +6,6 @@ use imperialism_core::{
     GameStateParts, MajorNationId, ManagementScreen, MinorNationId, Nations, PhaseCode,
     ResourceKind, TileId, TurnContinuation, TurnStartEvent, TurnState,
 };
-use imperialism_formats::{FourCc, fourcc};
 use indexmap::IndexMap;
 
 use super::*;
@@ -132,32 +131,31 @@ fn turn_parts(
     (parts, nation)
 }
 
-fn control(app: &mut App, tag: FourCc) -> Entity {
-    app.world_mut()
-        .query::<(Entity, &RetailTag)>()
-        .iter(app.world())
-        .find(|(_, id)| id.0 == tag)
-        .unwrap()
-        .0
+fn notice(app: &mut App) -> generated::Linger2020 {
+    test_support::scene(app.world_mut())
 }
 
-fn text(app: &mut App, tag: FourCc) -> String {
-    let mut entity = control(app, tag);
-    if tag == fourcc!("info") {
-        assert!(
-            app.world()
-                .get::<bevy::ui_widgets::ScrollArea>(entity)
-                .is_some()
-        );
-        entity = app.world().get::<Children>(entity).unwrap()[0];
-    }
-    app.world().get::<Text>(entity).unwrap().0.clone()
+fn title_text(app: &mut App) -> String {
+    let title = notice(app).titl;
+    app.world().get::<Text>(title).unwrap().0.clone()
 }
 
-fn activate(app: &mut App, tag: FourCc) {
-    let entity = control(app, tag);
+fn body_text(app: &mut App) -> String {
+    let info = notice(app).info;
+    let world = app.world();
+    assert!(world.get::<bevy::ui_widgets::ScrollArea>(info).is_some());
+    let body = world.get::<Children>(info).unwrap()[0];
+    world.get::<Text>(body).unwrap().0.clone()
+}
+
+fn activate(app: &mut App, entity: Entity) {
     app.world_mut().trigger(Activate { entity });
     app.update();
+}
+
+fn dismiss(app: &mut App) {
+    let okay = notice(app).okay;
+    activate(app, okay);
 }
 
 #[test]
@@ -181,14 +179,11 @@ fn forced_sale_reports_are_dismissed_in_order_before_the_deal_book() -> anyhow::
     app.add_plugins(TurnMessagesPlugin);
     app.update();
 
+    assert_eq!(body_text(&mut app), assets.get_string(0x274b, 1));
+    assert!(title_text(&mut app).contains(&assets.get_string(0x2749, 2)));
+    dismiss(&mut app);
     assert_eq!(
-        text(&mut app, fourcc!("info")),
-        assets.get_string(0x274b, 1)
-    );
-    assert!(text(&mut app, fourcc!("titl")).contains(&assets.get_string(0x2749, 2)));
-    activate(&mut app, fourcc!("okay"));
-    assert_eq!(
-        text(&mut app, fourcc!("info")),
+        body_text(&mut app),
         format!(
             "{}$1,234: \n3 {}, 1 {}",
             assets.get_string(0x274b, 0),
@@ -196,13 +191,13 @@ fn forced_sale_reports_are_dismissed_in_order_before_the_deal_book() -> anyhow::
             assets.string(ResourceKind::Furniture.name_string()),
         )
     );
-    let cancel = control(&mut app, fourcc!("cncl"));
+    let cancel = notice(&mut app).cncl;
     assert_eq!(
         app.world().get::<Visibility>(cancel),
         Some(&Visibility::Hidden)
     );
     assert!(app.world().get::<InteractionDisabled>(cancel).is_some());
-    activate(&mut app, fourcc!("okay"));
+    dismiss(&mut app);
     assert_eq!(
         *app.world().resource::<State<AppState>>().get(),
         AppState::DealBook
@@ -233,7 +228,8 @@ fn land_sales_cross_the_newspaper_boundary_once_and_center_each_tile() -> anyhow
     ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
     app.add_plugins((ui::NewspaperPlugin, TurnMessagesPlugin));
     app.update();
-    activate(&mut app, fourcc!("end "));
+    let end = test_support::scene::<generated::Flagview8451>(app.world_mut()).end;
+    activate(&mut app, end);
     for sale in sales {
         assert_eq!(
             app.world().resource::<State<AppState>>().get(),
@@ -246,8 +242,8 @@ fn land_sales_cross_the_newspaper_boundary_once_and_center_each_tile() -> anyhow
             map.detailed_origin(&session.game),
             session.game.map().viewport_origin_centered_on(sale.tile)
         );
-        assert!(text(&mut app, fourcc!("info")).contains(&buyer_name));
-        activate(&mut app, fourcc!("okay"));
+        assert!(body_text(&mut app).contains(&buyer_name));
+        dismiss(&mut app);
     }
     assert!(app.world_mut().run_system_once(no_modal).unwrap());
     Ok(())
@@ -289,8 +285,8 @@ fn city_visits_show_the_named_rival_once_per_turn() -> anyhow::Result<()> {
             .turn()
             .visited(ManagementScreen::City)
     );
-    assert!(text(&mut app, fourcc!("info")).contains(&name));
-    let title = text(&mut app, fourcc!("titl"));
+    assert!(body_text(&mut app).contains(&name));
+    let title = title_text(&mut app);
     assert!(
         title.ends_with(
             &app.world()
@@ -298,7 +294,7 @@ fn city_visits_show_the_named_rival_once_per_turn() -> anyhow::Result<()> {
                 .get_string(0x2753, 0)
         )
     );
-    activate(&mut app, fourcc!("okay"));
+    dismiss(&mut app);
     for screen in [AppState::Trade, AppState::City] {
         app.world_mut()
             .resource_mut::<NextState<AppState>>()
@@ -341,16 +337,21 @@ fn production_waits_for_earlier_modal_and_award_then_dismisses_once() -> anyhow:
     app.world_mut().despawn(earlier);
     app.update();
     assert_eq!(modals.iter(app.world()).count(), 1);
-    let award = control(&mut app, fourcc!("rewa"));
+    let generated::Minister9480 {
+        rewa: award,
+        okay: accept,
+        ..
+    } = test_support::scene(app.world_mut());
     assert!(app.world().get::<ImageNode>(award).is_some());
-    activate(&mut app, fourcc!("okay"));
+    app.world_mut().trigger(Activate { entity: accept });
+    app.update();
     assert_eq!(modals.iter(app.world()).count(), 1);
     assert!(app.world().get_entity(award).is_err());
-    let body = text(&mut app, fourcc!("info"));
+    let body = body_text(&mut app);
     let assets = app.world().resource::<RetailAssetsResource>();
     assert!(body.contains(&format!("2 {}", assets.get_string(0x271a, 1))));
-    let cancel = control(&mut app, fourcc!("cncl"));
-    let okay = control(&mut app, fourcc!("okay"));
+    let cancel = notice(&mut app).cncl;
+    let okay = notice(&mut app).okay;
     assert_eq!(
         app.world().get::<Visibility>(cancel),
         Some(&Visibility::Hidden)
@@ -438,9 +439,9 @@ fn cycling_a_finished_engineer_waits_for_the_map_and_shows_the_third_rail_tip_on
     let assets = app.world().resource::<RetailAssetsResource>();
     let title = assets.get_string(0x2753, 0x2e);
     let body = assets.get_string(0x2753, 0x2f);
-    assert!(text(&mut app, fourcc!("titl")).ends_with(&title));
-    assert_eq!(text(&mut app, fourcc!("info")), body);
-    activate(&mut app, fourcc!("okay"));
+    assert!(title_text(&mut app).ends_with(&title));
+    assert_eq!(body_text(&mut app), body);
+    dismiss(&mut app);
     queue_completion(&mut app.world_mut().commands(), CivilianCompletion::Rail);
     app.update();
     assert!(
@@ -498,7 +499,7 @@ fn concurrent_map_notices_stay_in_order_without_replacing_each_other() -> anyhow
     app.update();
     let mut modals = app.world_mut().query::<&ModalWindow>();
     assert_eq!(modals.iter(app.world()).count(), 1);
-    let body = text(&mut app, fourcc!("info"));
+    let body = body_text(&mut app);
     let buyer = app
         .world()
         .resource::<GameSession>()
@@ -508,16 +509,16 @@ fn concurrent_map_notices_stay_in_order_without_replacing_each_other() -> anyhow
         .unwrap();
     assert!(body.contains(buyer));
     for offset in [0x33, 0x35] {
-        activate(&mut app, fourcc!("okay"));
+        dismiss(&mut app);
         assert_eq!(modals.iter(app.world()).count(), 1);
         assert_eq!(
-            text(&mut app, fourcc!("info")),
+            body_text(&mut app),
             app.world()
                 .resource::<RetailAssetsResource>()
                 .get_string(0x2753, offset)
         );
     }
-    activate(&mut app, fourcc!("okay"));
+    dismiss(&mut app);
     assert_eq!(modals.iter(app.world()).count(), 0);
 
     app.world_mut()

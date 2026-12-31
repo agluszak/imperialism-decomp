@@ -5,7 +5,6 @@
 //! path with [`RetailSidewaysArrowHilite`].
 
 use super::EnabledControls;
-use crate::ui::retail::RetailTree;
 use crate::ui::session::screen_control_accepts_input;
 use bevy::ecs::event::PropagateEntityTrigger;
 use bevy::ecs::query::QueryData;
@@ -18,7 +17,6 @@ use bevy::picking::hover::HoverMap;
 use bevy::picking::pointer::{PointerButton, PointerId};
 use bevy::prelude::*;
 use bevy::ui::Pressed;
-use imperialism_formats::fourcc;
 
 /// Marker for controls that use retail sideways repeat-step input.
 #[derive(Component, Clone, Copy, Debug, Default, Reflect)]
@@ -48,17 +46,14 @@ pub struct Step {
 /// Bind the recovered arrows once. Screens choose the operation and its side effects.
 pub(in crate::ui) fn bind_step_pair<M: 'static, S: IntoObserverSystem<Step, M>>(
     commands: &mut Commands,
-    tree: &RetailTree,
-    row: Entity,
+    [decrease, increase]: [Entity; 2],
     on_step: impl Fn(i16) -> S,
-) -> [Entity; 2] {
-    [(fourcc!("left"), -1), (fourcc!("rght"), 1)].map(|(tag, delta)| {
-        let arrow = tree.find(row, tag);
+) {
+    for (arrow, delta) in [(decrease, -1), (increase, 1)] {
         commands
             .entity(arrow)
             .observe(on_step(delta).run_if(screen_control_accepts_input(arrow)));
-        arrow
-    })
+    }
 }
 
 #[derive(Component, Clone, Copy, Debug)]
@@ -406,8 +401,6 @@ mod tests {
 
     #[test]
     fn paired_steps_follow_direction_and_ignore_disabled_or_hidden_arrows() {
-        use crate::ui::retail::RetailTag;
-
         #[derive(Resource, Default)]
         struct Steps(Vec<i16>);
 
@@ -415,16 +408,12 @@ mod tests {
         app.init_resource::<Steps>()
             .init_resource::<NextState<crate::AppState>>();
         let row = app.world_mut().spawn(Node::default()).id();
-        let [left, right] = [fourcc!("left"), fourcc!("rght")].map(|tag| {
-            app.world_mut()
-                .spawn((RetailTag(tag), Node::default(), ChildOf(row)))
-                .id()
-        });
-        app.add_systems(Startup, move |mut commands: Commands, tree: RetailTree| {
-            let pair = bind_step_pair(&mut commands, &tree, row, |delta| {
+        let [left, right] =
+            std::array::from_fn(|_| app.world_mut().spawn((Node::default(), ChildOf(row))).id());
+        app.add_systems(Startup, move |mut commands: Commands| {
+            bind_step_pair(&mut commands, [left, right], |delta| {
                 move |_: On<Step>, mut steps: ResMut<Steps>| steps.0.push(delta)
             });
-            assert_eq!(pair, [left, right]);
         });
         app.update();
         app.world_mut().trigger(Step { entity: left });

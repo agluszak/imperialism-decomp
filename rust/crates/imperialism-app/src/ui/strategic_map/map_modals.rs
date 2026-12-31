@@ -16,7 +16,7 @@ use crate::ui::retail::resources::CivilianUnitKindRetailResources;
 use crate::ui::retail::resources::EngineerConstructionChoiceRetailResources;
 use crate::ui::retail::resources::ResourceKindRetailResources;
 use crate::ui::retail::resources::ShipTypeRetailResources;
-use crate::ui::retail::{RetailTextAssets, RetailTree, absolute_node as rect};
+use crate::ui::retail::{RetailTextAssets, SceneParts, absolute_node as rect};
 use crate::ui::session::{ScreenAction, bind_control_action};
 use crate::ui::widgets::{EnabledControls, bind_paged_rows};
 use crate::ui::window::{
@@ -31,7 +31,7 @@ use bevy::ui_widgets::Activate;
 use bevy::ui_widgets::Button;
 use enum_map::Enum;
 use imperialism_core::*;
-use imperialism_formats::{PictureId, RetailTextStylePreset, SoundId, fourcc};
+use imperialism_formats::{PictureId, RetailTextStylePreset, SoundId};
 
 // A page turn hides the row immediately, before Bevy propagates visibility
 // to its children. Recheck both when applying queued actions in command order.
@@ -172,11 +172,11 @@ fn bind_close_buttons(commands: &mut Commands, root: Entity, okay: Entity, cance
 fn bind_disband_dialog(
     In((root, unit)): In<(Entity, CivilianUnitId)>,
     mut commands: Commands,
-    tree: RetailTree,
+    scenes: SceneParts<generated::Linger2020>,
     assets: RetailTextAssets,
     session: Res<GameSession>,
 ) {
-    let linger = bind_linger_dialog(&mut commands, root, &tree);
+    let linger = bind_linger_dialog(&mut commands, root, scenes.of(root));
     let kind = session
         .game
         .civilian_unit(unit)
@@ -201,13 +201,14 @@ fn bind_disband_dialog(
 fn bind_engineer_dialog(
     In((root, unit)): In<(Entity, CivilianUnitId)>,
     mut commands: Commands,
-    tree: RetailTree,
+    scenes: SceneParts<generated::Mapview7200>,
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
 ) {
+    let scene = scenes.of(root);
     let state = &session.game;
-    let dialog = tree.find(root, fourcc!("DLOG"));
-    let title = tree.find(root, fourcc!("titl"));
+    let dialog = scene.dlog;
+    let title = scene.titl;
     let (font, layout, height, _) = assets.text_style(RetailTextStylePreset::built(14, 1));
     let color = TextColor(assets.palette_color(0x5c));
     commands.entity(title).insert((
@@ -319,7 +320,7 @@ fn bind_engineer_dialog(
     // TViewMgr::MakeEngineeringDialog calls GetTopLeftFor after StuffValues
     // sizes both frames, centering the menu on the strategic map.
     let height = y + 30;
-    let window = tree.find(root, fourcc!("WIND"));
+    let window = scene.wind;
     commands.entity(window).insert(rect(
         (512 - 328) / 2 + 5,
         (448 - height) / 2 + 22,
@@ -362,7 +363,7 @@ fn bind_engineer_dialog(
 #[test]
 #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
 fn engineer_dialog_stacks_commodity_rows_and_overlaps_large_yields() -> anyhow::Result<()> {
-    use crate::ui::{insert_game_session_world, retail::RetailTag, test_support};
+    use crate::ui::{insert_game_session_world, test_support};
 
     let mut parts = test_support::beginning_of_game_parts();
     let nation = parts.turn.active_nation;
@@ -450,15 +451,13 @@ fn engineer_dialog_stacks_commodity_rows_and_overlaps_large_yields() -> anyhow::
             (0..count).map(|i| 84 + i * spacing).collect::<Vec<_>>()
         );
     }
-    let mut tags = world.query::<(&RetailTag, &Node)>();
-    assert!(tags.iter(world).any(|(tag, node)| tag.0 == fourcc!("WIND")
-        && node.left == px(97)
-        && node.top == px(141)
-        && node.height == px(210)));
-    assert!(
-        tags.iter(world)
-            .any(|(tag, node)| tag.0 == fourcc!("DLOG") && node.height == px(210))
+    let scene = test_support::scene::<generated::Mapview7200>(world);
+    let window = world.get::<Node>(scene.wind).unwrap();
+    assert_eq!(
+        (window.left, window.top, window.height),
+        (px(97), px(141), px(210))
     );
+    assert_eq!(world.get::<Node>(scene.dlog).unwrap().height, px(210));
     Ok(())
 }
 
@@ -489,12 +488,12 @@ fn spawn_engineer_background(
 fn bind_purchase_dialog(
     In((root, unit, tile)): In<(Entity, CivilianUnitId, TileId)>,
     mut commands: Commands,
-    tree: RetailTree,
+    scenes: SceneParts<generated::Linger2020>,
     assets: RetailTextAssets,
     session: Res<GameSession>,
 ) {
     let state = &session.game;
-    let linger = bind_linger_dialog(&mut commands, root, &tree);
+    let linger = bind_linger_dialog(&mut commands, root, scenes.of(root));
     let title = assets.get_string(0x274d, 0);
     let city = city_name(state, tile);
     let cost = format_currency(state.developer_tile_purchase_cost(tile));
@@ -610,44 +609,33 @@ fn city_name(state: &GameState, tile: TileId) -> String {
 fn bind_army_report(
     In((root, province)): In<(Entity, ProvinceId)>,
     mut commands: Commands,
-    tree: RetailTree,
+    scenes: SceneParts<generated::Mapview3100>,
     assets: RetailTextAssets,
     session: Res<GameSession>,
 ) {
+    let scene = scenes.of(root);
     let report = session.game.army_report_model(province);
-    let view = tree.view(root);
     let composition = army_composition_text(&assets, &report.composition);
     let order_template = assets.get_string(0x2744, if report.owned_by_viewer { 0xa } else { 0xe });
     let orders = assets.fill_brackets(&order_template, &[&report.city_name]);
-    for (tag, text, size, alignment) in [
-        (fourcc!("titl"), assets.get_string(0x2744, 0xb), 14, 1),
-        (fourcc!("lab2"), assets.get_string(0x2744, 0xc), 12, 0),
-        (fourcc!("lab3"), assets.get_string(0x2744, 0xd), 12, 0),
-        (fourcc!("whom"), composition, 10, 3),
-        (fourcc!("gene"), String::new(), 10, 3),
-        (fourcc!("ords"), orders, 10, 3),
+    for (control, text, size, alignment) in [
+        (scene.titl, assets.get_string(0x2744, 0xb), 14, 1),
+        (scene.lab2, assets.get_string(0x2744, 0xc), 12, 0),
+        (scene.lab3, assets.get_string(0x2744, 0xd), 12, 0),
+        (scene.whom, composition, 10, 3),
+        (scene.gene, String::new(), 10, 3),
+        (scene.ords, orders, 10, 3),
     ] {
-        insert_styled_text(
-            &mut commands,
-            &assets,
-            view.find(tag),
-            text,
-            size,
-            alignment,
-        );
+        insert_styled_text(&mut commands, &assets, control, text, size, alignment);
     }
-    bind_close_buttons(
-        &mut commands,
-        root,
-        view.find(fourcc!("okay")),
-        Some(view.find(fourcc!("canc"))),
-    );
+    bind_close_buttons(&mut commands, root, scene.okay, Some(scene.canc));
 }
 
 fn bind_fleet_report(
     In((root, kind)): In<(Entity, FleetReportKind)>,
     mut commands: Commands,
-    tree: RetailTree,
+    friendly: SceneParts<generated::Mapview9474>,
+    enemy: SceneParts<generated::Mapview9475>,
     assets: RetailTextAssets,
     session: Res<GameSession>,
 ) {
@@ -657,10 +645,11 @@ fn bind_fleet_report(
     };
     match model {
         FleetReportModel::Friendly(report) => {
-            bind_friendly_fleet_report(&mut commands, root, &tree, &assets, report);
+            let scene = friendly.of(root);
+            bind_friendly_fleet_report(&mut commands, root, scene, &assets, report);
         }
         FleetReportModel::Intelligence(report) => {
-            bind_enemy_fleet_report(&mut commands, root, &tree, &assets, report);
+            bind_enemy_fleet_report(&mut commands, root, enemy.of(root), &assets, report);
         }
     }
 }
@@ -668,11 +657,10 @@ fn bind_fleet_report(
 fn bind_friendly_fleet_report(
     commands: &mut Commands,
     root: Entity,
-    tree: &RetailTree,
+    scene: &generated::Mapview9474,
     assets: &RetailTextAssets,
     report: FriendlyFleetReport,
 ) {
-    let view = tree.view(root);
     let composition = ship_composition_text(assets, &report.composition);
     let orders = friendly_orders_text(assets, &report);
     let agro = assets.get_string(0x2762, report.aggression.retail() as u16 + 4);
@@ -680,20 +668,20 @@ fn bind_friendly_fleet_report(
         &assets.get_string(0x2762, 0),
         &[&fleet_authority_text(assets, &report.authority)],
     );
-    for (tag, text, size, alignment) in [
-        (fourcc!("titl"), assets.get_string(0x2762, 7), 14, 1),
-        (fourcc!("lab1"), assets.get_string(0x2762, 8), 10, 3),
-        (fourcc!("zone"), report.zone_name, 12, 1),
-        (fourcc!("lab2"), assets.get_string(0x2762, 9), 12, 0),
-        (fourcc!("lab3"), assets.get_string(0x2762, 0xa), 12, 0),
-        (fourcc!("whom"), composition, 10, 3),
-        (fourcc!("ords"), orders, 10, 3),
-        (fourcc!("agro"), agro, 10, 0),
-        (fourcc!("adam"), authority, 10, 3),
+    for (control, text, size, alignment) in [
+        (scene.titl, assets.get_string(0x2762, 7), 14, 1),
+        (scene.lab1, assets.get_string(0x2762, 8), 10, 3),
+        (scene.zone, report.zone_name, 12, 1),
+        (scene.lab2, assets.get_string(0x2762, 9), 12, 0),
+        (scene.lab3, assets.get_string(0x2762, 0xa), 12, 0),
+        (scene.whom, composition, 10, 3),
+        (scene.ords, orders, 10, 3),
+        (scene.agro, agro, 10, 0),
+        (scene.adam, authority, 10, 3),
     ] {
-        insert_styled_text(commands, assets, view.find(tag), text, size, alignment);
+        insert_styled_text(commands, assets, control, text, size, alignment);
     }
-    let cancel = view.find(fourcc!("canc"));
+    let cancel = scene.canc;
     let force = report.force;
     commands.entity(cancel).observe(
         move |_: On<DialogChoice>, mut map: MapInteraction, mut session: ResMut<GameSession>| {
@@ -705,17 +693,16 @@ fn bind_friendly_fleet_report(
             );
         },
     );
-    bind_close_buttons(commands, root, view.find(fourcc!("okay")), Some(cancel));
+    bind_close_buttons(commands, root, scene.okay, Some(cancel));
 }
 
 fn bind_enemy_fleet_report(
     commands: &mut Commands,
     root: Entity,
-    tree: &RetailTree,
+    scene: &generated::Mapview9475,
     assets: &RetailTextAssets,
     report: EnemyFleetReport,
 ) {
-    let view = tree.view(root);
     let (first, source) = match &report.source {
         EnemyFleetSource::Observation(authority) => {
             (0x29, intelligence_source_text(assets, authority))
@@ -726,20 +713,20 @@ fn bind_enemy_fleet_report(
         ),
     };
     let composition = ship_composition_text(assets, &report.composition);
-    for (tag, text, size, alignment) in [
-        (fourcc!("titl"), assets.get_string(0x2762, first), 14, 1),
-        (fourcc!("lab1"), assets.get_string(0x2762, first + 1), 10, 3),
-        (fourcc!("lab2"), assets.get_string(0x2762, first + 2), 10, 3),
-        (fourcc!("lab3"), assets.get_string(0x2762, first + 3), 12, 0),
-        (fourcc!("lab4"), assets.get_string(0x2762, first + 4), 10, 3),
-        (fourcc!("gpee"), report.nation_name, 12, 1),
-        (fourcc!("zone"), report.zone_name, 12, 1),
-        (fourcc!("ship"), composition, 10, 3),
-        (fourcc!("adam"), source, 10, 3),
+    for (control, text, size, alignment) in [
+        (scene.titl, assets.get_string(0x2762, first), 14, 1),
+        (scene.lab1, assets.get_string(0x2762, first + 1), 10, 3),
+        (scene.lab2, assets.get_string(0x2762, first + 2), 10, 3),
+        (scene.lab3, assets.get_string(0x2762, first + 3), 12, 0),
+        (scene.lab4, assets.get_string(0x2762, first + 4), 10, 3),
+        (scene.gpee, report.nation_name, 12, 1),
+        (scene.zone, report.zone_name, 12, 1),
+        (scene.ship, composition, 10, 3),
+        (scene.adam, source, 10, 3),
     ] {
-        insert_styled_text(commands, assets, view.find(tag), text, size, alignment);
+        insert_styled_text(commands, assets, control, text, size, alignment);
     }
-    bind_close_buttons(commands, root, view.find(fourcc!("okay")), None);
+    bind_close_buttons(commands, root, scene.okay, None);
 }
 
 /// A row always occupies the same slot on its two-column page. Build it once,
@@ -751,9 +738,9 @@ struct RosterBuilder {
 }
 
 impl RosterBuilder {
-    fn new(tree: &RetailTree, root: Entity, layout: RosterLayout) -> Self {
+    fn new(scene: &generated::Mapview3500, layout: RosterLayout) -> Self {
         Self {
-            page: tree.find(root, fourcc!("page")),
+            page: scene.page,
             count: 0,
             layout,
         }
@@ -780,47 +767,57 @@ impl RosterBuilder {
         self,
         commands: &mut Commands,
         root: Entity,
-        tree: &RetailTree,
+        scene: &generated::Mapview3500,
         assets: &RetailTextAssets,
-    ) -> Entity {
-        let view = tree.view(root);
-        let okay = view.find(fourcc!("okay"));
-        for (control, index) in [
-            (okay, 0x22),
-            (view.find(fourcc!("lcor")), 0x0c),
-            (view.find(fourcc!("rcor")), 0x0b),
-        ] {
+    ) {
+        for (control, index) in [(scene.okay, 0x22), (scene.lcor, 0x0c), (scene.rcor, 0x0b)] {
             commands
                 .entity(control)
                 .insert(crate::ui::hover_help::HoverHelpText(
                     assets.ui_string(0x2730, index),
                 ));
         }
-        bind_close_buttons(commands, root, okay, None);
+        bind_close_buttons(commands, root, scene.okay, None);
         bind_paged_rows(
             commands,
             root,
+            [scene.lcor, scene.rcor],
             [self.page],
             self.layout.rows_per_column * COLUMNS_PER_PAGE,
         );
-        okay
     }
 }
 
 #[cfg(test)]
 fn roster_controls(world: &mut World) -> [Entity; 3] {
-    use crate::ui::widgets::PageIndex;
-    use bevy::ecs::system::RunSystemOnce;
-    world
-        .run_system_once(|root: Single<Entity, With<PageIndex>>, tree: RetailTree| {
-            [
-                *root,
-                tree.find(*root, fourcc!("page")),
-                tree.find(*root, fourcc!("rcor")),
-            ]
-        })
-        .unwrap()
+    let root = world
+        .query_filtered::<Entity, With<crate::ui::widgets::PageIndex>>()
+        .single(world)
+        .unwrap();
+    let scene = crate::ui::test_support::scene_in::<generated::Mapview3500>(world, root);
+    [root, scene.page, scene.rcor]
 }
+
+/// A roster row builds its own controls, so tests identify one by its width.
+#[cfg(test)]
+fn row_control(world: &World, row: Entity, width: i32) -> Entity {
+    world
+        .get::<Children>(row)
+        .unwrap()
+        .iter()
+        .find(|&child| {
+            world
+                .get::<crate::ui::hover_help::HoverHelpText>(child)
+                .is_some()
+                && world.get::<Node>(child).unwrap().width == px(width)
+        })
+        .expect("roster row control")
+}
+
+#[cfg(test)]
+const UPGRADE_WIDTH: i32 = 19;
+#[cfg(test)]
+const RENAME_WIDTH: i32 = 128;
 
 #[test]
 fn roster_action_requires_a_live_row_and_button() {
@@ -871,7 +868,6 @@ fn roster_action_requires_a_live_row_and_button() {
 #[test]
 fn repeated_roster_arrows_never_split_a_two_column_page() {
     use crate::ui::{retail::stub_picture, test_support};
-    use bevy::ecs::system::RunSystemOnce;
 
     let mut app = test_support::scene_app();
     app.init_resource::<NextState<AppState>>();
@@ -883,18 +879,24 @@ fn repeated_roster_arrows_never_split_a_two_column_page() {
         .unwrap()
         .id();
     let capacity = CIVILIAN_LAYOUT.rows_per_column * COLUMNS_PER_PAGE;
-    let [panel, previous, next] = app
-        .world_mut()
-        .run_system_once(move |mut commands: Commands, tree: RetailTree| {
-            let controls =
-                [fourcc!("page"), fourcc!("lcor"), fourcc!("rcor")].map(|tag| tree.find(root, tag));
-            for _ in 0..2 * capacity {
-                commands.spawn((Node::default(), ChildOf(controls[0])));
-            }
-            bind_paged_rows(&mut commands, root, [controls[0]], capacity);
-            controls
-        })
-        .unwrap();
+    let world = app.world_mut();
+    let generated::Mapview3500 {
+        page: panel,
+        lcor: previous,
+        rcor: next,
+        ..
+    } = test_support::scene(world);
+    for _ in 0..2 * capacity {
+        world.spawn((Node::default(), ChildOf(panel)));
+    }
+    bind_paged_rows(
+        &mut world.commands(),
+        root,
+        [previous, next],
+        [panel],
+        capacity,
+    );
+    world.flush();
     app.world_mut().entity_mut(root).insert(Visibility::Hidden);
     app.update();
     app.world_mut().trigger(Activate { entity: next });
@@ -1070,7 +1072,7 @@ fn insert_styled_text(
 #[test]
 #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
 fn invasion_marker_uses_the_beachhead_report_and_target_city() -> anyhow::Result<()> {
-    use crate::ui::{insert_game_session_world, retail::RetailTag, test_support};
+    use crate::ui::{insert_game_session_world, test_support};
 
     let mut parts = test_support::beginning_of_game_parts();
     let zone = OceanZoneId::new(0);
@@ -1113,16 +1115,12 @@ fn invasion_marker_uses_the_beachhead_report_and_target_city() -> anyhow::Result
     );
     // The complete report is available before the next Update.
     app.world_mut().flush();
-    let mut labels = app.world_mut().query::<(&RetailTag, &Text)>();
-    for (tag, expected) in [
-        (fourcc!("titl"), "Enemy Beachhead Report"),
-        (fourcc!("adam"), "Coastwatchers in Haven"),
+    let scene = test_support::scene::<generated::Mapview9475>(app.world_mut());
+    for (label, expected) in [
+        (scene.titl, "Enemy Beachhead Report"),
+        (scene.adam, "Coastwatchers in Haven"),
     ] {
-        let (_, text) = labels
-            .iter(app.world())
-            .find(|(id, _)| id.0 == tag)
-            .unwrap();
-        assert_eq!(text.0, expected);
+        assert_eq!(app.world().get::<Text>(label).unwrap().0, expected);
     }
     Ok(())
 }

@@ -7,7 +7,7 @@ use crate::AppState;
 use crate::media::RetailAudioAssets;
 use crate::ui::retail::palette::view_mgr_color;
 use crate::ui::retail::raster::IndexedRasterExt;
-use crate::ui::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
+use crate::ui::retail::{RetailTextAssets, RetailUiAssets, SceneParts};
 use crate::ui::session::{screen_accepts_input, screen_control_accepts_input};
 use crate::ui::widgets::set_control_visible;
 use crate::ui::window::{
@@ -18,22 +18,16 @@ use crate::ui::{GameSession, generated};
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
 use imperialism_core::*;
-use imperialism_formats::{FourCc, RetailTextStylePreset, SoundId, fourcc};
+use imperialism_formats::{RetailTextStylePreset, SoundId};
 
-const TOPIC_TAGS: [FourCc; 12] = [
-    fourcc!("i00a"),
-    fourcc!("i00b"),
-    fourcc!("i00c"),
-    fourcc!("i00d"),
-    fourcc!("i00e"),
-    fourcc!("i00f"),
-    fourcc!("i00g"),
-    fourcc!("i00h"),
-    fourcc!("i00i"),
-    fourcc!("i00j"),
-    fourcc!("i00k"),
-    fourcc!("i00l"),
-];
+const TOPIC_COUNT: usize = 12;
+
+fn topic_buttons(scene: &generated::Linger3005) -> [Entity; TOPIC_COUNT] {
+    [
+        scene.i00a, scene.i00b, scene.i00c, scene.i00d, scene.i00e, scene.i00f, scene.i00g,
+        scene.i00h, scene.i00i, scene.i00j, scene.i00k, scene.i00l,
+    ]
+}
 
 #[derive(Event)]
 pub(super) struct InspectTile(pub TileId);
@@ -44,16 +38,8 @@ struct TerrainHelp {
     topics: Vec<u16>,
 }
 
-#[derive(Component)]
-struct TerrainHelpView {
-    topics: [Entity; TOPIC_TAGS.len()],
-    title: Entity,
-    caption: Entity,
-    info: Entity,
-    left: Entity,
-    right: Entity,
-    selected: usize,
-}
+#[derive(Component, Default)]
+struct SelectedTopic(usize);
 
 pub(super) fn register(app: &mut App) {
     app.add_observer(inspect_tile.run_if(screen_accepts_input()))
@@ -97,8 +83,12 @@ fn inspect_tile(
     commands.entity(root).insert(TerrainHelp { tile, topics });
 }
 
-fn bind_info(In(root): In<Entity>, tree: RetailTree, mut commands: Commands) {
-    let okay = tree.find(root, fourcc!("    "));
+fn bind_info(
+    In(root): In<Entity>,
+    scenes: SceneParts<generated::Mapview9465>,
+    mut commands: Commands,
+) {
+    let okay = scenes.of(root).blank;
     bind_modal_keys(&mut commands, root, Some(okay), Some(okay));
     dismiss_on_activate(&mut commands, okay, root);
 }
@@ -110,7 +100,7 @@ fn terrain_topics(
     tile: TileState,
     civilians: impl IntoIterator<Item = CivilianUnitKind>,
 ) -> Vec<u16> {
-    let mut ids = Vec::with_capacity(TOPIC_TAGS.len());
+    let mut ids = Vec::with_capacity(TOPIC_COUNT);
     if tile.flags.contains(TileFlags::BASE_TRANSPORT) {
         ids.push(17);
     }
@@ -166,7 +156,7 @@ fn terrain_topics(
         Some(16 | 17) => ids.push(49),
         _ => {}
     }
-    ids.truncate(TOPIC_TAGS.len());
+    ids.truncate(TOPIC_COUNT);
     ids
 }
 
@@ -214,11 +204,12 @@ fn location_title(game: &GameState, tile: TileId, assets: &crate::RetailAssetsRe
 
 fn bind_terrain(
     window: Single<(Entity, &CaptionedWindowParts, &mut Node), Added<TerrainHelp>>,
-    tree: RetailTree,
+    scenes: SceneParts<generated::Linger3005>,
     assets: RetailTextAssets,
     mut commands: Commands,
 ) {
     let (root, parts, mut node) = window.into_inner();
+    let scene = scenes.of(root);
     // TViewMgr::GetTopLeftFor centers on the map area at (5, 22).
     if let (Val::Px(width), Val::Px(height)) = (node.width, node.height) {
         let origin = IVec2::new(5, 22);
@@ -227,9 +218,7 @@ fn bind_terrain(
         set_window_position(&mut node, origin + (area - size) / 2);
     }
     bind_captioned_close(&mut commands, parts, root);
-    let view = tree.view(root);
-    let topics = TOPIC_TAGS.map(|tag| view.find(tag));
-    for (index, entity) in topics.into_iter().enumerate() {
+    for (index, entity) in topic_buttons(scene).into_iter().enumerate() {
         let justify = if index > 6 { -1 } else { -2 };
         let (font, layout, height, underline) =
             assets.text_style(RetailTextStylePreset::explicit(3, 4, 12, justify));
@@ -239,51 +228,36 @@ fn bind_terrain(
             button.insert(Underline);
         }
         let select = move |_: On<Activate>,
-                           mut windows: Query<&mut TerrainHelpView>,
+                           mut windows: Query<&mut SelectedTopic>,
                            mut audio: RetailAudioAssets,
                            mut commands: Commands| {
-            if let Ok(mut view) = windows.get_mut(root) {
-                if view.selected != index {
-                    view.selected = index;
+            if let Ok(mut selected) = windows.get_mut(root) {
+                if selected.0 != index {
+                    selected.0 = index;
                 }
                 audio.play(&mut commands, SoundId::new(0x1b58));
             }
         };
         button.observe(select.run_if(screen_control_accepts_input(entity)));
     }
-    let [title, caption, info] = [
-        (fourcc!("titl"), 1, 1),
-        (fourcc!("item"), 1, 1),
-        (fourcc!("info"), 3, 0),
-    ]
-    .map(|(tag, family, justify)| {
+    for (control, family, justify) in [(scene.titl, 1, 1), (scene.item, 1, 1), (scene.info, 3, 0)] {
         let (font, layout, height, _) =
             assets.text_style(RetailTextStylePreset::explicit(family, 0, 12, justify));
-        commands
-            .entity(view.find(tag))
-            .insert((
-                Text::default(),
-                font,
-                layout,
-                height,
-                TextColor(Color::BLACK),
-                Pickable::IGNORE,
-            ))
-            .id()
-    });
-    commands.entity(root).insert(TerrainHelpView {
-        topics,
-        title,
-        caption,
-        info,
-        left: view.find(fourcc!("tile")),
-        right: view.find(fourcc!("til2")),
-        selected: 0,
-    });
+        commands.entity(control).insert((
+            Text::default(),
+            font,
+            layout,
+            height,
+            TextColor(Color::BLACK),
+            Pickable::IGNORE,
+        ));
+    }
+    commands.entity(root).insert(SelectedTopic::default());
 }
 
 fn render_terrain(
-    window: Single<(&TerrainHelp, &mut TerrainHelpView), Changed<TerrainHelp>>,
+    window: Single<(Entity, &TerrainHelp, &mut SelectedTopic), Changed<TerrainHelp>>,
+    scenes: SceneParts<generated::Linger3005>,
     art: Res<StrategicTerrainArt>,
     session: Res<GameSession>,
     camera: Res<StrategicView>,
@@ -291,11 +265,12 @@ fn render_terrain(
     mut assets: RetailUiAssets,
     mut commands: Commands,
 ) {
-    let (help, mut view) = window.into_inner();
+    let (root, help, mut selected) = window.into_inner();
+    let scene = scenes.of(root);
     let game = &session.game;
     // A new tile always refreshes the description, even if topic zero was selected.
-    view.selected = 0;
-    for (index, entity) in view.topics.into_iter().enumerate() {
+    selected.0 = 0;
+    for (index, entity) in topic_buttons(scene).into_iter().enumerate() {
         let id = help.topics.get(index).copied().unwrap_or_default();
         set_control_visible(&mut commands, entity, id != 0);
         if id != 0 {
@@ -305,7 +280,7 @@ fn render_terrain(
         }
     }
     commands
-        .entity(view.title)
+        .entity(scene.titl)
         .insert(Text::new(location_title(game, help.tile, &assets)));
 
     // TLonelyTileView::Draw (0x00505b60). Only the first preview in
@@ -322,30 +297,28 @@ fn render_terrain(
             assets.add_image(image)
         }
     };
-    commands.entity(view.left).insert(ImageNode::new(left));
-    commands.entity(view.right).insert(ImageNode::new(right));
+    commands.entity(scene.tile).insert(ImageNode::new(left));
+    commands.entity(scene.til2).insert(ImageNode::new(right));
 }
 
 fn highlight_topic(
-    window: Single<(&TerrainHelp, &TerrainHelpView), Changed<TerrainHelpView>>,
+    window: Single<(Entity, &TerrainHelp, &SelectedTopic), Changed<SelectedTopic>>,
+    scenes: SceneParts<generated::Linger3005>,
     assets: Res<crate::RetailAssetsResource>,
     mut colors: Query<&mut TextColor>,
     mut texts: Query<&mut Text>,
 ) {
-    let (help, view) = window.into_inner();
-    let id = help.topics[view.selected];
-    for (index, entity) in view.topics.into_iter().enumerate() {
-        let color = view_mgr_color(if index == view.selected {
-            0x2b69
-        } else {
-            0x2b6d
-        });
+    let (root, help, &SelectedTopic(selected)) = window.into_inner();
+    let scene = scenes.of(root);
+    let id = help.topics[selected];
+    for (index, entity) in topic_buttons(scene).into_iter().enumerate() {
+        let color = view_mgr_color(if index == selected { 0x2b69 } else { 0x2b6d });
         colors
             .get_mut(entity)
             .expect("bound topic")
             .set_if_neq(TextColor(assets.palette_color(color)));
     }
-    for (entity, group) in [(view.caption, 0x2755), (view.info, 0x2756)] {
+    for (entity, group) in [(scene.item, 0x2755), (scene.info, 0x2756)] {
         let text = if id == 0 {
             String::new()
         } else {
@@ -363,7 +336,7 @@ mod tests {
     use super::super::tests::press_top_left_tile;
     use super::*;
     use crate::ui::{self, test_support};
-    use bevy::ecs::system::RunSystemOnce;
+
     use bevy::picking::pointer::PointerButton;
 
     #[test]
@@ -488,22 +461,17 @@ mod tests {
             .world_mut()
             .query_filtered::<Entity, With<TerrainHelp>>()
             .single(app.world())?;
-        let [first, second, third, title, caption, info, left, right] = app
-            .world_mut()
-            .run_system_once(move |tree: RetailTree| {
-                [
-                    TOPIC_TAGS[0],
-                    TOPIC_TAGS[1],
-                    TOPIC_TAGS[2],
-                    fourcc!("titl"),
-                    fourcc!("item"),
-                    fourcc!("info"),
-                    fourcc!("tile"),
-                    fourcc!("til2"),
-                ]
-                .map(|tag| tree.find(root, tag))
-            })
-            .unwrap();
+        let generated::Linger3005 {
+            i00a: first,
+            i00b: second,
+            i00c: third,
+            titl: title,
+            item: caption,
+            info,
+            tile: left,
+            til2: right,
+            ..
+        } = test_support::scene(app.world_mut());
         let color_tick = |app: &App| {
             app.world()
                 .entity(third)
@@ -554,10 +522,7 @@ mod tests {
 
         app.world_mut().trigger(Activate { entity: second });
         app.update();
-        assert_eq!(
-            app.world().get::<TerrainHelpView>(root).unwrap().selected,
-            0
-        );
+        assert_eq!(app.world().get::<SelectedTopic>(root).unwrap().0, 0);
         assert_eq!(text(&app, caption), text(&app, first));
 
         app.world_mut().trigger(InspectTile(special));
@@ -566,10 +531,7 @@ mod tests {
             .world_mut()
             .query_filtered::<Entity, With<crate::ui::window::ModalWindow>>()
             .single(app.world())?;
-        let okay = app
-            .world_mut()
-            .run_system_once(move |tree: RetailTree| tree.find(modal, fourcc!("    ")))
-            .unwrap();
+        let okay = test_support::scene::<generated::Mapview9465>(app.world_mut()).blank;
         app.world_mut().trigger(Activate { entity: okay });
         app.update();
         assert!(app.world().get_entity(modal).is_err());

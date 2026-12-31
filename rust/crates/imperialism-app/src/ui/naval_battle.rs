@@ -3,8 +3,8 @@
 //! tactical encounters, reuse the sea battle report art and tactical effects.
 
 use super::generated;
+use super::retail::absolute_node;
 use super::retail::resources::{SHIP_ROSTER_ATLAS, ShipTypeRetailResources};
-use super::retail::{RetailTree, absolute_node};
 use super::session::{
     GameSession, ScreenAction, TurnNavigation, bind_control_action, screen_accepts_input,
 };
@@ -24,7 +24,7 @@ use bevy::ui::RelativeCursorPosition;
 #[cfg(test)]
 use bevy::ui_widgets::Activate;
 use imperialism_core::*;
-use imperialism_formats::{PictureId, fourcc};
+use imperialism_formats::PictureId;
 use std::collections::HashMap;
 
 const BOARD_WIDTH: i32 = (NavyBattle::tile_stride() * 2 + 1) * TACTICAL_TILE_WIDTH_PX / 2;
@@ -32,7 +32,7 @@ const BOARD_LEFT: i32 = (BATTLEFIELD_WIDTH_PX - BOARD_WIDTH) / 2;
 const FRAME_MS: u128 = 32;
 
 #[derive(Component, Default)]
-struct NavalBattleRoot {
+struct NavalBattleArt {
     ships: Handle<Image>,
     impact: [Handle<Image>; 6],
     ocean: Color,
@@ -147,7 +147,7 @@ fn synchronize_interactive_navy_battle(
 
 fn spawn_naval_battle(mut commands: Commands, mut assets: RetailUiAssets) {
     commands.spawn_scene(generated::tactical_3800()).insert((
-        NavalBattleRoot {
+        NavalBattleArt {
             ships: assets.keyed_picture(SHIP_ROSTER_ATLAS, 0x10),
             // Same six cannon impact frames as the land view.
             impact: std::array::from_fn(|i| {
@@ -238,24 +238,22 @@ fn show_ship_damage(commands: &mut Commands, surface: Entity, tile: i32, started
 
 fn bind_naval_battle(
     mut commands: Commands,
-    root: Single<(Entity, &NavalBattleRoot), Added<NavalBattleRoot>>,
-    tree: RetailTree,
+    screen: Single<(&NavalBattleArt, &generated::Tactical3800), Added<generated::Tactical3800>>,
 ) {
-    let (root, art) = *root;
-    let dialog = tree.find(root, fourcc!("main"));
+    let (art, scene) = *screen;
+    let dialog = scene.main;
     commands
         .entity(dialog)
         .insert(TacticalEdgeScroll::default());
-    let caption = tree.find(root, fourcc!("curs"));
+    let caption = scene.curs;
     commands
         .entity(caption)
         .insert((Text::default(), TextColor(Color::WHITE)));
-    for (tag, action) in [
-        (fourcc!("done"), NavalBattleAction::Done),
-        (fourcc!("auto"), NavalBattleAction::Auto),
-        (fourcc!("retr"), NavalBattleAction::Retreat),
+    for (entity, action) in [
+        (scene.done, NavalBattleAction::Done),
+        (scene.auto, NavalBattleAction::Auto),
+        (scene.retr, NavalBattleAction::Retreat),
     ] {
-        let entity = tree.find(root, tag);
         commands.entity(entity).remove::<InteractionDisabled>();
         bind_control_action(
             &mut commands,
@@ -265,9 +263,9 @@ fn bind_naval_battle(
         );
     }
     let viewport = TacticalViewport::navy(IVec2::ZERO);
-    let field = tree.find(root, fourcc!("DLOG"));
-    let current = tree.find(root, fourcc!("curr"));
-    let target = tree.find(root, fourcc!("tpic"));
+    let field = scene.dlog;
+    let current = scene.curr;
+    let target = scene.tpic;
     for portrait in [current, target] {
         commands.entity(portrait).insert((
             ImageNode::new(art.ships.clone()),
@@ -349,7 +347,7 @@ fn project_naval_battle(
     field: Single<Ref<NavalBattlefield>>,
     mut pieces: Query<(Entity, &NavalPiece, &mut Node)>,
     mut existing: Local<HashMap<NavalPiece, Entity>>,
-    art: Single<&NavalBattleRoot>,
+    art: Single<&NavalBattleArt>,
     preferences: Res<GamePreferences>,
     time: Res<Time>,
 ) {
@@ -470,7 +468,7 @@ fn project_naval_portraits(
 fn animate_naval_battle(
     mut commands: Commands,
     time: Res<Time>,
-    art: Single<&NavalBattleRoot>,
+    art: Single<&NavalBattleArt>,
     mut glides: Query<(Entity, &ShipGlide, &mut UiTransform)>,
     mut impacts: Query<(Entity, &NavalImpact, &mut ImageNode)>,
 ) {
@@ -547,9 +545,8 @@ fn on_battlefield_click(
 
 #[cfg(test)]
 mod tests {
-    use super::super::retail::RetailTag;
     use super::*;
-    use crate::ui::test_support::beginning_of_game_parts;
+    use crate::ui::test_support::{self, beginning_of_game_parts};
     use bevy::state::app::StatesPlugin;
     use indexmap::IndexMap;
     use std::time::Duration;
@@ -652,7 +649,15 @@ mod tests {
             .insert_state(AppState::NavalBattle)
             .add_systems(
                 OnEnter(AppState::NavalBattle),
-                (spawn_test_naval_battle, bind_naval_battle).chain(),
+                (
+                    test_support::spawn_plain_tactical,
+                    |mut commands: Commands,
+                     root: Single<Entity, With<generated::Tactical3800>>| {
+                        commands.entity(*root).insert(NavalBattleArt::default());
+                    },
+                    bind_naval_battle,
+                )
+                    .chain(),
             )
             .add_systems(
                 Update,
@@ -673,39 +678,8 @@ mod tests {
         app
     }
 
-    fn spawn_test_naval_battle(mut commands: Commands) {
-        let root = commands
-            .spawn((
-                NavalBattleRoot::default(),
-                Node::default(),
-                DespawnOnExit(AppState::NavalBattle),
-            ))
-            .id();
-        commands.spawn((RetailTag(fourcc!("main")), Node::default(), ChildOf(root)));
-        commands.spawn((RetailTag(fourcc!("curs")), Node::default(), ChildOf(root)));
-        commands.spawn((RetailTag(fourcc!("curr")), Node::default(), ChildOf(root)));
-        commands.spawn((RetailTag(fourcc!("tpic")), Node::default(), ChildOf(root)));
-        commands.spawn((RetailTag(fourcc!("done")), Node::default(), ChildOf(root)));
-        commands.spawn((RetailTag(fourcc!("auto")), Node::default(), ChildOf(root)));
-        commands.spawn((RetailTag(fourcc!("retr")), Node::default(), ChildOf(root)));
-        commands.spawn((
-            RetailTag(fourcc!("DLOG")),
-            Node {
-                position_type: PositionType::Absolute,
-                width: px(BATTLEFIELD_WIDTH_PX),
-                height: px(BATTLEFIELD_HEIGHT_PX),
-                ..default()
-            },
-            ChildOf(root),
-        ));
-    }
-
-    fn action_entity(app: &mut App, tag: imperialism_formats::FourCc) -> Entity {
-        app.world_mut()
-            .query::<(Entity, &RetailTag)>()
-            .iter(app.world())
-            .find_map(|(entity, bound)| (bound.0 == tag).then_some(entity))
-            .expect("naval-battle action is bound")
+    fn controls(app: &mut App) -> generated::Tactical3800 {
+        test_support::scene(app.world_mut())
     }
 
     fn caption(app: &mut App) -> String {
@@ -1107,7 +1081,7 @@ mod tests {
         let (surface, current, target) = (field.surface, field.current, field.target);
         let art = app
             .world_mut()
-            .query::<&NavalBattleRoot>()
+            .query::<&NavalBattleArt>()
             .single(app.world())?;
         let atlas = app
             .world()
@@ -1195,8 +1169,8 @@ mod tests {
                 normalized: Some(Vec2::new(0.0, -0.499)),
             });
         click_tile(&mut app, tile);
-        for tag in [fourcc!("done"), fourcc!("retr"), fourcc!("auto")] {
-            let entity = action_entity(&mut app, tag);
+        let scene = controls(&mut app);
+        for entity in [scene.done, scene.retr, scene.auto] {
             app.world_mut().trigger(Activate { entity });
         }
         app.update();
@@ -1230,7 +1204,7 @@ mod tests {
         let pending = player_naval_battle_state();
         let mut app = test_app(pending.clone());
         app.update();
-        let auto = action_entity(&mut app, fourcc!("auto"));
+        let auto = controls(&mut app).auto;
 
         // Consecutive naval battles reuse the screen. The followup has no
         // live battle until synchronization in Update.
@@ -1257,7 +1231,7 @@ mod tests {
             *app.world().resource::<State<AppState>>().get(),
             AppState::NavalBattle
         );
-        let auto = action_entity(&mut app, fourcc!("auto"));
+        let auto = controls(&mut app).auto;
         app.world_mut().trigger(Activate { entity: auto });
         app.world_mut().flush();
         // The old button still exists until Bevy applies NextState.

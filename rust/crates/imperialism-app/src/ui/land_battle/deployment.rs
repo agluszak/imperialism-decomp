@@ -5,18 +5,18 @@ use crate::ui::satellite_preview::SatellitePreview;
 pub(super) fn bind_deployment_choice(
     In(root): In<Entity>,
     mut commands: Commands,
-    tree: RetailTree,
+    scenes: SceneParts<generated::Tactical3865>,
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
 ) {
     let game = &session.game;
     let pending = game.pending_land_battle().expect("pending deployment");
-    let view = tree.view(root);
-    for (tag, nation) in [
-        (fourcc!("acoa"), pending.attacker_nation),
-        (fourcc!("dcoa"), pending.defender_nation),
+    let scene = scenes.of(root);
+    for (coat, nation) in [
+        (scene.acoa, pending.attacker_nation),
+        (scene.dcoa, pending.defender_nation),
     ] {
-        commands.entity(view.find(tag)).insert(ImageNode::new(
+        commands.entity(coat).insert(ImageNode::new(
             assets.picture(tactical_coat_picture(nation)),
         ));
     }
@@ -34,7 +34,7 @@ pub(super) fn bind_deployment_choice(
         ],
     );
     let (font, layout, height, _) = assets.text_style(RetailTextStylePreset::built(12, 0));
-    let frame = view.find(fourcc!("info"));
+    let frame = scene.info;
     commands
         .entity(frame)
         .entry::<Node>()
@@ -55,7 +55,7 @@ pub(super) fn bind_deployment_choice(
         Pickable::IGNORE,
     ));
 
-    let map = view.find(fourcc!("pmap"));
+    let map = scene.pmap;
     let preview = SatellitePreview::compose(|tile| game.map()[tile].owner_nation);
     let image = preview.to_image(assets.default_dib_palette());
     commands
@@ -80,8 +80,8 @@ pub(super) fn bind_deployment_choice(
         ));
     }
 
-    let okay = view.find(fourcc!("okay"));
-    let cancel = view.find(fourcc!("cncl"));
+    let okay = scene.okay;
+    let cancel = scene.cncl;
     for button in [okay, cancel] {
         bind_dialog_choice(&mut commands, button, root);
     }

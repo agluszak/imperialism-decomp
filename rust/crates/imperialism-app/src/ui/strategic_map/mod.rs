@@ -1,5 +1,5 @@
+use super::retail::absolute_node;
 use super::retail::raster::{IndexedRasterExt, draw_map_image, indexed_picture};
-use super::retail::{RetailTree, absolute_node};
 use super::session::GameSession;
 use crate::RetailAssetsResource;
 use bevy::ecs::{schedule::ScheduleConfigs, system::ScheduleSystem};
@@ -46,7 +46,6 @@ use terrain::uses_bounded_seam_frame;
 pub(super) use units::StrategicUnitSprites;
 use units::{animate_civilian_work, animate_strategic_selection, sync_strategic_units};
 
-const MAP_TAG: FourCc = fourcc!("DLOG");
 pub(super) const VIEWPORT_WIDTH: usize = 512;
 pub(super) const VIEWPORT_HEIGHT: usize = 448;
 pub(super) const TILE_SIZE: i32 = 64;
@@ -146,13 +145,12 @@ pub(super) struct StrategicTerrainArt {
 /// The placement outline sits below the unit sprites, the order outline above them.
 pub(super) fn bind_map_layers(
     commands: &mut Commands,
-    root: Entity,
-    tree: &RetailTree,
+    map: Entity,
+    toolbar: Entity,
     outline_order: ZIndex,
-) -> Entity {
+) {
     commands.init_resource::<StrategicTerrainArt>();
     commands.init_resource::<StrategicUnitSprites>();
-    let map = tree.find(root, MAP_TAG);
     commands.entity(map).insert((
         RelativeCursorPosition::default(),
         StrategicBaseTerrainCanvas::default(),
@@ -166,8 +164,7 @@ pub(super) fn bind_map_layers(
         MapHover::default(),
         ChildOf(map),
     ));
-    bind_minimap(commands, root, tree);
-    map
+    bind_minimap(commands, toolbar);
 }
 
 pub(super) fn project_map_layers() -> ScheduleConfigs<ScheduleSystem> {

@@ -2,12 +2,11 @@
 //!
 //! [`transport_capacity_gauge`] and [`transport_allocation_gauge`] declare
 //! [`TransportGaugeParts`] and private track/fill/limit entities in one BSN scope,
-//! then merge recovered sibling controls through [`SceneList`] composition.
+//! before the generated scene appends the recovered controls.
 
 use crate::ui::retail::{absolute_bounds, retail_background_color};
 use bevy::ecs::template::OptionTemplate;
 use bevy::prelude::*;
-use bevy::scene::SceneList;
 
 const TRACK_WIDTH: f32 = 113.0;
 const TRACK_TOP: f32 = 13.0;
@@ -40,8 +39,8 @@ fn gauge_strip(left: f32, width: f32, palette: u8) -> impl Scene {
     }
 }
 
-/// Capacity (`tota`) gauge row: parts, private track/fill, then recovered siblings.
-pub fn transport_capacity_gauge(owner_left: i32, recovered: impl SceneList) -> impl Scene {
+/// Capacity (`tota`) gauge row: parts and private track/fill. The scene appends the recovered controls.
+pub fn transport_capacity_gauge(owner_left: i32) -> impl Scene {
     let track_left = transport_gauge_track_left(owner_left);
     bsn! {
         TransportGaugeParts { fill: #Fill }
@@ -50,14 +49,12 @@ pub fn transport_capacity_gauge(owner_left: i32, recovered: impl SceneList) -> i
             --
             #Fill
             @gauge_strip(track_left, 0.0, CAPACITY_FILL_PALETTE)
-            --
-            {recovered}
         ]
     }
 }
 
-/// Allocation gauge row: parts, private track/fill/limit, then recovered siblings.
-pub fn transport_allocation_gauge(owner_left: i32, recovered: impl SceneList) -> impl Scene {
+/// Allocation gauge row: parts and private track/fill/limit. The scene appends the recovered controls.
+pub fn transport_allocation_gauge(owner_left: i32) -> impl Scene {
     let track_left = transport_gauge_track_left(owner_left);
     bsn! {
         TransportGaugeParts { fill: #Fill, limit: OptionTemplate::Some(#Limit) }
@@ -72,8 +69,6 @@ pub fn transport_allocation_gauge(owner_left: i32, recovered: impl SceneList) ->
             @retail_background_color(LIMIT_PALETTE)
             Visibility::Hidden
             Pickable::IGNORE
-            --
-            {recovered}
         ]
     }
 }
@@ -126,17 +121,17 @@ mod tests {
         let mut app = crate::ui::test_support::retail_app(crate::AppState::Transport)?;
         let world = app.world_mut();
         let capacity = world
-            .spawn_scene(transport_capacity_gauge(
-                325,
-                bsn_list! { Text("capacity") },
-            ))
+            .spawn_scene(bsn! {
+                @transport_capacity_gauge(325)
+                Children [ Text("capacity") ]
+            })
             .expect("capacity gauge scene")
             .id();
         let allocation = world
-            .spawn_scene(transport_allocation_gauge(
-                70,
-                bsn_list! { Text("allocation") },
-            ))
+            .spawn_scene(bsn! {
+                @transport_allocation_gauge(70)
+                Children [ Text("allocation") ]
+            })
             .expect("allocation gauge scene")
             .id();
         world.flush();

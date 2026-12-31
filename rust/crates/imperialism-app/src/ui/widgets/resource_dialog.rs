@@ -1,12 +1,10 @@
 use crate::ui::retail::resources::ResourceKindRetailResources;
 use crate::ui::retail::{
-    RetailTree, absolute_bounds, absolute_node, load_template_transparent_picture,
-    retail_text_style,
+    absolute_bounds, absolute_node, load_template_transparent_picture, retail_text_style,
 };
 use crate::ui::window::{bind_dialog_choice, bind_modal_keys};
 use bevy::prelude::*;
 use imperialism_core::{ResourceKind, ResourceTable};
-use imperialism_formats::{OKAY, fourcc};
 
 const ROW_HEIGHT: i32 = 32;
 const CELL_WIDTH: i32 = 44;
@@ -22,17 +20,28 @@ pub(in crate::ui) enum ResourceDialog {
     TownList,
 }
 
+/// The frames that grow with the yields, then accept and cancel.
+#[derive(Clone, Copy)]
+pub(in crate::ui) struct ResourceDialogControls {
+    pub window: Entity,
+    pub dialog: Entity,
+    pub buttons: [Entity; 2],
+}
+
 impl ResourceDialog {
     pub(in crate::ui) fn bind(
         self,
         commands: &mut Commands,
-        tree: &RetailTree,
         root: Entity,
+        controls: ResourceDialogControls,
         nodes: &mut Query<(&mut Node, Option<&mut ImageNode>)>,
         yields: ResourceTable<i16>,
     ) -> [Entity; 2] {
-        let view = tree.view(root);
-        let dialog = view.find(fourcc!("DLOG"));
+        let ResourceDialogControls {
+            window,
+            dialog,
+            buttons,
+        } = controls;
         let mut visible = 0;
         for (resource, amount) in yields {
             if amount != 0 {
@@ -49,7 +58,7 @@ impl ResourceDialog {
             Self::TownList => visible,
         };
         let extra = (rows * ROW_HEIGHT) as f32;
-        for entity in [view.find(fourcc!("WIND")), dialog] {
+        for entity in [window, dialog] {
             let (mut node, picture) = nodes.get_mut(entity).expect("dialog chrome has Node");
             let Val::Px(height) = node.height else {
                 panic!("dialog requires pixel height")
@@ -60,7 +69,6 @@ impl ResourceDialog {
                     Some(Rect::new(0.0, 0.0, CITY_WIDTH as f32, height + extra));
             }
         }
-        let buttons = [view.find(OKAY), view.find(fourcc!("cncl"))];
         for button in buttons {
             let (mut node, _) = nodes.get_mut(button).expect("dialog button has Node");
             let Val::Px(top) = node.top else {
@@ -126,16 +134,29 @@ mod tests {
         let world = app.world_mut();
         let city = world.spawn_scene(generated::startup_953()).unwrap().id();
         let town = world.spawn_scene(generated::mapview_3508()).unwrap().id();
+        let city_scene = test_support::scene::<generated::Startup953>(world);
+        let city_controls = ResourceDialogControls {
+            window: city_scene.wind,
+            dialog: city_scene.dlog,
+            buttons: [city_scene.okay, city_scene.cncl],
+        };
+        let town_scene = test_support::scene::<generated::Mapview3508>(world);
+        let town_controls = ResourceDialogControls {
+            window: town_scene.wind,
+            dialog: town_scene.dlog,
+            buttons: [town_scene.okay, town_scene.cncl],
+        };
         let mut yields = ResourceTable::default();
         for (index, amount) in yields.values_mut().take(7).enumerate() {
             *amount = index as i16 + 1;
         }
         yields[ResourceKind::Grain] = 9;
 
-        for (layout, root, height, tops, last, crop) in [
+        for (layout, root, controls, height, tops, last, crop) in [
             (
                 ResourceDialog::CityGrid,
                 city,
+                city_controls,
                 239,
                 [206, 206],
                 [16, 144],
@@ -144,22 +165,20 @@ mod tests {
             (
                 ResourceDialog::TownList,
                 town,
+                town_controls,
                 356,
                 [323, 324],
                 [24, 288],
                 None,
             ),
         ] {
-            let (window, dialog, buttons, start) = world
+            let (window, dialog) = (controls.window, controls.dialog);
+            let start = world.get::<Children>(dialog).unwrap().len();
+            let buttons = world
                 .run_system_once(
                     move |mut commands: Commands,
-                          tree: RetailTree,
                           mut nodes: Query<(&mut Node, Option<&mut ImageNode>)>| {
-                        let dialog = tree.find(root, fourcc!("DLOG"));
-                        let window = tree.find(root, fourcc!("WIND"));
-                        let start = tree.children.get(dialog).unwrap().len();
-                        let buttons = layout.bind(&mut commands, &tree, root, &mut nodes, yields);
-                        (window, dialog, buttons, start)
+                        layout.bind(&mut commands, root, controls, &mut nodes, yields)
                     },
                 )
                 .unwrap();

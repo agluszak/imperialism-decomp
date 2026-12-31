@@ -3,7 +3,7 @@ use crate::RetailAssetsResource;
 use crate::ui::generated;
 use crate::ui::hover_help::HoverHelpText;
 use crate::ui::linger::{bind_linger_dialog, spawn_linger_dialog};
-use crate::ui::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
+use crate::ui::retail::{RetailTextAssets, RetailUiAssets, SceneParts};
 use crate::ui::satellite_preview::SatellitePreview;
 use crate::ui::session::{
     Briefings, ScreenAction, bind_screen_action, menu_destination, screen_accepts_input,
@@ -22,24 +22,14 @@ use bevy::ui_widgets::{Activate, Button, SelectAllOnFocus, TextInput};
 use bevy::window::PrimaryWindow;
 use imperialism_core::{GameState, RetailCrtRng, RetailLcg, RngState};
 use imperialism_formats::{
-    FourCc, LoadGameError, NUMBERED_SAVE_SLOT_COUNT, OverwritePolicy, PictureId,
-    RetailTextStylePreset, SAVE_LABEL_MAX_CHARS, SaveDirectoryListing, SaveFileError, SavePreview,
-    SaveSlot, fourcc, is_save_text_character, list_save_labels, list_save_slots,
-    load_game_from_path, retail_save_path, write_game_state, write_save_file,
+    LoadGameError, NUMBERED_SAVE_SLOT_COUNT, OverwritePolicy, PictureId, RetailTextStylePreset,
+    SAVE_LABEL_MAX_CHARS, SaveDirectoryListing, SaveFileError, SavePreview, SaveSlot,
+    is_save_text_character, list_save_labels, list_save_slots, load_game_from_path,
+    retail_save_path, write_game_state, write_save_file,
 };
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const SLOT_TAGS: [FourCc; NUMBERED_SAVE_SLOT_COUNT as usize] = [
-    fourcc!("slt0"),
-    fourcc!("slt1"),
-    fourcc!("slt2"),
-    fourcc!("slt3"),
-    fourcc!("slt4"),
-    fourcc!("slt5"),
-    fourcc!("slt6"),
-    fourcc!("slt7"),
-];
 const LOAD_OKAY_IDLE_PICTURE: PictureId = PictureId::new(4524);
 const EMPTY_SLOT_STRING_GROUP: u16 = 0x2737;
 const EMPTY_SLOT_STRING_INDEX: u16 = 0xd;
@@ -53,17 +43,11 @@ const PICK_SLOT_STRING_INDEX: u16 = 0x17;
 #[derive(Resource, Clone, Debug, Eq, PartialEq)]
 pub(crate) struct SaveDirectory(pub(crate) PathBuf);
 
-#[derive(Component)]
-struct LoadSaveRoot;
-
-#[derive(Component)]
-struct LoadSaveControls {
-    slots: [Entity; NUMBERED_SAVE_SLOT_COUNT as usize],
-    autosave: Entity,
-    okay: Entity,
-    cancel: Entity,
-    info: Entity,
-    map: Entity,
+fn save_slots(scene: &generated::Linger1502) -> [Entity; NUMBERED_SAVE_SLOT_COUNT as usize] {
+    [
+        scene.slt0, scene.slt1, scene.slt2, scene.slt3, scene.slt4, scene.slt5, scene.slt6,
+        scene.slt7,
+    ]
 }
 
 #[derive(Component, Default)]
@@ -91,8 +75,9 @@ impl Plugin for LoadSavePlugin {
             app.add_systems(OnEnter(screen), (enter_load_save, bind_load_save).chain());
         }
         app.add_observer(
-            load_save_key
-                .run_if(any_with_component::<LoadSaveControls>.and_then(screen_accepts_input())),
+            load_save_key.run_if(
+                any_with_component::<generated::Linger1502>.and_then(screen_accepts_input()),
+            ),
         )
         .add_systems(OnEnter(AppState::Newspaper), autosave_newspaper)
         .add_systems(
@@ -172,41 +157,45 @@ pub(crate) fn loaded_game_destination(game: &GameState) -> AppState {
 
 fn enter_load_save(mut commands: Commands, screen: Res<State<AppState>>) {
     let root = commands.spawn_scene(generated::linger_1502()).id();
-    commands
-        .entity(root)
-        .insert((LoadSaveRoot, DespawnOnExit(*screen.get())));
+    commands.entity(root).insert(DespawnOnExit(*screen.get()));
 }
 
 fn bind_load_save(
     mut commands: Commands,
-    root: Single<Entity, Added<LoadSaveRoot>>,
-    tree: RetailTree,
+    scene: Single<(Entity, &generated::Linger1502), Added<generated::Linger1502>>,
     mut assets: RetailUiAssets,
     save_dir: Res<SaveDirectory>,
     session: Option<Res<GameSession>>,
     screen: Res<State<AppState>>,
 ) {
+    let (root, scene) = *scene;
     let loading = *screen.get() == AppState::LoadGame;
-    let controls = bind_load_save_controls(&mut commands, *root, &tree);
-    bind_load_save_text(&mut commands, *root, &tree, &controls, loading, &assets);
+    for entity in [scene.okay, scene.cncl] {
+        commands.entity(entity).remove::<InteractionDisabled>();
+    }
+    bind_screen_action(&mut commands, scene.cncl, on_cancel);
+    for entity in save_slots(scene) {
+        commands.entity(entity).insert(Button);
+    }
+    bind_load_save_text(&mut commands, scene, loading, &assets);
     let image = if loading {
         let listing = list_save_slots(&save_dir.0);
-        bind_load_actions(&mut commands, &controls);
+        bind_load_actions(&mut commands, scene);
         populate_slots(
             &mut commands,
-            &controls,
+            scene,
             listing
                 .slots
                 .each_ref()
                 .map(|header| header.as_ref().map(|slot| slot.label.as_str())),
         );
         commands
-            .entity(controls.okay)
+            .entity(scene.okay)
             .insert(RetailPictureSwap::consecutive(
                 &mut assets,
                 LOAD_OKAY_IDLE_PICTURE,
             ));
-        commands.entity(*root).insert(LoadSelection {
+        commands.entity(root).insert(LoadSelection {
             listing,
             selected: None,
         });
@@ -216,12 +205,12 @@ fn bind_load_save(
         let labels = list_save_labels(&save_dir.0);
         populate_slots(
             &mut commands,
-            &controls,
+            scene,
             labels
                 .each_ref()
                 .map(|label| Some(label.as_deref().unwrap_or(&empty_label))),
         );
-        bind_save_actions(&mut commands, &controls, empty_label);
+        bind_save_actions(&mut commands, scene, empty_label);
         let game = &session
             .expect("saving requires an active game")
             .into_inner()
@@ -233,9 +222,8 @@ fn bind_load_save(
         .to_image(assets.default_dib_palette())
     };
     commands
-        .entity(controls.map)
+        .entity(scene.map)
         .insert(ImageNode::new(assets.add_image(image)));
-    commands.entity(*root).insert(controls);
 }
 
 /// TLoadSavePicture::DoKeyEvent. A focused single-line editor passes these
@@ -243,7 +231,7 @@ fn bind_load_save(
 fn load_save_key(
     input: On<FocusedInput<KeyboardInput>>,
     windows: Query<(), With<PrimaryWindow>>,
-    controls: Single<&LoadSaveControls>,
+    scene: Single<&generated::Linger1502>,
     mut commands: Commands,
 ) {
     if !windows.contains(input.focused_entity)
@@ -253,44 +241,18 @@ fn load_save_key(
         return;
     }
     let entity = match input.input.key_code {
-        KeyCode::Enter | KeyCode::NumpadEnter => controls.okay,
-        KeyCode::Escape => controls.cancel,
+        KeyCode::Enter | KeyCode::NumpadEnter => scene.okay,
+        KeyCode::Escape => scene.cncl,
         _ => return,
     };
     commands.trigger(Activate { entity });
 }
 
-fn bind_load_save_controls(
-    commands: &mut Commands,
-    root: Entity,
-    tree: &RetailTree,
-) -> LoadSaveControls {
-    let view = tree.view(root);
-    let controls = LoadSaveControls {
-        slots: SLOT_TAGS.map(|tag| view.find(tag)),
-        autosave: view.find(fourcc!("otto")),
-        okay: view.find(fourcc!("okay")),
-        cancel: view.find(fourcc!("cncl")),
-        info: view.find(fourcc!("info")),
-        map: view.find(fourcc!("map ")),
-    };
-    for entity in [controls.okay, controls.cancel] {
-        commands.entity(entity).remove::<InteractionDisabled>();
-    }
-    bind_screen_action(commands, controls.cancel, on_cancel);
-    for entity in controls.slots {
-        commands.entity(entity).insert(Button);
-    }
-    controls
-}
-
-fn bind_load_actions(commands: &mut Commands, controls: &LoadSaveControls) {
-    bind_screen_action(commands, controls.okay, on_load);
-    commands
-        .entity(controls.autosave)
-        .remove::<InteractionDisabled>();
-    let slots = controls.slots.into_iter().zip(SaveSlot::all_numbered());
-    for (entity, slot) in slots.chain([(controls.autosave, SaveSlot::Autosave)]) {
+fn bind_load_actions(commands: &mut Commands, scene: &generated::Linger1502) {
+    bind_screen_action(commands, scene.okay, on_load);
+    commands.entity(scene.otto).remove::<InteractionDisabled>();
+    let slots = save_slots(scene).into_iter().zip(SaveSlot::all_numbered());
+    for (entity, slot) in slots.chain([(scene.otto, SaveSlot::Autosave)]) {
         bind_screen_action(
             commands,
             entity,
@@ -303,11 +265,9 @@ fn bind_load_actions(commands: &mut Commands, controls: &LoadSaveControls) {
     }
 }
 
-fn bind_save_actions(commands: &mut Commands, controls: &LoadSaveControls, empty_label: String) {
-    commands
-        .entity(controls.autosave)
-        .insert(InteractionDisabled);
-    for (entity, slot) in controls.slots.into_iter().zip(SaveSlot::all_numbered()) {
+fn bind_save_actions(commands: &mut Commands, scene: &generated::Linger1502, empty_label: String) {
+    commands.entity(scene.otto).insert(InteractionDisabled);
+    for (entity, slot) in save_slots(scene).into_iter().zip(SaveSlot::all_numbered()) {
         bind_screen_action(
             commands,
             entity,
@@ -326,7 +286,7 @@ fn bind_save_actions(commands: &mut Commands, controls: &LoadSaveControls, empty
 
     bind_screen_action(
         commands,
-        controls.okay,
+        scene.okay,
         move |_: On<ScreenAction>,
               editor: Option<Single<(&SaveEditor, &EditableText)>>,
               save_dir: Res<SaveDirectory>,
@@ -354,21 +314,19 @@ fn bind_save_actions(commands: &mut Commands, controls: &LoadSaveControls, empty
 
 fn bind_load_save_text(
     commands: &mut Commands,
-    entity: Entity,
-    tree: &RetailTree,
-    controls: &LoadSaveControls,
+    scene: &generated::Linger1502,
     loading: bool,
     assets: &RetailTextAssets,
 ) {
     // SetControlString uses direct resource indexes in both modes.
-    let main = tree.find(entity, fourcc!("main"));
+    let main = scene.main;
     let (hints, slot_hint) = if loading {
         (
             [
                 (main, 0x2737, 0x0c),
-                (controls.autosave, 0x2758, 0x11),
-                (controls.cancel, 0x2737, 0x14),
-                (controls.okay, 0x2758, 0x14),
+                (scene.otto, 0x2758, 0x11),
+                (scene.cncl, 0x2737, 0x14),
+                (scene.okay, 0x2758, 0x14),
             ],
             0x12,
         )
@@ -376,9 +334,9 @@ fn bind_load_save_text(
         (
             [
                 (main, 0x2737, 0x0b),
-                (controls.autosave, 0x2737, 0x0b),
-                (controls.cancel, 0x2758, 0x15),
-                (controls.okay, 0x2743, 2),
+                (scene.otto, 0x2737, 0x0b),
+                (scene.cncl, 0x2758, 0x15),
+                (scene.okay, 0x2743, 2),
             ],
             0x16,
         )
@@ -389,22 +347,20 @@ fn bind_load_save_text(
             .insert(HoverHelpText(assets.ui_string(group, index)));
     }
     commands
-        .entity(controls.map)
+        .entity(scene.map)
         .insert(HoverHelpText(assets.ui_string(0x2737, 0x16)));
-    commands
-        .entity(tree.find(entity, fourcc!("curs")))
-        .insert(TextShadow {
-            offset: Vec2::ONE,
-            color: assets.palette_color(0xd2),
-        });
+    commands.entity(scene.curs).insert(TextShadow {
+        offset: Vec2::ONE,
+        color: assets.palette_color(0xd2),
+    });
     let hint = HoverHelpText(assets.ui_string(0x2758, slot_hint));
     let (font, layout, height, _) = assets.text_style(RetailTextStylePreset::built(12, 0));
-    for slot in controls.slots {
+    for slot in save_slots(scene) {
         commands
             .entity(slot)
             .insert((hint.clone(), font.clone(), layout, height));
     }
-    commands.entity(controls.info).insert((
+    commands.entity(scene.info).insert((
         Text::default(),
         font,
         layout,
@@ -414,16 +370,16 @@ fn bind_load_save_text(
 }
 
 fn sync_load_selection(
-    root: Single<(&LoadSaveControls, &LoadSelection), Changed<LoadSelection>>,
+    root: Single<(&generated::Linger1502, &LoadSelection), Changed<LoadSelection>>,
     mut colors: Query<&mut TextColor>,
     mut texts: Query<&mut Text>,
     nodes: Query<&ImageNode>,
     mut images: ResMut<Assets<Image>>,
     assets: Res<RetailAssetsResource>,
 ) {
-    let (controls, selection) = root.into_inner();
+    let (scene, selection) = root.into_inner();
     // Choosing Auto Save restores the previous numbered row.
-    for (entity, slot) in controls.slots.into_iter().zip(SaveSlot::all_numbered()) {
+    for (entity, slot) in save_slots(scene).into_iter().zip(SaveSlot::all_numbered()) {
         let selected = selection.selected == Some(slot);
         if let Ok(mut color) = colors.get_mut(entity) {
             color.set_if_neq(TextColor(assets.palette_color(if selected {
@@ -442,11 +398,11 @@ fn sync_load_selection(
         .listing
         .header(slot)
         .and_then(|header| header.preview.as_ref());
-    let mut caption = texts.get_mut(controls.info).expect("load information");
+    let mut caption = texts.get_mut(scene.info).expect("load information");
     caption.0 = preview
         .map(|data| slot_caption(data, &assets))
         .unwrap_or_default();
-    let image = nodes.get(controls.map).expect("load preview image");
+    let image = nodes.get(scene.map).expect("load preview image");
     *images
         .get_mut(&image.image)
         .expect("screen-owned map image") = match preview {
@@ -472,10 +428,10 @@ fn slot_caption(preview: &SavePreview, assets: &RetailAssetsResource) -> String 
 
 fn populate_slots(
     commands: &mut Commands,
-    controls: &LoadSaveControls,
+    scene: &generated::Linger1502,
     labels: [Option<&str>; NUMBERED_SAVE_SLOT_COUNT as usize],
 ) {
-    for (entity, label) in controls.slots.into_iter().zip(labels) {
+    for (entity, label) in save_slots(scene).into_iter().zip(labels) {
         if let Some(label) = label {
             commands
                 .entity(entity)
@@ -606,10 +562,10 @@ fn spawn_notice(commands: &mut Commands, notice: LoadSaveNotice) {
 fn bind_load_save_notice(
     In((root, notice)): In<(Entity, LoadSaveNotice)>,
     mut commands: Commands,
-    tree: RetailTree,
+    scenes: SceneParts<generated::Linger2020>,
     assets: RetailTextAssets,
 ) {
-    let linger = bind_linger_dialog(&mut commands, root, &tree);
+    let linger = bind_linger_dialog(&mut commands, root, scenes.of(root));
     let body = match notice {
         LoadSaveNotice::ConfirmLoad(slot) => {
             let body = assets.ui_string(CONFIRM_LOAD_STRING_GROUP, CONFIRM_LOAD_STRING_INDEX);
@@ -647,8 +603,7 @@ fn bind_confirm_load(commands: &mut Commands, okay: Entity, slot: SaveSlot) {
 mod tests {
     use super::*;
     use crate::ui::insert_game_session_world;
-    use crate::ui::retail::RetailTag;
-    use crate::ui::test_support::beginning_of_game;
+    use crate::ui::test_support::{self, beginning_of_game};
     use crate::ui::window::ModalWindow;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::input::keyboard::Key;
@@ -684,11 +639,9 @@ mod tests {
         let mut app = crate::ui::test_support::scene_app();
         app.add_plugins(bevy::ui_widgets::ButtonPlugin)
             .add_plugins(crate::ui::UiWindowPlugin)
-            .add_observer(
-                load_save_key.run_if(
-                    any_with_component::<LoadSaveControls>.and_then(screen_accepts_input()),
-                ),
-            )
+            .add_observer(load_save_key.run_if(
+                any_with_component::<generated::Linger1502>.and_then(screen_accepts_input()),
+            ))
             .insert_state(initial)
             .add_systems(OnEnter(AppState::Newspaper), autosave_newspaper);
         for screen in [AppState::LoadGame, AppState::SaveGame] {
@@ -702,52 +655,62 @@ mod tests {
 
     fn spawn_test_load_save(mut commands: Commands, screen: Res<State<AppState>>) {
         let root = commands
-            .spawn((LoadSaveRoot, Node::default(), DespawnOnExit(*screen.get())))
+            .spawn((Node::default(), DespawnOnExit(*screen.get())))
             .id();
-        commands.spawn((RetailTag(fourcc!("map ")), Node::default(), ChildOf(root)));
-        for tag in SLOT_TAGS {
-            commands.spawn((RetailTag(tag), Text::new(String::new()), ChildOf(root)));
+        let scene = test_support::plain_scene!(
+            commands,
+            root,
+            Linger1502 {
+                main,
+                slt0,
+                slt1,
+                slt3,
+                slt2,
+                slt7,
+                slt6,
+                slt5,
+                slt4,
+                cncl,
+                plat,
+                okay,
+                map,
+                info,
+                otto,
+                curs,
+            }
+        );
+        for slot in save_slots(&scene) {
+            commands.entity(slot).insert(Text::default());
         }
-        commands.spawn((RetailTag(fourcc!("okay")), Node::default(), ChildOf(root)));
-        commands.spawn((RetailTag(fourcc!("cncl")), Node::default(), ChildOf(root)));
-        commands.spawn((RetailTag(fourcc!("otto")), Node::default(), ChildOf(root)));
-        commands.spawn((
-            RetailTag(fourcc!("info")),
-            Text::new(String::new()),
-            ChildOf(root),
-        ));
+        commands.entity(scene.info).insert(Text::default());
     }
 
     fn bind_test_load_save(
         mut commands: Commands,
-        root: Single<Entity, Added<LoadSaveRoot>>,
+        scene: Single<(Entity, &generated::Linger1502), Added<generated::Linger1502>>,
         screen: Res<State<AppState>>,
-        tree: RetailTree,
     ) {
-        let loading = *screen.get() == AppState::LoadGame;
-        let controls = bind_load_save_controls(&mut commands, *root, &tree);
-        if loading {
-            bind_load_actions(&mut commands, &controls);
-            commands.entity(*root).insert(LoadSelection::default());
-        } else {
-            bind_save_actions(&mut commands, &controls, "Empty".to_owned());
+        let (root, scene) = *scene;
+        bind_screen_action(&mut commands, scene.cncl, on_cancel);
+        for slot in save_slots(scene) {
+            commands.entity(slot).insert(Button);
         }
-        commands.entity(*root).insert(controls);
+        if *screen.get() == AppState::LoadGame {
+            bind_load_actions(&mut commands, scene);
+            commands.entity(root).insert(LoadSelection::default());
+        } else {
+            bind_save_actions(&mut commands, scene, "Empty".to_owned());
+        }
     }
 
-    fn populate_test_save_labels(mut commands: Commands, controls: Single<&LoadSaveControls>) {
-        let mut labels = [None; SLOT_TAGS.len()];
+    fn populate_test_save_labels(mut commands: Commands, scene: Single<&generated::Linger1502>) {
+        let mut labels = [None; NUMBERED_SAVE_SLOT_COUNT as usize];
         labels[0] = Some("England");
-        populate_slots(&mut commands, &controls, labels);
+        populate_slots(&mut commands, &scene, labels);
     }
 
-    fn tagged(app: &mut App, tag: FourCc) -> Entity {
-        app.world_mut()
-            .query::<(Entity, &RetailTag)>()
-            .iter(app.world())
-            .find(|(_, retail)| retail.0 == tag)
-            .map(|(entity, _)| entity)
-            .expect("tagged control")
+    fn controls(app: &mut App) -> generated::Linger1502 {
+        test_support::scene(app.world_mut())
     }
 
     fn assert_notice(app: &mut App, group: u16, index: u16) -> Entity {
@@ -795,7 +758,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         app.insert_resource(SaveDirectory(directory.path().to_owned()));
         app.update();
-        let slot = tagged(&mut app, fourcc!("slt3"));
+        let slot = controls(&mut app).slt3;
         app.world_mut().trigger(Activate { entity: slot });
         app.update();
         let modal = app.world_mut().spawn(ModalWindow).id();
@@ -820,11 +783,11 @@ mod tests {
         insert_game_session_world(app.world_mut(), fixture_state());
         app.insert_resource(SaveDirectory(directory.path().to_owned()));
         app.update();
-        let slot = tagged(&mut app, fourcc!("slt3"));
+        let slot = controls(&mut app).slt3;
         app.world_mut().trigger(Activate { entity: slot });
         app.update();
-        for tag in [fourcc!("cncl"), fourcc!("okay")] {
-            let entity = tagged(&mut app, tag);
+        let scene = controls(&mut app);
+        for entity in [scene.cncl, scene.okay] {
             app.world_mut().commands().trigger(Activate { entity });
         }
         app.world_mut().flush();
@@ -844,9 +807,9 @@ mod tests {
             insert_game_session_world(app.world_mut(), fixture_state());
             app.insert_resource(SaveDirectory(directory.path().to_owned()));
             app.update();
-            let first = tagged(&mut app, fourcc!("slt3"));
-            let second = tagged(&mut app, fourcc!("slt4"));
-            let okay = tagged(&mut app, fourcc!("okay"));
+            let first = controls(&mut app).slt3;
+            let second = controls(&mut app).slt4;
+            let okay = controls(&mut app).okay;
             app.world_mut().get_mut::<Text>(first).unwrap().0 = initial.to_owned();
             for entity in [first, second, okay, okay] {
                 app.world_mut().trigger(Activate { entity });
@@ -878,9 +841,9 @@ mod tests {
         app.insert_resource(SaveDirectory(directory.path().to_owned()))
             .add_plugins(LoadSavePlugin);
         app.update();
-        let okay = tagged(&mut app, fourcc!("okay"));
-        let slot = tagged(&mut app, fourcc!("slt0"));
-        let cancel = tagged(&mut app, fourcc!("cncl"));
+        let okay = controls(&mut app).okay;
+        let slot = controls(&mut app).slt0;
+        let cancel = controls(&mut app).cncl;
         for entity in [okay, okay, slot, cancel] {
             app.world_mut().trigger(Activate { entity });
         }
@@ -916,8 +879,8 @@ mod tests {
         app.insert_resource(SaveDirectory(directory.path().to_owned()))
             .add_plugins((crate::ui::MainMenuPlugin, LoadSavePlugin));
         app.update();
-        for tag in [fourcc!("load"), fourcc!("pref")] {
-            let entity = tagged(&mut app, tag);
+        let menu = test_support::scene::<generated::Startup1500>(app.world_mut());
+        for entity in [menu.load, menu.pref] {
             app.world_mut().commands().trigger(Activate { entity });
         }
         app.world_mut().flush();
@@ -926,7 +889,7 @@ mod tests {
             *app.world().resource::<State<AppState>>().get(),
             AppState::LoadGame
         );
-        let entity = tagged(&mut app, fourcc!("cncl"));
+        let entity = controls(&mut app).cncl;
         app.world_mut().trigger(Activate { entity });
         app.update();
         assert_eq!(
@@ -959,7 +922,7 @@ mod tests {
             .add_plugins(LoadSavePlugin);
         app.update();
         // The shared scene starts with Save artwork. Loading replaces both frames.
-        let okay = tagged(&mut app, fourcc!("okay"));
+        let okay = controls(&mut app).okay;
         let [idle, pressed] = app
             .world_mut()
             .run_system_once(|mut assets: RetailUiAssets| {
@@ -974,8 +937,8 @@ mod tests {
             .remove::<bevy::ui::Pressed>();
         assert_eq!(app.world().get::<ImageNode>(okay).unwrap().image, idle);
 
-        let slot = tagged(&mut app, fourcc!("slt0"));
-        let auto = tagged(&mut app, fourcc!("otto"));
+        let slot = controls(&mut app).slt0;
+        let auto = controls(&mut app).otto;
         let assets = app.world().resource::<RetailAssetsResource>();
         assert_eq!(
             app.world().get::<HoverHelpText>(slot).unwrap().0,
@@ -1017,13 +980,9 @@ mod tests {
         app.insert_resource(SaveDirectory(directory.path().to_owned()))
             .add_plugins(LoadSavePlugin);
         app.update();
-        let first = tagged(&mut app, fourcc!("slt0"));
-        let second = tagged(&mut app, fourcc!("slt1"));
-        let controls = app
-            .world_mut()
-            .query::<&LoadSaveControls>()
-            .single(app.world())?;
-        let (map, info) = (controls.map, controls.info);
+        let first = controls(&mut app).slt0;
+        let second = controls(&mut app).slt1;
+        let generated::Linger1502 { map, info, .. } = controls(&mut app);
         let image = app.world().get::<ImageNode>(map).unwrap().image.clone();
         // A replaced file cannot mix a previously listed caption
         // with a new map. The actual load still opens the file on confirmation.
@@ -1039,7 +998,7 @@ mod tests {
                 present
             );
         }
-        let okay = tagged(&mut app, fourcc!("okay"));
+        let okay = controls(&mut app).okay;
         app.world_mut().trigger(Activate { entity: okay });
         app.update();
         assert!(matches!(
@@ -1056,7 +1015,7 @@ mod tests {
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn confirming_a_truncated_slot_reports_the_error_and_keeps_the_session() -> anyhow::Result<()> {
-        use crate::ui::test_support::{BEGINNING_OF_GAME, retail_app};
+        use test_support::{BEGINNING_OF_GAME, retail_app};
 
         let mut app = retail_app(AppState::LoadGame)?;
         let window = app
@@ -1071,9 +1030,9 @@ mod tests {
         app.insert_resource(SaveDirectory(directory.path().to_owned()))
             .add_plugins(LoadSavePlugin);
         app.update();
-        let slot = tagged(&mut app, fourcc!("slt0"));
-        let okay = tagged(&mut app, fourcc!("okay"));
-        let other = tagged(&mut app, fourcc!("slt1"));
+        let slot = controls(&mut app).slt0;
+        let okay = controls(&mut app).okay;
+        let other = controls(&mut app).slt1;
         for entity in [slot, okay, other, okay] {
             app.world_mut().trigger(Activate { entity });
         }
@@ -1150,7 +1109,7 @@ mod tests {
             .set(AppState::SaveGame);
         app.update();
 
-        let slot = tagged(&mut app, fourcc!("slt0"));
+        let slot = controls(&mut app).slt0;
         app.world_mut()
             .commands()
             .trigger(Activate { entity: slot });
@@ -1195,8 +1154,8 @@ mod tests {
             .set(AppState::LoadGame);
         menu.update();
         // A late Cancel from the same frame cannot redirect a restored game.
-        for tag in [fourcc!("slt0"), fourcc!("okay"), fourcc!("cncl")] {
-            let entity = tagged(&mut menu, tag);
+        let scene = controls(&mut menu);
+        for entity in [scene.slt0, scene.okay, scene.cncl] {
             menu.world_mut().commands().trigger(Activate { entity });
             menu.world_mut().flush();
         }
@@ -1223,10 +1182,10 @@ mod tests {
         app.add_systems(Update, populate_test_save_labels);
         app.update();
 
-        let slot = tagged(&mut app, fourcc!("slt0"));
+        let slot = controls(&mut app).slt0;
         assert_eq!(app.world().get::<Text>(slot).unwrap().0, "England");
-        for (index, tag) in SLOT_TAGS.iter().copied().enumerate().skip(1) {
-            let entity = tagged(&mut app, tag);
+        let slots = save_slots(&controls(&mut app));
+        for (index, entity) in slots.into_iter().enumerate().skip(1) {
             assert_eq!(
                 app.world().get::<Text>(entity).unwrap().0,
                 "",
@@ -1251,7 +1210,7 @@ mod tests {
         app.insert_resource(crate::ui::GameCatalog(catalog.clone()))
             .insert_resource(SaveDirectory(dir.path().to_owned()));
         app.update();
-        let slot = tagged(&mut app, fourcc!("slt1"));
+        let slot = controls(&mut app).slt1;
         app.world_mut().trigger(Activate { entity: slot });
         app.world_mut().flush();
         let requested = app
@@ -1311,7 +1270,7 @@ mod tests {
 
     #[test]
     fn command_line_load_starts_on_the_saved_screen() {
-        use crate::ui::{GameCatalog, test_support};
+        use crate::ui::GameCatalog;
         use imperialism_core::{GameData, TurnState};
 
         for (phase, expected) in [
@@ -1402,7 +1361,7 @@ mod tests {
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn only_a_fresh_issue_autosaves_and_main_menu_load_restores_the_catalog() -> anyhow::Result<()>
     {
-        use crate::ui::{self, test_support};
+        use crate::ui;
         use imperialism_core::{TurnState, TurnStop};
 
         let mut app = test_support::retail_app(AppState::Newspaper)?;
@@ -1430,14 +1389,15 @@ mod tests {
             .add_plugins((LoadSavePlugin, ui::newspaper::NewspaperPlugin));
         app.update();
         let bytes = std::fs::read(&path)?;
-        let date = tagged(&mut app, fourcc!("date"));
+        let newspaper = test_support::scene::<generated::Flagview8451>(app.world_mut());
+        let date = newspaper.date;
         let issue_date = app.world().get::<Text>(date).unwrap().0.clone();
         assert_eq!(issue_date, "Summer, 1817");
         let header = peek_save_header(&bytes).unwrap();
         assert_eq!(header.label, "- Autosave -");
         assert_eq!(header.preview.unwrap().economic_year_offset, 2);
 
-        let end = tagged(&mut app, fourcc!("end "));
+        let end = newspaper.end;
         app.world_mut().trigger(Activate { entity: end });
         app.update();
         let after = app.world().resource::<GameSession>().game.clone();
@@ -1457,8 +1417,8 @@ mod tests {
             .resource_mut::<NextState<AppState>>()
             .set(AppState::LoadGame);
         app.update();
-        for tag in [fourcc!("otto"), fourcc!("okay")] {
-            let entity = tagged(&mut app, tag);
+        let scene = controls(&mut app);
+        for entity in [scene.otto, scene.okay] {
             app.world_mut().trigger(Activate { entity });
             app.update();
         }

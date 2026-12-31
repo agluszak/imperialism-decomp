@@ -12,7 +12,6 @@ use crate::ui::game_shell::{bind_game_status_display, bind_management_control, b
 use crate::ui::generated;
 use crate::ui::hover_help::HoverHelpText;
 use crate::ui::linger::spawn_text_notice;
-use crate::ui::retail::RetailTree;
 use crate::ui::session::screen_accepts_input;
 use crate::ui::session::{ScreenAction, TurnResponse, bind_screen_action};
 use crate::ui::widgets::RetailPictureSwap;
@@ -22,7 +21,7 @@ use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Activate;
 use bevy::window::PrimaryWindow;
 use imperialism_core::{ManagementScreen, TurnState};
-use imperialism_formats::{PictureId, fourcc};
+use imperialism_formats::PictureId;
 
 pub(crate) struct StrategicMapPlugin;
 
@@ -153,42 +152,34 @@ fn enter_strategic_map_view(
 
 fn bind_strategic_map(
     mut commands: Commands,
-    root: Single<Entity, Added<MapSelection>>,
-    tree: RetailTree,
+    scene: Single<(Entity, &generated::Mapview2013), Added<generated::Mapview2013>>,
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
     unit_rows: UnitRowParts,
 ) {
-    bind_map_nav(&mut commands, *root, &tree, |i| {
+    let (root, scene) = *scene;
+    bind_map_nav(&mut commands, root, scene.flag, scene.quer, |i| {
         assets.get_string(0x2730, i)
     });
-    bind_map_management_controls(
-        &mut commands,
-        &mut assets,
-        *root,
-        &tree,
-        session.game.turn(),
-    );
-    let end = tree.find(*root, fourcc!("DONE"));
+    bind_map_management_controls(&mut commands, &mut assets, scene, session.game.turn());
+    let end = scene.done;
     commands
         .entity(end)
         .insert(HoverHelpText(assets.get_string(0x2730, 0x11)))
         .remove::<InteractionDisabled>();
     bind_screen_action(&mut commands, end, on_end_turn);
-    commands
-        .entity(tree.find(*root, fourcc!("send")))
-        .insert(Visibility::Hidden);
-    let land = bind_map_layers(&mut commands, *root, &tree, ZIndex(3));
-    let ocean = bind_ocean_view(&mut commands, &assets, *root, &tree, &session);
-    for canvas in [land, ocean] {
+    commands.entity(scene.send).insert(Visibility::Hidden);
+    bind_map_layers(&mut commands, scene.dlog, scene.tool, ZIndex(3));
+    bind_ocean_view(&mut commands, &assets, scene.doog, &session);
+    for canvas in [scene.dlog, scene.doog] {
         commands
             .entity(canvas)
             .observe(on_strategic_map_click.run_if(screen_accepts_input()))
             .observe(super::map_click::select_map_tile.run_if(screen_accepts_input()));
     }
-    bind_toolbars(&mut commands, *root, &tree, &mut assets, &unit_rows);
-    bind_game_status_display(&mut commands, &assets, *root, &tree);
-    let zoom = tree.find(*root, fourcc!("ZmOt"));
+    bind_toolbars(&mut commands, root, scene, &mut assets, &unit_rows);
+    bind_game_status_display(&mut commands, &assets, root, [scene.seas, scene.trea]);
+    let zoom = scene.zmot;
     commands
         .entity(zoom)
         .insert(HoverHelpText(String::new()))
@@ -252,25 +243,22 @@ fn format_version([major, minor, build, revision]: [u16; 4]) -> String {
 fn bind_map_management_controls(
     commands: &mut Commands,
     assets: &mut RetailUiAssets,
-    root: Entity,
-    tree: &RetailTree,
+    scene: &generated::Mapview2013,
     turn: &TurnState,
 ) {
     use ManagementScreen::*;
-    let toolbar = tree.find(root, fourcc!("tool"));
-    for (tag, screen, visited, unvisited) in [
-        (fourcc!("dipl"), Diplomacy, 0x24d9, 0x24e1),
-        (fourcc!("trad"), Trade, 0x24db, 0x24e3),
-        (fourcc!("city"), City, 0x24dd, 0x24e5),
-        (fourcc!("tran"), Transport, 0x24df, 0x24e7),
-        (fourcc!("mmap"), Technology, 0x419, 0x24d7),
+    for (control, screen, visited, unvisited) in [
+        (scene.dipl, Diplomacy, 0x24d9, 0x24e1),
+        (scene.trad, Trade, 0x24db, 0x24e3),
+        (scene.city, City, 0x24dd, 0x24e5),
+        (scene.tran, Transport, 0x24df, 0x24e7),
+        (scene.mmap, Technology, 0x419, 0x24d7),
     ] {
         let idle_id = PictureId::new(if turn.visited(screen) {
             visited
         } else {
             unvisited
         });
-        let control = tree.find(toolbar, tag);
         bind_management_control(commands, control, screen, |i| assets.get_string(0x2730, i));
         commands
             .entity(control)
@@ -364,7 +352,6 @@ mod tests {
     fn control_zoom_reports_the_scenario_and_executable_version_without_changing_map_scale()
     -> anyhow::Result<()> {
         use crate::ui::{insert_game_session_world, test_support};
-        use bevy::ecs::system::RunSystemOnce;
 
         let mut app = test_support::retail_app(AppState::StrategicMap)?;
         let mut parts = test_support::beginning_of_game_parts();
@@ -378,21 +365,15 @@ mod tests {
         app.world_mut().spawn((PrimaryWindow, Window::default()));
         app.update();
         let world = app.world_mut();
-        let [zoom, flag, query, end, trade, treasury] = world
-            .run_system_once(
-                |tree: RetailTree, root: Single<Entity, With<MapSelection>>| {
-                    [
-                        fourcc!("ZmOt"),
-                        fourcc!("Flag"),
-                        fourcc!("quer"),
-                        fourcc!("DONE"),
-                        fourcc!("trad"),
-                        fourcc!("trea"),
-                    ]
-                    .map(|tag| tree.find(*root, tag))
-                },
-            )
-            .unwrap();
+        let generated::Mapview2013 {
+            zmot: zoom,
+            flag,
+            quer: query,
+            done: end,
+            trad: trade,
+            trea: treasury,
+            ..
+        } = test_support::scene(world);
         let assets = world.resource::<crate::RetailAssetsResource>();
         for (entity, hint) in [
             (flag, 0),
@@ -419,9 +400,7 @@ mod tests {
             .query_filtered::<Entity, With<crate::ui::window::ModalWindow>>()
             .single(world)?;
         let body = test_support::linger_body(world, notice);
-        let title = world
-            .run_system_once(move |tree: RetailTree| tree.find(notice, fourcc!("titl")))
-            .unwrap();
+        let title = test_support::scene::<generated::Linger2020>(world).titl;
         assert_eq!(world.get::<Text>(title).unwrap().0, "Imperialism");
         assert_eq!(
             world.get::<Text>(body).unwrap().0,

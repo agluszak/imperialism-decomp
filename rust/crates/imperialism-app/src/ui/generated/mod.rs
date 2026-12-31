@@ -8,7 +8,6 @@ use super::window::captioned_window;
 use bevy::prelude::*;
 use bevy::ui::{Checked, InteractionDisabled, RelativeCursorPosition};
 use bevy::ui_widgets::{Button, Checkbox, RadioButton, RadioGroup, ScrollArea};
-use imperialism_formats::{FourCc, fourcc};
 
 mod armory;
 mod city;
@@ -44,22 +43,181 @@ pub use univ::*;
 
 pub const LOGICAL_RESOLUTION: [u32; 2] = [640, 480];
 
-#[rustfmt::skip]
-fn tool_bar_cluster_1() -> impl SceneList {
-    bsn_list! {
-        @retail_node(fourcc!("end "), 5, 27, 27, 37) Button @retail_pressed_overlay(6021) --
-        @retail_node(fourcc!("seas"), 44, 4, 94, 17)
-        @retail_label("Winter, 1888", 3, 0, 9, 1, None) --
-        @retail_node(fourcc!("trea"), 141, 4, 75, 17) @retail_label("$55,555", 3, 0, 9, 1, None)
-    }
+#[derive(FromTemplate, Clone, Copy)]
+pub struct ArmyToolbar {
+    pub node: Entity,
+    pub arr0: Entity,
+    pub arr1: Entity,
+    pub arr2: Entity,
+    pub arr3: Entity,
+    pub arr4: Entity,
+    pub arr5: Entity,
+    pub arr6: Entity,
+    pub arr7: Entity,
+    pub arr8: Entity,
+    pub arr9: Entity,
+    pub dfnd: Entity,
+    pub done: Entity,
+    pub garr: Entity,
+    pub latr: Entity,
+    pub pic0: Entity,
+    pub pic1: Entity,
+    pub pic2: Entity,
+    pub pic3: Entity,
+    pub pic4: Entity,
+    pub pic5: Entity,
+    pub pic6: Entity,
+    pub pic7: Entity,
+    pub pic8: Entity,
+    pub pic9: Entity,
 }
 
-#[rustfmt::skip]
-fn tool_bar_cluster_2() -> impl SceneList {
-    bsn_list! {
-        @retail_node(fourcc!("tran"), 3, 3, 14, 18) Button @retail_picture_swap(9455, 9456) --
-        @retail_node(fourcc!("city"), 31, 3, 14, 18) Button @retail_picture_swap(9453, 9454) --
-        @retail_node(fourcc!("trad"), 59, 3, 14, 18) Button @retail_picture_swap(9451, 9452) --
-        @retail_node(fourcc!("dipl"), 88, 3, 14, 18) Button @retail_picture_swap(9449, 9450)
-    }
+#[derive(FromTemplate, Clone, Copy)]
+pub struct CivToolbar {
+    pub node: Entity,
+    pub back: Entity,
+    pub dfnd: Entity,
+    pub done: Entity,
+    pub garr: Entity,
+    pub latr: Entity,
+    pub unit: Entity,
+}
+
+#[derive(FromTemplate, Clone, Copy)]
+pub struct InfoPanelView {
+    pub node: Entity,
+    pub clus: Entity,
+    pub mkey: Entity,
+    pub nam0: Entity,
+    pub nam1: Entity,
+    pub nam2: Entity,
+    pub nam3: Entity,
+    pub nam4: Entity,
+    pub nam5: Entity,
+    pub nam6: Entity,
+    pub ovr0: Entity,
+    pub ovr1: Entity,
+    pub ovr2: Entity,
+    pub ovr4: Entity,
+}
+
+#[derive(FromTemplate, Clone, Copy)]
+pub struct ManagementToolbar {
+    pub node: Entity,
+    pub city: Entity,
+    pub dipl: Entity,
+    pub trad: Entity,
+    pub tran: Entity,
+}
+
+#[derive(FromTemplate, Clone, Copy)]
+pub struct NavyToolbarCluster {
+    pub node: Entity,
+    pub agr0: Entity,
+    pub agr1: Entity,
+    pub agr2: Entity,
+    pub back: Entity,
+    pub bomb: Entity,
+    pub cls0: ShipFractionCluster,
+    pub cls1: ShipFractionCluster,
+    pub cls2: ShipFractionCluster,
+    pub cls3: ShipFractionCluster,
+    pub dfnd: Entity,
+    pub done: Entity,
+    pub next: Entity,
+}
+
+#[derive(FromTemplate, Clone, Copy)]
+pub struct OrderRow {
+    pub node: Entity,
+    pub bar: Entity,
+    pub left: Entity,
+    pub move_: Entity,
+    pub rght: Entity,
+}
+
+#[derive(FromTemplate, Clone, Copy)]
+pub struct Picture {
+    pub node: Entity,
+    pub adam: Entity,
+    pub lab1: Entity,
+    pub lab2: Entity,
+    pub miss: Entity,
+    pub okay: Entity,
+    pub titl: Entity,
+    pub vess: Entity,
+    pub zone: Entity,
+}
+
+#[derive(FromTemplate, Clone, Copy)]
+pub struct PictureQuantity {
+    pub node: Entity,
+    pub minu: Entity,
+    pub num: Entity,
+    pub numb: Entity,
+    pub plus: Entity,
+}
+
+#[derive(FromTemplate, Clone, Copy)]
+pub struct Quantity {
+    pub node: Entity,
+    pub minu: Entity,
+    pub numb: Entity,
+    pub plus: Entity,
+}
+
+#[derive(FromTemplate, Clone, Copy)]
+pub struct ShipFractionCluster {
+    pub node: Entity,
+    pub arro: Entity,
+    pub ship: Entity,
+}
+
+#[derive(FromTemplate, Clone, Copy)]
+pub struct TradeCluster {
+    pub node: Entity,
+    pub bar: Entity,
+    pub card: Entity,
+    pub gree: Entity,
+    pub left: Entity,
+    pub offr: Entity,
+    pub rght: Entity,
+    pub sell: Entity,
+}
+
+#[derive(FromTemplate, Clone, Copy)]
+pub struct TradePanelView {
+    pub node: Entity,
+    pub clus: Entity,
+    pub link: Entity,
+    pub traa: Entity,
+    pub trab: Entity,
+    pub trac: Entity,
+    pub trad: Entity,
+    pub trae: Entity,
+    pub traf: Entity,
+    pub trag: Entity,
+}
+
+#[derive(FromTemplate, Clone, Copy)]
+pub struct TransportCapacity {
+    pub node: Entity,
+    pub text: Entity,
+}
+
+#[derive(FromTemplate, Clone, Copy)]
+pub struct TransportMetalRow {
+    pub node: Entity,
+    pub left: Entity,
+    pub rght: Entity,
+    pub text: Entity,
+    pub valu: Entity,
+}
+
+#[derive(FromTemplate, Clone, Copy)]
+pub struct TransportRow {
+    pub node: Entity,
+    pub left: Entity,
+    pub rght: Entity,
+    pub text: Entity,
 }

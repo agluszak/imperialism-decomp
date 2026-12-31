@@ -1,14 +1,11 @@
 use super::generated;
-use super::retail::{RetailTextAssets, RetailTree};
+use super::retail::RetailTextAssets;
 use super::session::{ScreenAction, screen_control_accepts_input};
 use crate::AppState;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button};
-use imperialism_formats::{RetailTextStylePreset, StringResourceId, fourcc};
-
-#[derive(Component)]
-struct CreditsRoot;
+use imperialism_formats::{RetailTextStylePreset, StringResourceId};
 
 #[derive(Component)]
 enum CreditsPage {
@@ -34,17 +31,15 @@ impl Plugin for CreditsPlugin {
 fn spawn_credits(mut commands: Commands) {
     commands
         .spawn_scene(generated::linger_4175())
-        .insert((CreditsRoot, DespawnOnExit(AppState::Credits)));
+        .insert(DespawnOnExit(AppState::Credits));
 }
 
 fn bind_credits(
     mut commands: Commands,
-    root: Single<Entity, Added<CreditsRoot>>,
-    tree: RetailTree,
+    scene: Single<&generated::Linger4175, Added<generated::Linger4175>>,
     assets: RetailTextAssets,
 ) {
-    let view = tree.view(*root);
-    let columns = [fourcc!("cred"), fourcc!("cre2")].map(|tag| view.find(tag));
+    let columns = [scene.cred, scene.cre2];
     let (font, layout, height, _) = assets.text_style(RetailTextStylePreset::explicit(3, 0, 12, 0));
     // TCreditsPicture::SetTextFromUiStringResourceId uses flat LoadStringA IDs.
     for (column, id) in columns.into_iter().zip([0xfb0, 0xfb1]) {
@@ -60,7 +55,7 @@ fn bind_credits(
     let advance = |event: On<Activate>, mut commands: Commands| {
         commands.entity(event.entity).insert(AdvanceCredits);
     };
-    let button = view.find(fourcc!("main"));
+    let button = scene.main;
     commands
         .entity(button)
         .insert((Button, CreditsPage::First(columns)))

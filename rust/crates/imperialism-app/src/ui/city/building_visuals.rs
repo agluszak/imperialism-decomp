@@ -1,6 +1,8 @@
 use super::building_layout_generated::{CITY_BUILDING_ACTIONS, CITY_BUILDINGS};
 use super::generated;
 use super::*;
+use crate::ui::game_shell::ManagementNav;
+use crate::ui::retail::SceneParts;
 use crate::ui::retail::absolute_node;
 use crate::ui::retail::raster::IndexedRasterExt;
 use crate::ui::widgets::PlacardParts;
@@ -239,19 +241,28 @@ pub(in crate::ui::city) fn enter_city_screen(mut commands: Commands) {
 fn bind_city_screen(
     In(root): In<Entity>,
     mut commands: Commands,
-    tree: RetailTree,
+    scenes: SceneParts<generated::Citymain2011>,
     time: Res<Time>,
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
 ) {
-    bind_management_nav(&mut commands, root, &tree, ManagementScreen::City, |i| {
-        assets.get_string(0x2730, i)
-    });
+    let scene = scenes.of(root);
+    bind_management_nav(
+        &mut commands,
+        root,
+        &ManagementNav {
+            toolbar: scene.topb,
+            query: scene.quer,
+            end: scene.end,
+        },
+        ManagementScreen::City,
+        |i| assets.get_string(0x2730, i),
+    );
 
     let nation = session.active_major_nation();
-    bind_game_status_display(&mut commands, &assets, root, &tree);
+    bind_game_status_display(&mut commands, &assets, root, [scene.seas, scene.trea]);
     // `TCityProductionView::Draw` composites the 640x480 backdrop before facility blits.
-    let main = tree.find(root, fourcc!("main"));
+    let main = scene.main;
     commands.spawn((
         absolute_node(0, 0, CITY_WIDTH, CITY_HEIGHT),
         ImageNode::new(assets.picture(PictureId::new(6000))),
@@ -259,7 +270,7 @@ fn bind_city_screen(
         ZIndex(-1),
         ChildOf(main),
     ));
-    let summary = bind_city_summary_values(&mut commands, root, &tree);
+    let summary = bind_city_summary_values(&mut commands, scene);
     let buildings = spawn_city_buildings(&mut commands, main, &session.game, nation, &mut assets);
     commands.entity(main).insert((
         CityCanvas {
@@ -275,31 +286,29 @@ fn bind_city_screen(
 
 fn bind_city_summary_values(
     commands: &mut Commands,
-    root: Entity,
-    tree: &RetailTree,
+    scene: &generated::Citymain2011,
 ) -> CitySummaryUi {
-    let mut placard = |tag: FourCc| {
-        let entity = tree.find(root, tag);
+    let mut placard = |entity: Entity| {
         commands.entity(entity).insert(HoverHelpText(String::new()));
         entity
     };
     CitySummaryUi {
         labor: [
-            placard(fourcc!("untr")),
-            placard(fourcc!("trai")),
-            placard(fourcc!("prof")),
+            placard(scene.untr),
+            placard(scene.trai),
+            placard(scene.prof),
         ],
-        population: placard(fourcc!("labP")),
-        power: placard(fourcc!("powe")),
-        sick: placard(fourcc!("sick")),
-        dead: placard(fourcc!("dead")),
+        population: placard(scene.labp),
+        power: placard(scene.powe),
+        sick: placard(scene.sick),
+        dead: placard(scene.dead),
         needs: [
-            (ResourceKind::Grain, placard(fourcc!("grai"))),
-            (ResourceKind::Fruit, placard(fourcc!("prod"))),
-            (ResourceKind::Livestock, placard(fourcc!("meat"))),
-            (ResourceKind::Hardware, placard(fourcc!("hard"))),
-            (ResourceKind::Clothing, placard(fourcc!("clot"))),
-            (ResourceKind::Furniture, placard(fourcc!("furn"))),
+            (ResourceKind::Grain, placard(scene.grai)),
+            (ResourceKind::Fruit, placard(scene.prod)),
+            (ResourceKind::Livestock, placard(scene.meat)),
+            (ResourceKind::Hardware, placard(scene.hard)),
+            (ResourceKind::Clothing, placard(scene.clot)),
+            (ResourceKind::Furniture, placard(scene.furn)),
         ],
     }
 }
@@ -721,31 +730,6 @@ pub(super) fn render_city_buildings(
         } else {
             Visibility::Hidden
         });
-    }
-}
-
-#[rustfmt::skip]
-pub(in crate::ui::city) fn spawn_city_dialog(
-    commands: &mut Commands,
-    slot: CityFacilitySlot,
-) -> Entity {
-    match slot {
-        CityFacilitySlot::TextileMill => commands.spawn_scene(generated::citydlog_9200()).id(),
-        CityFacilitySlot::ClothingFactory => commands.spawn_scene(generated::citydlog_9201()).id(),
-        CityFacilitySlot::SteelMill => commands.spawn_scene(generated::citydlog_9202()).id(),
-        CityFacilitySlot::Metalworks => commands.spawn_scene(generated::citydlog_9203()).id(),
-        CityFacilitySlot::LumberMill => commands.spawn_scene(generated::citydlog_9204()).id(),
-        CityFacilitySlot::FurnitureFactory => commands.spawn_scene(generated::citydlog_9205()).id(),
-        CityFacilitySlot::OilRefinery => commands.spawn_scene(generated::citydlog_9206()).id(),
-        CityFacilitySlot::Shipyard => commands.spawn_scene(generated::shipyard_9207()).id(),
-        CityFacilitySlot::Armory => commands.spawn_scene(generated::armory_9208()).id(),
-        CityFacilitySlot::TradeSchool => commands.spawn_scene(generated::citydlog_9209()).id(),
-        CityFacilitySlot::University => commands.spawn_scene(generated::univ_9210()).id(),
-        CityFacilitySlot::PowerPlant => commands.spawn_scene(generated::citydlog_9211()).id(),
-        CityFacilitySlot::FoodProcessing => commands.spawn_scene(generated::citydlog_9212()).id(),
-        CityFacilitySlot::Warehouse => commands.spawn_scene(generated::citydlog_9213()).id(),
-        CityFacilitySlot::Transport => commands.spawn_scene(generated::citydlog_9214()).id(),
-        CityFacilitySlot::RegionalPopulation => commands.spawn_scene(generated::citydlog_9215()).id(),
     }
 }
 

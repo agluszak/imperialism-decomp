@@ -1,122 +1,220 @@
 use super::*;
+use crate::ui::generated::OrderRow;
 use crate::ui::session::{ScreenAction, bind_screen_action};
-use std::collections::BTreeMap;
 
-fn industry_items(slot: CityFacilitySlot) -> Vec<ManufacturedItem> {
-    ManufacturedItem::ALL
-        .into_iter()
-        .filter(|item| item.facility() == slot)
-        .collect()
-}
-
-fn industry_input_requirements(items: &[ManufacturedItem]) -> Vec<(ResourceKind, i16)> {
-    let mut requirements: BTreeMap<ResourceKind, i16> = BTreeMap::new();
-    for item in items {
-        match item.inputs() {
-            ItemInputs::Double(resource) => {
-                requirements
-                    .entry(resource)
-                    .and_modify(|minimum| *minimum = (*minimum).min(2))
-                    .or_insert(2);
-            }
-            ItemInputs::Both(a, b) | ItemInputs::Either(a, b) => {
-                for resource in [a, b] {
-                    requirements
-                        .entry(resource)
-                        .and_modify(|minimum| *minimum = (*minimum).min(1))
-                        .or_insert(1);
-                }
-            }
-        }
-    }
-    requirements.into_iter().collect()
-}
-
+/// The controls every capacity-center dialog has. The seven dialogs differ in
+/// their products and inputs.
 #[derive(Component)]
-pub(in crate::ui::city) struct IndustryUi {
+pub(in crate::ui::city) struct IndustryControls {
+    name: Entity,
+    equation: Entity,
     capacity: Entity,
     labor: Entity,
-    stocks: Vec<(Entity, ResourceKind, i16)>,
-    expansion: Entity,
+    expand: Entity,
+    expanding: Entity,
+    connective: Option<Entity>,
+    orders: Vec<(ManufacturedItem, OrderRow)>,
+    stocks: Vec<(ResourceKind, Entity)>,
 }
 
-pub(in crate::ui::city) fn bind_production_help(
-    commands: &mut Commands,
-    assets: &RetailUiAssets,
-    root: Entity,
-    tree: &RetailTree,
-    slot: CityFacilitySlot,
-) {
-    for (tag, index) in [
-        (fourcc!("equa"), u16::from(slot.retail())),
-        (fourcc!("expa"), 0x12),
-        (fourcc!("flag"), 0x13),
-    ] {
-        if let Some(control) = tree.try_find(root, tag) {
-            commands
-                .entity(control)
-                .insert(HoverHelpText(city_text(assets, index)));
+impl IndustryControls {
+    /// The stock of an input that covers one unit of the least demanding product.
+    fn minimum_stock(&self, resource: ResourceKind) -> i16 {
+        self.orders
+            .iter()
+            .filter_map(|(item, _)| match item.inputs() {
+                ItemInputs::Double(input) => (input == resource).then_some(2),
+                ItemInputs::Both(a, b) | ItemInputs::Either(a, b) => {
+                    (a == resource || b == resource).then_some(1)
+                }
+            })
+            .min()
+            .expect("industry dialog shows an input of its products")
+    }
+}
+
+pub(in crate::ui::city) trait IndustryScene: Component + Copy {
+    const FACILITY: ExpandableFacility;
+
+    fn controls(&self) -> IndustryControls;
+}
+
+impl IndustryScene for generated::Citydlog9200 {
+    const FACILITY: ExpandableFacility = ExpandableFacility::TextileMill;
+
+    fn controls(&self) -> IndustryControls {
+        IndustryControls {
+            name: self.name,
+            equation: self.equa,
+            capacity: self.capt,
+            labor: self.labv,
+            expand: self.expa,
+            expanding: self.flag,
+            connective: Some(self.or),
+            orders: vec![(ManufacturedItem::Fabric, self.fabr)],
+            stocks: vec![
+                (ResourceKind::Cotton, self.cott),
+                (ResourceKind::Wool, self.wool),
+            ],
         }
     }
-    if let Some(control) = tree.try_find(root, fourcc!("or  ")) {
-        commands
-            .entity(control)
-            .insert((Text::new(city_text(assets, 0x11)), Pickable::IGNORE));
+}
+
+impl IndustryScene for generated::Citydlog9201 {
+    const FACILITY: ExpandableFacility = ExpandableFacility::ClothingFactory;
+
+    fn controls(&self) -> IndustryControls {
+        IndustryControls {
+            name: self.name,
+            equation: self.equa,
+            capacity: self.capt,
+            labor: self.labv,
+            expand: self.expa,
+            expanding: self.flag,
+            connective: None,
+            orders: vec![(ManufacturedItem::Clothing, self.clot)],
+            stocks: vec![(ResourceKind::Fabric, self.fabr)],
+        }
     }
 }
 
-pub(in crate::ui::city) fn bind_industry(
-    commands: &mut Commands,
-    root: Entity,
-    tree: &RetailTree,
-    assets: &RetailUiAssets,
-    session: &GameSession,
-    facility: ExpandableFacility,
-) {
-    let slot = facility.slot();
-    let items = industry_items(slot);
-    let input_requirements = industry_input_requirements(&items);
+impl IndustryScene for generated::Citydlog9202 {
+    const FACILITY: ExpandableFacility = ExpandableFacility::SteelMill;
 
-    let capacity = tree.find(root, fourcc!("capT"));
-    let labor = bind_input_marker(commands, assets, tree.find(root, fourcc!("labV")));
-    let stocks = input_requirements
-        .into_iter()
-        .map(|(resource, minimum)| {
-            let tag = resource_control_tag(resource);
-            (
-                bind_input_marker(commands, assets, tree.find(root, tag)),
-                resource,
-                minimum,
-            )
-        })
-        .collect();
-    for item in items {
-        bind_order_bar(
-            commands,
-            root,
-            tree,
-            session,
-            CityOrderId::Item(item),
-            resource_control_tag(item.resource()),
-        );
+    fn controls(&self) -> IndustryControls {
+        IndustryControls {
+            name: self.name,
+            equation: self.equa,
+            capacity: self.capt,
+            labor: self.labv,
+            expand: self.expa,
+            expanding: self.flag,
+            connective: None,
+            orders: vec![(ManufacturedItem::Steel, self.stee)],
+            stocks: vec![
+                (ResourceKind::Coal, self.coal),
+                (ResourceKind::Iron, self.iron),
+            ],
+        }
+    }
+}
+
+impl IndustryScene for generated::Citydlog9203 {
+    const FACILITY: ExpandableFacility = ExpandableFacility::Metalworks;
+
+    fn controls(&self) -> IndustryControls {
+        IndustryControls {
+            name: self.name,
+            equation: self.equa,
+            capacity: self.capt,
+            labor: self.labv,
+            expand: self.expa,
+            expanding: self.flag,
+            connective: Some(self.or),
+            orders: vec![
+                (ManufacturedItem::Hardware, self.hard),
+                (ManufacturedItem::Arms, self.arma),
+            ],
+            stocks: vec![(ResourceKind::Steel, self.stee)],
+        }
+    }
+}
+
+impl IndustryScene for generated::Citydlog9204 {
+    const FACILITY: ExpandableFacility = ExpandableFacility::LumberMill;
+
+    fn controls(&self) -> IndustryControls {
+        IndustryControls {
+            name: self.name,
+            equation: self.equa,
+            capacity: self.capt,
+            labor: self.labv,
+            expand: self.expa,
+            expanding: self.flag,
+            connective: Some(self.or),
+            orders: vec![
+                (ManufacturedItem::Lumber, self.lumb),
+                (ManufacturedItem::Paper, self.pape),
+            ],
+            stocks: vec![(ResourceKind::Timber, self.timb)],
+        }
+    }
+}
+
+impl IndustryScene for generated::Citydlog9205 {
+    const FACILITY: ExpandableFacility = ExpandableFacility::FurnitureFactory;
+
+    fn controls(&self) -> IndustryControls {
+        IndustryControls {
+            name: self.name,
+            equation: self.equa,
+            capacity: self.capt,
+            labor: self.labv,
+            expand: self.expa,
+            expanding: self.flag,
+            connective: None,
+            orders: vec![(ManufacturedItem::Furniture, self.furn)],
+            stocks: vec![(ResourceKind::Lumber, self.lumb)],
+        }
+    }
+}
+
+impl IndustryScene for generated::Citydlog9206 {
+    const FACILITY: ExpandableFacility = ExpandableFacility::OilRefinery;
+
+    fn controls(&self) -> IndustryControls {
+        IndustryControls {
+            name: self.name,
+            equation: self.equa,
+            capacity: self.capt,
+            labor: self.labv,
+            expand: self.expa,
+            expanding: self.flag,
+            connective: None,
+            orders: vec![(ManufacturedItem::Fuel, self.fuel)],
+            stocks: vec![(ResourceKind::Oil, self.oil)],
+        }
+    }
+}
+
+pub(in crate::ui::city) fn bind_industry<T: IndustryScene>(
+    In(root): In<Entity>,
+    mut commands: Commands,
+    scenes: SceneParts<T>,
+    assets: RetailUiAssets,
+    session: Res<GameSession>,
+) {
+    let controls = scenes.of(root).controls();
+    let slot = T::FACILITY.slot();
+    bind_dialog_name(&mut commands, &assets, controls.name, slot);
+    bind_equation(&mut commands, &assets, controls.equation, slot);
+    for (control, index) in [(controls.expand, 0x12), (controls.expanding, 0x13)] {
+        commands
+            .entity(control)
+            .insert(HoverHelpText(city_text(&assets, index)));
+    }
+    if let Some(connective) = controls.connective {
+        bind_connective(&mut commands, &assets, connective);
+    }
+    bind_input_marker(&mut commands, &assets, controls.labor);
+    for &(_, control) in &controls.stocks {
+        bind_input_marker(&mut commands, &assets, control);
+    }
+    for &(item, row) in &controls.orders {
+        bind_order_bar(&mut commands, row, &session, CityOrderId::Item(item));
     }
     bind_screen_action(
-        commands,
-        tree.find(root, fourcc!("expa")),
+        &mut commands,
+        controls.expand,
         move |_: On<ScreenAction>, mut commands: Commands| {
-            BuildingChangeDialog::Expansion(facility).open(&mut commands);
+            BuildingChangeDialog::Expansion(T::FACILITY).open(&mut commands);
         },
     );
-    commands.entity(root).insert(IndustryUi {
-        capacity,
-        labor,
-        stocks,
-        expansion: tree.find(root, fourcc!("flag")),
-    });
+    commands.entity(root).insert(controls);
 }
 
 pub(in crate::ui::city) fn render_industry(
-    dialogs: Query<(&CityBuildingDialog, Ref<IndustryUi>)>,
+    dialogs: Query<(&CityBuildingDialog, Ref<IndustryControls>)>,
     session: Res<GameSession>,
     assets: Res<RetailAssetsResource>,
     mut ui: CityUi,
@@ -134,60 +232,51 @@ pub(in crate::ui::city) fn render_industry(
             format_retail_number(&assets, &capacity_template, city.production_orders[slot]),
         );
         ui.visible(view.labor, city.population.strength() >= 2);
-        for &(entity, resource, minimum) in &view.stocks {
+        for &(resource, entity) in &view.stocks {
+            let minimum = view.minimum_stock(resource);
             ui.visible(entity, city.stockpile[resource] < minimum);
         }
-        ui.visible(view.expansion, city_is_expanding(city, slot));
+        ui.visible(view.expanding, city_is_expanding(city, slot));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::test_support;
 
     #[test]
-    fn industry_order_tags_match_retail_controls() {
-        assert_eq!(
-            industry_items(CityFacilitySlot::TextileMill)
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn industry_dialogs_show_the_products_and_inputs_of_their_facility() -> anyhow::Result<()> {
+        fn check<T: IndustryScene>(world: &World, expected: &[(ResourceKind, i16)]) {
+            let mut scenes = world.try_query::<&T>().unwrap();
+            let controls = scenes.single(world).unwrap().controls();
+            let products = ManufacturedItem::ALL
                 .into_iter()
-                .map(|item| resource_control_tag(item.resource()))
-                .collect::<Vec<_>>(),
-            vec![fourcc!("fabr")]
-        );
-        assert_eq!(
-            industry_items(CityFacilitySlot::Metalworks)
-                .into_iter()
-                .map(|item| resource_control_tag(item.resource()))
-                .collect::<Vec<_>>(),
-            vec![fourcc!("hard"), fourcc!("arma")]
-        );
-        assert_eq!(
-            industry_items(CityFacilitySlot::LumberMill)
-                .into_iter()
-                .map(|item| resource_control_tag(item.resource()))
-                .collect::<Vec<_>>(),
-            vec![fourcc!("lumb"), fourcc!("pape")]
-        );
-    }
+                .filter(|item| item.facility() == T::FACILITY.slot());
+            assert!(products.eq(controls.orders.iter().map(|(item, _)| *item)));
+            let stocks: Vec<_> = controls
+                .stocks
+                .iter()
+                .map(|&(resource, _)| (resource, controls.minimum_stock(resource)))
+                .collect();
+            assert_eq!(stocks, expected);
+        }
 
-    #[test]
-    fn industry_stock_indicators_follow_input_resources() {
-        let textile = industry_items(CityFacilitySlot::TextileMill);
-        assert_eq!(
-            industry_input_requirements(&textile)
-                .into_iter()
-                .map(|(resource, minimum)| (resource_control_tag(resource), minimum))
-                .collect::<Vec<_>>(),
-            vec![(fourcc!("cott"), 1), (fourcc!("wool"), 1)]
-        );
-
-        let metalworks = industry_items(CityFacilitySlot::Metalworks);
-        assert_eq!(
-            industry_input_requirements(&metalworks)
-                .into_iter()
-                .map(|(resource, minimum)| (resource_control_tag(resource), minimum))
-                .collect::<Vec<_>>(),
-            vec![(fourcc!("stee"), 2)]
-        );
+        let mut app = test_support::retail_app(crate::AppState::City)?;
+        for facility in ExpandableFacility::ALL {
+            open_city_dialog(&mut app.world_mut().commands(), facility.slot());
+        }
+        app.world_mut().flush();
+        let world = app.world();
+        use ResourceKind::*;
+        check::<generated::Citydlog9200>(world, &[(Cotton, 1), (Wool, 1)]);
+        check::<generated::Citydlog9201>(world, &[(Fabric, 2)]);
+        check::<generated::Citydlog9202>(world, &[(Coal, 1), (Iron, 1)]);
+        check::<generated::Citydlog9203>(world, &[(Steel, 2)]);
+        check::<generated::Citydlog9204>(world, &[(Timber, 2)]);
+        check::<generated::Citydlog9205>(world, &[(Lumber, 2)]);
+        check::<generated::Citydlog9206>(world, &[(Oil, 2)]);
+        Ok(())
     }
 }

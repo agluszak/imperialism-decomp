@@ -4,10 +4,11 @@ use crate::AppState;
 use crate::RetailAssetsResource;
 use crate::ui::GameSession;
 use crate::ui::format_currency;
+use crate::ui::generated::ManagementToolbar;
 use crate::ui::hover_help::HoverHelpText;
 use crate::ui::map_help;
 use crate::ui::query_floater::bind_query_floater_control;
-use crate::ui::retail::{RetailTextAssets, RetailTree};
+use crate::ui::retail::RetailTextAssets;
 use crate::ui::session::{ScreenAction, bind_screen_action, screen_accepts_input};
 use crate::ui::strategic_map::MapSelection;
 use crate::ui::widgets::EnabledControls;
@@ -19,7 +20,7 @@ use bevy::ui::{Checked, InteractionDisabled};
 use bevy::ui_widgets::Activate;
 use bevy::window::PrimaryWindow;
 use imperialism_core::{ManagementScreen, StrategicSelection};
-use imperialism_formats::{SoundId, TRADE, fourcc};
+use imperialism_formats::SoundId;
 
 #[derive(Component)]
 pub(crate) struct GameStatusView {
@@ -78,12 +79,11 @@ pub(crate) fn bind_game_status_display(
     commands: &mut Commands,
     assets: &RetailTextAssets,
     root: Entity,
-    tree: &RetailTree,
+    [date, treasury]: [Entity; 2],
 ) {
     // Retail draws the nominal text first, then its offset "shadow" copy over it.
     // Bevy draws shadows behind text, so use the retail shadow as the visible face.
-    let mut bind = |tag, alignment| {
-        let entity = tree.find(root, tag);
+    for (entity, alignment) in [(date, -2), (treasury, 1)] {
         let (font, layout, line_height, _) = assets.text_style(
             imperialism_formats::RetailTextStylePreset::explicit(1, 0, 12, alignment),
         );
@@ -98,10 +98,7 @@ pub(crate) fn bind_game_status_display(
                 color: assets.palette_color(0),
             },
         ));
-        entity
-    };
-    let date = bind(fourcc!("seas"), -2);
-    let treasury = bind(fourcc!("trea"), 1);
+    }
     commands.entity(date).insert(date_help(assets));
     commands
         .entity(treasury)
@@ -322,11 +319,11 @@ fn open_management_screen(
 pub(super) fn bind_map_nav(
     commands: &mut Commands,
     root: Entity,
-    tree: &RetailTree,
+    flag: Entity,
+    query: Entity,
     help: impl Fn(u16) -> String,
 ) {
-    let query = bind_query_floater_control(commands, root, tree);
-    let flag = tree.find(root, fourcc!("Flag"));
+    bind_query_floater_control(commands, query);
     commands.entity(flag).insert(HoverHelpText(help(0)));
     commands.entity(query).insert(HoverHelpText(help(2)));
     flag_menu::bind_open_control(commands, flag);
@@ -335,27 +332,34 @@ pub(super) fn bind_map_nav(
         .insert(GameNavigation::Map { flag, query });
 }
 
+/// Recovered controls that every management screen has in common.
+pub(super) struct ManagementNav {
+    pub toolbar: ManagementToolbar,
+    pub query: Entity,
+    pub end: Entity,
+}
+
 pub(super) fn bind_management_nav(
     commands: &mut Commands,
     root: Entity,
-    tree: &RetailTree,
+    &ManagementNav {
+        toolbar,
+        query,
+        end,
+    }: &ManagementNav,
     current: ManagementScreen,
     help: impl Fn(u16) -> String,
 ) {
-    let query = if current == ManagementScreen::Technology {
-        tree.find(root, fourcc!("quer"))
-    } else {
-        bind_query_floater_control(commands, root, tree)
-    };
+    if current != ManagementScreen::Technology {
+        bind_query_floater_control(commands, query);
+    }
     commands.entity(query).insert(HoverHelpText(help(2)));
-    let toolbar = tree.find(root, fourcc!("topB"));
-    for (tag, destination) in [
-        (TRADE, ManagementScreen::Trade),
-        (fourcc!("tran"), ManagementScreen::Transport),
-        (fourcc!("city"), ManagementScreen::City),
-        (fourcc!("dipl"), ManagementScreen::Diplomacy),
+    for (entity, destination) in [
+        (toolbar.trad, ManagementScreen::Trade),
+        (toolbar.tran, ManagementScreen::Transport),
+        (toolbar.city, ManagementScreen::City),
+        (toolbar.dipl, ManagementScreen::Diplomacy),
     ] {
-        let entity = tree.find(toolbar, tag);
         if destination == current {
             commands
                 .entity(entity)
@@ -365,13 +369,12 @@ pub(super) fn bind_management_nav(
         }
     }
 
-    let (leave_toolbar, hint) = match current {
-        ManagementScreen::City => (fourcc!("tool"), 0xe),
-        ManagementScreen::Diplomacy => (fourcc!("too3"), 0xf),
-        ManagementScreen::Trade => (fourcc!("tool"), 0x10),
-        ManagementScreen::Transport | ManagementScreen::Technology => (fourcc!("tool"), 0xc),
+    let hint = match current {
+        ManagementScreen::City => 0xe,
+        ManagementScreen::Diplomacy => 0xf,
+        ManagementScreen::Trade => 0x10,
+        ManagementScreen::Transport | ManagementScreen::Technology => 0xc,
     };
-    let end = tree.find(tree.find(root, leave_toolbar), fourcc!("end "));
     commands
         .entity(root)
         .insert(GameNavigation::Management { end });
@@ -388,8 +391,6 @@ pub(super) fn bind_management_nav(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::retail::RetailTag;
-    use bevy::ecs::system::RunSystemOnce;
 
     #[test]
     fn numeric_shortcuts_skip_the_current_management_screen() {
@@ -412,28 +413,15 @@ mod tests {
         );
     }
 
-    fn disabled_control(
-        world: &mut World,
-        parent: Entity,
-        tag: imperialism_formats::FourCc,
-    ) -> Entity {
-        world
-            .spawn((RetailTag(tag), InteractionDisabled, ChildOf(parent)))
-            .id()
-    }
-
     #[test]
     fn management_exit_keys_leave_orders_untouched_on_the_map() {
         let mut world = World::new();
         let root = world.spawn_empty().id();
-        let flag = disabled_control(&mut world, root, fourcc!("Flag"));
-        let query = disabled_control(&mut world, root, fourcc!("quer"));
+        let flag = world.spawn(InteractionDisabled).id();
+        let query = world.spawn(InteractionDisabled).id();
         let end = world.spawn_empty().id();
-        world
-            .run_system_once(move |mut commands: Commands, tree: RetailTree| {
-                bind_map_nav(&mut commands, root, &tree, |i| i.to_string());
-            })
-            .unwrap();
+        bind_map_nav(&mut world.commands(), root, flag, query, |i| i.to_string());
+        world.flush();
         let map = world.get::<GameNavigation>(root).unwrap();
         assert!(!world.entity(flag).contains::<InteractionDisabled>());
         assert!(!world.entity(query).contains::<InteractionDisabled>());
@@ -456,55 +444,42 @@ mod tests {
     }
 
     #[test]
-    fn management_nav_scopes_tabs_and_binds_the_screen_specific_controls() {
+    fn management_nav_marks_the_current_tab_and_binds_the_shared_controls() {
         use ManagementScreen::*;
-        let tool = fourcc!("tool");
-        for (current, exit_bar, active) in [
-            (City, tool, Some(fourcc!("city"))),
-            (Diplomacy, fourcc!("too3"), Some(fourcc!("dipl"))),
-            (Technology, tool, None),
-            (Trade, tool, Some(TRADE)),
-            (Transport, tool, Some(fourcc!("tran"))),
-        ] {
+        for current in [City, Diplomacy, Technology, Trade, Transport] {
             let mut world = World::new();
             let root = world.spawn_empty().id();
-            let top = world
-                .spawn((RetailTag(fourcc!("topB")), ChildOf(root)))
-                .id();
-            let tabs = [TRADE, fourcc!("tran"), fourcc!("city"), fourcc!("dipl")].map(|tag| {
-                let entity = world.spawn((RetailTag(tag), Checked, ChildOf(top))).id();
-                (tag, entity)
+            let tabs = [Trade, Transport, City, Diplomacy]
+                .map(|screen| (screen, world.spawn(Checked).id()));
+            let nav = ManagementNav {
+                toolbar: ManagementToolbar {
+                    node: root,
+                    trad: tabs[0].1,
+                    tran: tabs[1].1,
+                    city: tabs[2].1,
+                    dipl: tabs[3].1,
+                },
+                query: world.spawn(InteractionDisabled).id(),
+                end: world.spawn(InteractionDisabled).id(),
+            };
+            bind_management_nav(&mut world.commands(), root, &nav, current, |i| {
+                i.to_string()
             });
-            // Diplomacy also has a trade panel outside the navigation bar.
-            world.spawn((RetailTag(TRADE), ChildOf(root)));
-            let leave = world.spawn((RetailTag(exit_bar), ChildOf(root))).id();
-            let end = disabled_control(&mut world, leave, fourcc!("end "));
-            let query = disabled_control(&mut world, root, fourcc!("quer"));
+            world.flush();
 
-            world
-                .run_system_once(move |mut commands: Commands, tree: RetailTree| {
-                    bind_management_nav(&mut commands, root, &tree, current, |i| i.to_string());
-                })
-                .unwrap();
-
-            for (tag, tab) in tabs {
-                assert_eq!(
-                    world.entity(tab).contains::<HoverHelpText>(),
-                    active != Some(tag)
-                );
-                assert_eq!(world.entity(tab).contains::<Checked>(), active == Some(tag));
-                assert_eq!(
-                    world.entity(tab).contains::<InteractionDisabled>(),
-                    active == Some(tag)
-                );
+            for (screen, tab) in tabs {
+                let tab = world.entity(tab);
+                assert_eq!(tab.contains::<HoverHelpText>(), screen != current);
+                assert_eq!(tab.contains::<Checked>(), screen == current);
+                assert_eq!(tab.contains::<InteractionDisabled>(), screen == current);
             }
             assert_eq!(
-                world.entity(query).contains::<InteractionDisabled>(),
+                world.entity(nav.query).contains::<InteractionDisabled>(),
                 current == Technology
             );
-            assert!(!world.entity(end).contains::<InteractionDisabled>());
-            let nav = world.get::<GameNavigation>(root).unwrap();
-            assert_eq!(nav.control(KeyCode::Escape), Some(end));
+            assert!(!world.entity(nav.end).contains::<InteractionDisabled>());
+            let navigation = world.get::<GameNavigation>(root).unwrap();
+            assert_eq!(navigation.control(KeyCode::Escape), Some(nav.end));
         }
     }
 }

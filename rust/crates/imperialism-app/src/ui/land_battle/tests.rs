@@ -1,7 +1,6 @@
-use super::super::retail::RetailTag;
 use super::projection::trench_sprite_cell;
 use super::*;
-use crate::ui::test_support::beginning_of_game_parts;
+use crate::ui::test_support::{self, beginning_of_game_parts};
 use crate::ui::window::ModalWindow;
 use bevy::ecs::system::RunSystemOnce;
 use bevy::state::app::StatesPlugin;
@@ -189,7 +188,11 @@ fn test_app(state: GameState) -> App {
         .insert_state(AppState::LandBattle)
         .add_systems(
             OnEnter(AppState::LandBattle),
-            (spawn_test_land_battle, bind_test_land_battle).chain(),
+            (
+                crate::ui::test_support::spawn_plain_tactical,
+                bind_test_land_battle,
+            )
+                .chain(),
         )
         .add_systems(
             Update,
@@ -314,10 +317,10 @@ fn idle_hover_and_pan_keep_the_battle_entities() {
     );
     let bar = app
         .world_mut()
-        .query::<&LandBattleView>()
+        .query::<&BattlePortraitPair>()
         .single(app.world())
         .unwrap()
-        .current_portrait
+        .current
         .experience;
     assert!(app.world().get::<ImageNode>(bar).unwrap().rect.is_some());
     let bar_changed = app
@@ -505,53 +508,17 @@ fn animation_defers_only_the_report_after_an_unwatched_followup() {
     );
 }
 
-fn spawn_test_land_battle(mut commands: Commands) {
-    let root = commands
-        .spawn((
-            LandBattleRoot,
-            Node::default(),
-            DespawnOnExit(AppState::LandBattle),
-        ))
-        .id();
-    commands.spawn((RetailTag(fourcc!("curs")), Node::default(), ChildOf(root)));
-    commands.spawn((RetailTag(fourcc!("help")), Node::default(), ChildOf(root)));
-    commands.spawn((RetailTag(fourcc!("targ")), Node::default(), ChildOf(root)));
-    commands.spawn((RetailTag(fourcc!("done")), Node::default(), ChildOf(root)));
-    commands.spawn((RetailTag(fourcc!("auto")), Node::default(), ChildOf(root)));
-    commands.spawn((RetailTag(fourcc!("retr")), Node::default(), ChildOf(root)));
-    commands.spawn((RetailTag(fourcc!("coat")), Node::default(), ChildOf(root)));
-    commands.spawn((
-        RetailTag(fourcc!("curr")),
-        ImageNode::default(),
-        ChildOf(root),
-    ));
-    commands.spawn((
-        RetailTag(fourcc!("tpic")),
-        ImageNode::default(),
-        ChildOf(root),
-    ));
-    commands.spawn((
-        RetailTag(fourcc!("DLOG")),
-        Node {
-            position_type: PositionType::Absolute,
-            width: px(BATTLEFIELD_WIDTH_PX),
-            height: px(BATTLEFIELD_HEIGHT_PX),
-            ..default()
-        },
-        ChildOf(root),
-    ));
-}
-
 fn bind_test_land_battle(
     mut commands: Commands,
-    root: Option<Single<Entity, Added<LandBattleRoot>>>,
-    tree: RetailTree,
+    scene: Single<(Entity, &generated::Tactical3800)>,
 ) {
-    let Some(root) = root else {
-        return;
-    };
-    let view = bind_land_battle_controls(&mut commands, *root, &tree);
-    commands.entity(*root).insert(view);
+    let (root, scene) = *scene;
+    let portraits = bind_land_battle_controls(&mut commands, scene);
+    commands.entity(root).insert(portraits);
+}
+
+fn controls(world: &mut World) -> generated::Tactical3800 {
+    test_support::scene(world)
 }
 
 #[test]
@@ -962,14 +929,12 @@ fn deployment_choice_preserves_manual_placement_or_deploys_without_surrendering_
     for auto in [false, true] {
         let mut app = retail_battle_app(two_land_battles_state())?;
         let world = app.world_mut();
-        let modal = world
-            .query_filtered::<Entity, With<ModalWindow>>()
-            .single(world)?;
-        let [map, okay, cancel] = world
-            .run_system_once(move |tree: RetailTree| {
-                [fourcc!("pmap"), fourcc!("okay"), fourcc!("cncl")].map(|tag| tree.find(modal, tag))
-            })
-            .unwrap();
+        let generated::Tactical3865 {
+            pmap: map,
+            okay,
+            cncl: cancel,
+            ..
+        } = test_support::scene(world);
         let initial = world.resource::<GameSession>().game.clone();
         let pending = initial.pending_land_battle().unwrap();
         let province = &initial.map().provinces[pending.province];
@@ -1000,7 +965,7 @@ fn deployment_choice_preserves_manual_placement_or_deploys_without_surrendering_
                 .is_some_and(|node| node.rect == Some(Rect::new(72., 0., 90., 18.)))
         }));
 
-        let done = world.query::<&LandBattleView>().single(world)?.done;
+        let done = controls(world).done;
         world.trigger(Activate { entity: done });
         world.flush();
         assert_eq!(world.resource::<GameSession>().game, initial);
@@ -1019,8 +984,11 @@ fn deployment_choice_preserves_manual_placement_or_deploys_without_surrendering_
                 .next()
                 .is_none()
         );
-        let view = world.query::<&LandBattleView>().single(world)?;
-        let (otto, target) = (view.auto, view.target);
+        let generated::Tactical3800 {
+            auto: otto,
+            targ: target,
+            ..
+        } = controls(world);
         assert_eq!(
             *world.get::<Visibility>(otto).unwrap() != Visibility::Hidden,
             auto
@@ -1066,21 +1034,14 @@ fn deployment_choice_preserves_manual_placement_or_deploys_without_surrendering_
 #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
 fn retail_result_shows_both_sides_before_the_next_battle() -> anyhow::Result<()> {
     let mut app = retail_battle_app(deployed_battle())?;
-    let retreat = app
-        .world_mut()
-        .query::<&LandBattleView>()
-        .single(app.world())?
-        .retreat;
+    let retreat = controls(app.world_mut()).retr;
     app.world_mut().trigger(Activate { entity: retreat });
     app.update();
     let prompt = app
         .world_mut()
         .query_filtered::<Entity, With<ModalWindow>>()
         .single(app.world())?;
-    let confirm = app
-        .world_mut()
-        .run_system_once(move |tree: RetailTree| tree.find(prompt, fourcc!("okay")))
-        .unwrap();
+    let confirm = test_support::scene::<generated::Linger2020>(app.world_mut()).okay;
     app.world_mut().trigger(Activate { entity: confirm });
     app.world_mut().flush();
     assert!(app.world().get_entity(prompt).is_err());
@@ -1125,10 +1086,7 @@ fn retail_result_shows_both_sides_before_the_next_battle() -> anyhow::Result<()>
         .expect("one casualty line per side");
     assert!(attacker.contains(game.nations().display_name(summary.attacker).unwrap()));
     assert!(defender.contains(game.nations().display_name(summary.defender).unwrap()));
-    let okay = app
-        .world_mut()
-        .run_system_once(move |tree: RetailTree| tree.find(modal, fourcc!("okay")))
-        .unwrap();
+    let okay = test_support::scene::<generated::Tactical3821>(app.world_mut()).okay;
     assert!(app.world().get::<InteractionDisabled>(okay).is_none());
     app.world_mut().trigger(Activate { entity: okay });
     app.update();
@@ -1137,10 +1095,8 @@ fn retail_result_shows_both_sides_before_the_next_battle() -> anyhow::Result<()>
     let deployment = dialogs
         .single(app.world())
         .expect("deployment for next encounter");
-    let preview = app
-        .world_mut()
-        .run_system_once(move |tree: RetailTree| tree.find(deployment, fourcc!("pmap")))
-        .unwrap();
+    let preview =
+        test_support::scene_in::<generated::Tactical3865>(app.world_mut(), deployment).pmap;
     assert!(app.world().get::<ImageNode>(preview).is_some());
     assert!(
         app.world()
@@ -1250,12 +1206,7 @@ fn cycling_units_reparents_the_same_selection_outline() {
         (outline, unit.id)
     };
     let (initial, first) = outline(&mut app);
-    let done = app
-        .world_mut()
-        .query::<&LandBattleView>()
-        .single(app.world())
-        .unwrap()
-        .done;
+    let done = controls(app.world_mut()).done;
     app.world_mut().trigger(Activate { entity: done });
     app.update();
     let (retained, second) = outline(&mut app);
@@ -1387,12 +1338,7 @@ fn a_second_control_cannot_replace_movement_before_commands_flush() {
         progress.events.first(),
         Some(ArmyBattleEvent::Move { .. })
     ));
-    let done = app
-        .world_mut()
-        .query::<&LandBattleView>()
-        .single(app.world())
-        .unwrap()
-        .done;
+    let done = controls(app.world_mut()).done;
     click_hex(&mut app, destination);
     app.world_mut().trigger(Activate { entity: done });
     app.world_mut().flush();
@@ -1463,11 +1409,14 @@ fn retreat_modal_blocks_background_input_until_cancelled() -> anyhow::Result<()>
     let mut game = deployed_battle();
     let selected = game.selected_army_unit().unwrap().hex.unwrap();
     let mut app = retail_battle_app(game.clone())?;
-    let [retreat, done, auto, target, help] = app
-        .world_mut()
-        .query::<&LandBattleView>()
-        .single(app.world())
-        .map(|v| [v.retreat, v.done, v.auto, v.target, v.help])?;
+    let generated::Tactical3800 {
+        retr: retreat,
+        done,
+        auto,
+        targ: target,
+        help,
+        ..
+    } = controls(app.world_mut());
     for entity in [retreat, done, retreat] {
         app.world_mut().commands().trigger(Activate { entity });
     }
@@ -1525,10 +1474,7 @@ fn retreat_modal_blocks_background_input_until_cancelled() -> anyhow::Result<()>
         );
     }
     assert!(app.world().resource::<GameSession>().game == game);
-    let cancel = app
-        .world_mut()
-        .run_system_once(move |tree: RetailTree| tree.find(modal, fourcc!("cncl")))
-        .unwrap();
+    let cancel = test_support::scene::<generated::Linger2020>(app.world_mut()).cncl;
     app.world_mut().trigger(Activate { entity: cancel });
     app.update();
     assert!(app.world().get_entity(modal).is_err());

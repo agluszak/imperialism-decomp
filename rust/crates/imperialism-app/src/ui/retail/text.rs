@@ -225,7 +225,6 @@ mod tests {
     fn centering_a_label_preserves_geometry_and_other_insets() {
         use crate::ui::hover_help::hover_help_bar;
         use crate::ui::retail::{retail_node, retail_padding};
-        use imperialism_formats::fourcc;
 
         let mut app = scene_app();
         let mut fonts = Assets::<Font>::default();
@@ -233,7 +232,7 @@ mod tests {
         let entity = app
             .world_mut()
             .spawn_scene(bsn! {
-                @retail_node(fourcc!("text"), 13, 14, 48, 25)
+                @retail_node(13, 14, 48, 25)
                 @retail_padding(2, 3, 5, 7)
                 // A hover bar supplies a default Text that the recovered label patches.
                 @hover_help_bar()

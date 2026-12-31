@@ -5,11 +5,12 @@
 use super::linger::{Minister, MinisterHeading, bind_linger_dialog, spawn_linger_dialog};
 use super::preferences::GamePreferences;
 use super::retail::resources::ResourceKindRetailResources;
-use super::retail::{RetailTree, RetailUiAssets};
+use super::retail::{RetailUiAssets, SceneParts};
 use super::session::{Briefings, GameSession, TurnResponse};
 use super::strategic_map::StrategicView;
 use super::window::{DialogChoice, no_modal};
 use crate::media::RetailAudioAssets;
+use crate::ui::generated;
 use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
 use imperialism_core::{
@@ -242,11 +243,11 @@ fn bind_notice(
     In((root, notice)): In<(Entity, Notice)>,
     mut commands: Commands,
     session: Res<GameSession>,
-    tree: RetailTree,
+    scenes: SceneParts<generated::Linger2020>,
     mut assets: RetailUiAssets,
 ) {
     let debt = matches!(notice, Notice::Debt);
-    let linger = bind_linger_dialog(&mut commands, root, &tree);
+    let linger = bind_linger_dialog(&mut commands, root, scenes.of(root));
     let (minister, heading, body) = notice.text(&session.game, &assets);
     linger.set_minister_heading(
         &mut commands,

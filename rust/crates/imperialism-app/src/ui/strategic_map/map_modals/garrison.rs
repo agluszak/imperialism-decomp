@@ -1,4 +1,6 @@
 use super::*;
+use crate::ui::generated;
+use crate::ui::retail::SceneParts;
 use crate::ui::{GamePreferences, hover_help::HoverHelpText};
 use bevy::input_focus::AutoFocus;
 use bevy::text::EditableText;
@@ -45,18 +47,19 @@ pub(super) fn register(app: &mut App) {
 pub(super) fn bind_garrison(
     In((root, province)): In<(Entity, ProvinceId)>,
     mut commands: Commands,
-    tree: RetailTree,
+    scenes: SceneParts<generated::Mapview3500>,
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
 ) {
+    let scene = scenes.of(root);
     let model = session.game.garrison_model(province);
-    let mut roster = RosterBuilder::new(&tree, root, GARRISON_LAYOUT);
+    let mut roster = RosterBuilder::new(scene, GARRISON_LAYOUT);
     for row in model.units {
         let parent = roster.spawn_row_container(&mut commands);
         bind_unit(&mut commands, root, parent, &mut assets, row);
     }
-    let okay = roster.bind(&mut commands, root, &tree, &assets);
-    commands.entity(okay).observe(
+    roster.bind(&mut commands, root, scene, &assets);
+    commands.entity(scene.okay).observe(
         move |_: On<DialogChoice>,
               mut commands: Commands,
               mut session: ResMut<GameSession>,
@@ -232,7 +235,6 @@ pub(super) fn spawn_upgrade(
         .spawn((
             ChildOf(parent),
             rect(x, 0, 19, 18),
-            crate::ui::retail::RetailTag(fourcc!("upgr")),
             HoverHelpText(hint),
             ImageNode {
                 image: assets.keyed_picture(PictureId::new(0xdae), 0x10),
@@ -333,10 +335,11 @@ fn project_units(
 fn bind_rename(
     In((root, target)): In<(Entity, NameTarget)>,
     mut commands: Commands,
-    tree: RetailTree,
+    scenes: SceneParts<generated::Mapview3508>,
     session: Res<GameSession>,
     assets: RetailTextAssets,
 ) {
+    let scene = scenes.of(root);
     let (title, limit, current) = match target {
         NameTarget::Unit(id) => (
             1,
@@ -353,11 +356,10 @@ fn bind_rename(
         commands.entity(root).despawn();
         return;
     };
-    let view = tree.view(root);
-    let name = view.find(fourcc!("name"));
-    let okay = view.find(fourcc!("okay"));
-    let cancel = view.find(fourcc!("cncl"));
-    commands.entity(view.find(fourcc!("titl"))).insert((
+    let name = scene.name;
+    let okay = scene.okay;
+    let cancel = scene.cncl;
+    commands.entity(scene.titl).insert((
         Text::new(assets.ui_string(0x2746, title)),
         TextColor(assets.palette_color(0x5c)),
     ));
@@ -390,10 +392,10 @@ fn bind_rename(
 fn bind_dismissal(
     In((root, province)): In<(Entity, ProvinceId)>,
     mut commands: Commands,
-    tree: RetailTree,
+    scenes: SceneParts<generated::Linger2020>,
     assets: RetailTextAssets,
 ) {
-    let linger = bind_linger_dialog(&mut commands, root, &tree);
+    let linger = bind_linger_dialog(&mut commands, root, scenes.of(root));
     let body = assets.ui_string(0x2746, 9);
     linger.set_confirmation_body(&mut commands, &assets, body);
     commands.entity(linger.okay).observe(
@@ -407,8 +409,6 @@ fn bind_dismissal(
 mod tests {
     use super::*;
     use crate::ui::{self, test_support};
-    use bevy::ecs::system::RunSystemOnce;
-    use imperialism_formats::FourCc;
 
     fn activate(app: &mut App, entity: Entity) {
         app.world_mut().trigger(Activate { entity });
@@ -416,14 +416,17 @@ mod tests {
         app.update();
     }
 
-    fn control(app: &mut App, tag: FourCc) -> Entity {
-        app.world_mut()
-            .run_system_once(
-                move |tree: RetailTree, windows: crate::ui::window::ModalWindows| {
-                    tree.find(windows.foreground().expect("open dialog"), tag)
-                },
-            )
-            .unwrap()
+    /// The prompt above the garrison.
+    fn prompt(app: &mut App) -> generated::Linger2020 {
+        test_support::scene(app.world_mut())
+    }
+
+    fn rename(app: &mut App) -> generated::Mapview3508 {
+        test_support::scene(app.world_mut())
+    }
+
+    fn garrison_okay(app: &mut App) -> Entity {
+        test_support::scene::<generated::Mapview3500>(app.world_mut()).okay
     }
 
     fn open_garrison(app: &mut App, province: ProvinceId) {
@@ -479,9 +482,7 @@ mod tests {
         assert_eq!(world.get::<Text>(name).unwrap().0, "Scouts");
         let initial_icon = world.get::<ImageNode>(portrait).unwrap().rect;
         // The beginning-of-game city has no fuel for mechanized infantry.
-        let upgrade = world
-            .run_system_once(move |tree: RetailTree| tree.find(row, fourcc!("upgr")))
-            .unwrap();
+        let upgrade = super::super::row_control(world, row, super::super::UPGRADE_WIDTH);
         let root = world
             .query_filtered::<Entity, With<crate::ui::window::ModalWindow>>()
             .single(world)?;
@@ -491,13 +492,13 @@ mod tests {
         world.flush();
         test_support::nested_modal(world, root);
         app.update();
-        let cancel = control(&mut app, fourcc!("cncl"));
+        let cancel = prompt(&mut app).cncl;
         assert_eq!(
             app.world().get::<Visibility>(cancel),
             Some(&Visibility::Hidden)
         );
         assert!(app.world().get::<InteractionDisabled>(cancel).is_some());
-        let close = control(&mut app, fourcc!("okay"));
+        let close = prompt(&mut app).okay;
         // The failure notice temporarily owns input above the live garrison.
         activate(&mut app, portrait);
         assert_eq!(
@@ -526,16 +527,17 @@ mod tests {
             MilitaryUnitKind::Scouts
         );
 
-        for (button, expected) in [(fourcc!("cncl"), "Scouts"), (fourcc!("okay"), "Veterans")] {
+        for (confirm, expected) in [(false, "Scouts"), (true, "Veterans")] {
             activate(&mut app, name);
-            let field = control(&mut app, fourcc!("name"));
+            let scene = rename(&mut app);
+            let field = scene.name;
             let edit = app.world().get::<EditableText>(field).unwrap();
             assert_eq!(edit.value().to_string(), "Scouts");
             assert_eq!(edit.max_characters, Some(24));
             app.world_mut()
                 .entity_mut(field)
                 .insert(EditableText::new("Veterans"));
-            let close = control(&mut app, button);
+            let close = if confirm { scene.okay } else { scene.cncl };
             activate(&mut app, close);
             assert_eq!(app.world().get::<Text>(name).unwrap().0, expected);
         }
@@ -570,10 +572,11 @@ mod tests {
                 .next()
                 .is_some()
         );
-        for (button, keep) in [(fourcc!("cncl"), true), (fourcc!("okay"), false)] {
-            let close = control(&mut app, fourcc!("okay"));
+        for keep in [true, false] {
+            let close = garrison_okay(&mut app);
             activate(&mut app, close);
-            let confirm = control(&mut app, button);
+            let scene = prompt(&mut app);
+            let confirm = if keep { scene.cncl } else { scene.okay };
             assert!(app.world().get::<InteractionDisabled>(confirm).is_none());
             assert!(
                 app.world()

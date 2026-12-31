@@ -3,18 +3,15 @@
 
 use super::game_shell::bind_report_navigation;
 use super::generated;
-use super::retail::{RetailTextAssets, RetailTree, absolute_node};
+use super::retail::{RetailTextAssets, absolute_node};
 use super::session::{GameSession, ScreenAction, TurnResponse};
 use crate::AppState;
 use crate::media::RetailAudioAssets;
 use bevy::prelude::*;
 use bevy::ui_widgets::ScrollArea;
 use imperialism_core::{GameState, MajorNationId, NewsArgument, NewsPage};
-use imperialism_formats::{RetailTextStylePreset, SoundId, fourcc};
+use imperialism_formats::{RetailTextStylePreset, SoundId};
 use std::borrow::Cow;
-
-#[derive(Component)]
-struct NewspaperRoot;
 
 pub(crate) struct NewspaperPlugin;
 
@@ -31,50 +28,35 @@ fn spawn_newspaper(mut commands: Commands) {
     let root = commands.spawn_scene(generated::flagview_8451()).id();
     commands
         .entity(root)
-        .insert((NewspaperRoot, DespawnOnExit(AppState::Newspaper)));
+        .insert(DespawnOnExit(AppState::Newspaper));
 }
 
 fn bind_newspaper(
     mut commands: Commands,
-    root: Single<Entity, Added<NewspaperRoot>>,
-    tree: RetailTree,
+    scene: Single<(Entity, &generated::Flagview8451), Added<generated::Flagview8451>>,
     assets: RetailTextAssets,
     mut audio: RetailAudioAssets,
     session: Res<GameSession>,
 ) {
+    let (root, scene) = *scene;
     // TViewMgr::ShowNewspaper plays the page sound for both entry paths.
     audio.play(&mut commands, SoundId::new(0x14b4));
-    let view = tree.view(*root);
     let game = &session.game;
     let turn = game.turn().economic_turn;
     let nation = MajorNationId::from_nation(game.turn().active_nation)
         .filter(|&id| game.nations().major_is_present(id));
     commands
-        .entity(view.find(fourcc!("date")))
+        .entity(scene.date)
         .insert(Text::new(assets.turn_date(turn, ", ")));
     let summary = nation
         .map(|id| seasonal_summary(&assets, game, id))
         .unwrap_or_default();
-    commands
-        .entity(view.find(fourcc!("spec")))
-        .insert(Text::new(summary));
+    commands.entity(scene.spec).insert(Text::new(summary));
     if let Some(page) = nation.and_then(|id| game.news().pages[id].as_ref()) {
-        populate_stories(
-            &mut commands,
-            &assets,
-            view.find(fourcc!("main")),
-            game,
-            page,
-        );
+        populate_stories(&mut commands, &assets, scene.main, game, page);
     }
 
-    bind_report_navigation(
-        &mut commands,
-        *root,
-        view.find(fourcc!("end ")),
-        view.find(fourcc!("quer")),
-        close_newspaper,
-    );
+    bind_report_navigation(&mut commands, root, scene.end, scene.quer, close_newspaper);
 }
 
 fn seasonal_summary(assets: &RetailTextAssets, game: &GameState, nation: MajorNationId) -> String {
@@ -224,7 +206,7 @@ mod tests {
     use super::*;
     use crate::ui::{self, session::Briefings, test_support};
     use crate::ui::{game_shell::GameNavigation, session::bind_screen_action};
-    use bevy::ecs::system::RunSystemOnce;
+
     use bevy::ui_widgets::Activate;
     use imperialism_core::{
         Difficulty, NationTable, NewsStory, PhaseCode, ProvinceId, TurnContinuation, TurnReward,
@@ -376,24 +358,13 @@ mod tests {
         ui::map_help::register(&mut app);
         app.add_plugins((NewspaperPlugin, ui::TurnMessagesPlugin));
         app.update();
-        let [end, help] = app
-            .world_mut()
-            .run_system_once(
-                |tree: RetailTree, root: Single<Entity, With<NewspaperRoot>>| {
-                    [fourcc!("end "), fourcc!("quer")].map(|tag| tree.find(*root, tag))
-                },
-            )
-            .unwrap();
+        let generated::Flagview8451 {
+            end, quer: help, ..
+        } = test_support::scene(app.world_mut());
         let history = app.world().resource::<Briefings>().0.clone();
         for first in [true, false] {
             let world = app.world_mut();
-            let okay = world
-                .run_system_once(
-                    |tree: RetailTree, modal: Single<Entity, With<ui::window::ModalWindow>>| {
-                        tree.find(*modal, fourcc!("okay"))
-                    },
-                )
-                .unwrap();
+            let okay = test_support::scene::<generated::Minister9480>(world).okay;
             for entity in [help, end, okay] {
                 world.trigger(Activate { entity });
             }
