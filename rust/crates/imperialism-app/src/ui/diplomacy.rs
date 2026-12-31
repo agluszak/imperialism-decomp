@@ -336,6 +336,7 @@ impl Plugin for DiplomacyPlugin {
         app.add_systems(
             OnEnter(AppState::Diplomacy),
             (
+                super::diplomacy_map::prepare_map_labels,
                 enter_diplomacy_screen,
                 bind_diplomacy_screen,
                 render_diplomacy_letter,
@@ -2308,6 +2309,27 @@ mod tests {
             .id();
         app.update();
         Ok((app, window))
+    }
+
+    #[test]
+    #[ignore = "requires an installed retail game directory"]
+    fn a_game_without_cached_anchors_still_labels_every_country() -> anyhow::Result<()> {
+        use crate::ui::diplomacy_map::DiplomacyNationLabel;
+
+        let game = crate::ui::test_support::beginning_of_game();
+        assert!(NationId::all().all(|nation| game.nations().overlay_anchor_tile(nation).is_none()));
+        let mut labelled = game.clone();
+        labelled.remember_overlay_anchors();
+        let expected = NationId::all()
+            .filter(|&nation| labelled.nations().overlay_anchor_tile(nation).is_some())
+            .count();
+        assert_ne!(expected, 0);
+
+        let (mut app, _) = diplomacy_app(game)?;
+        let world = app.world_mut();
+        let labels = world.query::<&DiplomacyNationLabel>().iter(world).count();
+        assert_eq!(labels, expected);
+        Ok(())
     }
 
     fn controls(app: &mut App) -> generated::Diplo2008 {

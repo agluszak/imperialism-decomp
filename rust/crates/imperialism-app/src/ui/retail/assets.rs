@@ -51,16 +51,21 @@ pub(in crate::ui) fn stub_picture(app: &mut App, id: i16) -> Handle<Image> {
 
 /// Swap the third retail picture library before constructing the next scene.
 /// Existing image handles in the outgoing screen remain valid until despawn.
-pub(in crate::ui) fn select_map_art(world: &mut World, slot: i16) {
-    let Some(mut assets) = world.get_resource_mut::<RetailAssetsResource>() else {
+pub(in crate::ui) fn select_map_art(
+    In(slot): In<i16>,
+    assets: Option<ResMut<RetailAssetsResource>>,
+    handles: Option<ResMut<RetailPictureHandles>>,
+    mut commands: Commands,
+) {
+    let Some(mut assets) = assets else {
         return;
     };
     match assets.0.select_map_art(slot) {
         Ok(true) => {
             // Owner flags and fleet frames are decoded separately from the
             // picture cache. The next map entry builds them for this session.
-            world.remove_resource::<crate::ui::strategic_map::StrategicUnitSprites>();
-            if let Some(mut handles) = world.get_resource_mut::<RetailPictureHandles>() {
+            commands.remove_resource::<crate::ui::strategic_map::StrategicUnitSprites>();
+            if let Some(mut handles) = handles {
                 handles.0.clear();
             }
         }
