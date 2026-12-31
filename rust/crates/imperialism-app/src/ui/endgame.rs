@@ -109,7 +109,7 @@ fn record_victory(
     diplomacy: Res<DiplomacyState>,
     nations: Res<Nations>,
     military_units: Res<MilitaryUnits>,
-    navy: Res<Navy>,
+    navy: Navy,
     retail: Res<RetailAssetsResource>,
     save_dir: Res<SaveDirectory>,
 ) {
@@ -187,7 +187,7 @@ fn bind_game_score(
     diplomacy: Res<DiplomacyState>,
     nations: Res<Nations>,
     military_units: Res<MilitaryUnits>,
-    navy: Res<Navy>,
+    navy: Navy,
     assets: RetailTextAssets,
 ) {
     bind_screen_action(&mut commands, scene.done, on_game_score_close);

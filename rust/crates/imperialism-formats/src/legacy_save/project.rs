@@ -333,7 +333,7 @@ fn ship_states(
     navy: &LegacyNavyState,
     object_ids: &mut ObjectIdAllocator,
     zones: usize,
-) -> LoadResult<IndexMap<ShipId, ShipState>> {
+) -> LoadResult<IndexMap<ShipId, ShipRecord>> {
     navy.ships
         .iter()
         .rev()
@@ -341,7 +341,7 @@ fn ship_states(
             let id = object_ids.ship();
             Ok((
                 id,
-                ShipState {
+                ShipRecord {
                     ship_type: u8::try_from(ship.ship_type)
                         .ok()
                         .and_then(ShipType::from_index)
@@ -366,14 +366,14 @@ fn admiral_states(
     navy: &LegacyNavyState,
     ship_ids: &[ShipId],
     object_ids: &mut ObjectIdAllocator,
-) -> LoadResult<IndexMap<AdmiralId, AdmiralState>> {
+) -> LoadResult<IndexMap<AdmiralId, AdmiralRecord>> {
     navy.admirals
         .iter()
         .rev()
         .map(|admiral| {
             Ok((
                 object_ids.admiral(),
-                AdmiralState {
+                AdmiralRecord {
                     nation: nation_id_from_retail_i16(admiral.nation)?,
                     name: admiral.name.clone(),
                     experience: admiral.experience,
@@ -395,7 +395,7 @@ fn admiral_states(
 
 impl LegacyTaskForce {
     /// Translate the queue's ordinals before handing the force to the simulation.
-    fn project(&self, ship_ids: &[ShipId], zones: usize) -> Option<TaskForceState> {
+    fn project(&self, ship_ids: &[ShipId], zones: usize) -> Option<TaskForceRecord> {
         let zone = |raw| ocean_zone_id(raw, zones);
         let order = TaskForceOrder::try_from(self.order).ok()?;
         let target = match (order, self.target_ordinal) {
@@ -416,7 +416,7 @@ impl LegacyTaskForce {
                 return None;
             }
         }
-        Some(TaskForceState::from_parts(
+        Some(TaskForceRecord::from_parts(
             NavalAggression::from_retail(self.aggression)?,
             order,
             target,
@@ -1003,7 +1003,7 @@ impl LegacySaveV62 {
             military_units,
             civilian_units,
             object_ids,
-            navy: Navy::from_parts(ships, admirals, task_forces)?,
+            navy: NavyRecord::from_parts(ships, admirals, task_forces)?,
             missions,
             news: NewsState::default(),
             pending,

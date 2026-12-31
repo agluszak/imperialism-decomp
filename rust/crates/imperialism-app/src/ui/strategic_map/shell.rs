@@ -9,7 +9,7 @@ use crate::ui::game_shell::{bind_game_status_display, bind_management_control, b
 use crate::ui::hover_help::HoverHelpText;
 use crate::ui::input::{ScreenAction, bind_screen_action, screen_accepts_input};
 use crate::ui::linger::spawn_text_notice;
-use crate::ui::session::{TurnResponse, game_or_view_changed};
+use crate::ui::session::{Fleet, TurnResponse, game_or_view_changed};
 use crate::ui::strategic_map::map_interaction::show_next_cycle;
 use crate::ui::widgets::RetailPictureSwap;
 use crate::ui::{RetailUiAssets, generated};
@@ -19,7 +19,7 @@ use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Activate;
 use bevy::window::PrimaryWindow;
 use imperialism_core::{
-    CivilianUnits, DiplomacyState, ManagementScreen, MapMgr, MilitaryUnits, Nations, Navy, Ocean,
+    CivilianUnits, DiplomacyState, ManagementScreen, MapMgr, MilitaryUnits, Nations, Ocean,
     TechnologyState, TurnAnswer, TurnState,
 };
 use imperialism_formats::PictureId;
@@ -64,7 +64,7 @@ impl Plugin for StrategicMapPlugin {
                                 Nations,
                                 MilitaryUnits,
                                 CivilianUnits,
-                                Navy,
+                                Fleet,
                             ),
                             Changed<MapSelection>,
                         >,
@@ -355,12 +355,12 @@ mod tests {
         window.set_cursor_position(Some(Vec2::new(window.width() - 1.0, 100.0)));
         world.spawn((window, PrimaryWindow));
         let before = *world.resource::<StrategicView>();
-        let ticks = crate::ui::test_support::game_ticks(&world);
+        let ticks = crate::ui::test_support::game_ticks(&mut world);
 
         world.run_system_once(scroll_strategic_map).unwrap();
 
         assert_ne!(*world.resource::<StrategicView>(), before);
-        assert_eq!(crate::ui::test_support::game_ticks(&world), ticks);
+        assert_eq!(crate::ui::test_support::game_ticks(&mut world), ticks);
     }
 
     #[test]

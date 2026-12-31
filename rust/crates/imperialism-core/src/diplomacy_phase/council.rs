@@ -356,34 +356,53 @@ fn council_comparative_power(
 mod tests {
     use super::*;
     use crate::military_cleanup::do_military_cleanup;
+    use bevy_ecs::prelude::{Res, ResMut};
 
     #[test]
     fn direct_votes_consume_one_roll_each_in_province_order() {
         let mut state = crate::test_support::game_state();
         state.diplomacy.influence_thresholds = ProvinceTable::from_array([200; PROVINCE_COUNT]);
         let mut empty = state.clone();
-        rebuild_council_ballot(
-            CouncilKind::Regular,
-            &empty.map,
-            &mut empty.rng,
-            &mut empty.diplomacy,
-            &mut empty.nations,
-            &empty.military_units,
-            &empty.navy,
+        empty.access(
+            |map: Res<MapMgr>,
+             mut rng: ResMut<RngState>,
+             mut diplomacy: ResMut<DiplomacyState>,
+             mut nations: ResMut<Nations>,
+             military_units: Res<MilitaryUnits>,
+             navy: Navy| {
+                rebuild_council_ballot(
+                    CouncilKind::Regular,
+                    &map,
+                    &mut rng,
+                    &mut diplomacy,
+                    &mut nations,
+                    &military_units,
+                    &navy,
+                )
+            },
         );
 
         // A high threshold leaves only the nominees' own provinces voting.
         for (index, nation) in MajorNationId::all().enumerate() {
             state.map.provinces[ProvinceId::new(index as u16)].set_owner(Some(nation.nation()));
         }
-        rebuild_council_ballot(
-            CouncilKind::Regular,
-            &state.map,
-            &mut state.rng,
-            &mut state.diplomacy,
-            &mut state.nations,
-            &state.military_units,
-            &state.navy,
+        state.access(
+            |map: Res<MapMgr>,
+             mut rng: ResMut<RngState>,
+             mut diplomacy: ResMut<DiplomacyState>,
+             mut nations: ResMut<Nations>,
+             military_units: Res<MilitaryUnits>,
+             navy: Navy| {
+                rebuild_council_ballot(
+                    CouncilKind::Regular,
+                    &map,
+                    &mut rng,
+                    &mut diplomacy,
+                    &mut nations,
+                    &military_units,
+                    &navy,
+                )
+            },
         );
         let congress = state.diplomacy.congress;
         assert_eq!(congress.chairman_support, 1);

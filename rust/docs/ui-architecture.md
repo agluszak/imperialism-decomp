@@ -60,12 +60,14 @@ screen tree.
 ## State and rendering
 
 The game in progress is a set of core resources, such as `Nations`, `MapMgr` and
-`TurnState`. Do not mirror gameplay into UI components. Camera, selection, window positions and other presentation
+`TurnState`, and of entities that core system parameters such as `Navy` read. Do
+not mirror gameplay into UI components. Camera, selection, window positions and other presentation
 state have a distinct screen-local resource/component owner. Hover, press,
 focus and slider state belong to the widget.
 
-Systems and handlers take the resources they use, and no others. A view redraws
-when one of the resources it reads changes: name them in `game_or_view_changed`.
+Systems and handlers take the parts of the game they use, and no others. A view
+redraws when a part it reads changes: name them in `game_or_view_changed`. Kinds of
+game object have a marker there, such as `Fleet`.
 An input handler that issues an order takes the resources that the core operation
 writes as `ResMut`. Taking one mutably counts as a change, so only a handler that
 may write should do it, and a system that builds or binds a view never does. If

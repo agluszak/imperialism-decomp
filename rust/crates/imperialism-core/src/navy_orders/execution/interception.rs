@@ -21,12 +21,8 @@ enum Interception {
 /// TNavyMgr::ResolveNavalInteractions. The second pass reads the mutated
 /// deal books: an interruption can have cancelled both sides' entries.
 pub(super) fn resolve_naval_interactions(world: &mut World) {
-    let queue: Vec<_> = world
-        .resource::<Navy>()
-        .task_forces()
-        .rev()
-        .map(|(id, _)| id)
-        .collect();
+    let mut queue = world.access(|navy: Navy| navy.task_force_ids());
+    queue.reverse();
     if queue.is_empty() {
         return;
     }
@@ -58,7 +54,7 @@ pub(super) fn resolve_naval_interactions(world: &mut World) {
                     if let Some((force, outcome)) =
                         try_merchant_interception(&queue, major, zone, deal.amount, world)
                     {
-                        world.access(|mut rng: ResMut<RngState>, mut nations: ResMut<Nations>, mut navy: ResMut<Navy>, mut battle_reports: ResMut<BattleReports>| intercept_deal(major, commodity, deal, port, force, outcome, &mut rng, &mut nations, &mut navy, &mut battle_reports));
+                        world.access(|mut rng: ResMut<RngState>, mut nations: ResMut<Nations>, mut navy: NavyMut, mut battle_reports: ResMut<BattleReports>| intercept_deal(major, commodity, deal, port, force, outcome, &mut rng, &mut nations, &mut navy, &mut battle_reports));
                     }
                 }
             }
@@ -83,12 +79,14 @@ fn try_merchant_interception(
         .owner_nation
         .and_then(TileOwnerTag::nation);
     let sea = port.zone.primary_neighbors.first().copied();
-    let escort = queue.iter().copied().find(|id| {
-        let force = &world.resource::<Navy>()[*id];
-        force.nation == nation && force.order == TaskForceOrder::Escort
+    let escort = world.access(|navy: Navy| {
+        queue.iter().copied().find(|&id| {
+            let force = navy.task_force(id);
+            force.nation == nation && force.order == TaskForceOrder::Escort
+        })
     });
     world.access(
-        |mut rng: ResMut<RngState>, nations: Res<Nations>, mut navy: ResMut<Navy>| {
+        |mut rng: ResMut<RngState>, nations: Res<Nations>, mut navy: NavyMut| {
             if let Some(escort) = escort {
                 let capacity = &nations.major(major).economy.capacities;
                 let used = capacity
@@ -106,16 +104,26 @@ fn try_merchant_interception(
     );
 
     for &id in queue {
-        let force = world.resource::<Navy>()[id].clone();
-        if force.defeated || force.is_empty() {
+        let Some((base, attacker, order, aggression, count)) = world.access(|navy: Navy| {
+            let force = navy.task_force(id);
+            if force.defeated || force.is_empty() {
+                return None;
+            }
+            let base = match force.order {
+                TaskForceOrder::Blockade if force.target == TaskForceTarget::Zone(zone) => 50,
+                TaskForceOrder::Patrol if Some(force.location) == sea => 20,
+                _ => return None,
+            };
+            Some((
+                base,
+                force.nation,
+                force.order,
+                force.aggression,
+                force.ships().len() as i32,
+            ))
+        }) else {
             continue;
-        }
-        let base = match force.order {
-            TaskForceOrder::Blockade if force.target == TaskForceTarget::Zone(zone) => 50,
-            TaskForceOrder::Patrol if Some(force.location) == sea => 20,
-            _ => continue,
         };
-        let attacker = force.nation;
         let at_war = world.access(
             |turn: Res<TurnState>, diplomacy: Res<DiplomacyState>, nations: Res<Nations>| {
                 attacker != nation
@@ -130,7 +138,7 @@ fn try_merchant_interception(
         );
         let blockaded_minor = world.access(
             |turn: Res<TurnState>, diplomacy: Res<DiplomacyState>, nations: Res<Nations>| {
-                force.order == TaskForceOrder::Blockade
+                order == TaskForceOrder::Blockade
                     && owner.is_some_and(|id| MajorNationId::from_nation(id).is_none())
                     && nation_pair_war_stamp_out_of_date(
                         attacker, owner, &turn, &diplomacy, &nations,
@@ -141,11 +149,10 @@ fn try_merchant_interception(
             continue;
         }
         // Earlier raiders can have sunk part or all of this escort.
-        let active = escort.map_or(0, |id| {
-            world.resource::<Navy>()[id].selected_ships().count() as i32
+        let active = world.access(|navy: Navy| {
+            escort.map_or(0, |id| navy.task_force(id).selected_ships().count() as i32)
         });
-        let count = force.ships().len() as i32;
-        let threshold = world.access(|nations: Res<Nations>, navy: Res<Navy>| {
+        let threshold = world.access(|nations: Res<Nations>, navy: Navy| {
             let city = &nations.major(major).city;
             let hold = city.average_allocation_weight_times_ten() as i16;
             let cargo = if hold > 0 { amount / hold } else { hold };
@@ -169,16 +176,14 @@ fn try_merchant_interception(
             },
         );
         if let Some(escort) = escort.filter(|_| active > 0) {
-            let guard = world.access(|navy: Res<Navy>| task_force_battle_strength(escort, &navy));
-            let raider = world.access(|navy: Res<Navy>| task_force_battle_strength(id, &navy));
+            let guard = world.access(|navy: Navy| task_force_battle_strength(escort, &navy));
+            let raider = world.access(|navy: Navy| task_force_battle_strength(id, &navy));
             if hostile {
-                let priority = NavalAggressionTable::from_array([200, 100, 50])[force.aggression];
+                let priority = NavalAggressionTable::from_array([200, 100, 50])[aggression];
                 if i32::from(raider as i16) * 100 < priority * i32::from(guard as i16) {
-                    world.access(
-                        |navy: Res<Navy>, mut battle_reports: ResMut<BattleReports>| {
-                            report_escort_deterrence(id, escort, &navy, &mut battle_reports)
-                        },
-                    );
+                    world.access(|navy: Navy, mut battle_reports: ResMut<BattleReports>| {
+                        report_escort_deterrence(id, escort, &navy, &mut battle_reports)
+                    });
                 } else {
                     resolve_strategic_naval_battle(id, escort, world);
                 }
@@ -217,9 +222,9 @@ fn report_escort_deterrence(
     battle_reports.push(BattleReport {
         participant: Some(BattleReportSideSlot::Right),
         displayed_side: BattleReportSideSlot::Left,
-        kind: BattleReportKind::SeaBattle(navy[attacker].location),
+        kind: BattleReportKind::SeaBattle(navy.task_force(attacker).location),
         sides: BattleReportSideTable::from_array([attacker, escort].map(|id| {
-            let force = &navy[id];
+            let force = navy.task_force(id);
             naval_report_side(
                 force.nation,
                 &force.ship_ids().collect::<Vec<_>>(),
@@ -239,7 +244,7 @@ fn intercept_deal(
     outcome: Interception,
     rng: &mut RngState,
     nations: &mut Nations,
-    navy: &mut Navy,
+    navy: &mut NavyMut,
     battle_reports: &mut BattleReports,
 ) {
     let (buyer, seller) = match deal.kind {
@@ -254,7 +259,7 @@ fn intercept_deal(
         return;
     }
 
-    let attacker = navy[force].nation;
+    let attacker = navy.as_readonly().task_force(force).nation;
     let mut victims = ShipTypeTable::default();
     let lost = if outcome == Interception::TurnBack {
         0
@@ -308,7 +313,8 @@ fn intercept_deal(
     }
 
     navy.award_experience(force, i32::from(deal.amount) + 3 * i32::from(lost));
-    let fleet = &navy[force];
+    let navy = navy.as_readonly();
+    let fleet = navy.task_force(force);
     battle_reports.push(BattleReport {
         participant: Some(BattleReportSideSlot::Left),
         displayed_side: BattleReportSideSlot::Left,
@@ -318,7 +324,7 @@ fn intercept_deal(
                 attacker,
                 &fleet.ship_ids().collect::<Vec<_>>(),
                 fleet.order,
-                navy,
+                &navy,
             ),
             BattleReportSide {
                 nation: major.nation(),

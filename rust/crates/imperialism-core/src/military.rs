@@ -170,15 +170,15 @@ pub fn pay_for_military(
 }
 
 /// Inserts a ship. Retail newest-first traversal is explicit at its callers.
-pub(crate) fn insert_ship(ship: ShipState, world: &mut World) -> ShipId {
+pub(crate) fn insert_ship(ship: ShipRecord, world: &mut World) -> ShipId {
     let id = world.resource_mut::<ObjectIdAllocator>().ship();
-    world.resource_mut::<Navy>().insert_ship(id, ship);
+    crate::navy::insert_ship(id, ship, world);
     id
 }
 
 /// Retail `CreateNavyPrimaryOrderNodeAndAssignDisplayName` / `TShip::IShip`.
-pub(crate) fn insert_named_ship(mut ship: ShipState, world: &mut World) -> ShipId {
-    world.access(|mut rng: ResMut<RngState>, navy: Res<Navy>| {
+pub(crate) fn insert_named_ship(mut ship: ShipRecord, world: &mut World) -> ShipId {
+    world.access(|mut rng: ResMut<RngState>, navy: Navy| {
         loop {
             ship.name =
                 crate::mapped_flavor_text::generate_ethnic_name(&mut rng.zone_status, ship.nation);
@@ -189,7 +189,7 @@ pub(crate) fn insert_named_ship(mut ship: ShipState, world: &mut World) -> ShipI
     });
     let id = insert_ship(ship, world);
     world.access(
-        |turn: Res<TurnState>, mut map: ResMut<MapMgr>, ocean: Res<Ocean>, navy: Res<Navy>| {
+        |turn: Res<TurnState>, mut map: ResMut<MapMgr>, ocean: Res<Ocean>, navy: Navy| {
             occupy_new_ship_zone(id, &turn, &mut map, &ocean, &navy)
         },
     );
@@ -202,7 +202,7 @@ pub(crate) fn insert_named_admiral(
     ship: Option<ShipId>,
     world: &mut World,
 ) -> AdmiralId {
-    let name = world.access(|mut rng: ResMut<RngState>, navy: Res<Navy>| {
+    let name = world.access(|mut rng: ResMut<RngState>, navy: Navy| {
         loop {
             let candidate =
                 crate::mapped_flavor_text::generate_ethnic_name(&mut rng.zone_status, nation);
@@ -215,37 +215,27 @@ pub(crate) fn insert_named_admiral(
         }
     });
     let id = world.resource_mut::<ObjectIdAllocator>().admiral();
-    world
-        .resource_mut::<Navy>()
-        .insert_admiral(
-            id,
-            AdmiralState {
-                nation,
-                name,
-                experience: 0,
-                ship,
-            },
-        )
-        .expect("the ship was just recruited");
+    crate::navy::insert_admiral(
+        id,
+        AdmiralRecord {
+            nation,
+            name,
+            experience: 0,
+            ship,
+        },
+        world,
+    );
     id
-}
-
-pub fn ship(id: ShipId, navy: &Navy) -> Option<&ShipState> {
-    navy.ship(id)
 }
 
 pub(crate) fn ships_in_zone_for_nation(
     zone: OceanZoneId,
     nation: NationId,
     navy: &Navy,
-) -> impl Iterator<Item = ShipId> + '_ {
+) -> impl Iterator<Item = ShipId> {
     navy.ships().rev().filter_map(move |(id, ship)| {
         (ship.location == zone && ship.nation == nation).then_some(id)
     })
-}
-
-pub fn task_force(id: TaskForceId, navy: &Navy) -> Option<&TaskForceState> {
-    navy.task_force(id)
 }
 
 /// `TGreatPower::IsCapitolThreatened` for both land (mode 0) and navy (mode 1).
@@ -409,7 +399,7 @@ pub(crate) fn invasion_capacity(nation: NationId, province: ProvinceId, navy: &N
                 && force.target == TaskForceTarget::Province(province)
         })
         .flat_map(|(_, force)| force.ship_ids())
-        .filter_map(|ship| crate::military::ship(ship, navy))
+        .filter_map(|ship| navy.find_ship(ship))
         .map(|ship| {
             if ship.strength > 0 {
                 NAVY_ARMS_BY_SHIP_TYPE[ship.ship_type]
@@ -637,22 +627,10 @@ pub(crate) fn accumulate_unit_priority(
     add(&mut scores.support, stats.support, scale * dampen);
 }
 
-/// A ship in primary-list order. Runtime relationships use stable IDs; retail
-/// ordinals are translated by `imperialism-formats`.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct ShipState {
-    pub ship_type: ShipType,
-    pub location: OceanZoneId,
-    pub aggression: NavalAggression,
-    pub nation: NationId,
-    pub name: String,
-    pub strength: i16,
-    pub experience: i16,
-    pub selection: ShipSelection,
-}
-
 /// Retail's three ship-selection flags: free, one-pass transient, and reserved.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(
+    bevy_ecs::prelude::Component, Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize,
+)]
 #[repr(i32)]
 #[serde(rename_all = "snake_case")]
 pub enum ShipSelection {
@@ -681,7 +659,9 @@ impl ShipSelection {
 }
 
 /// The three retail `agr0`–`agr2` navy engagement levels.
-#[derive(Clone, Copy, Debug, Deserialize, Enum, Eq, PartialEq, Serialize)]
+#[derive(
+    bevy_ecs::prelude::Component, Clone, Copy, Debug, Deserialize, Enum, Eq, PartialEq, Serialize,
+)]
 #[repr(i32)]
 #[serde(rename_all = "snake_case")]
 pub enum NavalAggression {
@@ -711,16 +691,9 @@ impl NavalAggression {
     }
 }
 
-/// A navy secondary-order node (`TAdmiral`) in head-first list order.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AdmiralState {
-    pub nation: NationId,
-    pub name: String,
-    pub experience: i16,
-    pub ship: Option<ShipId>,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(
+    bevy_ecs::prelude::Component, Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize,
+)]
 #[serde(tag = "kind", content = "target", rename_all = "snake_case")]
 pub enum TaskForceTarget {
     None,
@@ -728,7 +701,9 @@ pub enum TaskForceTarget {
     Province(ProvinceId),
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(
+    bevy_ecs::prelude::Component, Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize,
+)]
 #[repr(i32)]
 #[serde(try_from = "i32", into = "i32")]
 pub enum TaskForceOrder {

@@ -125,7 +125,11 @@ pub fn generate_game_score(
 #[cfg(test)]
 mod tests {
     use crate::game_score::generate_game_score;
-    use crate::{MajorNationId, test_support::game_state};
+    use crate::{
+        DiplomacyState, MajorNationId, MilitaryUnits, Nations, Navy, TurnState,
+        test_support::game_state,
+    };
+    use bevy_ecs::prelude::Res;
 
     #[test]
     fn score_uses_recorded_merchant_capacity_even_before_the_next_fleet_recount() {
@@ -136,13 +140,19 @@ mod tests {
         nation.economy.capacities.available_merchant = 3;
         assert_ne!(nation.city.merchant_capacity(), 15);
         assert_eq!(
-            generate_game_score(
-                player,
-                &game.turn,
-                &game.diplomacy,
-                &game.nations,
-                &game.military_units,
-                &game.navy
+            game.read(
+                |turn: Res<TurnState>,
+                 diplomacy: Res<DiplomacyState>,
+                 nations: Res<Nations>,
+                 military_units: Res<MilitaryUnits>,
+                 navy: Navy| generate_game_score(
+                    player,
+                    &turn,
+                    &diplomacy,
+                    &nations,
+                    &military_units,
+                    &navy
+                )
             )
             .merchant_marine,
             15

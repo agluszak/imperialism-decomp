@@ -4,9 +4,8 @@
 //! remaining list sampled without replacement. Core turn boundaries consume retail's shared
 //! gameplay CRT draw; this director keeps only the presentation-side cue selection state.
 
-use crate::AppState;
-use crate::RetailAssetsResource;
 use crate::ui::GamePreferences;
+use crate::{AppState, RetailAssetsResource};
 use bevy::audio::{
     AudioPlayer, AudioSink, AudioSinkPlayback, AudioSource, PlaybackSettings, Volume,
 };

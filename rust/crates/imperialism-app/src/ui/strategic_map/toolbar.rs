@@ -49,7 +49,7 @@ pub(super) fn sync_toolbars(
     nations: Res<Nations>,
     military_units: Res<MilitaryUnits>,
     civilian_units: Res<CivilianUnits>,
-    navy: Res<Navy>,
+    navy: Navy,
     toolbar: Single<(&MapSelection, &mut MapToolbars)>,
     mut pages: Query<&mut Node>,
     mut widgets: ToolbarWidgets,

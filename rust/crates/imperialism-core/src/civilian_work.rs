@@ -1421,7 +1421,7 @@ fn complete_depot_construction(id: CivilianUnitId, world: &mut World) {
          map: Res<MapMgr>,
          diplomacy: Res<DiplomacyState>,
          mut nations: ResMut<Nations>,
-         navy: Res<Navy>| {
+         navy: Navy| {
             apply_town_transport_links(nation, &turn, &map, &diplomacy, &mut nations, &navy)
         },
     );
@@ -1441,7 +1441,7 @@ fn complete_port_construction(id: CivilianUnitId, world: &mut World) {
          map: Res<MapMgr>,
          diplomacy: Res<DiplomacyState>,
          mut nations: ResMut<Nations>,
-         navy: Res<Navy>| {
+         navy: Navy| {
             apply_town_transport_links(nation, &turn, &map, &diplomacy, &mut nations, &navy)
         },
     );
@@ -1943,18 +1943,28 @@ mod tests {
         game.map[tile].action = TileAction::try_from_retail(2);
         game.map[tile].per_tile_visited = 1;
         assert_eq!(
-            strategic_map_action(
-                civilian,
-                tile,
-                &game.turn,
-                &game.map,
-                &game.ocean,
-                &game.technology,
-                &game.diplomacy,
-                &game.nations,
-                &game.military_units,
-                &game.civilian_units,
-                &game.navy
+            game.read(
+                |turn: Res<TurnState>,
+                 map: Res<MapMgr>,
+                 ocean: Res<Ocean>,
+                 technology: Res<TechnologyState>,
+                 diplomacy: Res<DiplomacyState>,
+                 nations: Res<Nations>,
+                 military_units: Res<MilitaryUnits>,
+                 civilian_units: Res<CivilianUnits>,
+                 navy: Navy| strategic_map_action(
+                    civilian,
+                    tile,
+                    &turn,
+                    &map,
+                    &ocean,
+                    &technology,
+                    &diplomacy,
+                    &nations,
+                    &military_units,
+                    &civilian_units,
+                    &navy
+                )
             ),
             Action::Army(ArmyMapCursorState::MarchOverlay)
         );
@@ -1965,18 +1975,28 @@ mod tests {
 
         game.map[tile].per_tile_visited = 0;
         assert_eq!(
-            strategic_map_action(
-                civilian,
-                tile,
-                &game.turn,
-                &game.map,
-                &game.ocean,
-                &game.technology,
-                &game.diplomacy,
-                &game.nations,
-                &game.military_units,
-                &game.civilian_units,
-                &game.navy
+            game.read(
+                |turn: Res<TurnState>,
+                 map: Res<MapMgr>,
+                 ocean: Res<Ocean>,
+                 technology: Res<TechnologyState>,
+                 diplomacy: Res<DiplomacyState>,
+                 nations: Res<Nations>,
+                 military_units: Res<MilitaryUnits>,
+                 civilian_units: Res<CivilianUnits>,
+                 navy: Navy| strategic_map_action(
+                    civilian,
+                    tile,
+                    &turn,
+                    &map,
+                    &ocean,
+                    &technology,
+                    &diplomacy,
+                    &nations,
+                    &military_units,
+                    &civilian_units,
+                    &navy
+                )
             ),
             Action::Navy(NavyMapAction::InspectForce)
         );
@@ -1985,18 +2005,28 @@ mod tests {
             Click::StaleMarker
         );
         assert_eq!(
-            strategic_map_action(
-                army,
-                tile,
-                &game.turn,
-                &game.map,
-                &game.ocean,
-                &game.technology,
-                &game.diplomacy,
-                &game.nations,
-                &game.military_units,
-                &game.civilian_units,
-                &game.navy
+            game.read(
+                |turn: Res<TurnState>,
+                 map: Res<MapMgr>,
+                 ocean: Res<Ocean>,
+                 technology: Res<TechnologyState>,
+                 diplomacy: Res<DiplomacyState>,
+                 nations: Res<Nations>,
+                 military_units: Res<MilitaryUnits>,
+                 civilian_units: Res<CivilianUnits>,
+                 navy: Navy| strategic_map_action(
+                    army,
+                    tile,
+                    &turn,
+                    &map,
+                    &ocean,
+                    &technology,
+                    &diplomacy,
+                    &nations,
+                    &military_units,
+                    &civilian_units,
+                    &navy
+                )
             ),
             Action::Civilian(CivilianTileAction::SelectUnit(unit))
         );
@@ -2664,15 +2694,25 @@ mod tests {
             String::new(),
         );
 
-        let previews = engineer_construction_previews(
-            unit,
-            &state.turn,
-            &state.map,
-            &state.technology,
-            &state.diplomacy,
-            &state.nations,
-            &state.civilian_units,
-            &state.navy,
+        let previews = state.read(
+            |turn: Res<TurnState>,
+             map: Res<MapMgr>,
+             technology: Res<TechnologyState>,
+             diplomacy: Res<DiplomacyState>,
+             nations: Res<Nations>,
+             civilian_units: Res<CivilianUnits>,
+             navy: Navy| {
+                engineer_construction_previews(
+                    unit,
+                    &turn,
+                    &map,
+                    &technology,
+                    &diplomacy,
+                    &nations,
+                    &civilian_units,
+                    &navy,
+                )
+            },
         );
         let yields = |choice| {
             previews

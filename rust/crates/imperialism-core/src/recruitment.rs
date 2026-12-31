@@ -10,7 +10,7 @@ use crate::{
     DiplomacyState, MajorNationId, MapMgr, MilitaryOrderCode, MilitaryUnitKind, MilitaryUnitState,
     MilitaryUnitTable, MilitaryUnits, MinorNationId, NationId, Nations, NavalAggression, Navy,
     Ocean, OceanZoneId, PendingActionKind, PendingWorkState, ProducedUnit, ProvinceId, RngState,
-    ShipSelection, ShipState, ShipType, TileFlags, TileId, TileOwnerTag, TurnState,
+    ShipRecord, ShipSelection, ShipType, TileFlags, TileId, TileOwnerTag, TurnState,
     UnitIdAllocator, WorldAccess,
 };
 #[cfg(test)]
@@ -151,7 +151,7 @@ pub fn finalize_home_city_setup(nation: MajorNationId, world: &mut World) {
          map: Res<MapMgr>,
          diplomacy: Res<DiplomacyState>,
          mut nations: ResMut<Nations>,
-         navy: Res<Navy>| {
+         navy: Navy| {
             rebuild_nation_resource_yields(nation, &turn, &map, &diplomacy, &mut nations, &navy);
             allocate_transport_needs(nation, &mut nations);
         },
@@ -401,7 +401,7 @@ fn spawn_opening_frigate(nation: NationId, location: OceanZoneId, world: &mut Wo
         return;
     }
     insert_named_ship(
-        ShipState {
+        ShipRecord {
             ship_type: ShipType::Frigate,
             location,
             aggression: NavalAggression::Cautious,

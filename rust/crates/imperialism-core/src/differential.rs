@@ -1,6 +1,6 @@
 //! Retail-substep entry points and map-generation traces for C++ integration tests.
 //!
-//! These are not the gameplay API. Call `GameSnapshot::do_military`,
+//! These are not the gameplay API. Call `do_military`,
 //! `do_military_cleanup`, `do_combat_moves`, `auto_resolve_land_battle`,
 //! `pay_for_military`, and `finish_player_orders` from production code.
 
@@ -15,9 +15,11 @@ use crate::navy_orders::player::coastal_tile_score;
 use crate::navy_orders::zone_hop_distances_from;
 use crate::tactical_battle::{army_battle_differential_snapshot, start_army_battle};
 use crate::{
-    ArmyAction, ArmyActionRejection, CombatMovesContinuation, GameSnapshot, MajorNationId,
-    MilitaryUnitId, TacticalHex, TaskForceId,
+    ArmyAction, ArmyActionRejection, CombatMovesContinuation, DiplomacyState, GameSnapshot,
+    MajorNationId, MapMgr, MilitaryUnitId, MilitaryUnits, Missions, Nations, Navy, Ocean, RngState,
+    TacticalHex, TaskForceId, TechnologyState, TradeMarketState, TurnState,
 };
+use bevy_ecs::prelude::{Res, ResMut};
 use serde::{Deserialize, Serialize};
 
 pub use crate::random_map::{
@@ -42,37 +44,64 @@ pub fn diplomacy_ally_scores(
     secondary: crate::NationId,
 ) -> (f32, f32, f32) {
     (
-        army_ratio_with_secondary(
-            nation,
-            target.nation(),
-            secondary,
-            &state.map,
-            &state.technology,
-            &state.diplomacy,
-            &state.nations,
-            &state.military_units,
-            &state.navy,
+        state.read(
+            |map: Res<MapMgr>,
+             technology: Res<TechnologyState>,
+             diplomacy: Res<DiplomacyState>,
+             nations: Res<Nations>,
+             military_units: Res<MilitaryUnits>,
+             navy: Navy| {
+                army_ratio_with_secondary(
+                    nation,
+                    target.nation(),
+                    secondary,
+                    &map,
+                    &technology,
+                    &diplomacy,
+                    &nations,
+                    &military_units,
+                    &navy,
+                )
+            },
         ),
-        navy_ratio_with_secondary(
-            nation,
-            target.nation(),
-            secondary,
-            &state.map,
-            &state.technology,
-            &state.diplomacy,
-            &state.nations,
-            &state.military_units,
-            &state.navy,
+        state.read(
+            |map: Res<MapMgr>,
+             technology: Res<TechnologyState>,
+             diplomacy: Res<DiplomacyState>,
+             nations: Res<Nations>,
+             military_units: Res<MilitaryUnits>,
+             navy: Navy| {
+                navy_ratio_with_secondary(
+                    nation,
+                    target.nation(),
+                    secondary,
+                    &map,
+                    &technology,
+                    &diplomacy,
+                    &nations,
+                    &military_units,
+                    &navy,
+                )
+            },
         ),
-        peace_threat(
-            nation,
-            target,
-            &state.map,
-            &state.technology,
-            &state.diplomacy,
-            &state.nations,
-            &state.military_units,
-            &state.navy,
+        state.read(
+            |map: Res<MapMgr>,
+             technology: Res<TechnologyState>,
+             diplomacy: Res<DiplomacyState>,
+             nations: Res<Nations>,
+             military_units: Res<MilitaryUnits>,
+             navy: Navy| {
+                peace_threat(
+                    nation,
+                    target,
+                    &map,
+                    &technology,
+                    &diplomacy,
+                    &nations,
+                    &military_units,
+                    &navy,
+                )
+            },
         ),
     )
 }
@@ -193,26 +222,38 @@ pub fn navy_tactical_init_snapshot(
     our: TaskForceId,
     enemy: TaskForceId,
 ) -> NavyTacticalInitSnapshot {
-    crate::navy_orders::naval_battle::navy_tactical_init_snapshot(
-        our,
-        enemy,
-        &state.turn,
-        &mut state.rng,
-        &state.navy,
+    state.access(
+        |turn: Res<TurnState>, mut rng: ResMut<RngState>, navy: Navy| {
+            crate::navy_orders::naval_battle::navy_tactical_init_snapshot(
+                our, enemy, &turn, &mut rng, &navy,
+            )
+        },
     )
 }
 
 pub fn reassess_control_sea_missions(state: &mut GameSnapshot) {
-    crate::military_cleanup::reassess_control_sea_missions(
-        &state.turn,
-        &state.map,
-        &state.ocean,
-        &state.technology,
-        &state.diplomacy,
-        &state.nations,
-        &state.military_units,
-        &state.navy,
-        &mut state.missions,
+    state.access(
+        |turn: Res<TurnState>,
+         map: Res<MapMgr>,
+         ocean: Res<Ocean>,
+         technology: Res<TechnologyState>,
+         diplomacy: Res<DiplomacyState>,
+         nations: Res<Nations>,
+         military_units: Res<MilitaryUnits>,
+         navy: Navy,
+         mut missions: ResMut<Missions>| {
+            crate::military_cleanup::reassess_control_sea_missions(
+                &turn,
+                &map,
+                &ocean,
+                &technology,
+                &diplomacy,
+                &nations,
+                &military_units,
+                &navy,
+                &mut missions,
+            )
+        },
     );
 }
 
@@ -245,18 +286,27 @@ impl From<&Metrics> for NationOrderPriorityMetrics {
 }
 
 pub fn recompute_nation_order_priority_metrics(state: &GameSnapshot) -> NationOrderPriorityMetrics {
-    NationOrderPriorityMetrics::from(
-        &crate::military_cleanup::recompute_nation_order_priority_metrics(
-            &state.map,
-            &state.ocean,
-            &state.technology,
-            &state.diplomacy,
-            &state.nations,
-            &state.military_units,
-            &state.navy,
-            &state.missions,
-        ),
-    )
+    NationOrderPriorityMetrics::from(&state.read(
+        |map: Res<MapMgr>,
+         ocean: Res<Ocean>,
+         technology: Res<TechnologyState>,
+         diplomacy: Res<DiplomacyState>,
+         nations: Res<Nations>,
+         military_units: Res<MilitaryUnits>,
+         navy: Navy,
+         missions: Res<Missions>| {
+            crate::military_cleanup::recompute_nation_order_priority_metrics(
+                &map,
+                &ocean,
+                &technology,
+                &diplomacy,
+                &nations,
+                &military_units,
+                &navy,
+                &missions,
+            )
+        },
+    ))
 }
 
 pub fn plan_ai_military_development(
@@ -272,15 +322,25 @@ pub fn plan_ai_military_development(
         .economy
         .interior_civilian
         .average_development_order_allocation = average_allocation;
-    crate::military_cleanup::plan_ai_military_development(
-        nation,
-        &state.ocean,
-        &state.market,
-        &state.technology,
-        &mut state.nations,
-        &state.military_units,
-        &state.navy,
-        &state.missions,
+    state.access(
+        |ocean: Res<Ocean>,
+         market: Res<TradeMarketState>,
+         technology: Res<TechnologyState>,
+         mut nations: ResMut<Nations>,
+         military_units: Res<MilitaryUnits>,
+         navy: Navy,
+         missions: Res<Missions>| {
+            crate::military_cleanup::plan_ai_military_development(
+                nation,
+                &ocean,
+                &market,
+                &technology,
+                &mut nations,
+                &military_units,
+                &navy,
+                &missions,
+            )
+        },
     );
     state.nations.majors[&nation]
         .economy

@@ -5,6 +5,7 @@ use crate::ui::generated;
 use crate::ui::hover_help::HoverHelpText;
 use crate::ui::retail::SceneParts;
 use crate::ui::retail::resources::SHIP_ROSTER_ATLAS;
+use crate::ui::session::Fleet;
 use crate::ui::strategic_map::map_interaction::{order_from_map, show_next_centered};
 use bevy::text::FontSource;
 use imperialism_formats::resolve_retail_text_style;
@@ -20,7 +21,7 @@ struct ShipLine {
 pub(super) fn register(app: &mut App) {
     app.add_systems(
         Update,
-        project_ships.run_if(roster_changed::<(Navy,), ShipLine>()),
+        project_ships.run_if(roster_changed::<(Fleet,), ShipLine>()),
     );
 }
 
@@ -192,7 +193,7 @@ pub(super) fn bind_navy_roster(
     turn: Res<TurnState>,
     ocean: Res<Ocean>,
     technology: Res<TechnologyState>,
-    navy: Res<Navy>,
+    navy: Navy,
 ) {
     let scene = scenes.of(root);
 
@@ -240,7 +241,7 @@ fn show_roster_ship(
     ocean: Res<Ocean>,
     nations: Res<Nations>,
     civilian_units: Res<CivilianUnits>,
-    navy: Res<Navy>,
+    navy: Navy,
 ) {
     if next == StrategicSelection::None {
         map.show(next, &map_state);
@@ -341,7 +342,7 @@ fn bind_ship(
         root,
         parent,
         portrait,
-        move |_: On<ScreenAction>, mut navy: ResMut<Navy>| {
+        move |_: On<ScreenAction>, mut navy: NavyMut| {
             let _ = toggle_task_force_ship(force, ship, &mut navy);
         },
     );
@@ -389,17 +390,18 @@ fn bind_ship(
 }
 
 fn project_ships(
-    navy: Res<Navy>,
+    navy: Navy,
     assets: Res<crate::RetailAssetsResource>,
-    lines: Query<Ref<ShipLine>>,
+    lines: Query<&ShipLine>,
     mut texts: Query<&mut Text>,
     mut icons: Query<(&mut ImageNode, Has<Pressed>)>,
 ) {
     for line in &lines {
-        let Some(ship) = imperialism_core::ship(line.ship, &navy) else {
+        let Some(ship) = navy.find_ship(line.ship) else {
             continue;
         };
-        let selected = task_force(line.force, &navy)
+        let selected = navy
+            .find_task_force(line.force)
             .and_then(|force| force.ship_selected(line.ship))
             .unwrap_or(false);
         let (image, pressed) = icons.get_mut(line.portrait).expect("ship portrait");
@@ -407,13 +409,11 @@ fn project_ships(
         image
             .map_unchanged(|node| &mut node.rect)
             .set_if_neq(Some(Rect::new(x, 0., x + 80., 44.)));
-        if line.is_added() || navy.is_changed() {
-            let kind = navy_roster_type_label(&assets, ship.ship_type);
-            texts
-                .get_mut(line.name)
-                .expect("ship name")
-                .set_if_neq(Text::new(format!("{kind}{}", ship.name)));
-        }
+        let kind = navy_roster_type_label(&assets, ship.ship_type);
+        texts
+            .get_mut(line.name)
+            .expect("ship name")
+            .set_if_neq(Text::new(format!("{kind}{}", ship.name)));
     }
 }
 
@@ -449,7 +449,7 @@ mod tests {
             let id = parts.object_ids.ship();
             parts.navy.insert_ship(
                 id,
-                ShipState {
+                ShipRecord {
                     ship_type: ShipType::Frigate,
                     location,
                     aggression: NavalAggression::Balanced,
@@ -467,7 +467,7 @@ mod tests {
             .navy
             .insert_task_force(
                 force,
-                TaskForceState::from_parts(
+                TaskForceRecord::from_parts(
                     NavalAggression::Balanced,
                     TaskForceOrder::None,
                     TaskForceTarget::None,
@@ -483,15 +483,14 @@ mod tests {
     }
 
     fn open_national_book_at(app: &mut App, ship: ShipId) -> Entity {
-        let index = imperialism_core::navy_roster_rows(
-            NavyRosterKind::Nation,
-            &GameSnapshot::capture(app.world()).turn,
-            &GameSnapshot::capture(app.world()).ocean,
-            &GameSnapshot::capture(app.world()).navy,
-        )
-        .iter()
-        .position(|row| row.ship == ship)
-        .unwrap();
+        let index =
+            app.world_mut()
+                .access(|turn: Res<TurnState>, ocean: Res<Ocean>, navy: Navy| {
+                    imperialism_core::navy_roster_rows(NavyRosterKind::Nation, &turn, &ocean, &navy)
+                        .iter()
+                        .position(|row| row.ship == ship)
+                        .unwrap()
+                });
         spawn_navy_roster(&mut app.world_mut().commands(), NavyRosterKind::Nation);
         app.world_mut().flush();
         app.update();
@@ -505,7 +504,7 @@ mod tests {
     fn national_roster_resolves_ship_membership_when_activated() -> anyhow::Result<()> {
         let (parts, force, ship) = fleet();
         let game = parts.with_loaded_stacks();
-        let zone = imperialism_core::ship(ship, &game.navy).unwrap().location;
+        let zone = game.navy[ship].location;
         let mut app = test_support::retail_app(AppState::StrategicMap)?;
         insert_game_session_world(app.world_mut(), game);
         let map_root = app.world_mut().spawn(MapSelection::default()).id();
@@ -519,7 +518,7 @@ mod tests {
             let selected = selection.navy_force().expect("ship assembled for orders");
             let game = GameSnapshot::capture(app.world());
             assert_eq!(selected != force, cancel_before_activation);
-            let fleet = task_force(selected, &game.navy).expect("live fleet");
+            let fleet = &game.navy[selected];
             assert_eq!(fleet.location, zone);
             assert!(fleet.ships().any(|(id, _)| id == ship));
         }
@@ -536,13 +535,13 @@ mod tests {
         let mut patrol = parts.navy[force].clone();
         patrol.order = TaskForceOrder::Patrol;
         patrol.order_marker = Some(marker);
-        parts.navy = Navy::from_parts(ships, admirals, [(force, patrol)]).unwrap();
+        parts.navy = NavyRecord::from_parts(ships, admirals, [(force, patrol)]).unwrap();
         let nation = parts.turn.active_nation;
         parts
             .navy
             .insert_admiral(
                 parts.object_ids.admiral(),
-                AdmiralState {
+                AdmiralRecord {
                     nation,
                     name: "Nelson".into(),
                     experience: 150,
@@ -556,7 +555,7 @@ mod tests {
         parts.navy.insert_ship(loose, frigate);
         let mut app = test_support::retail_app(AppState::StrategicMap)?;
         let game = parts.with_loaded_stacks();
-        let queued = task_force(force, &game.navy).unwrap().clone();
+        let queued = game.navy[force].clone();
         insert_game_session_world(app.world_mut(), game);
         let map_root = app.world_mut().spawn(MapSelection::default()).id();
         super::super::register(&mut app);
@@ -569,13 +568,8 @@ mod tests {
         let editable = selection.navy_force().expect("loose ship selected");
         let game = GameSnapshot::capture(app.world());
         assert_ne!(editable, force);
-        assert_eq!(
-            task_force(editable, &game.navy)
-                .unwrap()
-                .ship_selected(loose),
-            Some(true)
-        );
-        assert_eq!(task_force(force, &game.navy), Some(&queued));
+        assert_eq!(game.navy[editable].ship_selected(loose), Some(true));
+        assert_eq!(game.navy[force], queued);
 
         let row = open_national_book_at(&mut app, ship);
         let world = app.world_mut();
@@ -633,10 +627,7 @@ mod tests {
         // Direct activation, like a keyboard shortcut, bypasses pointer picking.
         activate(&mut app, portrait);
         let game = GameSnapshot::capture(app.world());
-        assert_eq!(
-            task_force(force, &game.navy).unwrap().ship_selected(ship),
-            Some(false)
-        );
+        assert_eq!(game.navy[force].ship_selected(ship), Some(false));
         // The previous page's button is still visible until propagation.
         let world = app.world_mut();
         let stale_edit = row_control(world, first, RENAME_WIDTH);
@@ -654,14 +645,11 @@ mod tests {
         let cover = app.world_mut().spawn(crate::ui::window::ModalWindow).id();
         activate(&mut app, portrait);
         let game = GameSnapshot::capture(app.world());
-        assert_eq!(
-            task_force(force, &game.navy).unwrap().ship_selected(ship),
-            Some(false)
-        );
+        assert_eq!(game.navy[force].ship_selected(ship), Some(false));
         app.world_mut().despawn(cover);
 
         // A press and release change only the portrait, even with no game writes.
-        let game_tick = test_support::game_ticks(app.world());
+        let game_tick = test_support::game_ticks(app.world_mut());
         let portrait_frame = |app: &App| {
             let image = app.world().entity(portrait).get_ref::<ImageNode>().unwrap();
             (image.rect.unwrap().min.x, image.last_changed())
@@ -675,10 +663,11 @@ mod tests {
         app.world_mut().entity_mut(portrait).remove::<Pressed>();
         app.update();
         assert_eq!(portrait_frame(&app).0, 0.);
-        assert_eq!(test_support::game_ticks(app.world()), game_tick);
+        assert_eq!(test_support::game_ticks(app.world_mut()), game_tick);
 
         // Selection may have changed since the observer was bound.
-        set_task_force_ship_selected(force, ship, true, &mut app.world_mut().resource_mut());
+        app.world_mut()
+            .access(|mut navy: NavyMut| set_task_force_ship_selected(force, ship, true, &mut navy));
         for expected in [false, true, false] {
             activate(&mut app, portrait);
             assert_eq!(
@@ -707,10 +696,7 @@ mod tests {
                 if expected { 80. } else { 0. }
             );
             let game = GameSnapshot::capture(app.world());
-            assert_eq!(
-                task_force(force, &game.navy).unwrap().ships().last(),
-                Some((ship, expected))
-            );
+            assert_eq!(game.navy[force].ships().last(), Some((ship, expected)));
         }
 
         let edit_button = row_control(app.world(), row, RENAME_WIDTH);
@@ -733,14 +719,8 @@ mod tests {
             activate(&mut app, close);
             assert!(app.world().get::<Text>(name).unwrap().0.ends_with(expected));
             let game = GameSnapshot::capture(app.world());
-            assert_eq!(
-                imperialism_core::ship(ship, &game.navy).unwrap().name,
-                expected
-            );
-            assert_eq!(
-                task_force(force, &game.navy).unwrap().ships().last(),
-                Some((ship, false))
-            );
+            assert_eq!(game.navy[ship].name, expected);
+            assert_eq!(game.navy[force].ships().last(), Some((ship, false)));
             assert_eq!(
                 app.world()
                     .get::<crate::ui::widgets::PageIndex>(root)

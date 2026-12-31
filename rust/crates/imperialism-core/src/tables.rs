@@ -60,7 +60,18 @@ macro_rules! fixed_table {
 /// Variant order is the retail ship table ordinal; the first entry deliberately
 /// denotes no ship.
 #[derive(
-    Clone, Copy, Debug, Deserialize, Enum, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
+    bevy_ecs::prelude::Component,
+    Clone,
+    Copy,
+    Debug,
+    Deserialize,
+    Enum,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+    Serialize,
 )]
 #[repr(u8)]
 #[serde(rename_all = "snake_case")]

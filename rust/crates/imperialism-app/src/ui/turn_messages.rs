@@ -138,7 +138,7 @@ fn queue_city_advice(
     technology: Res<TechnologyState>,
     nations: Res<Nations>,
     military_units: Res<MilitaryUnits>,
-    navy: Res<Navy>,
+    navy: Navy,
     preferences: Res<GamePreferences>,
     mut last_shown: ResMut<LastCityAdvice>,
 ) {

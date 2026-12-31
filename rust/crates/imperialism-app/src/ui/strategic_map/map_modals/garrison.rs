@@ -387,17 +387,13 @@ fn bind_rename(
     mut commands: Commands,
     scenes: SceneParts<generated::Mapview3508>,
     military_units: Res<MilitaryUnits>,
-    navy: Res<Navy>,
+    navy: Navy,
     assets: RetailTextAssets,
 ) {
     let scene = scenes.of(root);
     let (title, limit, current) = match target {
         NameTarget::Unit(id) => (1, 24, military_units.get(&id).map(|unit| unit.name())),
-        NameTarget::Ship(_, ship) => (
-            5,
-            16,
-            imperialism_core::ship(ship, &navy).map(|ship| ship.name.as_str()),
-        ),
+        NameTarget::Ship(_, ship) => (5, 16, navy.find_ship(ship).map(|ship| ship.name)),
     };
     let Some(current) = current else {
         commands.entity(root).despawn();
@@ -425,7 +421,7 @@ fn bind_rename(
               fields: Query<&EditableText>,
               turn: Res<TurnState>,
               mut military_units: ResMut<MilitaryUnits>,
-              mut navy: ResMut<Navy>| {
+              mut navy: NavyMut| {
             let value = fields.get(name).expect("unit name").value().to_string();
             let _ = match target {
                 NameTarget::Unit(id) => {

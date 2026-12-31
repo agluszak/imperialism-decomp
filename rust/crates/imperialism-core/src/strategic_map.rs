@@ -144,7 +144,7 @@ pub(crate) fn resolve_strategic_click(
          nations: Res<Nations>,
          military_units: Res<MilitaryUnits>,
          civilian_units: Res<CivilianUnits>,
-         navy: Res<Navy>| {
+         navy: Navy| {
             strategic_map_action(
                 selection,
                 tile,
@@ -166,7 +166,7 @@ pub(crate) fn resolve_strategic_click(
              diplomacy: Res<DiplomacyState>,
              mut nations: ResMut<Nations>,
              mut military_units: ResMut<MilitaryUnits>,
-             navy: Res<Navy>| {
+             navy: Navy| {
                 apply_army_map_action(
                     selection.army(),
                     tile,

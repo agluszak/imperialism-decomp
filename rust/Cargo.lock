@@ -3150,6 +3150,7 @@ name = "imperialism-formats"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bevy_ecs",
  "enum-map",
  "imperialism-core",
  "indexmap",
@@ -3166,6 +3167,7 @@ name = "imperialism-testkit"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bevy_ecs",
  "imperialism-core",
  "imperialism-formats",
  "serde",

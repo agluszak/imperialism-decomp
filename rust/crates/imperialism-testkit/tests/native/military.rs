@@ -1,6 +1,7 @@
 //! Native transition differentials for recruitment, maintenance, and military phases.
 
 use super::{EmptyCase, NationCase};
+use bevy_ecs::prelude::{Res, ResMut};
 use imperialism_core::differential;
 use imperialism_core::*;
 use serde::{Deserialize, Serialize};
@@ -28,11 +29,10 @@ native!(
 );
 
 native!(military_maintenance, |state, case: NationCase| {
-    pay_for_military(
-        case.nation,
-        &mut state.nations,
-        &state.military_units,
-        &state.navy,
+    state.access(
+        |mut nations: ResMut<Nations>, military_units: Res<MilitaryUnits>, navy: Navy| {
+            pay_for_military(case.nation, &mut nations, &military_units, &navy)
+        },
     );
 });
 
@@ -165,20 +165,23 @@ oracle!(military_phase_naval_tier_exhaustion, |name| {
     let mut native =
         imperialism_testkit::run_native::<TierExhaustionCase, TierExhaustionResult>(name)?;
     let forces = restore_naval_orders(&native.before, &mut native.after.battle_reports);
-    let ships = forces.map(|id| {
-        imperialism_core::task_force(id, &native.before.navy)
-            .unwrap()
-            .flagship()
-            .unwrap()
-    });
+    let ships = forces.map(|id| native.before.navy[id].flagship.unwrap());
     native.compare(|state, case| {
         assert_eq!(state.battle_reports.len(), case.report_count_before);
         assert!(state.run(imperialism_core::do_military).is_none());
         let report = &state.battle_reports[case.report_count_before];
         let winner = report.participant.expect("one force withdrew");
         let survivor = |index: usize| {
-            let force = imperialism_core::task_force(forces[index], &state.navy);
-            let ship = imperialism_core::ship(ships[index], &state.navy);
+            let forces_left = state
+                .navy
+                .task_forces()
+                .collect::<std::collections::HashMap<_, _>>();
+            let ships_left = state
+                .navy
+                .ships()
+                .collect::<std::collections::HashMap<_, _>>();
+            let force = forces_left.get(&forces[index]);
+            let ship = ships_left.get(&ships[index]);
             let admiral = state
                 .navy
                 .admirals()

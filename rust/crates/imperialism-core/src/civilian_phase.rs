@@ -314,7 +314,7 @@ fn sea_zone_allows_port_access(
         let Some(task_force) = navy.task_force_of_ship(ship_id) else {
             continue;
         };
-        let Some(task_force) = crate::military::task_force(task_force, navy) else {
+        let Some(task_force) = navy.find_task_force(task_force) else {
             continue;
         };
         if !task_force.defeated
@@ -348,6 +348,7 @@ fn sea_zone_allows_port_access(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy_ecs::prelude::{Res, ResMut};
 
     #[test]
     fn transport_rebuild_updates_every_town_in_retail_list_order() {
@@ -391,13 +392,14 @@ mod tests {
         .into_iter()
         .collect();
 
-        rebuild_nation_resource_yields(
-            nation,
-            &state.turn,
-            &state.map,
-            &state.diplomacy,
-            &mut state.nations,
-            &state.navy,
+        state.access(
+            |turn: Res<TurnState>,
+             map: Res<MapMgr>,
+             diplomacy: Res<DiplomacyState>,
+             mut nations: ResMut<Nations>,
+             navy: Navy| {
+                rebuild_nation_resource_yields(nation, &turn, &map, &diplomacy, &mut nations, &navy)
+            },
         );
 
         assert_eq!(
@@ -439,13 +441,14 @@ mod tests {
             .into_iter()
             .collect();
 
-        rebuild_nation_resource_yields(
-            nation,
-            &game.turn,
-            &game.map,
-            &game.diplomacy,
-            &mut game.nations,
-            &game.navy,
+        game.access(
+            |turn: Res<TurnState>,
+             map: Res<MapMgr>,
+             diplomacy: Res<DiplomacyState>,
+             mut nations: ResMut<Nations>,
+             navy: Navy| {
+                rebuild_nation_resource_yields(nation, &turn, &map, &diplomacy, &mut nations, &navy)
+            },
         );
         let major = game.nations.major_mut(nation);
         assert!(major.towns[&depot].transport_linked);
@@ -457,26 +460,29 @@ mod tests {
         // An engineer sees the newly disconnected depot immediately. Previewing
         // does not change the live supply, town markers, or allocation.
         let before = game.clone();
-        let coverage = resource_connection_map(
-            nation,
-            &game.turn,
-            &game.map,
-            &game.diplomacy,
-            &game.nations,
-            &game.navy,
-        )
-        .unwrap();
+        let coverage = game
+            .read(
+                |turn: Res<TurnState>,
+                 map: Res<MapMgr>,
+                 diplomacy: Res<DiplomacyState>,
+                 nations: Res<Nations>,
+                 navy: Navy| {
+                    resource_connection_map(nation, &turn, &map, &diplomacy, &nations, &navy)
+                },
+            )
+            .unwrap();
         assert_eq!(coverage[usize::from(depot.get())], 0);
         assert_ne!(coverage[usize::from(home.get())], 0);
         assert_eq!(game, before);
 
-        rebuild_nation_resource_yields(
-            nation,
-            &game.turn,
-            &game.map,
-            &game.diplomacy,
-            &mut game.nations,
-            &game.navy,
+        game.access(
+            |turn: Res<TurnState>,
+             map: Res<MapMgr>,
+             diplomacy: Res<DiplomacyState>,
+             mut nations: ResMut<Nations>,
+             navy: Navy| {
+                rebuild_nation_resource_yields(nation, &turn, &map, &diplomacy, &mut nations, &navy)
+            },
         );
         let major = game.nations.major(nation);
         assert!(major.towns[&home].transport_linked);
@@ -513,15 +519,24 @@ mod tests {
 
         for active in [false, true] {
             game.nations.major_mut(nation).towns[&port].active = active;
-            let grid = apply_town_transport_links(
-                nation,
-                &game.turn,
-                &game.map,
-                &game.diplomacy,
-                &mut game.nations,
-                &game.navy,
-            )
-            .unwrap();
+            let grid = game
+                .access(
+                    |turn: Res<TurnState>,
+                     map: Res<MapMgr>,
+                     diplomacy: Res<DiplomacyState>,
+                     mut nations: ResMut<Nations>,
+                     navy: Navy| {
+                        apply_town_transport_links(
+                            nation,
+                            &turn,
+                            &map,
+                            &diplomacy,
+                            &mut nations,
+                            &navy,
+                        )
+                    },
+                )
+                .unwrap();
             let towns = &game.nations.major(nation).towns;
             assert!(towns[&port].transport_linked);
             assert_eq!(grid[usize::from(port.get())], 1);
@@ -550,7 +565,7 @@ mod tests {
         state.diplomacy.relationship_turns[hostile][origin] = Some(9);
         state.navy.insert_ship(
             ShipId::new(0),
-            ShipState {
+            ShipRecord {
                 ship_type: ShipType::Frigate,
                 location: OceanZoneId::new(0),
                 aggression: NavalAggression::Balanced,
@@ -565,7 +580,7 @@ mod tests {
             .navy
             .insert_task_force(
                 TaskForceId::new(0),
-                TaskForceState::from_parts(
+                TaskForceRecord::from_parts(
                     NavalAggression::Balanced,
                     TaskForceOrder::Patrol,
                     TaskForceTarget::None,
@@ -578,31 +593,25 @@ mod tests {
             )
             .unwrap();
 
-        assert!(!has_reachable_sea_outside_beginning_turn_mask(
-            home,
-            &state.turn,
-            &state.map,
-            &state.diplomacy,
-            &state.navy
+        assert!(!state.read(
+            |turn: Res<TurnState>, map: Res<MapMgr>, diplomacy: Res<DiplomacyState>, navy: Navy| {
+                has_reachable_sea_outside_beginning_turn_mask(home, &turn, &map, &diplomacy, &navy)
+            }
         ));
 
         state.diplomacy.relationship_turns[hostile][origin] = Some(10);
-        assert!(has_reachable_sea_outside_beginning_turn_mask(
-            home,
-            &state.turn,
-            &state.map,
-            &state.diplomacy,
-            &state.navy
+        assert!(state.read(
+            |turn: Res<TurnState>, map: Res<MapMgr>, diplomacy: Res<DiplomacyState>, navy: Navy| {
+                has_reachable_sea_outside_beginning_turn_mask(home, &turn, &map, &diplomacy, &navy)
+            }
         ));
 
         state.diplomacy.relationship_turns[hostile][origin] = Some(9);
-        *state.navy.force_mut(TaskForceId::new(0)).defeated = true;
-        assert!(has_reachable_sea_outside_beginning_turn_mask(
-            home,
-            &state.turn,
-            &state.map,
-            &state.diplomacy,
-            &state.navy
+        state.navy[TaskForceId::new(0)].defeated = true;
+        assert!(state.read(
+            |turn: Res<TurnState>, map: Res<MapMgr>, diplomacy: Res<DiplomacyState>, navy: Navy| {
+                has_reachable_sea_outside_beginning_turn_mask(home, &turn, &map, &diplomacy, &navy)
+            }
         ));
     }
 }

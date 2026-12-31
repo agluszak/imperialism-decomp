@@ -289,7 +289,8 @@ mod tests {
     use crate::test_support::{OPTIONS, game_state};
     use crate::turn_flow::advance_turn;
     use crate::turn_tail::return_to_map;
-    use crate::{PhaseCode, TurnStop};
+    use crate::{MapMgr, Navy, Ocean, PendingWorkState, PhaseCode, TurnStop};
+    use bevy_ecs::prelude::{Res, ResMut};
 
     #[test]
     fn fresh_issue_captures_rewards_in_retail_order_before_consuming_the_flags() {
@@ -358,14 +359,24 @@ mod tests {
                 .rewards
                 .is_empty()
         );
-        return_to_map(
-            &mut state.turn,
-            &mut state.map,
-            &state.ocean,
-            &state.nations,
-            &state.navy,
-            &mut state.news,
-            &mut state.pending,
+        state.access(
+            |mut turn: ResMut<TurnState>,
+             mut map: ResMut<MapMgr>,
+             ocean: Res<Ocean>,
+             nations: Res<Nations>,
+             navy: Navy,
+             mut news: ResMut<NewsState>,
+             mut pending: ResMut<PendingWorkState>| {
+                return_to_map(
+                    &mut turn,
+                    &mut map,
+                    &ocean,
+                    &nations,
+                    &navy,
+                    &mut news,
+                    &mut pending,
+                )
+            },
         );
         assert!(state.news.rewards.is_empty());
         assert!(can_reopen_newspaper(&state.turn, &state.news));

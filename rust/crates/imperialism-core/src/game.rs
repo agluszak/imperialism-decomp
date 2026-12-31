@@ -33,8 +33,29 @@ impl GameData {
     }
 }
 
-/// Declares the parts of a game once. Each part is a resource of the world that
-/// runs the game. [`GameSnapshot`] holds the same parts outside a world.
+/// One part of a game as a value, and how the running game stores it.
+pub(crate) trait GamePart: Sized {
+    fn install(self, world: &mut World);
+    fn capture(world: &World) -> Self;
+    fn remove(world: &mut World);
+}
+
+/// Global facts are resources.
+impl<T: Clone + Resource> GamePart for T {
+    fn install(self, world: &mut World) {
+        world.insert_resource(self);
+    }
+
+    fn capture(world: &World) -> Self {
+        world.resource::<T>().clone()
+    }
+
+    fn remove(world: &mut World) {
+        world.remove_resource::<T>();
+    }
+}
+
+/// Declares the parts of a game once. [`GameSnapshot`] holds them outside a world.
 macro_rules! game_snapshot {
     ($($(#[doc = $doc:literal])* $(#[serde($serde:ident)])? $field:ident: $ty:ty,)*) => {
         /// The complete state of a game as a value.
@@ -49,19 +70,19 @@ macro_rules! game_snapshot {
         impl GameSnapshot {
             /// Starts this game in `world`, replacing any other.
             pub fn install(self, world: &mut World) {
-                $(world.insert_resource(self.$field);)*
+                $(self.$field.install(world);)*
             }
 
             /// Copies the game that is running in `world`.
             pub fn capture(world: &World) -> Self {
                 Self {
-                    $($field: world.resource::<$ty>().clone(),)*
+                    $($field: <$ty>::capture(world),)*
                 }
             }
 
             /// Ends the game that is running in `world`.
             pub fn remove(world: &mut World) {
-                $(world.remove_resource::<$ty>();)*
+                $(<$ty>::remove(world);)*
             }
         }
     };
@@ -80,7 +101,7 @@ game_snapshot! {
     military_units: MilitaryUnits,
     civilian_units: CivilianUnits,
     object_ids: ObjectIdAllocator,
-    navy: Navy,
+    navy: NavyRecord,
     missions: Missions,
     news: NewsState,
     pending: PendingWorkState,
@@ -118,6 +139,18 @@ impl GameSnapshot {
         let result = operation(&mut world);
         *self = Self::capture(&world);
         result
+    }
+
+    /// Runs a rule that only reads parts of a world on this game.
+    pub fn read<Marker, F: Access<Marker>>(&self, body: F) -> F::Out {
+        let mut world = World::new();
+        self.clone().install(&mut world);
+        world.access(body)
+    }
+
+    /// Runs a rule that borrows parts of a world on this game.
+    pub fn access<Marker, F: Access<Marker>>(&mut self, body: F) -> F::Out {
+        self.run(|world| world.access(body))
     }
 }
 

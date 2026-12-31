@@ -46,7 +46,7 @@ pub(crate) fn process_ai_civilian_orders(nation: MajorNationId, world: &mut Worl
          technology: Res<TechnologyState>,
          diplomacy: Res<DiplomacyState>,
          mut nations: ResMut<Nations>,
-         navy: Res<Navy>| {
+         navy: Navy| {
             create_sea_distance_map(
                 nation,
                 &owned_tiles,
@@ -64,7 +64,7 @@ pub(crate) fn process_ai_civilian_orders(nation: MajorNationId, world: &mut Worl
          map: Res<MapMgr>,
          technology: Res<TechnologyState>,
          diplomacy: Res<DiplomacyState>,
-         navy: Res<Navy>| {
+         navy: Navy| {
             build_frog_city_distance_map(
                 nation,
                 &owned_tiles,
@@ -86,7 +86,7 @@ pub(crate) fn process_ai_civilian_orders(nation: MajorNationId, world: &mut Worl
          mut nations: ResMut<Nations>,
          military_units: Res<MilitaryUnits>,
          mut civilian_units: ResMut<CivilianUnits>,
-         navy: Res<Navy>| {
+         navy: Navy| {
             seek_resources(
                 nation,
                 &owned_tiles,

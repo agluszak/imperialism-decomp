@@ -2,7 +2,7 @@ use crate::military_phase::nation_is_eligible_for_optional_phase;
 use crate::navy_orders::execution::retire_ship_and_reassign_admiral;
 use crate::turn_advice::visit_management_screen;
 use crate::*;
-use bevy_ecs::prelude::{Res, ResMut, Resource, World};
+use bevy_ecs::prelude::{Query, Res, ResMut, Resource, With, World};
 use enum_map::{Enum, EnumMap};
 use serde::{Deserialize, Serialize};
 
@@ -1120,7 +1120,7 @@ fn update_naval_capability(ship_type: ShipType, nation: MajorNationId, world: &m
     );
 
     let owner = nation.nation();
-    let retired = world.access(|technology: Res<TechnologyState>, navy: Res<Navy>| {
+    let retired = world.access(|technology: Res<TechnologyState>, navy: Navy| {
         navy.ships()
             .rev()
             .filter_map(|(id, ship)| {
@@ -1138,23 +1138,18 @@ fn update_naval_capability(ship_type: ShipType, nation: MajorNationId, world: &m
         retire_ship_and_reassign_admiral(ship, world);
     }
 
-    let survivors = world
-        .resource::<Navy>()
-        .ships()
-        .rev()
-        .filter_map(|(id, ship)| (ship.nation == owner).then_some(id))
-        .collect::<Vec<_>>();
-    if !survivors.is_empty() {
-        let gain = (score / survivors.len() as i32) as i16;
-        for ship in survivors {
-            let mut navy = world.resource_mut::<Navy>();
-            let experience = &mut navy
-                .ship_mut(ship)
-                .expect("surviving ship exists")
-                .experience;
-            *experience = experience.wrapping_add(gain).min(499);
-        }
-    }
+    world.access(
+        |mut ships: Query<(&Owner, &mut Experience), With<ShipType>>| {
+            let survivors = ships.iter().filter(|(nation, _)| nation.0 == owner).count();
+            if survivors == 0 {
+                return;
+            }
+            let gain = (score / survivors as i32) as i16;
+            for (_, mut experience) in ships.iter_mut().filter(|(nation, _)| nation.0 == owner) {
+                experience.0 = experience.0.wrapping_add(gain).min(499);
+            }
+        },
+    );
 }
 
 fn upgrade_owned_surface_development(

@@ -312,7 +312,7 @@ pub(super) fn show_next_centered(
     ocean: Res<Ocean>,
     nations: Res<Nations>,
     civilian_units: Res<CivilianUnits>,
-    navy: Res<Navy>,
+    navy: Navy,
 ) {
     map.show_centered(
         next,
@@ -334,7 +334,7 @@ pub(in crate::ui) fn show_next_cycle(
     ocean: Res<Ocean>,
     nations: Res<Nations>,
     civilian_units: Res<CivilianUnits>,
-    navy: Res<Navy>,
+    navy: Navy,
 ) {
     map.show_cycle(
         &mut commands,
@@ -457,14 +457,23 @@ mod tests {
             panic!("loaded origin is detailed");
         };
         let zone = OceanZoneId::new(0);
-        map.show_centered(
-            StrategicSelection::Navy(Some(NavyFocus::Zone(zone))),
-            &session.turn,
-            &session.map,
-            &session.ocean,
-            &session.nations,
-            &session.civilian_units,
-            &session.navy,
+        session.read(
+            |turn: Res<TurnState>,
+             map_state: Res<MapMgr>,
+             ocean: Res<Ocean>,
+             nations: Res<Nations>,
+             civilian_units: Res<CivilianUnits>,
+             navy: Navy| {
+                map.show_centered(
+                    StrategicSelection::Navy(Some(NavyFocus::Zone(zone))),
+                    &turn,
+                    &map_state,
+                    &ocean,
+                    &nations,
+                    &civilian_units,
+                    &navy,
+                )
+            },
         );
         assert_eq!(
             map.selection.0,

@@ -221,7 +221,7 @@ fn project_objects(game: &GameSnapshot, state: &mut Value) -> Result<()> {
     let mut task_forces = Vec::new();
     for (_, force) in game.navy.task_forces() {
         let mut row = to_value(force)?;
-        row["flagship"] = to_value(force.flagship().map(ship).transpose()?)?;
+        row["flagship"] = to_value(force.flagship.map(ship).transpose()?)?;
         row["ships"] = to_value(force.ships().map(member).collect::<Result<Vec<_>>>()?)?;
         task_forces.push(row);
     }
@@ -264,8 +264,8 @@ fn project_objects(game: &GameSnapshot, state: &mut Value) -> Result<()> {
 mod tests {
     use super::*;
     use imperialism_core::{
-        GameData, GameSnapshot, Navy, NavyMissionSelection, NavyMissionState, RetailCrtRng,
-        RetailLcg, RngState, ShipState,
+        GameData, GameSnapshot, NavyMissionSelection, NavyMissionState, NavyRecord, RetailCrtRng,
+        RetailLcg, RngState, ShipRecord,
     };
     use imperialism_formats::LegacySaveV62;
 
@@ -384,12 +384,12 @@ mod tests {
         Ok(())
     }
 
-    fn cloned_ships(navy: &Navy) -> Vec<(ShipId, ShipState)> {
+    fn cloned_ships(navy: &NavyRecord) -> Vec<(ShipId, ShipRecord)> {
         navy.ships().map(|(id, ship)| (id, ship.clone())).collect()
     }
 
-    fn with_ships(navy: &Navy, ships: Vec<(ShipId, ShipState)>) -> Navy {
-        Navy::from_parts(
+    fn with_ships(navy: &NavyRecord, ships: Vec<(ShipId, ShipRecord)>) -> NavyRecord {
+        NavyRecord::from_parts(
             ships,
             navy.admirals().map(|(id, admiral)| (id, admiral.clone())),
             navy.task_forces().map(|(id, force)| (id, force.clone())),

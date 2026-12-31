@@ -97,6 +97,7 @@ mod tests {
     use super::*;
     use crate::test_support::game_state;
     use crate::{CountryStatus, LaborPool, ManufacturedItem, NationId, ProvinceId};
+    use bevy_ecs::prelude::Res;
 
     #[test]
     fn status_uses_shared_council_ratings_and_the_six_economic_metrics() {
@@ -125,12 +126,13 @@ mod tests {
 
         let rng = game.rng;
         let values = StatusMetric::ALL.map(|metric| {
-            status_chart(
-                metric,
-                &game.diplomacy,
-                &game.nations,
-                &game.military_units,
-                &game.navy,
+            game.read(
+                |diplomacy: Res<DiplomacyState>,
+                 nations: Res<Nations>,
+                 military_units: Res<MilitaryUnits>,
+                 navy: Navy| {
+                    status_chart(metric, &diplomacy, &nations, &military_units, &navy)
+                },
             )
             .into_iter()
             .find(|&(id, _)| id == player)
@@ -152,12 +154,17 @@ mod tests {
             game.nations.city_mut(id).rolling_item_production_score = value;
         }
         assert_eq!(
-            status_chart(
-                StatusMetric::Industry,
-                &game.diplomacy,
-                &game.nations,
-                &game.military_units,
-                &game.navy
+            game.read(
+                |diplomacy: Res<DiplomacyState>,
+                 nations: Res<Nations>,
+                 military_units: Res<MilitaryUnits>,
+                 navy: Navy| status_chart(
+                    StatusMetric::Industry,
+                    &diplomacy,
+                    &nations,
+                    &military_units,
+                    &navy
+                )
             ),
             [(d, 400), (c, 133), (a, 133), (g, 0), (f, 0)]
         );
@@ -171,23 +178,33 @@ mod tests {
             game.nations.remove_major(id);
         }
         assert_eq!(
-            status_chart(
-                StatusMetric::DiplomaticStrength,
-                &game.diplomacy,
-                &game.nations,
-                &game.military_units,
-                &game.navy
+            game.read(
+                |diplomacy: Res<DiplomacyState>,
+                 nations: Res<Nations>,
+                 military_units: Res<MilitaryUnits>,
+                 navy: Navy| status_chart(
+                    StatusMetric::DiplomaticStrength,
+                    &diplomacy,
+                    &nations,
+                    &military_units,
+                    &navy
+                )
             ),
             [(survivor, 0)]
         );
         game.nations.remove_major(survivor);
         assert!(
-            status_chart(
-                StatusMetric::CouncilProjection,
-                &game.diplomacy,
-                &game.nations,
-                &game.military_units,
-                &game.navy
+            game.read(
+                |diplomacy: Res<DiplomacyState>,
+                 nations: Res<Nations>,
+                 military_units: Res<MilitaryUnits>,
+                 navy: Navy| status_chart(
+                    StatusMetric::CouncilProjection,
+                    &diplomacy,
+                    &nations,
+                    &military_units,
+                    &navy
+                )
             )
             .is_empty()
         );

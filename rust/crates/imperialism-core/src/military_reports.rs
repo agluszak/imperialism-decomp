@@ -4,7 +4,7 @@
 
 use crate::army_orders::stationed_units;
 use crate::combat_moves::{StationedUnits, normalized_province_owner, stationed_chain_ids};
-use crate::military::{remove_military_units_where, ships_in_zone_for_nation, task_force};
+use crate::military::{remove_military_units_where, ships_in_zone_for_nation};
 use crate::technology::{upgrade_military_unit, upgrade_type};
 use crate::*;
 
@@ -271,7 +271,7 @@ pub fn fleet_report_model(
             ))
         }
         FleetReportKind::Invasion { zone, force } => {
-            let entry = task_force(force, navy)?;
+            let entry = navy.find_task_force(force)?;
             let TaskForceTarget::Province(target) = entry.target else {
                 return None;
             };
@@ -392,15 +392,16 @@ pub fn rename_task_force_ship(
     ship: ShipId,
     name: &str,
     turn: &TurnState,
-    navy: &mut Navy,
+    navy: &mut NavyMut,
 ) -> Result<(), OrderRefused> {
     let nation = turn.active_nation;
-    if task_force(force, navy)
+    let navy_state = navy.as_readonly();
+    if navy_state
+        .find_task_force(force)
         .is_some_and(|force| force.nation == nation && force.ship_selected(ship).is_some())
-        && let Some(state) = navy.ship_mut(ship)
-        && state.nation == nation
+        && navy_state.ship(ship).nation == nation
     {
-        state.name = name.chars().take(16).collect();
+        navy.ship_mut(ship).name.0 = name.chars().take(16).collect();
         return Ok(());
     }
     Err(OrderRefused)
@@ -454,7 +455,7 @@ fn friendly_fleet_report(
     ocean: &Ocean,
     navy: &Navy,
 ) -> Option<FriendlyFleetReport> {
-    let entry = task_force(force, navy)?;
+    let entry = navy.find_task_force(force)?;
     let zone = entry.location;
     let order = entry.order;
     let aggression = entry.aggression;
@@ -473,7 +474,7 @@ fn friendly_fleet_report(
         force,
         zone,
         zone_name: zone_display_name(zone, ocean).to_owned(),
-        authority: flagship_authority(entry.flagship(), navy),
+        authority: flagship_authority(entry.flagship, navy),
         composition,
         order,
         target_name,
@@ -526,13 +527,13 @@ fn task_force_navy_roster_rows<'a>(
     ocean: &'a Ocean,
     navy: &'a Navy,
 ) -> Vec<NavyRosterRow<'a>> {
-    let Some(entry) = task_force(force, navy) else {
+    let Some(entry) = navy.find_task_force(force) else {
         return Vec::new();
     };
     entry
         .ships()
         .filter_map(|(id, selected)| {
-            let ship = crate::military::ship(id, navy)?;
+            let ship = navy.find_ship(id)?;
             Some(navy_roster_row(id, ship, selected, ocean, navy))
         })
         .collect()
@@ -540,7 +541,7 @@ fn task_force_navy_roster_rows<'a>(
 
 fn navy_roster_row<'a>(
     id: ShipId,
-    ship: &'a ShipState,
+    ship: Ship<'a>,
     selected: bool,
     ocean: &'a Ocean,
     navy: &'a Navy,
@@ -549,21 +550,19 @@ fn navy_roster_row<'a>(
         ship: id,
         order: navy
             .task_force_of_ship(id)
-            .and_then(|force| task_force(force, navy))
+            .and_then(|force| navy.find_task_force(force))
             .map_or(TaskForceOrder::None, |force| force.order),
-        name: &ship.name,
+        name: ship.name,
         ship_type: ship.ship_type,
         zone_name: zone_display_name(ship.location, ocean),
         selected,
         strength: ship.strength,
-        admiral: navy
-            .admiral_assigned_to(id)
-            .map(|(_, admiral)| admiral.name.as_str()),
+        admiral: navy.admiral_assigned_to(id).map(|admiral| admiral.name),
     }
 }
 
 fn flagship_authority(flagship: Option<ShipId>, navy: &Navy) -> FleetAuthority {
-    let Some(ship) = flagship.and_then(|id| crate::military::ship(id, navy)) else {
+    let Some(ship) = flagship.and_then(|id| navy.find_ship(id)) else {
         return FleetAuthority {
             admiral: None,
             ship: None,
@@ -572,9 +571,9 @@ fn flagship_authority(flagship: Option<ShipId>, navy: &Navy) -> FleetAuthority {
     FleetAuthority {
         admiral: flagship.and_then(|id| {
             navy.admiral_assigned_to(id)
-                .map(|(_, admiral)| admiral.name.clone())
+                .map(|admiral| admiral.name.to_owned())
         }),
-        ship: Some(ship.name.clone()),
+        ship: Some(ship.name.to_owned()),
     }
 }
 
@@ -589,7 +588,7 @@ fn observing_authority(zone: OceanZoneId, turn: &TurnState, navy: &Navy) -> Flee
 fn ship_composition(ships: impl Iterator<Item = ShipId>, navy: &Navy) -> Vec<(ShipType, i32)> {
     let mut counts = ShipTypeTable::<i32>::default();
     for id in ships {
-        if let Some(ship) = crate::military::ship(id, navy) {
+        if let Some(ship) = navy.find_ship(id) {
             counts[ship.ship_type] += 1;
         }
     }
@@ -617,8 +616,9 @@ fn zone_display_name(zone: OceanZoneId, ocean: &Ocean) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::military::{insert_ship, ship};
+    use crate::military::insert_ship;
     use crate::test_support::game_state;
+    use bevy_ecs::prelude::Res;
     use indexmap::IndexMap;
 
     fn place_unit(
@@ -679,7 +679,7 @@ mod tests {
     ) -> ShipId {
         state.run(|world| {
             insert_ship(
-                ShipState {
+                ShipRecord {
                     ship_type,
                     location,
                     aggression: NavalAggression::Cautious,
@@ -1119,19 +1119,19 @@ mod tests {
         let nation = state.turn.active_nation;
         let first = add_ship(&mut state, ShipType::Frigate, zone, nation, "First");
         let second = add_ship(&mut state, ShipType::Frigate, zone, nation, "Second");
-        let leader = |game: &GameSnapshot| {
-            observing_authority(zone, &game.turn, &game.navy)
+        let leader = |game: &mut GameSnapshot| {
+            game.read(|turn: Res<TurnState>, navy: Navy| observing_authority(zone, &turn, &navy))
                 .ship
                 .unwrap()
         };
-        assert_eq!(leader(&state), "First");
+        assert_eq!(leader(&mut state), "First");
         state.navy[first].strength -= 1;
         state.navy[first].experience = 99;
-        assert_eq!(leader(&state), "Second");
+        assert_eq!(leader(&mut state), "Second");
         state.navy[first].experience = 100;
-        assert_eq!(leader(&state), "First");
+        assert_eq!(leader(&mut state), "First");
         state.navy[second].experience = 101;
-        assert_eq!(leader(&state), "Second");
+        assert_eq!(leader(&mut state), "Second");
     }
 
     #[test]
@@ -1147,7 +1147,7 @@ mod tests {
             .navy
             .insert_admiral(
                 state.object_ids.admiral(),
-                AdmiralState {
+                AdmiralRecord {
                     nation,
                     name: "Nelson".into(),
                     experience: 150,
@@ -1160,7 +1160,7 @@ mod tests {
             .navy
             .insert_task_force(
                 force,
-                TaskForceState::from_parts(
+                TaskForceRecord::from_parts(
                     NavalAggression::Aggressive,
                     TaskForceOrder::Sail,
                     TaskForceTarget::Zone(target),
@@ -1172,15 +1172,25 @@ mod tests {
                 ),
             )
             .unwrap();
-        let FleetReportModel::Friendly(report) = fleet_report_model(
-            FleetReportKind::Friendly(force),
-            &state.turn,
-            &state.map,
-            &state.ocean,
-            &state.nations,
-            &state.navy,
-        )
-        .expect("friendly force") else {
+        let FleetReportModel::Friendly(report) = state
+            .read(
+                |turn: Res<TurnState>,
+                 map: Res<MapMgr>,
+                 ocean: Res<Ocean>,
+                 nations: Res<Nations>,
+                 navy: Navy| {
+                    fleet_report_model(
+                        FleetReportKind::Friendly(force),
+                        &turn,
+                        &map,
+                        &ocean,
+                        &nations,
+                        &navy,
+                    )
+                },
+            )
+            .expect("friendly force")
+        else {
             panic!("expected friendly report");
         };
         assert_eq!(report.zone_name, "Home Sea");
@@ -1208,16 +1218,13 @@ mod tests {
             NationId::new(1),
             "Foreign",
         );
-        let roster = navy_roster_rows(
-            NavyRosterKind::Nation,
-            &state.turn,
-            &state.ocean,
-            &state.navy,
-        );
-        assert_eq!(
-            roster.iter().map(|row| row.name).collect::<Vec<_>>(),
-            ["New", "Nearer", "Old"]
-        );
+        state.read(|turn: Res<TurnState>, ocean: Res<Ocean>, navy: Navy| {
+            let roster = navy_roster_rows(NavyRosterKind::Nation, &turn, &ocean, &navy);
+            assert_eq!(
+                roster.iter().map(|row| row.name).collect::<Vec<_>>(),
+                ["New", "Nearer", "Old"]
+            );
+        });
     }
 
     #[test]
@@ -1235,7 +1242,7 @@ mod tests {
             .navy
             .insert_task_force(
                 force,
-                TaskForceState::from_parts(
+                TaskForceRecord::from_parts(
                     NavalAggression::Balanced,
                     TaskForceOrder::Patrol,
                     TaskForceTarget::None,
@@ -1247,49 +1254,58 @@ mod tests {
                 ),
             )
             .unwrap();
-        let roster = navy_roster_rows(
-            NavyRosterKind::TaskForce(force),
-            &state.turn,
-            &state.ocean,
-            &state.navy,
-        );
-        assert_eq!(
-            roster
-                .iter()
-                .map(|row| (row.name, row.selected))
-                .collect::<Vec<_>>(),
-            [("A", true), ("B", false)]
-        );
+        state.read(|turn: Res<TurnState>, ocean: Res<Ocean>, navy: Navy| {
+            let roster = navy_roster_rows(NavyRosterKind::TaskForce(force), &turn, &ocean, &navy);
+            assert_eq!(
+                roster
+                    .iter()
+                    .map(|row| (row.name, row.selected))
+                    .collect::<Vec<_>>(),
+                [("A", true), ("B", false)]
+            );
+        });
 
         let other = add_ship(&mut state, ShipType::Raider, zone, nation, "Other");
         assert!(
-            rename_task_force_ship(force, other, "Stale", &state.turn, &mut state.navy).is_err()
+            state
+                .access(
+                    |turn: Res<TurnState>, mut navy: NavyMut| rename_task_force_ship(
+                        force, other, "Stale", &turn, &mut navy
+                    )
+                )
+                .is_err()
         );
-        assert_eq!(ship(other, &state.navy).unwrap().name, "Other");
+        assert_eq!(state.navy[other].name, "Other");
         assert!(
-            rename_task_force_ship(
-                force,
-                first,
-                "Étoile du matin des mers",
-                &state.turn,
-                &mut state.navy
-            )
-            .is_ok()
+            state
+                .access(
+                    |turn: Res<TurnState>, mut navy: NavyMut| rename_task_force_ship(
+                        force,
+                        first,
+                        "Étoile du matin des mers",
+                        &turn,
+                        &mut navy
+                    )
+                )
+                .is_ok()
         );
-        let roster = navy_roster_rows(
-            NavyRosterKind::TaskForce(force),
-            &state.turn,
-            &state.ocean,
-            &state.navy,
-        );
-        assert_eq!(roster[0].name, "Étoile du matin ");
-        assert!(roster[0].selected);
-        assert_eq!(roster[1].name, "B");
-        assert!(!roster[1].selected);
+        state.read(|turn: Res<TurnState>, ocean: Res<Ocean>, navy: Navy| {
+            let roster = navy_roster_rows(NavyRosterKind::TaskForce(force), &turn, &ocean, &navy);
+            assert_eq!(roster[0].name, "Étoile du matin ");
+            assert!(roster[0].selected);
+            assert_eq!(roster[1].name, "B");
+            assert!(!roster[1].selected);
+        });
         state.turn.active_nation = NationId::new(1);
         assert!(
-            rename_task_force_ship(force, second, "Foreign", &state.turn, &mut state.navy).is_err()
+            state
+                .access(
+                    |turn: Res<TurnState>, mut navy: NavyMut| rename_task_force_ship(
+                        force, second, "Foreign", &turn, &mut navy
+                    )
+                )
+                .is_err()
         );
-        assert_eq!(ship(second, &state.navy).unwrap().name, "B");
+        assert_eq!(state.navy[second].name, "B");
     }
 }

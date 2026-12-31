@@ -195,7 +195,7 @@ fn produce_ship_order(nation: MajorNationId, slot: ShipOrderSlot, world: &mut Wo
         let strength = ship_stock_cap(ship_type);
         for _ in 0..quantity {
             insert_named_ship(
-                ShipState {
+                ShipRecord {
                     ship_type,
                     location,
                     aggression: NavalAggression::Balanced,
@@ -210,7 +210,7 @@ fn produce_ship_order(nation: MajorNationId, slot: ShipOrderSlot, world: &mut Wo
         }
     }
 
-    world.access(|mut nations: ResMut<Nations>, navy: Res<Navy>| {
+    world.access(|mut nations: ResMut<Nations>, navy: Navy| {
         {
             let order = &mut nations.city_mut(nation).orders.ships[slot];
             order.progress.quantity = 0;
@@ -361,8 +361,8 @@ mod tests {
         );
     }
 
-    fn test_frigate(nation: MajorNationId) -> ShipState {
-        ShipState {
+    fn test_frigate(nation: MajorNationId) -> ShipRecord {
+        ShipRecord {
             ship_type: ShipType::Frigate,
             location: OceanZoneId::new(0),
             aggression: NavalAggression::Cautious,
@@ -387,7 +387,9 @@ mod tests {
                 .growth_reward_level(),
             Some(0)
         );
-        queue_navy_growth_pending(nation, &mut state.nations, &state.navy);
+        state.access(|mut nations: ResMut<Nations>, navy: Navy| {
+            queue_navy_growth_pending(nation, &mut nations, &navy)
+        });
         let pending = state.nations.majors[&nation].economy.pending_actions
             [PendingActionKind::NavyGrowthReward];
         assert_eq!(pending.status(), PendingActionStatus::QUEUED);
@@ -402,7 +404,9 @@ mod tests {
         for _ in 0..12 {
             state.run(|world| insert_ship(test_frigate(nation), world));
         }
-        queue_navy_growth_pending(nation, &mut state.nations, &state.navy);
+        state.access(|mut nations: ResMut<Nations>, navy: Navy| {
+            queue_navy_growth_pending(nation, &mut nations, &navy)
+        });
         let pending = state.nations.majors[&nation].economy.pending_actions
             [PendingActionKind::NavyGrowthReward];
         assert_eq!(pending.status(), PendingActionStatus::QUEUED);
@@ -417,7 +421,9 @@ mod tests {
         for _ in 0..25 {
             state.run(|world| insert_ship(test_frigate(nation), world));
         }
-        queue_navy_growth_pending(nation, &mut state.nations, &state.navy);
+        state.access(|mut nations: ResMut<Nations>, navy: Navy| {
+            queue_navy_growth_pending(nation, &mut nations, &navy)
+        });
         mark_all_pending_status_flags_handled(&state.technology, &mut state.nations);
         let pending = state.nations.majors[&nation].economy.pending_actions
             [PendingActionKind::NavyGrowthReward];

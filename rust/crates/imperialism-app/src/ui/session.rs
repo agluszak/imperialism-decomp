@@ -5,8 +5,8 @@ use bevy::ecs::query::QueryFilter;
 use bevy::ecs::system::{ReadOnlySystemParam, StaticSystemParam, SystemParam, SystemParamItem};
 use bevy::prelude::*;
 use imperialism_core::{
-    GameData, GameSnapshot, MajorNationId, PhaseCode, TileId, TurnAnswer, TurnState, TurnStop,
-    begin_campaign, capital_selection_view_origin,
+    GameData, GameSnapshot, MajorNationId, NavyChanges, PhaseCode, TileId, TurnAnswer, TurnState,
+    TurnStop, begin_campaign, capital_selection_view_origin,
 };
 use imperialism_formats::{CityWindowLayout, HelpIndex, LoadedGame};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -35,14 +35,14 @@ pub(super) fn clock_seed() -> u32 {
 #[derive(Resource)]
 pub(crate) struct GameCatalog(pub GameData);
 
-/// Whether one of the resources `R` of the game changed.
+/// Whether one of the parts `R` of the game changed.
 pub(super) fn game_changed<R: GameParts>(game: StaticSystemParam<R::Param>) -> bool {
     R::changed(&game)
 }
 
-/// Redraw condition for a view of the game: one of the resources `R` that it
-/// shows changed, or a view matches `F`. Bevy evaluates it every frame, even when another condition skips the
-/// system. Pair it with the screen's state, whose views are new on each entry.
+/// Redraw condition for a view of the game: one of the parts `R` that it shows
+/// changed, or a view matches `F`. Bevy evaluates it every frame, even when
+/// another condition skips the system. Pair it with the screen's state, whose views are new on each entry.
 /// A system also held back by a modal must check its inputs itself, or it would
 /// miss what changed in the meantime.
 pub(super) fn game_or_view_changed<R: GameParts, F: QueryFilter + 'static>(
@@ -52,21 +52,47 @@ pub(super) fn game_or_view_changed<R: GameParts, F: QueryFilter + 'static>(
     R::changed(&game) || !views.is_empty()
 }
 
-/// The resources of the game that a view shows. None exist before a game starts.
+/// The parts of the game that a view shows. None exist before a game starts.
 pub(super) trait GameParts {
     type Param: ReadOnlySystemParam + 'static;
 
     fn changed(parts: &SystemParamItem<Self::Param>) -> bool;
 }
 
+/// A resource of the game, or a kind of game object.
+pub(super) trait GamePart {
+    type Param: ReadOnlySystemParam + 'static;
+
+    fn changed(part: &SystemParamItem<Self::Param>) -> bool;
+}
+
+impl<R: Resource> GamePart for R {
+    type Param = Option<Res<'static, R>>;
+
+    fn changed(part: &SystemParamItem<Self::Param>) -> bool {
+        part.as_ref().is_some_and(|part| part.is_changed())
+    }
+}
+
+/// Ships, admirals and task forces.
+pub(super) struct Fleet;
+
+impl GamePart for Fleet {
+    type Param = NavyChanges<'static, 'static>;
+
+    fn changed(navy: &SystemParamItem<Self::Param>) -> bool {
+        navy.is_changed()
+    }
+}
+
 macro_rules! game_parts {
     ($($part:ident)+) => {
-        impl<$($part: Resource),+> GameParts for ($($part,)+) {
-            type Param = ($(Option<Res<'static, $part>>,)+);
+        impl<$($part: GamePart),+> GameParts for ($($part,)+) {
+            type Param = ($($part::Param,)+);
 
             #[expect(non_snake_case)]
             fn changed(($($part,)+): &SystemParamItem<Self::Param>) -> bool {
-                false $(|| $part.as_ref().is_some_and(|part| part.is_changed()))+
+                false $(|| $part::changed($part))+
             }
         }
     };

@@ -218,7 +218,7 @@ pub(super) fn sync_strategic_units(
     technology: Res<TechnologyState>,
     military_units: Res<MilitaryUnits>,
     civilian_units: Res<CivilianUnits>,
-    navy: Res<Navy>,
+    navy: Navy,
     camera: Res<StrategicView>,
     selection: Option<Single<&MapSelection>>,
     mut assets: RetailUiAssets,
@@ -970,6 +970,25 @@ mod tests {
         (id, state)
     }
 
+    fn visible_units(
+        origin: TileId,
+        selection: StrategicSelection,
+        game: &GameSnapshot,
+    ) -> Vec<(ProjectedUnit, IVec2)> {
+        game.read(
+            |turn: Res<TurnState>,
+             map: Res<MapMgr>,
+             ocean: Res<Ocean>,
+             military_units: Res<MilitaryUnits>,
+             civilian_units: Res<CivilianUnits>,
+             navy: Navy| {
+                UnitProjection::new(origin, selection, &turn, &map, &civilian_units)
+                    .visible(&turn, &map, &ocean, &military_units, &navy)
+                    .collect()
+            },
+        )
+    }
+
     #[test]
     fn idle_and_sleeping_civilians_use_the_idle_atlas_class() {
         assert_eq!(
@@ -1044,20 +1063,12 @@ mod tests {
             .expect("opening save has an idle field civilian");
         let view_origin = state.map.viewport_origin_centered_on(tile);
 
-        let (projected, _) = UnitProjection::new(
+        let (projected, _) = visible_units(
             view_origin,
             StrategicSelection::Civilian(Some(selected)),
-            &state.turn,
-            &state.map,
-            &state.civilian_units,
+            &state,
         )
-        .visible(
-            &state.turn,
-            &state.map,
-            &state.ocean,
-            &state.military_units,
-            &state.navy,
-        )
+        .into_iter()
         .find(|(unit, _)| unit.identity == StrategicUnitIdentity::Civilian(selected))
         .expect("selected civilian is visible");
         assert!(matches!(
@@ -1311,7 +1322,7 @@ mod tests {
         let worker = workers.single(app.world())?;
         let left = app.world().get::<Node>(worker).unwrap().left;
         let rng = |app: &App| GameSnapshot::capture(app.world()).rng.crt_rand.state();
-        let initial_tick = crate::ui::test_support::game_ticks(app.world());
+        let initial_tick = crate::ui::test_support::game_ticks(app.world_mut());
         assert_eq!(rng(&app), 1);
         app.update();
         let mut view = *app.world().resource::<StrategicView>();
@@ -1351,7 +1362,7 @@ mod tests {
             bound_images
         );
         assert_eq!(
-            crate::ui::test_support::game_ticks(app.world()),
+            crate::ui::test_support::game_ticks(app.world_mut()),
             initial_tick
         );
 
@@ -1456,22 +1467,10 @@ mod tests {
             .expect("opening save has a stationed army");
         let view_origin = state.map.viewport_origin_centered_on(tile);
 
-        let (projected, _) = UnitProjection::new(
-            view_origin,
-            StrategicSelection::Army(province),
-            &state.turn,
-            &state.map,
-            &state.civilian_units,
-        )
-        .visible(
-            &state.turn,
-            &state.map,
-            &state.ocean,
-            &state.military_units,
-            &state.navy,
-        )
-        .find(|(unit, _)| unit.identity == StrategicUnitIdentity::Army(province))
-        .expect("selected army is visible");
+        let (projected, _) = visible_units(view_origin, StrategicSelection::Army(province), &state)
+            .into_iter()
+            .find(|(unit, _)| unit.identity == StrategicUnitIdentity::Army(province))
+            .expect("selected army is visible");
         assert!(matches!(
             projected.sprite,
             StrategicUnitSprite::Army { selected: true, .. }
@@ -1521,25 +1520,13 @@ mod tests {
             parts.civilian_units.insert(id, unit);
         }
         let game = parts.with_loaded_stacks();
-        let displayed = UnitProjection::new(
-            origin,
-            StrategicSelection::None,
-            &game.turn,
-            &game.map,
-            &game.civilian_units,
-        )
-        .visible(
-            &game.turn,
-            &game.map,
-            &game.ocean,
-            &game.military_units,
-            &game.navy,
-        )
-        .filter_map(|(unit, _)| match unit.identity {
-            StrategicUnitIdentity::Civilian(id) => Some(id),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
+        let displayed = visible_units(origin, StrategicSelection::None, &game)
+            .into_iter()
+            .filter_map(|(unit, _)| match unit.identity {
+                StrategicUnitIdentity::Civilian(id) => Some(id),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
         assert_eq!(
             displayed,
             [
@@ -1593,14 +1580,8 @@ mod tests {
             &state.civilian_units,
         );
         assert!(
-            margin
-                .visible(
-                    &state.turn,
-                    &state.map,
-                    &state.ocean,
-                    &state.military_units,
-                    &state.navy
-                )
+            visible_units(fringe, StrategicSelection::None, &state)
+                .into_iter()
                 .all(|(unit, _)| unit != worker)
         );
         assert_eq!(
@@ -2094,20 +2075,12 @@ mod tests {
         let state = parts.with_loaded_stacks();
         let view_origin = state.map.viewport_origin_centered_on(tile);
 
-        let (projected, _) = UnitProjection::new(
+        let (projected, _) = visible_units(
             view_origin,
             StrategicSelection::Navy(Some(NavyFocus::Zone(zone))),
-            &state.turn,
-            &state.map,
-            &state.civilian_units,
+            &state,
         )
-        .visible(
-            &state.turn,
-            &state.map,
-            &state.ocean,
-            &state.military_units,
-            &state.navy,
-        )
+        .into_iter()
         .find(|(unit, _)| unit.identity == StrategicUnitIdentity::Naval(tile))
         .expect("selected navy-zone marker is visible");
         assert_eq!(
@@ -2211,21 +2184,9 @@ mod tests {
             first_idle_civilian_tile(state.turn.active_nation, &state.civilian_units).unwrap();
         let civilian_origin = state.map.viewport_origin_centered_on(civilian_tile);
         assert!(
-            UnitProjection::new(
-                civilian_origin,
-                StrategicSelection::None,
-                &state.turn,
-                &state.map,
-                &state.civilian_units
-            )
-            .visible(
-                &state.turn,
-                &state.map,
-                &state.ocean,
-                &state.military_units,
-                &state.navy
-            )
-            .any(|(unit, _)| matches!(unit.identity, StrategicUnitIdentity::Civilian(_))),
+            visible_units(civilian_origin, StrategicSelection::None, &state)
+                .into_iter()
+                .any(|(unit, _)| matches!(unit.identity, StrategicUnitIdentity::Civilian(_))),
             "opening save should show field civilians"
         );
 
@@ -2239,21 +2200,9 @@ mod tests {
             .expect("opening save has a stationed army");
         let army_origin = state.map.viewport_origin_centered_on(army_tile);
         assert!(
-            UnitProjection::new(
-                army_origin,
-                StrategicSelection::None,
-                &state.turn,
-                &state.map,
-                &state.civilian_units
-            )
-            .visible(
-                &state.turn,
-                &state.map,
-                &state.ocean,
-                &state.military_units,
-                &state.navy
-            )
-            .any(|(unit, _)| matches!(unit.identity, StrategicUnitIdentity::Army(_))),
+            visible_units(army_origin, StrategicSelection::None, &state)
+                .into_iter()
+                .any(|(unit, _)| matches!(unit.identity, StrategicUnitIdentity::Army(_))),
             "opening save should show capital army badges"
         );
 
@@ -2265,21 +2214,9 @@ mod tests {
             .expect("opening save has an ocean action marker");
         let naval_origin = state.map.viewport_origin_centered_on(naval_tile);
         assert!(
-            UnitProjection::new(
-                naval_origin,
-                StrategicSelection::None,
-                &state.turn,
-                &state.map,
-                &state.civilian_units
-            )
-            .visible(
-                &state.turn,
-                &state.map,
-                &state.ocean,
-                &state.military_units,
-                &state.navy
-            )
-            .any(|(unit, _)| matches!(unit.identity, StrategicUnitIdentity::Naval(_))),
+            visible_units(naval_origin, StrategicSelection::None, &state)
+                .into_iter()
+                .any(|(unit, _)| matches!(unit.identity, StrategicUnitIdentity::Naval(_))),
             "opening save should show ocean action fleet markers"
         );
     }

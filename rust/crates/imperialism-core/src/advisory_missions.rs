@@ -111,7 +111,7 @@ pub(crate) fn select_and_queue_advisory_map_missions_for(nation: MajorNationId, 
          diplomacy: Res<DiplomacyState>,
          mut nations: ResMut<Nations>,
          military_units: Res<MilitaryUnits>,
-         navy: Res<Navy>| {
+         navy: Navy| {
             for province in ProvinceId::all() {
                 if province_target(nation, province, &nations) != Some(AiTargetState::Candidate) {
                     continue;
@@ -224,7 +224,7 @@ pub(crate) fn select_and_queue_advisory_map_missions_for(nation: MajorNationId, 
         }) {
             continue;
         }
-        let mask = world.access(|navy: Res<Navy>| zone_nation_key_mask(zone, &navy));
+        let mask = world.access(|navy: Navy| zone_nation_key_mask(zone, &navy));
         for other in MajorNationId::all() {
             if other == nation {
                 continue;
@@ -1048,7 +1048,7 @@ fn insert_scored<T>(list: &mut Vec<(i16, T)>, candidate: (i16, T), rng: &mut Rng
     list.push(candidate);
 }
 
-fn ship_studliness(ship: &ShipState) -> i32 {
+fn ship_studliness(ship: Ship<'_>) -> i32 {
     let desc = crate::navy_orders::NAVY_DESCRIPTORS[ship.ship_type];
     let task_force = desc.task_force_weight;
     if task_force == 0 {

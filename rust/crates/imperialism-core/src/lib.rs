@@ -15,6 +15,7 @@ mod city_transport_phase;
 mod civilian_phase;
 mod civilian_work;
 mod combat_moves;
+mod components;
 mod create_random_game;
 mod deal_book;
 /// Retail-substep entry points and map-generation traces for C++ integration
@@ -119,6 +120,7 @@ pub use combat_moves::{
     CombatMovesContinuation, PendingLandBattle, do_combat_moves, enter_land_battle,
     pending_land_battle,
 };
+pub use components::{Experience, Owner, Strength, UnitName};
 pub use create_random_game::{
     RandomGameNames, capital_selection_view_origin, create_random_game, create_scenario_game,
 };
@@ -159,9 +161,9 @@ pub use market::{
     TradePartnerCommodity, TradePartnerCommodityTable,
 };
 pub use military::{
-    AdmiralState, ArmyMissionState, AttackMissionState, MissionData, MissionState, NavalAggression,
-    NavyMissionSelection, NavyMissionState, ObjectIdAllocator, ShipSelection, ShipState,
-    TaskForceOrder, TaskForceTarget, capitol_province, pay_for_military, ship, task_force,
+    ArmyMissionState, AttackMissionState, MissionData, MissionState, NavalAggression,
+    NavyMissionSelection, NavyMissionState, ObjectIdAllocator, ShipSelection, TaskForceOrder,
+    TaskForceTarget, capitol_province, pay_for_military,
 };
 pub use military_reports::{
     ArmyReportModel, ArmyRosterModel, ArmyRosterRow, EnemyFleetReport, EnemyFleetSource,
@@ -175,7 +177,10 @@ pub use nation_economy::{
     ForeignTradeBid, ForeignTradeState, GreatPowerState, MinorTradeState, MinorTradeThresholds,
 };
 pub use nations::{AutoGreatPowerState, MajorNation, MinorNation, NationCommonState, Nations};
-pub use navy::{InvalidNavy, Navy, TaskForceState};
+pub use navy::{
+    Admiral, AdmiralRecord, InvalidNavy, Navy, NavyChanges, NavyMut, NavyRecord, Ship, ShipRecord,
+    TaskForce, TaskForceRecord,
+};
 pub(crate) use navy_orders::NavyRosterTarget;
 pub use navy_orders::{
     NavalBattleAction, NavyActionRejection, NavyBattle, NavyBattleProgress, NavyBattleStage,

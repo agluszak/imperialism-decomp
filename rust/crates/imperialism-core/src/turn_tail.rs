@@ -682,18 +682,28 @@ mod tests {
         let mut state = game_state();
         state.turn.economic_turn = 1;
         assert!(
-            show_turn_alerts(
-                true,
-                &mut state.turn,
-                &state.map,
-                &state.ocean,
-                &state.technology,
-                &state.diplomacy,
-                &state.nations,
-                &state.military_units,
-                &state.navy
-            )
-            .is_empty()
+            state
+                .access(
+                    |mut turn: ResMut<TurnState>,
+                     map: Res<MapMgr>,
+                     ocean: Res<Ocean>,
+                     technology: Res<TechnologyState>,
+                     diplomacy: Res<DiplomacyState>,
+                     nations: Res<Nations>,
+                     military_units: Res<MilitaryUnits>,
+                     navy: Navy| show_turn_alerts(
+                        true,
+                        &mut turn,
+                        &map,
+                        &ocean,
+                        &technology,
+                        &diplomacy,
+                        &nations,
+                        &military_units,
+                        &navy
+                    )
+                )
+                .is_empty()
         );
         assert_eq!(state.turn.last_turn_alert_tick, 0);
     }
@@ -705,16 +715,25 @@ mod tests {
         state.turn.turn_flow_status_flags = 0x1010;
         state.diplomacy.last_diplomatic_effort_turn = 0;
         assert_eq!(
-            show_turn_alerts(
-                true,
-                &mut state.turn,
-                &state.map,
-                &state.ocean,
-                &state.technology,
-                &state.diplomacy,
-                &state.nations,
-                &state.military_units,
-                &state.navy
+            state.access(
+                |mut turn: ResMut<TurnState>,
+                 map: Res<MapMgr>,
+                 ocean: Res<Ocean>,
+                 technology: Res<TechnologyState>,
+                 diplomacy: Res<DiplomacyState>,
+                 nations: Res<Nations>,
+                 military_units: Res<MilitaryUnits>,
+                 navy: Navy| show_turn_alerts(
+                    true,
+                    &mut turn,
+                    &map,
+                    &ocean,
+                    &technology,
+                    &diplomacy,
+                    &nations,
+                    &military_units,
+                    &navy
+                )
             ),
             vec![
                 TurnAlert::Treasury { prompt_code: 0x25 },
@@ -723,18 +742,28 @@ mod tests {
         );
         assert_eq!(state.turn.last_turn_alert_tick, 3);
         assert!(
-            show_turn_alerts(
-                true,
-                &mut state.turn,
-                &state.map,
-                &state.ocean,
-                &state.technology,
-                &state.diplomacy,
-                &state.nations,
-                &state.military_units,
-                &state.navy
-            )
-            .is_empty()
+            state
+                .access(
+                    |mut turn: ResMut<TurnState>,
+                     map: Res<MapMgr>,
+                     ocean: Res<Ocean>,
+                     technology: Res<TechnologyState>,
+                     diplomacy: Res<DiplomacyState>,
+                     nations: Res<Nations>,
+                     military_units: Res<MilitaryUnits>,
+                     navy: Navy| show_turn_alerts(
+                        true,
+                        &mut turn,
+                        &map,
+                        &ocean,
+                        &technology,
+                        &diplomacy,
+                        &nations,
+                        &military_units,
+                        &navy
+                    )
+                )
+                .is_empty()
         );
     }
 
@@ -744,35 +773,55 @@ mod tests {
         state.turn.economic_turn = 3;
         state.diplomacy.last_diplomatic_effort_turn = 0;
         assert!(
-            show_turn_alerts(
-                false,
-                &mut state.turn,
-                &state.map,
-                &state.ocean,
-                &state.technology,
-                &state.diplomacy,
-                &state.nations,
-                &state.military_units,
-                &state.navy
-            )
-            .is_empty()
+            state
+                .access(
+                    |mut turn: ResMut<TurnState>,
+                     map: Res<MapMgr>,
+                     ocean: Res<Ocean>,
+                     technology: Res<TechnologyState>,
+                     diplomacy: Res<DiplomacyState>,
+                     nations: Res<Nations>,
+                     military_units: Res<MilitaryUnits>,
+                     navy: Navy| show_turn_alerts(
+                        false,
+                        &mut turn,
+                        &map,
+                        &ocean,
+                        &technology,
+                        &diplomacy,
+                        &nations,
+                        &military_units,
+                        &navy
+                    )
+                )
+                .is_empty()
         );
         assert_eq!(state.turn.last_turn_alert_tick, 0);
 
         state.turn.turn_cooldown_defer_counter = 2;
         assert!(
-            show_turn_alerts(
-                true,
-                &mut state.turn,
-                &state.map,
-                &state.ocean,
-                &state.technology,
-                &state.diplomacy,
-                &state.nations,
-                &state.military_units,
-                &state.navy
-            )
-            .is_empty()
+            state
+                .access(
+                    |mut turn: ResMut<TurnState>,
+                     map: Res<MapMgr>,
+                     ocean: Res<Ocean>,
+                     technology: Res<TechnologyState>,
+                     diplomacy: Res<DiplomacyState>,
+                     nations: Res<Nations>,
+                     military_units: Res<MilitaryUnits>,
+                     navy: Navy| show_turn_alerts(
+                        true,
+                        &mut turn,
+                        &map,
+                        &ocean,
+                        &technology,
+                        &diplomacy,
+                        &nations,
+                        &military_units,
+                        &navy
+                    )
+                )
+                .is_empty()
         );
         assert_eq!(state.turn.turn_cooldown_defer_counter, 2);
         assert_eq!(state.turn.last_turn_alert_tick, 0);
@@ -882,14 +931,24 @@ mod tests {
                 class: "TTurnStartEvent".into(),
                 tag: 1,
             });
-        return_to_map(
-            &mut state.turn,
-            &mut state.map,
-            &state.ocean,
-            &state.nations,
-            &state.navy,
-            &mut state.news,
-            &mut state.pending,
+        state.access(
+            |mut turn: ResMut<TurnState>,
+             mut map: ResMut<MapMgr>,
+             ocean: Res<Ocean>,
+             nations: Res<Nations>,
+             navy: Navy,
+             mut news: ResMut<NewsState>,
+             mut pending: ResMut<PendingWorkState>| {
+                return_to_map(
+                    &mut turn,
+                    &mut map,
+                    &ocean,
+                    &nations,
+                    &navy,
+                    &mut news,
+                    &mut pending,
+                )
+            },
         );
         assert_eq!(state.turn.phase, PhaseCode::STRATEGIC_MAP);
         assert!(state.pending.nations[nation].turn_events.is_empty());
@@ -933,20 +992,36 @@ mod tests {
             ));
         }
         // The first payment has settled and the next payment is already reserved.
-        do_diplomacy(
-            &mut state.turn,
-            &mut state.map,
-            &state.ocean,
-            &mut state.rng,
-            &state.market,
-            &state.technology,
-            &mut state.diplomacy,
-            &mut state.nations,
-            &mut state.military_units,
-            &mut state.civilian_units,
-            &state.navy,
-            &mut state.pending,
-            &mut state.continuation,
+        state.access(
+            |mut turn: ResMut<TurnState>,
+             mut map: ResMut<MapMgr>,
+             ocean: Res<Ocean>,
+             mut rng: ResMut<RngState>,
+             market: Res<TradeMarketState>,
+             technology: Res<TechnologyState>,
+             mut diplomacy: ResMut<DiplomacyState>,
+             mut nations: ResMut<Nations>,
+             mut military_units: ResMut<MilitaryUnits>,
+             mut civilian_units: ResMut<CivilianUnits>,
+             navy: Navy,
+             mut pending: ResMut<PendingWorkState>,
+             mut continuation: ResMut<TurnContinuation>| {
+                do_diplomacy(
+                    &mut turn,
+                    &mut map,
+                    &ocean,
+                    &mut rng,
+                    &market,
+                    &technology,
+                    &mut diplomacy,
+                    &mut nations,
+                    &mut military_units,
+                    &mut civilian_units,
+                    &navy,
+                    &mut pending,
+                    &mut continuation,
+                )
+            },
         );
         assert_eq!(
             diplomacy_phase_result(&state.pending, &state.continuation),
@@ -965,20 +1040,36 @@ mod tests {
         );
         assert_eq!(major.economy.grant_total_cost, 3_000);
 
-        do_diplomacy(
-            &mut state.turn,
-            &mut state.map,
-            &state.ocean,
-            &mut state.rng,
-            &state.market,
-            &state.technology,
-            &mut state.diplomacy,
-            &mut state.nations,
-            &mut state.military_units,
-            &mut state.civilian_units,
-            &state.navy,
-            &mut state.pending,
-            &mut state.continuation,
+        state.access(
+            |mut turn: ResMut<TurnState>,
+             mut map: ResMut<MapMgr>,
+             ocean: Res<Ocean>,
+             mut rng: ResMut<RngState>,
+             market: Res<TradeMarketState>,
+             technology: Res<TechnologyState>,
+             mut diplomacy: ResMut<DiplomacyState>,
+             mut nations: ResMut<Nations>,
+             mut military_units: ResMut<MilitaryUnits>,
+             mut civilian_units: ResMut<CivilianUnits>,
+             navy: Navy,
+             mut pending: ResMut<PendingWorkState>,
+             mut continuation: ResMut<TurnContinuation>| {
+                do_diplomacy(
+                    &mut turn,
+                    &mut map,
+                    &ocean,
+                    &mut rng,
+                    &market,
+                    &technology,
+                    &mut diplomacy,
+                    &mut nations,
+                    &mut military_units,
+                    &mut civilian_units,
+                    &navy,
+                    &mut pending,
+                    &mut continuation,
+                )
+            },
         );
         assert_eq!(
             diplomacy_phase_result(&state.pending, &state.continuation),

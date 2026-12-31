@@ -182,7 +182,7 @@ pub fn do_military_cleanup(world: &mut World) {
          diplomacy: Res<DiplomacyState>,
          nations: Res<Nations>,
          military_units: Res<MilitaryUnits>,
-         navy: Res<Navy>,
+         navy: Navy,
          missions: Res<Missions>| {
             recompute_nation_order_priority_metrics(
                 &map,
@@ -211,7 +211,7 @@ pub fn do_military_cleanup(world: &mut World) {
                  diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
                  military_units: Res<MilitaryUnits>,
-                 navy: Res<Navy>,
+                 navy: Navy,
                  mut missions: ResMut<Missions>| {
                     adopt_unassigned_militia_into_defend_missions(
                         nation.nation(),
@@ -244,7 +244,7 @@ pub fn do_military_cleanup(world: &mut World) {
                  diplomacy: Res<DiplomacyState>,
                  mut nations: ResMut<Nations>,
                  military_units: Res<MilitaryUnits>,
-                 navy: Res<Navy>,
+                 navy: Navy,
                  mut missions: ResMut<Missions>| {
                     update_mission_eligibility_for_ai_assignment(
                         nation.nation(),
@@ -298,7 +298,7 @@ pub fn do_military_cleanup(world: &mut World) {
          mut diplomacy: ResMut<DiplomacyState>,
          mut nations: ResMut<Nations>,
          military_units: Res<MilitaryUnits>,
-         navy: Res<Navy>| {
+         navy: Navy| {
             if let Some(kind) = turn.council_this_turn() {
                 rebuild_council_ballot(
                     kind,
@@ -1323,7 +1323,7 @@ fn accumulate_development_lack(
     let baselines = navy_category_baselines(&technology.industry_enabled_by_slot);
     let mut actual: NavyPriorityTable<f32> = NavyPriorityTable::default();
     for &ship_id in navy.ships.keys() {
-        let Some(ship) = crate::military::ship(ship_id, navy_state) else {
+        let Some(ship) = navy_state.find_ship(ship_id) else {
             continue;
         };
         let distance = distances
@@ -1565,8 +1565,8 @@ mod tests {
     use crate::territory::set_country_status;
     use crate::test_support::{defend_mission, game_state};
 
-    fn ship(_id: usize, selection: ShipSelection) -> ShipState {
-        ShipState {
+    fn ship(_id: usize, selection: ShipSelection) -> ShipRecord {
+        ShipRecord {
             ship_type: ShipType::Frigate,
             location: OceanZoneId::new(0),
             aggression: NavalAggression::Cautious,
@@ -1708,15 +1708,24 @@ mod tests {
                 defense_minister,
                 ..Default::default()
             });
-            write_ai_pressure_scores(
-                nation,
-                &mut metrics,
-                &state.map,
-                &state.ocean,
-                &state.diplomacy,
-                &state.nations,
-                &state.navy,
-                &state.missions,
+            state.read(
+                |map: Res<MapMgr>,
+                 ocean: Res<Ocean>,
+                 diplomacy: Res<DiplomacyState>,
+                 nations: Res<Nations>,
+                 navy: Navy,
+                 missions: Res<Missions>| {
+                    write_ai_pressure_scores(
+                        nation,
+                        &mut metrics,
+                        &map,
+                        &ocean,
+                        &diplomacy,
+                        &nations,
+                        &navy,
+                        &missions,
+                    )
+                },
             );
             assert_eq!(metrics.expansion_pressure[0], military);
             assert_eq!(metrics.mission_pressure[0], mission);
@@ -1738,13 +1747,20 @@ mod tests {
         mission.data.army_mut().unwrap().required_equipage_bits =
             [0.0, 3.75, 0.0, 2.0, 0.0].map(f32::to_bits);
         let mut pools = [5, 6, 7, 8, 9, 0, 0, 0, 0];
-        accumulate_development_lack(
-            &mission,
-            &mut pools,
-            &state.ocean,
-            &state.technology,
-            &state.military_units,
-            &state.navy,
+        state.read(
+            |ocean: Res<Ocean>,
+             technology: Res<TechnologyState>,
+             military_units: Res<MilitaryUnits>,
+             navy: Navy| {
+                accumulate_development_lack(
+                    &mission,
+                    &mut pools,
+                    &ocean,
+                    &technology,
+                    &military_units,
+                    &navy,
+                )
+            },
         );
         assert_eq!(pools, [5, 9, 7, 10, 9, 0, 0, 0, 0]);
     }
@@ -1785,18 +1801,30 @@ mod tests {
             .missions
             .insert(mission, defend_mission(nation.nation(), target));
 
-        assign_unassigned_units_to_army_missions(
-            nation.nation(),
-            &NationOrderPriorityMetrics::default(),
-            &state.turn,
-            &state.map,
-            &state.ocean,
-            &state.technology,
-            &state.diplomacy,
-            &state.nations,
-            &state.military_units,
-            &state.navy,
-            &mut state.missions,
+        state.access(
+            |turn: Res<TurnState>,
+             map: Res<MapMgr>,
+             ocean: Res<Ocean>,
+             technology: Res<TechnologyState>,
+             diplomacy: Res<DiplomacyState>,
+             nations: Res<Nations>,
+             military_units: Res<MilitaryUnits>,
+             navy: Navy,
+             mut missions: ResMut<Missions>| {
+                assign_unassigned_units_to_army_missions(
+                    nation.nation(),
+                    &NationOrderPriorityMetrics::default(),
+                    &turn,
+                    &map,
+                    &ocean,
+                    &technology,
+                    &diplomacy,
+                    &nations,
+                    &military_units,
+                    &navy,
+                    &mut missions,
+                )
+            },
         );
 
         // Both score -0.45646043999. The first score stored as f32 is slightly lower.
@@ -1858,7 +1886,7 @@ mod tests {
             .navy
             .insert_task_force(
                 TaskForceId::new(0),
-                TaskForceState::from_parts(
+                TaskForceRecord::from_parts(
                     NavalAggression::Cautious,
                     TaskForceOrder::Patrol,
                     TaskForceTarget::Zone(OceanZoneId::new(0)),
@@ -1874,7 +1902,7 @@ mod tests {
             .navy
             .insert_task_force(
                 TaskForceId::new(1),
-                TaskForceState::from_parts(
+                TaskForceRecord::from_parts(
                     NavalAggression::Cautious,
                     TaskForceOrder::Sail,
                     TaskForceTarget::Zone(OceanZoneId::new(1)),
@@ -1951,24 +1979,42 @@ mod tests {
         let mut mission = control_sea_mission(NationId::new(0));
         mission.data.navy_mut().unwrap().ships.insert(id, true);
         let mut pools = [0; 9];
-        accumulate_development_lack(
-            &mission,
-            &mut pools,
-            &state.ocean,
-            &state.technology,
-            &state.military_units,
-            &state.navy,
+        state.read(
+            |ocean: Res<Ocean>,
+             technology: Res<TechnologyState>,
+             military_units: Res<MilitaryUnits>,
+             navy: Navy| {
+                accumulate_development_lack(
+                    &mission,
+                    &mut pools,
+                    &ocean,
+                    &technology,
+                    &military_units,
+                    &navy,
+                )
+            },
         );
         assert_eq!(pools, [0, 0, 0, 0, 0, 0, 0, 0, -125]);
-        let metrics = recompute_nation_order_priority_metrics(
-            &state.map,
-            &state.ocean,
-            &state.technology,
-            &state.diplomacy,
-            &state.nations,
-            &state.military_units,
-            &state.navy,
-            &state.missions,
+        let metrics = state.read(
+            |map: Res<MapMgr>,
+             ocean: Res<Ocean>,
+             technology: Res<TechnologyState>,
+             diplomacy: Res<DiplomacyState>,
+             nations: Res<Nations>,
+             military_units: Res<MilitaryUnits>,
+             navy: Navy,
+             missions: Res<Missions>| {
+                recompute_nation_order_priority_metrics(
+                    &map,
+                    &ocean,
+                    &technology,
+                    &diplomacy,
+                    &nations,
+                    &military_units,
+                    &navy,
+                    &missions,
+                )
+            },
         );
         assert_eq!(metrics.queue_divergence[0], 0.0);
     }
@@ -2043,7 +2089,9 @@ mod tests {
             .ships
             .insert(reserved, true);
 
-        assign_unassigned_ships_to_navy_missions(nation, &state.navy, &mut state.missions);
+        state.access(|navy: Navy, mut missions: ResMut<Missions>| {
+            assign_unassigned_ships_to_navy_missions(nation, &navy, &mut missions)
+        });
 
         let ships = |id: MissionId| &state.missions[&id].data.navy().unwrap().ships;
         assert!(ships(held)[&reserved]);
@@ -2065,18 +2113,30 @@ mod tests {
             .missions
             .insert(mission, defend_mission(nation.nation(), province));
 
-        reassess_missions_with_metrics(
-            nation.nation(),
-            None,
-            &state.turn,
-            &state.map,
-            &state.ocean,
-            &state.technology,
-            &state.diplomacy,
-            &state.nations,
-            &state.military_units,
-            &state.navy,
-            &mut state.missions,
+        state.access(
+            |turn: Res<TurnState>,
+             map: Res<MapMgr>,
+             ocean: Res<Ocean>,
+             technology: Res<TechnologyState>,
+             diplomacy: Res<DiplomacyState>,
+             nations: Res<Nations>,
+             military_units: Res<MilitaryUnits>,
+             navy: Navy,
+             mut missions: ResMut<Missions>| {
+                reassess_missions_with_metrics(
+                    nation.nation(),
+                    None,
+                    &turn,
+                    &map,
+                    &ocean,
+                    &technology,
+                    &diplomacy,
+                    &nations,
+                    &military_units,
+                    &navy,
+                    &mut missions,
+                )
+            },
         );
 
         assert_eq!(
@@ -2110,18 +2170,30 @@ mod tests {
             .missions
             .insert(mission, attack_mission(nation.nation(), target));
 
-        reassess_missions_with_metrics(
-            nation.nation(),
-            None,
-            &state.turn,
-            &state.map,
-            &state.ocean,
-            &state.technology,
-            &state.diplomacy,
-            &state.nations,
-            &state.military_units,
-            &state.navy,
-            &mut state.missions,
+        state.access(
+            |turn: Res<TurnState>,
+             map: Res<MapMgr>,
+             ocean: Res<Ocean>,
+             technology: Res<TechnologyState>,
+             diplomacy: Res<DiplomacyState>,
+             nations: Res<Nations>,
+             military_units: Res<MilitaryUnits>,
+             navy: Navy,
+             mut missions: ResMut<Missions>| {
+                reassess_missions_with_metrics(
+                    nation.nation(),
+                    None,
+                    &turn,
+                    &map,
+                    &ocean,
+                    &technology,
+                    &diplomacy,
+                    &nations,
+                    &military_units,
+                    &navy,
+                    &mut missions,
+                )
+            },
         );
 
         let MissionData::AttackProvince(attack) = &state.missions[&mission].data else {
@@ -2173,18 +2245,30 @@ mod tests {
             .missions
             .insert(mission, control_sea_mission(nation.nation()));
 
-        reassess_missions_with_metrics(
-            nation.nation(),
-            None,
-            &state.turn,
-            &state.map,
-            &state.ocean,
-            &state.technology,
-            &state.diplomacy,
-            &state.nations,
-            &state.military_units,
-            &state.navy,
-            &mut state.missions,
+        state.access(
+            |turn: Res<TurnState>,
+             map: Res<MapMgr>,
+             ocean: Res<Ocean>,
+             technology: Res<TechnologyState>,
+             diplomacy: Res<DiplomacyState>,
+             nations: Res<Nations>,
+             military_units: Res<MilitaryUnits>,
+             navy: Navy,
+             mut missions: ResMut<Missions>| {
+                reassess_missions_with_metrics(
+                    nation.nation(),
+                    None,
+                    &turn,
+                    &map,
+                    &ocean,
+                    &technology,
+                    &diplomacy,
+                    &nations,
+                    &military_units,
+                    &navy,
+                    &mut missions,
+                )
+            },
         );
 
         let MissionData::ControlSeaZone(navy) = &state.missions[&mission].data else {

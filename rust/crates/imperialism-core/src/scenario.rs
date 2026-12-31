@@ -156,7 +156,7 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
                  map: Res<MapMgr>,
                  diplomacy: Res<DiplomacyState>,
                  mut nations: ResMut<Nations>,
-                 navy: Res<Navy>| {
+                 navy: Navy| {
                     nations.city_mut(*nation).population.set_population(
                         *unskilled,
                         *skilled,
@@ -233,7 +233,7 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
                 city.ship_order_count_by_type[*kind].wrapping_add(*count as i16);
             for _ in 0..*count {
                 insert_named_ship(
-                    ShipState {
+                    ShipRecord {
                         ship_type: *kind,
                         location: OceanZoneId::new(*zone),
                         aggression: NavalAggression::Cautious,
@@ -417,7 +417,7 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
              map: Res<MapMgr>,
              diplomacy: Res<DiplomacyState>,
              mut nations: ResMut<Nations>,
-             navy: Res<Navy>| {
+             navy: Navy| {
                 apply_scenario_need_target(
                     *nation,
                     *resource,
@@ -436,7 +436,7 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
                  map: Res<MapMgr>,
                  diplomacy: Res<DiplomacyState>,
                  mut nations: ResMut<Nations>,
-                 navy: Res<Navy>| {
+                 navy: Navy| {
                     rebuild_nation_resource_yields(
                         *nation,
                         &turn,

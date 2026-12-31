@@ -1,9 +1,11 @@
+use bevy_ecs::prelude::Res;
 use imperialism_core::{
-    CouncilDecision, CouncilStage, Difficulty, EliminationOutcome, GameSnapshot, MajorNationId,
-    MapTopology, NationId, NavalBattleAction, PhaseCode, ProvinceId, RandomGameNames, RetailCrtRng,
-    ScenarioMapId, TurnAnswer, TurnOptions, TurnStop, ZoneKind, adjust_army_availability,
-    advance_turn, answer, apply_army_province_selection, apply_navy_action, army_action_at,
-    begin_campaign, change_province_owner, click_strategic_map, council_stage, create_random_game,
+    CouncilDecision, CouncilStage, Difficulty, DiplomacyState, EliminationOutcome, GameSnapshot,
+    MajorNationId, MapMgr, MapTopology, NationId, NavalBattleAction, Navy, Ocean, PhaseCode,
+    ProvinceId, RandomGameNames, RetailCrtRng, ScenarioMapId, TurnAnswer, TurnOptions, TurnState,
+    TurnStop, ZoneKind, adjust_army_availability, advance_turn, answer,
+    apply_army_province_selection, apply_navy_action, army_action_at, begin_campaign,
+    change_province_owner, click_strategic_map, council_stage, create_random_game,
     create_scenario_game, do_elimination_phase, generate_random_setup_preview_with_clock_seed,
     navy_map_action, pending_land_battle, synchronize_army_battle,
 };
@@ -155,27 +157,39 @@ fn military_tutorial_starts_with_defense_missions_and_visible_fleets() -> anyhow
     // All seven nations start with traders in the same port. Opening the
     // map shows our fleet and one intelligence flag per foreign nation.
     assert_eq!(
-        navy_map_action(
-            TileId::new(2340),
-            None,
-            &game.turn,
-            &game.map,
-            &game.ocean,
-            &game.diplomacy,
-            &game.navy
+        game.read(
+            |turn: Res<TurnState>,
+             map: Res<MapMgr>,
+             ocean: Res<Ocean>,
+             diplomacy: Res<DiplomacyState>,
+             navy: Navy| navy_map_action(
+                TileId::new(2340),
+                None,
+                &turn,
+                &map,
+                &ocean,
+                &diplomacy,
+                &navy
+            )
         ),
         NavyMapAction::SelectZone(Some(OceanZoneId::new(65)))
     );
     for (nation, tile) in (1..=6).zip([2448, 2447, 2446, 2445, 2443, 2442]) {
         assert_eq!(
-            navy_map_action(
-                TileId::new(tile),
-                None,
-                &game.turn,
-                &game.map,
-                &game.ocean,
-                &game.diplomacy,
-                &game.navy
+            game.read(
+                |turn: Res<TurnState>,
+                 map: Res<MapMgr>,
+                 ocean: Res<Ocean>,
+                 diplomacy: Res<DiplomacyState>,
+                 navy: Navy| navy_map_action(
+                    TileId::new(tile),
+                    None,
+                    &turn,
+                    &map,
+                    &ocean,
+                    &diplomacy,
+                    &navy
+                )
             ),
             NavyMapAction::Intelligence(NationId::new(nation))
         );

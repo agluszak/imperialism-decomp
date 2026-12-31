@@ -299,7 +299,7 @@ fn resolve_province_yields_and_city_output(
          technology: Res<TechnologyState>,
          diplomacy: Res<DiplomacyState>,
          mut nations: ResMut<Nations>,
-         navy: Res<Navy>| {
+         navy: Navy| {
             rebuild_nation_resource_yields(nation, &turn, &map, &diplomacy, &mut nations, &navy);
             advance_owned_region_development_counters_and_handle_events(
                 nation,
@@ -463,7 +463,7 @@ fn spawn_pending_navy_growth_unit(nation: MajorNationId, world: &mut World) {
                 .expect("navy-growth pending requires a port zone for the nation")
         });
         let ship = insert_named_ship(
-            ShipState {
+            ShipRecord {
                 ship_type,
                 location,
                 aggression: NavalAggression::Balanced,

@@ -52,7 +52,7 @@ fn bind(
     diplomacy: Res<DiplomacyState>,
     nations: Res<Nations>,
     military_units: Res<MilitaryUnits>,
-    navy: Res<Navy>,
+    navy: Navy,
     mut images: Query<&mut ImageNode>,
 ) {
     let (root, scene) = *scene;
@@ -214,7 +214,7 @@ fn select_tab(
     diplomacy: Res<DiplomacyState>,
     nations: Res<Nations>,
     military_units: Res<MilitaryUnits>,
-    navy: Res<Navy>,
+    navy: Navy,
     mut audio: RetailAudioAssets,
     mut commands: Commands,
 ) {
@@ -305,12 +305,13 @@ mod tests {
                 .query_filtered::<&Text, With<RetailBaseline>>();
             let labels = labels.iter(app.world()).collect::<Vec<_>>();
             assert!(labels.iter().any(|label| label.0 == caption));
-            let ranked = status_chart(
-                metric,
-                &game.diplomacy,
-                &game.nations,
-                &game.military_units,
-                &game.navy,
+            let ranked = game.read(
+                |diplomacy: Res<DiplomacyState>,
+                 nations: Res<Nations>,
+                 military_units: Res<MilitaryUnits>,
+                 navy: Navy| {
+                    status_chart(metric, &diplomacy, &nations, &military_units, &navy)
+                },
             );
             assert_eq!(labels.len(), ranked.len() + 1);
             assert_eq!(charts.single(app.world())?.rows, rows);

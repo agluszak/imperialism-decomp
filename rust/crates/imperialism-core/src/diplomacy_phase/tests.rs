@@ -13,6 +13,7 @@ use crate::diplomacy_phase::scores::{
 use crate::territory::set_country_status;
 use crate::test_support::{game_state, major_nation};
 use crate::trade::{set_diplomacy_grant, set_trade_policy};
+use bevy_ecs::prelude::{Res, ResMut};
 
 fn major(id: u8) -> MajorNationId {
     MajorNationId::new(id)
@@ -50,30 +51,44 @@ fn secondary_army_contributes_to_both_ratios_even_without_opposing_forces() {
     push_unit(&mut state, 0, 0, MilitaryUnitKind::Regulars, None);
     push_unit(&mut state, 7, 7, MilitaryUnitKind::Artillery, None);
     assert_eq!(
-        army_ratio_with_secondary(
-            major(0),
-            nation(1),
-            nation(7),
-            &state.map,
-            &state.technology,
-            &state.diplomacy,
-            &state.nations,
-            &state.military_units,
-            &state.navy
+        state.read(
+            |map: Res<MapMgr>,
+             technology: Res<TechnologyState>,
+             diplomacy: Res<DiplomacyState>,
+             nations: Res<Nations>,
+             military_units: Res<MilitaryUnits>,
+             navy: Navy| army_ratio_with_secondary(
+                major(0),
+                nation(1),
+                nation(7),
+                &map,
+                &technology,
+                &diplomacy,
+                &nations,
+                &military_units,
+                &navy
+            )
         ),
         3.0
     );
     assert_eq!(
-        navy_ratio_with_secondary(
-            major(0),
-            nation(1),
-            nation(7),
-            &state.map,
-            &state.technology,
-            &state.diplomacy,
-            &state.nations,
-            &state.military_units,
-            &state.navy
+        state.read(
+            |map: Res<MapMgr>,
+             technology: Res<TechnologyState>,
+             diplomacy: Res<DiplomacyState>,
+             nations: Res<Nations>,
+             military_units: Res<MilitaryUnits>,
+             navy: Navy| navy_ratio_with_secondary(
+                major(0),
+                nation(1),
+                nation(7),
+                &map,
+                &technology,
+                &diplomacy,
+                &nations,
+                &military_units,
+                &navy
+            )
         ),
         2.0
     );
@@ -103,15 +118,22 @@ fn peace_threat_counts_other_enemies_on_the_opposing_side() {
     use crate::test_support::{push_unit, seed_province};
     let mut state = game_state();
     assert_eq!(
-        peace_threat(
-            major(0),
-            major(1),
-            &state.map,
-            &state.technology,
-            &state.diplomacy,
-            &state.nations,
-            &state.military_units,
-            &state.navy
+        state.read(
+            |map: Res<MapMgr>,
+             technology: Res<TechnologyState>,
+             diplomacy: Res<DiplomacyState>,
+             nations: Res<Nations>,
+             military_units: Res<MilitaryUnits>,
+             navy: Navy| peace_threat(
+                major(0),
+                major(1),
+                &map,
+                &technology,
+                &diplomacy,
+                &nations,
+                &military_units,
+                &navy
+            )
         ),
         0.0
     );
@@ -131,28 +153,42 @@ fn peace_threat_counts_other_enemies_on_the_opposing_side() {
     }
     // (2 + 4/2) / (1 + 2/2). The reverse border lookup has no link.
     assert_eq!(
-        peace_threat(
-            major(0),
-            major(1),
-            &state.map,
-            &state.technology,
-            &state.diplomacy,
-            &state.nations,
-            &state.military_units,
-            &state.navy
+        state.read(
+            |map: Res<MapMgr>,
+             technology: Res<TechnologyState>,
+             diplomacy: Res<DiplomacyState>,
+             nations: Res<Nations>,
+             military_units: Res<MilitaryUnits>,
+             navy: Navy| peace_threat(
+                major(0),
+                major(1),
+                &map,
+                &technology,
+                &diplomacy,
+                &nations,
+                &military_units,
+                &navy
+            )
         ),
         2.0
     );
     assert_eq!(
-        peace_threat(
-            major(1),
-            major(0),
-            &state.map,
-            &state.technology,
-            &state.diplomacy,
-            &state.nations,
-            &state.military_units,
-            &state.navy
+        state.read(
+            |map: Res<MapMgr>,
+             technology: Res<TechnologyState>,
+             diplomacy: Res<DiplomacyState>,
+             nations: Res<Nations>,
+             military_units: Res<MilitaryUnits>,
+             navy: Navy| peace_threat(
+                major(1),
+                major(0),
+                &map,
+                &technology,
+                &diplomacy,
+                &nations,
+                &military_units,
+                &navy
+            )
         ),
         0.0
     );
@@ -625,20 +661,36 @@ fn grant_to_a_peer_transfers_treasury_and_raises_embassy_standing() {
     let target_treasury = state.nations.majors[&major(1)].common.treasury;
     let standing = state.diplomacy.standings[source.nation()][target];
 
-    do_diplomacy(
-        &mut state.turn,
-        &mut state.map,
-        &state.ocean,
-        &mut state.rng,
-        &state.market,
-        &state.technology,
-        &mut state.diplomacy,
-        &mut state.nations,
-        &mut state.military_units,
-        &mut state.civilian_units,
-        &state.navy,
-        &mut state.pending,
-        &mut state.continuation,
+    state.access(
+        |mut turn: ResMut<TurnState>,
+         mut map: ResMut<MapMgr>,
+         ocean: Res<Ocean>,
+         mut rng: ResMut<RngState>,
+         market: Res<TradeMarketState>,
+         technology: Res<TechnologyState>,
+         mut diplomacy: ResMut<DiplomacyState>,
+         mut nations: ResMut<Nations>,
+         mut military_units: ResMut<MilitaryUnits>,
+         mut civilian_units: ResMut<CivilianUnits>,
+         navy: Navy,
+         mut pending: ResMut<PendingWorkState>,
+         mut continuation: ResMut<TurnContinuation>| {
+            do_diplomacy(
+                &mut turn,
+                &mut map,
+                &ocean,
+                &mut rng,
+                &market,
+                &technology,
+                &mut diplomacy,
+                &mut nations,
+                &mut military_units,
+                &mut civilian_units,
+                &navy,
+                &mut pending,
+                &mut continuation,
+            )
+        },
     );
     assert_eq!(
         diplomacy_phase_result(&state.pending, &state.continuation),
@@ -686,20 +738,36 @@ fn consulate_policy_sets_symmetric_mission_level_and_news() {
         .economy
         .diplomacy_policy_by_nation[target] = Some(DiplomacyPolicy::BuildConsulate);
 
-    do_diplomacy(
-        &mut state.turn,
-        &mut state.map,
-        &state.ocean,
-        &mut state.rng,
-        &state.market,
-        &state.technology,
-        &mut state.diplomacy,
-        &mut state.nations,
-        &mut state.military_units,
-        &mut state.civilian_units,
-        &state.navy,
-        &mut state.pending,
-        &mut state.continuation,
+    state.access(
+        |mut turn: ResMut<TurnState>,
+         mut map: ResMut<MapMgr>,
+         ocean: Res<Ocean>,
+         mut rng: ResMut<RngState>,
+         market: Res<TradeMarketState>,
+         technology: Res<TechnologyState>,
+         mut diplomacy: ResMut<DiplomacyState>,
+         mut nations: ResMut<Nations>,
+         mut military_units: ResMut<MilitaryUnits>,
+         mut civilian_units: ResMut<CivilianUnits>,
+         navy: Navy,
+         mut pending: ResMut<PendingWorkState>,
+         mut continuation: ResMut<TurnContinuation>| {
+            do_diplomacy(
+                &mut turn,
+                &mut map,
+                &ocean,
+                &mut rng,
+                &market,
+                &technology,
+                &mut diplomacy,
+                &mut nations,
+                &mut military_units,
+                &mut civilian_units,
+                &navy,
+                &mut pending,
+                &mut continuation,
+            )
+        },
     );
     assert_eq!(
         diplomacy_phase_result(&state.pending, &state.continuation),
@@ -748,20 +816,36 @@ fn minor_non_aggression_pact_is_accepted_immediately() {
         .diplomacy_policy_by_nation[target] = Some(DiplomacyPolicy::NonAggressionPact);
     let standing = state.diplomacy.standings[source.nation()][target];
 
-    do_diplomacy(
-        &mut state.turn,
-        &mut state.map,
-        &state.ocean,
-        &mut state.rng,
-        &state.market,
-        &state.technology,
-        &mut state.diplomacy,
-        &mut state.nations,
-        &mut state.military_units,
-        &mut state.civilian_units,
-        &state.navy,
-        &mut state.pending,
-        &mut state.continuation,
+    state.access(
+        |mut turn: ResMut<TurnState>,
+         mut map: ResMut<MapMgr>,
+         ocean: Res<Ocean>,
+         mut rng: ResMut<RngState>,
+         market: Res<TradeMarketState>,
+         technology: Res<TechnologyState>,
+         mut diplomacy: ResMut<DiplomacyState>,
+         mut nations: ResMut<Nations>,
+         mut military_units: ResMut<MilitaryUnits>,
+         mut civilian_units: ResMut<CivilianUnits>,
+         navy: Navy,
+         mut pending: ResMut<PendingWorkState>,
+         mut continuation: ResMut<TurnContinuation>| {
+            do_diplomacy(
+                &mut turn,
+                &mut map,
+                &ocean,
+                &mut rng,
+                &market,
+                &technology,
+                &mut diplomacy,
+                &mut nations,
+                &mut military_units,
+                &mut civilian_units,
+                &navy,
+                &mut pending,
+                &mut continuation,
+            )
+        },
     );
     assert_eq!(
         diplomacy_phase_result(&state.pending, &state.continuation),
@@ -795,20 +879,36 @@ fn loaded_proposal_queue_keeps_its_full_cursor_until_the_next_letter() {
         policy: DiplomacyPolicy::NonAggressionPact,
     };
     state.pending.nations[player].proposals = vec![proposal; 257];
-    do_diplomacy(
-        &mut state.turn,
-        &mut state.map,
-        &state.ocean,
-        &mut state.rng,
-        &state.market,
-        &state.technology,
-        &mut state.diplomacy,
-        &mut state.nations,
-        &mut state.military_units,
-        &mut state.civilian_units,
-        &state.navy,
-        &mut state.pending,
-        &mut state.continuation,
+    state.access(
+        |mut turn: ResMut<TurnState>,
+         mut map: ResMut<MapMgr>,
+         ocean: Res<Ocean>,
+         mut rng: ResMut<RngState>,
+         market: Res<TradeMarketState>,
+         technology: Res<TechnologyState>,
+         mut diplomacy: ResMut<DiplomacyState>,
+         mut nations: ResMut<Nations>,
+         mut military_units: ResMut<MilitaryUnits>,
+         mut civilian_units: ResMut<CivilianUnits>,
+         navy: Navy,
+         mut pending: ResMut<PendingWorkState>,
+         mut continuation: ResMut<TurnContinuation>| {
+            do_diplomacy(
+                &mut turn,
+                &mut map,
+                &ocean,
+                &mut rng,
+                &market,
+                &technology,
+                &mut diplomacy,
+                &mut nations,
+                &mut military_units,
+                &mut civilian_units,
+                &navy,
+                &mut pending,
+                &mut continuation,
+            )
+        },
     );
     for index in 0..257 {
         assert_eq!(
@@ -818,20 +918,35 @@ fn loaded_proposal_queue_keeps_its_full_cursor_until_the_next_letter() {
                 index
             }
         );
-        resolve_diplomacy_prompt(
-            false,
-            &mut state.turn,
-            &mut state.map,
-            &state.ocean,
-            &mut state.rng,
-            &state.technology,
-            &mut state.diplomacy,
-            &mut state.nations,
-            &mut state.military_units,
-            &mut state.civilian_units,
-            &state.navy,
-            &mut state.pending,
-            &mut state.continuation,
+        state.access(
+            |mut turn: ResMut<TurnState>,
+             mut map: ResMut<MapMgr>,
+             ocean: Res<Ocean>,
+             mut rng: ResMut<RngState>,
+             technology: Res<TechnologyState>,
+             mut diplomacy: ResMut<DiplomacyState>,
+             mut nations: ResMut<Nations>,
+             mut military_units: ResMut<MilitaryUnits>,
+             mut civilian_units: ResMut<CivilianUnits>,
+             navy: Navy,
+             mut pending: ResMut<PendingWorkState>,
+             mut continuation: ResMut<TurnContinuation>| {
+                resolve_diplomacy_prompt(
+                    false,
+                    &mut turn,
+                    &mut map,
+                    &ocean,
+                    &mut rng,
+                    &technology,
+                    &mut diplomacy,
+                    &mut nations,
+                    &mut military_units,
+                    &mut civilian_units,
+                    &navy,
+                    &mut pending,
+                    &mut continuation,
+                )
+            },
         );
     }
     assert_eq!(
@@ -864,20 +979,34 @@ fn cooldown_rejects_human_letters_before_policy_matching_but_ai_still_replies() 
             });
     }
 
-    state.continuation = reply_to_diplomacy_offers_from(
-        0,
-        0,
-        &mut state.turn,
-        &mut state.map,
-        &state.ocean,
-        &mut state.rng,
-        &state.technology,
-        &mut state.diplomacy,
-        &mut state.nations,
-        &mut state.military_units,
-        &mut state.civilian_units,
-        &state.navy,
-        &mut state.pending,
+    state.continuation = state.access(
+        |mut turn: ResMut<TurnState>,
+         mut map: ResMut<MapMgr>,
+         ocean: Res<Ocean>,
+         mut rng: ResMut<RngState>,
+         technology: Res<TechnologyState>,
+         mut diplomacy: ResMut<DiplomacyState>,
+         mut nations: ResMut<Nations>,
+         mut military_units: ResMut<MilitaryUnits>,
+         mut civilian_units: ResMut<CivilianUnits>,
+         navy: Navy,
+         mut pending: ResMut<PendingWorkState>| {
+            reply_to_diplomacy_offers_from(
+                0,
+                0,
+                &mut turn,
+                &mut map,
+                &ocean,
+                &mut rng,
+                &technology,
+                &mut diplomacy,
+                &mut nations,
+                &mut military_units,
+                &mut civilian_units,
+                &navy,
+                &mut pending,
+            )
+        },
     );
 
     assert_eq!(
@@ -908,20 +1037,36 @@ fn human_offer_stops_for_a_reply_and_accepting_forms_the_alliance() {
         .economy
         .diplomacy_policy_by_nation[nation(0)] = Some(DiplomacyPolicy::Alliance);
 
-    do_diplomacy(
-        &mut state.turn,
-        &mut state.map,
-        &state.ocean,
-        &mut state.rng,
-        &state.market,
-        &state.technology,
-        &mut state.diplomacy,
-        &mut state.nations,
-        &mut state.military_units,
-        &mut state.civilian_units,
-        &state.navy,
-        &mut state.pending,
-        &mut state.continuation,
+    state.access(
+        |mut turn: ResMut<TurnState>,
+         mut map: ResMut<MapMgr>,
+         ocean: Res<Ocean>,
+         mut rng: ResMut<RngState>,
+         market: Res<TradeMarketState>,
+         technology: Res<TechnologyState>,
+         mut diplomacy: ResMut<DiplomacyState>,
+         mut nations: ResMut<Nations>,
+         mut military_units: ResMut<MilitaryUnits>,
+         mut civilian_units: ResMut<CivilianUnits>,
+         navy: Navy,
+         mut pending: ResMut<PendingWorkState>,
+         mut continuation: ResMut<TurnContinuation>| {
+            do_diplomacy(
+                &mut turn,
+                &mut map,
+                &ocean,
+                &mut rng,
+                &market,
+                &technology,
+                &mut diplomacy,
+                &mut nations,
+                &mut military_units,
+                &mut civilian_units,
+                &navy,
+                &mut pending,
+                &mut continuation,
+            )
+        },
     );
     let prompt = match diplomacy_phase_result(&state.pending, &state.continuation) {
         DiplomacyPhaseResult::Offer(prompt) => prompt,
@@ -936,20 +1081,35 @@ fn human_offer_stops_for_a_reply_and_accepting_forms_the_alliance() {
         }
     );
 
-    resolve_diplomacy_prompt(
-        true,
-        &mut state.turn,
-        &mut state.map,
-        &state.ocean,
-        &mut state.rng,
-        &state.technology,
-        &mut state.diplomacy,
-        &mut state.nations,
-        &mut state.military_units,
-        &mut state.civilian_units,
-        &state.navy,
-        &mut state.pending,
-        &mut state.continuation,
+    state.access(
+        |mut turn: ResMut<TurnState>,
+         mut map: ResMut<MapMgr>,
+         ocean: Res<Ocean>,
+         mut rng: ResMut<RngState>,
+         technology: Res<TechnologyState>,
+         mut diplomacy: ResMut<DiplomacyState>,
+         mut nations: ResMut<Nations>,
+         mut military_units: ResMut<MilitaryUnits>,
+         mut civilian_units: ResMut<CivilianUnits>,
+         navy: Navy,
+         mut pending: ResMut<PendingWorkState>,
+         mut continuation: ResMut<TurnContinuation>| {
+            resolve_diplomacy_prompt(
+                true,
+                &mut turn,
+                &mut map,
+                &ocean,
+                &mut rng,
+                &technology,
+                &mut diplomacy,
+                &mut nations,
+                &mut military_units,
+                &mut civilian_units,
+                &navy,
+                &mut pending,
+                &mut continuation,
+            )
+        },
     );
     assert_eq!(
         diplomacy_phase_result(&state.pending, &state.continuation),
@@ -970,20 +1130,36 @@ fn declare_war_processes_one_transition_and_posts_declare_war_news() {
         .economy
         .diplomacy_policy_by_nation[target] = Some(DiplomacyPolicy::DeclareWar);
 
-    do_diplomacy(
-        &mut state.turn,
-        &mut state.map,
-        &state.ocean,
-        &mut state.rng,
-        &state.market,
-        &state.technology,
-        &mut state.diplomacy,
-        &mut state.nations,
-        &mut state.military_units,
-        &mut state.civilian_units,
-        &state.navy,
-        &mut state.pending,
-        &mut state.continuation,
+    state.access(
+        |mut turn: ResMut<TurnState>,
+         mut map: ResMut<MapMgr>,
+         ocean: Res<Ocean>,
+         mut rng: ResMut<RngState>,
+         market: Res<TradeMarketState>,
+         technology: Res<TechnologyState>,
+         mut diplomacy: ResMut<DiplomacyState>,
+         mut nations: ResMut<Nations>,
+         mut military_units: ResMut<MilitaryUnits>,
+         mut civilian_units: ResMut<CivilianUnits>,
+         navy: Navy,
+         mut pending: ResMut<PendingWorkState>,
+         mut continuation: ResMut<TurnContinuation>| {
+            do_diplomacy(
+                &mut turn,
+                &mut map,
+                &ocean,
+                &mut rng,
+                &market,
+                &technology,
+                &mut diplomacy,
+                &mut nations,
+                &mut military_units,
+                &mut civilian_units,
+                &navy,
+                &mut pending,
+                &mut continuation,
+            )
+        },
     );
     assert_eq!(
         diplomacy_phase_result(&state.pending, &state.continuation),
@@ -1044,20 +1220,36 @@ fn accepted_join_empire_makes_the_subject_a_colony() {
         .economy
         .diplomacy_policy_by_nation[target] = Some(DiplomacyPolicy::JoinEmpire);
 
-    do_diplomacy(
-        &mut state.turn,
-        &mut state.map,
-        &state.ocean,
-        &mut state.rng,
-        &state.market,
-        &state.technology,
-        &mut state.diplomacy,
-        &mut state.nations,
-        &mut state.military_units,
-        &mut state.civilian_units,
-        &state.navy,
-        &mut state.pending,
-        &mut state.continuation,
+    state.access(
+        |mut turn: ResMut<TurnState>,
+         mut map: ResMut<MapMgr>,
+         ocean: Res<Ocean>,
+         mut rng: ResMut<RngState>,
+         market: Res<TradeMarketState>,
+         technology: Res<TechnologyState>,
+         mut diplomacy: ResMut<DiplomacyState>,
+         mut nations: ResMut<Nations>,
+         mut military_units: ResMut<MilitaryUnits>,
+         mut civilian_units: ResMut<CivilianUnits>,
+         navy: Navy,
+         mut pending: ResMut<PendingWorkState>,
+         mut continuation: ResMut<TurnContinuation>| {
+            do_diplomacy(
+                &mut turn,
+                &mut map,
+                &ocean,
+                &mut rng,
+                &market,
+                &technology,
+                &mut diplomacy,
+                &mut nations,
+                &mut military_units,
+                &mut civilian_units,
+                &navy,
+                &mut pending,
+                &mut continuation,
+            )
+        },
     );
     assert_eq!(
         diplomacy_phase_result(&state.pending, &state.continuation),
@@ -1100,40 +1292,71 @@ fn accepted_great_power_join_empire_is_a_colony_not_a_protectorate() {
         .economy
         .diplomacy_policy_by_nation[nation(0)] = Some(DiplomacyPolicy::JoinEmpire);
 
-    do_diplomacy(
-        &mut state.turn,
-        &mut state.map,
-        &state.ocean,
-        &mut state.rng,
-        &state.market,
-        &state.technology,
-        &mut state.diplomacy,
-        &mut state.nations,
-        &mut state.military_units,
-        &mut state.civilian_units,
-        &state.navy,
-        &mut state.pending,
-        &mut state.continuation,
+    state.access(
+        |mut turn: ResMut<TurnState>,
+         mut map: ResMut<MapMgr>,
+         ocean: Res<Ocean>,
+         mut rng: ResMut<RngState>,
+         market: Res<TradeMarketState>,
+         technology: Res<TechnologyState>,
+         mut diplomacy: ResMut<DiplomacyState>,
+         mut nations: ResMut<Nations>,
+         mut military_units: ResMut<MilitaryUnits>,
+         mut civilian_units: ResMut<CivilianUnits>,
+         navy: Navy,
+         mut pending: ResMut<PendingWorkState>,
+         mut continuation: ResMut<TurnContinuation>| {
+            do_diplomacy(
+                &mut turn,
+                &mut map,
+                &ocean,
+                &mut rng,
+                &market,
+                &technology,
+                &mut diplomacy,
+                &mut nations,
+                &mut military_units,
+                &mut civilian_units,
+                &navy,
+                &mut pending,
+                &mut continuation,
+            )
+        },
     );
     let prompt = match diplomacy_phase_result(&state.pending, &state.continuation) {
         DiplomacyPhaseResult::Offer(prompt) => prompt,
         other => panic!("expected an offer prompt, got {other:?}"),
     };
     assert_eq!(prompt.policy, DiplomacyPolicy::JoinEmpire);
-    resolve_diplomacy_prompt(
-        true,
-        &mut state.turn,
-        &mut state.map,
-        &state.ocean,
-        &mut state.rng,
-        &state.technology,
-        &mut state.diplomacy,
-        &mut state.nations,
-        &mut state.military_units,
-        &mut state.civilian_units,
-        &state.navy,
-        &mut state.pending,
-        &mut state.continuation,
+    state.access(
+        |mut turn: ResMut<TurnState>,
+         mut map: ResMut<MapMgr>,
+         ocean: Res<Ocean>,
+         mut rng: ResMut<RngState>,
+         technology: Res<TechnologyState>,
+         mut diplomacy: ResMut<DiplomacyState>,
+         mut nations: ResMut<Nations>,
+         mut military_units: ResMut<MilitaryUnits>,
+         mut civilian_units: ResMut<CivilianUnits>,
+         navy: Navy,
+         mut pending: ResMut<PendingWorkState>,
+         mut continuation: ResMut<TurnContinuation>| {
+            resolve_diplomacy_prompt(
+                true,
+                &mut turn,
+                &mut map,
+                &ocean,
+                &mut rng,
+                &technology,
+                &mut diplomacy,
+                &mut nations,
+                &mut military_units,
+                &mut civilian_units,
+                &navy,
+                &mut pending,
+                &mut continuation,
+            )
+        },
     );
     assert_eq!(
         diplomacy_phase_result(&state.pending, &state.continuation),
@@ -1175,20 +1398,36 @@ fn war_penalty_adjusts_independent_third_parties() {
         .economy
         .diplomacy_policy_by_nation[nation(1)] = Some(DiplomacyPolicy::DeclareWar);
 
-    do_diplomacy(
-        &mut state.turn,
-        &mut state.map,
-        &state.ocean,
-        &mut state.rng,
-        &state.market,
-        &state.technology,
-        &mut state.diplomacy,
-        &mut state.nations,
-        &mut state.military_units,
-        &mut state.civilian_units,
-        &state.navy,
-        &mut state.pending,
-        &mut state.continuation,
+    state.access(
+        |mut turn: ResMut<TurnState>,
+         mut map: ResMut<MapMgr>,
+         ocean: Res<Ocean>,
+         mut rng: ResMut<RngState>,
+         market: Res<TradeMarketState>,
+         technology: Res<TechnologyState>,
+         mut diplomacy: ResMut<DiplomacyState>,
+         mut nations: ResMut<Nations>,
+         mut military_units: ResMut<MilitaryUnits>,
+         mut civilian_units: ResMut<CivilianUnits>,
+         navy: Navy,
+         mut pending: ResMut<PendingWorkState>,
+         mut continuation: ResMut<TurnContinuation>| {
+            do_diplomacy(
+                &mut turn,
+                &mut map,
+                &ocean,
+                &mut rng,
+                &market,
+                &technology,
+                &mut diplomacy,
+                &mut nations,
+                &mut military_units,
+                &mut civilian_units,
+                &navy,
+                &mut pending,
+                &mut continuation,
+            )
+        },
     );
     assert_eq!(
         diplomacy_phase_result(&state.pending, &state.continuation),
@@ -1213,20 +1452,36 @@ fn declaring_war_on_an_independent_minor_stops_for_the_favorite_human() {
         .economy
         .diplomacy_policy_by_nation[nation(7)] = Some(DiplomacyPolicy::DeclareWar);
 
-    do_diplomacy(
-        &mut state.turn,
-        &mut state.map,
-        &state.ocean,
-        &mut state.rng,
-        &state.market,
-        &state.technology,
-        &mut state.diplomacy,
-        &mut state.nations,
-        &mut state.military_units,
-        &mut state.civilian_units,
-        &state.navy,
-        &mut state.pending,
-        &mut state.continuation,
+    state.access(
+        |mut turn: ResMut<TurnState>,
+         mut map: ResMut<MapMgr>,
+         ocean: Res<Ocean>,
+         mut rng: ResMut<RngState>,
+         market: Res<TradeMarketState>,
+         technology: Res<TechnologyState>,
+         mut diplomacy: ResMut<DiplomacyState>,
+         mut nations: ResMut<Nations>,
+         mut military_units: ResMut<MilitaryUnits>,
+         mut civilian_units: ResMut<CivilianUnits>,
+         navy: Navy,
+         mut pending: ResMut<PendingWorkState>,
+         mut continuation: ResMut<TurnContinuation>| {
+            do_diplomacy(
+                &mut turn,
+                &mut map,
+                &ocean,
+                &mut rng,
+                &market,
+                &technology,
+                &mut diplomacy,
+                &mut nations,
+                &mut military_units,
+                &mut civilian_units,
+                &navy,
+                &mut pending,
+                &mut continuation,
+            )
+        },
     );
     let prompt = match diplomacy_phase_result(&state.pending, &state.continuation) {
         DiplomacyPhaseResult::WarJoin(prompt) => prompt,
@@ -1244,20 +1499,35 @@ fn declaring_war_on_an_independent_minor_stops_for_the_favorite_human() {
     assert_eq!(prompt.target, nation(7));
     assert_eq!(prompt.source, nation(1));
 
-    resolve_diplomacy_prompt(
-        true,
-        &mut state.turn,
-        &mut state.map,
-        &state.ocean,
-        &mut state.rng,
-        &state.technology,
-        &mut state.diplomacy,
-        &mut state.nations,
-        &mut state.military_units,
-        &mut state.civilian_units,
-        &state.navy,
-        &mut state.pending,
-        &mut state.continuation,
+    state.access(
+        |mut turn: ResMut<TurnState>,
+         mut map: ResMut<MapMgr>,
+         ocean: Res<Ocean>,
+         mut rng: ResMut<RngState>,
+         technology: Res<TechnologyState>,
+         mut diplomacy: ResMut<DiplomacyState>,
+         mut nations: ResMut<Nations>,
+         mut military_units: ResMut<MilitaryUnits>,
+         mut civilian_units: ResMut<CivilianUnits>,
+         navy: Navy,
+         mut pending: ResMut<PendingWorkState>,
+         mut continuation: ResMut<TurnContinuation>| {
+            resolve_diplomacy_prompt(
+                true,
+                &mut turn,
+                &mut map,
+                &ocean,
+                &mut rng,
+                &technology,
+                &mut diplomacy,
+                &mut nations,
+                &mut military_units,
+                &mut civilian_units,
+                &navy,
+                &mut pending,
+                &mut continuation,
+            )
+        },
     );
     assert_eq!(
         diplomacy_phase_result(&state.pending, &state.continuation),
@@ -1327,20 +1597,36 @@ fn ai_posts_a_non_aggression_pact_to_a_peaceful_embassy_minor() {
     state.diplomacy.mission_levels[nation(7)][nation(1)] = DiplomaticMissionLevel::Embassy;
     state.diplomacy.relationships[nation(1)][nation(7)] = DiplomaticRelationship::Peace;
 
-    do_diplomacy(
-        &mut state.turn,
-        &mut state.map,
-        &state.ocean,
-        &mut state.rng,
-        &state.market,
-        &state.technology,
-        &mut state.diplomacy,
-        &mut state.nations,
-        &mut state.military_units,
-        &mut state.civilian_units,
-        &state.navy,
-        &mut state.pending,
-        &mut state.continuation,
+    state.access(
+        |mut turn: ResMut<TurnState>,
+         mut map: ResMut<MapMgr>,
+         ocean: Res<Ocean>,
+         mut rng: ResMut<RngState>,
+         market: Res<TradeMarketState>,
+         technology: Res<TechnologyState>,
+         mut diplomacy: ResMut<DiplomacyState>,
+         mut nations: ResMut<Nations>,
+         mut military_units: ResMut<MilitaryUnits>,
+         mut civilian_units: ResMut<CivilianUnits>,
+         navy: Navy,
+         mut pending: ResMut<PendingWorkState>,
+         mut continuation: ResMut<TurnContinuation>| {
+            do_diplomacy(
+                &mut turn,
+                &mut map,
+                &ocean,
+                &mut rng,
+                &market,
+                &technology,
+                &mut diplomacy,
+                &mut nations,
+                &mut military_units,
+                &mut civilian_units,
+                &navy,
+                &mut pending,
+                &mut continuation,
+            )
+        },
     );
     assert_eq!(
         diplomacy_phase_result(&state.pending, &state.continuation),
@@ -1497,20 +1783,36 @@ fn colony_annex_clears_boycotted_companies_and_deports_civilians() {
         .economy
         .diplomacy_policy_by_nation[target] = Some(DiplomacyPolicy::JoinEmpire);
 
-    do_diplomacy(
-        &mut state.turn,
-        &mut state.map,
-        &state.ocean,
-        &mut state.rng,
-        &state.market,
-        &state.technology,
-        &mut state.diplomacy,
-        &mut state.nations,
-        &mut state.military_units,
-        &mut state.civilian_units,
-        &state.navy,
-        &mut state.pending,
-        &mut state.continuation,
+    state.access(
+        |mut turn: ResMut<TurnState>,
+         mut map: ResMut<MapMgr>,
+         ocean: Res<Ocean>,
+         mut rng: ResMut<RngState>,
+         market: Res<TradeMarketState>,
+         technology: Res<TechnologyState>,
+         mut diplomacy: ResMut<DiplomacyState>,
+         mut nations: ResMut<Nations>,
+         mut military_units: ResMut<MilitaryUnits>,
+         mut civilian_units: ResMut<CivilianUnits>,
+         navy: Navy,
+         mut pending: ResMut<PendingWorkState>,
+         mut continuation: ResMut<TurnContinuation>| {
+            do_diplomacy(
+                &mut turn,
+                &mut map,
+                &ocean,
+                &mut rng,
+                &market,
+                &technology,
+                &mut diplomacy,
+                &mut nations,
+                &mut military_units,
+                &mut civilian_units,
+                &navy,
+                &mut pending,
+                &mut continuation,
+            )
+        },
     );
     assert_eq!(
         diplomacy_phase_result(&state.pending, &state.continuation),
@@ -1569,20 +1871,36 @@ fn declaring_war_marks_the_target_first_port_zone_as_a_candidate() {
         .economy
         .diplomacy_policy_by_nation[nation(7)] = Some(DiplomacyPolicy::DeclareWar);
 
-    do_diplomacy(
-        &mut state.turn,
-        &mut state.map,
-        &state.ocean,
-        &mut state.rng,
-        &state.market,
-        &state.technology,
-        &mut state.diplomacy,
-        &mut state.nations,
-        &mut state.military_units,
-        &mut state.civilian_units,
-        &state.navy,
-        &mut state.pending,
-        &mut state.continuation,
+    state.access(
+        |mut turn: ResMut<TurnState>,
+         mut map: ResMut<MapMgr>,
+         ocean: Res<Ocean>,
+         mut rng: ResMut<RngState>,
+         market: Res<TradeMarketState>,
+         technology: Res<TechnologyState>,
+         mut diplomacy: ResMut<DiplomacyState>,
+         mut nations: ResMut<Nations>,
+         mut military_units: ResMut<MilitaryUnits>,
+         mut civilian_units: ResMut<CivilianUnits>,
+         navy: Navy,
+         mut pending: ResMut<PendingWorkState>,
+         mut continuation: ResMut<TurnContinuation>| {
+            do_diplomacy(
+                &mut turn,
+                &mut map,
+                &ocean,
+                &mut rng,
+                &market,
+                &technology,
+                &mut diplomacy,
+                &mut nations,
+                &mut military_units,
+                &mut civilian_units,
+                &navy,
+                &mut pending,
+                &mut continuation,
+            )
+        },
     );
     assert_eq!(
         diplomacy_phase_result(&state.pending, &state.continuation),
@@ -1611,7 +1929,7 @@ fn peace_offer_from_human_to_ai(fleet_owner: NationId) -> GameSnapshot {
     for index in 0..10 {
         state.navy.insert_ship(
             ShipId::new(index),
-            ShipState {
+            ShipRecord {
                 ship_type: ShipType::Frigate,
                 location: OceanZoneId::new(0),
                 aggression: NavalAggression::Cautious,
@@ -1632,20 +1950,36 @@ fn peace_offer_from_human_to_ai(fleet_owner: NationId) -> GameSnapshot {
 #[test]
 fn ai_accepts_peace_when_the_enemy_capitol_is_safe() {
     let mut state = peace_offer_from_human_to_ai(nation(0));
-    do_diplomacy(
-        &mut state.turn,
-        &mut state.map,
-        &state.ocean,
-        &mut state.rng,
-        &state.market,
-        &state.technology,
-        &mut state.diplomacy,
-        &mut state.nations,
-        &mut state.military_units,
-        &mut state.civilian_units,
-        &state.navy,
-        &mut state.pending,
-        &mut state.continuation,
+    state.access(
+        |mut turn: ResMut<TurnState>,
+         mut map: ResMut<MapMgr>,
+         ocean: Res<Ocean>,
+         mut rng: ResMut<RngState>,
+         market: Res<TradeMarketState>,
+         technology: Res<TechnologyState>,
+         mut diplomacy: ResMut<DiplomacyState>,
+         mut nations: ResMut<Nations>,
+         mut military_units: ResMut<MilitaryUnits>,
+         mut civilian_units: ResMut<CivilianUnits>,
+         navy: Navy,
+         mut pending: ResMut<PendingWorkState>,
+         mut continuation: ResMut<TurnContinuation>| {
+            do_diplomacy(
+                &mut turn,
+                &mut map,
+                &ocean,
+                &mut rng,
+                &market,
+                &technology,
+                &mut diplomacy,
+                &mut nations,
+                &mut military_units,
+                &mut civilian_units,
+                &navy,
+                &mut pending,
+                &mut continuation,
+            )
+        },
     );
     assert_eq!(
         diplomacy_phase_result(&state.pending, &state.continuation),
@@ -1660,20 +1994,36 @@ fn ai_accepts_peace_when_the_enemy_capitol_is_safe() {
 #[test]
 fn ai_rejects_peace_when_its_own_fleet_dominates() {
     let mut state = peace_offer_from_human_to_ai(nation(1));
-    do_diplomacy(
-        &mut state.turn,
-        &mut state.map,
-        &state.ocean,
-        &mut state.rng,
-        &state.market,
-        &state.technology,
-        &mut state.diplomacy,
-        &mut state.nations,
-        &mut state.military_units,
-        &mut state.civilian_units,
-        &state.navy,
-        &mut state.pending,
-        &mut state.continuation,
+    state.access(
+        |mut turn: ResMut<TurnState>,
+         mut map: ResMut<MapMgr>,
+         ocean: Res<Ocean>,
+         mut rng: ResMut<RngState>,
+         market: Res<TradeMarketState>,
+         technology: Res<TechnologyState>,
+         mut diplomacy: ResMut<DiplomacyState>,
+         mut nations: ResMut<Nations>,
+         mut military_units: ResMut<MilitaryUnits>,
+         mut civilian_units: ResMut<CivilianUnits>,
+         navy: Navy,
+         mut pending: ResMut<PendingWorkState>,
+         mut continuation: ResMut<TurnContinuation>| {
+            do_diplomacy(
+                &mut turn,
+                &mut map,
+                &ocean,
+                &mut rng,
+                &market,
+                &technology,
+                &mut diplomacy,
+                &mut nations,
+                &mut military_units,
+                &mut civilian_units,
+                &navy,
+                &mut pending,
+                &mut continuation,
+            )
+        },
     );
     assert_eq!(
         state.diplomacy.relationships[nation(1)][nation(0)],
@@ -1708,20 +2058,36 @@ fn ai_rejects_peace_when_the_enemy_capitol_is_threatened() {
         ),
     );
 
-    do_diplomacy(
-        &mut state.turn,
-        &mut state.map,
-        &state.ocean,
-        &mut state.rng,
-        &state.market,
-        &state.technology,
-        &mut state.diplomacy,
-        &mut state.nations,
-        &mut state.military_units,
-        &mut state.civilian_units,
-        &state.navy,
-        &mut state.pending,
-        &mut state.continuation,
+    state.access(
+        |mut turn: ResMut<TurnState>,
+         mut map: ResMut<MapMgr>,
+         ocean: Res<Ocean>,
+         mut rng: ResMut<RngState>,
+         market: Res<TradeMarketState>,
+         technology: Res<TechnologyState>,
+         mut diplomacy: ResMut<DiplomacyState>,
+         mut nations: ResMut<Nations>,
+         mut military_units: ResMut<MilitaryUnits>,
+         mut civilian_units: ResMut<CivilianUnits>,
+         navy: Navy,
+         mut pending: ResMut<PendingWorkState>,
+         mut continuation: ResMut<TurnContinuation>| {
+            do_diplomacy(
+                &mut turn,
+                &mut map,
+                &ocean,
+                &mut rng,
+                &market,
+                &technology,
+                &mut diplomacy,
+                &mut nations,
+                &mut military_units,
+                &mut civilian_units,
+                &navy,
+                &mut pending,
+                &mut continuation,
+            )
+        },
     );
     assert_eq!(
         diplomacy_phase_result(&state.pending, &state.continuation),

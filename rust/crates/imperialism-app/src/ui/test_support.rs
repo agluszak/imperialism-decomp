@@ -1,13 +1,14 @@
 pub(super) use super::retail::stub_picture;
 use crate::RetailAssetsResource;
-use bevy::ecs::change_detection::DetectChanges;
+use bevy::ecs::change_detection::{DetectChanges, Tick};
+use bevy::ecs::world::EntityRef;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyCode, KeyboardInput};
 use bevy::input_focus::FocusedInput;
-use bevy::prelude::{App, Children, Entity, World};
+use bevy::prelude::{App, Children, Entity, Resource, With, World};
 use imperialism_core::{
     BattleReports, CivilianUnits, DiplomacyState, GameSnapshot, MapMgr, MilitaryUnits, Missions,
-    Nations, Navy, Ocean, PendingWorkState, RetailCrtRng, RetailLcg, RngState, TechnologyState,
+    Nations, Ocean, Owner, PendingWorkState, RetailCrtRng, RetailLcg, RngState, TechnologyState,
     TileId, TradeMarketState, TurnContinuation, TurnOptions, TurnState,
 };
 use imperialism_formats::{LegacySaveV62, RetailAssets};
@@ -288,11 +289,11 @@ pub fn touch_game(world: &mut World) {
 
 /// When each part of the running game last changed, apart from the random
 /// streams, which the worker animations draw on.
-pub fn game_ticks(world: &World) -> [bevy::ecs::change_detection::Tick; 14] {
-    fn tick<T: bevy::prelude::Resource>(world: &World) -> bevy::ecs::change_detection::Tick {
+pub fn game_ticks(world: &mut World) -> ([Tick; 13], Vec<Tick>) {
+    fn tick<T: Resource>(world: &World) -> Tick {
         world.resource_ref::<T>().last_changed()
     }
-    [
+    let resources = [
         tick::<TurnState>(world),
         tick::<MapMgr>(world),
         tick::<Ocean>(world),
@@ -302,10 +303,21 @@ pub fn game_ticks(world: &World) -> [bevy::ecs::change_detection::Tick; 14] {
         tick::<Nations>(world),
         tick::<MilitaryUnits>(world),
         tick::<CivilianUnits>(world),
-        tick::<Navy>(world),
         tick::<Missions>(world),
         tick::<PendingWorkState>(world),
         tick::<BattleReports>(world),
         tick::<TurnContinuation>(world),
-    ]
+    ];
+    let objects = world
+        .query_filtered::<EntityRef, With<Owner>>()
+        .iter(world)
+        .flat_map(|object| {
+            let components = object.archetype().components();
+            components
+                .iter()
+                .filter_map(|&id| Some(object.get_change_ticks_by_id(id)?.changed))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    (resources, objects)
 }

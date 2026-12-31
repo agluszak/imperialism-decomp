@@ -14,3 +14,6 @@ imperialism-formats = { path = "../imperialism-formats" }
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 tempfile = "3"
+
+[dev-dependencies]
+bevy_ecs.workspace = true

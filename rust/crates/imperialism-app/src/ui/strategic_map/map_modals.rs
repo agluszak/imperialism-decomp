@@ -255,7 +255,7 @@ fn show_engineer_order(
     technology: Res<TechnologyState>,
     nations: Res<Nations>,
     civilian_units: Res<CivilianUnits>,
-    navy: Res<Navy>,
+    navy: Navy,
     mut commands: Commands,
     assets: Res<crate::RetailAssetsResource>,
     mut audio: RetailAudioAssets,
@@ -300,7 +300,7 @@ fn bind_engineer_dialog(
     diplomacy: Res<DiplomacyState>,
     nations: Res<Nations>,
     civilian_units: Res<CivilianUnits>,
-    navy: Res<Navy>,
+    navy: Navy,
 ) {
     let scene = scenes.of(root);
 
@@ -574,7 +574,7 @@ fn show_purchase(
     ocean: Res<Ocean>,
     nations: Res<Nations>,
     civilian_units: Res<CivilianUnits>,
-    navy: Res<Navy>,
+    navy: Navy,
     mut commands: Commands,
     mut audio: RetailAudioAssets,
 ) {
@@ -763,7 +763,7 @@ fn bind_fleet_report(
     map: Res<MapMgr>,
     ocean: Res<Ocean>,
     nations: Res<Nations>,
-    navy: Res<Navy>,
+    navy: Navy,
 ) {
     let Some(model) = fleet_report_model(kind, &turn, &map, &ocean, &nations, &navy) else {
         commands.entity(root).try_despawn();
@@ -1205,7 +1205,7 @@ fn invasion_marker_uses_the_beachhead_report_and_target_city() -> anyhow::Result
     let ship = parts.object_ids.ship();
     parts.navy.insert_ship(
         ship,
-        ShipState {
+        ShipRecord {
             ship_type: ShipType::Frigate,
             location: zone,
             aggression: NavalAggression::Balanced,
@@ -1223,7 +1223,7 @@ fn invasion_marker_uses_the_beachhead_report_and_target_city() -> anyhow::Result
         .navy
         .insert_task_force(
             force,
-            TaskForceState::from_parts(
+            TaskForceRecord::from_parts(
                 NavalAggression::Balanced,
                 TaskForceOrder::Marines,
                 TaskForceTarget::Province(target),

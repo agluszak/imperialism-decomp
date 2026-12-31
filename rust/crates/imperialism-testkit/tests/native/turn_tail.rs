@@ -1,6 +1,7 @@
 //! Native transition differentials for the non-military turn tail.
 
 use super::NationCase;
+use bevy_ecs::prelude::{Res, ResMut};
 use imperialism_core::*;
 
 native!(great_power_pressure_human_debt, |state, (): ()| {
@@ -35,42 +36,66 @@ native!(season_advance_clears_status_flags, |state, (): ()| {
 });
 
 native!(turn_alerts_skip_first_economic_turn, |state, (): ()| {
-    !show_turn_alerts(
-        true,
-        &mut state.turn,
-        &state.map,
-        &state.ocean,
-        &state.technology,
-        &state.diplomacy,
-        &state.nations,
-        &state.military_units,
-        &state.navy,
-    )
-    .is_empty()
+    !state
+        .access(
+            |mut turn: ResMut<TurnState>,
+             map: Res<MapMgr>,
+             ocean: Res<Ocean>,
+             technology: Res<TechnologyState>,
+             diplomacy: Res<DiplomacyState>,
+             nations: Res<Nations>,
+             military_units: Res<MilitaryUnits>,
+             navy: Navy| {
+                show_turn_alerts(
+                    true,
+                    &mut turn,
+                    &map,
+                    &ocean,
+                    &technology,
+                    &diplomacy,
+                    &nations,
+                    &military_units,
+                    &navy,
+                )
+            },
+        )
+        .is_empty()
 });
 
 native!(turn_alerts_later_turn, |state, (): ()| {
-    show_turn_alerts(
-        true,
-        &mut state.turn,
-        &state.map,
-        &state.ocean,
-        &state.technology,
-        &state.diplomacy,
-        &state.nations,
-        &state.military_units,
-        &state.navy,
-    )
-    .into_iter()
-    .map(|alert| match alert {
-        TurnAlert::LandCapitolThreatened => 0x29,
-        TurnAlert::NavalCapitolThreatened => 0x2b,
-        TurnAlert::Treasury { prompt_code } => prompt_code,
-        TurnAlert::CommodityShortage => 0x47,
-        TurnAlert::TransportShortage => 0x23,
-        TurnAlert::Starvation => 0x21,
-    })
-    .collect::<Vec<i16>>()
+    state
+        .access(
+            |mut turn: ResMut<TurnState>,
+             map: Res<MapMgr>,
+             ocean: Res<Ocean>,
+             technology: Res<TechnologyState>,
+             diplomacy: Res<DiplomacyState>,
+             nations: Res<Nations>,
+             military_units: Res<MilitaryUnits>,
+             navy: Navy| {
+                show_turn_alerts(
+                    true,
+                    &mut turn,
+                    &map,
+                    &ocean,
+                    &technology,
+                    &diplomacy,
+                    &nations,
+                    &military_units,
+                    &navy,
+                )
+            },
+        )
+        .into_iter()
+        .map(|alert| match alert {
+            TurnAlert::LandCapitolThreatened => 0x29,
+            TurnAlert::NavalCapitolThreatened => 0x2b,
+            TurnAlert::Treasury { prompt_code } => prompt_code,
+            TurnAlert::CommodityShortage => 0x47,
+            TurnAlert::TransportShortage => 0x23,
+            TurnAlert::Starvation => 0x21,
+        })
+        .collect::<Vec<i16>>()
 });
 
 native!(diplomacy_offer_gate, |state, (): ()| {
@@ -82,14 +107,24 @@ native!(quarter_gate_off_decade, |state, (): ()| {
 });
 
 native!(return_to_map_clears_notice_queues, |state, (): ()| {
-    return_to_map(
-        &mut state.turn,
-        &mut state.map,
-        &state.ocean,
-        &state.nations,
-        &state.navy,
-        &mut state.news,
-        &mut state.pending,
+    state.access(
+        |mut turn: ResMut<TurnState>,
+         mut map: ResMut<MapMgr>,
+         ocean: Res<Ocean>,
+         nations: Res<Nations>,
+         navy: Navy,
+         mut news: ResMut<NewsState>,
+         mut pending: ResMut<PendingWorkState>| {
+            return_to_map(
+                &mut turn,
+                &mut map,
+                &ocean,
+                &nations,
+                &navy,
+                &mut news,
+                &mut pending,
+            )
+        },
     );
 });
 

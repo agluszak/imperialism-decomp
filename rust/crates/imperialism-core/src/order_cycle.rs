@@ -7,7 +7,6 @@ use crate::civilian_work::{
     activate_civilian_selection, reset_civilian_cycle, take_civilian_completion,
 };
 use crate::diplomacy::remember_overlay_anchors;
-use crate::military::task_force;
 use crate::military_phase::nation_is_eligible_for_optional_phase;
 use crate::navy_orders::map_action::focus_navy_zone;
 use crate::navy_orders::player::next_navy_order_zone;
@@ -79,11 +78,14 @@ pub fn enter_terrain_map(world: &mut World) -> StrategicCycle {
     });
     // A loaded game has the roster but no map cursor. Reclaim the player's
     // temporary ships even when no presentation selection survived.
-    for id in world.resource::<Navy>().task_force_ids() {
-        let force = &world.resource::<Navy>()[id];
-        if force.nation == nation && force.order == TaskForceOrder::None {
-            free_task_force(id, world);
-        }
+    let temporary = world.access(|navy: Navy| {
+        navy.task_forces()
+            .filter(|(_, force)| force.nation == nation && force.order == TaskForceOrder::None)
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>()
+    });
+    for force in temporary {
+        free_task_force(force, world);
     }
     let selection = cycle_strategic_selection(StrategicSelection::None, world);
     world.access(|map: Res<MapMgr>, mut nations: ResMut<Nations>| {
@@ -102,7 +104,7 @@ pub(crate) fn cycle_strategic_selection(
 
     let nation = world.resource::<TurnState>().active_nation;
     let navy_cursor = from.navy().and_then(|focus| {
-        let zone = world.access(|navy: Res<Navy>| focus.zone(&navy))?;
+        let zone = world.access(|navy: Navy| focus.zone(&navy))?;
         release_navy_focus(focus, world);
         // The walk follows prevZone. A null predecessor starts at the head.
         (zone.get() != 0).then_some(zone)
@@ -203,16 +205,18 @@ fn cycle_army_province(
 /// that already has orders must stay in the queue when its focus changes.
 pub(crate) fn release_navy_focus(focus: NavyFocus, world: &mut World) {
     if let Some(id) = focus.force()
-        && let Some(force) = task_force(id, world.resource::<Navy>())
-        && force.nation == world.resource::<TurnState>().active_nation
-        && force.order == TaskForceOrder::None
+        && world.access(|turn: Res<TurnState>, navy: Navy| {
+            navy.find_task_force(id).is_some_and(|force| {
+                force.nation == turn.active_nation && force.order == TaskForceOrder::None
+            })
+        })
     {
         free_task_force(id, world);
     }
 }
 
 fn cycle_navy(after: Option<OceanZoneId>, world: &mut World) -> StrategicSelection {
-    match world.access(|turn: Res<TurnState>, ocean: Res<Ocean>, navy: Res<Navy>| {
+    match world.access(|turn: Res<TurnState>, ocean: Res<Ocean>, navy: Navy| {
         next_navy_order_zone(turn.active_nation, after, &ocean, &navy)
     }) {
         Some(zone) => StrategicSelection::Navy(Some(focus_navy_zone(zone, world))),
@@ -247,7 +251,7 @@ mod tests {
     use crate::civilian_work::{
         civilian_chain_head_on_tile, insert_civilian_unit, set_civilian_idle_order,
     };
-    use crate::military::{insert_ship, task_force};
+    use crate::military::insert_ship;
     use crate::navy_orders::player::{drop_task_force_ships, submit_navy_order};
     use crate::order_cycle::{cycle_strategic_selection, enter_terrain_map};
     use crate::territory::set_country_status;
@@ -441,7 +445,7 @@ mod tests {
         let nation = game.turn.active_nation;
         game.run(|world| {
             insert_ship(
-                ShipState {
+                ShipRecord {
                     ship_type: ShipType::Frigate,
                     location: zone,
                     aggression: NavalAggression::Balanced,
@@ -466,7 +470,7 @@ mod tests {
         let original = high.navy_force().unwrap();
         assert_eq!(game.navy.task_force_of_ship(second), Some(original));
         let (low, _) = game.run(|world| cycle_strategic_selection(high, world));
-        assert!(task_force(original, &game.navy).is_none());
+        assert!(!game.navy.task_forces().any(|(id, _)| id == original));
         assert_eq!(game.navy.task_force_of_ship(second), None);
         assert_eq!(
             game.navy.task_force_of_ship(first),
@@ -479,10 +483,7 @@ mod tests {
         assert!(game.run(|world| submit_navy_order(committed, NavyOrder::Patrol, world)));
         let (next, _) = game.run(|world| cycle_strategic_selection(wrapped, world));
         assert_eq!(game.navy.task_force_of_ship(second), Some(committed));
-        assert_eq!(
-            task_force(committed, &game.navy).unwrap().order,
-            TaskForceOrder::Patrol
-        );
+        assert_eq!(game.navy[committed].order, TaskForceOrder::Patrol);
         let remaining = next.navy_force().unwrap();
         assert_eq!(game.navy.task_force_of_ship(first), Some(remaining));
         game.run(|world| drop_task_force_ships(remaining, true, world));
@@ -562,7 +563,8 @@ mod tests {
             .navy_force()
             .expect("free ship joined the selected force");
         assert_eq!(game.navy.task_force_of_ship(ship), Some(force));
-        assert_eq!(next.navy().unwrap().zone(&game.navy), Some(zone));
+        let focus = next.navy().unwrap();
+        assert_eq!(game.read(|navy: crate::Navy| focus.zone(&navy)), Some(zone));
         assert!(!Navy(Some(NavyFocus::Zone(zone))).has_target());
     }
 }

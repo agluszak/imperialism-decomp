@@ -365,7 +365,7 @@ fn assigned_navy_readiness(
     let far_distances = far.map(|zone| zone_hop_distances_from(zone, ocean));
     let mut vector = NavyPriorityTable::default();
     for &id in navy.ships.keys() {
-        let Some(ship) = crate::military::ship(id, navy_state) else {
+        let Some(ship) = navy_state.find_ship(id) else {
             continue;
         };
         let near_ok = match &near_distances {
@@ -410,7 +410,7 @@ fn hostile_navy_similarity(
 
 pub(crate) fn navy_zone_similarity_score(
     zone: OceanZoneId,
-    matches: impl Fn(&ShipState) -> bool,
+    matches: impl Fn(Ship<'_>) -> bool,
     technology: &TechnologyState,
     navy: &Navy,
 ) -> f32 {
@@ -423,13 +423,13 @@ pub(crate) fn navy_zone_similarity_score(
 }
 
 fn navy_vector(
-    matches: impl Fn(&ShipState) -> bool,
+    matches: impl Fn(Ship<'_>) -> bool,
     technology: &TechnologyState,
     navy: &Navy,
 ) -> NavyPriorityTable<f32> {
     let mut vector = NavyPriorityTable::default();
     let baselines = navy_category_baselines(&technology.industry_enabled_by_slot);
-    for (_, ship) in navy.ships().filter(|(_, ship)| matches(ship)) {
+    for (_, ship) in navy.ships().filter(|&(_, ship)| matches(ship)) {
         accumulate_ship_categories(ship, &mut vector, &baselines, 1.0);
     }
     vector
@@ -454,6 +454,7 @@ mod tests {
     use super::*;
     use crate::military::insert_ship;
     use crate::test_support::game_state;
+    use bevy_ecs::prelude::{Res, ResMut};
 
     #[test]
     fn port_defense_excludes_damaged_ships_and_ships_at_sea() {
@@ -476,15 +477,22 @@ mod tests {
             state.run(|world| insert_ship(frigate(owner, port, NavalAggression::Cautious), world));
         state.navy[damaged].strength -= 1;
         assert_eq!(
-            port_defense_score(
-                NationId::new(0),
-                port,
-                &state.map,
-                &state.ocean,
-                &state.technology,
-                &state.diplomacy,
-                &state.nations,
-                &state.navy
+            state.read(
+                |map: Res<MapMgr>,
+                 ocean: Res<Ocean>,
+                 technology: Res<TechnologyState>,
+                 diplomacy: Res<DiplomacyState>,
+                 nations: Res<Nations>,
+                 navy: Navy| port_defense_score(
+                    NationId::new(0),
+                    port,
+                    &map,
+                    &ocean,
+                    &technology,
+                    &diplomacy,
+                    &nations,
+                    &navy
+                )
             ),
             176.6
         );
@@ -498,7 +506,7 @@ mod tests {
         state.ocean.zones = vec![ZoneKind::Zone(zone(Vec::new()))];
         state.navy.insert_ship(
             ShipId::new(0),
-            ShipState {
+            ShipRecord {
                 ship_type: ShipType::Frigate,
                 location: OceanZoneId::new(0),
                 aggression: NavalAggression::Cautious,
@@ -531,17 +539,29 @@ mod tests {
             },
         );
 
-        reassess_navy_mission(
-            mission,
-            &state.turn,
-            &state.map,
-            &state.ocean,
-            &state.technology,
-            &state.diplomacy,
-            &state.nations,
-            &state.military_units,
-            &state.navy,
-            &mut state.missions,
+        state.access(
+            |turn: Res<TurnState>,
+             map: Res<MapMgr>,
+             ocean: Res<Ocean>,
+             technology: Res<TechnologyState>,
+             diplomacy: Res<DiplomacyState>,
+             nations: Res<Nations>,
+             military_units: Res<MilitaryUnits>,
+             navy: Navy,
+             mut missions: ResMut<Missions>| {
+                reassess_navy_mission(
+                    mission,
+                    &turn,
+                    &map,
+                    &ocean,
+                    &technology,
+                    &diplomacy,
+                    &nations,
+                    &military_units,
+                    &navy,
+                    &mut missions,
+                )
+            },
         );
 
         let MissionData::ControlSeaZone(navy) = &state.missions[&mission].data else {
@@ -560,7 +580,7 @@ mod tests {
         state.ocean.zones = vec![ZoneKind::Zone(zone(Vec::new()))];
         state.navy.insert_ship(
             ShipId::new(0),
-            ShipState {
+            ShipRecord {
                 ship_type: ShipType::Frigate,
                 location: OceanZoneId::new(0),
                 aggression: NavalAggression::Cautious,
@@ -593,17 +613,29 @@ mod tests {
             },
         );
 
-        reassess_navy_mission(
-            mission,
-            &state.turn,
-            &state.map,
-            &state.ocean,
-            &state.technology,
-            &state.diplomacy,
-            &state.nations,
-            &state.military_units,
-            &state.navy,
-            &mut state.missions,
+        state.access(
+            |turn: Res<TurnState>,
+             map: Res<MapMgr>,
+             ocean: Res<Ocean>,
+             technology: Res<TechnologyState>,
+             diplomacy: Res<DiplomacyState>,
+             nations: Res<Nations>,
+             military_units: Res<MilitaryUnits>,
+             navy: Navy,
+             mut missions: ResMut<Missions>| {
+                reassess_navy_mission(
+                    mission,
+                    &turn,
+                    &map,
+                    &ocean,
+                    &technology,
+                    &diplomacy,
+                    &nations,
+                    &military_units,
+                    &navy,
+                    &mut missions,
+                )
+            },
         );
 
         let MissionData::ControlSeaZone(navy) = &state.missions[&mission].data else {

@@ -4,8 +4,7 @@ use super::widgets::set_control_visible;
 use super::window::{bind_dialog_choice, bind_modal_keys, open_dialog};
 use crate::AppState;
 use bevy::prelude::*;
-use bevy::ui::InteractionDisabled;
-use bevy::ui::UiSystems;
+use bevy::ui::{InteractionDisabled, UiSystems};
 use bevy::ui_widgets::{
     Activate, Button, ControlOrientation, ScrollArea, Scrollbar, ScrollbarThumb,
 };

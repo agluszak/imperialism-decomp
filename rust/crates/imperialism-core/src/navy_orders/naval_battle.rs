@@ -167,7 +167,7 @@ impl NavyBattle {
         player: Option<NationId>,
         rng: &mut RetailCrtRng,
     ) -> Self {
-        let forces = EnumMap::from_array(forces.map(|force| &navy[force]));
+        let forces = EnumMap::from_array(forces.map(|force| navy.task_force(force)));
         let mut units = Vec::new();
         let mut sides = EnumMap::<BattleSide, _>::from_fn(|side| {
             let nation = forces[side].nation;
@@ -183,7 +183,7 @@ impl NavyBattle {
         });
         for (side, force) in forces {
             for (ship_id, _) in force.ships() {
-                let ship = &navy[ship_id];
+                let ship = navy.ship(ship_id);
                 let unit_type = UNIT_TYPE_BY_SHIP_TYPE[usize::from(ship.ship_type.retail())];
                 if unit_type < 0 {
                     continue;
@@ -793,15 +793,20 @@ impl NavyBattle {
     }
 
     pub(super) fn commit_outcome(&self, pending: &PendingNavalBattle, world: &mut World) {
-        for unit in &self.units {
-            if let Some(ship) = world.resource_mut::<Navy>().ship_mut(unit.ship) {
-                ship.strength = unit.strength.clamp(0, i32::from(i16::MAX)) as i16;
+        let forces = [pending.attacker, pending.defender];
+        world.access(|mut navy: NavyMut| {
+            for unit in &self.units {
+                if let Some(mut ship) = navy.find_ship_mut(unit.ship) {
+                    ship.strength.0 = unit.strength.clamp(0, i32::from(i16::MAX)) as i16;
+                }
             }
-        }
-        for force in [pending.attacker, pending.defender] {
-            if let Some(force_state) = world.resource_mut::<Navy>().task_force_mut(force) {
-                *force_state.defeated = true;
+            for force in forces {
+                if let Some(mut force) = navy.find_task_force_mut(force) {
+                    force.defeated.0 = true;
+                }
             }
+        });
+        for force in forces {
             prune_sunk_force_ships(force, world);
         }
     }
@@ -856,7 +861,7 @@ pub fn synchronize_navy_battle(options: TurnOptions, world: &mut World) -> Optio
     let winner = world.access(
         |turn: Res<TurnState>,
          mut rng: ResMut<RngState>,
-         navy: Res<Navy>,
+         navy: Navy,
          mut continuation: ResMut<TurnContinuation>| {
             let TurnContinuation::NavalBattle(orders) = &mut *continuation else {
                 return None;
@@ -893,7 +898,7 @@ pub fn apply_navy_action(
     let (winner, damaged_tiles) = world.access(
         |turn: Res<TurnState>,
          mut rng: ResMut<RngState>,
-         navy: Res<Navy>,
+         navy: Navy,
          mut continuation: ResMut<TurnContinuation>| {
             let TurnContinuation::NavalBattle(orders) = &mut *continuation else {
                 return Err(NavyActionRejection::NoLiveBattle);
@@ -1424,7 +1429,9 @@ mod tests {
             opposing_forces(&mut state, player, NationId::new(1), OceanZoneId::new(0));
         state.navy[target].strength = 1;
         let mut orders = NavyOrdersContinuation::player_encounter(attacker, defender);
-        orders.start_battle(&state.navy, Some(player), &mut state.rng.crt_rand);
+        state.access(|mut rng: ResMut<RngState>, navy: Navy| {
+            orders.start_battle(&navy, Some(player), &mut rng.crt_rand);
+        });
         // Frigate attacker deployment rows fall outside the retail board.
         // Start from an already deployed tactical position for live input.
         let battle = orders.navy_battle.as_mut().unwrap();
@@ -1458,8 +1465,8 @@ mod tests {
             .expect("ship sank");
         assert_eq!(result.winner, Some(player));
         assert_eq!(result.stop, crate::TurnStop::PlayerOrders);
-        assert!(crate::military::ship(target, &state.navy).is_none());
-        assert!(crate::military::ship(ship, &state.navy).is_some());
+        assert!(!state.navy.ships().any(|(id, _)| id == target));
+        assert!(state.navy.ships().any(|(id, _)| id == ship));
         assert!(pending_naval_battle(&state.continuation).is_none());
     }
 

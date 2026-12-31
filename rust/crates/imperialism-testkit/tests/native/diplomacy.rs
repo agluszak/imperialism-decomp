@@ -1,6 +1,7 @@
 //! Native transition differentials for diplomacy grants and aid.
 
 use super::NationCase;
+use bevy_ecs::prelude::{Res, ResMut};
 use imperialism_core::*;
 use serde::Deserialize;
 
@@ -78,20 +79,36 @@ native!(
         second_turn_diplomacy_phase
     ],
     |state, (): ()| {
-        do_diplomacy(
-            &mut state.turn,
-            &mut state.map,
-            &state.ocean,
-            &mut state.rng,
-            &state.market,
-            &state.technology,
-            &mut state.diplomacy,
-            &mut state.nations,
-            &mut state.military_units,
-            &mut state.civilian_units,
-            &state.navy,
-            &mut state.pending,
-            &mut state.continuation,
+        state.access(
+            |mut turn: ResMut<TurnState>,
+             mut map: ResMut<MapMgr>,
+             ocean: Res<Ocean>,
+             mut rng: ResMut<RngState>,
+             market: Res<TradeMarketState>,
+             technology: Res<TechnologyState>,
+             mut diplomacy: ResMut<DiplomacyState>,
+             mut nations: ResMut<Nations>,
+             mut military_units: ResMut<MilitaryUnits>,
+             mut civilian_units: ResMut<CivilianUnits>,
+             navy: Navy,
+             mut pending: ResMut<PendingWorkState>,
+             mut continuation: ResMut<TurnContinuation>| {
+                do_diplomacy(
+                    &mut turn,
+                    &mut map,
+                    &ocean,
+                    &mut rng,
+                    &market,
+                    &technology,
+                    &mut diplomacy,
+                    &mut nations,
+                    &mut military_units,
+                    &mut civilian_units,
+                    &navy,
+                    &mut pending,
+                    &mut continuation,
+                )
+            },
         );
         diplomacy_phase_result(&state.pending, &state.continuation)
     }

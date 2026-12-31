@@ -122,7 +122,7 @@ impl Plugin for NavalBattlePlugin {
 fn synchronize_interactive_navy_battle(
     mut commands: Commands,
     nations: Res<Nations>,
-    navy: Res<Navy>,
+    navy: Navy,
     continuation: Res<TurnContinuation>,
     mut field: Single<&mut NavalBattlefield>,
     mut captions: Query<&mut Text>,
@@ -519,8 +519,12 @@ fn scroll_naval_battle(
 }
 
 fn navy_battle_caption(battle: &PendingNavalBattle, nations: &Nations, navy: &Navy) -> String {
-    let attacker_nation = task_force(battle.attacker, navy).map(|force| force.nation);
-    let defender_nation = task_force(battle.defender, navy).map(|force| force.nation);
+    let attacker_nation = navy
+        .find_task_force(battle.attacker)
+        .map(|force| force.nation);
+    let defender_nation = navy
+        .find_task_force(battle.defender)
+        .map(|force| force.nation);
     let attacker = attacker_nation
         .and_then(|nation| nations.display_name(nation))
         .unwrap_or("");
@@ -583,7 +587,7 @@ mod tests {
         let defender_force = parts.object_ids.task_force();
         parts.navy.insert_ship(
             attacker_ship,
-            ShipState {
+            ShipRecord {
                 ship_type: ShipType::Frigate,
                 location,
                 aggression: NavalAggression::Balanced,
@@ -596,7 +600,7 @@ mod tests {
         );
         parts.navy.insert_ship(
             defender_ship,
-            ShipState {
+            ShipRecord {
                 ship_type: ShipType::Frigate,
                 location,
                 aggression: NavalAggression::Balanced,
@@ -611,7 +615,7 @@ mod tests {
             .navy
             .insert_task_force(
                 attacker_force,
-                TaskForceState::from_parts(
+                TaskForceRecord::from_parts(
                     NavalAggression::Balanced,
                     TaskForceOrder::Patrol,
                     TaskForceTarget::None,
@@ -629,7 +633,7 @@ mod tests {
             .navy
             .insert_task_force(
                 defender_force,
-                TaskForceState::from_parts(
+                TaskForceRecord::from_parts(
                     NavalAggression::Balanced,
                     TaskForceOrder::Blockade,
                     TaskForceTarget::None,
@@ -855,7 +859,9 @@ mod tests {
         let expected_caption = {
             let session = GameSnapshot::capture(app.world());
             let pending = pending_naval_battle(&session.continuation).expect("pending encounter");
-            navy_battle_caption(pending, &session.nations, &session.navy)
+            session.read(|nations: Res<Nations>, navy: Navy| {
+                navy_battle_caption(pending, &nations, &navy)
+            })
         };
         assert_eq!(caption(&mut app), expected_caption);
     }
@@ -884,7 +890,7 @@ mod tests {
         assert!(!guides.is_empty());
         test_support::touch_game(app.world_mut());
         app.update();
-        let tick = test_support::game_ticks(app.world());
+        let tick = test_support::game_ticks(app.world_mut());
         let cursor = |x| RelativeCursorPosition {
             cursor_over: true,
             normalized: Some(Vec2::new(x, -0.499)),
@@ -896,7 +902,7 @@ mod tests {
         app.update();
         let top = px(-origin + TACTICAL_TILE_ROW_HEIGHT_PX);
         assert_eq!(app.world().get::<Node>(surface).unwrap().top, top);
-        assert_eq!(test_support::game_ticks(app.world()), tick);
+        assert_eq!(test_support::game_ticks(app.world_mut()), tick);
         app.world_mut()
             .entity_mut(dialog)
             .insert(RelativeCursorPosition::default());
@@ -1153,7 +1159,7 @@ mod tests {
             .selected_reachable_tiles()
             .next()
             .unwrap();
-        let tick = test_support::game_ticks(app.world());
+        let tick = test_support::game_ticks(app.world_mut());
         let modal = app.world_mut().spawn(crate::ui::window::ModalWindow).id();
         app.world_mut()
             .entity_mut(dialog)
@@ -1167,7 +1173,7 @@ mod tests {
             app.world_mut().trigger(Activate { entity });
         }
         app.update();
-        assert_eq!(test_support::game_ticks(app.world()), tick);
+        assert_eq!(test_support::game_ticks(app.world_mut()), tick);
         assert_eq!(app.world().get::<Node>(surface).unwrap().top, px(-origin));
 
         app.world_mut().despawn(modal);

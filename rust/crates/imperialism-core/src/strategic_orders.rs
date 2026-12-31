@@ -247,7 +247,7 @@ pub fn recall_fleet(
     force: TaskForceId,
     world: &mut World,
 ) -> StrategicSelection {
-    let zone = world.access(|navy: Res<Navy>| NavyFocus::Force(force).zone(&navy));
+    let zone = world.access(|navy: Navy| NavyFocus::Force(force).zone(&navy));
     cancel_task_force(force, world);
     change_strategic_selection(
         selection,
@@ -278,7 +278,7 @@ pub fn wake_civilians(selection: StrategicSelection, world: &mut World) -> Optio
 
 /// Cancel every fleet. A selected one leaves its zone selected.
 pub fn free_player_ships(selection: StrategicSelection, world: &mut World) -> StrategicSelection {
-    let next = world.access(|navy: Res<Navy>| match selection.navy() {
+    let next = world.access(|navy: Navy| match selection.navy() {
         Some(focus @ NavyFocus::Force(_)) => {
             StrategicSelection::Navy(focus.zone(&navy).map(NavyFocus::Zone))
         }
@@ -292,7 +292,7 @@ pub fn free_player_ships(selection: StrategicSelection, world: &mut World) -> St
 mod tests {
     use super::*;
     use crate::civilian_work::insert_civilian_unit;
-    use crate::military::{insert_ship, task_force};
+    use crate::military::insert_ship;
     use crate::test_support::{game_state, push_unit, seed_province};
     use StrategicSelection::{Army, Civilian, Navy};
 
@@ -334,7 +334,7 @@ mod tests {
         game.ocean.zones.push(ZoneKind::Zone(Zone::default()));
         let ship = game.run(|world| {
             insert_ship(
-                ShipState {
+                ShipRecord {
                     ship_type: ShipType::Frigate,
                     location: zone,
                     aggression: NavalAggression::Balanced,
@@ -357,7 +357,7 @@ mod tests {
             game.run(|world| select_army(fleet, province, world)),
             Army(province)
         );
-        assert!(task_force(force, &game.navy).is_none());
+        assert!(!game.navy.task_forces().any(|(id, _)| id == force));
 
         let (fleet, _) = game
             .run(|world| select_roster_ship(Army(province), ship, world))

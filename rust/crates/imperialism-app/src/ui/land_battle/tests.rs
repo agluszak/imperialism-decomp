@@ -867,14 +867,14 @@ fn click_hex(app: &mut App, destination: TacticalHex) {
     // The defender can deploy beyond the right edge of the opening view.
     // An off-field hit must not issue an order. Pan to the hex before clicking it.
     if !(0..BATTLEFIELD_WIDTH_PX).contains(&cell(&map).x) {
-        let tick = test_support::game_ticks(app.world());
+        let tick = test_support::game_ticks(app.world_mut());
         app.world_mut()
             .trigger(crate::ui::tactical_viewport::click_at_pixel(
                 field,
                 cell(&map),
             ));
         app.world_mut().flush();
-        assert_eq!(test_support::game_ticks(app.world()), tick);
+        assert_eq!(test_support::game_ticks(app.world_mut()), tick);
         map.center_on(destination.row(), destination.column());
         app.world_mut()
             .get_mut::<LandBattlefield>(field)
@@ -1430,7 +1430,7 @@ fn retreat_modal_blocks_background_input_until_cancelled() -> anyhow::Result<()>
             cursor_over: true,
             normalized: Some(Vec2::new(-0.499, 0.0)),
         });
-    let tick = test_support::game_ticks(app.world());
+    let tick = test_support::game_ticks(app.world_mut());
     click_hex(&mut app, selected);
     for entity in [done, auto, target, help, retreat] {
         app.world_mut().trigger(Activate { entity });
@@ -1443,7 +1443,7 @@ fn retreat_modal_blocks_background_input_until_cancelled() -> anyhow::Result<()>
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
             .reset_all();
-        assert_eq!(test_support::game_ticks(app.world()), tick, "{key:?}");
+        assert_eq!(test_support::game_ticks(app.world_mut()), tick, "{key:?}");
         assert_eq!(
             app.world()
                 .get::<LandBattlefield>(field)

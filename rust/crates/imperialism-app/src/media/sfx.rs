@@ -3,9 +3,8 @@
 //! `TSoundPlayer::PlayLocalizedSound` rotates six DirectSound channels. A missing
 //! resource advances the cursor without interrupting the previous sound.
 
-use crate::AppState;
-use crate::RetailAssetsResource;
 use crate::ui::GamePreferences;
+use crate::{AppState, RetailAssetsResource};
 use bevy::audio::{
     AudioPlayer, AudioSink, AudioSinkPlayback, AudioSource, PlaybackSettings, Volume,
 };

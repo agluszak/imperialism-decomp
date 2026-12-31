@@ -1,6 +1,7 @@
 //! Army toolbar and province orders.
 
 use super::province_index;
+use bevy_ecs::prelude::{Res, ResMut};
 use imperialism_core::*;
 use serde::{Deserialize, Serialize};
 
@@ -150,16 +151,27 @@ native!(army_click_friendly, |state, case: ArmyTargetCase| {
 
 native!(army_click_hostile, |state, case: ArmyTargetCase| {
     assert_eq!(
-        issue_army_hostile_order(
-            state.turn.active_nation,
-            case.province,
-            case.target,
-            &state.turn,
-            &mut state.map,
-            &state.diplomacy,
-            &mut state.military_units,
-            &state.navy
-        ),
+        {
+            let arg0 = state.turn.active_nation;
+            state.access(
+                |turn: Res<TurnState>,
+                 mut map: ResMut<MapMgr>,
+                 diplomacy: Res<DiplomacyState>,
+                 mut military_units: ResMut<MilitaryUnits>,
+                 navy: Navy| {
+                    issue_army_hostile_order(
+                        arg0,
+                        case.province,
+                        case.target,
+                        &turn,
+                        &mut map,
+                        &diplomacy,
+                        &mut military_units,
+                        &navy,
+                    )
+                },
+            )
+        },
         ArmyOrderIssue::Issued
     );
     ArmySelectionResult {

@@ -477,7 +477,7 @@ pub fn answer(
                  diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
                  military_units: Res<MilitaryUnits>,
-                 navy: Res<Navy>| {
+                 navy: Navy| {
                     show_turn_alerts(
                         options.alerts,
                         &mut turn,
@@ -525,7 +525,7 @@ pub fn answer(
              mut nations: ResMut<Nations>,
              mut military_units: ResMut<MilitaryUnits>,
              mut civilian_units: ResMut<CivilianUnits>,
-             navy: Res<Navy>,
+             navy: Navy,
              mut pending: ResMut<PendingWorkState>,
              mut continuation: ResMut<TurnContinuation>| {
                 resolve_diplomacy_prompt(
@@ -603,7 +603,7 @@ pub fn answer(
                  mut rng: ResMut<RngState>,
                  nations: Res<Nations>,
                  mut civilian_units: ResMut<CivilianUnits>,
-                 navy: Res<Navy>,
+                 navy: Navy,
                  mut news: ResMut<NewsState>,
                  mut pending: ResMut<PendingWorkState>,
                  mut continuation: ResMut<TurnContinuation>| {
@@ -846,7 +846,7 @@ pub fn advance_turn(options: TurnOptions, world: &mut World) -> TurnStop {
                      mut nations: ResMut<Nations>,
                      mut military_units: ResMut<MilitaryUnits>,
                      mut civilian_units: ResMut<CivilianUnits>,
-                     navy: Res<Navy>,
+                     navy: Navy,
                      mut pending: ResMut<PendingWorkState>,
                      mut continuation_state: ResMut<TurnContinuation>| {
                         turn.phase = PhaseCode::TRADE;
@@ -1006,7 +1006,7 @@ pub fn advance_turn(options: TurnOptions, world: &mut World) -> TurnStop {
                      technology: Res<TechnologyState>,
                      diplomacy: Res<DiplomacyState>,
                      mut nations: ResMut<Nations>,
-                     navy: Res<Navy>,
+                     navy: Navy,
                      mut news: ResMut<NewsState>,
                      mut pending: ResMut<PendingWorkState>,
                      battle_reports: Res<BattleReports>,
@@ -1052,7 +1052,7 @@ pub fn advance_turn(options: TurnOptions, world: &mut World) -> TurnStop {
                      mut map: ResMut<MapMgr>,
                      ocean: Res<Ocean>,
                      nations: Res<Nations>,
-                     navy: Res<Navy>,
+                     navy: Navy,
                      mut news: ResMut<NewsState>,
                      mut pending: ResMut<PendingWorkState>| {
                         return_to_map(

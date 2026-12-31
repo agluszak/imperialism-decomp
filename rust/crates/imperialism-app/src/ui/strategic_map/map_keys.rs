@@ -82,7 +82,7 @@ fn apply_shortcut(
     ocean: Res<Ocean>,
     nations: Res<Nations>,
     civilian_units: Res<CivilianUnits>,
-    navy: Res<Navy>,
+    navy: Navy,
     mut map: MapInteraction,
 ) {
     match *shortcut {
@@ -232,9 +232,9 @@ mod tests {
             .get_ref::<MapSelection>()
             .unwrap()
             .last_changed();
-        let initial_tick = test_support::game_ticks(app.world());
-        let camera = |app: &App| {
-            assert_eq!(test_support::game_ticks(app.world()), initial_tick);
+        let initial_tick = test_support::game_ticks(app.world_mut());
+        let camera = |app: &mut App| {
+            assert_eq!(test_support::game_ticks(app.world_mut()), initial_tick);
             let selection = app.world().entity(root).get_ref::<MapSelection>().unwrap();
             assert_eq!(selection.0, selected);
             assert_eq!(selection.last_changed(), selection_tick);
@@ -242,15 +242,15 @@ mod tests {
         };
 
         press(&mut app, window, KeyCode::KeyZ, "z");
-        assert!(camera(&app).is_overview());
+        assert!(camera(&mut app).is_overview());
         // Move off the engineer so ignoring the center key would fail the test.
         *app.world_mut().resource_mut::<StrategicView>() = StrategicView::Overview(OceanViewport {
             origin: IVec2::new(40, 20),
         });
         press(&mut app, window, KeyCode::KeyC, "c");
-        assert_eq!(camera(&app), StrategicView::Overview(centered));
+        assert_eq!(camera(&mut app), StrategicView::Overview(centered));
         press(&mut app, window, KeyCode::KeyZ, "Z");
-        assert!(!camera(&app).is_overview());
+        assert!(!camera(&mut app).is_overview());
         Ok(())
     }
 

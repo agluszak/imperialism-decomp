@@ -67,7 +67,7 @@ pub(crate) fn apply_military_orders(world: &mut World) {
             continue;
         }
         world.access(
-            |mut nations: ResMut<Nations>, military_units: Res<MilitaryUnits>, navy: Res<Navy>| {
+            |mut nations: ResMut<Nations>, military_units: Res<MilitaryUnits>, navy: Navy| {
                 pay_for_military(nation, &mut nations, &military_units, &navy)
             },
         );

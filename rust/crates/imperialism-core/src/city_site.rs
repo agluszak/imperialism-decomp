@@ -232,6 +232,7 @@ mod tests {
     use crate::test_support::{OPTIONS, normal_start, random_start};
     use crate::turn_flow::{answer, begin_campaign};
     use crate::*;
+    use bevy_ecs::prelude::{Res, ResMut};
 
     fn assert_opening_civilians(state: &GameSnapshot, nation: MajorNationId, count: usize) {
         let units: Vec<_> = state
@@ -477,13 +478,21 @@ mod tests {
                 .any(|(_, unit)| unit.nation() == MajorNationId::new(6).nation()),
             "SetHomeCityTileAndDisplayName runs InitialMilitia for the Easy-path capital"
         );
-        rebuild_nation_resource_yields(
-            MajorNationId::new(6),
-            &state.turn,
-            &state.map,
-            &state.diplomacy,
-            &mut state.nations,
-            &state.navy,
+        state.access(
+            |turn: Res<TurnState>,
+             map: Res<MapMgr>,
+             diplomacy: Res<DiplomacyState>,
+             mut nations: ResMut<Nations>,
+             navy: Navy| {
+                rebuild_nation_resource_yields(
+                    MajorNationId::new(6),
+                    &turn,
+                    &map,
+                    &diplomacy,
+                    &mut nations,
+                    &navy,
+                )
+            },
         );
         assert_opening_civilians(&state, MajorNationId::new(6), 2);
     }

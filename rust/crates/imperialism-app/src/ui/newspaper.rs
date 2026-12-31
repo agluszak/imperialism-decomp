@@ -48,7 +48,7 @@ fn bind_newspaper(
     diplomacy: Res<DiplomacyState>,
     nations: Res<Nations>,
     military_units: Res<MilitaryUnits>,
-    navy: Res<Navy>,
+    navy: Navy,
     news: Res<NewsState>,
 ) {
     let (root, scene) = *scene;
