@@ -121,7 +121,7 @@ pub use diplomacy::{
     DiplomaticCongressState, DiplomaticMissionLevel, DiplomaticRelationship,
     PlayerDiplomacyRefusal, PlayerDiplomacyRejection, TradePolicyScore,
 };
-pub use game::{GameData, GameState, GameStateParts, OrderRefused};
+pub use game::{Change, GameData, GameState, GameStateParts, OrderRefused};
 pub use game_score::GameScore;
 pub use ids::{
     AdmiralId, CivilianUnitId, MajorNationId, MilitaryUnitId, MinorNationId, MissionId, NationId,

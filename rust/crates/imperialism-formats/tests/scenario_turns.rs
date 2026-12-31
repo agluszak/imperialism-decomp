@@ -185,7 +185,8 @@ fn military_tutorial_resumes_campaign_after_manual_battle() -> anyhow::Result<()
         );
     }
     assert_eq!(
-        game.click_strategic_map(StrategicSelection::Army(origin), TileId::new(2132)),
+        game.click_strategic_map(StrategicSelection::Army(origin), TileId::new(2132))
+            .into_inner(),
         StrategicMapClick::OrdersIssued,
     );
     let mut stop = game.finish_player_orders(false);
@@ -208,7 +209,10 @@ fn military_tutorial_resumes_campaign_after_manual_battle() -> anyhow::Result<()
     for tile in [32, 33, 122, 123, 185, 152, 185, 185, 214, 153, 214, 214] {
         assert!(progress.completion.is_none());
         let hex = TacticalHex::from_index(tile).unwrap();
-        let (action, next) = game.army_action_at(hex).expect("legal tactical click");
+        let (action, next) = game
+            .army_action_at(hex)
+            .into_inner()
+            .expect("legal tactical click");
         match action {
             ArmyAction::Deploy { .. } => deployments += 1,
             ArmyAction::Move(_) => moves += 1,
@@ -305,6 +309,7 @@ fn return_to_orders(game: &mut GameState, mut stop: TurnStop) {
             TurnStop::LandBattle => game.auto_resolve_land_battle(),
             TurnStop::NavalBattle => {
                 game.apply_navy_action(NavalBattleAction::Auto)
+                    .into_inner()
                     .expect("pending encounter")
                     .completion
                     .expect("naval result")

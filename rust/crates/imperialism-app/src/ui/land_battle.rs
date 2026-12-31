@@ -823,29 +823,24 @@ struct LandBattleInput<'w, 's> {
 
 impl LandBattleInput<'_, '_> {
     fn apply(&mut self, control: ArmyBattleControl) {
-        self.issue(|game| game.apply_army_control(control));
+        let previous = selected_position(self.session.game());
+        if let Ok(progress) = self.session.order(|game| game.apply_army_control(control)) {
+            self.present(previous, progress);
+        }
     }
 
-    fn issue(
-        &mut self,
-        action: impl FnOnce(&mut GameState) -> Result<ArmyBattleProgress, ArmyActionRejection>,
-    ) {
+    fn act_at(&mut self, target: TacticalHex) {
         let previous = selected_position(self.session.game());
-        // A live hit refreshes reachable hexes even if the order is rejected.
-        // Only deployment can reject a hit without changing the battle.
-        let deploying = self
-            .session
-            .game()
-            .army_battle()
-            .is_some_and(|b| b.stage() == ArmyBattleStage::Deploying);
-        let result = if deploying {
-            self.session.order(action)
-        } else {
-            self.session.edit(action)
-        };
-        let Ok(progress) = result else {
-            return;
-        };
+        if let Ok((_, progress)) = self.session.apply(|game| game.army_action_at(target)) {
+            self.present(previous, progress);
+        }
+    }
+
+    fn present(
+        &mut self,
+        previous: Option<(ArmyUnitId, TacticalHex)>,
+        progress: ArmyBattleProgress,
+    ) {
         LandBattlefield::follow_selection(self.field.reborrow(), self.session.game(), previous);
         self.session.edit(|game| {
             queue_land_battle_progress(
@@ -880,7 +875,7 @@ fn on_battlefield_click(
     };
     let map = land_viewport(battle.column_count(), -left as i32);
     if let Some(target) = hex_at_pixel(&map, point) {
-        input.issue(|game| game.army_action_at(target).map(|(_, progress)| progress));
+        input.act_at(target);
     }
 }
 
