@@ -100,14 +100,9 @@ pub(super) fn bind_civilian_toolbar(
                   mut commands: Commands,
                   mut session: ResMut<GameSession>,
                   mut map: MapInteraction| {
-                let Some(unit) = map.selection.civilian() else {
-                    return;
-                };
-                if session
-                    .order(|game| game.set_civilian_idle_order(unit, mode))
-                    .is_ok()
-                {
-                    session.edit(|game| map.cycle_selection(game, &mut commands));
+                let from = map.selection.0;
+                if let Ok(cycle) = session.order(|game| game.finish_civilian(from, mode)) {
+                    map.show_cycle(session.game(), &mut commands, cycle);
                 }
             },
         );

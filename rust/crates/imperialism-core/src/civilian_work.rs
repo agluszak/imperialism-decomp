@@ -214,7 +214,10 @@ impl GameState {
 
     /// Consume feedback only on an automatic cycle. Manual activation leaves
     /// the marker intact, as does a cycle while the unit is still working.
-    pub fn take_civilian_completion(&mut self, id: CivilianUnitId) -> Option<CivilianCompletion> {
+    pub(crate) fn take_civilian_completion(
+        &mut self,
+        id: CivilianUnitId,
+    ) -> Option<CivilianCompletion> {
         let unit = self.civilian_units.get_mut(&id)?;
         if unit.nation != self.turn.active_nation || unit.order != CivilianWorkOrder::Idle {
             return None;
@@ -552,7 +555,7 @@ impl GameState {
         self.civilian_construction_available_cash(nation) >= self.developer_tile_purchase_cost(tile)
     }
 
-    pub fn confirm_developer_tile_purchase(
+    pub(crate) fn confirm_developer_tile_purchase(
         &mut self,
         unit: CivilianUnitId,
         tile: TileId,
@@ -577,7 +580,7 @@ impl GameState {
     }
 
     /// Retail `TCivMgr::HandleCivilianReportDecision` cancel branch.
-    pub fn cancel_civilian_work_order(
+    pub(crate) fn cancel_civilian_work_order(
         &mut self,
         unit: CivilianUnitId,
     ) -> Result<(), CivilianOrderRejection> {
@@ -942,7 +945,7 @@ impl GameState {
     }
 
     /// `TCivMgr::ClearNationCivilianActionModesAndCycleSelection` unit walk.
-    pub fn clear_nation_civilian_action_modes(&mut self, nation: NationId) {
+    pub(crate) fn clear_nation_civilian_action_modes(&mut self, nation: NationId) {
         for unit in self.civilian_units.values_mut() {
             if unit.nation() != nation {
                 continue;
@@ -957,7 +960,7 @@ impl GameState {
     }
 
     /// `TCivMgr::OrderAndCycle` world-state mutation; selection cycling is app-side.
-    pub fn set_civilian_idle_order(
+    pub(crate) fn set_civilian_idle_order(
         &mut self,
         id: CivilianUnitId,
         mode: CivilianIdleOrderMode,
@@ -977,7 +980,10 @@ impl GameState {
     }
 
     /// `TCivUnit::ResetCivWorkOrderAndRefreshCounters` used by confirmed disband.
-    pub fn disband_civilian(&mut self, id: CivilianUnitId) -> Result<(), OrderRefused> {
+    pub(crate) fn remove_disbanded_civilian(
+        &mut self,
+        id: CivilianUnitId,
+    ) -> Result<(), OrderRefused> {
         let Some(unit) = self.remove_civilian_unit(id) else {
             return Err(OrderRefused);
         };
@@ -1664,12 +1670,14 @@ mod tests {
             CivilianTileAction::Blocked
         );
         assert_eq!(
-            game.click_strategic_map(stale, destination).into_inner(),
+            game.resolve_strategic_click(stale, destination)
+                .into_inner(),
             StrategicMapClick::CivilianOrderRejected(missing, CivilianOrderRejection::Blocked)
         );
         game.remove_civilian_unit(missing);
         assert_eq!(
-            game.click_strategic_map(stale, destination).into_inner(),
+            game.resolve_strategic_click(stale, destination)
+                .into_inner(),
             StrategicMapClick::SelectCivilian(None)
         );
     }
@@ -1698,7 +1706,7 @@ mod tests {
             Action::Army(ArmyMapCursorState::MarchOverlay)
         );
         assert_eq!(
-            game.click_strategic_map(civilian, tile).into_inner(),
+            game.resolve_strategic_click(civilian, tile).into_inner(),
             Click::Marched
         );
 
@@ -1708,7 +1716,7 @@ mod tests {
             Action::Navy(NavyMapAction::InspectForce)
         );
         assert_eq!(
-            game.click_strategic_map(civilian, tile).into_inner(),
+            game.resolve_strategic_click(civilian, tile).into_inner(),
             Click::StaleMarker
         );
         assert_eq!(
@@ -1716,7 +1724,7 @@ mod tests {
             Action::Civilian(CivilianTileAction::SelectUnit(unit))
         );
         assert_eq!(
-            game.click_strategic_map(army, tile).into_inner(),
+            game.resolve_strategic_click(army, tile).into_inner(),
             Click::SelectCivilian(Some(unit))
         );
         assert_eq!(
@@ -1746,14 +1754,14 @@ mod tests {
         );
         assert_eq!(
             state
-                .click_strategic_map(StrategicSelection::Civilian(Some(engineer)), tile)
+                .resolve_strategic_click(StrategicSelection::Civilian(Some(engineer)), tile)
                 .into_inner(),
             StrategicMapClick::CivilianReport(other)
         );
         state.set_civilian_work_order(other, CivilianWorkOrder::Idle);
         assert_eq!(
             state
-                .click_strategic_map(StrategicSelection::Civilian(Some(engineer)), tile)
+                .resolve_strategic_click(StrategicSelection::Civilian(Some(engineer)), tile)
                 .into_inner(),
             StrategicMapClick::SelectCivilian(Some(other))
         );
@@ -1779,7 +1787,7 @@ mod tests {
 
         assert_eq!(
             state
-                .click_strategic_map(StrategicSelection::Civilian(Some(unit)), destination)
+                .resolve_strategic_click(StrategicSelection::Civilian(Some(unit)), destination)
                 .into_inner(),
             StrategicMapClick::CivilianOrderIssued(CivilianTileAction::EngineerDirection14)
         );
@@ -1994,7 +2002,7 @@ mod tests {
         );
         assert_eq!(
             state
-                .click_strategic_map(StrategicSelection::Civilian(Some(engineer)), origin)
+                .resolve_strategic_click(StrategicSelection::Civilian(Some(engineer)), origin)
                 .into_inner(),
             StrategicMapClick::CivilianOrderRejected(
                 engineer,
@@ -2042,7 +2050,7 @@ mod tests {
         );
         assert_eq!(
             state
-                .click_strategic_map(StrategicSelection::Civilian(Some(miner)), move_tile)
+                .resolve_strategic_click(StrategicSelection::Civilian(Some(miner)), move_tile)
                 .into_inner(),
             StrategicMapClick::CivilianOrderIssued(CivilianTileAction::MoveUnit)
         );
@@ -2085,7 +2093,7 @@ mod tests {
         state.nations.major_mut(major).common.treasury = 100;
         assert_eq!(
             state
-                .click_strategic_map(StrategicSelection::Civilian(Some(miner)), target)
+                .resolve_strategic_click(StrategicSelection::Civilian(Some(miner)), target)
                 .into_inner(),
             StrategicMapClick::CivilianOrderIssued(CivilianTileAction::DevelopResource(
                 CivilianUnitKind::Miner
@@ -2796,7 +2804,7 @@ mod tests {
         assert_eq!(game.civilian_units[&miner].stack_depth, 0);
         assert_eq!(game.civilian_units[&foreign].stack_depth, 1);
         assert_eq!(game.civilian_units[&a].stack_depth, 2);
-        assert!(game.disband_civilian(miner).is_ok());
+        assert!(game.remove_disbanded_civilian(miner).is_ok());
         assert_eq!(game.civilian_chain_head_on_tile(tile), Some(foreign));
         assert_eq!(game.civilian_units[&foreign].stack_depth, 0);
         assert_eq!(game.civilian_units[&a].stack_depth, 1);
@@ -2901,7 +2909,7 @@ mod tests {
             nation,
         );
 
-        assert!(state.disband_civilian(unit).is_ok());
+        assert!(state.remove_disbanded_civilian(unit).is_ok());
         assert!(state.civilian_unit(unit).is_none());
         assert!(!state.civilians_on_tile(tile).any(|(id, _)| id == unit));
         let after = &state.nations.city(major).population;

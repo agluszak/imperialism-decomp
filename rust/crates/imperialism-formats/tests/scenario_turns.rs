@@ -186,7 +186,8 @@ fn military_tutorial_resumes_campaign_after_manual_battle() -> anyhow::Result<()
     }
     assert_eq!(
         game.click_strategic_map(StrategicSelection::Army(origin), TileId::new(2132))
-            .into_inner(),
+            .into_inner()
+            .click,
         StrategicMapClick::OrdersIssued,
     );
     let mut stop = game.finish_player_orders(false);

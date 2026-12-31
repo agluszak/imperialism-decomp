@@ -82,15 +82,10 @@ pub(super) fn bind_navy_toolbar(
                   mut session: ResMut<GameSession>,
                   mut map: MapInteraction| {
                 // Cycling can retire this page before another activation is applied.
-                if !matches!(map.selection.0, StrategicSelection::Navy(_)) {
-                    return;
+                let from = map.selection.0;
+                if let Ok(cycle) = session.order(|game| game.finish_fleet(from, reserve_extra)) {
+                    map.show_cycle(session.game(), &mut commands, cycle);
                 }
-                if let (Some(force), Some(reserve_extra)) =
-                    (map.selection.navy_force(), reserve_extra)
-                {
-                    session.edit(|game| game.drop_task_force_ships(force, reserve_extra));
-                }
-                session.edit(|game| map.cycle_selection(game, &mut commands));
             },
         );
     }

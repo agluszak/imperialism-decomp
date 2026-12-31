@@ -52,6 +52,7 @@ mod resources;
 mod rng;
 mod scenario;
 mod strategic_map;
+mod strategic_orders;
 mod tables;
 mod tactical_battle;
 mod tactical_movement;
@@ -154,13 +155,12 @@ pub use nation_economy::{
     ForeignTradeBid, ForeignTradeState, GreatPowerState, MinorTradeState, MinorTradeThresholds,
 };
 pub use nations::{AutoGreatPowerState, MajorNation, MinorNation, NationCommonState, Nations};
+pub(crate) use navy_orders::NavyRosterTarget;
 pub use navy_orders::{
     NavalBattleAction, NavyActionRejection, NavyBattle, NavyBattleProgress, NavyBattleStage,
     NavyTargeting, NavyUnit,
 };
-pub use navy_orders::{
-    NavyFocus, NavyMapAction, NavyOrder, NavyRosterTarget, NavyToolbarClass, NavyToolbarCounts,
-};
+pub use navy_orders::{NavyFocus, NavyMapAction, NavyOrder, NavyToolbarClass, NavyToolbarCounts};
 pub use navy_orders::{NavyOrdersContinuation, PendingNavalBattle};
 pub use news::{
     DiplomacyNotice, DiplomacyProposal, InterNationNewsKind, LandSale, NEWS_TEMPLATE_COUNT,
@@ -168,7 +168,7 @@ pub use news::{
     PendingWorkState, ProducedUnit, TurnStartEvent, TurnSummary, WarTransition,
 };
 pub use ocean::{Ocean, OceanRoute, PortZone, Zone, ZoneKind};
-pub use order_cycle::StrategicSelection;
+pub use order_cycle::{StrategicCycle, StrategicSelection};
 pub use pending::{PendingActionState, PendingActionStatus, TurnReward};
 pub use population::{
     FoodOutcome, LaborPool, PopulationAccumulator, PopulationState, SkillBand, StrikePhase,
@@ -188,7 +188,7 @@ pub(crate) use resources::all_resources;
 pub use resources::{ResourceKind, ResourceTable};
 pub use rng::{RetailCrtRng, RetailLcg, RngState, hash_retail_scenario_tag};
 pub use scenario::ScenarioInstruction;
-pub use strategic_map::{StrategicMapAction, StrategicMapClick};
+pub use strategic_map::{StrategicMapAction, StrategicMapClick, StrategicMapOutcome};
 pub use tables::{
     MAJOR_NATION_COUNT, MINOR_NATION_COUNT, MajorNationTable, MinorNationTable, NATION_COUNT,
     NationCapacities, NationTable, PENDING_ACTION_COUNT, PROVINCE_COUNT, PendingActionKind,
