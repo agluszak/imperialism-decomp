@@ -377,9 +377,16 @@ fn admiral_states(
                     nation: nation_id_from_retail_i16(admiral.nation)?,
                     name: admiral.name.clone(),
                     experience: admiral.experience,
-                    ship: (admiral.ship_index >= 0)
-                        .then(|| ship_ids.get(admiral.ship_index as usize).copied())
-                        .flatten(),
+                    // `TAdmiral::WriteTo` writes the ship count when there is no ship.
+                    ship: match usize::try_from(admiral.ship_index) {
+                        Ok(count) if count == ship_ids.len() => None,
+                        index => Some(
+                            index
+                                .ok()
+                                .and_then(|index| ship_ids.get(index).copied())
+                                .ok_or(InvalidRecord("admiral ship ordinal"))?,
+                        ),
+                    },
                 },
             ))
         })
@@ -753,7 +760,7 @@ fn technology_state(legacy: &LegacyTechnologyState) -> LoadResult<TechnologyStat
         latest_global_unlock: u8::try_from(legacy.marker)
             .ok()
             .and_then(Technology::from_index)
-            .unwrap_or(Technology::SeedDrill),
+            .ok_or(InvalidRecord("latest technology"))?,
         research_status_by_nation: MajorNationTable::from_array(try_map(
             legacy.research_status_by_nation,
             |row| {
@@ -1517,8 +1524,7 @@ fn battle_report(report: &LegacyBattleReport) -> Option<BattleReport> {
     let kind = battle_report_kind_from_retail(report.kind, report.node_id)?;
     Some(BattleReport {
         participant: BattleReportSideSlot::from_retail(report.participant_index),
-        displayed_side: BattleReportSideSlot::from_retail(report.displayed_participant)
-            .unwrap_or(BattleReportSideSlot::Left),
+        displayed_side: BattleReportSideSlot::from_retail(report.displayed_participant)?,
         kind,
         sides: BattleReportSideTable::from_array([
             battle_report_side(&report.sides[0], kind)?,
@@ -1559,7 +1565,7 @@ fn battle_report_side(
         })
         .collect::<Option<_>>()?;
     Some(BattleReportSide {
-        nation: NationId::try_new(side.nation).unwrap_or(NationId::new(0)),
+        nation: NationId::try_new(side.nation)?,
         children,
         // Saves carry the historical summary, but omit the originating order.
         task_force_order: None,
