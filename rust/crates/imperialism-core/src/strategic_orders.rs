@@ -20,7 +20,7 @@ impl GameState {
     }
 
     /// Apply one press of the map. An accepted order moves on to the next unit.
-    pub fn click_strategic_map(
+    pub(crate) fn click_strategic_map(
         &mut self,
         selection: StrategicSelection,
         tile: TileId,

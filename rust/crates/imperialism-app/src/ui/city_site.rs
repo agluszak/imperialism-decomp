@@ -273,7 +273,7 @@ fn bind_new_city_dialog(
     commands
         .entity(okay)
         .observe(move |_: On<DialogChoice>, turn: TurnResponse| {
-            turn.answer(|game| confirm_capital_site(game, site));
+            turn.answer(TurnAnswer::CapitalSite(site));
         });
 
     let title = assets.get_string(PLACE_CITY_STRING_GROUP, 7);

@@ -145,14 +145,10 @@ impl GameState {
     }
 
     /// Continues `DoCombatMoves` after the current land battle has been resolved.
-    pub(crate) fn resume_after_land_battle(
-        &mut self,
-        continuation: CombatMovesContinuation,
-    ) -> crate::TurnStop {
+    pub(crate) fn resume_after_land_battle(&mut self, continuation: CombatMovesContinuation) {
         if let Some(continuation) = self.resume_combat_moves(continuation) {
             self.enter_land_battle(continuation);
         }
-        self.advance_turn()
     }
 
     fn form_stacks(&mut self, stationed: &StationedUnits) -> Vec<ArmyStack> {
@@ -606,6 +602,7 @@ fn compare_stack_keys(a: i16, b: i16) -> i16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::OPTIONS;
     use crate::test_support::{game_state, push_unit, seed_province};
 
     #[test]
@@ -817,13 +814,13 @@ mod tests {
             attacker_units: vec![attacker],
             defender_units: vec![defender],
         };
-        assert_eq!(state.advance_turn(), crate::TurnStop::LandBattle);
+        assert_eq!(state.advance_turn(OPTIONS), crate::TurnStop::LandBattle);
         assert_eq!(state.turn.phase(), crate::PhaseCode::MILITARY_CLEANUP);
         assert_eq!(state.pending_land_battle(), Some(&expected));
         let encoded = serde_json::to_vec(&state).expect("serialize");
         let restored: GameState = serde_json::from_slice(&encoded).expect("deserialize");
         assert_eq!(restored.pending_land_battle(), Some(&expected));
-        assert_eq!(state.advance_turn(), crate::TurnStop::LandBattle);
+        assert_eq!(state.advance_turn(OPTIONS), crate::TurnStop::LandBattle);
         assert_eq!(
             state.military_units[0].stationed_province,
             Some(ProvinceId::new(1))
@@ -844,20 +841,20 @@ mod tests {
                 DiplomaticRelationship::War;
             state.diplomacy.relationships[NationId::new(1)][NationId::new(0)] =
                 DiplomaticRelationship::War;
-            assert_eq!(state.advance_turn(), crate::TurnStop::LandBattle);
+            assert_eq!(state.advance_turn(OPTIONS), crate::TurnStop::LandBattle);
             state
         }
 
         let mut watched = pending_battle();
-        assert_eq!(
-            watched.apply_land_battle_watch_policy(crate::TurnStop::LandBattle, true),
-            crate::TurnStop::LandBattle
-        );
+        assert_eq!(watched.advance_turn(OPTIONS), crate::TurnStop::LandBattle);
         assert!(watched.pending_land_battle().is_some());
 
         let mut disabled = pending_battle();
         assert_ne!(
-            disabled.apply_land_battle_watch_policy(crate::TurnStop::LandBattle, false),
+            disabled.advance_turn(crate::TurnOptions {
+                tactical_battles: false,
+                ..OPTIONS
+            }),
             crate::TurnStop::LandBattle
         );
         assert!(disabled.pending_land_battle().is_none());
@@ -873,10 +870,7 @@ mod tests {
             .major_mut(MajorNationId::new(1))
             .economy
             .diplomacy_eligible = false;
-        assert_ne!(
-            ai_only.apply_land_battle_watch_policy(crate::TurnStop::LandBattle, true),
-            crate::TurnStop::LandBattle
-        );
+        assert_ne!(ai_only.advance_turn(OPTIONS), crate::TurnStop::LandBattle);
         assert!(ai_only.pending_land_battle().is_none());
     }
 
@@ -898,7 +892,7 @@ mod tests {
         state.diplomacy.relationships[NationId::new(1)][NationId::new(0)] =
             DiplomaticRelationship::War;
 
-        assert_eq!(state.advance_turn(), crate::TurnStop::LandBattle);
+        assert_eq!(state.advance_turn(OPTIONS), crate::TurnStop::LandBattle);
         let first = state
             .pending_land_battle()
             .cloned()
@@ -923,10 +917,7 @@ mod tests {
         let mut state: GameState = serde_json::from_slice(&encoded).expect("deserialize");
         let continuation = state.take_land_battle_continuation();
         assert_eq!(continuation.remaining.len(), 1);
-        assert_eq!(
-            state.resume_after_land_battle(continuation),
-            crate::TurnStop::LandBattle
-        );
+        state.resume_after_land_battle(continuation);
         let second = state
             .pending_land_battle()
             .cloned()
@@ -973,7 +964,7 @@ mod tests {
     #[test]
     fn later_uncontested_stack_moves_without_reforming() {
         let (mut state, attacker, mover) = battle_then_later_uncontested_state();
-        assert_eq!(state.advance_turn(), crate::TurnStop::LandBattle);
+        assert_eq!(state.advance_turn(OPTIONS), crate::TurnStop::LandBattle);
         let battle = state
             .pending_land_battle()
             .cloned()
@@ -1005,7 +996,7 @@ mod tests {
     #[test]
     fn resolve_land_battle_then_continue_remaining_stacks() {
         let (mut state, attacker, mover) = battle_then_later_uncontested_state();
-        assert_eq!(state.advance_turn(), crate::TurnStop::LandBattle);
+        assert_eq!(state.advance_turn(OPTIONS), crate::TurnStop::LandBattle);
         let mut continuation = state.take_land_battle_continuation();
         state.resolve_land_battle(&mut continuation, true);
         assert_eq!(state.military_units.keys().next().copied(), Some(attacker));
@@ -1065,10 +1056,10 @@ mod tests {
         let mover = push_unit(&mut state, 0, 3, MilitaryUnitKind::Regulars, Some(4));
         seed_war(&mut state);
 
-        assert_eq!(state.advance_turn(), crate::TurnStop::LandBattle);
+        assert_eq!(state.advance_turn(OPTIONS), crate::TurnStop::LandBattle);
         let attacker_strength = state.military_units[0].strength;
         let defender_strength = state.military_units[1].strength;
-        let _ = state.auto_resolve_land_battle();
+        let _ = state.auto_resolve_land_battle(OPTIONS);
         assert!(state.battle_reports_pending());
         assert_ne!(
             (
@@ -1117,7 +1108,7 @@ mod tests {
         let second_defender = push_unit(&mut state, 1, 4, MilitaryUnitKind::Militia, None);
         seed_war(&mut state);
 
-        assert_eq!(state.advance_turn(), crate::TurnStop::LandBattle);
+        assert_eq!(state.advance_turn(OPTIONS), crate::TurnStop::LandBattle);
         let first = state
             .pending_land_battle()
             .cloned()
@@ -1141,10 +1132,7 @@ mod tests {
         state.military_units.insert(dummy, dummy_unit);
 
         let continuation = state.take_land_battle_continuation();
-        assert_eq!(
-            state.resume_after_land_battle(continuation),
-            crate::TurnStop::LandBattle
-        );
+        state.resume_after_land_battle(continuation);
         let second = state
             .pending_land_battle()
             .cloned()

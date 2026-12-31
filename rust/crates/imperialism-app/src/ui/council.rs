@@ -17,7 +17,7 @@ use crate::AppState;
 use crate::media::RetailAudioAssets;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
-use imperialism_core::{CouncilDecision, CouncilStage, GameState, MajorNationId};
+use imperialism_core::{CouncilDecision, CouncilStage, GameState, MajorNationId, TurnAnswer};
 use imperialism_formats::{PictureId, RetailTextStylePreset, SoundId};
 
 pub(super) fn register(app: &mut App) {
@@ -286,7 +286,7 @@ fn finish_ballot(
         .remove::<(CouncilTicker, RequestedCursor)>();
     match turn.game().council_stage().expect("council continuation") {
         CouncilStage::Vote => reveal_stats(&mut commands, scene, &mut audio),
-        CouncilStage::Decided => turn.answer(GameState::close_council_of_governors),
+        CouncilStage::Decided => turn.answer(TurnAnswer::CloseCouncil),
         CouncilStage::VictoryDecision => {
             open_linger_dialog(
                 &mut commands,
@@ -334,14 +334,14 @@ fn bind_victory_prompt(
         (linger.cancel, CouncilDecision::ContinuePlaying),
     ] {
         let answer = move |_: On<DialogChoice>, turn: TurnResponse| {
-            turn.answer(|game| game.answer_council_victory(decision));
+            turn.answer(TurnAnswer::CouncilVictory(decision));
         };
         commands.entity(button).observe(answer);
     }
 }
 
 fn on_council_close(_: On<ScreenAction>, turn: TurnResponse) {
-    turn.answer(GameState::close_council_of_governors);
+    turn.answer(TurnAnswer::CloseCouncil);
 }
 
 #[cfg(test)]

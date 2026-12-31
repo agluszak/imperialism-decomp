@@ -75,12 +75,13 @@ fn render_technology_advance(
 }
 
 fn on_technology_advance_activate(_activate: On<ScreenAction>, turn: TurnResponse) {
-    turn.answer(imperialism_core::GameState::acknowledge_technology_report);
+    turn.answer(imperialism_core::TurnAnswer::AcknowledgeTechnology);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::test_support::OPTIONS;
     use crate::ui::{self, test_support};
     use imperialism_core::{
         GameState, MajorNationId, Technology, TechnologyResearchStatus, TurnContinuation,
@@ -113,7 +114,9 @@ mod tests {
                 .resource::<crate::RetailAssetsResource>()
                 .string(current.name_string());
             assert!(app.world().get::<Text>(text).unwrap().0.starts_with(&title));
-            expected.acknowledge_technology_report();
+            expected
+                .answer(imperialism_core::TurnAnswer::AcknowledgeTechnology, OPTIONS)
+                .unwrap();
             assert_eq!(expected.current_technology_report(), next);
             for _ in 0..2 {
                 app.world_mut().trigger(Activate { entity: end });

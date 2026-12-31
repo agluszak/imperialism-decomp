@@ -209,6 +209,15 @@ impl GamePreferences {
         self.values[PreferenceSlot::MusicVolume]
     }
 
+    /// The preferences that core reads while it runs a turn.
+    pub(crate) fn turn_options(&self) -> imperialism_core::TurnOptions {
+        imperialism_core::TurnOptions {
+            alerts: self.turn_alerts_enabled(),
+            tactical_battles: self.tactical_battles_enabled(),
+            music: self.music_volume() != 0,
+        }
+    }
+
     /// Preference slot 8 gates `ShowTurnAlertsForActiveNation`.
     pub(crate) fn turn_alerts_enabled(&self) -> bool {
         self.values[PreferenceSlot::TurnAlerts] != 0

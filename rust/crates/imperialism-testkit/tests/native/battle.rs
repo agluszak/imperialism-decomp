@@ -1,6 +1,6 @@
 //! Combat moves and interactive army battles.
 
-use super::{EmptyCase, province_index};
+use super::{EmptyCase, province_index, turn_options};
 use imperialism_core::*;
 use serde::{Deserialize, Serialize};
 
@@ -67,7 +67,7 @@ native!(auto_resolve_land_battle, |state, _: EmptyCase| {
         .do_combat_moves()
         .expect("hostile stack creates a battle");
     state.enter_land_battle(continuation);
-    let _ = state.auto_resolve_land_battle();
+    let _ = state.auto_resolve_land_battle(turn_options(state));
 });
 
 fn enter_battle(state: &mut GameState) {
@@ -75,10 +75,10 @@ fn enter_battle(state: &mut GameState) {
         .do_combat_moves()
         .expect("hostile stack creates a battle");
     state.enter_land_battle(continuation);
-    state.ensure_army_battle();
+    state.ensure_army_battle(turn_options(state));
     assert_eq!(
         state
-            .apply_army_control(ArmyBattleControl::Auto)
+            .apply_army_control(ArmyBattleControl::Auto, turn_options(state))
             .unwrap()
             .completion,
         None
@@ -92,7 +92,7 @@ fn snapshot(state: &GameState) -> differential::ArmyBattleSnapshot {
 fn finish_action(state: &mut GameState) {
     assert_eq!(
         state
-            .apply_army_control(ArmyBattleControl::Done)
+            .apply_army_control(ArmyBattleControl::Done, turn_options(state))
             .unwrap()
             .completion,
         None
@@ -104,7 +104,7 @@ native!(interactive_army_battle_done, |state, _: EmptyCase| {
     let initial = snapshot(state);
     finish_action(state);
     let snapshots = vec![initial, snapshot(state)];
-    let _ = state.auto_resolve_land_battle();
+    let _ = state.auto_resolve_land_battle(turn_options(state));
     InteractiveBattleResult { snapshots }
 });
 
@@ -113,7 +113,7 @@ native!(interactive_army_battle_retreat, |state, _: EmptyCase| {
     let snapshots = vec![snapshot(state)];
     assert!(
         state
-            .apply_army_control(ArmyBattleControl::Retreat)
+            .apply_army_control(ArmyBattleControl::Retreat, turn_options(state))
             .unwrap()
             .completion
             .is_some()
@@ -123,7 +123,11 @@ native!(interactive_army_battle_retreat, |state, _: EmptyCase| {
 
 fn move_unit(state: &mut GameState, target: i32) -> i32 {
     let target = TacticalHex::from_index(target).unwrap();
-    let (action, _) = state.army_action_at(target).into_inner().unwrap();
+    let options = turn_options(state);
+    let (action, _) = state
+        .act(|player| player.army_action_at(target, options))
+        .0
+        .unwrap();
     let ArmyAction::Move(moved) = action else {
         panic!("native move target must classify as Move");
     };
@@ -144,7 +148,7 @@ oracle!(interactive_army_battle_move, |name| {
             snapshots.push(snapshot(state));
         }
         assert_ne!(targets.last(), actuals.last());
-        let _ = state.auto_resolve_land_battle();
+        let _ = state.auto_resolve_land_battle(turn_options(state));
         InteractiveMoveResult {
             targets,
             actuals,
@@ -200,7 +204,7 @@ oracle!(
                 });
                 snapshots.push(snapshot(state));
             }
-            let _ = state.auto_resolve_land_battle();
+            let _ = state.auto_resolve_land_battle(turn_options(state));
             InteractiveAttackResult {
                 kinds,
                 targets,

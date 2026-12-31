@@ -98,10 +98,9 @@ pub use city::{
     military_recruitment_spec, resource_development_yield, ship_capabilities, ship_order_costs,
 };
 pub use city_site::{
-    CapitalSite, CapitalSiteReport, CitySiteError, capital_site_report, confirm_capital_site,
-    enter_strategic_map_without_capital_selection, is_valid_secondary_nation_home_tile_candidate,
-    place_city, requires_capital_site_selection, supports_city_site_terrain,
-    validate_capital_site_selection,
+    CapitalSite, CapitalSiteReport, CitySiteError, capital_site_report,
+    is_valid_secondary_nation_home_tile_candidate, place_city, requires_capital_site_selection,
+    supports_city_site_terrain, validate_capital_site_selection,
 };
 pub use civilian_work::{
     CivilianCompletion, CivilianIdleOrderMode, CivilianOrderRejection, CivilianTileAction,
@@ -173,7 +172,8 @@ pub use news::{
 pub use ocean::{Ocean, OceanRoute, PortZone, Zone, ZoneKind};
 pub use order_cycle::{StrategicCycle, StrategicSelection};
 pub use pending::{PendingActionState, PendingActionStatus, TurnReward};
-pub use player_actions::{Change, PlayerActions};
+pub(crate) use player_actions::Change;
+pub use player_actions::PlayerActions;
 pub use population::{
     FoodOutcome, LaborPool, PopulationAccumulator, PopulationState, SkillBand, StrikePhase,
 };
@@ -216,8 +216,9 @@ pub use trade_phase::{PendingTradeOffer, TradeAdvice, TradeProgress, TradeSessio
 pub use transport::{TransportAllocation, TransportRowStatus};
 pub use turn_advice::{CityGap, ManagementScreen, TurnAdvice};
 pub use turn_flow::{
-    CinematicKind, CouncilDecision, CouncilStage, Decade, DecadeTable, PhaseCode, ScenarioMapId,
-    TownNaming, TurnContinuation, TurnState, TurnStop,
+    CinematicKind, CouncilDecision, CouncilStage, Decade, DecadeTable, InvalidTurnAnswer,
+    PhaseCode, ScenarioMapId, TownNaming, TurnAnswer, TurnContinuation, TurnOptions, TurnState,
+    TurnStop,
 };
 pub use turn_tail::{DebtNotice, EliminationOutcome, QuarterGateResult, TurnAlert};
 pub use units::{

@@ -550,32 +550,19 @@ impl GameState {
         })
     }
 
-    /// Applies retail's tactical-battle preference and participant watch flags.
-    /// Unwatched battles run headlessly until the next observable turn stop.
-    pub fn apply_land_battle_watch_policy(
-        &mut self,
-        mut stop: TurnStop,
-        tactical_battles_enabled: bool,
-    ) -> TurnStop {
-        while stop == TurnStop::LandBattle
-            && !self.pending_land_battle_is_watched(tactical_battles_enabled)
-        {
-            stop = self.auto_resolve_land_battle();
-        }
-        stop
-    }
-
-    fn pending_land_battle_is_watched(&self, tactical_battles_enabled: bool) -> bool {
-        if !tactical_battles_enabled {
+    /// Retail's tactical-battle preference and participant watch flags decide
+    /// before a battle starts.
+    pub(crate) fn next_land_battle_is_unwatched(&self, tactical_battles: bool) -> bool {
+        let TurnContinuation::LandBattle(continuation) = &self.continuation else {
             return false;
-        }
-        let battle = self
-            .pending_land_battle()
-            .expect("land-battle stop retains its participants");
-        [battle.attacker_nation, battle.defender_nation]
-            .into_iter()
-            .filter_map(MajorNationId::from_nation)
-            .any(|nation| self.nations.major(nation).economy.diplomacy_eligible)
+        };
+        let battle = &continuation.battle;
+        continuation.army_battle.is_none()
+            && !(tactical_battles
+                && [battle.attacker_nation, battle.defender_nation]
+                    .into_iter()
+                    .filter_map(MajorNationId::from_nation)
+                    .any(|nation| self.nations.major(nation).economy.diplomacy_eligible))
     }
 
     pub(crate) fn start_army_battle(&mut self, interactive: bool) {
@@ -592,9 +579,15 @@ impl GameState {
         continuation.army_battle = Some(Box::new(ArmyBattle { inner }));
     }
 
+    /// Fight out the pending or current battle and run the turn until its next stop.
+    pub fn auto_resolve_land_battle(&mut self, options: TurnOptions) -> TurnStop {
+        self.fight_land_battle();
+        self.advance_turn(options)
+    }
+
     /// Headless Auto completes any pending deployment or action before taking
     /// over the initiative order for both sides.
-    pub fn auto_resolve_land_battle(&mut self) -> TurnStop {
+    pub(crate) fn fight_land_battle(&mut self) {
         if let Some((battle, rng)) = self.army_battle_mut() {
             if !battle.live {
                 battle.sides[battle.current_side].auto_play = true;
@@ -607,10 +600,10 @@ impl GameState {
         }
         let (battle, rng) = self.army_battle_mut().expect("started army battle");
         battle.pump(None, rng);
-        self.complete_army_battle()
+        self.complete_army_battle();
     }
 
-    fn complete_army_battle(&mut self) -> TurnStop {
+    fn complete_army_battle(&mut self) {
         let mut continuation = self.take_land_battle_continuation();
         let battle = continuation
             .army_battle
@@ -623,7 +616,7 @@ impl GameState {
         if !destroyed.is_empty() {
             self.remove_military_units_where(|id, _| destroyed.contains(&id));
         }
-        self.resume_after_land_battle(continuation)
+        self.resume_after_land_battle(continuation);
     }
 
     pub fn army_battle(&self) -> Option<&ArmyBattle> {
@@ -644,9 +637,9 @@ impl GameState {
     }
 
     /// Opens the pending land battle and pumps to local deployment or live input.
-    pub fn ensure_army_battle(&mut self) -> &ArmyBattle {
+    pub fn ensure_army_battle(&mut self, options: TurnOptions) -> &ArmyBattle {
         let stop = self
-            .synchronize_army_battle()
+            .synchronize_army_battle(options)
             .and_then(|progress| progress.completion);
         assert!(
             stop.is_none(),
@@ -660,7 +653,7 @@ impl GameState {
     ///
     /// Returns a turn stop only if forced/opponent actions finish the battle before
     /// the active nation receives input.
-    pub fn synchronize_army_battle(&mut self) -> Option<ArmyBattleProgress> {
+    pub fn synchronize_army_battle(&mut self, options: TurnOptions) -> Option<ArmyBattleProgress> {
         if self.army_battle().is_some() {
             return None;
         }
@@ -668,7 +661,7 @@ impl GameState {
             return None;
         };
         self.start_army_battle(true);
-        Some(self.finish_army_action())
+        Some(self.finish_army_action(options))
     }
 
     pub fn selected_army_unit(&self) -> Option<ArmyUnitView> {
@@ -698,13 +691,14 @@ impl GameState {
         })
     }
 
-    pub fn army_action_at(
+    pub(crate) fn army_action_at(
         &mut self,
         target: TacticalHex,
+        options: TurnOptions,
     ) -> Change<Result<(ArmyAction, ArmyBattleProgress), ArmyActionRejection>> {
         let result = self
             .dispatch_army_action(target)
-            .map(|action| (action, self.finish_army_action()));
+            .map(|action| (action, self.finish_army_action(options)));
         // A live hit refreshes the reachable hexes before it can be refused.
         // Deployment refuses without touching the battle.
         let live = self
@@ -757,6 +751,7 @@ impl GameState {
     pub fn apply_army_control(
         &mut self,
         control: ArmyBattleControl,
+        options: TurnOptions,
     ) -> Result<ArmyBattleProgress, ArmyActionRejection> {
         use ArmyBattleControl::*;
         let (battle, selected, rng) = self.controlled_army_unit()?;
@@ -772,7 +767,7 @@ impl GameState {
                 }
                 battle.sides[side].skip_to_engineers = true;
                 battle.finish_action();
-                return Ok(self.pump_army_battle());
+                return Ok(self.pump_army_battle(options));
             }
             // TArmyPlayer::ProceedAfterBattleIntroAccepted assigns positions.
             // Only Auto during live play hands command to the AI.
@@ -789,18 +784,18 @@ impl GameState {
                 battle.advance_auto_pulse(rng);
             }
         }
-        Ok(self.finish_army_action())
+        Ok(self.finish_army_action(options))
     }
 
-    fn finish_army_action(&mut self) -> ArmyBattleProgress {
+    fn finish_army_action(&mut self, options: TurnOptions) -> ArmyBattleProgress {
         let (battle, _) = self.army_battle_mut().expect("army battle");
         if !battle.live {
             return battle.suspend();
         }
-        self.pump_army_battle()
+        self.pump_army_battle(options)
     }
 
-    fn pump_army_battle(&mut self) -> ArmyBattleProgress {
+    fn pump_army_battle(&mut self, options: TurnOptions) -> ArmyBattleProgress {
         let active = self.turn.active_nation;
         let (battle, rng) = self.army_battle_mut().expect("army battle");
         if !battle.pump(Some(active), rng) {
@@ -808,11 +803,13 @@ impl GameState {
         }
         let summary = battle.summary();
         battle.events.push(ArmyBattleEvent::Result(summary));
+        let events = std::mem::take(&mut battle.events);
+        self.complete_army_battle();
         ArmyBattleProgress {
-            events: std::mem::take(&mut battle.events),
+            events,
             completion: Some(TacticalResult {
                 winner: Some(summary.winner),
-                stop: self.complete_army_battle(),
+                stop: self.advance_turn(options),
             }),
         }
     }

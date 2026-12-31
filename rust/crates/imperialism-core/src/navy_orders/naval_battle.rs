@@ -843,8 +843,8 @@ impl GameState {
         }
     }
 
-    pub fn ensure_navy_battle(&mut self) -> &NavyBattle {
-        let stop = self.synchronize_navy_battle();
+    pub fn ensure_navy_battle(&mut self, options: TurnOptions) -> &NavyBattle {
+        let stop = self.synchronize_navy_battle(options);
         assert!(
             stop.is_none(),
             "interactive navy battle ended before reaching local input"
@@ -853,7 +853,7 @@ impl GameState {
             .expect("interactive navy battle was just stored")
     }
 
-    pub fn synchronize_navy_battle(&mut self) -> Option<TacticalResult> {
+    pub fn synchronize_navy_battle(&mut self, options: TurnOptions) -> Option<TacticalResult> {
         let TurnContinuation::NavalBattle(orders) = &mut self.continuation else {
             return None;
         };
@@ -865,7 +865,7 @@ impl GameState {
         let battle = orders.start_battle(&self.navy, Some(active), exchange.rng);
         let side = battle.pump_until_active_input(active, &mut exchange)?;
         let winner = battle.sides[side].nation;
-        Some(self.finish_navy_battle(winner))
+        Some(self.finish_navy_battle(winner, options))
     }
 
     pub fn set_navy_targeting(&mut self, targeting: NavyTargeting) {
@@ -879,11 +879,12 @@ impl GameState {
 
     /// Apply one command to the encounter held by the current orders scan.
     /// Only headless Auto can start a pending encounter without first synchronizing it.
-    pub fn apply_navy_action(
+    pub(crate) fn apply_navy_action(
         &mut self,
         action: NavalBattleAction,
+        options: TurnOptions,
     ) -> Change<Result<NavyBattleProgress, NavyActionRejection>> {
-        let result = self.run_navy_action(action);
+        let result = self.run_navy_action(action, options);
         // A live hit refreshes the reachable tiles before it can be refused.
         // Deployment refuses without touching the battle.
         let live = self
@@ -895,6 +896,7 @@ impl GameState {
     fn run_navy_action(
         &mut self,
         action: NavalBattleAction,
+        options: TurnOptions,
     ) -> Result<NavyBattleProgress, NavyActionRejection> {
         let TurnContinuation::NavalBattle(orders) = &mut self.continuation else {
             return Err(NavyActionRejection::NoLiveBattle);
@@ -922,15 +924,15 @@ impl GameState {
         };
         let winner = battle.sides[side].nation;
         Ok(NavyBattleProgress {
-            completion: Some(self.finish_navy_battle(winner)),
+            completion: Some(self.finish_navy_battle(winner, options)),
             damaged_tiles: Vec::new(),
         })
     }
 
-    fn finish_navy_battle(&mut self, winner: NationId) -> TacticalResult {
+    fn finish_navy_battle(&mut self, winner: NationId, options: TurnOptions) -> TacticalResult {
         TacticalResult {
             winner: Some(winner),
-            stop: self.resume_after_naval_battle(),
+            stop: self.resume_after_naval_battle(options),
         }
     }
 
@@ -1015,6 +1017,7 @@ fn compare_turn_order(a: &NavyUnit, b: &NavyUnit) -> i16 {
 mod tests {
     use super::super::tests::opposing_forces;
     use super::*;
+    use crate::test_support::OPTIONS;
     use crate::test_support::game_state;
 
     fn unit(ship: usize, side: BattleSide, tile: i32, unit_type: usize) -> NavyUnit {
@@ -1287,7 +1290,7 @@ mod tests {
         attach_live_battle(&mut state, battle);
         assert_eq!(
             state
-                .apply_navy_action(NavalBattleAction::Click(8))
+                .apply_navy_action(NavalBattleAction::Click(8), OPTIONS)
                 .into_inner(),
             Ok(NavyBattleProgress {
                 completion: None,
@@ -1297,7 +1300,7 @@ mod tests {
         let before = state.clone();
         assert_eq!(
             state
-                .apply_navy_action(NavalBattleAction::Click(8))
+                .apply_navy_action(NavalBattleAction::Click(8), OPTIONS)
                 .into_inner(),
             Err(NavyActionRejection::InvalidTarget)
         );
@@ -1316,7 +1319,7 @@ mod tests {
         let before = state.rng;
         assert_eq!(
             state
-                .apply_navy_action(NavalBattleAction::Click(6 * DEPLOY_ROW_WIDTH))
+                .apply_navy_action(NavalBattleAction::Click(6 * DEPLOY_ROW_WIDTH), OPTIONS)
                 .into_inner(),
             Err(NavyActionRejection::InvalidTarget)
         );
@@ -1333,13 +1336,13 @@ mod tests {
         let before = state.rng;
         assert_eq!(
             state
-                .apply_navy_action(NavalBattleAction::Click(TILE_COUNT as i32))
+                .apply_navy_action(NavalBattleAction::Click(TILE_COUNT as i32), OPTIONS)
                 .into_inner(),
             Err(NavyActionRejection::InvalidTarget)
         );
         assert_eq!(
             state
-                .apply_navy_action(NavalBattleAction::Click(10_000))
+                .apply_navy_action(NavalBattleAction::Click(10_000), OPTIONS)
                 .into_inner(),
             Err(NavyActionRejection::InvalidTarget)
         );
@@ -1368,7 +1371,7 @@ mod tests {
         opposing_forces(&mut state, hostile, player, OceanZoneId::new(0));
         let continuation = state.carry_out_navy_orders().expect("player encounter");
         state.continuation = crate::turn_flow::TurnContinuation::NavalBattle(continuation);
-        state.ensure_navy_battle();
+        state.ensure_navy_battle(OPTIONS);
         assert_eq!(
             state.navy_battle().map(NavyBattle::stage),
             Some(NavyBattleStage::Deploying)
@@ -1380,7 +1383,7 @@ mod tests {
         let before = state.clone();
         assert_eq!(
             state
-                .apply_navy_action(NavalBattleAction::Click(-1))
+                .apply_navy_action(NavalBattleAction::Click(-1), OPTIONS)
                 .into_inner(),
             Err(NavyActionRejection::InvalidTarget)
         );
@@ -1398,7 +1401,7 @@ mod tests {
         );
         assert_eq!(
             state
-                .apply_navy_action(NavalBattleAction::Click(deploy_tile))
+                .apply_navy_action(NavalBattleAction::Click(deploy_tile), OPTIONS)
                 .into_inner()
                 .expect("deploy click"),
             NavyBattleProgress::default()
@@ -1441,7 +1444,7 @@ mod tests {
         );
         assert_eq!(
             state
-                .apply_navy_action(NavalBattleAction::Click(8))
+                .apply_navy_action(NavalBattleAction::Click(8), OPTIONS)
                 .into_inner(),
             Ok(NavyBattleProgress::default())
         );
@@ -1449,7 +1452,7 @@ mod tests {
         assert_eq!((moved.ship, moved.tile), (ship, 8));
         state.set_navy_targeting(NavyTargeting::Crew);
         let result = state
-            .apply_navy_action(NavalBattleAction::Click(9))
+            .apply_navy_action(NavalBattleAction::Click(9), OPTIONS)
             .into_inner()
             .unwrap()
             .completion
@@ -1476,7 +1479,7 @@ mod tests {
         let before = state.clone();
         assert_eq!(
             state
-                .apply_navy_action(NavalBattleAction::Done)
+                .apply_navy_action(NavalBattleAction::Done, OPTIONS)
                 .into_inner(),
             Err(NavyActionRejection::NoLiveBattle)
         );
@@ -1484,7 +1487,7 @@ mod tests {
         let auto = NavalBattleAction::Auto;
         assert!(
             state
-                .apply_navy_action(auto)
+                .apply_navy_action(auto, OPTIONS)
                 .into_inner()
                 .unwrap()
                 .completion
@@ -1493,7 +1496,7 @@ mod tests {
         assert!(state.pending_naval_battle().is_none());
         let after = state.clone();
         assert_eq!(
-            state.apply_navy_action(auto).into_inner(),
+            state.apply_navy_action(auto, OPTIONS).into_inner(),
             Err(NavyActionRejection::NoLiveBattle)
         );
         assert!(state == after);

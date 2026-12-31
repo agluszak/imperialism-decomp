@@ -10,7 +10,7 @@ use bevy::input_focus::AutoFocus;
 use bevy::prelude::*;
 use bevy::text::{EditableText, EditableTextFilter};
 use bevy::ui_widgets::SelectAllOnFocus;
-use imperialism_core::TownNaming;
+use imperialism_core::{TownNaming, TurnAnswer};
 use imperialism_formats::{TOWN_NAME_LENGTH, is_save_text_character, normalize_town_name};
 
 pub(crate) struct TownNamingPlugin;
@@ -77,7 +77,7 @@ fn bind_town_naming(
             move |_: On<DialogChoice>, fields: Query<&EditableText>, turn: TurnResponse| {
                 let field = fields.get(name).expect("bound town name");
                 let name = normalize_town_name(&field.value().to_string());
-                turn.answer(|game| game.answer_town_naming(name));
+                turn.answer(TurnAnswer::TownName(name));
             },
         );
     }
