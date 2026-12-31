@@ -221,8 +221,9 @@ impl GameState {
         };
         let nation_id = nation.nation();
         let arms: i32 = self
-            .ships
-            .values()
+            .navy
+            .ships()
+            .map(|(_, ship)| ship)
             .filter(|ship| ship.nation == nation_id)
             .map(|ship| i32::from(ship_order_costs(ship.ship_type).arms))
             .sum();
@@ -295,8 +296,8 @@ mod tests {
 
         state.produce_city_units(nation);
 
-        assert_eq!(state.ships.len(), 1);
-        let (_, ship) = state.ships.first().expect("frigate was launched");
+        assert_eq!(state.navy.ships().len(), 1);
+        let (_, ship) = state.navy.ships().next().expect("frigate was launched");
         assert_eq!(ship.ship_type, ShipType::Frigate);
         assert_eq!(ship.location, OceanZoneId::new(1));
         assert_eq!(

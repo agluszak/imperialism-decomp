@@ -73,8 +73,9 @@ impl GameState {
     }
 
     pub(crate) fn navy_arms(&self, nation: NationId) -> i32 {
-        self.ships
-            .values()
+        self.navy
+            .ships()
+            .map(|(_, ship)| ship)
             .filter(|ship| ship.nation == nation)
             .map(|ship| NAVY_ARMS_BY_SHIP_TYPE[ship.ship_type])
             .sum()
@@ -119,8 +120,9 @@ impl GameState {
             .map(|unit| unit.unit_type.arms_required())
             .sum::<i32>()
             + self
-                .ships
-                .values()
+                .navy
+                .ships()
+                .map(|(_, ship)| ship)
                 .filter(|ship| ship.nation == nation_id)
                 .map(|ship| NAVY_ARMS_BY_SHIP_TYPE[ship.ship_type])
                 .sum::<i32>()
@@ -144,7 +146,7 @@ impl GameState {
     /// Inserts a ship. Retail newest-first traversal is explicit at its callers.
     pub(crate) fn insert_ship(&mut self, ship: ShipState) -> ShipId {
         let id = self.object_ids.ship();
-        self.ships.insert(id, ship);
+        self.navy.insert_ship(id, ship);
         id
     }
 
@@ -156,9 +158,9 @@ impl GameState {
                 ship.nation,
             );
             if !self
-                .ships
-                .values()
-                .any(|existing| existing.name == ship.name)
+                .navy
+                .ships()
+                .any(|(_, existing)| existing.name == ship.name)
             {
                 break;
             }
@@ -178,15 +180,15 @@ impl GameState {
             let candidate =
                 crate::mapped_flavor_text::generate_ethnic_name(&mut self.rng.zone_status, nation);
             if !self
-                .admirals
-                .values()
-                .any(|existing| existing.name == candidate)
+                .navy
+                .admirals()
+                .any(|(_, existing)| existing.name == candidate)
             {
                 break candidate;
             }
         };
         let id = self.object_ids.admiral();
-        self.admirals.insert(
+        self.navy.insert_admiral(
             id,
             AdmiralState {
                 nation,
@@ -199,30 +201,7 @@ impl GameState {
     }
 
     pub fn ship(&self, id: ShipId) -> Option<&ShipState> {
-        self.ships.get(&id)
-    }
-
-    pub(crate) fn ship_mut(&mut self, id: ShipId) -> Option<&mut ShipState> {
-        self.ships.get_mut(&id)
-    }
-
-    pub(crate) fn admiral_assigned_to(&self, ship: ShipId) -> Option<&AdmiralState> {
-        self.admirals
-            .values()
-            .find(|admiral| admiral.ship == Some(ship))
-    }
-
-    /// TShip::Finest compares these fields in order. Callers break exact
-    /// ties according to the list they are traversing.
-    pub(crate) fn ship_rank(&self, id: ShipId) -> impl Ord {
-        let ship = &self.ships[&id];
-        (
-            self.admiral_assigned_to(id)
-                .map(|admiral| admiral.experience),
-            ship.ship_type.retail(),
-            ship.experience / 100,
-            ship.strength,
-        )
+        self.navy.ship(id)
     }
 
     pub(crate) fn ships_in_zone_for_nation(
@@ -236,17 +215,7 @@ impl GameState {
     }
 
     pub fn task_force(&self, id: TaskForceId) -> Option<&TaskForceState> {
-        self.task_forces.get(&id)
-    }
-
-    pub(crate) fn task_force_of_ship(&self, ship: ShipId) -> Option<TaskForceId> {
-        self.task_forces
-            .iter()
-            .find_map(|(&id, force)| force.ships.contains_key(&ship).then_some(id))
-    }
-
-    pub(crate) fn task_force_mut(&mut self, id: TaskForceId) -> Option<&mut TaskForceState> {
-        self.task_forces.get_mut(&id)
+        self.navy.task_force(id)
     }
 
     /// `TGreatPower::IsCapitolThreatened` for both land (mode 0) and navy (mode 1).
@@ -378,15 +347,15 @@ impl GameState {
     }
 
     pub(crate) fn invasion_capacity(&self, nation: NationId, province: ProvinceId) -> i32 {
-        self.task_forces
-            .values()
-            .filter(|force| {
+        self.navy
+            .task_forces()
+            .filter(|(_, force)| {
                 force.nation == nation
                     && force.order == TaskForceOrder::Marines
                     && force.target == TaskForceTarget::Province(province)
             })
-            .flat_map(|force| force.ships.iter())
-            .filter_map(|(&ship, _)| self.ship(ship))
+            .flat_map(|(_, force)| force.ship_ids())
+            .filter_map(|ship| self.ship(ship))
             .map(|ship| {
                 if ship.strength > 0 {
                     NAVY_ARMS_BY_SHIP_TYPE[ship.ship_type]
@@ -743,57 +712,6 @@ impl TryFrom<i32> for TaskForceOrder {
 impl From<TaskForceOrder> for i32 {
     fn from(order: TaskForceOrder) -> Self {
         order as i32
-    }
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct TaskForceState {
-    pub aggression: NavalAggression,
-    pub order: TaskForceOrder,
-    pub target: TaskForceTarget,
-    pub location: OceanZoneId,
-    pub nation: NationId,
-    pub defeated: bool,
-    pub order_marker: Option<TileId>,
-    pub(crate) flagship: Option<ShipId>,
-    pub(crate) ships: IndexMap<ShipId, bool>,
-}
-
-impl TaskForceState {
-    pub fn from_parts(
-        aggression: NavalAggression,
-        order: TaskForceOrder,
-        target: TaskForceTarget,
-        location: OceanZoneId,
-        nation: NationId,
-        defeated: bool,
-        order_marker: Option<TileId>,
-        ships: IndexMap<ShipId, bool>,
-    ) -> Self {
-        Self {
-            aggression,
-            order,
-            target,
-            location,
-            nation,
-            defeated,
-            order_marker,
-            flagship: None,
-            ships,
-        }
-    }
-
-    pub const fn flagship(&self) -> Option<ShipId> {
-        self.flagship
-    }
-
-    /// The current selection flag, or None if this ship left the force.
-    pub fn ship_selected(&self, ship: ShipId) -> Option<bool> {
-        self.ships.get(&ship).copied()
-    }
-
-    pub fn ships(&self) -> impl ExactSizeIterator<Item = (ShipId, bool)> + '_ {
-        self.ships.iter().map(|(&ship, &selected)| (ship, selected))
     }
 }
 

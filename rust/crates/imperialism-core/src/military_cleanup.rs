@@ -189,7 +189,7 @@ impl GameState {
             }
             let slot = usize::from(nation.get());
             let mut category = NavyPriorityTable::default();
-            for ship in self.ships.values() {
+            for (_, ship) in self.navy.ships() {
                 if ship.nation != nation.nation() {
                     continue;
                 }
@@ -1270,10 +1270,12 @@ mod tests {
     #[test]
     fn cleanup_resets_transient_selection_rebuilds_the_heatmap_and_commits_purchases() {
         let mut state = game_state();
-        state.ships.extend([
-            (ShipId::new(0), ship(0, ShipSelection::Transient)),
-            (ShipId::new(1), ship(1, ShipSelection::Reserved)),
-        ]);
+        state
+            .navy
+            .insert_ship(ShipId::new(0), ship(0, ShipSelection::Transient));
+        state
+            .navy
+            .insert_ship(ShipId::new(1), ship(1, ShipSelection::Reserved));
         state.map[TileId::new(1)].province = Some(ProvinceId::new(0));
         state.map[TileId::new(1)].edge_resources = [Some(ResourceKind::Cotton), None];
         state.map.provinces[ProvinceId::new(0)].linked_tiles = vec![TileId::new(1)];
@@ -1303,11 +1305,11 @@ mod tests {
         state.do_military_cleanup();
 
         assert_eq!(
-            state.ships[&ShipId::new(0)].selection,
+            state.navy[ShipId::new(0)].selection,
             ShipSelection::Available
         );
         assert_eq!(
-            state.ships[&ShipId::new(1)].selection,
+            state.navy[ShipId::new(1)].selection,
             ShipSelection::Reserved
         );
         assert_eq!(
@@ -1482,52 +1484,50 @@ mod tests {
     fn cleanup_removes_sail_and_empty_task_forces_and_keeps_patrol() {
         let mut state = game_state();
         state
-            .ships
-            .insert(ShipId::new(0), ship(0, ShipSelection::Available));
+            .navy
+            .insert_ship(ShipId::new(0), ship(0, ShipSelection::Available));
         state
-            .ships
-            .insert(ShipId::new(1), ship(1, ShipSelection::Available));
-        state.task_forces.insert(
+            .navy
+            .insert_ship(ShipId::new(1), ship(1, ShipSelection::Available));
+        state.navy.insert_task_force(
             TaskForceId::new(0),
-            TaskForceState {
-                aggression: NavalAggression::Cautious,
-                order: TaskForceOrder::Patrol,
-                target: TaskForceTarget::Zone(OceanZoneId::new(0)),
-                location: OceanZoneId::new(0),
-                nation: NationId::new(0),
-                defeated: false,
-                order_marker: None,
-                flagship: Some(ShipId::new(0)),
-                ships: [(ShipId::new(0), true)].into_iter().collect(),
-            },
+            TaskForceState::from_parts(
+                NavalAggression::Cautious,
+                TaskForceOrder::Patrol,
+                TaskForceTarget::Zone(OceanZoneId::new(0)),
+                OceanZoneId::new(0),
+                NationId::new(0),
+                false,
+                None,
+                [(ShipId::new(0), true)].into_iter().collect(),
+            ),
         );
-        state.task_forces.insert(
+        state.navy.insert_task_force(
             TaskForceId::new(1),
-            TaskForceState {
-                aggression: NavalAggression::Cautious,
-                order: TaskForceOrder::Sail,
-                target: TaskForceTarget::Zone(OceanZoneId::new(1)),
-                location: OceanZoneId::new(0),
-                nation: NationId::new(0),
-                defeated: false,
-                order_marker: None,
-                flagship: Some(ShipId::new(1)),
-                ships: [(ShipId::new(1), true)].into_iter().collect(),
-            },
+            TaskForceState::from_parts(
+                NavalAggression::Cautious,
+                TaskForceOrder::Sail,
+                TaskForceTarget::Zone(OceanZoneId::new(1)),
+                OceanZoneId::new(0),
+                NationId::new(0),
+                false,
+                None,
+                [(ShipId::new(1), true)].into_iter().collect(),
+            ),
         );
 
         state.do_military_cleanup();
 
-        assert_eq!(state.task_forces.len(), 1);
+        assert_eq!(state.navy.task_forces().len(), 1);
         assert_eq!(
-            state.task_forces[&TaskForceId::new(0)].order,
+            state.navy[TaskForceId::new(0)].order,
             TaskForceOrder::Patrol
         );
         assert_eq!(
-            state.task_force_of_ship(ShipId::new(0)),
+            state.navy.task_force_of_ship(ShipId::new(0)),
             Some(TaskForceId::new(0))
         );
-        assert_eq!(state.task_force_of_ship(ShipId::new(1)), None);
+        assert_eq!(state.navy.task_force_of_ship(ShipId::new(1)), None);
     }
 
     fn attack_mission(nation: NationId, target: ProvinceId) -> MissionState {
@@ -1636,8 +1636,8 @@ mod tests {
         let [a, reserved, b] = [9, 4, 1].map(|index| {
             let id = ShipId::new(index);
             state
-                .ships
-                .insert(id, ship(index, ShipSelection::Available));
+                .navy
+                .insert_ship(id, ship(index, ShipSelection::Available));
             id
         });
         state.missions[&held]

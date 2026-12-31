@@ -200,14 +200,14 @@ fn project_objects(game: &GameState, state: &mut Value) -> Result<()> {
     };
     let member = |(id, selected): (ShipId, bool)| Ok((ship(id)?, selected));
 
-    state["ships"] = to_value(game.ships().map(|(_, ship)| ship).collect::<Vec<_>>())?;
+    state["navy"]["ships"] = to_value(game.ships().map(|(_, ship)| ship).collect::<Vec<_>>())?;
     let mut admirals = Vec::new();
     for (_, admiral) in game.admirals() {
         let mut row = to_value(admiral)?;
         row["ship"] = to_value(admiral.ship.map(ship).transpose()?)?;
         admirals.push(row);
     }
-    state["admirals"] = Value::Array(admirals);
+    state["navy"]["admirals"] = Value::Array(admirals);
 
     let mut task_forces = Vec::new();
     for (_, force) in game.task_forces() {
@@ -216,7 +216,7 @@ fn project_objects(game: &GameState, state: &mut Value) -> Result<()> {
         row["ships"] = to_value(force.ships().map(member).collect::<Result<Vec<_>>>()?)?;
         task_forces.push(row);
     }
-    state["task_forces"] = Value::Array(task_forces);
+    state["navy"]["task_forces"] = Value::Array(task_forces);
 
     let mut missions = Vec::new();
     for (_, mission) in game.missions() {
@@ -255,8 +255,8 @@ fn project_objects(game: &GameState, state: &mut Value) -> Result<()> {
 mod tests {
     use super::*;
     use imperialism_core::{
-        GameData, GameStateParts, NavyMissionSelection, NavyMissionState, RetailCrtRng, RetailLcg,
-        RngState,
+        GameData, GameStateParts, Navy, NavyMissionSelection, NavyMissionState, RetailCrtRng,
+        RetailLcg, RngState, ShipState,
     };
     use imperialism_formats::LegacySaveV62;
 
@@ -375,13 +375,27 @@ mod tests {
         Ok(())
     }
 
+    fn cloned_ships(navy: &Navy) -> Vec<(ShipId, ShipState)> {
+        navy.ships().map(|(id, ship)| (id, ship.clone())).collect()
+    }
+
+    fn with_ships(navy: &Navy, ships: Vec<(ShipId, ShipState)>) -> Navy {
+        Navy::from_parts(
+            ships,
+            navy.admirals().map(|(id, admiral)| (id, admiral.clone())),
+            navy.task_forces().map(|(id, force)| (id, force.clone())),
+        )
+    }
+
     #[test]
     fn ship_links_follow_order_even_when_local_ids_differ() -> Result<()> {
         let mut parts = load(NAVY)?;
         let expected = GameState::from_parts(parts.clone());
-        let (old_id, ship) = parts.ships.pop().unwrap();
+        let mut ships = cloned_ships(&parts.navy);
+        let (old_id, ship) = ships.pop().unwrap();
         let new_id = parts.object_ids.ship();
-        parts.ships.insert(new_id, ship);
+        ships.push((new_id, ship));
+        parts.navy = with_ships(&parts.navy, ships.clone());
         let dangling = GameState::from_parts(parts.clone());
         let error = assert_game_state_eq(&expected, &dangling).unwrap_err();
         assert!(format!("{error:#}").contains("unknown ship"), "{error:#}");
@@ -397,7 +411,8 @@ mod tests {
         let selected = mission.ships.shift_remove(&old_id).unwrap();
         mission.ships.insert(new_id, selected);
         assert_game_state_eq(&expected, &GameState::from_parts(parts.clone()))?;
-        parts.ships.swap_indices(0, 1);
+        ships.swap(0, 1);
+        parts.navy = with_ships(&parts.navy, ships);
         let error = assert_game_state_eq(&expected, &GameState::from_parts(parts)).unwrap_err();
         assert!(error.to_string().starts_with("missions["), "{error}");
         Ok(())
@@ -413,7 +428,7 @@ mod tests {
             task_force: None,
             state: NavyMissionSelection::AssembleAtPort,
             required_equipage_bits: [0; 4],
-            ships: parts.ships.keys().map(|&id| (id, true)).collect(),
+            ships: parts.navy.ships().map(|(id, _)| (id, true)).collect(),
         });
         let expected = GameState::from_parts(parts.clone());
         let MissionData::Escort(navy) = &mut parts.missions[0].data else {

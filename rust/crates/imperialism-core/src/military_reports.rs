@@ -343,8 +343,8 @@ impl GameState {
         let nation = self.turn.active_nation;
         if self
             .task_force(force)
-            .is_some_and(|force| force.nation == nation && force.ships.contains_key(&ship))
-            && let Some(state) = self.ship_mut(ship)
+            .is_some_and(|force| force.nation == nation && force.ship_selected(ship).is_some())
+            && let Some(state) = self.navy.ship_mut(ship)
             && state.nation == nation
         {
             state.name = name.chars().take(16).collect();
@@ -464,6 +464,7 @@ impl GameState {
         NavyRosterRow {
             ship: id,
             order: self
+                .navy
                 .task_force_of_ship(id)
                 .and_then(|force| self.task_force(force))
                 .map_or(TaskForceOrder::None, |force| force.order),
@@ -473,8 +474,9 @@ impl GameState {
             selected,
             strength: ship.strength,
             admiral: self
+                .navy
                 .admiral_assigned_to(id)
-                .map(|admiral| admiral.name.as_str()),
+                .map(|(_, admiral)| admiral.name.as_str()),
         }
     }
 
@@ -487,8 +489,9 @@ impl GameState {
         };
         FleetAuthority {
             admiral: flagship.and_then(|id| {
-                self.admiral_assigned_to(id)
-                    .map(|admiral| admiral.name.clone())
+                self.navy
+                    .admiral_assigned_to(id)
+                    .map(|(_, admiral)| admiral.name.clone())
             }),
             ship: Some(ship.name.clone()),
         }
@@ -499,7 +502,7 @@ impl GameState {
         // incoming candidate. The last equal ship in the list wins.
         let ship = self
             .ships_in_zone_for_nation(zone, self.turn.active_nation)
-            .max_by_key(|&id| self.ship_rank(id));
+            .max_by_key(|&id| self.navy.ship_rank(id));
         self.flagship_authority(ship)
     }
 
@@ -900,12 +903,12 @@ mod tests {
         let second = add_ship(&mut state, ShipType::Frigate, zone, nation, "Second");
         let leader = |game: &GameState| game.observing_authority(zone).ship.unwrap();
         assert_eq!(leader(&state), "First");
-        state.ships[&first].strength -= 1;
-        state.ships[&first].experience = 99;
+        state.navy[first].strength -= 1;
+        state.navy[first].experience = 99;
         assert_eq!(leader(&state), "Second");
-        state.ships[&first].experience = 100;
+        state.navy[first].experience = 100;
         assert_eq!(leader(&state), "First");
-        state.ships[&second].experience = 101;
+        state.navy[second].experience = 101;
         assert_eq!(leader(&state), "Second");
     }
 
@@ -918,7 +921,7 @@ mod tests {
         let frigate = add_ship(&mut state, ShipType::Frigate, zone, nation, "Valiant");
         let extra = add_ship(&mut state, ShipType::Frigate, zone, nation, "Second");
         add_ship(&mut state, ShipType::Raider, zone, nation, "Raider");
-        state.admirals.insert(
+        state.navy.insert_admiral(
             state.object_ids.admiral(),
             AdmiralState {
                 nation,
@@ -928,19 +931,18 @@ mod tests {
             },
         );
         let force = state.object_ids.task_force();
-        state.task_forces.insert(
+        state.navy.insert_task_force(
             force,
-            TaskForceState {
-                aggression: NavalAggression::Aggressive,
-                order: TaskForceOrder::Sail,
-                target: TaskForceTarget::Zone(target),
-                location: zone,
+            TaskForceState::from_parts(
+                NavalAggression::Aggressive,
+                TaskForceOrder::Sail,
+                TaskForceTarget::Zone(target),
+                zone,
                 nation,
-                defeated: false,
-                order_marker: None,
-                flagship: Some(frigate),
-                ships: [(frigate, true), (extra, false)].into_iter().collect(),
-            },
+                false,
+                None,
+                [(frigate, true), (extra, false)].into_iter().collect(),
+            ),
         );
         let FleetReportModel::Friendly(report) = state
             .fleet_report_model(FleetReportKind::Friendly(force))
@@ -991,19 +993,18 @@ mod tests {
         let mut ships = IndexMap::new();
         ships.insert(first, true);
         ships.insert(second, false);
-        state.task_forces.insert(
+        state.navy.insert_task_force(
             force,
-            TaskForceState {
-                aggression: NavalAggression::Balanced,
-                order: TaskForceOrder::Patrol,
-                target: TaskForceTarget::None,
-                location: zone,
+            TaskForceState::from_parts(
+                NavalAggression::Balanced,
+                TaskForceOrder::Patrol,
+                TaskForceTarget::None,
+                zone,
                 nation,
-                defeated: false,
-                order_marker: None,
-                flagship: Some(first),
+                false,
+                None,
                 ships,
-            },
+            ),
         );
         let roster = state.navy_roster_rows(NavyRosterKind::TaskForce(force));
         assert_eq!(

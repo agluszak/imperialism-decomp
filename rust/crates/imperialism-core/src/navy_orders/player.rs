@@ -30,7 +30,7 @@ impl GameState {
         ship: ShipId,
         selected: bool,
     ) {
-        self.update_ship_selection(force, ship, |_| selected);
+        self.navy.update_ship_selection(force, ship, |_| selected);
     }
 
     /// The roster may stay open across multiple clicks or a toolbar change.
@@ -39,23 +39,9 @@ impl GameState {
         force: TaskForceId,
         ship: ShipId,
     ) -> Result<bool, OrderRefused> {
-        self.update_ship_selection(force, ship, |selected| !selected)
+        self.navy
+            .update_ship_selection(force, ship, |selected| !selected)
             .ok_or(OrderRefused)
-    }
-
-    fn update_ship_selection(
-        &mut self,
-        force: TaskForceId,
-        ship: ShipId,
-        update: impl FnOnce(bool) -> bool,
-    ) -> Option<bool> {
-        let node = self.task_force_mut(force)?.ships.get_mut(&ship)?;
-        let selected = update(*node);
-        *node = selected;
-        if selected && let Some(state) = self.ship_mut(ship) {
-            state.selection = ShipSelection::Available;
-        }
-        Some(selected)
     }
 
     /// `TTaskForce::Select(toolbarSlot, activeFlag)`.
@@ -68,7 +54,7 @@ impl GameState {
         let Some(entry) = self.task_force(force) else {
             return Err(OrderRefused);
         };
-        let Some(ship_id) = entry.ships.iter().find_map(|(&ship_id, &selected)| {
+        let Some(ship_id) = entry.ships().find_map(|(ship_id, selected)| {
             let ship = self.ship(ship_id)?;
             (toolbar_class(ship.ship_type) == Some(class) && selected != selecting)
                 .then_some(ship_id)
@@ -91,7 +77,7 @@ impl GameState {
             available: NavyToolbarClassTable::default(),
             selected: NavyToolbarClassTable::default(),
         };
-        for (&ship_id, &selected) in &force.ships {
+        for (ship_id, selected) in force.ships() {
             let Some(ship) = self.ship(ship_id) else {
                 continue;
             };
@@ -111,7 +97,7 @@ impl GameState {
         force: TaskForceId,
         aggression: NavalAggression,
     ) -> Result<(), OrderRefused> {
-        let entry = self.task_force_mut(force).ok_or(OrderRefused)?;
+        let entry = self.navy.task_force_mut(force).ok_or(OrderRefused)?;
         entry.aggression = aggression;
         Ok(())
     }
@@ -135,17 +121,16 @@ impl GameState {
         let Some(entry) = self.task_force(force) else {
             return false;
         };
-        entry.ships.values().any(|&selected| selected)
-            && self.map.provinces[province].navy_order_reachable
+        entry.selected_ships().next().is_some() && self.map.provinces[province].navy_order_reachable
     }
 
     /// Drop unselected ships (`FreeAvailables`) and commit the order.
     pub fn submit_navy_order(&mut self, force: TaskForceId, order: NavyOrder) -> bool {
-        self.prune_inactive_ships(force);
-        let Some(entry) = self.task_force_mut(force) else {
+        self.navy.detach_unselected_ships(force);
+        let Some(entry) = self.navy.task_force_mut(force) else {
             return false;
         };
-        if entry.ships.is_empty() {
+        if entry.is_empty() {
             self.free_task_force(force);
             return false;
         }
@@ -166,7 +151,7 @@ impl GameState {
 
     /// `TTaskForce::DropShips(reserveExtraSlot)`.
     pub(crate) fn drop_task_force_ships(&mut self, force: TaskForceId, reserve_extra: bool) {
-        let Some(entry) = self.task_forces.get(&force) else {
+        let Some(entry) = self.task_force(force) else {
             return;
         };
         let selection = if reserve_extra {
@@ -174,12 +159,11 @@ impl GameState {
         } else {
             ShipSelection::Reserved
         };
-        for (ship, selected) in entry.ships() {
-            if selected {
-                self.ships[&ship].selection = selection;
-            }
+        let (location, nation) = (entry.location, entry.nation);
+        for ship in entry.selected_ships().collect::<Vec<_>>() {
+            self.navy[ship].selection = selection;
         }
-        self.fill_task_force_from_loose_ships(entry.location, entry.nation, Some(force));
+        self.fill_task_force_from_loose_ships(location, nation, Some(force));
     }
 
     pub fn cancel_task_force(&mut self, force: TaskForceId) -> Option<TileId> {
@@ -194,14 +178,12 @@ impl GameState {
 
     /// `TNavyMgr::FreeShipsOf` (0x00556f60): cancel every queued force for `nation`.
     pub(crate) fn free_ships_of(&mut self, nation: NationId) {
-        while let Some(force) = self
-            .task_forces
-            .iter()
-            .find_map(|(&id, force)| (force.nation == nation).then_some(id))
-        {
-            self.free_task_force(force);
+        for force in self.navy.task_force_ids() {
+            if self.navy[force].nation == nation {
+                self.free_task_force(force);
+            }
         }
-        for ship in self.ships.values_mut() {
+        for ship in self.navy.ships_mut() {
             if ship.nation == nation {
                 ship.selection = ShipSelection::Available;
             }
@@ -257,7 +239,7 @@ impl GameState {
 
     fn zone_can_display_map_order(&self, zone: OceanZoneId, nation: NationId) -> bool {
         self.loose_ships_at(zone, nation)
-            .any(|id| self.ships[&id].selection == ShipSelection::Available)
+            .any(|id| self.navy[id].selection == ShipSelection::Available)
     }
 
     /// `TZone::ScoreCoastalTile` (0x0055ff70).
@@ -366,7 +348,7 @@ impl GameState {
             _ => return,
         };
         if let Some(tile) = tile {
-            self.task_forces[&force].order_marker = Some(tile);
+            self.navy[force].order_marker = Some(tile);
             self.map[tile].action = TileAction::try_from_retail(action);
         }
     }
@@ -414,7 +396,7 @@ impl GameState {
 
     /// `TTaskForce::DestroyIngot` (0x005564f0).
     fn destroy_order_marker(&mut self, force: TaskForceId) {
-        if let Some(entry) = self.task_force_mut(force)
+        if let Some(entry) = self.navy.task_force_mut(force)
             && let Some(tile) = entry.order_marker.take()
         {
             self.map[tile].action = None;
@@ -445,9 +427,9 @@ mod tests {
             experience: 0,
             selection: ShipSelection::Available,
         };
-        state.ships.insert(first, ship("Alpha"));
-        state.ships.insert(second, ship("Beta"));
-        state.task_forces.insert(
+        state.navy.insert_ship(first, ship("Alpha"));
+        state.navy.insert_ship(second, ship("Beta"));
+        state.navy.insert_task_force(
             force,
             TaskForceState::from_parts(
                 NavalAggression::Balanced,
@@ -482,10 +464,10 @@ mod tests {
         let best = TileId::new(3162);
         assert_eq!(game.coastal_tile_score(first, zone, province), 5100);
         assert_eq!(game.coastal_tile_score(best, zone, province), 5200);
-        game.task_forces[&force].order = TaskForceOrder::Marines;
-        game.task_forces[&force].target = TaskForceTarget::Province(province);
+        game.navy[force].order = TaskForceOrder::Marines;
+        game.navy[force].target = TaskForceTarget::Province(province);
         game.create_order_marker(force);
-        assert_eq!(game.task_forces[&force].order_marker, Some(best));
+        assert_eq!(game.navy[force].order_marker, Some(best));
         assert_eq!(game.coastal_tile_score(best, zone, province), 0);
         assert_eq!(
             game.pick_invasion_marker(zone, province),
@@ -501,18 +483,18 @@ mod tests {
         let nation = NationId::new(0);
         let ironclad = game.insert_ship(ShipState {
             ship_type: ShipType::AdvancedIronclad,
-            ..game.ships[&first].clone()
+            ..game.navy[first].clone()
         });
         let force = game.demand_task_force_for_zone(zone, nation).unwrap();
-        let roster = |game: &GameState| game.task_forces[&force].ships().collect::<Vec<_>>();
+        let roster = |game: &GameState| game.navy[force].ships().collect::<Vec<_>>();
         assert_eq!(
             roster(&game),
             [(ironclad, true), (first, true), (second, true)]
         );
 
-        assert_eq!(game.task_forces[&force].flagship(), Some(ironclad));
+        assert_eq!(game.navy[force].flagship(), Some(ironclad));
 
-        let reinforcement = game.insert_ship(game.ships[&first].clone());
+        let reinforcement = game.insert_ship(game.navy[first].clone());
         game.drop_task_force_ships(force, false);
         assert_eq!(
             roster(&game),
@@ -526,14 +508,14 @@ mod tests {
         game.set_task_force_ship_selected(force, ironclad, true);
         assert!(game.submit_navy_order(force, NavyOrder::Evade));
         assert_eq!(roster(&game), [(ironclad, true), (reinforcement, true)]);
-        assert_eq!(game.task_force_of_ship(first), None);
-        assert_eq!(game.task_force_of_ship(second), None);
+        assert_eq!(game.navy.task_force_of_ship(first), None);
+        assert_eq!(game.navy.task_force_of_ship(second), None);
     }
 
     #[test]
     fn roster_toggles_the_live_ship_and_only_selection_releases_a_reservation() {
         let (mut game, force, first, second) = two_selected_frigates();
-        game.ship_mut(first).unwrap().selection = ShipSelection::Reserved;
+        game.navy.ship_mut(first).unwrap().selection = ShipSelection::Reserved;
         assert_eq!(game.toggle_task_force_ship(force, first), Ok(false));
         assert_eq!(game.ship(first).unwrap().selection, ShipSelection::Reserved);
         assert_eq!(game.toggle_task_force_ship(force, first), Ok(true));
@@ -604,12 +586,12 @@ mod tests {
         game.ocean.zones[1].zone_mut().target_tile = Some(marker);
         game.set_task_force_ship_selected(committed, loose, false);
         assert!(game.submit_navy_order(committed, NavyOrder::Sail(destination)));
-        let order = game.task_forces[&committed].clone();
+        let order = game.navy[committed].clone();
 
         let temporary = game.focus_navy_zone(zone).force().unwrap();
         assert_ne!(temporary, committed);
-        assert!(game.task_forces[&temporary].ships().eq([(loose, true)]));
-        assert_eq!(game.task_force_of_ship(sailing), Some(committed));
+        assert!(game.navy[temporary].ships().eq([(loose, true)]));
+        assert_eq!(game.navy.task_force_of_ship(sailing), Some(committed));
         assert_eq!(game.focus_navy_zone(zone), NavyFocus::Zone(zone));
 
         // A stale selection must not retarget a force which now has orders.
@@ -625,7 +607,7 @@ mod tests {
             game.select_navy_roster_ship(Some(NavyFocus::Force(temporary)), sailing),
             Some(NavyRosterTarget::Order(Some(marker)))
         );
-        assert_eq!(game.task_forces[&committed], order);
+        assert_eq!(game.navy[committed], order);
         assert_eq!(game.map[marker].action, TileAction::try_from_retail(4));
     }
 
@@ -643,7 +625,7 @@ mod tests {
         }
         let other = game.insert_ship(ShipState {
             location: destination,
-            ..game.ships[&ship].clone()
+            ..game.navy[ship].clone()
         });
         assert!(
             game.set_task_force_aggression(force, NavalAggression::Aggressive)
@@ -666,12 +648,12 @@ mod tests {
                 .into_inner(),
             StrategicMapClick::SelectZone(focus)
         );
-        let moved = &game.task_forces[&force];
+        let moved = &game.navy[force];
         assert_eq!(moved.aggression, NavalAggression::Aggressive);
         assert_eq!(moved.flagship(), Some(other));
         assert!(moved.ships().eq([(other, true)]));
-        assert_eq!(game.task_force_of_ship(ship), None);
-        assert_eq!(game.task_force_of_ship(other), Some(force));
+        assert_eq!(game.navy.task_force_of_ship(ship), None);
+        assert_eq!(game.navy.task_force_of_ship(other), Some(force));
         assert_eq!(focus.zone(&game), Some(destination));
         assert_eq!(
             game.navy_map_action(tile, Some(focus)),
@@ -762,7 +744,7 @@ mod tests {
         }
         game.map[tile].action = None;
         assert_eq!(click(&mut game), StrategicMapClick::OrdersIssued);
-        assert_eq!(game.task_forces[&force].order_marker, Some(tile));
+        assert_eq!(game.navy[force].order_marker, Some(tile));
         let before = game.clone();
         assert_eq!(
             click(&mut game),
@@ -784,18 +766,15 @@ mod tests {
         game.map[tile].action = TileAction::try_from_retail(9);
         let target = ProvinceId::new(0);
         game.map.provinces[target].name = "Haven".to_string();
-        game.ships[&first].nation = nation;
-        game.ships[&second].nation = nation;
-        let entry = &mut game.task_forces[&force];
+        game.navy[first].nation = nation;
+        game.navy[second].nation = nation;
+        let entry = &mut game.navy[force];
         entry.nation = nation;
         entry.order = TaskForceOrder::Marines;
         entry.target = TaskForceTarget::Province(target);
-        entry.ships.shift_remove(&second);
-        let mut newer = entry.clone();
-        newer.ships = [(second, true)].into_iter().collect();
-        newer.target = TaskForceTarget::Province(ProvinceId::new(1));
-        let newest = game.object_ids.task_force();
-        game.task_forces.insert(newest, newer);
+        let newest = game.create_task_force(zone, nation, second);
+        game.navy[newest].order = TaskForceOrder::Marines;
+        game.navy[newest].target = TaskForceTarget::Province(ProvinceId::new(1));
 
         let whole_zone = FleetReportKind::Intelligence { zone, nation };
         let invasion = FleetReportKind::Invasion { zone, force };
@@ -878,7 +857,7 @@ mod tests {
         assert_eq!(action(&game), NavyMapAction::Blockade(port));
         game.ocean.zones[1].zone_mut().primary_neighbors.clear();
         assert_eq!(action(&game), NavyMapAction::Blocked);
-        game.task_forces[&force].location = port;
+        game.navy[force].location = port;
         assert_eq!(action(&game), NavyMapAction::Patrol);
     }
 }

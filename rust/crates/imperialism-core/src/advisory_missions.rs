@@ -621,16 +621,18 @@ impl GameState {
     }
 
     fn navy_priority_in_zone(&self, nation: MajorNationId, zone: OceanZoneId) -> i32 {
-        self.ships
-            .values()
+        self.navy
+            .ships()
+            .map(|(_, ship)| ship)
             .filter(|ship| ship.nation == nation.nation() && ship.location == zone)
             .map(ship_studliness)
             .sum()
     }
 
     fn navy_priority_total(&self, nation: MajorNationId) -> i32 {
-        self.ships
-            .values()
+        self.navy
+            .ships()
+            .map(|(_, ship)| ship)
             .filter(|ship| ship.nation == nation.nation())
             .map(ship_studliness)
             .sum()
@@ -650,7 +652,7 @@ impl GameState {
 
     pub(crate) fn zone_nation_key_mask(&self, zone: OceanZoneId) -> u16 {
         let mut mask = 0u16;
-        for ship in self.ships.values() {
+        for (_, ship) in self.navy.ships() {
             if ship.location == zone {
                 mask |= 1 << ship.nation.get();
             }

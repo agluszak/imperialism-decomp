@@ -2,7 +2,6 @@
 
 use crate::*;
 use enum_map::{Enum, EnumMap};
-use indexmap::IndexMap;
 
 const UNREACHED: i16 = 0x29a;
 
@@ -251,7 +250,7 @@ impl GameState {
         force
             .ships()
             .filter(|&(_, selected)| selected)
-            .map(|(id, _)| descriptor_weight(self.ships[&id].ship_type))
+            .map(|(id, _)| descriptor_weight(self.navy[id].ship_type))
             .min()
     }
 
@@ -423,21 +422,20 @@ pub(super) mod tests {
         let ship = state.object_ids.ship();
         let force = state.object_ids.task_force();
         state
-            .ships
-            .insert(ship, frigate(nation, location, NavalAggression::Balanced));
-        state.task_forces.insert(
+            .navy
+            .insert_ship(ship, frigate(nation, location, NavalAggression::Balanced));
+        state.navy.insert_task_force(
             force,
-            TaskForceState {
-                aggression: NavalAggression::Balanced,
+            TaskForceState::from_parts(
+                NavalAggression::Balanced,
                 order,
-                target: TaskForceTarget::None,
+                TaskForceTarget::None,
                 location,
                 nation,
-                defeated: false,
-                order_marker: None,
-                flagship: Some(ship),
-                ships: [(ship, true)].into_iter().collect(),
-            },
+                false,
+                None,
+                [(ship, true)].into_iter().collect(),
+            ),
         );
         (ship, force)
     }
@@ -473,7 +471,7 @@ pub(super) mod tests {
         let zone = OceanZoneId::new(0);
         let id = state.insert_ship(frigate(NationId::new(0), zone, NavalAggression::Cautious));
         assert_eq!(state.navy_zone_similarity_score(zone, |_| true), 153.4);
-        let ship = &mut state.ships[&id];
+        let ship = &mut state.navy[id];
         ship.ship_type = ShipType::ShipOfTheLine;
         ship.strength = 1600;
         assert_eq!(ship_turn_distance(ship, &[2]), 1);
@@ -498,7 +496,7 @@ pub(super) mod tests {
             }),
         ];
         assert!(!state.navy_capitol_threatened(MajorNationId::new(0)));
-        state.ships.insert(
+        state.navy.insert_ship(
             ShipId::new(0),
             frigate(
                 NationId::new(1),

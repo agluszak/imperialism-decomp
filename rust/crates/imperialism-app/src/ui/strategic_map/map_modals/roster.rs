@@ -408,7 +408,7 @@ mod tests {
         let mut members = indexmap::IndexMap::new();
         for index in 0..=12 {
             let id = parts.object_ids.ship();
-            parts.ships.insert(
+            parts.navy.insert_ship(
                 id,
                 ShipState {
                     ship_type: ShipType::Frigate,
@@ -424,7 +424,7 @@ mod tests {
             members.insert(id, false);
         }
         let ship = *members.last().unwrap().0;
-        parts.task_forces.insert(
+        parts.navy.insert_task_force(
             force,
             TaskForceState::from_parts(
                 NavalAggression::Balanced,
@@ -490,11 +490,11 @@ mod tests {
     fn national_navy_book_shows_orders_and_visits_the_patrol_marker() -> anyhow::Result<()> {
         let (mut parts, force, ship) = fleet();
         let marker = TileId::new(2000);
-        let patrol = parts.task_forces.get_mut(&force).unwrap();
+        let patrol = &mut parts.navy[force];
         patrol.order = TaskForceOrder::Patrol;
         patrol.order_marker = Some(marker);
         let nation = parts.turn.active_nation;
-        parts.admirals.insert(
+        parts.navy.insert_admiral(
             parts.object_ids.admiral(),
             AdmiralState {
                 nation,
@@ -504,9 +504,9 @@ mod tests {
             },
         );
         let loose = parts.object_ids.ship();
-        let mut frigate = parts.ships[&ship].clone();
+        let mut frigate = parts.navy[ship].clone();
         frigate.name = "Loose ship".into();
-        parts.ships.insert(loose, frigate);
+        parts.navy.insert_ship(loose, frigate);
         let mut app = test_support::retail_app(AppState::StrategicMap)?;
         let game = GameState::from_parts(parts);
         let queued = game.task_force(force).unwrap().clone();

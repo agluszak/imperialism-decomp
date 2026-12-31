@@ -75,7 +75,7 @@ impl GameState {
             .and_then(TileOwnerTag::nation);
         let sea = port.zone.primary_neighbors.first().copied();
         let escort = queue.iter().copied().find(|id| {
-            let force = &self.task_forces[id];
+            let force = &self.navy[*id];
             force.nation == nation && force.order == TaskForceOrder::Escort
         });
         if let Some(escort) = escort {
@@ -86,16 +86,15 @@ impl GameState {
             let chance = (i32::from(amount) * 100)
                 .checked_div(i32::from(used))
                 .unwrap_or(0) as i16;
-            for (id, selected) in &mut self.task_forces[&escort].ships {
-                let ship = &self.ships[id];
-                *selected = ship.strength >= ship_stock_cap(ship.ship_type)
-                    && self.rng.next_crt_rand() % 100 < i32::from(chance);
-            }
+            self.navy.select_ships(escort, |ship| {
+                ship.strength >= ship_stock_cap(ship.ship_type)
+                    && self.rng.next_crt_rand() % 100 < i32::from(chance)
+            });
         }
 
         for &id in queue {
-            let force = &self.task_forces[&id];
-            if force.defeated || force.ships.is_empty() {
+            let force = &self.navy[id];
+            if force.defeated || force.is_empty() {
                 continue;
             }
             let base = match force.order {
@@ -113,17 +112,11 @@ impl GameState {
                 continue;
             }
             // Earlier raiders can have sunk part or all of this escort.
-            let active = escort.map_or(0, |id| {
-                self.task_forces[&id]
-                    .ships
-                    .values()
-                    .filter(|&&selected| selected)
-                    .count() as i32
-            });
+            let active = escort.map_or(0, |id| self.navy[id].selected_ships().count() as i32);
             let city = &self.nations.major(major).city;
             let hold = city.average_allocation_weight_times_ten() as i16;
             let cargo = if hold > 0 { amount / hold } else { hold };
-            let count = force.ships.len() as i32;
+            let count = force.ships().len() as i32;
             let threshold = (base + count + active + self.task_force_deci_speed(id)
                 - city.average_descriptor_weight_times_ten()
                 + i32::from(cargo)
@@ -173,12 +166,12 @@ impl GameState {
         self.battle_reports.push(BattleReport {
             participant: Some(BattleReportSideSlot::Right),
             displayed_side: BattleReportSideSlot::Left,
-            kind: BattleReportKind::SeaBattle(self.task_forces[&attacker].location),
+            kind: BattleReportKind::SeaBattle(self.navy[attacker].location),
             sides: BattleReportSideTable::from_array([attacker, escort].map(|id| {
-                let force = &self.task_forces[&id];
+                let force = &self.navy[id];
                 self.naval_report_side(
                     force.nation,
-                    &force.ships.keys().copied().collect::<Vec<_>>(),
+                    &force.ship_ids().collect::<Vec<_>>(),
                     force.order,
                 )
             })),
@@ -206,7 +199,7 @@ impl GameState {
             return;
         }
 
-        let attacker = self.task_forces[&force].nation;
+        let attacker = self.navy[force].nation;
         let mut victims = ShipTypeTable::default();
         let lost = if outcome == Interception::TurnBack {
             0
@@ -260,8 +253,9 @@ impl GameState {
             }
         }
 
-        self.award_naval_experience(force, i32::from(deal.amount) + 3 * i32::from(lost));
-        let fleet = &self.task_forces[&force];
+        self.navy
+            .award_experience(force, i32::from(deal.amount) + 3 * i32::from(lost));
+        let fleet = &self.navy[force];
         self.battle_reports.push(BattleReport {
             participant: Some(BattleReportSideSlot::Left),
             displayed_side: BattleReportSideSlot::Left,
@@ -269,7 +263,7 @@ impl GameState {
             sides: BattleReportSideTable::from_array([
                 self.naval_report_side(
                     attacker,
-                    &fleet.ships.keys().copied().collect::<Vec<_>>(),
+                    &fleet.ship_ids().collect::<Vec<_>>(),
                     fleet.order,
                 ),
                 BattleReportSide {

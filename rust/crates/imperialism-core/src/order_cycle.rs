@@ -64,10 +64,11 @@ impl GameState {
         }
         // A loaded game has the roster but no map cursor. Reclaim the player's
         // temporary ships even when no presentation selection survived.
-        while let Some(id) = self.task_forces.iter().find_map(|(&id, force)| {
-            (force.nation == nation && force.order == TaskForceOrder::None).then_some(id)
-        }) {
-            self.free_task_force(id);
+        for id in self.navy.task_force_ids() {
+            let force = &self.navy[id];
+            if force.nation == nation && force.order == TaskForceOrder::None {
+                self.free_task_force(id);
+            }
         }
         let selection = self.cycle_strategic_selection(StrategicSelection::None);
         self.remember_overlay_anchors();
@@ -328,27 +329,27 @@ mod tests {
         let civilian = add_civilian(&mut game);
         let (high, _) = game.cycle_strategic_selection(Navy(None));
         let original = high.navy_force().unwrap();
-        assert_eq!(game.task_force_of_ship(second), Some(original));
+        assert_eq!(game.navy.task_force_of_ship(second), Some(original));
         let (low, _) = game.cycle_strategic_selection(high);
         assert!(game.task_force(original).is_none());
-        assert_eq!(game.task_force_of_ship(second), None);
+        assert_eq!(game.navy.task_force_of_ship(second), None);
         assert_eq!(
-            game.task_force_of_ship(first),
+            game.navy.task_force_of_ship(first),
             Some(low.navy_force().unwrap())
         );
 
         let (wrapped, _) = game.cycle_strategic_selection(low);
         let committed = wrapped.navy_force().unwrap();
-        assert_eq!(game.task_force_of_ship(second), Some(committed));
+        assert_eq!(game.navy.task_force_of_ship(second), Some(committed));
         assert!(game.submit_navy_order(committed, NavyOrder::Patrol));
         let (next, _) = game.cycle_strategic_selection(wrapped);
-        assert_eq!(game.task_force_of_ship(second), Some(committed));
+        assert_eq!(game.navy.task_force_of_ship(second), Some(committed));
         assert_eq!(
             game.task_force(committed).unwrap().order,
             TaskForceOrder::Patrol
         );
         let remaining = next.navy_force().unwrap();
-        assert_eq!(game.task_force_of_ship(first), Some(remaining));
+        assert_eq!(game.navy.task_force_of_ship(first), Some(remaining));
         game.drop_task_force_ships(remaining, true);
         assert_eq!(
             game.cycle_strategic_selection(next),
@@ -362,10 +363,10 @@ mod tests {
         let ship = add_frigate(&mut game);
         let (selected, _) = game.enter_terrain_map();
         assert!(selected.navy_force().is_some());
-        assert_eq!(game.task_force_of_ship(ship), selected.navy_force());
+        assert_eq!(game.navy.task_force_of_ship(ship), selected.navy_force());
         let civilian = add_civilian(&mut game);
         assert_eq!(game.enter_terrain_map(), (Civilian(Some(civilian)), None));
-        assert_eq!(game.task_force_of_ship(ship), None);
+        assert_eq!(game.navy.task_force_of_ship(ship), None);
     }
 
     #[test]
@@ -379,7 +380,7 @@ mod tests {
             game.cycle_strategic_selection(selected),
             (StrategicSelection::None, None)
         );
-        assert_eq!(game.task_force_of_ship(ship), Some(force));
+        assert_eq!(game.navy.task_force_of_ship(ship), Some(force));
     }
 
     #[test]
@@ -396,8 +397,8 @@ mod tests {
                 game.cycle_strategic_selection(selected),
                 (StrategicSelection::None, None)
             );
-            assert_eq!(game.task_force_of_ship(ship), None);
-            assert_eq!(game.ships[&ship].selection, expected);
+            assert_eq!(game.navy.task_force_of_ship(ship), None);
+            assert_eq!(game.navy[ship].selection, expected);
         }
     }
 
@@ -415,7 +416,7 @@ mod tests {
         let force = next
             .navy_force()
             .expect("free ship joined the selected force");
-        assert_eq!(game.task_force_of_ship(ship), Some(force));
+        assert_eq!(game.navy.task_force_of_ship(ship), Some(force));
         assert_eq!(next.navy().unwrap().zone(&game), Some(zone));
         assert!(!Navy(Some(NavyFocus::Zone(zone))).has_target());
     }

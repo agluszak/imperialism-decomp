@@ -1121,7 +1121,7 @@ fn invasion_marker_uses_the_beachhead_report_and_target_city() -> anyhow::Result
     let zone = OceanZoneId::new(0);
     let nation = NationId::new(2);
     let ship = parts.object_ids.ship();
-    parts.ships.insert(
+    parts.navy.insert_ship(
         ship,
         ShipState {
             ship_type: ShipType::Frigate,
@@ -1137,7 +1137,7 @@ fn invasion_marker_uses_the_beachhead_report_and_target_city() -> anyhow::Result
     let force = parts.object_ids.task_force();
     let target = ProvinceId::new(0);
     parts.map.provinces[target].name = "Haven".into();
-    parts.task_forces.insert(
+    parts.navy.insert_task_force(
         force,
         TaskForceState::from_parts(
             NavalAggression::Balanced,

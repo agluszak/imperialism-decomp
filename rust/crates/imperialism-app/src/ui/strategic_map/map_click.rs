@@ -570,9 +570,9 @@ mod tests {
             experience: 0,
             selection: ShipSelection::Available,
         };
-        parts.ships.insert(first, ship("Alpha"));
-        parts.ships.insert(second, ship("Beta"));
-        parts.task_forces.insert(
+        parts.navy.insert_ship(first, ship("Alpha"));
+        parts.navy.insert_ship(second, ship("Beta"));
+        parts.navy.insert_task_force(
             force,
             TaskForceState::from_parts(
                 NavalAggression::Balanced,

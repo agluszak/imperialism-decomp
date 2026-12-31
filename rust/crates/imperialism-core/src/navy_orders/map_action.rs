@@ -61,14 +61,12 @@ impl GameState {
     fn switch_navy_zone(&mut self, focus: Option<NavyFocus>, zone: OceanZoneId) -> NavyFocus {
         let nation = self.turn.active_nation;
         if let Some(NavyFocus::Force(id)) = focus
-            && let Some(force) = self.task_force_mut(id)
+            && let Some(force) = self.navy.task_force(id)
             && force.nation == nation
             && force.order == TaskForceOrder::None
         {
             if force.location != zone {
-                force.ships.clear();
-                force.flagship = None;
-                force.location = zone;
+                self.navy.empty_task_force_into(id, zone);
             }
             self.fill_task_force_from_loose_ships(zone, nation, Some(id));
             return NavyFocus::Force(id);
@@ -87,7 +85,7 @@ impl GameState {
         if entry.nation != self.turn.active_nation {
             return None;
         }
-        let (focus, zone) = if let Some(id) = self.task_force_of_ship(ship) {
+        let (focus, zone) = if let Some(id) = self.navy.task_force_of_ship(ship) {
             let force = self.task_force(id)?;
             if force.order != TaskForceOrder::None {
                 return Some(NavyRosterTarget::Order(force.order_marker));
