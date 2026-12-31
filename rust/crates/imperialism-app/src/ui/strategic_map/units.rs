@@ -1694,6 +1694,37 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn badges_follow_the_army_without_another_input() -> anyhow::Result<()> {
+        use crate::{AppState, ui};
+        let parts = fixture_state();
+        let tile = parts
+            .military_units
+            .values()
+            .find_map(|unit| parts.map.provinces[unit.stationed_province()?].city_tile())
+            .expect("fixture contains a garrison");
+        let origin = parts.map.viewport_origin_centered_on(tile);
+        let mut app = ui::test_support::retail_app(AppState::StrategicMap)?;
+        ui::insert_game_session_world(app.world_mut(), parts);
+        app.init_resource::<super::super::StrategicTerrainArt>()
+            .init_resource::<StrategicUnitSprites>()
+            .insert_resource(StrategicView::Detailed { origin })
+            .add_systems(Update, super::super::project_map_layers());
+        app.world_mut().spawn(StrategicUnitLayer);
+        let shows_an_army = |app: &mut App| {
+            app.update();
+            app.world_mut()
+                .query::<&ProjectedUnit>()
+                .iter(app.world())
+                .any(|unit| matches!(unit.identity, StrategicUnitIdentity::Army(_)))
+        };
+        assert!(shows_an_army(&mut app));
+        app.world_mut().insert_resource(MilitaryUnits::default());
+        assert!(!shows_an_army(&mut app));
+        Ok(())
+    }
+
+    #[test]
     fn loader_stack_prefers_the_active_nation_below_a_foreign_head() {
         let tile = TileId::new(10);
         let mut parts = beginning_of_game_parts_with(strategic_map_beginning_context());
