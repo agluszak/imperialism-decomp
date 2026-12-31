@@ -96,6 +96,31 @@ game_state! {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct OrderRefused;
 
+/// Whether an operation changed the game, for operations whose result alone does
+/// not say. `Unchanged` is a guarantee. `Changed` can be conservative.
+#[must_use]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Change<T> {
+    Unchanged(T),
+    Changed(T),
+}
+
+impl<T> Change<T> {
+    pub fn into_inner(self) -> T {
+        match self {
+            Self::Unchanged(value) | Self::Changed(value) => value,
+        }
+    }
+
+    pub(crate) fn when(changed: bool, value: T) -> Self {
+        if changed {
+            Self::Changed(value)
+        } else {
+            Self::Unchanged(value)
+        }
+    }
+}
+
 impl GameState {
     /// Assembles authoritative state from loader-built parts.
     pub fn from_parts(mut parts: GameStateParts) -> Self {

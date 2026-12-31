@@ -609,7 +609,7 @@ fn glide_temporarily_hides_the_retained_unit() {
                 .next()
                 .expect("attacker has a deployment hex");
             session
-                .edit(|game| game.army_action_at(hex))
+                .edit(|game| game.army_action_at(hex).into_inner())
                 .expect("deploy action succeeds");
             (unit, hex)
         });
@@ -914,7 +914,7 @@ fn deploy(mut game: GameState) -> GameState {
     game.ensure_army_battle();
     while game.army_battle().unwrap().stage() == ArmyBattleStage::Deploying {
         let target = game.selected_army_unit_reachable_hexes().next().unwrap();
-        game.army_action_at(target).unwrap();
+        game.army_action_at(target).into_inner().unwrap();
     }
     game
 }
@@ -1345,7 +1345,7 @@ fn a_second_control_cannot_replace_movement_before_commands_flush() {
     let destination = nearby_move(&expected);
     let mut app = test_app(expected.clone());
     app.update();
-    let (_, progress) = expected.army_action_at(destination).unwrap();
+    let (_, progress) = expected.army_action_at(destination).into_inner().unwrap();
     assert!(matches!(
         progress.events.first(),
         Some(ArmyBattleEvent::Move { .. })

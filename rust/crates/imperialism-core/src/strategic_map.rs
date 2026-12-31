@@ -76,7 +76,7 @@ impl GameState {
         &mut self,
         selection: StrategicSelection,
         tile: TileId,
-    ) -> StrategicMapClick {
+    ) -> Change<StrategicMapClick> {
         use StrategicMapAction as Action;
         use StrategicMapClick as Click;
         match self.strategic_map_action(selection, tile) {
@@ -84,21 +84,21 @@ impl GameState {
             Action::Navy(action) => self.apply_navy_map_action(tile, selection.navy(), action),
             Action::Civilian(CivilianTileAction::SelectUnit(unit)) => {
                 self.activate_civilian_selection(unit);
-                Click::SelectCivilian(Some(unit))
+                Change::Changed(Click::SelectCivilian(Some(unit)))
             }
             Action::Civilian(CivilianTileAction::ShowOrderReport(unit)) => {
-                Click::CivilianReport(unit)
+                Change::Unchanged(Click::CivilianReport(unit))
             }
             Action::Civilian(action) => {
                 let Some(unit) = selection.civilian() else {
-                    return Click::Ignored;
+                    return Change::Unchanged(Click::Ignored);
                 };
                 if self.civilian_unit(unit).is_none() {
-                    return Click::SelectCivilian(None);
+                    return Change::Unchanged(Click::SelectCivilian(None));
                 }
                 match self.apply_civilian_order(unit, tile, action) {
-                    Ok(()) => Click::CivilianOrderIssued(action),
-                    Err(reason) => Click::CivilianOrderRejected(unit, reason),
+                    Ok(()) => Change::Changed(Click::CivilianOrderIssued(action)),
+                    Err(reason) => Change::Unchanged(Click::CivilianOrderRejected(unit, reason)),
                 }
             }
         }

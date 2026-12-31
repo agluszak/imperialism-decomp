@@ -66,14 +66,20 @@ screen-local resource/component owner. Hover, press, focus and slider state
 belong to the widget.
 
 The state inside `GameSession` is private, so its change tick is a reliable
-signal to redraw. Read it with `game()` and write it in one of three ways:
+signal to redraw. Read it with `game()` and write it in one of these ways:
 
 - `edit` runs an operation that always takes effect and marks the change.
-- `order` submits something that core can refuse. Player orders return
-  `Result`, and an `Err` promises that the game is unchanged, so only `Ok`
-  marks a change. Use `OrderRefused` when there is no reason to show. A refusal
-  can still produce feedback, such as the insufficient funds notice.
-- `draw` consumes shared random numbers for an animation without a redraw.
+- `order` submits an order that returns `Result` and leaves the game unchanged
+  on `Err`, so only `Ok` marks a change. Use `OrderRefused` when there is no
+  reason to show. A refusal can still produce feedback, such as the insufficient
+  funds notice.
+- `apply` runs an operation that returns `Change`. Core uses it where the result
+  does not tell whether the game changed, such as a refused battle click that
+  refreshes the reachable hexes. Never work that out in a screen.
+- `next_civilian_animation_rand` advances the shared random stream without a
+  redraw.
+
+Test builds check that `order` and `apply` report every change.
 
 Do not bypass change detection or call `set_changed` in a screen. Use
 `TurnResponse` when the operation returns a `TurnStop`. Systems that build or

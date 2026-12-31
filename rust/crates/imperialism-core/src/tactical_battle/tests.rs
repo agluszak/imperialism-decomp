@@ -215,7 +215,7 @@ fn deploy_hover_classifies_deploy_invalid_undeploy_and_wait() {
         };
         assert_eq!(battle.hover_action(deploy, other), HoverAction::Wait);
     }
-    state.army_action_at(deploy).unwrap();
+    state.army_action_at(deploy).into_inner().unwrap();
     let battle = state.army_battle().expect("battle remains after deploy");
     assert_eq!(battle.stage(), ArmyBattleStage::Deploying);
     assert_eq!(battle.hover_action(deploy, nation), HoverAction::Undeploy);
@@ -228,7 +228,7 @@ fn deploy_local_side(state: &mut GameState) {
             .selected_army_unit_reachable_hexes()
             .next()
             .expect("local unit has a deployment tile");
-        state.army_action_at(target).unwrap();
+        state.army_action_at(target).into_inner().unwrap();
     }
 }
 
@@ -379,8 +379,8 @@ fn live_army_battle_round_trip_preserves_semantic_state_and_continuation() {
         .next()
         .expect("restored selection remains actionable");
     assert_eq!(
-        state.army_action_at(target),
-        restored.army_action_at(target)
+        state.army_action_at(target).into_inner(),
+        restored.army_action_at(target).into_inner()
     );
     #[cfg(feature = "oracle")]
     assert_eq!(
@@ -519,6 +519,7 @@ fn reachable_hexes_include_a_legal_step_and_move_updates_the_unit_tile() {
         .expect("selected unit has at least one distinct destination after auto-deploy");
     let (action, stop) = state
         .army_action_at(destination)
+        .into_inner()
         .expect("core accepts a reachable hex");
     let ArmyAction::Move(moved) = action else {
         panic!("reachable empty hex moves the selected unit");
@@ -558,7 +559,7 @@ fn unreachable_hex_is_rejected_without_moving() {
     let origin = selected.hex.expect("selected unit is on the grid");
     let far = TacticalHex::from_row_column(1, 20).expect("grid contains column 20");
     assert_eq!(
-        state.army_action_at(far),
+        state.army_action_at(far).into_inner(),
         Err(ArmyActionRejection::InvalidTarget)
     );
     let after = state
@@ -583,7 +584,7 @@ fn occupied_enemy_hex_does_not_change_the_core_selection() {
         .expect("enemy is deployed");
 
     assert_eq!(
-        state.army_action_at(enemy_hex),
+        state.army_action_at(enemy_hex).into_inner(),
         Err(ArmyActionRejection::InvalidTarget)
     );
     assert_eq!(state.selected_army_unit(), Some(selected));
@@ -620,6 +621,7 @@ fn reachable_enemy_hex_attacks_with_the_core_selected_unit() {
 
     let (action, _) = state
         .army_action_at(target)
+        .into_inner()
         .expect("adjacent enemy is a valid attack target");
     assert_eq!(action, ArmyAction::Attack { attacker, target });
 }
@@ -639,7 +641,7 @@ fn active_nation_cannot_move_the_other_tactical_controller() {
     state.turn.active_nation = other_nation;
 
     assert_eq!(
-        state.army_action_at(destination),
+        state.army_action_at(destination).into_inner(),
         Err(ArmyActionRejection::NotControlled)
     );
     assert_eq!(state.selected_army_unit_reachable_hexes().next(), None);
@@ -679,6 +681,7 @@ fn movement_ending_an_action_advances_to_exactly_the_next_unit() {
 
     let (_, stop) = state
         .army_action_at(destination)
+        .into_inner()
         .expect("destination remains reachable at the exact action-point budget");
     assert_eq!(stop.completion, None);
     assert_ne!(before, expected);
