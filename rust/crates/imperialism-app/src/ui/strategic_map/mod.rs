@@ -177,8 +177,21 @@ pub(super) fn bind_map_layers(
 
 pub(super) fn project_map_layers() -> ScheduleConfigs<ScheduleSystem> {
     (
-        (sync_strategic_base_terrain, sync_strategic_units).run_if(
-            view_or_game_changed::<(TurnState, MapMgr, TechnologyState, Nations, CivilianUnits)>
+        sync_strategic_base_terrain.run_if(
+            view_or_game_changed::<(TurnState, MapMgr, Nations, CivilianUnits)>
+                .or_eager(any_match_filter::<Changed<MapSelection>>)
+                .or_eager(any_match_filter::<Added<StrategicBaseTerrainCanvas>>),
+        ),
+        sync_strategic_units.run_if(
+            view_or_game_changed::<(
+                TurnState,
+                MapMgr,
+                Ocean,
+                TechnologyState,
+                MilitaryUnits,
+                CivilianUnits,
+                Navy,
+            )>
                 .or_eager(any_match_filter::<Changed<MapSelection>>)
                 .or_eager(any_match_filter::<Added<StrategicBaseTerrainCanvas>>),
         ),
