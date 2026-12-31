@@ -30,6 +30,7 @@ pub fn rebuild_nation_resource_yields(
     nation: MajorNationId,
     turn: &TurnState,
     map: &MapMgr,
+    provinces: &Provinces,
     diplomacy: &DiplomacyState,
     nations: &mut Nations,
     navy: &Navy,
@@ -60,7 +61,7 @@ pub fn rebuild_nation_resource_yields(
             continue;
         }
 
-        collect_land_resources(tile_id, &mut current, map);
+        collect_land_resources(tile_id, &mut current, map, provinces);
         if tile.river().is_some() && level == 2 {
             current[ResourceKind::Fish] = current[ResourceKind::Fish].wrapping_add(1);
         }
@@ -135,6 +136,7 @@ pub(crate) fn collect_land_resources(
     tile_id: TileId,
     current: &mut ResourceTable<i16>,
     map: &MapMgr,
+    provinces: &Provinces,
 ) {
     let tile = &map[tile_id];
     for resource in tile.edge_resources.into_iter().flatten() {
@@ -143,11 +145,11 @@ pub(crate) fn collect_land_resources(
     }
 
     if let Some(province) = tile.province
-        && map.provinces[province].city_tile() == Some(tile_id)
+        && provinces.province(province).city_tile == Some(tile_id)
     {
         for resource in ResourceKind::CITY_PRODUCTION {
             current[resource] = current[resource]
-                .wrapping_add(map.provinces[province].resource_development_by_type()[resource]);
+                .wrapping_add(provinces.province(province).resource_development_by_type[resource]);
         }
     }
 }
@@ -395,10 +397,19 @@ mod tests {
         state.access(
             |turn: Res<TurnState>,
              map: Res<MapMgr>,
+             provinces: Provinces,
              diplomacy: Res<DiplomacyState>,
              mut nations: ResMut<Nations>,
              navy: Navy| {
-                rebuild_nation_resource_yields(nation, &turn, &map, &diplomacy, &mut nations, &navy)
+                rebuild_nation_resource_yields(
+                    nation,
+                    &turn,
+                    &map,
+                    &provinces,
+                    &diplomacy,
+                    &mut nations,
+                    &navy,
+                )
             },
         );
 
@@ -444,10 +455,19 @@ mod tests {
         game.access(
             |turn: Res<TurnState>,
              map: Res<MapMgr>,
+             provinces: Provinces,
              diplomacy: Res<DiplomacyState>,
              mut nations: ResMut<Nations>,
              navy: Navy| {
-                rebuild_nation_resource_yields(nation, &turn, &map, &diplomacy, &mut nations, &navy)
+                rebuild_nation_resource_yields(
+                    nation,
+                    &turn,
+                    &map,
+                    &provinces,
+                    &diplomacy,
+                    &mut nations,
+                    &navy,
+                )
             },
         );
         let major = game.nations.major_mut(nation);
@@ -478,10 +498,19 @@ mod tests {
         game.access(
             |turn: Res<TurnState>,
              map: Res<MapMgr>,
+             provinces: Provinces,
              diplomacy: Res<DiplomacyState>,
              mut nations: ResMut<Nations>,
              navy: Navy| {
-                rebuild_nation_resource_yields(nation, &turn, &map, &diplomacy, &mut nations, &navy)
+                rebuild_nation_resource_yields(
+                    nation,
+                    &turn,
+                    &map,
+                    &provinces,
+                    &diplomacy,
+                    &mut nations,
+                    &navy,
+                )
             },
         );
         let major = game.nations.major(nation);

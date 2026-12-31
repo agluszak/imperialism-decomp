@@ -3,7 +3,7 @@ use crate::ai::AiMinisterProfile;
 use indexmap::IndexMap;
 
 pub(super) fn bootstrap_nations(
-    world: &MapMgr,
+    provinces: &ProvinceRecords,
     human_nation: MajorNationId,
     difficulty: Difficulty,
     country_name: &str,
@@ -14,8 +14,8 @@ pub(super) fn bootstrap_nations(
     let mut owned_regions: NationTable<Vec<ProvinceId>> = NationTable::default();
     let mut region_classes = NationTable::default();
     for province in ProvinceId::all() {
-        let state = &world.provinces[province];
-        let Some(owner) = state.owner() else { continue };
+        let state = &provinces[province];
+        let Some(owner) = state.owner else { continue };
         owned_regions[owner].push(province);
         if state.region_class.is_some() {
             region_classes[owner] = state.region_class;

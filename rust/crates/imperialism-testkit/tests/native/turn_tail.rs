@@ -40,16 +40,18 @@ native!(turn_alerts_skip_first_economic_turn, |state, (): ()| {
         .access(
             |mut turn: ResMut<TurnState>,
              map: Res<MapMgr>,
+             provinces: Provinces,
              ocean: Res<Ocean>,
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
-             military_units: Res<MilitaryUnits>,
+             military_units: MilitaryUnits,
              navy: Navy| {
                 show_turn_alerts(
                     true,
                     &mut turn,
                     &map,
+                    &provinces,
                     &ocean,
                     &technology,
                     &diplomacy,
@@ -67,16 +69,18 @@ native!(turn_alerts_later_turn, |state, (): ()| {
         .access(
             |mut turn: ResMut<TurnState>,
              map: Res<MapMgr>,
+             provinces: Provinces,
              ocean: Res<Ocean>,
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
-             military_units: Res<MilitaryUnits>,
+             military_units: MilitaryUnits,
              navy: Navy| {
                 show_turn_alerts(
                     true,
                     &mut turn,
                     &map,
+                    &provinces,
                     &ocean,
                     &technology,
                     &diplomacy,
@@ -110,6 +114,7 @@ native!(return_to_map_clears_notice_queues, |state, (): ()| {
     state.access(
         |mut turn: ResMut<TurnState>,
          mut map: ResMut<MapMgr>,
+         provinces: Provinces,
          ocean: Res<Ocean>,
          nations: Res<Nations>,
          navy: Navy,
@@ -118,6 +123,7 @@ native!(return_to_map_clears_notice_queues, |state, (): ()| {
             return_to_map(
                 &mut turn,
                 &mut map,
+                &provinces,
                 &ocean,
                 &nations,
                 &navy,

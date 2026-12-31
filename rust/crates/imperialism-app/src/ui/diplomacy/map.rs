@@ -141,6 +141,7 @@ pub(super) fn bind_diplomacy_map(
     main: Entity,
     assets: &mut RetailUiAssets,
     map_state: &MapMgr,
+    provinces: &Provinces,
     diplomacy: &DiplomacyState,
     nations: &Nations,
 ) -> Entity {
@@ -176,7 +177,9 @@ pub(super) fn bind_diplomacy_map(
             ChildOf(map),
         ))
         .id();
-    spawn_vote_flags(commands, assets, votes, None, map_state, diplomacy);
+    spawn_vote_flags(
+        commands, assets, votes, None, map_state, provinces, diplomacy,
+    );
     let icon_atlas = assets.keyed_picture(PictureId::new(802), 0x10);
     spawn_diplomacy_map_icons(commands, map, icon_atlas, nations);
     votes

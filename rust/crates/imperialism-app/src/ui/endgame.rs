@@ -108,7 +108,7 @@ fn record_victory(
     turn: Res<TurnState>,
     diplomacy: Res<DiplomacyState>,
     nations: Res<Nations>,
-    military_units: Res<MilitaryUnits>,
+    military_units: MilitaryUnits,
     navy: Navy,
     retail: Res<RetailAssetsResource>,
     save_dir: Res<SaveDirectory>,
@@ -186,7 +186,7 @@ fn bind_game_score(
     turn: Res<TurnState>,
     diplomacy: Res<DiplomacyState>,
     nations: Res<Nations>,
-    military_units: Res<MilitaryUnits>,
+    military_units: MilitaryUnits,
     navy: Navy,
     assets: RetailTextAssets,
 ) {

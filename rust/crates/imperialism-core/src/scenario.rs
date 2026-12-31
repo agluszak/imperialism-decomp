@@ -134,7 +134,7 @@ pub fn apply_scenario_script(instructions: &[ScenarioInstruction], world: &mut W
     world.access(
         |mut rng: ResMut<RngState>,
          mut nations: ResMut<Nations>,
-         mut military_units: ResMut<MilitaryUnits>| {
+         mut military_units: MilitaryUnitsMut| {
             for nation in MajorNationId::all() {
                 name_land_units(nation.nation(), &mut rng, &mut nations, &mut military_units);
                 nations.major_mut(nation).economy.scenario_initialized = true;
@@ -154,6 +154,7 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
             world.access(
                 |turn: Res<TurnState>,
                  map: Res<MapMgr>,
+                 provinces: Provinces,
                  diplomacy: Res<DiplomacyState>,
                  mut nations: ResMut<Nations>,
                  navy: Navy| {
@@ -166,6 +167,7 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
                         *nation,
                         &turn,
                         &map,
+                        &provinces,
                         &diplomacy,
                         &mut nations,
                         &navy,
@@ -201,8 +203,8 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
             kind,
             count,
         } => {
-            let owner = world.resource::<MapMgr>().provinces[*province]
-                .owner()
+            let owner = world
+                .access(|provinces: Provinces| provinces.province(*province).owner)
                 .expect("scenario army province has an owner");
             for _ in 0..*count {
                 insert_land_unit(
@@ -386,9 +388,9 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
             },
         ),
         ScenarioInstruction::SetProvinceName { tile, name } => {
-            world.access(|mut map: ResMut<MapMgr>| {
+            world.access(|map: Res<MapMgr>, mut provinces: ProvincesMut| {
                 if let Some(province) = map[*tile].province {
-                    map.provinces[province].name.clone_from(name);
+                    provinces.province_mut(province).name.0.clone_from(name);
                 }
             })
         }
@@ -415,6 +417,7 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
         } => world.access(
             |turn: Res<TurnState>,
              map: Res<MapMgr>,
+             provinces: Provinces,
              diplomacy: Res<DiplomacyState>,
              mut nations: ResMut<Nations>,
              navy: Navy| {
@@ -424,6 +427,7 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
                     *value,
                     &turn,
                     &map,
+                    &provinces,
                     &diplomacy,
                     &mut nations,
                     &navy,
@@ -434,6 +438,7 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
             world.access(
                 |turn: Res<TurnState>,
                  map: Res<MapMgr>,
+                 provinces: Provinces,
                  diplomacy: Res<DiplomacyState>,
                  mut nations: ResMut<Nations>,
                  navy: Navy| {
@@ -441,6 +446,7 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
                         *nation,
                         &turn,
                         &map,
+                        &provinces,
                         &diplomacy,
                         &mut nations,
                         &navy,
@@ -471,13 +477,14 @@ fn apply_scenario_need_target(
     mut value: i16,
     turn: &TurnState,
     map: &MapMgr,
+    provinces: &Provinces,
     diplomacy: &DiplomacyState,
     nations: &mut Nations,
     navy: &Navy,
 ) {
     let current = nations.major(nation).economy.need_current_by_type[resource];
     if current < value {
-        rebuild_nation_resource_yields(nation, turn, map, diplomacy, nations, navy);
+        rebuild_nation_resource_yields(nation, turn, map, provinces, diplomacy, nations, navy);
     }
     if matches!(resource, ResourceKind::Cotton | ResourceKind::Livestock) {
         let mapped = if resource == ResourceKind::Cotton {

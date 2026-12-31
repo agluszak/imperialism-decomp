@@ -21,6 +21,7 @@ pub(super) fn spawn_battle_report_map(
     main: Entity,
     turn: &TurnState,
     map: &MapMgr,
+    provinces: &Provinces,
     ocean: &Ocean,
     nations: &Nations,
     battle_reports: &BattleReports,
@@ -61,7 +62,7 @@ pub(super) fn spawn_battle_report_map(
     // is mutated after every marker. Spawning in that same order also puts
     // the lowest ordinal on top for overlapping picks, as in DoMouseCommand.
     for (index, report) in battle_reports.iter().enumerate().rev() {
-        let Some(tile) = battle_report_tile(report.kind, map, ocean) else {
+        let Some(tile) = battle_report_tile(report.kind, provinces, ocean) else {
             continue;
         };
         let tile = battle_report_marker_tile(geometry, tile, &mut crowd);
@@ -235,11 +236,11 @@ fn step_hex_row_col_by_wrap_rules(
 
 pub(super) fn battle_report_tile(
     kind: BattleReportKind,
-    map: &MapMgr,
+    provinces: &Provinces,
     ocean: &Ocean,
 ) -> Option<TileId> {
     match kind {
-        BattleReportKind::Land(province, _) => map.provinces[province].city_tile(),
+        BattleReportKind::Land(province, _) => provinces.province(province).city_tile,
         // Retail places markers on `TZone::tileOrTerrainId0c`, projected to `target_tile`.
         BattleReportKind::SeaBattle(zone) | BattleReportKind::MerchantInterception(zone) => {
             ocean.zones.get(usize::from(zone.get()))?.zone().target_tile

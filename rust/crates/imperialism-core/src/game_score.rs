@@ -75,7 +75,7 @@ pub fn generate_game_score(
     }
     provinces *= 10;
     let military = military_units
-        .values()
+        .iter()
         .filter(|unit| unit.nation == nation.nation())
         .map(|unit| unit.unit_type.arms_required())
         .sum();
@@ -144,7 +144,7 @@ mod tests {
                 |turn: Res<TurnState>,
                  diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
-                 military_units: Res<MilitaryUnits>,
+                 military_units: MilitaryUnits,
                  navy: Navy| generate_game_score(
                     player,
                     &turn,

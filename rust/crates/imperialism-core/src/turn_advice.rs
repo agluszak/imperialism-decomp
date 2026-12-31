@@ -169,6 +169,7 @@ pub(crate) fn choose_newspaper_advice(
     alerts: bool,
     turn: &TurnState,
     map: &MapMgr,
+    provinces: &Provinces,
     ocean: &Ocean,
     rng: &mut RngState,
     technology: &TechnologyState,
@@ -179,7 +180,7 @@ pub(crate) fn choose_newspaper_advice(
 ) -> Vec<TurnAdvice> {
     if alerts && turn.turn_cooldown_defer_counter < 1 {
         check_other_turn_start_warnings(
-            turn, map, ocean, rng, technology, diplomacy, nations, navy, pending,
+            turn, map, provinces, ocean, rng, technology, diplomacy, nations, navy, pending,
         )
     } else {
         Vec::new()
@@ -197,6 +198,7 @@ pub fn newspaper_advice(continuation: &TurnContinuation) -> &[TurnAdvice] {
 fn check_other_turn_start_warnings(
     turn: &TurnState,
     map: &MapMgr,
+    provinces: &Provinces,
     ocean: &Ocean,
     rng: &mut RngState,
     technology: &TechnologyState,
@@ -216,7 +218,16 @@ fn check_other_turn_start_warnings(
     }
     // The two military reports don't count against the technology reminder.
     let mut count = messages.len();
-    wartime_advice(player, &mut messages, map, ocean, diplomacy, nations, navy);
+    wartime_advice(
+        player,
+        &mut messages,
+        map,
+        provinces,
+        ocean,
+        diplomacy,
+        nations,
+        navy,
+    );
     let city = nations.city(player);
     if city.food_substitution_count != 0 && city.starvation_population_loss == 0 {
         messages.push(TurnAdvice::FoodSubstitution);
@@ -266,6 +277,7 @@ fn wartime_advice(
     player: MajorNationId,
     messages: &mut Vec<TurnAdvice>,
     map: &MapMgr,
+    provinces: &Provinces,
     ocean: &Ocean,
     diplomacy: &DiplomacyState,
     nations: &Nations,
@@ -284,7 +296,7 @@ fn wartime_advice(
     let mut zones = Vec::new();
     for ordinal in (0..ocean.zones.len()).rev() {
         let zone = OceanZoneId::new(ordinal as u16);
-        if zone_has_secondary_neighbor_owner(zone, nation, map, ocean) {
+        if zone_has_secondary_neighbor_owner(zone, nation, provinces, ocean) {
             let ships = zone_nation_key_mask(zone, navy);
             if ships & enemies != 0 && ships & (1 << player.get()) == 0 {
                 zones.push(zone);

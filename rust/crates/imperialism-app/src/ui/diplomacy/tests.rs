@@ -356,7 +356,11 @@ fn a_game_without_cached_anchors_still_labels_every_country() -> anyhow::Result<
     let game = crate::ui::test_support::beginning_of_game();
     assert!(NationId::all().all(|nation| game.nations.overlay_anchor_tile(nation).is_none()));
     let mut labelled = game.clone();
-    remember_overlay_anchors(&labelled.map, &mut labelled.nations);
+    labelled.access(
+        |map: Res<MapMgr>, provinces: Provinces, mut nations: ResMut<Nations>| {
+            remember_overlay_anchors(&map, &provinces, &mut nations)
+        },
+    );
     let expected = NationId::all()
         .filter(|&nation| labelled.nations.overlay_anchor_tile(nation).is_some())
         .count();
@@ -415,20 +419,32 @@ fn only_the_first_foreground_choice_can_confirm_an_alliance() -> anyhow::Result<
     let mut game = parts.with_loaded_stacks();
     let policy = DiplomacyPolicy::Alliance;
     assert_eq!(
-        toggle_player_diplomacy_policy(
-            source,
-            target,
-            policy,
-            false,
-            &game.turn,
-            &mut game.map,
-            &game.ocean,
-            &mut game.rng,
-            &mut game.diplomacy,
-            &mut game.nations,
-            &mut game.military_units,
-            &mut game.civilian_units,
-            &mut game.pending
+        game.access(
+            |turn: Res<TurnState>,
+             mut map: ResMut<MapMgr>,
+             provinces: Provinces,
+             ocean: Res<Ocean>,
+             mut rng: ResMut<RngState>,
+             mut diplomacy: ResMut<DiplomacyState>,
+             mut nations: ResMut<Nations>,
+             mut military_units: MilitaryUnitsMut,
+             mut civilian_units: ResMut<CivilianUnits>,
+             mut pending: ResMut<PendingWorkState>| toggle_player_diplomacy_policy(
+                source,
+                target,
+                policy,
+                false,
+                &turn,
+                &mut map,
+                &provinces,
+                &ocean,
+                &mut rng,
+                &mut diplomacy,
+                &mut nations,
+                &mut military_units,
+                &mut civilian_units,
+                &mut pending
+            )
         ),
         Err(PlayerDiplomacyRefusal::NeedsEntanglementConfirmation)
     );
@@ -866,8 +882,8 @@ fn council_tab_reveals_previous_province_votes_only_while_open() -> anyhow::Resu
     let mut parts = fixture_parts();
     let province = ProvinceId::all()
         .find(|&id| {
-            let p = &parts.map.provinces[id];
-            p.owner().is_some() && p.city_tile().is_some()
+            let p = &parts.provinces[id];
+            p.owner.is_some() && p.city_tile.is_some()
         })
         .unwrap();
     parts.diplomacy.influence_sides = ProvinceTable::default();

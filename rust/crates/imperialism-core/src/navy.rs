@@ -99,6 +99,7 @@ pub struct AdmiralParts {
 #[derive(QueryData)]
 #[query_data(mutable)]
 pub struct TaskForceParts {
+    entity: Entity,
     id: &'static TaskForceId,
     owner: &'static Owner,
     zone: &'static SeaZone,
@@ -191,19 +192,19 @@ pub struct Navy<'w, 's> {
     ships: Query<'w, 's, ShipPartsReadOnly, OnlyShips>,
     admirals: Query<'w, 's, AdmiralPartsReadOnly>,
     task_forces: Query<'w, 's, TaskForcePartsReadOnly>,
+    ship_ids: Query<'w, 's, &'static ShipId>,
 }
 
 impl Navy<'_, '_> {
     /// Ships are listed in creation order. Retail visits the newest first.
-    pub fn ships(&self) -> impl DoubleEndedIterator<Item = (ShipId, Ship<'_>)> + ExactSizeIterator {
-        self.roster
-            .ships
-            .iter()
-            .map(|(&id, &entity)| (id, self.ship_at(entity)))
+    pub fn ships(&self) -> impl DoubleEndedIterator<Item = (ShipId, Ship<'_>)> {
+        self.ships
+            .iter_many(self.roster.ships.values())
+            .map(|ship| Self::ship_view(ship.expect("the roster lists ships")))
+            .map(|ship| (ship.id, ship))
     }
 
-    fn ship_at(&self, entity: Entity) -> Ship<'_> {
-        let ship = self.ships.get(entity).expect("the roster lists ships");
+    fn ship_view<'a>(ship: ShipPartsReadOnlyItem<'a, '_>) -> Ship<'a> {
         Ship {
             id: *ship.id,
             ship_type: *ship.ship_type,
@@ -219,7 +220,7 @@ impl Navy<'_, '_> {
 
     pub fn find_ship(&self, id: ShipId) -> Option<Ship<'_>> {
         let entity = *self.roster.ships.get(&id)?;
-        Some(self.ship_at(entity))
+        Some(Self::ship_view(self.ships.get(entity).ok()?))
     }
 
     /// A ship known to exist.
@@ -227,49 +228,42 @@ impl Navy<'_, '_> {
         self.find_ship(id).expect("the ship exists")
     }
 
-    pub fn admirals(
-        &self,
-    ) -> impl DoubleEndedIterator<Item = (AdmiralId, Admiral<'_>)> + ExactSizeIterator {
-        self.roster
-            .admirals
-            .iter()
-            .map(|(&id, &entity)| (id, self.admiral_at(entity)))
+    /// The identifier of a ship that another object links to.
+    fn ship_id(&self, ship: Entity) -> ShipId {
+        *self.ship_ids.get(ship).expect("the link leads to a ship")
     }
 
-    fn admiral_at(&self, entity: Entity) -> Admiral<'_> {
-        let admiral = self
-            .admirals
-            .get(entity)
-            .expect("the roster lists admirals");
+    pub fn admirals(&self) -> impl DoubleEndedIterator<Item = (AdmiralId, Admiral<'_>)> {
+        self.admirals
+            .iter_many(self.roster.admirals.values())
+            .map(|admiral| self.admiral_view(admiral.expect("the roster lists admirals")))
+            .map(|admiral| (admiral.id, admiral))
+    }
+
+    fn admiral_view<'a>(&self, admiral: AdmiralPartsReadOnlyItem<'a, '_>) -> Admiral<'a> {
         Admiral {
             id: *admiral.id,
             nation: admiral.owner.0,
             name: &admiral.name.0,
             experience: admiral.experience.0,
-            ship: admiral.leads.map(|ship| self.ship_at(ship.0).id),
+            ship: admiral.leads.map(|ship| self.ship_id(ship.0)),
         }
     }
 
     pub(crate) fn admiral_assigned_to(&self, ship: ShipId) -> Option<Admiral<'_>> {
         let ship = self.ships.get(*self.roster.ships.get(&ship)?).ok()?;
         let leader = *ship.led_by?.0.first()?;
-        Some(self.admiral_at(leader))
+        Some(self.admiral_view(self.admirals.get(leader).ok()?))
     }
 
-    pub fn task_forces(
-        &self,
-    ) -> impl DoubleEndedIterator<Item = (TaskForceId, TaskForce<'_>)> + ExactSizeIterator {
-        self.roster
-            .task_forces
-            .iter()
-            .map(|(&id, &entity)| (id, self.task_force_at(entity)))
+    pub fn task_forces(&self) -> impl DoubleEndedIterator<Item = (TaskForceId, TaskForce<'_>)> {
+        self.task_forces
+            .iter_many(self.roster.task_forces.values())
+            .map(|force| self.task_force_view(force.expect("the roster lists task forces")))
+            .map(|force| (force.id, force))
     }
 
-    fn task_force_at(&self, entity: Entity) -> TaskForce<'_> {
-        let force = self
-            .task_forces
-            .get(entity)
-            .expect("the roster lists task forces");
+    fn task_force_view<'a>(&'a self, force: TaskForcePartsReadOnlyItem<'a, '_>) -> TaskForce<'a> {
         TaskForce {
             id: *force.id,
             aggression: *force.aggression,
@@ -279,8 +273,8 @@ impl Navy<'_, '_> {
             nation: force.owner.0,
             defeated: force.defeated.0,
             order_marker: force.order_marker.0,
-            flagship: force.flagship.0.map(|ship| self.ship_at(ship).id),
-            entity,
+            flagship: force.flagship.0.map(|ship| self.ship_id(ship)),
+            entity: force.entity,
             members: force.members.map_or(&[], |members| &members.0),
             navy: self,
         }
@@ -293,7 +287,7 @@ impl Navy<'_, '_> {
 
     pub fn find_task_force(&self, id: TaskForceId) -> Option<TaskForce<'_>> {
         let entity = *self.roster.task_forces.get(&id)?;
-        Some(self.task_force_at(entity))
+        Some(self.task_force_view(self.task_forces.get(entity).ok()?))
     }
 
     /// A task force known to exist.
@@ -351,6 +345,7 @@ pub struct NavyMut<'w, 's> {
     ships: Query<'w, 's, ShipParts, OnlyShips>,
     admirals: Query<'w, 's, AdmiralParts>,
     task_forces: Query<'w, 's, TaskForceParts>,
+    ship_ids: Query<'w, 's, &'static ShipId>,
 }
 
 impl<'s> NavyMut<'_, 's> {
@@ -360,6 +355,7 @@ impl<'s> NavyMut<'_, 's> {
             ships: self.ships.as_readonly(),
             admirals: self.admirals.as_readonly(),
             task_forces: self.task_forces.as_readonly(),
+            ship_ids: self.ship_ids,
         }
     }
 
@@ -565,7 +561,12 @@ pub(crate) fn insert_admiral(id: AdmiralId, admiral: AdmiralRecord, world: &mut 
 pub(crate) fn reassign_admiral(id: AdmiralId, world: &mut World) {
     let (admiral, replacement) = world.access(|navy: Navy| {
         let admiral = navy.roster.admirals[&id];
-        let nation = navy.admiral_at(admiral).nation;
+        let nation = navy
+            .admirals
+            .get(admiral)
+            .expect("the admiral exists")
+            .owner
+            .0;
         let replacement = navy
             .ships()
             .rev()
@@ -899,7 +900,7 @@ mod tests {
             remove_ship(FRIGATE, world);
             remove_ship(SPARE, world);
             reassign_admiral(commander, world);
-            world.access(|navy: Navy| assert_eq!(navy.admirals().len(), 0));
+            world.access(|navy: Navy| assert_eq!(navy.admirals().count(), 0));
         });
         NavyRecord::remove(&mut world);
         assert_eq!(world.query::<&Owner>().iter(&world).count(), 0);

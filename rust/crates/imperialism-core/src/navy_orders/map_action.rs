@@ -119,6 +119,7 @@ pub fn navy_map_action(
     focus: Option<NavyFocus>,
     turn: &TurnState,
     map: &MapMgr,
+    provinces: &Provinces,
     ocean: &Ocean,
     diplomacy: &DiplomacyState,
     navy: &Navy,
@@ -152,8 +153,8 @@ pub fn navy_map_action(
     if record.terrain != TerrainKind::Water {
         return match record.province {
             Some(province)
-                if navy_province_is_valid_target(force, province, map, navy)
-                    && map.provinces[province].owner().is_some_and(|owner| {
+                if navy_province_is_valid_target(force, province, provinces, navy)
+                    && provinces.province(province).owner.is_some_and(|owner| {
                         war_stamp_stale(entry.nation, owner, turn, diplomacy)
                     }) =>
             {

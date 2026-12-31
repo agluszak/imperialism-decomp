@@ -51,7 +51,7 @@ fn bind(
     mut assets: RetailUiAssets,
     diplomacy: Res<DiplomacyState>,
     nations: Res<Nations>,
-    military_units: Res<MilitaryUnits>,
+    military_units: MilitaryUnits,
     navy: Navy,
     mut images: Query<&mut ImageNode>,
 ) {
@@ -213,7 +213,7 @@ fn select_tab(
     mut nodes: Query<&mut Node>,
     diplomacy: Res<DiplomacyState>,
     nations: Res<Nations>,
-    military_units: Res<MilitaryUnits>,
+    military_units: MilitaryUnits,
     navy: Navy,
     mut audio: RetailAudioAssets,
     mut commands: Commands,
@@ -308,7 +308,7 @@ mod tests {
             let ranked = game.read(
                 |diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
-                 military_units: Res<MilitaryUnits>,
+                 military_units: MilitaryUnits,
                  navy: Navy| {
                     status_chart(metric, &diplomacy, &nations, &military_units, &navy)
                 },

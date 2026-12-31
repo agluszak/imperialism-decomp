@@ -13,8 +13,8 @@ use crate::navy_orders::player::next_navy_order_zone;
 use crate::navy_orders::roster::free_task_force;
 use crate::{
     CivilianCompletion, CivilianUnitId, CivilianUnitState, CivilianUnits, CivilianWorkOrder,
-    MapMgr, MilitaryUnits, NationId, Nations, Navy, NavyFocus, Ocean, OceanZoneId, ProvinceId,
-    TaskForceId, TaskForceOrder, TileId, TurnState, WorldAccess,
+    MapMgr, MilitaryUnitsMut, NationId, Nations, Navy, NavyFocus, Ocean, OceanZoneId, ProvinceId,
+    Provinces, TaskForceId, TaskForceOrder, TileId, TurnState, WorldAccess,
 };
 use bevy_ecs::prelude::{Res, ResMut, World};
 
@@ -88,9 +88,11 @@ pub fn enter_terrain_map(world: &mut World) -> StrategicCycle {
         free_task_force(force, world);
     }
     let selection = cycle_strategic_selection(StrategicSelection::None, world);
-    world.access(|map: Res<MapMgr>, mut nations: ResMut<Nations>| {
-        remember_overlay_anchors(&map, &mut nations)
-    });
+    world.access(
+        |map: Res<MapMgr>, provinces: Provinces, mut nations: ResMut<Nations>| {
+            remember_overlay_anchors(&map, &provinces, &mut nations)
+        },
+    );
     selection
 }
 
@@ -129,10 +131,16 @@ pub(crate) fn cycle_strategic_selection(
     if matches!(from, Civilian(_) | Army(_))
         && let Some(province) = world.access(
             |turn: Res<TurnState>,
-             map: Res<MapMgr>,
+             provinces: Provinces,
              nations: Res<Nations>,
-             mut military_units: ResMut<MilitaryUnits>| {
-                cycle_army_province(from.army(), &turn, &map, &nations, &mut military_units)
+             mut military_units: MilitaryUnitsMut| {
+                cycle_army_province(
+                    from.army(),
+                    &turn,
+                    &provinces,
+                    &nations,
+                    &mut military_units,
+                )
             },
         )
     {
@@ -159,10 +167,10 @@ pub(crate) fn cycle_strategic_selection(
     if !from_civilians
         && let Some(province) = world.access(
             |turn: Res<TurnState>,
-             map: Res<MapMgr>,
+             provinces: Provinces,
              nations: Res<Nations>,
-             mut military_units: ResMut<MilitaryUnits>| {
-                cycle_army_province(None, &turn, &map, &nations, &mut military_units)
+             mut military_units: MilitaryUnitsMut| {
+                cycle_army_province(None, &turn, &provinces, &nations, &mut military_units)
             },
         )
     {
@@ -188,15 +196,21 @@ fn cycle_idle_civilian(
 fn cycle_army_province(
     from: Option<ProvinceId>,
     turn: &TurnState,
-    map: &MapMgr,
+    provinces: &Provinces,
     nations: &Nations,
-    military_units: &mut MilitaryUnits,
+    military_units: &mut MilitaryUnitsMut,
 ) -> Option<ProvinceId> {
     let nation = turn.active_nation;
     if from.is_none() {
         reset_army_cycle(nation, military_units);
     }
-    let province = find_next_selectable_army_province(nation, from, map, nations, military_units)?;
+    let province = find_next_selectable_army_province(
+        nation,
+        from,
+        provinces,
+        nations,
+        &military_units.as_readonly(),
+    )?;
     apply_army_province_selection(Some(province), military_units);
     Some(province)
 }
@@ -293,17 +307,17 @@ mod tests {
             (Army(current), None)
         );
 
-        set_idle_unit_orders_on_province(
-            current,
-            ArmyIdleOrderMode::Done,
-            &mut game.military_units,
-        );
+        game.access(|mut military_units: MilitaryUnitsMut| {
+            set_idle_unit_orders_on_province(current, ArmyIdleOrderMode::Done, &mut military_units)
+        });
         assert_eq!(
             game.run(|world| cycle_strategic_selection(Army(current), world)),
             (Army(last), None)
         );
 
-        set_idle_unit_orders_on_province(last, ArmyIdleOrderMode::Latr, &mut game.military_units);
+        game.access(|mut military_units: MilitaryUnitsMut| {
+            set_idle_unit_orders_on_province(last, ArmyIdleOrderMode::Latr, &mut military_units)
+        });
         assert_eq!(
             game.run(|world| cycle_strategic_selection(Army(last), world)),
             (Army(first), None)
@@ -324,17 +338,13 @@ mod tests {
         let province = ProvinceId::new(3);
         seed_province(&mut game, province.get(), 0, &[]);
         let done = add_regulars(&mut game, province);
-        set_idle_unit_orders_on_province(
-            province,
-            ArmyIdleOrderMode::Done,
-            &mut game.military_units,
-        );
+        game.access(|mut military_units: MilitaryUnitsMut| {
+            set_idle_unit_orders_on_province(province, ArmyIdleOrderMode::Done, &mut military_units)
+        });
         let later = add_regulars(&mut game, province);
-        set_idle_unit_orders_on_province(
-            province,
-            ArmyIdleOrderMode::Latr,
-            &mut game.military_units,
-        );
+        game.access(|mut military_units: MilitaryUnitsMut| {
+            set_idle_unit_orders_on_province(province, ArmyIdleOrderMode::Latr, &mut military_units)
+        });
         let civilian = add_civilian(&mut game);
 
         let (next, _) = game.run(|world| cycle_strategic_selection(Army(province), world));

@@ -327,7 +327,7 @@ pub(super) fn sync_diplomacy_panel_text(
     technology: Res<TechnologyState>,
     diplomacy: Res<DiplomacyState>,
     nations: Res<Nations>,
-    military_units: Res<MilitaryUnits>,
+    military_units: MilitaryUnits,
     navy: Navy,
     screen: Single<&DiplomacyScreen>,
     panels: Single<&DiplomacyPanelContent>,

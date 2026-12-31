@@ -10,11 +10,12 @@ pub(super) fn change_master(
     master: NationId,
     turn: &TurnState,
     map: &mut MapMgr,
+    provinces: &Provinces,
     ocean: &Ocean,
     rng: &mut RngState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    military_units: &mut MilitaryUnitsMut,
     civilian_units: &mut CivilianUnits,
     pending_state: &mut PendingWorkState,
 ) {
@@ -51,6 +52,7 @@ pub(super) fn change_master(
             subject,
             turn,
             map,
+            provinces,
             ocean,
             rng,
             diplomacy,
@@ -59,21 +61,22 @@ pub(super) fn change_master(
             civilian_units,
             pending_state,
         );
-        for unit in military_units.values_mut() {
-            if unit.nation == subject {
-                unit.nation = master;
-                unit.owner_nation = master;
+        for mut unit in military_units.iter_mut() {
+            if unit.nation.0 == subject {
+                unit.nation.0 = master;
+                unit.owner_nation.0 = master;
             }
         }
         set_boycott_policies_to_match(subject, master, diplomacy, nations);
         set_relationships_to_match(subject, master, diplomacy);
-        let tiles = colony_tiles(subject, map, nations);
+        let tiles = colony_tiles(subject, provinces, nations);
         kill_enemy_civilians(subject, &tiles, map, diplomacy, nations, civilian_units);
         remove_boycotted_companies(
             subject,
             &tiles,
             turn,
             map,
+            provinces,
             ocean,
             rng,
             diplomacy,
@@ -115,11 +118,12 @@ pub(super) fn reset_master_diplomacy_for_colony(
     colony: NationId,
     turn: &TurnState,
     map: &mut MapMgr,
+    provinces: &Provinces,
     ocean: &Ocean,
     rng: &mut RngState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    military_units: &mut MilitaryUnitsMut,
     civilian_units: &mut CivilianUnits,
     pending: &mut PendingWorkState,
 ) {
@@ -136,6 +140,7 @@ pub(super) fn reset_master_diplomacy_for_colony(
             enemy,
             turn,
             map,
+            provinces,
             ocean,
             rng,
             diplomacy,
@@ -152,11 +157,12 @@ pub(super) fn declare_war_for_colonies(
     enemy: NationId,
     turn: &TurnState,
     map: &mut MapMgr,
+    provinces: &Provinces,
     ocean: &Ocean,
     rng: &mut RngState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    military_units: &mut MilitaryUnitsMut,
     civilian_units: &mut CivilianUnits,
     pending: &mut PendingWorkState,
 ) {
@@ -188,6 +194,7 @@ pub(super) fn declare_war_for_colonies(
                 DiplomacyPolicy::DeclareWar.retail(),
                 turn,
                 map,
+                provinces,
                 ocean,
                 rng,
                 diplomacy,
@@ -199,7 +206,7 @@ pub(super) fn declare_war_for_colonies(
         }
         kill_enemy_civilians(
             minor,
-            &colony_tiles(minor, map, nations),
+            &colony_tiles(minor, provinces, nations),
             map,
             diplomacy,
             nations,
@@ -227,12 +234,12 @@ pub(super) fn set_boycott_policies_to_match(
     }
 }
 
-fn colony_tiles(colony: NationId, map: &MapMgr, nations: &Nations) -> IndexSet<TileId> {
+fn colony_tiles(colony: NationId, provinces: &Provinces, nations: &Nations) -> IndexSet<TileId> {
     nations
         .common(colony)
         .into_iter()
         .flat_map(|common| common.owned_regions())
-        .flat_map(|&province| map.provinces[province].linked_tiles.iter().copied())
+        .flat_map(|&province| provinces.province(province).linked_tiles.iter().copied())
         .collect()
 }
 
@@ -302,11 +309,12 @@ fn remove_boycotted_companies(
     tiles: &IndexSet<TileId>,
     turn: &TurnState,
     map: &mut MapMgr,
+    provinces: &Provinces,
     ocean: &Ocean,
     rng: &mut RngState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    military_units: &mut MilitaryUnitsMut,
     civilian_units: &mut CivilianUnits,
     pending: &mut PendingWorkState,
 ) {
@@ -330,6 +338,7 @@ fn remove_boycotted_companies(
             0x137,
             turn,
             map,
+            provinces,
             ocean,
             rng,
             diplomacy,

@@ -1,5 +1,5 @@
 use crate::*;
-use bevy_ecs::prelude::Resource;
+use bevy_ecs::prelude::{Component, Resource};
 use enum_map::{Enum, EnumMap};
 use serde::{Deserialize, Serialize};
 
@@ -68,7 +68,18 @@ impl CivilianUnitKind {
 
 /// TMilitaryUnit specialization of `TUnit::orderType`.
 #[derive(
-    Clone, Copy, Debug, Deserialize, Enum, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
+    Clone,
+    Component,
+    Copy,
+    Debug,
+    Deserialize,
+    Enum,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+    Serialize,
 )]
 #[repr(u8)]
 #[serde(rename_all = "snake_case")]
@@ -370,7 +381,7 @@ impl MilitaryUnitKind {
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Component, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[repr(i16)]
 pub enum MilitaryEra {
     First = 0,
@@ -420,127 +431,8 @@ impl UnitIdAllocator {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct MilitaryUnitState {
-    pub(crate) nation: NationId,
-    pub(crate) unit_type: MilitaryUnitKind,
-    pub(crate) stationed_province: Option<ProvinceId>,
-    pub(crate) order: MilitaryOrder,
-    pub(crate) owner_nation: NationId,
-    pub(crate) roster_id: i16,
-    pub(crate) registered: bool,
-    pub(crate) name: String,
-    pub(crate) strength: i16,
-    pub(crate) era: MilitaryEra,
-    pub(crate) experience: i16,
-    pub(crate) battle_flags: i16,
-}
-
-impl MilitaryUnitState {
-    pub(crate) fn spawn(
-        nation: NationId,
-        unit_type: MilitaryUnitKind,
-        stationed_province: Option<ProvinceId>,
-        code: MilitaryOrderCode,
-    ) -> Self {
-        Self {
-            nation,
-            unit_type,
-            stationed_province,
-            order: MilitaryOrder::at(code, stationed_province),
-            owner_nation: nation,
-            roster_id: 0,
-            registered: true,
-            name: String::new(),
-            strength: 500,
-            era: unit_type.spawn_era(),
-            experience: 0,
-            battle_flags: 0,
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        nation: NationId,
-        unit_type: MilitaryUnitKind,
-        stationed_province: Option<ProvinceId>,
-        order: MilitaryOrder,
-        owner_nation: NationId,
-        roster_id: i16,
-        registered: bool,
-        name: String,
-        strength: i16,
-        era: MilitaryEra,
-        experience: i16,
-        battle_flags: i16,
-    ) -> Self {
-        Self {
-            nation,
-            unit_type,
-            stationed_province,
-            order,
-            owner_nation,
-            roster_id,
-            registered,
-            name,
-            strength,
-            era,
-            experience,
-            battle_flags,
-        }
-    }
-
-    pub const fn nation(&self) -> NationId {
-        self.nation
-    }
-
-    pub const fn unit_type(&self) -> MilitaryUnitKind {
-        self.unit_type
-    }
-
-    pub const fn order(&self) -> &MilitaryOrder {
-        &self.order
-    }
-
-    pub const fn stationed_province(&self) -> Option<ProvinceId> {
-        self.stationed_province
-    }
-
-    pub const fn owner_nation(&self) -> NationId {
-        self.owner_nation
-    }
-
-    pub const fn roster_id(&self) -> i16 {
-        self.roster_id
-    }
-
-    pub const fn registered(&self) -> bool {
-        self.registered
-    }
-
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    pub const fn strength(&self) -> i16 {
-        self.strength
-    }
-
-    pub const fn era(&self) -> MilitaryEra {
-        self.era
-    }
-
-    pub const fn experience(&self) -> i16 {
-        self.experience
-    }
-
-    pub const fn battle_flags(&self) -> i16 {
-        self.battle_flags
-    }
-}
-
 /// The current order and destination can change independently of either saved path.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Component, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(from = "CapturedMilitaryOrder", into = "CapturedMilitaryOrder")]
 pub struct MilitaryOrder {
     pub code: MilitaryOrderCode,

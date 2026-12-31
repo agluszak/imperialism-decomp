@@ -129,13 +129,13 @@ pub fn navy_zone_is_valid_target(
 pub fn navy_province_is_valid_target(
     force: TaskForceId,
     province: ProvinceId,
-    map: &MapMgr,
+    provinces: &Provinces,
     navy: &Navy,
 ) -> bool {
     let Some(entry) = navy.find_task_force(force) else {
         return false;
     };
-    entry.selected_ships().next().is_some() && map.provinces[province].navy_order_reachable
+    entry.selected_ships().next().is_some() && provinces.province(province).navy_order_reachable
 }
 
 /// Drop unselected ships (`FreeAvailables`) and commit the order.
@@ -755,6 +755,7 @@ mod tests {
             game.read(
                 |turn: Res<TurnState>,
                  map: Res<MapMgr>,
+                 provinces: Provinces,
                  ocean: Res<Ocean>,
                  diplomacy: Res<DiplomacyState>,
                  navy: Navy| navy_map_action(
@@ -762,6 +763,7 @@ mod tests {
                     Some(focus),
                     &turn,
                     &map,
+                    &provinces,
                     &ocean,
                     &diplomacy,
                     &navy
@@ -806,6 +808,7 @@ mod tests {
             game.read(
                 |turn: Res<TurnState>,
                  map: Res<MapMgr>,
+                 provinces: Provinces,
                  ocean: Res<Ocean>,
                  diplomacy: Res<DiplomacyState>,
                  navy: Navy| navy_map_action(
@@ -813,6 +816,7 @@ mod tests {
                     Some(focus),
                     &turn,
                     &map,
+                    &provinces,
                     &ocean,
                     &diplomacy,
                     &navy
@@ -837,10 +841,11 @@ mod tests {
                 game.read(
                     |turn: Res<TurnState>,
                      map: Res<MapMgr>,
+                     provinces: Provinces,
                      ocean: Res<Ocean>,
                      diplomacy: Res<DiplomacyState>,
                      navy: Navy| navy_map_action(
-                        tile, focus, &turn, &map, &ocean, &diplomacy, &navy
+                        tile, focus, &turn, &map, &provinces, &ocean, &diplomacy, &navy
                     )
                 ),
                 NavyMapAction::Roster
@@ -878,10 +883,13 @@ mod tests {
             game.read(
                 |turn: Res<TurnState>,
                  map: Res<MapMgr>,
+                 provinces: Provinces,
                  ocean: Res<Ocean>,
                  diplomacy: Res<DiplomacyState>,
                  navy: Navy| {
-                    navy_map_action(tile, focus, &turn, &map, &ocean, &diplomacy, &navy)
+                    navy_map_action(
+                        tile, focus, &turn, &map, &provinces, &ocean, &diplomacy, &navy,
+                    )
                 },
             )
         };
@@ -920,7 +928,7 @@ mod tests {
         game.map[tile].owner_nation = Some(TileOwnerTag::from_ocean_zone(zone));
         game.map[tile].action = TileAction::try_from_retail(9);
         let target = ProvinceId::new(0);
-        game.map.provinces[target].name = "Haven".to_string();
+        game.provinces[target].name = "Haven".to_string();
         let entry = &mut game.navy[force];
         entry.order = TaskForceOrder::Marines;
         entry.target = TaskForceTarget::Province(target);
@@ -948,10 +956,11 @@ mod tests {
                 game.read(
                     |turn: Res<TurnState>,
                      map: Res<MapMgr>,
+                     provinces: Provinces,
                      ocean: Res<Ocean>,
                      diplomacy: Res<DiplomacyState>,
                      navy: Navy| navy_map_action(
-                        tile, None, &turn, &map, &ocean, &diplomacy, &navy
+                        tile, None, &turn, &map, &provinces, &ocean, &diplomacy, &navy
                     )
                 ),
                 NavyMapAction::Intelligence(nation)
@@ -965,11 +974,11 @@ mod tests {
         let enemy_report = |kind| match game
             .read(
                 |turn: Res<TurnState>,
-                 map: Res<MapMgr>,
+                 provinces: Provinces,
                  ocean: Res<Ocean>,
                  nations: Res<Nations>,
                  navy: Navy| {
-                    fleet_report_model(kind, &turn, &map, &ocean, &nations, &navy)
+                    fleet_report_model(kind, &turn, &provinces, &ocean, &nations, &navy)
                 },
             )
             .unwrap()
@@ -1020,6 +1029,7 @@ mod tests {
             game.read(
                 |turn: Res<TurnState>,
                  map: Res<MapMgr>,
+                 provinces: Provinces,
                  ocean: Res<Ocean>,
                  diplomacy: Res<DiplomacyState>,
                  navy: Navy| {
@@ -1028,6 +1038,7 @@ mod tests {
                         Some(NavyFocus::Force(force)),
                         &turn,
                         &map,
+                        &provinces,
                         &ocean,
                         &diplomacy,
                         &navy,

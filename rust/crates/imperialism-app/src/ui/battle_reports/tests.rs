@@ -271,11 +271,8 @@ fn land_report_resolves_the_province_and_country_in_the_location_caption() -> an
     let location = test_support::scene::<generated::Diplo1351>(app.world_mut()).loca;
     let text = &app.world().get::<Text>(location).unwrap().0;
     let game = GameSnapshot::capture(app.world());
-    let province = &game.map.provinces[ProvinceId::new(21)];
-    let name = game
-        .nations
-        .display_name(province.owner().unwrap())
-        .unwrap();
+    let province = &game.provinces[ProvinceId::new(21)];
+    let name = game.nations.display_name(province.owner.unwrap()).unwrap();
     let assets = app.world().resource::<RetailAssetsResource>();
     let country = assets.assets().language().plain_country_name(name);
     assert!(
@@ -571,11 +568,21 @@ fn battle_report_tile_zone_prefers_target_tile() {
     let battle = BattleReportKind::SeaBattle(OceanZoneId::new(0));
     let interception = BattleReportKind::MerchantInterception(OceanZoneId::new(1));
     assert_eq!(
-        battle_report_tile(battle, &game.map, &game.ocean),
+        game.read(
+            |provinces: Provinces, ocean: Res<Ocean>| battle_report_tile(
+                battle, &provinces, &ocean
+            )
+        ),
         Some(target)
     );
     assert_eq!(
-        battle_report_tile(interception, &game.map, &game.ocean),
+        game.read(
+            |provinces: Provinces, ocean: Res<Ocean>| battle_report_tile(
+                interception,
+                &provinces,
+                &ocean
+            )
+        ),
         None
     );
 }

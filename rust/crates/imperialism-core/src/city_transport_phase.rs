@@ -86,7 +86,7 @@ fn fill_interior_minister_orders(nation: MajorNationId, world: &mut World) {
         |turn: Res<TurnState>,
          technology: Res<TechnologyState>,
          mut nations: ResMut<Nations>,
-         mut military_units: ResMut<MilitaryUnits>| {
+         mut military_units: MilitaryUnitsMut| {
             clear_ai_city_orders(nation, &mut nations);
             process_ai_city_orders(
                 nation,
@@ -186,7 +186,7 @@ fn produce_units_and_apply_rewards(nation: MajorNationId, world: &mut World) {
         |turn: Res<TurnState>,
          mut rng: ResMut<RngState>,
          mut nations: ResMut<Nations>,
-         mut military_units: ResMut<MilitaryUnits>,
+         mut military_units: MilitaryUnitsMut,
          mut pending: ResMut<PendingWorkState>| {
             if monument_queued {
                 let count =
@@ -296,15 +296,25 @@ fn resolve_province_yields_and_city_output(
     world.access(
         |turn: Res<TurnState>,
          mut map: ResMut<MapMgr>,
+         mut provinces: ProvincesMut,
          technology: Res<TechnologyState>,
          diplomacy: Res<DiplomacyState>,
          mut nations: ResMut<Nations>,
          navy: Navy| {
-            rebuild_nation_resource_yields(nation, &turn, &map, &diplomacy, &mut nations, &navy);
+            rebuild_nation_resource_yields(
+                nation,
+                &turn,
+                &map,
+                &provinces.as_readonly(),
+                &diplomacy,
+                &mut nations,
+                &navy,
+            );
             advance_owned_region_development_counters_and_handle_events(
                 nation,
                 &turn,
                 &mut map,
+                &mut provinces,
                 &technology,
                 &mut nations,
             );
@@ -328,6 +338,7 @@ pub fn advance_owned_region_development_counters_and_handle_events(
     nation: MajorNationId,
     turn: &TurnState,
     map: &mut MapMgr,
+    provinces: &mut ProvincesMut,
     technology: &TechnologyState,
     nations: &mut Nations,
 ) {
@@ -341,12 +352,12 @@ pub fn advance_owned_region_development_counters_and_handle_events(
     let steel_limit = building_type_limit(orders[CityFacilitySlot::Metalworks]);
 
     for &province_id in major.common.owned_regions() {
-        let city_tile = map.provinces[province_id].city_tile();
-        if city_tile == home_tile {
+        let mut province = provinces.province_mut(province_id);
+        if province.land.city_tile == home_tile {
             continue;
         }
 
-        let last_turn_tick = map.provinces[province_id].last_turn_tick;
+        let last_turn_tick = province.development.last_turn_tick;
         let turn_delta = economic_turn.wrapping_sub(i32::from(last_turn_tick)) as u32;
         if turn_delta <= 4 {
             continue;
@@ -355,7 +366,7 @@ pub fn advance_owned_region_development_counters_and_handle_events(
         let mut pending_stage = ProvinceDevelopmentStage::None;
         if turn_delta & 1 == 0 {
             let mut resource_sums = ResourceTable::<i32>::default();
-            for &tile in &map.provinces[province_id].linked_tiles {
+            for &tile in &province.land.linked_tiles {
                 let tile = &map[tile];
                 for resource in tile.edge_resources.into_iter().flatten() {
                     resource_sums[resource] +=
@@ -364,7 +375,7 @@ pub fn advance_owned_region_development_counters_and_handle_events(
             }
 
             use ResourceKind::*;
-            let development = map.provinces[province_id].resource_development_by_type_mut();
+            let development = &mut province.development.by_resource;
             for (product, supply, limit) in [
                 (
                     Fabric,
@@ -388,7 +399,7 @@ pub fn advance_owned_region_development_counters_and_handle_events(
             }
         } else if turn_delta > 9 {
             use ResourceKind::*;
-            let development = map.provinces[province_id].resource_development_by_type_mut();
+            let development = &mut province.development.by_resource;
             for (input, product) in [(Fabric, Clothing), (Lumber, Furniture), (Steel, Hardware)] {
                 if development[input] != 0 && development[product] < development[input] / 2 {
                     pending_stage = ProvinceDevelopmentStage::Town;
@@ -397,11 +408,10 @@ pub fn advance_owned_region_development_counters_and_handle_events(
             }
         }
 
-        let province = &mut map.provinces[province_id];
-        if province.development_stage() >= pending_stage {
+        if province.development.stage >= pending_stage {
             continue;
         }
-        province.set_development_stage(pending_stage);
+        province.development.stage = pending_stage;
 
         if pending_stage == ProvinceDevelopmentStage::Town {
             major.economy.pending_actions[PendingActionKind::TownDevelopment]
@@ -531,26 +541,16 @@ mod tests {
             .append_owned_region_during_construction(nation.nation(), province);
         let mut development = ResourceTable::default();
         development[ResourceKind::Fabric] = 0;
-        state.map.provinces[province] = ProvinceState::new(
-            Some(nation.nation()),
-            Some(nation.nation()),
-            ProvinceDevelopmentStage::None,
-            Vec::new(),
-            Vec::new(),
-            Some(0),
-            FortLevel::None,
-            Some(city_tile),
+        state.provinces[province] = ProvinceRecord {
+            owner: Some(nation.nation()),
+            former_owner: Some(nation.nation()),
+            region_class: Some(0),
+            city_tile: Some(city_tile),
             last_turn_tick,
-            None,
-            None,
-            vec![linked],
-            development,
-            MajorNationTable::default(),
-            0,
-            false,
-            0,
-            String::new(),
-        );
+            linked_tiles: vec![linked],
+            resource_development_by_type: development,
+            ..Default::default()
+        };
         state.map[linked].province = Some(province);
         state.map[linked].edge_resources = [Some(ResourceKind::Cotton), None];
         state.map[linked].development.surface = crate::DevelopmentLevel::new(3);
@@ -631,23 +631,37 @@ mod tests {
         let cavalry = CityOrderId::MilitaryRecruit(MilitaryRecruitmentCategory::LightCavalry);
         let trader = CityOrderId::Ship(ShipOrderSlot::MerchantEarlyPrimary);
         state.turn.economic_turn = 15;
-        process_ai_city_orders(
-            nation,
-            &state.turn,
-            &state.technology,
-            &mut state.nations,
-            &mut state.military_units,
+        state.access(
+            |turn: Res<TurnState>,
+             technology: Res<TechnologyState>,
+             mut nations: ResMut<Nations>,
+             mut military_units: MilitaryUnitsMut| {
+                process_ai_city_orders(
+                    nation,
+                    &turn,
+                    &technology,
+                    &mut nations,
+                    &mut military_units,
+                )
+            },
         );
         assert_eq!(city_order_quantity(nation, cavalry, &state.nations), 0);
         assert_eq!(city_order_quantity(nation, trader, &state.nations), 0);
 
         state.turn.economic_turn = 16;
-        process_ai_city_orders(
-            nation,
-            &state.turn,
-            &state.technology,
-            &mut state.nations,
-            &mut state.military_units,
+        state.access(
+            |turn: Res<TurnState>,
+             technology: Res<TechnologyState>,
+             mut nations: ResMut<Nations>,
+             mut military_units: MilitaryUnitsMut| {
+                process_ai_city_orders(
+                    nation,
+                    &turn,
+                    &technology,
+                    &mut nations,
+                    &mut military_units,
+                )
+            },
         );
         assert_eq!(city_order_quantity(nation, cavalry, &state.nations), 1);
         assert_eq!(city_order_quantity(nation, trader, &state.nations), 1);
@@ -685,18 +699,25 @@ mod tests {
             vec![PendingDevelopmentAction::LandUnit {
                 unit_type: MilitaryUnitKind::Sharpshooters,
             }];
-        process_ai_city_orders(
-            nation,
-            &state.turn,
-            &state.technology,
-            &mut state.nations,
-            &mut state.military_units,
+        state.access(
+            |turn: Res<TurnState>,
+             technology: Res<TechnologyState>,
+             mut nations: ResMut<Nations>,
+             mut military_units: MilitaryUnitsMut| {
+                process_ai_city_orders(
+                    nation,
+                    &turn,
+                    &technology,
+                    &mut nations,
+                    &mut military_units,
+                )
+            },
         );
         assert!(
             state
                 .military_units
                 .values()
-                .map(MilitaryUnitState::unit_type)
+                .map(|unit| unit.unit_type)
                 .eq([MilitaryUnitKind::Regulars, MilitaryUnitKind::Sharpshooters])
         );
         assert_eq!(state.nations.major(nation).common.treasury, 2_000);
@@ -717,22 +738,36 @@ mod tests {
             .city_order_demand
             .military_recruitment[category] = 2;
         major.city.stockpile[ResourceKind::Arms] = 1;
-        process_ai_city_orders(
-            nation,
-            &state.turn,
-            &state.technology,
-            &mut state.nations,
-            &mut state.military_units,
+        state.access(
+            |turn: Res<TurnState>,
+             technology: Res<TechnologyState>,
+             mut nations: ResMut<Nations>,
+             mut military_units: MilitaryUnitsMut| {
+                process_ai_city_orders(
+                    nation,
+                    &turn,
+                    &technology,
+                    &mut nations,
+                    &mut military_units,
+                )
+            },
         );
         let major = state.nations.major_mut(nation);
         assert_eq!(major.economy.pending_ship, Some(ShipType::Trader));
         major.common.treasury = 2_000;
-        process_ai_city_orders(
-            nation,
-            &state.turn,
-            &state.technology,
-            &mut state.nations,
-            &mut state.military_units,
+        state.access(
+            |turn: Res<TurnState>,
+             technology: Res<TechnologyState>,
+             mut nations: ResMut<Nations>,
+             mut military_units: MilitaryUnitsMut| {
+                process_ai_city_orders(
+                    nation,
+                    &turn,
+                    &technology,
+                    &mut nations,
+                    &mut military_units,
+                )
+            },
         );
         assert_eq!(
             city_order_quantity(
@@ -764,12 +799,19 @@ mod tests {
         major.city.stockpile[ResourceKind::Fabric] = 2;
         major.city.stockpile[ResourceKind::Arms] = 2;
         major.economy.interior_civilian.city_order_demand.ships[slot] = 2;
-        process_ai_city_orders(
-            nation,
-            &state.turn,
-            &state.technology,
-            &mut state.nations,
-            &mut state.military_units,
+        state.access(
+            |turn: Res<TurnState>,
+             technology: Res<TechnologyState>,
+             mut nations: ResMut<Nations>,
+             mut military_units: MilitaryUnitsMut| {
+                process_ai_city_orders(
+                    nation,
+                    &turn,
+                    &technology,
+                    &mut nations,
+                    &mut military_units,
+                )
+            },
         );
         let minister = &state.nations.major(nation).economy.interior_civilian;
         assert_eq!(minister.temporarily_reserved_ship_arms, 2);
@@ -779,12 +821,19 @@ mod tests {
             0
         );
 
-        process_ai_city_orders(
-            nation,
-            &state.turn,
-            &state.technology,
-            &mut state.nations,
-            &mut state.military_units,
+        state.access(
+            |turn: Res<TurnState>,
+             technology: Res<TechnologyState>,
+             mut nations: ResMut<Nations>,
+             mut military_units: MilitaryUnitsMut| {
+                process_ai_city_orders(
+                    nation,
+                    &turn,
+                    &technology,
+                    &mut nations,
+                    &mut military_units,
+                )
+            },
         );
         let minister = &state.nations.major(nation).economy.interior_civilian;
         assert_eq!(minister.temporarily_reserved_ship_arms, 0);
@@ -949,15 +998,24 @@ mod tests {
                     .developed_yield(ResourceKind::Cotton),
                 cotton
             );
-            advance_owned_region_development_counters_and_handle_events(
-                nation,
-                &game.turn,
-                &mut game.map,
-                &game.technology,
-                &mut game.nations,
+            game.access(
+                |turn: Res<TurnState>,
+                 mut map: ResMut<MapMgr>,
+                 mut provinces: ProvincesMut,
+                 technology: Res<TechnologyState>,
+                 mut nations: ResMut<Nations>| {
+                    advance_owned_region_development_counters_and_handle_events(
+                        nation,
+                        &turn,
+                        &mut map,
+                        &mut provinces,
+                        &technology,
+                        &mut nations,
+                    )
+                },
             );
             assert_eq!(
-                game.map.provinces[province].resource_development_by_type()[ResourceKind::Fabric],
+                game.provinces[province].resource_development_by_type[ResourceKind::Fabric],
                 fabric
             );
         }
@@ -981,15 +1039,24 @@ mod tests {
         // Timber provides enough for two lumber, but the factory limit is one.
         // Metalworks could take three steel, but coal provides only one.
         for _ in 0..2 {
-            advance_owned_region_development_counters_and_handle_events(
-                nation,
-                &game.turn,
-                &mut game.map,
-                &game.technology,
-                &mut game.nations,
+            game.access(
+                |turn: Res<TurnState>,
+                 mut map: ResMut<MapMgr>,
+                 mut provinces: ProvincesMut,
+                 technology: Res<TechnologyState>,
+                 mut nations: ResMut<Nations>| {
+                    advance_owned_region_development_counters_and_handle_events(
+                        nation,
+                        &turn,
+                        &mut map,
+                        &mut provinces,
+                        &technology,
+                        &mut nations,
+                    )
+                },
             );
         }
-        let output = game.map.provinces[province].resource_development_by_type();
+        let output = game.provinces[province].resource_development_by_type;
         assert_eq!(output[Lumber], 1);
         assert_eq!(output[Steel], 1);
     }
@@ -1015,26 +1082,35 @@ mod tests {
             4,
         );
 
-        advance_owned_region_development_counters_and_handle_events(
-            nation,
-            &state.turn,
-            &mut state.map,
-            &state.technology,
-            &mut state.nations,
+        state.access(
+            |turn: Res<TurnState>,
+             mut map: ResMut<MapMgr>,
+             mut provinces: ProvincesMut,
+             technology: Res<TechnologyState>,
+             mut nations: ResMut<Nations>| {
+                advance_owned_region_development_counters_and_handle_events(
+                    nation,
+                    &turn,
+                    &mut map,
+                    &mut provinces,
+                    &technology,
+                    &mut nations,
+                )
+            },
         );
 
-        assert_eq!(state.map.provinces[capital].last_turn_tick, 0);
+        assert_eq!(state.provinces[capital].last_turn_tick, 0);
         assert_eq!(
-            state.map.provinces[capital].resource_development_by_type()[ResourceKind::Fabric],
+            state.provinces[capital].resource_development_by_type[ResourceKind::Fabric],
             0
         );
-        assert_eq!(state.map.provinces[other].last_turn_tick, 4);
+        assert_eq!(state.provinces[other].last_turn_tick, 4);
         assert_eq!(
-            state.map.provinces[other].resource_development_by_type()[ResourceKind::Fabric],
+            state.provinces[other].resource_development_by_type[ResourceKind::Fabric],
             1
         );
         assert_eq!(
-            state.map.provinces[other].development_stage(),
+            state.provinces[other].development_stage,
             ProvinceDevelopmentStage::Village
         );
         let village = state.nations.majors[&nation].economy.pending_actions
@@ -1064,29 +1140,38 @@ mod tests {
             TileId::new(21),
             9,
         );
-        let input = state.map.provinces[other].resource_development_by_type_mut();
+        let input = &mut state.provinces[other].resource_development_by_type;
         input[ResourceKind::Fabric] = 2;
         input[ResourceKind::Lumber] = 1;
         input[ResourceKind::Steel] = 3;
 
-        advance_owned_region_development_counters_and_handle_events(
-            nation,
-            &state.turn,
-            &mut state.map,
-            &state.technology,
-            &mut state.nations,
+        state.access(
+            |turn: Res<TurnState>,
+             mut map: ResMut<MapMgr>,
+             mut provinces: ProvincesMut,
+             technology: Res<TechnologyState>,
+             mut nations: ResMut<Nations>| {
+                advance_owned_region_development_counters_and_handle_events(
+                    nation,
+                    &turn,
+                    &mut map,
+                    &mut provinces,
+                    &technology,
+                    &mut nations,
+                )
+            },
         );
-        let output = state.map.provinces[other].resource_development_by_type();
+        let output = state.provinces[other].resource_development_by_type;
         assert_eq!(output[ResourceKind::Furniture], 0);
         assert_eq!(output[ResourceKind::Hardware], 1);
 
-        assert_eq!(state.map.provinces[other].last_turn_tick, 9);
+        assert_eq!(state.provinces[other].last_turn_tick, 9);
         assert_eq!(
-            state.map.provinces[other].resource_development_by_type()[ResourceKind::Clothing],
+            state.provinces[other].resource_development_by_type[ResourceKind::Clothing],
             1
         );
         assert_eq!(
-            state.map.provinces[other].development_stage(),
+            state.provinces[other].development_stage,
             ProvinceDevelopmentStage::Town
         );
         let town = state.nations.majors[&nation].economy.pending_actions
@@ -1212,7 +1297,7 @@ mod tests {
                 .first()
                 .expect("unit was created")
                 .1
-                .unit_type(),
+                .unit_type,
             MilitaryUnitKind::GeneralEra2
         );
         assert_eq!(
@@ -1221,7 +1306,7 @@ mod tests {
                 .first()
                 .expect("unit was created")
                 .1
-                .stationed_province(),
+                .stationed_province,
             Some(province)
         );
     }
@@ -1235,7 +1320,7 @@ mod tests {
             let id = state.unit_ids.next_military();
             state.military_units.insert(
                 id,
-                MilitaryUnitState::spawn(
+                MilitaryUnitRecord::raised(
                     nation.nation(),
                     MilitaryUnitKind::Regulars,
                     Some(province),
@@ -1247,8 +1332,8 @@ mod tests {
         unnamed(&mut state);
         state.run(|world| produce_units_and_apply_rewards(nation, world));
         let first = *state.military_units.first().expect("first unit").0;
-        assert_eq!(state.military_units[&first].name(), "1st Regulars");
-        assert_eq!(state.military_units[&first].roster_id(), 1);
+        assert_eq!(state.military_units[&first].name, "1st Regulars");
+        assert_eq!(state.military_units[&first].roster_id, 1);
         assert_eq!(
             state.nations.majors[&nation]
                 .common
@@ -1260,9 +1345,9 @@ mod tests {
         unnamed(&mut state);
         state.run(|world| produce_units_and_apply_rewards(nation, world));
         let second = *state.military_units.last().expect("second unit").0;
-        assert_eq!(state.military_units[&second].name(), "2nd Regulars");
-        assert_eq!(state.military_units[&second].roster_id(), 2);
+        assert_eq!(state.military_units[&second].name, "2nd Regulars");
+        assert_eq!(state.military_units[&second].roster_id, 2);
         assert_eq!(state.nations.majors[&nation].common.unit_name_counter, 3);
-        assert_eq!(state.military_units[&first].roster_id(), 1);
+        assert_eq!(state.military_units[&first].roster_id, 1);
     }
 }

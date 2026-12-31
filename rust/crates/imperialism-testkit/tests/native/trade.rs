@@ -1,6 +1,7 @@
 //! Native transition differentials for trade settlement and capacity.
 
 use super::NationCase;
+use bevy_ecs::prelude::{Res, ResMut};
 use imperialism_core::*;
 use serde::Deserialize;
 
@@ -111,19 +112,36 @@ native!(trade_policy_set, |state, case: TradePolicySetCase| {
 native!(
     [trade_phase, trade_phase_sell_only, second_turn_trade_phase],
     |state, (): ()| {
-        let mut progress = begin_trade_phase(
-            &state.turn,
-            &mut state.map,
-            &state.ocean,
-            &mut state.rng,
-            &mut state.market,
-            &state.technology,
-            &mut state.diplomacy,
-            &mut state.nations,
-            &mut state.military_units,
-            &mut state.civilian_units,
-            &mut state.pending,
-            &mut state.continuation,
+        let mut progress = state.access(
+            |turn: Res<TurnState>,
+             mut map: ResMut<MapMgr>,
+             provinces: Provinces,
+             ocean: Res<Ocean>,
+             mut rng: ResMut<RngState>,
+             mut market: ResMut<TradeMarketState>,
+             technology: Res<TechnologyState>,
+             mut diplomacy: ResMut<DiplomacyState>,
+             mut nations: ResMut<Nations>,
+             mut military_units: MilitaryUnitsMut,
+             mut civilian_units: ResMut<CivilianUnits>,
+             mut pending: ResMut<PendingWorkState>,
+             mut continuation: ResMut<TurnContinuation>| {
+                begin_trade_phase(
+                    &turn,
+                    &mut map,
+                    &provinces,
+                    &ocean,
+                    &mut rng,
+                    &mut market,
+                    &technology,
+                    &mut diplomacy,
+                    &mut nations,
+                    &mut military_units,
+                    &mut civilian_units,
+                    &mut pending,
+                    &mut continuation,
+                )
+            },
         );
         while let TradeProgress::Offer(offer) = progress {
             progress = reply_to_trade_offer(

@@ -786,7 +786,7 @@ fn apply_ability_unlock(tech_id: Technology, nation: MajorNationId, world: &mut 
             world.access(
                 |mut technology: ResMut<TechnologyState>,
                  mut nations: ResMut<Nations>,
-                 mut military_units: ResMut<MilitaryUnits>| {
+                 mut military_units: MilitaryUnitsMut| {
                     activate_military_ability(
                         nation,
                         MilitaryUnitKind::Scouts,
@@ -839,7 +839,7 @@ fn apply_ability_unlock(tech_id: Technology, nation: MajorNationId, world: &mut 
             world.access(
                 |mut technology: ResMut<TechnologyState>,
                  mut nations: ResMut<Nations>,
-                 mut military_units: ResMut<MilitaryUnits>| {
+                 mut military_units: MilitaryUnitsMut| {
                     activate_military_ability(
                         nation,
                         MilitaryUnitKind::FieldArtillery,
@@ -865,7 +865,7 @@ fn apply_ability_unlock(tech_id: Technology, nation: MajorNationId, world: &mut 
             world.access(
                 |mut technology: ResMut<TechnologyState>,
                  mut nations: ResMut<Nations>,
-                 mut military_units: ResMut<MilitaryUnits>| {
+                 mut military_units: MilitaryUnitsMut| {
                     set_requirement_level(
                         nation,
                         ResourceKind::Coal,
@@ -921,7 +921,7 @@ fn apply_ability_unlock(tech_id: Technology, nation: MajorNationId, world: &mut 
             world.access(
                 |mut technology: ResMut<TechnologyState>,
                  mut nations: ResMut<Nations>,
-                 mut military_units: ResMut<MilitaryUnits>| {
+                 mut military_units: MilitaryUnitsMut| {
                     activate_military_ability(
                         nation,
                         MilitaryUnitKind::Militia,
@@ -972,7 +972,7 @@ fn apply_ability_unlock(tech_id: Technology, nation: MajorNationId, world: &mut 
             world.access(
                 |mut technology: ResMut<TechnologyState>,
                  mut nations: ResMut<Nations>,
-                 mut military_units: ResMut<MilitaryUnits>| {
+                 mut military_units: MilitaryUnitsMut| {
                     activate_military_ability(
                         nation,
                         MilitaryUnitKind::MobileArtillery,
@@ -1003,7 +1003,7 @@ fn apply_ability_unlock(tech_id: Technology, nation: MajorNationId, world: &mut 
             world.access(
                 |mut technology: ResMut<TechnologyState>,
                  mut nations: ResMut<Nations>,
-                 mut military_units: ResMut<MilitaryUnits>| {
+                 mut military_units: MilitaryUnitsMut| {
                     set_requirement_level(
                         nation,
                         ResourceKind::Oil,
@@ -1031,7 +1031,7 @@ fn apply_ability_unlock(tech_id: Technology, nation: MajorNationId, world: &mut 
             world.access(
                 |mut technology: ResMut<TechnologyState>,
                  mut nations: ResMut<Nations>,
-                 mut military_units: ResMut<MilitaryUnits>| {
+                 mut military_units: MilitaryUnitsMut| {
                     activate_military_ability(
                         nation,
                         MilitaryUnitKind::Conscripts,
@@ -1201,7 +1201,7 @@ pub fn activate_slot_and_update_ui(
     kind: MilitaryUnitKind,
     technology: &mut TechnologyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    military_units: &mut MilitaryUnitsMut,
 ) {
     activate_military_ability(nation, kind, technology, nations, military_units);
 }
@@ -1211,7 +1211,7 @@ fn activate_military_ability(
     kind: MilitaryUnitKind,
     technology: &mut TechnologyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    military_units: &mut MilitaryUnitsMut,
 ) {
     technology.military_unit_ability_active_by_nation[nation][kind] = true;
     let group = kind.tactical_category();
@@ -1232,14 +1232,15 @@ fn upgrade_matching_category_units(
     group: ArmyUnitCategory,
     technology: &TechnologyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    military_units: &mut MilitaryUnitsMut,
 ) {
-    let mut ids = Vec::new();
-    for (id, unit) in military_units.entries() {
-        if unit.nation() == nation.nation() && unit.unit_type().tactical_category() == group {
-            ids.push(id);
-        }
-    }
+    let ids: Vec<_> = military_units
+        .iter()
+        .filter(|unit| {
+            unit.nation == nation.nation() && unit.unit_type.tactical_category() == group
+        })
+        .map(|unit| unit.id)
+        .collect();
     for id in ids {
         upgrade_military_unit(nation, id, technology, nations, military_units);
     }
@@ -1250,9 +1251,10 @@ pub(crate) fn upgrade_military_unit(
     id: MilitaryUnitId,
     technology: &TechnologyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    military_units: &mut MilitaryUnitsMut,
 ) -> bool {
-    let Some(candidate) = upgrade_type(nation, military_units[&id].unit_type(), technology) else {
+    let Some(candidate) = upgrade_type(nation, military_units.unit(id).unit_type, technology)
+    else {
         return false;
     };
     let (arms_cost, cash_cost, fuel_cost) = upgrade_resource_costs(candidate);
@@ -1282,10 +1284,7 @@ pub(crate) fn upgrade_military_unit(
         .stockpile
         .wrapping_add_and_verify(ResourceKind::Fuel, -fuel_cost);
     nations.majors[&nation].common.treasury -= i32::from(cash_cost);
-    military_units
-        .get_mut(&id)
-        .expect("upgraded unit remains present")
-        .unit_type = candidate;
+    *military_units.unit_mut(id).unit_type = candidate;
     true
 }
 
@@ -1837,12 +1836,18 @@ mod tests {
                 .unit_kind,
             MilitaryUnitKind::Skirmishers
         );
-        activate_slot_and_update_ui(
-            nation,
-            MilitaryUnitKind::Sharpshooters,
-            &mut state.technology,
-            &mut state.nations,
-            &mut state.military_units,
+        state.access(
+            |mut technology: ResMut<TechnologyState>,
+             mut nations: ResMut<Nations>,
+             mut military_units: MilitaryUnitsMut| {
+                activate_slot_and_update_ui(
+                    nation,
+                    MilitaryUnitKind::Sharpshooters,
+                    &mut technology,
+                    &mut nations,
+                    &mut military_units,
+                )
+            },
         );
         assert_eq!(
             state.nations.city(nation).orders.military_recruitment
@@ -1863,30 +1868,36 @@ mod tests {
         let province = ProvinceId::new(0);
         state.military_units.insert(
             MilitaryUnitId::new(1),
-            MilitaryUnitState::new(
-                nation.nation(),
-                MilitaryUnitKind::GeneralEra1,
-                Some(province),
-                MilitaryOrder::at(MilitaryOrderCode::Idle, Some(province)),
-                nation.nation(),
-                1,
-                true,
-                String::new(),
-                500,
-                MilitaryEra::First,
-                0,
-                0,
-            ),
+            MilitaryUnitRecord {
+                nation: nation.nation(),
+                unit_type: MilitaryUnitKind::GeneralEra1,
+                stationed_province: Some(province),
+                order: MilitaryOrder::at(MilitaryOrderCode::Idle, Some(province)),
+                owner_nation: nation.nation(),
+                roster_id: 1,
+                registered: true,
+                name: String::new(),
+                strength: 500,
+                era: MilitaryEra::First,
+                experience: 0,
+                battle_flags: 0,
+            },
         );
-        activate_slot_and_update_ui(
-            nation,
-            MilitaryUnitKind::GeneralEra2,
-            &mut state.technology,
-            &mut state.nations,
-            &mut state.military_units,
+        state.access(
+            |mut technology: ResMut<TechnologyState>,
+             mut nations: ResMut<Nations>,
+             mut military_units: MilitaryUnitsMut| {
+                activate_slot_and_update_ui(
+                    nation,
+                    MilitaryUnitKind::GeneralEra2,
+                    &mut technology,
+                    &mut nations,
+                    &mut military_units,
+                )
+            },
         );
         assert_eq!(
-            state.military_units[0].unit_type(),
+            state.military_units[0].unit_type,
             MilitaryUnitKind::GeneralEra2
         );
     }

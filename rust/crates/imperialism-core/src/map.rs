@@ -12,8 +12,7 @@ pub(crate) enum BorderInfluenceMode {
 
 /// Retail's authoritative `TMapMgr` state without its MFC/ABI scaffolding.
 ///
-/// The terrain and province tables deliberately live together: retail map
-/// operations update both tables as one object, while each country's ordered
+/// The provinces are entities, see [`crate::Provinces`]. Each country's ordered
 /// province list remains a separate, observable index.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Resource, Serialize)]
 pub struct MapMgr {
@@ -26,7 +25,6 @@ pub struct MapMgr {
         deserialize_with = "deserialize_strategic_tiles"
     )]
     pub tiles: Box<[TileState; STRATEGIC_TILE_COUNT]>,
-    pub provinces: ProvinceTable<ProvinceState>,
     #[serde(deserialize_with = "deserialize_required_option")]
     pub pending_river_mouth_tile: Option<TileId>,
     /// Retail `g_nNextRegionMarkerId`. Not saved; a freshly loaded process starts at 1.
@@ -88,14 +86,6 @@ fn boxed_strategic_tiles(
 
 impl MapMgr {
     pub fn new(topology: MapTopology, tiles: impl Into<Box<[TileState]>>) -> Self {
-        Self::from_parts(topology, tiles, ProvinceTable::default())
-    }
-
-    pub fn from_parts(
-        topology: MapTopology,
-        tiles: impl Into<Box<[TileState]>>,
-        provinces: ProvinceTable<ProvinceState>,
-    ) -> Self {
         let tiles = boxed_strategic_tiles(tiles);
         Self {
             topology,
@@ -103,7 +93,6 @@ impl MapMgr {
             city_score_total: 0,
             scenario_tag: String::new(),
             tiles,
-            provinces,
             pending_river_mouth_tile: None,
             next_region_marker_id: next_region_marker_id_after_load(),
         }
@@ -248,6 +237,7 @@ impl MapMgr {
         &self,
         nation: NationId,
         home_tile: Option<TileId>,
+        region_class: impl Fn(ProvinceId) -> Option<u8>,
         wrap_bias: bool,
     ) -> Option<TileId> {
         let owner = TileOwnerTag::from_nation(nation);
@@ -255,9 +245,7 @@ impl MapMgr {
             let province = self[home]
                 .province
                 .expect("a nation's home tile belongs to a province");
-            self.provinces[province]
-                .region_class
-                .expect("a home province has a generated region class")
+            region_class(province).expect("a home province has a generated region class")
         });
         let mut column_sum = 0_u32;
         let mut row_sum = 0_u32;
@@ -273,7 +261,7 @@ impl MapMgr {
                 let province = self[tile]
                     .province
                     .expect("nation-owned terrain belongs to a province");
-                if self.provinces[province].region_class != Some(home_region_class) {
+                if region_class(province) != Some(home_region_class) {
                     continue;
                 }
             }
@@ -1035,6 +1023,7 @@ impl TileDevelopment {
 mod tests {
     use super::*;
     use crate::diplomacy::overlay_anchor_for_nation;
+    use bevy_ecs::prelude::{Res, ResMut};
 
     #[test]
     fn tile_yield_uses_the_retail_offset_even_after_a_fourth_development() {
@@ -1204,12 +1193,17 @@ mod tests {
             .home_tile = Some(TileId::new(1));
         let home = TileId::new(1);
         state.map[home].province = Some(ProvinceId::new(0));
-        state.map.provinces[ProvinceId::new(0)].region_class = Some(1);
+        state.provinces[ProvinceId::new(0)].region_class = Some(1);
         for tile in [TileId::new(1), TileId::new(2), TileId::new(3)] {
             state.map[tile].owner_nation = Some(owner);
             state.map[tile].province = Some(ProvinceId::new(0));
         }
-        let cached = overlay_anchor_for_nation(nation, &state.map, &mut state.nations)
+        let cached = state
+            .access(
+                |map: Res<MapMgr>, provinces: Provinces, mut nations: ResMut<Nations>| {
+                    overlay_anchor_for_nation(nation, &map, &provinces, &mut nations)
+                },
+            )
             .expect("nation 0 has an overlay anchor");
 
         // A second, far-away owned tile in the same home region would shift a
@@ -1218,7 +1212,11 @@ mod tests {
         state.map[far].owner_nation = Some(owner);
         state.map[far].province = Some(ProvinceId::new(0));
         assert_eq!(
-            overlay_anchor_for_nation(nation, &state.map, &mut state.nations),
+            state.access(
+                |map: Res<MapMgr>, provinces: Provinces, mut nations: ResMut<Nations>| {
+                    overlay_anchor_for_nation(nation, &map, &provinces, &mut nations)
+                }
+            ),
             Some(cached)
         );
         assert_ne!(cached, far);

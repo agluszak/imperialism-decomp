@@ -216,13 +216,14 @@ impl MapInteraction<'_, '_> {
         next: StrategicSelection,
         turn: &TurnState,
         map: &MapMgr,
+        provinces: &Provinces,
         ocean: &Ocean,
         nations: &Nations,
         civilian_units: &CivilianUnits,
         navy: &Navy,
     ) {
         self.show(next, map);
-        self.center_selection(turn, map, ocean, nations, civilian_units, navy);
+        self.center_selection(turn, map, provinces, ocean, nations, civilian_units, navy);
     }
 
     /// The order cycle leaves the camera alone when no unit is left.
@@ -232,6 +233,7 @@ impl MapInteraction<'_, '_> {
         (next, completion): StrategicCycle,
         turn: &TurnState,
         map: &MapMgr,
+        provinces: &Provinces,
         ocean: &Ocean,
         nations: &Nations,
         civilian_units: &CivilianUnits,
@@ -239,7 +241,7 @@ impl MapInteraction<'_, '_> {
     ) {
         self.show(next, map);
         if next != StrategicSelection::None {
-            self.center_selection(turn, map, ocean, nations, civilian_units, navy);
+            self.center_selection(turn, map, provinces, ocean, nations, civilian_units, navy);
         }
         if let Some(completion) = completion {
             crate::ui::turn_messages::queue_completion(commands, completion);
@@ -250,6 +252,7 @@ impl MapInteraction<'_, '_> {
         &mut self,
         turn: &TurnState,
         map: &MapMgr,
+        provinces: &Provinces,
         ocean: &Ocean,
         nations: &Nations,
         civilian_units: &CivilianUnits,
@@ -259,12 +262,12 @@ impl MapInteraction<'_, '_> {
             StrategicSelection::Civilian(unit) => unit
                 .and_then(|id| civilian_units.get(&id))
                 .and_then(|unit| unit.location().tile()),
-            StrategicSelection::Army(province) => map.provinces[province].city_tile(),
+            StrategicSelection::Army(province) => provinces.province(province).city_tile,
             StrategicSelection::Navy(focus) => focus
                 .and_then(|focus| focus.zone(navy))
                 .and_then(|zone| navy_zone_center_tile(zone, ocean)),
             StrategicSelection::None => {
-                representative_tile_for_nation(turn.active_nation, map, nations)
+                representative_tile_for_nation(turn.active_nation, map, provinces, nations)
             }
         };
         if let Some(tile) = tile {
@@ -309,6 +312,7 @@ pub(super) fn show_next_centered(
     mut map: MapInteraction,
     turn: Res<TurnState>,
     map_state: Res<MapMgr>,
+    provinces: Provinces,
     ocean: Res<Ocean>,
     nations: Res<Nations>,
     civilian_units: Res<CivilianUnits>,
@@ -318,6 +322,7 @@ pub(super) fn show_next_centered(
         next,
         &turn,
         &map_state,
+        &provinces,
         &ocean,
         &nations,
         &civilian_units,
@@ -331,6 +336,7 @@ pub(in crate::ui) fn show_next_cycle(
     mut map: MapInteraction,
     turn: Res<TurnState>,
     map_state: Res<MapMgr>,
+    provinces: Provinces,
     ocean: Res<Ocean>,
     nations: Res<Nations>,
     civilian_units: Res<CivilianUnits>,
@@ -341,6 +347,7 @@ pub(in crate::ui) fn show_next_cycle(
         cycle,
         &turn,
         &map_state,
+        &provinces,
         &ocean,
         &nations,
         &civilian_units,
@@ -460,6 +467,7 @@ mod tests {
         session.read(
             |turn: Res<TurnState>,
              map_state: Res<MapMgr>,
+             provinces: Provinces,
              ocean: Res<Ocean>,
              nations: Res<Nations>,
              civilian_units: Res<CivilianUnits>,
@@ -468,6 +476,7 @@ mod tests {
                     StrategicSelection::Navy(Some(NavyFocus::Zone(zone))),
                     &turn,
                     &map_state,
+                    &provinces,
                     &ocean,
                     &nations,
                     &civilian_units,

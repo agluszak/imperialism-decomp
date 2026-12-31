@@ -165,6 +165,7 @@ fn location_title(
     tile: TileId,
     assets: &crate::RetailAssetsResource,
     map: &MapMgr,
+    provinces: &Provinces,
     ocean: &Ocean,
     nations: &Nations,
 ) -> String {
@@ -182,9 +183,9 @@ fn location_title(
     let Some(province) = record.province else {
         return String::new();
     };
-    let province = &map.provinces[province];
-    let Some(owner) = province.owner() else {
-        return province.name.clone();
+    let province = &provinces.province(province);
+    let Some(owner) = province.owner else {
+        return province.name.to_owned();
     };
     let template = if MajorNationId::from_nation(owner).is_some() {
         0x1d
@@ -194,11 +195,11 @@ fn location_title(
     let mut title = assets.fill_brackets(
         &assets.get_string(0x2755, template),
         &[
-            &province.name,
+            province.name,
             nations.display_name(owner).unwrap_or_default(),
         ],
     );
-    if let Some(former) = province.former_owner()
+    if let Some(former) = province.former_owner
         && former != owner
         && let Some(name) = nations.display_name(former)
     {
@@ -267,6 +268,7 @@ fn render_terrain(
     art: Res<StrategicTerrainArt>,
     turn: Res<TurnState>,
     map: Res<MapMgr>,
+    provinces: Provinces,
     ocean: Res<Ocean>,
     nations: Res<Nations>,
     civilian_units: Res<CivilianUnits>,
@@ -290,7 +292,7 @@ fn render_terrain(
         }
     }
     commands.entity(scene.titl).insert(Text::new(location_title(
-        help.tile, &assets, &map, &ocean, &nations,
+        help.tile, &assets, &map, &provinces, &ocean, &nations,
     )));
 
     // TLonelyTileView::Draw (0x00505b60). Only the first preview in
@@ -308,6 +310,7 @@ fn render_terrain(
                 &art,
                 &turn,
                 &map,
+                &provinces,
                 &nations,
                 &civilian_units,
             );
@@ -450,9 +453,9 @@ mod tests {
         let other = parts.map.geometry().tile(30, 51).unwrap();
         let special = parts.map.geometry().tile(30, 52).unwrap();
         let province = ProvinceId::all()
-            .find(|&id| parts.map.provinces[id].owner().is_some())
+            .find(|&id| parts.provinces[id].owner.is_some())
             .unwrap();
-        parts.map.provinces[province].name = "North Shore".into();
+        parts.provinces[province].name = "North Shore".into();
         let zone_name = parts.ocean.zones[0].zone().display_name.clone();
         parts.map.pending_river_mouth_tile = Some(special);
         parts.map[tile] = TileState {

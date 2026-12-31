@@ -10,7 +10,7 @@ pub fn capital_selection_view_origin(world: &MapMgr, human_nation: MajorNationId
     let owner = TileOwnerTag::from_nation(human_nation.nation());
     let geometry = world.geometry();
     let center = world
-        .representative_tile_index_for_nation(human_nation.nation(), None, true)
+        .representative_tile_index_for_nation(human_nation.nation(), None, |_| None, true)
         .expect("random-game human nation must own capital-selection territory");
     let mut min_column = i32::MAX;
     let mut max_column = i32::MIN;
@@ -44,7 +44,7 @@ pub fn capital_selection_view_origin(world: &MapMgr, human_nation: MajorNationId
 pub(super) fn apply_tile_post_passes(
     preview: &RandomSetupPreview,
     map_lcg: &mut RetailLcg,
-) -> MapMgr {
+) -> (MapMgr, ProvinceRecords) {
     let map = &preview.map;
     let geometry = MapGeometry::new(preview.topology);
     let tiles: Vec<_> = TileId::all()
@@ -52,14 +52,16 @@ pub(super) fn apply_tile_post_passes(
         .collect();
     let mut world = MapMgr::new(preview.topology, tiles);
     world.scenario_tag = preview.scenario_tag.clone();
+    let mut provinces = ProvinceRecords::default();
     for (index, generated) in map.provinces().iter().enumerate() {
-        let province = &mut world.provinces[ProvinceId::new(index as u16)];
-        province.set_generated_owner(generated.owner);
+        let province = &mut provinces[ProvinceId::new(index as u16)];
+        province.owner = Some(generated.owner);
+        province.former_owner = Some(generated.owner);
         province.region_class = Some(generated.region_class);
     }
-    index_province_tiles(&mut world);
-    world.index_province_neighbors(usize::MAX);
-    assign_province_fallback_capitals(&mut world, map_lcg);
+    index_province_tiles(&world, &mut provinces);
+    index_province_neighbors(&world, &mut provinces, usize::MAX);
+    assign_province_fallback_capitals(&mut world, &mut provinces, map_lcg);
 
     guarantee_resources(&mut world.tiles[..], map_lcg);
     let rivers = map
@@ -72,19 +74,19 @@ pub(super) fn apply_tile_post_passes(
     for tile in TileId::all() {
         world.update_tile_neighbor_border_influence_counters(tile, BorderInfluenceMode::FreshMap);
     }
-    world
+    (world, provinces)
 }
 
 /// Snapshot the low resource bits before fallback capitals and `GuaranteeResources`
 /// change the terrain. Linked tiles retain their original table order.
-fn index_province_tiles(world: &mut MapMgr) {
+fn index_province_tiles(world: &MapMgr, provinces: &mut ProvinceRecords) {
     for tile in TileId::all() {
         let state = &world.tiles[usize::from(tile.get())];
         if state.terrain == TerrainKind::Water {
             continue;
         }
         let Some(id) = state.province else { continue };
-        let province = &mut world.provinces[id];
+        let province = &mut provinces[id];
         province.linked_tiles.push(tile);
         for resource in state.edge_resources.into_iter().flatten() {
             if resource.retail() < 8 {
@@ -97,10 +99,14 @@ fn index_province_tiles(world: &mut MapMgr) {
 /// `TMapMgr::RebuildTileOwnerNeighborCachesAndFallbackAssignments` (0x0050f860).
 /// Prefer flat interior tiles, then any interior tile, then any linked tile.
 /// Each populated province consumes exactly one draw.
-pub(super) fn assign_province_fallback_capitals(world: &mut MapMgr, map_lcg: &mut RetailLcg) {
+pub(super) fn assign_province_fallback_capitals(
+    world: &mut MapMgr,
+    provinces: &mut ProvinceRecords,
+    map_lcg: &mut RetailLcg,
+) {
     let geometry = world.geometry();
     for province in ProvinceId::all() {
-        let linked = &world.provinces[province].linked_tiles;
+        let linked = &provinces[province].linked_tiles;
         if linked.is_empty() {
             continue;
         }
@@ -136,26 +142,26 @@ pub(super) fn assign_province_fallback_capitals(world: &mut MapMgr, map_lcg: &mu
         let chosen = candidates[map_lcg.next_sample_15() as usize % candidates.len()];
         initialize_tile_neighbor_connection_mask_if_needed(world, chosen);
         world[chosen].flags = TileFlags::PROVINCE_ANCHOR_STATE;
-        world.provinces[province].replace_city_tile(chosen);
+        provinces[province].city_tile = Some(chosen);
     }
 }
 
 /// Capital placement can move anchors and change neighboring terrain.
-pub(super) fn finish_province_links(world: &mut MapMgr) {
+pub(super) fn finish_province_links(world: &MapMgr, provinces: &mut ProvinceRecords) {
     for province in ProvinceId::all() {
-        let record = &world.provinces[province];
-        if record.owner().is_none() {
+        let record = &provinces[province];
+        if record.owner.is_none() {
             continue;
         }
         let capital = record
-            .city_tile()
+            .city_tile
             .expect("generated province has a fallback capital");
         let (primary, secondary) = world.province_neighbor_links(province, capital);
         let active = record.linked_tiles.iter().any(|&tile| {
             world[tile].flags.contains(TileFlags::PROVINCE_ANCHOR_STATE)
                 && world[tile].region.is_some()
         });
-        let record = &mut world.provinces[province];
+        let record = &mut provinces[province];
         record.primary_neighbor_tile = Some(primary);
         record.secondary_neighbor_tile = Some(secondary);
         if active {

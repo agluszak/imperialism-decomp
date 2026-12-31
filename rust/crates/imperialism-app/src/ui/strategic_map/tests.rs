@@ -31,18 +31,27 @@ pub(super) fn render_terrain(
     art: &StrategicTerrainArt,
 ) -> IndexedPicture {
     let mut picture = ViewportPixels::default();
-    TerrainView {
+    let view = TerrainView {
         origin,
         selected: None,
         show_cities,
-    }
-    .paint(
-        art,
-        &mut picture.0,
-        &state.turn,
-        &state.map,
-        &state.nations,
-        &state.civilian_units,
+    };
+    state.read(
+        |turn: Res<TurnState>,
+         map: Res<MapMgr>,
+         provinces: Provinces,
+         nations: Res<Nations>,
+         civilian_units: Res<CivilianUnits>| {
+            view.paint(
+                art,
+                &mut picture.0,
+                &turn,
+                &map,
+                &provinces,
+                &nations,
+                &civilian_units,
+            )
+        },
     );
     picture.0
 }
@@ -191,15 +200,24 @@ fn fixture_state() -> GameSnapshot {
 }
 
 fn compose_tile(state: &GameSnapshot, tile: TileId, art: &StrategicTerrainArt) -> IndexedPicture {
-    compose_strategic_tile(
-        tile,
-        tile,
-        None,
-        art,
-        &state.turn,
-        &state.map,
-        &state.nations,
-        &state.civilian_units,
+    state.read(
+        |turn: Res<TurnState>,
+         map: Res<MapMgr>,
+         provinces: Provinces,
+         nations: Res<Nations>,
+         civilian_units: Res<CivilianUnits>| {
+            compose_strategic_tile(
+                tile,
+                tile,
+                None,
+                art,
+                &turn,
+                &map,
+                &provinces,
+                &nations,
+                &civilian_units,
+            )
+        },
     )
 }
 
@@ -245,14 +263,22 @@ fn engineer_same_tile_hover_frames_the_tile_and_construction_neighbors() {
     let mut state = parts.with_loaded_stacks();
     activate_civilian_selection(engineer, &mut state.civilian_units);
     assert_eq!(
-        civilian_tile_action(
-            engineer,
-            hovered,
-            &state.map,
-            &state.technology,
-            &state.diplomacy,
-            &state.nations,
-            &state.civilian_units
+        state.read(
+            |map: Res<MapMgr>,
+             provinces: Provinces,
+             technology: Res<TechnologyState>,
+             diplomacy: Res<DiplomacyState>,
+             nations: Res<Nations>,
+             civilian_units: Res<CivilianUnits>| civilian_tile_action(
+                engineer,
+                hovered,
+                &map,
+                &provinces,
+                &technology,
+                &diplomacy,
+                &nations,
+                &civilian_units
+            )
         ),
         CivilianTileAction::EngineerSameTile
     );
@@ -260,14 +286,24 @@ fn engineer_same_tile_hover_frames_the_tile_and_construction_neighbors() {
     let mut surface = indexed_picture(VIEWPORT_WIDTH as i32, VIEWPORT_HEIGHT as i32, 0xff);
     let highlight = TileHighlight::for_action(
         hovered,
-        civilian_tile_action(
-            engineer,
-            hovered,
-            &state.map,
-            &state.technology,
-            &state.diplomacy,
-            &state.nations,
-            &state.civilian_units,
+        state.read(
+            |map: Res<MapMgr>,
+             provinces: Provinces,
+             technology: Res<TechnologyState>,
+             diplomacy: Res<DiplomacyState>,
+             nations: Res<Nations>,
+             civilian_units: Res<CivilianUnits>| {
+                civilian_tile_action(
+                    engineer,
+                    hovered,
+                    &map,
+                    &provinces,
+                    &technology,
+                    &diplomacy,
+                    &nations,
+                    &civilian_units,
+                )
+            },
         ),
         &state.turn,
         &state.map,
@@ -715,15 +751,24 @@ fn selected_survey_feedback_precedes_the_order_marker() {
     };
 
     let state = parts.clone().with_loaded_stacks();
-    let surface = compose_strategic_tile(
-        view_origin,
-        tile,
-        Some(surveyor),
-        &art,
-        &state.turn,
-        &state.map,
-        &state.nations,
-        &state.civilian_units,
+    let surface = state.read(
+        |turn: Res<TurnState>,
+         map: Res<MapMgr>,
+         provinces: Provinces,
+         nations: Res<Nations>,
+         civilian_units: Res<CivilianUnits>| {
+            compose_strategic_tile(
+                view_origin,
+                tile,
+                Some(surveyor),
+                &art,
+                &turn,
+                &map,
+                &provinces,
+                &nations,
+                &civilian_units,
+            )
+        },
     );
     let feedback = SURVEY_FEEDBACK_DESTINATION;
     assert_eq!(
@@ -733,15 +778,24 @@ fn selected_survey_feedback_precedes_the_order_marker() {
 
     parts.map[tile].per_tile_visited = 2;
     let marked = parts.with_loaded_stacks();
-    let surface = compose_strategic_tile(
-        view_origin,
-        tile,
-        Some(surveyor),
-        &art,
-        &marked.turn,
-        &marked.map,
-        &marked.nations,
-        &marked.civilian_units,
+    let surface = marked.read(
+        |turn: Res<TurnState>,
+         map: Res<MapMgr>,
+         provinces: Provinces,
+         nations: Res<Nations>,
+         civilian_units: Res<CivilianUnits>| {
+            compose_strategic_tile(
+                view_origin,
+                tile,
+                Some(surveyor),
+                &art,
+                &turn,
+                &map,
+                &provinces,
+                &nations,
+                &civilian_units,
+            )
+        },
     );
     assert_eq!(
         surface.pixels[(feedback.y * TILE_SIZE + feedback.x) as usize],

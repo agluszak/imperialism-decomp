@@ -1,15 +1,16 @@
 pub(super) use super::retail::stub_picture;
 use crate::RetailAssetsResource;
 use bevy::ecs::change_detection::{DetectChanges, Tick};
+use bevy::ecs::query::Or;
 use bevy::ecs::world::EntityRef;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyCode, KeyboardInput};
 use bevy::input_focus::FocusedInput;
 use bevy::prelude::{App, Children, Entity, Resource, With, World};
 use imperialism_core::{
-    BattleReports, CivilianUnits, DiplomacyState, GameSnapshot, MapMgr, MilitaryUnits, Missions,
-    Nations, Ocean, Owner, PendingWorkState, RetailCrtRng, RetailLcg, RngState, TechnologyState,
-    TileId, TradeMarketState, TurnContinuation, TurnOptions, TurnState,
+    BattleReports, CivilianUnits, DiplomacyState, GameSnapshot, MapMgr, Nations, Ocean, Owner,
+    PendingWorkState, ProvinceOwner, RetailCrtRng, RetailLcg, RngState, TechnologyState, TileId,
+    TradeMarketState, TurnContinuation, TurnOptions, TurnState,
 };
 use imperialism_formats::{LegacySaveV62, RetailAssets};
 use std::sync::LazyLock;
@@ -289,7 +290,7 @@ pub fn touch_game(world: &mut World) {
 
 /// When each part of the running game last changed, apart from the random
 /// streams, which the worker animations draw on.
-pub fn game_ticks(world: &mut World) -> ([Tick; 13], Vec<Tick>) {
+pub fn game_ticks(world: &mut World) -> ([Tick; 11], Vec<Tick>) {
     fn tick<T: Resource>(world: &World) -> Tick {
         world.resource_ref::<T>().last_changed()
     }
@@ -301,15 +302,13 @@ pub fn game_ticks(world: &mut World) -> ([Tick; 13], Vec<Tick>) {
         tick::<TechnologyState>(world),
         tick::<DiplomacyState>(world),
         tick::<Nations>(world),
-        tick::<MilitaryUnits>(world),
         tick::<CivilianUnits>(world),
-        tick::<Missions>(world),
         tick::<PendingWorkState>(world),
         tick::<BattleReports>(world),
         tick::<TurnContinuation>(world),
     ];
     let objects = world
-        .query_filtered::<EntityRef, With<Owner>>()
+        .query_filtered::<EntityRef, Or<(With<Owner>, With<ProvinceOwner>)>>()
         .iter(world)
         .flat_map(|object| {
             let components = object.archetype().components();

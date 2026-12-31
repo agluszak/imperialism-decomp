@@ -38,6 +38,8 @@ mod military;
 mod military_cleanup;
 mod military_phase;
 mod military_reports;
+mod military_units;
+mod missions;
 mod nation_economy;
 mod nations;
 mod navy;
@@ -47,12 +49,14 @@ mod ocean;
 mod order_cycle;
 mod pending;
 mod population;
+mod provinces;
 mod random_map;
 mod random_map_terrain;
 mod random_map_water_merge;
 mod recruitment;
 mod resources;
 mod rng;
+mod roster;
 mod scenario;
 mod strategic_map;
 mod strategic_orders;
@@ -141,7 +145,7 @@ pub use diplomacy::{
     remember_overlay_anchors, representative_tile_for_nation, toggle_player_colony_boycott,
     toggle_player_diplomacy_grant, toggle_player_diplomacy_policy,
 };
-pub use game::{CivilianUnits, GameData, GameSnapshot, MilitaryUnits, Missions, OrderRefused};
+pub use game::{CivilianUnits, GameData, GameSnapshot, OrderRefused};
 pub use game_score::{GameScore, generate_game_score};
 pub use ids::{
     AdmiralId, CivilianUnitId, MajorNationId, MilitaryUnitId, MinorNationId, MissionId, NationId,
@@ -161,9 +165,9 @@ pub use market::{
     TradePartnerCommodity, TradePartnerCommodityTable,
 };
 pub use military::{
-    ArmyMissionState, AttackMissionState, MissionData, MissionState, NavalAggression,
-    NavyMissionSelection, NavyMissionState, ObjectIdAllocator, ShipSelection, TaskForceOrder,
-    TaskForceTarget, capitol_province, pay_for_military,
+    ArmyMissionState, AttackMissionState, MissionData, NavalAggression, NavyMissionSelection,
+    NavyMissionState, ObjectIdAllocator, ShipSelection, TaskForceOrder, TaskForceTarget,
+    capitol_province, pay_for_military,
 };
 pub use military_reports::{
     ArmyReportModel, ArmyRosterModel, ArmyRosterRow, EnemyFleetReport, EnemyFleetSource,
@@ -173,6 +177,11 @@ pub use military_reports::{
     garrison_model, navy_roster_rows, rename_garrison_unit, rename_task_force_ship,
     toggle_garrison_unit_ready, upgrade_army_roster_unit, upgrade_garrison_unit,
 };
+pub use military_units::{
+    MilitaryUnit, MilitaryUnitChanges, MilitaryUnitRecord, MilitaryUnitRecords, MilitaryUnits,
+    MilitaryUnitsMut, StationedIn,
+};
+pub use missions::{Mission, MissionRecord, MissionRecords, Missions, MissionsMut};
 pub use nation_economy::{
     ForeignTradeBid, ForeignTradeState, GreatPowerState, MinorTradeState, MinorTradeThresholds,
 };
@@ -244,6 +253,10 @@ pub use navy_orders::player::{
     next_navy_order_zone, select_task_force_toolbar_class, set_task_force_aggression,
     set_task_force_ship_selected, submit_navy_order, toggle_task_force_ship, zone_for_sea_tile,
 };
+pub use provinces::{
+    Province, ProvinceChanges, ProvinceOwner, ProvinceRecord, ProvinceRecords, Provinces,
+    ProvincesMut,
+};
 pub use recruitment::{
     finalize_home_city_setup, grant_opening_civilians_for_nation, produce_civilian_recruits,
     produce_military_recruits,
@@ -281,8 +294,8 @@ pub use technology::{
     check_technology_advances, toggle_technology_research,
 };
 pub use territory::{
-    CountryStatus, FortLevel, FortLevelTable, ProvinceDevelopmentStage, ProvinceState,
-    are_nations_border_linked, change_province_owner, do_nation_territories_share_region_class,
+    CountryStatus, FortLevel, FortLevelTable, ProvinceDevelopmentStage, are_nations_border_linked,
+    change_province_owner, do_nation_territories_share_region_class, index_province_neighbors,
     set_country_status,
 };
 pub use trade::{
@@ -322,7 +335,7 @@ pub use turn_tail::{
 pub use units::{
     ArmyCategoryTable, ArmyUnitCategory, CivilianLocation, CivilianUnitKind, CivilianUnitState,
     CivilianUnitTable, MilitaryEra, MilitaryOrder, MilitaryOrderCode, MilitaryUnitKind,
-    MilitaryUnitState, MilitaryUnitTable, StrategicCombatClass, StrategicCombatClassTable,
-    TacticalCombatClass, TacticalCombatClassTable, UnitIdAllocator,
-    deserialize_army_category_table, deserialize_army_unit_category,
+    MilitaryUnitTable, StrategicCombatClass, StrategicCombatClassTable, TacticalCombatClass,
+    TacticalCombatClassTable, UnitIdAllocator, deserialize_army_category_table,
+    deserialize_army_unit_category,
 };

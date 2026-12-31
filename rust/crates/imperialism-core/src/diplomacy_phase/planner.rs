@@ -13,13 +13,14 @@ pub(super) fn set_ai_diplomacy_policies(
     nation: MajorNationId,
     turn: &TurnState,
     map: &mut MapMgr,
+    provinces: &Provinces,
     ocean: &Ocean,
     rng: &mut RngState,
     market: &TradeMarketState,
     technology: &TechnologyState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    military_units: &mut MilitaryUnitsMut,
     civilian_units: &mut CivilianUnits,
     navy: &Navy,
     pending: &mut PendingWorkState,
@@ -31,6 +32,7 @@ pub(super) fn set_ai_diplomacy_policies(
         nation,
         turn,
         map,
+        provinces,
         ocean,
         rng,
         market,
@@ -44,6 +46,7 @@ pub(super) fn set_ai_diplomacy_policies(
         nation,
         turn,
         map,
+        provinces,
         ocean,
         rng,
         technology,
@@ -59,6 +62,7 @@ pub(super) fn set_ai_diplomacy_policies(
         nation,
         turn,
         map,
+        provinces,
         ocean,
         rng,
         diplomacy,
@@ -97,12 +101,13 @@ pub(super) fn set_empire_policies(
     nation: MajorNationId,
     turn: &TurnState,
     map: &mut MapMgr,
+    provinces: &Provinces,
     ocean: &Ocean,
     rng: &mut RngState,
     market: &TradeMarketState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    military_units: &mut MilitaryUnitsMut,
     civilian_units: &mut CivilianUnits,
     pending: &mut PendingWorkState,
 ) {
@@ -148,6 +153,7 @@ pub(super) fn set_empire_policies(
                         DiplomacyPolicy::BuildConsulate,
                         turn,
                         map,
+                        provinces,
                         ocean,
                         rng,
                         diplomacy,
@@ -187,12 +193,13 @@ pub(super) fn do_propose_treaties(
     nation: MajorNationId,
     turn: &TurnState,
     map: &mut MapMgr,
+    provinces: &Provinces,
     ocean: &Ocean,
     rng: &mut RngState,
     technology: &TechnologyState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    military_units: &mut MilitaryUnitsMut,
     civilian_units: &mut CivilianUnits,
     navy_state: &Navy,
     pending: &mut PendingWorkState,
@@ -209,6 +216,7 @@ pub(super) fn do_propose_treaties(
                     DiplomacyPolicy::JoinEmpire,
                     turn,
                     map,
+                    provinces,
                     ocean,
                     rng,
                     diplomacy,
@@ -225,6 +233,7 @@ pub(super) fn do_propose_treaties(
                 DiplomacyPolicy::NonAggressionPact,
                 turn,
                 map,
+                provinces,
                 ocean,
                 rng,
                 diplomacy,
@@ -241,11 +250,12 @@ pub(super) fn do_propose_treaties(
             nation,
             turn,
             map,
+            provinces,
             ocean,
             technology,
             diplomacy,
             nations,
-            military_units,
+            &military_units.as_readonly(),
             navy_state,
             pending,
         );
@@ -255,12 +265,16 @@ pub(super) fn do_propose_treaties(
         return;
     }
 
-    let army = at_least_one(military_power(nation, nations, military_units));
+    let army = at_least_one(military_power(
+        nation,
+        nations,
+        &military_units.as_readonly(),
+    ));
     let navy = at_least_one(naval_force(
         nation,
         technology,
         nations,
-        military_units,
+        &military_units.as_readonly(),
         navy_state,
     ));
     let (allied_army, allied_navy) = allied_forces(
@@ -268,7 +282,7 @@ pub(super) fn do_propose_treaties(
         technology,
         diplomacy,
         nations,
-        military_units,
+        &military_units.as_readonly(),
         navy_state,
     );
     let mut stronger = false;
@@ -276,12 +290,19 @@ pub(super) fn do_propose_treaties(
         if target == nation || !event_eligible(target.nation(), nations) {
             continue;
         }
-        let ratio = if are_nations_border_linked(nation.nation(), target.nation(), map, nations) {
-            military_power(target, nations, military_units) / (army + allied_army * 0.25)
-        } else {
-            naval_force(target, technology, nations, military_units, navy_state)
-                / (navy + allied_navy * 0.25)
-        };
+        let ratio =
+            if are_nations_border_linked(nation.nation(), target.nation(), provinces, nations) {
+                military_power(target, nations, &military_units.as_readonly())
+                    / (army + allied_army * 0.25)
+            } else {
+                naval_force(
+                    target,
+                    technology,
+                    nations,
+                    &military_units.as_readonly(),
+                    navy_state,
+                ) / (navy + allied_navy * 0.25)
+            };
         if seek_alliance_number(nation, nations) < ratio {
             stronger = true;
         }
@@ -298,6 +319,7 @@ pub(super) fn do_propose_treaties(
                 DiplomacyPolicy::Alliance,
                 turn,
                 map,
+                provinces,
                 ocean,
                 rng,
                 diplomacy,
@@ -320,11 +342,11 @@ pub(super) fn do_propose_treaties(
             < peace_threat(
                 nation,
                 target,
-                map,
+                provinces,
                 technology,
                 diplomacy,
                 nations,
-                military_units,
+                &military_units.as_readonly(),
                 navy_state,
             )
         {
@@ -334,6 +356,7 @@ pub(super) fn do_propose_treaties(
                 DiplomacyPolicy::PeaceTreaty,
                 turn,
                 map,
+                provinces,
                 ocean,
                 rng,
                 diplomacy,
@@ -349,20 +372,20 @@ pub(super) fn do_propose_treaties(
                 nation,
                 target,
                 turn,
-                map,
+                provinces,
                 technology,
                 diplomacy,
                 nations,
-                military_units,
+                &military_units.as_readonly(),
                 navy_state,
             )
         {
             continue;
         }
-        if owns_former_province_of(target, nation.nation(), map, nations) {
+        if owns_former_province_of(target, nation.nation(), provinces, nations) {
             continue;
         }
-        let recovered = recovered_province_count(nation, target.nation(), map, nations);
+        let recovered = recovered_province_count(nation, target.nation(), provinces, nations);
         let required = (turn.year_quarters() + 10) / 10;
         if recovered >= required {
             post_policy(
@@ -371,6 +394,7 @@ pub(super) fn do_propose_treaties(
                 DiplomacyPolicy::PeaceTreaty,
                 turn,
                 map,
+                provinces,
                 ocean,
                 rng,
                 diplomacy,
@@ -406,11 +430,12 @@ pub(super) fn do_development_grants(
     nation: MajorNationId,
     turn: &TurnState,
     map: &mut MapMgr,
+    provinces: &Provinces,
     ocean: &Ocean,
     rng: &mut RngState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    military_units: &mut MilitaryUnitsMut,
     civilian_units: &mut CivilianUnits,
     pending: &mut PendingWorkState,
 ) {
@@ -492,6 +517,7 @@ pub(super) fn do_development_grants(
                     DiplomacyPolicy::BuildConsulate,
                     turn,
                     map,
+                    provinces,
                     ocean,
                     rng,
                     diplomacy,
@@ -510,6 +536,7 @@ pub(super) fn do_select_enemy(
     nation: MajorNationId,
     turn: &TurnState,
     map: &MapMgr,
+    provinces: &Provinces,
     ocean: &Ocean,
     technology: &TechnologyState,
     diplomacy: &mut DiplomacyState,
@@ -528,7 +555,7 @@ pub(super) fn do_select_enemy(
                 nation,
                 target,
                 turn,
-                map,
+                provinces,
                 technology,
                 diplomacy,
                 nations,
@@ -556,11 +583,12 @@ pub(crate) fn post_policy(
     policy: DiplomacyPolicy,
     turn: &TurnState,
     map: &mut MapMgr,
+    provinces: &Provinces,
     ocean: &Ocean,
     rng: &mut RngState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    military_units: &mut MilitaryUnitsMut,
     civilian_units: &mut CivilianUnits,
     pending: &mut PendingWorkState,
 ) {
@@ -571,6 +599,7 @@ pub(crate) fn post_policy(
             None,
             turn,
             map,
+            provinces,
             ocean,
             rng,
             diplomacy,
@@ -586,6 +615,7 @@ pub(crate) fn post_policy(
                 true,
                 turn,
                 map,
+                provinces,
                 ocean,
                 rng,
                 diplomacy,
@@ -604,6 +634,7 @@ pub(crate) fn post_policy(
                 DiplomacyPolicy::DeclareWar,
                 turn,
                 map,
+                provinces,
                 ocean,
                 rng,
                 diplomacy,

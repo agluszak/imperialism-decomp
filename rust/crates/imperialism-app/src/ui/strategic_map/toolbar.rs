@@ -11,8 +11,8 @@ use crate::ui::widgets::{NumberedArrowParts, PlacardParts};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use imperialism_core::{
-    CivilianUnits, DiplomacyState, MapMgr, MilitaryUnits, Nations, Navy, StrategicSelection,
-    TechnologyState, TurnState,
+    CivilianUnits, DiplomacyState, MapMgr, MilitaryUnits, Nations, Navy, Provinces,
+    StrategicSelection, TechnologyState, TurnState,
 };
 use imperialism_formats::PictureId;
 
@@ -44,10 +44,11 @@ pub(super) fn sync_toolbars(
     mut commands: Commands,
     turn: Res<TurnState>,
     map: Res<MapMgr>,
+    provinces: Provinces,
     technology: Res<TechnologyState>,
     diplomacy: Res<DiplomacyState>,
     nations: Res<Nations>,
-    military_units: Res<MilitaryUnits>,
+    military_units: MilitaryUnits,
     civilian_units: Res<CivilianUnits>,
     navy: Navy,
     toolbar: Single<(&MapSelection, &mut MapToolbars)>,
@@ -63,6 +64,7 @@ pub(super) fn sync_toolbars(
                 unit,
                 &turn,
                 &map,
+                &provinces,
                 &technology,
                 &diplomacy,
                 &nations,
@@ -244,7 +246,7 @@ mod tests {
         let province = game
             .military_units
             .entries()
-            .find_map(|(_, unit)| unit.stationed_province())
+            .find_map(|(_, unit)| unit.stationed_province)
             .unwrap();
         insert_game_session_world(app.world_mut(), game);
         app.init_resource::<ButtonInput<KeyCode>>()

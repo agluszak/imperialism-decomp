@@ -38,6 +38,13 @@ pub(crate) trait GamePart: Sized {
     fn install(self, world: &mut World);
     fn capture(world: &World) -> Self;
     fn remove(world: &mut World);
+
+    /// Moves the part out of the world.
+    fn take(world: &mut World) -> Self {
+        let part = Self::capture(world);
+        Self::remove(world);
+        part
+    }
 }
 
 /// Global facts are resources.
@@ -52,6 +59,10 @@ impl<T: Clone + Resource> GamePart for T {
 
     fn remove(world: &mut World) {
         world.remove_resource::<T>();
+    }
+
+    fn take(world: &mut World) -> Self {
+        world.remove_resource::<T>().expect("the world runs a game")
     }
 }
 
@@ -80,6 +91,17 @@ macro_rules! game_snapshot {
                 }
             }
 
+            /// Sets this game up further with an operation that needs a world.
+            pub fn set_up<R>(self, operation: impl FnOnce(&mut World) -> R) -> (Self, R) {
+                let mut world = World::new();
+                self.install(&mut world);
+                let result = operation(&mut world);
+                let game = Self {
+                    $($field: <$ty>::take(&mut world),)*
+                };
+                (game, result)
+            }
+
             /// Ends the game that is running in `world`.
             pub fn remove(world: &mut World) {
                 $(<$ty>::remove(world);)*
@@ -92,17 +114,18 @@ game_snapshot! {
     turn: TurnState,
     unit_ids: UnitIdAllocator,
     map: MapMgr,
+    provinces: ProvinceRecords,
     ocean: Ocean,
     rng: RngState,
     market: TradeMarketState,
     technology: TechnologyState,
     diplomacy: DiplomacyState,
     nations: Nations,
-    military_units: MilitaryUnits,
+    military_units: MilitaryUnitRecords,
     civilian_units: CivilianUnits,
     object_ids: ObjectIdAllocator,
     navy: NavyRecord,
-    missions: Missions,
+    missions: MissionRecords,
     news: NewsState,
     pending: PendingWorkState,
     /// `TArmyMgr::mapContextActionRecordList04`. Marker fields are omitted from `.imp`.
@@ -210,18 +233,8 @@ macro_rules! object_table {
 }
 
 object_table! {
-    /// Every military unit, in the order they were raised.
-    MilitaryUnits: MilitaryUnitId => MilitaryUnitState
-}
-
-object_table! {
     /// Every civilian, in the order they were hired.
     CivilianUnits: CivilianUnitId => CivilianUnitState
-}
-
-object_table! {
-    /// Every mission of the computer players, in the order they were planned.
-    Missions: MissionId => MissionState
 }
 
 /// A player order that the game declines without a reason to show, such as one

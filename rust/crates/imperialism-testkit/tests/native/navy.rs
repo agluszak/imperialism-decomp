@@ -174,8 +174,8 @@ native!(
     |state, case: NavyProvinceTargetCase| {
         {
             let arg0 = first_task_force(state);
-            state.read(|map: Res<MapMgr>, navy: Navy| {
-                navy_province_is_valid_target(arg0, case.province, &map, &navy)
+            state.read(|provinces: Provinces, navy: Navy| {
+                navy_province_is_valid_target(arg0, case.province, &provinces, &navy)
             })
         }
     }

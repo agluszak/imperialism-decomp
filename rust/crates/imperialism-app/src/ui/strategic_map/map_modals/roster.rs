@@ -132,13 +132,13 @@ pub(super) fn bind_army_roster(
     mut assets: RetailUiAssets,
     fonts: Res<Assets<Font>>,
     turn: Res<TurnState>,
-    map: Res<MapMgr>,
+    provinces: Provinces,
     technology: Res<TechnologyState>,
     nations: Res<Nations>,
-    military_units: Res<MilitaryUnits>,
+    military_units: MilitaryUnits,
 ) {
     let scene = scenes.of(root);
-    let model = army_roster_model(&turn, &map, &technology, &nations, &military_units);
+    let model = army_roster_model(&turn, &provinces, &technology, &nations, &military_units);
     let mut roster = RosterBuilder::new(scene, MINI_ROSTER_LAYOUT);
     spawn_roster_title(&mut commands, scene.dlog, &assets, 0x2746, 0xb);
     let width = widths(&assets, &fonts, ARMY_NAME);
@@ -238,6 +238,7 @@ fn show_roster_ship(
     mut map: MapInteraction,
     turn: Res<TurnState>,
     map_state: Res<MapMgr>,
+    provinces: Provinces,
     ocean: Res<Ocean>,
     nations: Res<Nations>,
     civilian_units: Res<CivilianUnits>,
@@ -253,6 +254,7 @@ fn show_roster_ship(
             next,
             &turn,
             &map_state,
+            &provinces,
             &ocean,
             &nations,
             &civilian_units,
@@ -740,27 +742,27 @@ mod tests {
         let nation = parts.turn.active_nation;
         let major = MajorNationId::from_nation(nation).unwrap();
         let province = ProvinceId::all()
-            .find(|&p| parts.map.provinces[p].owner() == Some(nation))
+            .find(|&p| parts.provinces[p].owner == Some(nation))
             .unwrap();
         parts.military_units.clear();
         let next = parts.unit_ids.current();
         for index in 1..=35 {
             parts.military_units.insert(
                 MilitaryUnitId::from_serialized(next + index),
-                MilitaryUnitState::new(
+                MilitaryUnitRecord {
                     nation,
-                    MilitaryUnitKind::Scouts,
-                    Some(province),
-                    MilitaryOrder::at(MilitaryOrderCode::Idle, Some(province)),
-                    nation,
-                    0,
-                    true,
-                    format!("Scouts {index}"),
-                    500,
-                    MilitaryEra::First,
-                    0,
-                    0,
-                ),
+                    unit_type: MilitaryUnitKind::Scouts,
+                    stationed_province: Some(province),
+                    order: MilitaryOrder::at(MilitaryOrderCode::Idle, Some(province)),
+                    owner_nation: nation,
+                    roster_id: 0,
+                    registered: true,
+                    name: format!("Scouts {index}"),
+                    strength: 500,
+                    era: MilitaryEra::First,
+                    experience: 0,
+                    battle_flags: 0,
+                },
             );
         }
         parts.unit_ids = UnitIdAllocator::from_retail(next + 35);

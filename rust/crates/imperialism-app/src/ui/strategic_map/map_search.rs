@@ -21,15 +21,21 @@ pub(super) enum MapSearch {
 }
 
 impl MapSearch {
-    fn target(self, name: &str, map: &MapMgr, ocean: &Ocean) -> Option<TileId> {
+    fn target(
+        self,
+        name: &str,
+        map: &MapMgr,
+        provinces: &Provinces,
+        ocean: &Ocean,
+    ) -> Option<TileId> {
         // CString::Compare is exact. Even an empty query is looked up first.
         let tile = match self {
-            Self::Province => map
-                .provinces
-                .as_array()
-                .iter()
-                .find(|province| province.name == name)?
-                .city_tile(),
+            Self::Province => {
+                provinces
+                    .iter()
+                    .find(|province| province.name == name)?
+                    .city_tile
+            }
             // The TZone linked-list head is the most recently created zone.
             Self::SeaZone => {
                 ocean
@@ -95,6 +101,7 @@ fn bind_search(
         move |_: On<DialogChoice>,
               fields: Query<&EditableText>,
               map_state: Res<MapMgr>,
+              provinces: Provinces,
               ocean: Res<Ocean>,
               mut map: ResMut<StrategicView>,
               mut commands: Commands| {
@@ -103,7 +110,7 @@ fn bind_search(
                 .expect("bound map search field")
                 .value()
                 .to_string();
-            if let Some(tile) = kind.target(&name, &map_state, &ocean) {
+            if let Some(tile) = kind.target(&name, &map_state, &provinces, &ocean) {
                 map.center_on(tile, &map_state);
             } else if !name.is_empty() {
                 open_linger_dialog(
@@ -149,23 +156,28 @@ mod tests {
     #[test]
     fn province_search_compares_verbatim_and_takes_the_first_record() {
         let mut parts = beginning_of_game_parts();
-        let mut cities =
-            ProvinceId::all().filter(|&id| parts.map.provinces[id].city_tile().is_some());
+        let mut cities = ProvinceId::all().filter(|&id| parts.provinces[id].city_tile.is_some());
         let first = cities.next().unwrap();
         let second = cities.next().unwrap();
-        let city = parts.map.provinces[first].city_tile().unwrap();
+        let city = parts.provinces[first].city_tile.unwrap();
         for id in [first, second] {
-            parts.map.provinces[id].name = "Twin City".into();
+            parts.provinces[id].name = "Twin City".into();
         }
         let game = parts.with_loaded_stacks();
 
         assert_eq!(
-            MapSearch::Province.target("Twin City", &game.map, &game.ocean),
+            game.read(
+                |map: Res<MapMgr>, provinces: Provinces, ocean: Res<Ocean>| MapSearch::Province
+                    .target("Twin City", &map, &provinces, &ocean)
+            ),
             Some(city)
         );
         for query in ["twin city", "Twin City ", "Twin"] {
             assert_eq!(
-                MapSearch::Province.target(query, &game.map, &game.ocean),
+                game.read(
+                    |map: Res<MapMgr>, provinces: Provinces, ocean: Res<Ocean>| MapSearch::Province
+                        .target(query, &map, &provinces, &ocean)
+                ),
                 None
             );
         }
@@ -188,11 +200,18 @@ mod tests {
         let game = parts.with_loaded_stacks();
 
         assert_eq!(
-            MapSearch::SeaZone.target("Twin bay", &game.map, &game.ocean),
+            game.read(
+                |map: Res<MapMgr>, provinces: Provinces, ocean: Res<Ocean>| MapSearch::SeaZone
+                    .target("Twin bay", &map, &provinces, &ocean)
+            ),
             None
         );
-        let tile = MapSearch::SeaZone
-            .target("Twin Bay", &game.map, &game.ocean)
+        let tile = game
+            .read(
+                |map: Res<MapMgr>, provinces: Provinces, ocean: Res<Ocean>| {
+                    MapSearch::SeaZone.target("Twin Bay", &map, &provinces, &ocean)
+                },
+            )
             .unwrap();
         assert_eq!(tile, target);
         let mut view = StrategicView::default();
@@ -218,10 +237,14 @@ mod tests {
         for (topology, x) in [(MapTopology::Wrapping, 91), (MapTopology::Bounded, 0)] {
             let mut parts = beginning_of_game_parts();
             parts.map.topology = topology;
-            parts.map.provinces[ProvinceId::new(0)] = ProvinceState::default();
+            parts.provinces[ProvinceId::new(0)] = ProvinceRecord::default();
             let game = parts.with_loaded_stacks();
-            let tile = MapSearch::Province
-                .target("", &game.map, &game.ocean)
+            let tile = game
+                .read(
+                    |map: Res<MapMgr>, provinces: Provinces, ocean: Res<Ocean>| {
+                        MapSearch::Province.target("", &map, &provinces, &ocean)
+                    },
+                )
                 .unwrap();
             let mut view = StrategicView::Overview(OceanViewport {
                 origin: IVec2::new(12, 12),

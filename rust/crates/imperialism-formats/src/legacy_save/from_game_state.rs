@@ -38,7 +38,7 @@ impl LegacySaveV62 {
         // Partition in game iteration order so the records and ordinals always agree.
         let mut military = NationTable::<Vec<_>>::default();
         for (id, unit) in state.military_units.entries() {
-            military[unit.nation()].push((id, unit));
+            military[unit.nation].push((id, unit));
         }
         let mut civilians = NationTable::<Vec<_>>::default();
         for (id, unit) in state.civilian_units.entries() {
@@ -170,7 +170,7 @@ impl LegacySaveV62 {
             }),
             diplomacy: diplomacy_dto(&state.diplomacy),
             technology: technology_dto(&state.technology),
-            map: map_dto(&state.map, map_view_origin),
+            map: map_dto(&state.map, &state.provinces, map_view_origin),
             ocean: ocean_dto(&state.ocean),
             navy: navy_dto(state, &ship_ordinals),
             army_reports: army_reports_from_state(state),
@@ -184,9 +184,9 @@ impl LegacySaveV62 {
 fn major_nation_dto(
     nation: &MajorNation,
     major_id: MajorNationId,
-    military: &[(MilitaryUnitId, &MilitaryUnitState)],
+    military: &[(MilitaryUnitId, &MilitaryUnitRecord)],
     civilians: &[(CivilianUnitId, &CivilianUnitState)],
-    missions: &[&MissionState],
+    missions: &[&MissionRecord],
     pending: &NationPendingWork,
     topology: MapTopology,
     city_windows: &ProductionTable<Option<CityWindowPosition>>,
@@ -229,7 +229,7 @@ fn major_nation_dto(
 fn minor_nation_dto(
     nation: &MinorNation,
     minor_id: MinorNationId,
-    military: &[(MilitaryUnitId, &MilitaryUnitState)],
+    military: &[(MilitaryUnitId, &MilitaryUnitRecord)],
 ) -> LegacyMinorState {
     LegacyMinorState {
         country: country_dto(
@@ -263,7 +263,7 @@ fn minor_nation_dto(
 
 fn country_dto(
     common: &NationCommonState,
-    military: &[(MilitaryUnitId, &MilitaryUnitState)],
+    military: &[(MilitaryUnitId, &MilitaryUnitRecord)],
     identity: String,
     nation_slot: i16,
 ) -> LegacyCountryBase {
@@ -292,24 +292,24 @@ fn country_dto(
     }
 }
 
-fn military_unit_dto(id: MilitaryUnitId, unit: &MilitaryUnitState) -> LegacyMilitaryUnit {
+fn military_unit_dto(id: MilitaryUnitId, unit: &MilitaryUnitRecord) -> LegacyMilitaryUnit {
     let province_id = |province: Option<ProvinceId>| option_i16(province.map(ProvinceId::get));
     LegacyMilitaryUnit {
-        unit_type: i16::from(unit.unit_type().retail()),
-        stationed_province: province_id(unit.stationed_province()),
-        order_target: province_id(unit.order().target),
-        owner_nation: i16::from(unit.owner_nation().get()),
-        roster_id: unit.roster_id(),
-        registered: u8::from(unit.registered()),
-        order: i32::from(unit.order().code),
+        unit_type: i16::from(unit.unit_type.retail()),
+        stationed_province: province_id(unit.stationed_province),
+        order_target: province_id(unit.order.target),
+        owner_nation: i16::from(unit.owner_nation.get()),
+        roster_id: unit.roster_id,
+        registered: u8::from(unit.registered),
+        order: i32::from(unit.order.code),
         persistent_id: id.get(),
-        name: unit.name().to_owned(),
-        order_target_tiles: unit.order().targets.map(province_id),
-        order_target_mirrors: unit.order().target_mirrors.map(province_id),
-        strength: unit.strength(),
-        era: unit.era().retail(),
-        experience: unit.experience(),
-        battle_flags: unit.battle_flags(),
+        name: unit.name.to_owned(),
+        order_target_tiles: unit.order.targets.map(province_id),
+        order_target_mirrors: unit.order.target_mirrors.map(province_id),
+        strength: unit.strength,
+        era: unit.era.retail(),
+        experience: unit.experience,
+        battle_flags: unit.battle_flags,
     }
 }
 
@@ -684,8 +684,8 @@ fn auto_prefix_dto(auto: &AutoGreatPowerState) -> LegacyAutoGreatPowerPrefix {
 }
 
 fn mission_dto(
-    mission: &MissionState,
-    military: &[(MilitaryUnitId, &MilitaryUnitState)],
+    mission: &MissionRecord,
+    military: &[(MilitaryUnitId, &MilitaryUnitRecord)],
     ship_ordinals: &std::collections::HashMap<ShipId, i16>,
 ) -> LegacyMission {
     use LegacyMissionPayload as Payload;
@@ -729,7 +729,7 @@ fn mission_dto(
 fn army_dto(
     army: &ArmyMissionState,
     present: Option<ProvinceId>,
-    military: &[(MilitaryUnitId, &MilitaryUnitState)],
+    military: &[(MilitaryUnitId, &MilitaryUnitRecord)],
 ) -> LegacyArmyMission {
     let unit_ordinals = army
         .units
@@ -967,7 +967,7 @@ fn technology_dto(technology: &TechnologyState) -> LegacyTechnologyState {
     }
 }
 
-fn map_dto(map: &MapMgr, view_origin: TileId) -> LegacyMapState {
+fn map_dto(map: &MapMgr, provinces: &ProvinceRecords, view_origin: TileId) -> LegacyMapState {
     LegacyMapState {
         view_origin_tile: view_origin.get() as i16,
         map_data_ready: u8::from(map.map_data_ready),
@@ -976,7 +976,7 @@ fn map_dto(map: &MapMgr, view_origin: TileId) -> LegacyMapState {
         scenario_tag: map.scenario_tag.clone(),
         no_horizontal_wrap: u8::from(!map.topology.wraps_horizontally()),
         tiles: map.tiles.iter().map(tile_dto).collect(),
-        provinces: map.provinces.as_array().iter().map(province_dto).collect(),
+        provinces: provinces.as_array().iter().map(province_dto).collect(),
         pending_river_mouth_tile: option_i16(map.pending_river_mouth_tile.map(TileId::get)),
     }
 }
@@ -1029,11 +1029,11 @@ fn tile_dto(tile: &TileState) -> LegacyTerrainTile {
     }
 }
 
-fn province_dto(province: &ProvinceState) -> LegacyProvince {
+fn province_dto(province: &ProvinceRecord) -> LegacyProvince {
     let mut adjacent_region_ids = [-1_i16; 12];
     let mut adjacent_region_anchor_tiles = [-1_i16; 12];
     for (index, (id, tile)) in province
-        .adjacency()
+        .adjacency
         .iter()
         .zip(province.adjacency_anchor_tiles.iter())
         .enumerate()
@@ -1051,22 +1051,22 @@ fn province_dto(province: &ProvinceState) -> LegacyProvince {
                 + u8::try_from(offset).expect("province resource-development index fits u8"),
         )
         .expect("province resource-development table spans food through arms");
-        province.resource_development_by_type()[resource]
+        province.resource_development_by_type[resource]
     });
     let mut explored_by_nation_mask = 0_u8;
     for slot in 0..MAJOR_NATION_COUNT {
-        if province.explored_by_majors()[MajorNationId::new(slot as u8)] {
+        if province.explored_by_majors[MajorNationId::new(slot as u8)] {
             explored_by_nation_mask |= 1 << slot;
         }
     }
     LegacyProvince {
-        owner_nation: option_i8(province.owner().map(NationId::get)),
-        former_owner_nation: option_i8(province.former_owner().map(NationId::get)),
-        development_stage: province.development_stage().retail(),
-        fort_level: province.fort_level().retail(),
-        city_tile: option_i16(province.city_tile().map(TileId::get)),
+        owner_nation: option_i8(province.owner.map(NationId::get)),
+        former_owner_nation: option_i8(province.former_owner.map(NationId::get)),
+        development_stage: province.development_stage.retail(),
+        fort_level: province.fort_level.retail(),
+        city_tile: option_i16(province.city_tile.map(TileId::get)),
         last_turn_tick: province.last_turn_tick,
-        adjacent_region_count: province.adjacency().len() as i8,
+        adjacent_region_count: province.adjacency.len() as i8,
         adjacent_region_ids,
         adjacent_region_anchor_tiles,
         linked_region_count: province.linked_tiles.len() as i8,
@@ -1074,7 +1074,7 @@ fn province_dto(province: &ProvinceState) -> LegacyProvince {
         primary_neighbor_tile: option_i16(province.primary_neighbor_tile.map(TileId::get)),
         linked_tile_indices,
         resource_development_by_type,
-        city_score: province.city_score(),
+        city_score: province.city_score,
         navy_order_reachable: u8::from(province.navy_order_reachable),
         explored_by_nation_mask,
         resource_presence_mask: province.resource_presence_mask,

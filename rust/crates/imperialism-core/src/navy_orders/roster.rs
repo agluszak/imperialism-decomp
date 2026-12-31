@@ -119,11 +119,16 @@ pub(crate) fn free_task_force(force: TaskForceId, world: &mut World) {
             }
         },
     );
-    for mission in world.resource_mut::<Missions>().values_mut() {
-        if let Some(navy) = mission.data.navy_mut()
-            && navy.task_force == Some(force)
-        {
-            navy.task_force = None;
+    world.access(|mut missions: MissionsMut| {
+        for mut mission in missions.iter_mut() {
+            if mission
+                .data
+                .navy()
+                .is_some_and(|navy| navy.task_force == Some(force))
+                && let Some(navy) = mission.data.navy_mut()
+            {
+                navy.task_force = None;
+            }
         }
-    }
+    });
 }

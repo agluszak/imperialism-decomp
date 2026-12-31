@@ -5,6 +5,7 @@ use crate::civilian_work::civilian_gate_qualifies;
 /// Accept-time `CreateFrogCityAtHomeRegionAndAttach` placement.
 pub(super) fn place_initial_frog_cities(
     world: &mut MapMgr,
+    provinces: &mut ProvinceRecords,
     nations: &mut Nations,
     technology: &TechnologyState,
     ocean: &mut Ocean,
@@ -30,8 +31,8 @@ pub(super) fn place_initial_frog_cities(
         ) else {
             continue;
         };
-        place_ai_capital(world, home, nation);
-        ensure_fresh_port_zone(world, ocean, home, zone_status_rng);
+        place_ai_capital(world, provinces, home, nation);
+        ensure_fresh_port_zone(world, provinces, ocean, home, zone_status_rng);
         nations.bind_home_city_tile(nation, home);
     }
 }
@@ -39,6 +40,7 @@ pub(super) fn place_initial_frog_cities(
 /// `RebuildSecondaryNationStateForSlot` places the minor homes in slot order.
 pub(super) fn place_minor_homes(
     world: &mut MapMgr,
+    provinces: &mut ProvinceRecords,
     nations: &mut Nations,
     ocean: &mut Ocean,
     localized_names: bool,
@@ -54,8 +56,8 @@ pub(super) fn place_minor_homes(
         let Some(home) = select_minor_home_tile(world, owner, &mut rng.crt_rand) else {
             continue;
         };
-        reset_tile_to_base_transport_flag(world, home);
-        ensure_fresh_port_zone(world, ocean, home, &mut rng.zone_status);
+        reset_tile_to_base_transport_flag(world, provinces, home);
+        ensure_fresh_port_zone(world, provinces, ocean, home, &mut rng.zone_status);
         minor.common.home_tile = Some(home);
     }
 }
@@ -96,8 +98,12 @@ fn select_minor_home_tile(
 }
 
 /// `TMapMgr::ResetTileToBaseTransportFlag` (0x00518990).
-pub(super) fn reset_tile_to_base_transport_flag(world: &mut MapMgr, tile: TileId) {
-    set_region_tile_subtype_and_refresh_neighbor_flags(world, tile);
+pub(super) fn reset_tile_to_base_transport_flag(
+    world: &mut MapMgr,
+    provinces: &mut ProvinceRecords,
+    tile: TileId,
+) {
+    set_region_tile_subtype_and_refresh_neighbor_flags(world, provinces, tile);
     world[tile].flags = TileFlags::MINOR_HOME_STATE;
     initialize_tile_neighbor_connection_mask_if_needed(world, tile);
 }
@@ -204,9 +210,14 @@ pub(crate) fn calculate_city_resources(
 }
 
 /// Accept-time AI `PlaceCity`: province capital rewrite, flags, flood-fill, farmland nibble.
-fn place_ai_capital(world: &mut MapMgr, tile: TileId, nation: MajorNationId) {
+fn place_ai_capital(
+    world: &mut MapMgr,
+    provinces: &mut ProvinceRecords,
+    tile: TileId,
+    nation: MajorNationId,
+) {
     let index = usize::from(tile.get());
-    set_region_tile_subtype_and_refresh_neighbor_flags(world, tile);
+    set_region_tile_subtype_and_refresh_neighbor_flags(world, provinces, tile);
     let owner = TileOwnerTag::from_nation(nation.nation());
     place_city(world, tile, owner);
 
@@ -235,12 +246,13 @@ fn place_ai_capital(world: &mut MapMgr, tile: TileId, nation: MajorNationId) {
 /// `TMapMgr::SetRegionTileSubtypeAndRefreshNeighborFlags` (0x00515f80) tile mutations.
 pub(super) fn set_region_tile_subtype_and_refresh_neighbor_flags(
     world: &mut MapMgr,
+    provinces: &mut ProvinceRecords,
     new_tile: TileId,
 ) {
     let Some(province) = world[new_tile].province else {
         return;
     };
-    if let Some(old_tile) = world.provinces[province].replace_city_tile(new_tile) {
+    if let Some(old_tile) = provinces[province].city_tile.replace(new_tile) {
         let old_index = usize::from(old_tile.get());
         world[old_tile].flags = TileFlags::empty();
         world[old_tile].edge_resources[0] = Some(ResourceKind::Grain);
@@ -250,7 +262,7 @@ pub(super) fn set_region_tile_subtype_and_refresh_neighbor_flags(
     world[new_tile].flags = TileFlags::PROVINCE_ANCHOR_STATE;
     world[new_tile].gate = resolve_region_tile_subtype_code(&world[new_tile], new_index);
 
-    for &tile in &world.provinces[province].linked_tiles {
+    for &tile in &provinces[province].linked_tiles {
         if tile != new_tile {
             world.tiles[usize::from(tile.get())]
                 .flags

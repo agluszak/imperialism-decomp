@@ -1,6 +1,7 @@
 use super::*;
 use crate::battle_report::append_land_battle_report;
 use crate::test_support::game_state;
+use bevy_ecs::prelude::ResMut;
 
 const READER: MajorNationId = MajorNationId::new(0);
 
@@ -345,16 +346,20 @@ fn newspaper_construction_does_not_own_the_turn_phase() {
 #[test]
 fn newspaper_uses_battle_location_participants_and_report_variant() {
     let mut state = game_state();
-    append_land_battle_report(
-        LandBattleOutcome::Fought,
-        ProvinceId::new(4),
-        NationId::new(1),
-        NationId::new(2),
-        &[],
-        &[],
-        false,
-        &state.military_units,
-        &mut state.battle_reports,
+    state.access(
+        |military_units: MilitaryUnits, mut battle_reports: ResMut<BattleReports>| {
+            append_land_battle_report(
+                LandBattleOutcome::Fought,
+                ProvinceId::new(4),
+                NationId::new(1),
+                NationId::new(2),
+                &[],
+                &[],
+                false,
+                &military_units,
+                &mut battle_reports,
+            )
+        },
     );
     let mut ids = vec![1; NEWS_TEMPLATE_COUNT];
     ids[0] = -1003;
@@ -395,16 +400,20 @@ fn newspaper_uses_battle_location_participants_and_report_variant() {
 #[test]
 fn the_battle_draw_depends_on_space_even_when_its_template_is_missing() {
     let mut game = one_reader(vec![-0x14]);
-    append_land_battle_report(
-        LandBattleOutcome::Fought,
-        ProvinceId::new(4),
-        NationId::new(1),
-        NationId::new(2),
-        &[],
-        &[],
-        false,
-        &game.military_units,
-        &mut game.battle_reports,
+    game.access(
+        |military_units: MilitaryUnits, mut battle_reports: ResMut<BattleReports>| {
+            append_land_battle_report(
+                LandBattleOutcome::Fought,
+                ProvinceId::new(4),
+                NationId::new(1),
+                NationId::new(2),
+                &[],
+                &[],
+                false,
+                &military_units,
+                &mut battle_reports,
+            )
+        },
     );
     let mut affected_nations = NationTable::default();
     affected_nations[NationId::new(2)] = true;

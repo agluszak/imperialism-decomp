@@ -4,6 +4,7 @@ use crate::ocean::ensure_port_zone_for_tile;
 use crate::recruitment::grant_minor_starting_units;
 use crate::scenario::apply_scenario_script;
 use crate::*;
+use bevy_ecs::prelude::ResMut;
 use enum_map::EnumMap;
 
 pub(crate) mod city_placement;
@@ -100,9 +101,9 @@ pub fn create_random_game(
         map_generation: preview.final_map_lcg,
         zone_status: RetailLcg::from_state(runtime_seed),
     };
-    let mut world = apply_tile_post_passes(preview, &mut rng.map_generation);
+    let (mut world, mut provinces) = apply_tile_post_passes(preview, &mut rng.map_generation);
     let mut nations = bootstrap_nations(
-        &world,
+        &provinces,
         human_nation,
         difficulty,
         country_name,
@@ -122,6 +123,7 @@ pub fn create_random_game(
     rng.next_crt_rand();
     place_initial_frog_cities(
         &mut world,
+        &mut provinces,
         &mut nations,
         &technology,
         &mut ocean,
@@ -133,23 +135,19 @@ pub fn create_random_game(
     initialize_minor_trade_state(&world, &mut nations);
     place_minor_homes(
         &mut world,
+        &mut provinces,
         &mut nations,
         &mut ocean,
         localized_names,
         &mut rng,
     );
-    finish_province_links(&mut world);
+    finish_province_links(&world, &mut provinces);
 
-    generate_province_names(
-        &mut world.provinces,
-        tag,
-        runtime_seed,
-        localized_names,
-        names,
-    );
+    generate_province_names(&mut provinces, tag, runtime_seed, localized_names, names);
     generate_zone_display_names(
         &mut ocean.zones,
         &world,
+        &provinces,
         tag,
         runtime_seed,
         localized_names,
@@ -158,17 +156,20 @@ pub fn create_random_game(
     // GenerateProvinceNames reseeds zone status from the clock.
     rng.zone_status = RetailLcg::from_state(runtime_seed);
 
-    let mut state = start_game(
+    let (mut state, ()) = start_game(
         world,
+        provinces,
         ocean,
         nations,
         technology,
         rng,
         human_nation,
         difficulty,
-    );
-    state.run(grant_minor_starting_units);
-    state.run(queue_initial_map_missions);
+    )
+    .set_up(|world| {
+        grant_minor_starting_units(world);
+        queue_initial_map_missions(world);
+    });
     for story in [Technology::HighPressureSteamEngine, Technology::SeedDrill] {
         state
             .pending
@@ -183,6 +184,7 @@ pub fn create_random_game(
 /// Builds the retail scenario-start boundary on the fixed map, then executes `sN.scn`.
 pub fn create_scenario_game(
     mut world: MapMgr,
+    provinces: ProvinceRecords,
     scenario: ScenarioMapId,
     instructions: &[ScenarioInstruction],
     human_nation: MajorNationId,
@@ -193,7 +195,7 @@ pub fn create_scenario_game(
     world.map_data_ready = true;
 
     let mut nations = bootstrap_nations(
-        &world,
+        &provinces,
         human_nation,
         difficulty,
         &nation_names[human_nation.nation()],
@@ -226,6 +228,7 @@ pub fn create_scenario_game(
     initialize_minor_trade_state(&world, &mut nations);
     let mut state = start_game(
         world,
+        provinces,
         ocean,
         nations,
         TechnologyState::for_random_start(runtime_seed),
@@ -241,27 +244,38 @@ pub fn create_scenario_game(
         3 => 2,
         _ => 0,
     };
-    // Nation reconstruction creates each fixed-map home port context before the scenario
-    // script runs: primary slots 6..0, then secondary slots 7..22.
-    for nation in MajorNationId::all()
-        .rev()
-        .map(MajorNationId::nation)
-        .chain(MinorNationId::all().map(MinorNationId::nation))
-    {
-        if let Some(home) = state.nations.home_tile(nation) {
-            ensure_port_zone_for_tile(
-                home,
-                &mut state.map,
-                &mut state.ocean,
-                &mut state.rng,
-                &mut state.nations,
-            );
+    let (state, ()) = state.set_up(|world| {
+        // Nation reconstruction creates each fixed-map home port context before the
+        // scenario script runs: primary slots 6..0, then secondary slots 7..22.
+        for nation in MajorNationId::all()
+            .rev()
+            .map(MajorNationId::nation)
+            .chain(MinorNationId::all().map(MinorNationId::nation))
+        {
+            if let Some(home) = world.resource::<Nations>().home_tile(nation) {
+                world.access(
+                    |mut map: ResMut<MapMgr>,
+                     provinces: Provinces,
+                     mut ocean: ResMut<Ocean>,
+                     mut rng: ResMut<RngState>,
+                     mut nations: ResMut<Nations>| {
+                        ensure_port_zone_for_tile(
+                            home,
+                            &mut map,
+                            &provinces,
+                            &mut ocean,
+                            &mut rng,
+                            &mut nations,
+                        )
+                    },
+                );
+            }
         }
-    }
 
-    // The scenario script assigns militia to the defenses queued at startup.
-    state.run(queue_initial_map_missions);
-    state.run(|world| apply_scenario_script(instructions, world));
+        // The scenario script assigns militia to the defenses queued at startup.
+        queue_initial_map_missions(world);
+        apply_scenario_script(instructions, world);
+    });
     state
 }
 
@@ -269,6 +283,7 @@ pub fn create_scenario_game(
 /// a live ocean. Diplomacy consumes the CRT stream after any home selections.
 fn start_game(
     map: MapMgr,
+    provinces: ProvinceRecords,
     ocean: Ocean,
     mut nations: Nations,
     technology: TechnologyState,
@@ -301,6 +316,7 @@ fn start_game(
         },
         unit_ids: UnitIdAllocator::default(),
         map,
+        provinces,
         ocean,
         rng,
         market: TradeMarketState::default(),

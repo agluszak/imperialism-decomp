@@ -109,10 +109,10 @@ fn compare_random_game_names(scenario: &str) -> anyhow::Result<()> {
     );
     let actual = RandomGameNameCapture {
         provinces: ProvinceId::all()
-            .filter(|&id| !actual.map.provinces[id].linked_tiles.is_empty())
+            .filter(|&id| !actual.provinces[id].linked_tiles.is_empty())
             .map(|id| RandomProvinceNameCapture {
                 id: id.get(),
-                name_hex: retail_text_hex(&actual.map.provinces[id].name),
+                name_hex: retail_text_hex(&actual.provinces[id].name),
             })
             .collect(),
         nations: imperialism_core::NationId::all()

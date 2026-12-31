@@ -140,12 +140,21 @@ fn bind_transport_screen(
 fn prepare_transport(
     turn: Res<TurnState>,
     map: Res<MapMgr>,
+    provinces: Provinces,
     diplomacy: Res<DiplomacyState>,
     mut nations: ResMut<Nations>,
     navy: Navy,
 ) {
     let nation = turn.active_major_nation();
-    rebuild_nation_resource_yields(nation, &turn, &map, &diplomacy, &mut nations, &navy);
+    rebuild_nation_resource_yields(
+        nation,
+        &turn,
+        &map,
+        &provinces,
+        &diplomacy,
+        &mut nations,
+        &navy,
+    );
 }
 
 fn render_transport(

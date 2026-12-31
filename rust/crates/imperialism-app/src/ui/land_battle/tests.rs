@@ -7,22 +7,22 @@ use bevy::state::app::StatesPlugin;
 use imperialism_core::GameSnapshot;
 use std::time::Duration;
 
-fn idle_unit(unit: &MilitaryUnitState) -> MilitaryUnitState {
-    let stationed = unit.stationed_province();
-    MilitaryUnitState::new(
-        unit.nation(),
-        unit.unit_type(),
-        stationed,
-        MilitaryOrder::at(MilitaryOrderCode::Idle, stationed),
-        unit.owner_nation(),
-        unit.roster_id(),
-        unit.registered(),
-        unit.name().to_string(),
-        unit.strength(),
-        unit.era(),
-        unit.experience(),
-        unit.battle_flags(),
-    )
+fn idle_unit(unit: &MilitaryUnitRecord) -> MilitaryUnitRecord {
+    let stationed = unit.stationed_province;
+    MilitaryUnitRecord {
+        nation: unit.nation,
+        unit_type: unit.unit_type,
+        stationed_province: stationed,
+        order: MilitaryOrder::at(MilitaryOrderCode::Idle, stationed),
+        owner_nation: unit.owner_nation,
+        roster_id: unit.roster_id,
+        registered: unit.registered,
+        name: unit.name.to_string(),
+        strength: unit.strength,
+        era: unit.era,
+        experience: unit.experience,
+        battle_flags: unit.battle_flags,
+    }
 }
 
 fn redeploy_unit(
@@ -31,24 +31,24 @@ fn redeploy_unit(
     from: ProvinceId,
     to: ProvinceId,
     strength: i16,
-) -> MilitaryUnitState {
-    MilitaryUnitState::new(
+) -> MilitaryUnitRecord {
+    MilitaryUnitRecord {
         nation,
-        kind,
-        Some(from),
-        MilitaryOrder {
+        unit_type: kind,
+        stationed_province: Some(from),
+        order: MilitaryOrder {
             target: Some(to),
             ..MilitaryOrder::at(MilitaryOrderCode::Redeploy, Some(to))
         },
-        nation,
-        0,
-        true,
-        String::new(),
+        owner_nation: nation,
+        roster_id: 0,
+        registered: true,
+        name: String::new(),
         strength,
-        MilitaryEra::First,
-        0,
-        0,
-    )
+        era: MilitaryEra::First,
+        experience: 0,
+        battle_flags: 0,
+    }
 }
 
 fn garrison_unit(
@@ -56,38 +56,27 @@ fn garrison_unit(
     kind: MilitaryUnitKind,
     province: ProvinceId,
     strength: i16,
-) -> MilitaryUnitState {
-    MilitaryUnitState::new(
-        nation,
-        kind,
-        Some(province),
-        // Sleeping infantry provides layered cover on an unfortified field.
-        MilitaryOrder::at(MilitaryOrderCode::Sleep, Some(province)),
-        nation,
-        0,
-        true,
-        String::new(),
-        strength,
-        MilitaryEra::First,
-        0,
-        0,
-    )
+) -> MilitaryUnitRecord {
+    MilitaryUnitRecord {nation, unit_type: kind, stationed_province: Some(province), order: // Sleeping infantry provides layered cover on an unfortified field.
+        MilitaryOrder::at(MilitaryOrderCode::Sleep, Some(province)), owner_nation: nation, roster_id: 0, registered: true, name: String::new(), strength, era: MilitaryEra::First, experience: 0, battle_flags: 0}
 }
 
-fn adjacent_major_frontiers(map: &MapMgr) -> Vec<(ProvinceId, ProvinceId, NationId, NationId)> {
+fn adjacent_major_frontiers(
+    provinces: &Provinces,
+) -> Vec<(ProvinceId, ProvinceId, NationId, NationId)> {
     let mut pairs = Vec::new();
     for province in ProvinceId::all() {
-        let Some(owner) = map.provinces[province].owner() else {
+        let Some(owner) = provinces.province(province).owner else {
             continue;
         };
         if MajorNationId::from_nation(owner).is_none() {
             continue;
         }
-        for &neighbor in map.provinces[province].adjacency() {
+        for &neighbor in provinces.province(province).adjacency {
             if neighbor.get() <= province.get() {
                 continue;
             }
-            let Some(other) = map.provinces[neighbor].owner() else {
+            let Some(other) = provinces.province(neighbor).owner else {
                 continue;
             };
             if other == owner || MajorNationId::from_nation(other).is_none() {
@@ -106,7 +95,7 @@ fn two_land_battles_state() -> GameSnapshot {
 fn battle_fixture(reports: BattleReports, reinforcement: Option<MilitaryUnitKind>) -> GameSnapshot {
     let mut parts = beginning_of_game_parts();
     parts.battle_reports = reports;
-    let frontiers = adjacent_major_frontiers(&parts.map);
+    let frontiers = parts.read(|provinces: Provinces| adjacent_major_frontiers(&provinces));
     let first = frontiers
         .first()
         .copied()
@@ -206,10 +195,11 @@ fn test_app(state: GameSnapshot) -> App {
                 project_land_battle,
                 animate_land_battle_selection,
                 |mut portraits: BattlePortraits,
-                 military_units: Res<MilitaryUnits>,
+                 military_units: MilitaryUnits,
+                 army_changes: MilitaryUnitChanges,
                  continuation: Res<TurnContinuation>| {
                     portraits.project_portraits(
-                        military_units.is_changed() || continuation.is_changed(),
+                        army_changes.is_changed() || continuation.is_changed(),
                         |_| default(),
                         &military_units,
                         &continuation,
@@ -942,7 +932,7 @@ fn deployment_choice_preserves_manual_placement_or_deploys_without_surrendering_
         } = test_support::scene(world);
         let initial = GameSnapshot::capture(world);
         let pending = pending_land_battle(&initial.continuation).unwrap();
-        let province = &initial.map.provinces[pending.province];
+        let province = &initial.provinces[pending.province];
         let enemy = if initial.turn.active_nation == pending.attacker_nation {
             pending.defender_nation
         } else {

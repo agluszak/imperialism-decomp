@@ -82,13 +82,14 @@ native!(
         state.access(
             |mut turn: ResMut<TurnState>,
              mut map: ResMut<MapMgr>,
+             provinces: Provinces,
              ocean: Res<Ocean>,
              mut rng: ResMut<RngState>,
              market: Res<TradeMarketState>,
              technology: Res<TechnologyState>,
              mut diplomacy: ResMut<DiplomacyState>,
              mut nations: ResMut<Nations>,
-             mut military_units: ResMut<MilitaryUnits>,
+             mut military_units: MilitaryUnitsMut,
              mut civilian_units: ResMut<CivilianUnits>,
              navy: Navy,
              mut pending: ResMut<PendingWorkState>,
@@ -96,6 +97,7 @@ native!(
                 do_diplomacy(
                     &mut turn,
                     &mut map,
+                    &provinces,
                     &ocean,
                     &mut rng,
                     &market,
@@ -146,20 +148,34 @@ fn player_order_result(result: Result<(), PlayerDiplomacyRefusal>) -> i32 {
 }
 
 fn player_policy_result(state: &mut GameSnapshot, case: PlayerDiplomacyPolicyCase) -> i32 {
-    player_order_result(toggle_player_diplomacy_policy(
-        case.source,
-        case.target,
-        case.policy,
-        case.confirm_entanglements,
-        &state.turn,
-        &mut state.map,
-        &state.ocean,
-        &mut state.rng,
-        &mut state.diplomacy,
-        &mut state.nations,
-        &mut state.military_units,
-        &mut state.civilian_units,
-        &mut state.pending,
+    player_order_result(state.access(
+        |turn: Res<TurnState>,
+         mut map: ResMut<MapMgr>,
+         provinces: Provinces,
+         ocean: Res<Ocean>,
+         mut rng: ResMut<RngState>,
+         mut diplomacy: ResMut<DiplomacyState>,
+         mut nations: ResMut<Nations>,
+         mut military_units: MilitaryUnitsMut,
+         mut civilian_units: ResMut<CivilianUnits>,
+         mut pending: ResMut<PendingWorkState>| {
+            toggle_player_diplomacy_policy(
+                case.source,
+                case.target,
+                case.policy,
+                case.confirm_entanglements,
+                &turn,
+                &mut map,
+                &provinces,
+                &ocean,
+                &mut rng,
+                &mut diplomacy,
+                &mut nations,
+                &mut military_units,
+                &mut civilian_units,
+                &mut pending,
+            )
+        },
     ))
 }
 
@@ -226,21 +242,36 @@ native!(
         player_diplomacy_policy_rejects_consulate_on_major
     ],
     |state, case: PlayerDiplomacyPolicyCase| {
-        toggle_player_diplomacy_policy(
-            case.source,
-            case.target,
-            case.policy,
-            case.confirm_entanglements,
-            &state.turn,
-            &mut state.map,
-            &state.ocean,
-            &mut state.rng,
-            &mut state.diplomacy,
-            &mut state.nations,
-            &mut state.military_units,
-            &mut state.civilian_units,
-            &mut state.pending,
-        )
-        .is_ok()
+        state
+            .access(
+                |turn: Res<TurnState>,
+                 mut map: ResMut<MapMgr>,
+                 provinces: Provinces,
+                 ocean: Res<Ocean>,
+                 mut rng: ResMut<RngState>,
+                 mut diplomacy: ResMut<DiplomacyState>,
+                 mut nations: ResMut<Nations>,
+                 mut military_units: MilitaryUnitsMut,
+                 mut civilian_units: ResMut<CivilianUnits>,
+                 mut pending: ResMut<PendingWorkState>| {
+                    toggle_player_diplomacy_policy(
+                        case.source,
+                        case.target,
+                        case.policy,
+                        case.confirm_entanglements,
+                        &turn,
+                        &mut map,
+                        &provinces,
+                        &ocean,
+                        &mut rng,
+                        &mut diplomacy,
+                        &mut nations,
+                        &mut military_units,
+                        &mut civilian_units,
+                        &mut pending,
+                    )
+                },
+            )
+            .is_ok()
     }
 );

@@ -44,7 +44,7 @@ pub(super) fn bind_army_toolbar(
                 commands,
                 button,
                 move |_: On<ScreenAction>,
-                      mut military_units: ResMut<MilitaryUnits>,
+                      mut military_units: MilitaryUnitsMut,
                       selection: Single<&MapSelection>| {
                     if let Some(province) = selection.army() {
                         adjust_army_availability(province, category, change, &mut military_units);

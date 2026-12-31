@@ -201,18 +201,18 @@ fn land_report_side(
 ) -> BattleReportSide {
     let mut children = Vec::new();
     for &id in units {
-        let Some(unit) = military_units.get(&id) else {
+        let Some(unit) = military_units.get(id) else {
             continue;
         };
-        let mut stock = unit.strength();
+        let mut stock = unit.strength;
         if stock == -86 {
             stock = 0;
         }
         children.push(BattleReportUnit {
-            kind: BattleReportUnitKind::Military(unit.unit_type()),
+            kind: BattleReportUnitKind::Military(unit.unit_type),
             stock_or_required: stock,
-            name: unit.name().to_string(),
-            strength_bucket: unit.experience() / 100,
+            name: unit.name.to_string(),
+            strength_bucket: unit.experience / 100,
             detail_identity: BATTLE_REPORT_ARMY_IDENTITY,
         });
     }
@@ -228,19 +228,27 @@ fn land_report_side(
 mod tests {
     use super::*;
     use crate::test_support::game_state;
+    use bevy_ecs::prelude::ResMut;
 
     fn append_report(game: &mut GameSnapshot, province: ProvinceId) {
-        append_land_battle_report(
-            LandBattleOutcome::Fought,
-            province,
-            game.turn.active_nation,
-            NationId::new(1),
-            &[],
-            &[],
-            true,
-            &game.military_units,
-            &mut game.battle_reports,
-        );
+        {
+            let arg0 = game.turn.active_nation;
+            game.access(
+                |military_units: MilitaryUnits, mut battle_reports: ResMut<BattleReports>| {
+                    append_land_battle_report(
+                        LandBattleOutcome::Fought,
+                        province,
+                        arg0,
+                        NationId::new(1),
+                        &[],
+                        &[],
+                        true,
+                        &military_units,
+                        &mut battle_reports,
+                    )
+                },
+            )
+        };
     }
 
     #[test]
@@ -314,31 +322,35 @@ mod tests {
         let id = MilitaryUnitId::new(1);
         state.military_units.insert(
             id,
-            MilitaryUnitState::new(
-                attacker,
-                MilitaryUnitKind::Regulars,
-                Some(province),
-                MilitaryOrder::default(),
-                attacker,
-                0,
-                true,
-                "1st Regulars".to_string(),
-                0x1f4,
-                MilitaryEra::First,
-                150,
-                0,
-            ),
+            MilitaryUnitRecord {
+                nation: attacker,
+                unit_type: MilitaryUnitKind::Regulars,
+                stationed_province: Some(province),
+                order: MilitaryOrder::default(),
+                owner_nation: attacker,
+                roster_id: 0,
+                registered: true,
+                name: "1st Regulars".to_string(),
+                strength: 0x1f4,
+                era: MilitaryEra::First,
+                experience: 150,
+                battle_flags: 0,
+            },
         );
-        append_land_battle_report(
-            LandBattleOutcome::Fought,
-            province,
-            attacker,
-            defender,
-            &[id],
-            &[],
-            true,
-            &state.military_units,
-            &mut state.battle_reports,
+        state.access(
+            |military_units: MilitaryUnits, mut battle_reports: ResMut<BattleReports>| {
+                append_land_battle_report(
+                    LandBattleOutcome::Fought,
+                    province,
+                    attacker,
+                    defender,
+                    &[id],
+                    &[],
+                    true,
+                    &military_units,
+                    &mut battle_reports,
+                )
+            },
         );
         assert!(battle_reports_pending(&state.battle_reports));
         let report = &state.battle_reports[0];

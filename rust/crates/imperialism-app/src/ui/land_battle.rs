@@ -11,7 +11,7 @@ use super::linger::{bind_linger_dialog, open_linger_dialog};
 use super::retail::palette::view_mgr_color;
 use super::retail::resources::MilitaryUnitKindRetailResources;
 use super::retail::{RetailTextAssets, absolute_node};
-use super::session::{TurnNavigation, game_or_view_changed};
+use super::session::{Army, TurnNavigation, game_or_view_changed};
 #[cfg(test)]
 use super::tactical_viewport::BATTLEFIELD_WIDTH_PX;
 use super::tactical_viewport::{
@@ -194,7 +194,7 @@ impl Plugin for LandBattlePlugin {
                     .chain()
                     .run_if(
                         game_or_view_changed::<
-                            (TurnState, MilitaryUnits, TurnContinuation),
+                            (TurnState, Army, TurnContinuation),
                             Added<LandBattleVisuals>,
                         >,
                     ),
@@ -396,7 +396,7 @@ fn bind_land_battle_result(
     scenes: SceneParts<generated::Tactical3821>,
     mut assets: RetailUiAssets,
     turn: Res<TurnState>,
-    map: Res<MapMgr>,
+    provinces: Provinces,
     nations: Res<Nations>,
 ) {
     let scene = scenes.of(root);
@@ -432,7 +432,7 @@ fn bind_land_battle_result(
     let location = assets.fill_brackets(
         &assets.get_string(0x273d, 7),
         &[
-            &map.provinces[summary.province].name,
+            provinces.province(summary.province).name,
             name(summary.defender),
         ],
     );
@@ -658,7 +658,7 @@ fn track_land_battle_hover(
 
 fn project_land_battle_toolbar(
     mut commands: Commands,
-    military_units: Res<MilitaryUnits>,
+    military_units: MilitaryUnits,
     continuation: Res<TurnContinuation>,
     scene: Single<&generated::Tactical3800>,
     field: Single<(Ref<LandBattleVisuals>, &mut HoverHelpText), With<LandBattlefield>>,
@@ -671,8 +671,8 @@ fn project_land_battle_toolbar(
         return;
     };
     let name = selected_army_unit(&continuation)
-        .and_then(|unit| military_units.get(&unit.id.source()))
-        .map_or("", MilitaryUnitState::name);
+        .and_then(|unit| military_units.get(unit.id.source()))
+        .map_or("", |unit| unit.name);
     if field_help.0 != name {
         name.clone_into(&mut field_help.0);
     }
@@ -766,8 +766,8 @@ impl BattlePortraits<'_, '_> {
                 .map_unchanged(|n| &mut n.image)
                 .set_if_neq(picture(unit.unit_type.tactical_portrait_picture(defender)));
             let experience = military_units
-                .get(&unit.id.source())
-                .map_or(0, MilitaryUnitState::experience);
+                .get(unit.id.source())
+                .map_or(0, |unit| unit.experience);
             let width = i32::from(unit.quality) * 11 + i32::from(experience % 100 > 0x31) * 5;
             bar_visible.set_if_neq(if width > 0 {
                 Visibility::Inherited
@@ -794,12 +794,13 @@ impl BattlePortraits<'_, '_> {
 
 fn project_land_battle_portraits(
     mut portraits: BattlePortraits,
-    military_units: Res<MilitaryUnits>,
+    military_units: MilitaryUnits,
+    army_changes: MilitaryUnitChanges,
     continuation: Res<TurnContinuation>,
     mut assets: RetailUiAssets,
 ) {
     portraits.project_portraits(
-        military_units.is_changed() || continuation.is_changed(),
+        army_changes.is_changed() || continuation.is_changed(),
         |id| assets.picture(id),
         &military_units,
         &continuation,

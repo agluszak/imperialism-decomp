@@ -289,7 +289,7 @@ mod tests {
     use crate::test_support::{OPTIONS, game_state};
     use crate::turn_flow::advance_turn;
     use crate::turn_tail::return_to_map;
-    use crate::{MapMgr, Navy, Ocean, PendingWorkState, PhaseCode, TurnStop};
+    use crate::{MapMgr, Navy, Ocean, PendingWorkState, PhaseCode, Provinces, TurnStop};
     use bevy_ecs::prelude::{Res, ResMut};
 
     #[test]
@@ -362,6 +362,7 @@ mod tests {
         state.access(
             |mut turn: ResMut<TurnState>,
              mut map: ResMut<MapMgr>,
+             provinces: Provinces,
              ocean: Res<Ocean>,
              nations: Res<Nations>,
              navy: Navy,
@@ -370,6 +371,7 @@ mod tests {
                 return_to_map(
                     &mut turn,
                     &mut map,
+                    &provinces,
                     &ocean,
                     &nations,
                     &navy,

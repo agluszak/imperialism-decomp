@@ -669,11 +669,12 @@ pub fn toggle_player_diplomacy_policy(
     confirm_entanglements: bool,
     turn: &TurnState,
     map: &mut MapMgr,
+    provinces: &Provinces,
     ocean: &Ocean,
     rng: &mut RngState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    military_units: &mut MilitaryUnitsMut,
     civilian_units: &mut CivilianUnits,
     pending: &mut PendingWorkState,
 ) -> Result<(), PlayerDiplomacyRefusal> {
@@ -718,6 +719,7 @@ pub fn toggle_player_diplomacy_policy(
                 true,
                 turn,
                 map,
+                provinces,
                 ocean,
                 rng,
                 diplomacy,
@@ -1118,9 +1120,15 @@ fn classify_diplomacy_information_band(own_score: f32, scores: &[f32]) -> u8 {
 pub fn representative_tile_for_nation(
     nation: NationId,
     map: &MapMgr,
+    provinces: &Provinces,
     nations: &Nations,
 ) -> Option<TileId> {
-    map.representative_tile_index_for_nation(nation, nations.home_tile(nation), false)
+    map.representative_tile_index_for_nation(
+        nation,
+        nations.home_tile(nation),
+        |id| provinces.province(id).region_class,
+        false,
+    )
 }
 
 /// `TCountry::GetOrComputeOverlayAnchorTileIndex`: the country's diplomacy-map
@@ -1128,22 +1136,28 @@ pub fn representative_tile_for_nation(
 /// and cached in `NationCommonState`, matching retail's lazy, serialized cache.
 /// The original fills this serialized cache once, on the first screen that
 /// labels countries. Later changes of territory keep the old anchors.
-pub fn remember_overlay_anchors(map: &MapMgr, nations: &mut Nations) {
+pub fn remember_overlay_anchors(map: &MapMgr, provinces: &Provinces, nations: &mut Nations) {
     for nation in NationId::all() {
-        overlay_anchor_for_nation(nation, map, nations);
+        overlay_anchor_for_nation(nation, map, provinces, nations);
     }
 }
 
 pub fn overlay_anchor_for_nation(
     nation: NationId,
     map: &MapMgr,
+    provinces: &Provinces,
     nations: &mut Nations,
 ) -> Option<TileId> {
     if let Some(anchor) = nations.common(nation)?.overlay_anchor_tile {
         return Some(anchor);
     }
     let home = nations.home_tile(nation);
-    let computed = map.representative_tile_index_for_nation(nation, home, true);
+    let computed = map.representative_tile_index_for_nation(
+        nation,
+        home,
+        |id| provinces.province(id).region_class,
+        true,
+    );
     if let Some(common) = nations.common_mut(nation) {
         common.overlay_anchor_tile = computed;
     }

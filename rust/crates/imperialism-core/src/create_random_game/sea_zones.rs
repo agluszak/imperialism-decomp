@@ -142,7 +142,7 @@ pub(super) fn generate_base_zone_status_codes(
 
 /// `TMapMgr::GenerateProvinceNames` assignment in fixed province-table order.
 pub(super) fn generate_province_names(
-    provinces: &mut ProvinceTable<ProvinceState>,
+    provinces: &mut ProvinceRecords,
     scenario_tag: &[u8],
     runtime_seed: u32,
     localized_names: bool,
@@ -156,7 +156,7 @@ pub(super) fn generate_province_names(
             continue;
         }
         let owner = province
-            .owner()
+            .owner
             .expect("a populated fresh-map province has an owner");
         if localized_names {
             let ordinal = &mut next_ordinal[usize::from(owner.get())];
@@ -179,6 +179,7 @@ pub(super) fn generate_province_names(
 pub(super) fn generate_zone_display_names(
     zones: &mut [ZoneKind],
     world: &MapMgr,
+    provinces: &ProvinceRecords,
     scenario_tag: &[u8],
     runtime_seed: u32,
     localized_names: bool,
@@ -194,10 +195,10 @@ pub(super) fn generate_zone_display_names(
                 let province = world[port.port_tile]
                     .province
                     .expect("a fresh port zone belongs to one province");
-                world.provinces[province].name.clone()
+                provinces[province].name.clone()
             }
             ZoneKind::Zone(zone) => match draw_zone_city(zone, &mut rng, &mut used_cities) {
-                Some(city) => world.provinces[city].name.clone(),
+                Some(city) => provinces[city].name.clone(),
                 None if !localized_names => {
                     crate::mapped_flavor_text::generate_ethnic_name(&mut rng, names.name_nation)
                 }
@@ -352,6 +353,7 @@ pub(super) fn select_sea_zone_seed_tile(
 /// `TOcean::EnsurePortZoneForTile` side effects needed for Accept missions / tile action state.
 pub(super) fn ensure_fresh_port_zone(
     world: &mut MapMgr,
+    provinces: &ProvinceRecords,
     ocean: &mut Ocean,
     tile: TileId,
     zone_status_rng: &mut RetailLcg,
@@ -370,12 +372,21 @@ pub(super) fn ensure_fresh_port_zone(
     // nation's home-region class and leaves this overlay marker in place even
     // after EnsurePortZoneForTile replaces the zone's target with a sea tile.
     let representative = world
-        .representative_tile_index_for_nation(owner, Some(tile), false)
+        .representative_tile_index_for_nation(
+            owner,
+            Some(tile),
+            |province| provinces[province].region_class,
+            false,
+        )
         .expect("port owner has representative home-region territory");
     world[representative].action = PORT_ZONE_MARKER;
 
     let geometry = world.geometry();
     let best_sea = select_port_sea_tile(world, tile, |sea| geometry.neighbors(sea))
         .expect("port zone requires a reachable sea tile");
-    ocean.add_port(world, tile, best_sea, zone_status_rng);
+    let province_name = world[tile]
+        .province
+        .map(|province| provinces[province].name.as_str())
+        .unwrap_or_default();
+    ocean.add_port(world, province_name, tile, best_sea, zone_status_rng);
 }

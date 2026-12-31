@@ -13,8 +13,9 @@ use crate::diplomacy_phase::relationships::set_nation_pair_relationship;
 use crate::diplomacy_phase::war::stop_being_enemies_with;
 use crate::diplomacy_phase::{event_eligible, is_auto};
 use crate::military::{
-    land_capitol_threatened, navy_capitol_threatened, remove_military_units_where, remove_mission,
+    land_capitol_threatened, navy_capitol_threatened, remove_military_units_where,
 };
+use crate::missions::remove_mission;
 use crate::navy_orders::execution::update_naval_occupants;
 use crate::*;
 use bevy_ecs::prelude::{Res, ResMut, World};
@@ -294,6 +295,7 @@ pub fn advance_season_phase(turn: &mut TurnState) {
 pub fn return_to_map(
     turn: &mut TurnState,
     map: &mut MapMgr,
+    provinces: &Provinces,
     ocean: &Ocean,
     nations: &Nations,
     navy: &Navy,
@@ -303,7 +305,7 @@ pub fn return_to_map(
     turn.phase = PhaseCode::STRATEGIC_MAP;
     // TMapUberPicture::DoPostCreate refreshes fleets on map entry,
     // including scenario ships placed before the first military phase.
-    update_naval_occupants(turn, map, ocean, navy);
+    update_naval_occupants(turn, map, provinces, ocean, navy);
     news.rewards.clear();
     for nation in MajorNationId::all() {
         if !event_eligible(nation.nation(), nations) {
@@ -319,6 +321,7 @@ pub fn show_turn_alerts(
     turn_alerts_enabled: bool,
     turn: &mut TurnState,
     map: &MapMgr,
+    provinces: &Provinces,
     ocean: &Ocean,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
@@ -344,7 +347,15 @@ pub fn show_turn_alerts(
 
     turn.last_turn_alert_tick = tick;
     let mut alerts = Vec::new();
-    if land_capitol_threatened(nation, map, diplomacy, nations, military_units, navy) {
+    if land_capitol_threatened(
+        nation,
+        map,
+        provinces,
+        diplomacy,
+        nations,
+        military_units,
+        navy,
+    ) {
         alerts.push(TurnAlert::LandCapitolThreatened);
     }
     if navy_capitol_threatened(nation, map, ocean, technology, diplomacy, navy) {
@@ -464,32 +475,26 @@ fn remove_major_nation(major: MajorNationId, world: &mut World) {
     // TAutoGreatPower::Free releases missions before TGreatPower and
     // TCountry release their queues and unit lists. Published reports
     // and the independent naval roster belong to other managers.
-    let missions: Vec<_> = world
-        .resource::<Missions>()
-        .iter()
-        .rev()
-        .filter_map(|(&id, mission)| (mission.nation == removed).then_some(id))
-        .collect();
+    let missions: Vec<_> = world.access(|missions: Missions| {
+        missions
+            .iter()
+            .rev()
+            .filter_map(|mission| (mission.nation == removed).then_some(mission.id))
+            .collect()
+    });
     for id in missions {
         remove_mission(id, world);
     }
     world.access(
         |map: Res<MapMgr>,
-         mut nations: ResMut<Nations>,
-         mut military_units: ResMut<MilitaryUnits>,
          mut civilian_units: ResMut<CivilianUnits>,
-         mut missions_state: ResMut<Missions>,
          mut pending: ResMut<PendingWorkState>| {
             pending.nations[major] = NationPendingWork::default();
             remove_civilians_where(|unit, _| unit.nation == removed, &map, &mut civilian_units);
-            remove_military_units_where(
-                |_, unit| unit.nation == removed,
-                &mut military_units,
-                &mut missions_state,
-            );
-            nations.remove_major(major);
         },
     );
+    remove_military_units_where(|unit| unit.nation == removed, world);
+    world.resource_mut::<Nations>().remove_major(major);
     world.access(|mut diplomacy: ResMut<DiplomacyState>| {
         for other in NationId::all() {
             diplomacy.relationships[removed][other] = DiplomaticRelationship::Peace;
@@ -527,7 +532,7 @@ mod tests {
         toggle_player_diplomacy_policy,
     };
     use crate::diplomacy_phase::{diplomacy_phase_result, do_diplomacy};
-    use crate::military::insert_mission;
+    use crate::missions::insert_mission;
     use crate::territory::set_country_status;
     use crate::test_support::{OPTIONS, WITHOUT_MUSIC, game_state};
     use crate::trade::set_diplomacy_grant;
@@ -686,15 +691,17 @@ mod tests {
                 .access(
                     |mut turn: ResMut<TurnState>,
                      map: Res<MapMgr>,
+                     provinces: Provinces,
                      ocean: Res<Ocean>,
                      technology: Res<TechnologyState>,
                      diplomacy: Res<DiplomacyState>,
                      nations: Res<Nations>,
-                     military_units: Res<MilitaryUnits>,
+                     military_units: MilitaryUnits,
                      navy: Navy| show_turn_alerts(
                         true,
                         &mut turn,
                         &map,
+                        &provinces,
                         &ocean,
                         &technology,
                         &diplomacy,
@@ -718,15 +725,17 @@ mod tests {
             state.access(
                 |mut turn: ResMut<TurnState>,
                  map: Res<MapMgr>,
+                 provinces: Provinces,
                  ocean: Res<Ocean>,
                  technology: Res<TechnologyState>,
                  diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
-                 military_units: Res<MilitaryUnits>,
+                 military_units: MilitaryUnits,
                  navy: Navy| show_turn_alerts(
                     true,
                     &mut turn,
                     &map,
+                    &provinces,
                     &ocean,
                     &technology,
                     &diplomacy,
@@ -746,15 +755,17 @@ mod tests {
                 .access(
                     |mut turn: ResMut<TurnState>,
                      map: Res<MapMgr>,
+                     provinces: Provinces,
                      ocean: Res<Ocean>,
                      technology: Res<TechnologyState>,
                      diplomacy: Res<DiplomacyState>,
                      nations: Res<Nations>,
-                     military_units: Res<MilitaryUnits>,
+                     military_units: MilitaryUnits,
                      navy: Navy| show_turn_alerts(
                         true,
                         &mut turn,
                         &map,
+                        &provinces,
                         &ocean,
                         &technology,
                         &diplomacy,
@@ -777,15 +788,17 @@ mod tests {
                 .access(
                     |mut turn: ResMut<TurnState>,
                      map: Res<MapMgr>,
+                     provinces: Provinces,
                      ocean: Res<Ocean>,
                      technology: Res<TechnologyState>,
                      diplomacy: Res<DiplomacyState>,
                      nations: Res<Nations>,
-                     military_units: Res<MilitaryUnits>,
+                     military_units: MilitaryUnits,
                      navy: Navy| show_turn_alerts(
                         false,
                         &mut turn,
                         &map,
+                        &provinces,
                         &ocean,
                         &technology,
                         &diplomacy,
@@ -804,15 +817,17 @@ mod tests {
                 .access(
                     |mut turn: ResMut<TurnState>,
                      map: Res<MapMgr>,
+                     provinces: Provinces,
                      ocean: Res<Ocean>,
                      technology: Res<TechnologyState>,
                      diplomacy: Res<DiplomacyState>,
                      nations: Res<Nations>,
-                     military_units: Res<MilitaryUnits>,
+                     military_units: MilitaryUnits,
                      navy: Navy| show_turn_alerts(
                         true,
                         &mut turn,
                         &map,
+                        &provinces,
                         &ocean,
                         &technology,
                         &diplomacy,
@@ -835,17 +850,24 @@ mod tests {
             &state.nations,
             &state.battle_reports
         ));
-        append_land_battle_report(
-            LandBattleOutcome::UncontestedTakeover,
-            ProvinceId::new(0),
-            state.turn.active_nation,
-            NationId::new(1),
-            &[],
-            &[],
-            true,
-            &state.military_units,
-            &mut state.battle_reports,
-        );
+        {
+            let arg0 = state.turn.active_nation;
+            state.access(
+                |military_units: MilitaryUnits, mut battle_reports: ResMut<BattleReports>| {
+                    append_land_battle_report(
+                        LandBattleOutcome::UncontestedTakeover,
+                        ProvinceId::new(0),
+                        arg0,
+                        NationId::new(1),
+                        &[],
+                        &[],
+                        true,
+                        &military_units,
+                        &mut battle_reports,
+                    )
+                },
+            )
+        };
         assert!(diplomacy_offer_gate(
             &state.turn,
             &state.nations,
@@ -934,6 +956,7 @@ mod tests {
         state.access(
             |mut turn: ResMut<TurnState>,
              mut map: ResMut<MapMgr>,
+             provinces: Provinces,
              ocean: Res<Ocean>,
              nations: Res<Nations>,
              navy: Navy,
@@ -942,6 +965,7 @@ mod tests {
                 return_to_map(
                     &mut turn,
                     &mut map,
+                    &provinces,
                     &ocean,
                     &nations,
                     &navy,
@@ -995,13 +1019,14 @@ mod tests {
         state.access(
             |mut turn: ResMut<TurnState>,
              mut map: ResMut<MapMgr>,
+             provinces: Provinces,
              ocean: Res<Ocean>,
              mut rng: ResMut<RngState>,
              market: Res<TradeMarketState>,
              technology: Res<TechnologyState>,
              mut diplomacy: ResMut<DiplomacyState>,
              mut nations: ResMut<Nations>,
-             mut military_units: ResMut<MilitaryUnits>,
+             mut military_units: MilitaryUnitsMut,
              mut civilian_units: ResMut<CivilianUnits>,
              navy: Navy,
              mut pending: ResMut<PendingWorkState>,
@@ -1009,6 +1034,7 @@ mod tests {
                 do_diplomacy(
                     &mut turn,
                     &mut map,
+                    &provinces,
                     &ocean,
                     &mut rng,
                     &market,
@@ -1043,13 +1069,14 @@ mod tests {
         state.access(
             |mut turn: ResMut<TurnState>,
              mut map: ResMut<MapMgr>,
+             provinces: Provinces,
              ocean: Res<Ocean>,
              mut rng: ResMut<RngState>,
              market: Res<TradeMarketState>,
              technology: Res<TechnologyState>,
              mut diplomacy: ResMut<DiplomacyState>,
              mut nations: ResMut<Nations>,
-             mut military_units: ResMut<MilitaryUnits>,
+             mut military_units: MilitaryUnitsMut,
              mut civilian_units: ResMut<CivilianUnits>,
              navy: Navy,
              mut pending: ResMut<PendingWorkState>,
@@ -1057,6 +1084,7 @@ mod tests {
                 do_diplomacy(
                     &mut turn,
                     &mut map,
+                    &provinces,
                     &ocean,
                     &mut rng,
                     &market,
@@ -1125,20 +1153,34 @@ mod tests {
             PlayerDiplomacyRejection::TargetIsNotIndependent,
         ));
         assert_eq!(
-            toggle_player_diplomacy_policy(
-                player,
-                eliminated,
-                DiplomacyPolicy::DeclareWar,
-                false,
-                &state.turn,
-                &mut state.map,
-                &state.ocean,
-                &mut state.rng,
-                &mut state.diplomacy,
-                &mut state.nations,
-                &mut state.military_units,
-                &mut state.civilian_units,
-                &mut state.pending
+            state.access(
+                |turn: Res<TurnState>,
+                 mut map: ResMut<MapMgr>,
+                 provinces: Provinces,
+                 ocean: Res<Ocean>,
+                 mut rng: ResMut<RngState>,
+                 mut diplomacy: ResMut<DiplomacyState>,
+                 mut nations: ResMut<Nations>,
+                 mut military_units: MilitaryUnitsMut,
+                 mut civilian_units: ResMut<CivilianUnits>,
+                 mut pending: ResMut<PendingWorkState>| {
+                    toggle_player_diplomacy_policy(
+                        player,
+                        eliminated,
+                        DiplomacyPolicy::DeclareWar,
+                        false,
+                        &turn,
+                        &mut map,
+                        &provinces,
+                        &ocean,
+                        &mut rng,
+                        &mut diplomacy,
+                        &mut nations,
+                        &mut military_units,
+                        &mut civilian_units,
+                        &mut pending,
+                    )
+                }
             ),
             rejected
         );
@@ -1161,7 +1203,7 @@ mod tests {
                 .nations
                 .append_owned_region_during_construction(id.nation(), province);
             state.map[tile].owner_nation = Some(TileOwnerTag::from_nation(id.nation()));
-            state.map.provinces[province].region_class = Some(0);
+            state.provinces[province].region_class = Some(0);
             let power = state.nations.major_mut(id);
             power.common.home_tile = Some(tile);
             power.towns = [(tile, TownState::for_frog_city(tile, id.nation()))].into();
@@ -1275,20 +1317,20 @@ mod tests {
             });
             state.military_units.insert(
                 MilitaryUnitId::new(number + 3),
-                MilitaryUnitState::new(
+                MilitaryUnitRecord {
                     nation,
-                    MilitaryUnitKind::Minutemen,
-                    Some(province),
-                    MilitaryOrder::default(),
-                    nation,
-                    0,
-                    true,
-                    String::new(),
-                    500,
-                    MilitaryEra::First,
-                    0,
-                    0,
-                ),
+                    unit_type: MilitaryUnitKind::Minutemen,
+                    stationed_province: Some(province),
+                    order: MilitaryOrder::default(),
+                    owner_nation: nation,
+                    roster_id: 0,
+                    registered: true,
+                    name: String::new(),
+                    strength: 500,
+                    era: MilitaryEra::First,
+                    experience: 0,
+                    battle_flags: 0,
+                },
             );
         }
         for major in [survivor, eliminated] {

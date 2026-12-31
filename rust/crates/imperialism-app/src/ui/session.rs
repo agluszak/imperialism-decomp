@@ -5,8 +5,9 @@ use bevy::ecs::query::QueryFilter;
 use bevy::ecs::system::{ReadOnlySystemParam, StaticSystemParam, SystemParam, SystemParamItem};
 use bevy::prelude::*;
 use imperialism_core::{
-    GameData, GameSnapshot, MajorNationId, NavyChanges, PhaseCode, TileId, TurnAnswer, TurnState,
-    TurnStop, begin_campaign, capital_selection_view_origin,
+    GameData, GameSnapshot, MajorNationId, MilitaryUnitChanges, NavyChanges, PhaseCode,
+    ProvinceChanges, TileId, TurnAnswer, TurnState, TurnStop, begin_campaign,
+    capital_selection_view_origin,
 };
 use imperialism_formats::{CityWindowLayout, HelpIndex, LoadedGame};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -82,6 +83,28 @@ impl GamePart for Fleet {
 
     fn changed(navy: &SystemParamItem<Self::Param>) -> bool {
         navy.is_changed()
+    }
+}
+
+/// Military units.
+pub(super) struct Army;
+
+impl GamePart for Army {
+    type Param = MilitaryUnitChanges<'static, 'static>;
+
+    fn changed(military_units: &SystemParamItem<Self::Param>) -> bool {
+        military_units.is_changed()
+    }
+}
+
+/// Provinces: who holds them, and how far they are developed and fortified.
+pub(super) struct Territory;
+
+impl GamePart for Territory {
+    type Param = ProvinceChanges<'static, 'static>;
+
+    fn changed(provinces: &SystemParamItem<Self::Param>) -> bool {
+        provinces.is_changed()
     }
 }
 
@@ -270,7 +293,8 @@ impl TurnNavigation<'_, '_> {
         game.data = catalog.0.clone();
         let nation = MajorNationId::from_nation(game.turn.active_nation)
             .expect("a new game starts with the human major nation");
-        let stop = game.run(|world| begin_campaign(self.preferences.turn_options(), world));
+        let (game, stop) =
+            game.set_up(|world| begin_campaign(self.preferences.turn_options(), world));
         let origin = if stop == TurnStop::CapitalSite {
             capital_selection_view_origin(&game.map, nation)
         } else {

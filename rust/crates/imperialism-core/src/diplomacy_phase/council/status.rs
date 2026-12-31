@@ -129,7 +129,7 @@ mod tests {
             game.read(
                 |diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
-                 military_units: Res<MilitaryUnits>,
+                 military_units: MilitaryUnits,
                  navy: Navy| {
                     status_chart(metric, &diplomacy, &nations, &military_units, &navy)
                 },
@@ -157,7 +157,7 @@ mod tests {
             game.read(
                 |diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
-                 military_units: Res<MilitaryUnits>,
+                 military_units: MilitaryUnits,
                  navy: Navy| status_chart(
                     StatusMetric::Industry,
                     &diplomacy,
@@ -181,7 +181,7 @@ mod tests {
             game.read(
                 |diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
-                 military_units: Res<MilitaryUnits>,
+                 military_units: MilitaryUnits,
                  navy: Navy| status_chart(
                     StatusMetric::DiplomaticStrength,
                     &diplomacy,
@@ -197,7 +197,7 @@ mod tests {
             game.read(
                 |diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
-                 military_units: Res<MilitaryUnits>,
+                 military_units: MilitaryUnits,
                  navy: Navy| status_chart(
                     StatusMetric::CouncilProjection,
                     &diplomacy,

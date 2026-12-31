@@ -201,6 +201,11 @@ impl<T> ProvinceTable<T> {
         Self(Box::new(values))
     }
 
+    pub(crate) fn map<U>(self, mut function: impl FnMut(T) -> U) -> ProvinceTable<U> {
+        let mut values = (self.0 as Box<[T]>).into_iter();
+        ProvinceTable::from_fn(|_| function(values.next().expect("the tables are equally long")))
+    }
+
     pub fn from_fn(mut function: impl FnMut(ProvinceId) -> T) -> Self {
         Self::from_array(std::array::from_fn(|index| {
             function(ProvinceId::new(index as u16))

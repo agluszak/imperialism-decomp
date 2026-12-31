@@ -15,7 +15,7 @@ use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
 use imperialism_core::{
     CityGap, CivilianCompletion, DebtNotice, Difficulty, LandSale, MapMgr, MilitaryUnitKind,
-    MilitaryUnits, Nations, Navy, NewsState, Ocean, PendingWorkState, ProducedUnit,
+    MilitaryUnits, Nations, Navy, NewsState, Ocean, PendingWorkState, ProducedUnit, Provinces,
     TechnologyState, TurnAdvice, TurnAlert, TurnAnswer, TurnContinuation, TurnState, TurnSummary,
     city_advice, current_debt_notice, newspaper_advice, newspaper_messages_due,
 };
@@ -137,7 +137,7 @@ fn queue_city_advice(
     turn: Res<TurnState>,
     technology: Res<TechnologyState>,
     nations: Res<Nations>,
-    military_units: Res<MilitaryUnits>,
+    military_units: MilitaryUnits,
     navy: Navy,
     preferences: Res<GamePreferences>,
     mut last_shown: ResMut<LastCityAdvice>,
@@ -257,6 +257,7 @@ fn bind_notice(
     mut commands: Commands,
     turn: Res<TurnState>,
     map: Res<MapMgr>,
+    provinces: Provinces,
     ocean: Res<Ocean>,
     nations: Res<Nations>,
     continuation: Res<TurnContinuation>,
@@ -265,7 +266,8 @@ fn bind_notice(
 ) {
     let debt = matches!(notice, Notice::Debt);
     let linger = bind_linger_dialog(&mut commands, root, scenes.of(root));
-    let (minister, heading, body) = notice.text(&assets, &map, &ocean, &nations, &continuation);
+    let (minister, heading, body) =
+        notice.text(&assets, &map, &provinces, &ocean, &nations, &continuation);
     linger.set_minister_heading(
         &mut commands,
         &mut assets,
@@ -286,6 +288,7 @@ impl Notice {
         self,
         assets: &RetailUiAssets,
         map: &MapMgr,
+        provinces: &Provinces,
         ocean: &Ocean,
         nations: &Nations,
         continuation: &TurnContinuation,
@@ -379,10 +382,10 @@ impl Notice {
                     }
                     report
                 }
-                TurnAdvice::DisconnectedTowns(provinces) => {
+                TurnAdvice::DisconnectedTowns(towns) => {
                     let mut report = pair(Military, Report, 0x42, &[]);
-                    for id in provinces {
-                        write!(report.2, "\n     {}", map.provinces[id].name).unwrap();
+                    for id in towns {
+                        write!(report.2, "\n     {}", provinces.province(id).name).unwrap();
                     }
                     report
                 }

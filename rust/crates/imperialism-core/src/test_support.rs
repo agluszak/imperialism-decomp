@@ -166,7 +166,7 @@ pub(crate) fn game_with_home_provinces() -> GameSnapshot {
         game.nations.major_mut(major).common.home_tile = Some(home);
         game.map[home].province = Some(province);
         game.map[home].owner_nation = Some(TileOwnerTag::from_nation(major.nation()));
-        game.map.provinces[province].region_class = Some(1);
+        game.provinces[province].region_class = Some(1);
     }
     game
 }
@@ -195,6 +195,7 @@ pub(crate) fn game_state() -> GameSnapshot {
             crate::MapTopology::Bounded,
             vec![crate::TileState::default(); crate::STRATEGIC_TILE_COUNT],
         ),
+        provinces: ProvinceRecords::default(),
         ocean: Ocean::default(),
         rng: RngState {
             crt_rand: RetailCrtRng::from_state(1),
@@ -230,26 +231,15 @@ pub(crate) fn game_state() -> GameSnapshot {
 }
 
 pub(crate) fn seed_province(state: &mut GameSnapshot, province: u16, owner: u8, adjacency: &[u16]) {
-    state.map.provinces[ProvinceId::new(province)] = ProvinceState::new(
-        Some(NationId::new(owner)),
-        Some(NationId::new(owner)),
-        ProvinceDevelopmentStage::None,
-        adjacency.iter().copied().map(ProvinceId::new).collect(),
-        vec![TileId::new(0); adjacency.len()],
-        Some(0),
-        FortLevel::None,
-        None,
-        0,
-        None,
-        None,
-        Vec::new(),
-        ResourceTable::default(),
-        MajorNationTable::default(),
-        0,
-        false,
-        0,
-        String::new(),
-    );
+    state.provinces[ProvinceId::new(province)] = ProvinceRecord {
+        owner: Some(NationId::new(owner)),
+        former_owner: Some(NationId::new(owner)),
+        adjacency: adjacency.iter().copied().map(ProvinceId::new).collect(),
+        adjacency_anchor_tiles: vec![TileId::new(0); adjacency.len()],
+        region_class: Some(0),
+        last_turn_tick: 0,
+        ..Default::default()
+    };
 }
 
 pub(crate) fn push_unit(
@@ -260,7 +250,7 @@ pub(crate) fn push_unit(
     dest: Option<u16>,
 ) -> MilitaryUnitId {
     let id = state.unit_ids.next_military();
-    let mut unit = MilitaryUnitState::spawn(
+    let mut unit = MilitaryUnitRecord::raised(
         NationId::new(nation),
         kind,
         Some(ProvinceId::new(province)),
@@ -275,8 +265,8 @@ pub(crate) fn push_unit(
     id
 }
 
-pub(crate) fn defend_mission(nation: NationId, province: ProvinceId) -> MissionState {
-    MissionState {
+pub(crate) fn defend_mission(nation: NationId, province: ProvinceId) -> MissionRecord {
+    MissionRecord {
         nation,
         data: MissionData::DefendProvince {
             province,

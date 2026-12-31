@@ -13,6 +13,7 @@ use crate::media::RetailAudioAssets;
 use crate::ui::cursor::RequestedCursor;
 use crate::ui::input::ctrl_held;
 use crate::ui::strategic_map::map_interaction::order_from_map;
+use bevy::ecs::system::SystemParam;
 use bevy::picking::events::PointerPress;
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
@@ -142,6 +143,7 @@ fn show_click(
     mut commands: Commands,
     turn: Res<TurnState>,
     map_state: Res<MapMgr>,
+    provinces: Provinces,
     ocean: Res<Ocean>,
     nations: Res<Nations>,
     civilian_units: Res<CivilianUnits>,
@@ -169,6 +171,7 @@ fn show_click(
             selection,
             &turn,
             &map_state,
+            &provinces,
             &ocean,
             &nations,
             &civilian_units,
@@ -203,6 +206,7 @@ fn show_click(
                 (selection, completion),
                 &turn,
                 &map_state,
+                &provinces,
                 &ocean,
                 &nations,
                 &civilian_units,
@@ -244,17 +248,41 @@ pub(in crate::ui) const fn completion_sound(completion: CivilianCompletion) -> O
     }
 }
 
+/// The game state that decides what the map cursor offers.
+#[derive(SystemParam)]
+pub(super) struct PointedGame<'w, 's> {
+    turn: Res<'w, TurnState>,
+    map: Res<'w, MapMgr>,
+    provinces: Provinces<'w, 's>,
+    province_changes: ProvinceChanges<'w, 's>,
+    ocean: Res<'w, Ocean>,
+    technology: Res<'w, TechnologyState>,
+    diplomacy: Res<'w, DiplomacyState>,
+    nations: Res<'w, Nations>,
+    military_units: MilitaryUnits<'w, 's>,
+    army_changes: MilitaryUnitChanges<'w, 's>,
+    civilian_units: Res<'w, CivilianUnits>,
+    navy: Navy<'w, 's>,
+    navy_changes: NavyChanges<'w, 's>,
+}
+
+impl PointedGame<'_, '_> {
+    fn is_changed(&self) -> bool {
+        self.turn.is_changed()
+            || self.map.is_changed()
+            || self.province_changes.is_changed()
+            || self.ocean.is_changed()
+            || self.technology.is_changed()
+            || self.diplomacy.is_changed()
+            || self.nations.is_changed()
+            || self.army_changes.is_changed()
+            || self.civilian_units.is_changed()
+            || self.navy_changes.is_changed()
+    }
+}
+
 pub(super) fn sync_strategic_map_cursor(
-    turn: Res<TurnState>,
-    map: Res<MapMgr>,
-    ocean: Res<Ocean>,
-    technology: Res<TechnologyState>,
-    diplomacy: Res<DiplomacyState>,
-    nations: Res<Nations>,
-    military_units: Res<MilitaryUnits>,
-    civilian_units: Res<CivilianUnits>,
-    navy: Navy,
-    navy_changes: NavyChanges,
+    game: PointedGame,
     camera: Res<StrategicView>,
     selection: Single<(Ref<MapSelection>, &mut RequestedCursor)>,
     canvases: Query<(&Visibility, Ref<RelativeCursorPosition>), MapCanvas>,
@@ -270,37 +298,27 @@ pub(super) fn sync_strategic_map_cursor(
     else {
         return;
     };
-    if !cursor.is_changed()
-        && !(turn.is_changed()
-            || map.is_changed()
-            || ocean.is_changed()
-            || technology.is_changed()
-            || diplomacy.is_changed()
-            || nations.is_changed()
-            || military_units.is_changed()
-            || civilian_units.is_changed()
-            || navy_changes.is_changed())
-        && !camera.is_changed()
-        && !selection.is_changed()
+    if !cursor.is_changed() && !game.is_changed() && !camera.is_changed() && !selection.is_changed()
     {
         return;
     }
     let tile = cursor
         .normalized
         .filter(|_| cursor.cursor_over())
-        .and_then(|pos| camera.tile_at(pos, &map));
+        .and_then(|pos| camera.tile_at(pos, &game.map));
     let (token, highlight) = map_hover(
         selection.0,
         tile,
-        &turn,
-        &map,
-        &ocean,
-        &technology,
-        &diplomacy,
-        &nations,
-        &military_units,
-        &civilian_units,
-        &navy,
+        &game.turn,
+        &game.map,
+        &game.provinces,
+        &game.ocean,
+        &game.technology,
+        &game.diplomacy,
+        &game.nations,
+        &game.military_units,
+        &game.civilian_units,
+        &game.navy,
     );
     overlay.set_if_neq(MapHover(highlight));
     requested.set_if_neq(match token {
@@ -314,6 +332,7 @@ fn map_hover(
     tile: Option<TileId>,
     turn: &TurnState,
     map: &MapMgr,
+    provinces: &Provinces,
     ocean: &Ocean,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
@@ -328,6 +347,7 @@ fn map_hover(
         tile,
         turn,
         map,
+        provinces,
         ocean,
         technology,
         diplomacy,
@@ -447,11 +467,12 @@ mod tests {
                 game.read(
                     |turn: Res<TurnState>,
                      map: Res<MapMgr>,
+                     provinces: Provinces,
                      ocean: Res<Ocean>,
                      technology: Res<TechnologyState>,
                      diplomacy: Res<DiplomacyState>,
                      nations: Res<Nations>,
-                     military_units: Res<MilitaryUnits>,
+                     military_units: MilitaryUnits,
                      civilian_units: Res<CivilianUnits>,
                      navy: Navy| {
                         strategic_map_action(
@@ -459,6 +480,7 @@ mod tests {
                             tile,
                             &turn,
                             &map,
+                            &provinces,
                             &ocean,
                             &technology,
                             &diplomacy,
@@ -476,17 +498,19 @@ mod tests {
             game.read(
                 |turn: Res<TurnState>,
                  map: Res<MapMgr>,
+                 provinces: Provinces,
                  ocean: Res<Ocean>,
                  technology: Res<TechnologyState>,
                  diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
-                 military_units: Res<MilitaryUnits>,
+                 military_units: MilitaryUnits,
                  civilian_units: Res<CivilianUnits>,
                  navy: Navy| map_hover(
                     StrategicSelection::None,
                     Some(tile),
                     &turn,
                     &map,
+                    &provinces,
                     &ocean,
                     &technology,
                     &diplomacy,
@@ -508,17 +532,19 @@ mod tests {
             game.read(
                 |turn: Res<TurnState>,
                  map: Res<MapMgr>,
+                 provinces: Provinces,
                  ocean: Res<Ocean>,
                  technology: Res<TechnologyState>,
                  diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
-                 military_units: Res<MilitaryUnits>,
+                 military_units: MilitaryUnits,
                  civilian_units: Res<CivilianUnits>,
                  navy: Navy| map_hover(
                     selection,
                     Some(tile),
                     &turn,
                     &map,
+                    &provinces,
                     &ocean,
                     &technology,
                     &diplomacy,
@@ -568,24 +594,35 @@ mod tests {
         let target = |action| {
             TileId::all()
                 .find(|&tile| {
-                    civilian_tile_action(
-                        worker,
-                        tile,
-                        &game.map,
-                        &game.technology,
-                        &game.diplomacy,
-                        &game.nations,
-                        &game.civilian_units,
+                    game.read(
+                        |map: Res<MapMgr>,
+                         provinces: Provinces,
+                         technology: Res<TechnologyState>,
+                         diplomacy: Res<DiplomacyState>,
+                         nations: Res<Nations>,
+                         civilian_units: Res<CivilianUnits>| {
+                            civilian_tile_action(
+                                worker,
+                                tile,
+                                &map,
+                                &provinces,
+                                &technology,
+                                &diplomacy,
+                                &nations,
+                                &civilian_units,
+                            )
+                        },
                     ) == action
                         && game
                             .read(
                                 |turn: Res<TurnState>,
                                  map: Res<MapMgr>,
+                                 provinces: Provinces,
                                  ocean: Res<Ocean>,
                                  technology: Res<TechnologyState>,
                                  diplomacy: Res<DiplomacyState>,
                                  nations: Res<Nations>,
-                                 military_units: Res<MilitaryUnits>,
+                                 military_units: MilitaryUnits,
                                  civilian_units: Res<CivilianUnits>,
                                  navy: Navy| {
                                     map_hover(
@@ -593,6 +630,7 @@ mod tests {
                                         Some(tile),
                                         &turn,
                                         &map,
+                                        &provinces,
                                         &ocean,
                                         &technology,
                                         &diplomacy,
@@ -652,43 +690,59 @@ mod tests {
         let tile = TileId::all()
             .find(|&tile| {
                 game.map[tile].province.is_some()
-                    && army_map_cursor_state(
-                        nation,
-                        None,
-                        tile,
-                        0,
-                        false,
-                        &game.map,
-                        &game.diplomacy,
-                        &game.nations,
-                        &game.military_units,
-                        &game.civilian_units,
+                    && game.read(
+                        |map: Res<MapMgr>,
+                         provinces: Provinces,
+                         diplomacy: Res<DiplomacyState>,
+                         nations: Res<Nations>,
+                         military_units: MilitaryUnits,
+                         civilian_units: Res<CivilianUnits>| {
+                            army_map_cursor_state(
+                                nation,
+                                None,
+                                tile,
+                                0,
+                                false,
+                                &map,
+                                &provinces,
+                                &diplomacy,
+                                &nations,
+                                &military_units,
+                                &civilian_units,
+                            )
+                        },
                     ) == ArmyMapCursorState::SpyReport
             })
             .expect("foreign city");
-        let city = army_report_model(
-            game.map[tile].province.unwrap(),
-            &game.turn,
-            &game.map,
-            &game.nations,
-            &game.military_units,
-        )
+        let city = {
+            let arg0 = game.map[tile].province.unwrap();
+            game.read(
+                |turn: Res<TurnState>,
+                 provinces: Provinces,
+                 nations: Res<Nations>,
+                 military_units: MilitaryUnits| {
+                    army_report_model(arg0, &turn, &provinces, &nations, &military_units)
+                },
+            )
+        }
         .city_name;
         assert_eq!(
             game.read(
                 |turn: Res<TurnState>,
                  map: Res<MapMgr>,
+                 provinces: Provinces,
                  ocean: Res<Ocean>,
                  technology: Res<TechnologyState>,
                  diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
-                 military_units: Res<MilitaryUnits>,
+                 military_units: MilitaryUnits,
                  civilian_units: Res<CivilianUnits>,
                  navy: Navy| map_hover(
                     StrategicSelection::Civilian(None),
                     Some(tile),
                     &turn,
                     &map,
+                    &provinces,
                     &ocean,
                     &technology,
                     &diplomacy,
@@ -874,6 +928,7 @@ mod tests {
                 navy_cursor_token(game.read(
                     |turn: Res<TurnState>,
                      map: Res<MapMgr>,
+                     provinces: Provinces,
                      ocean: Res<Ocean>,
                      diplomacy: Res<DiplomacyState>,
                      navy: Navy| {
@@ -882,6 +937,7 @@ mod tests {
                             selected.map(NavyFocus::Zone),
                             &turn,
                             &map,
+                            &provinces,
                             &ocean,
                             &diplomacy,
                             &navy,
@@ -930,6 +986,7 @@ mod tests {
         session.read(
             |turn: Res<TurnState>,
              map_state: Res<MapMgr>,
+             provinces: Provinces,
              ocean: Res<Ocean>,
              nations: Res<Nations>,
              civilian_units: Res<CivilianUnits>,
@@ -938,6 +995,7 @@ mod tests {
                     fleet,
                     &turn,
                     &map_state,
+                    &provinces,
                     &ocean,
                     &nations,
                     &civilian_units,
@@ -979,11 +1037,14 @@ mod tests {
             .read(
                 |turn: Res<TurnState>,
                  map: Res<MapMgr>,
+                 provinces: Provinces,
                  ocean: Res<Ocean>,
                  diplomacy: Res<DiplomacyState>,
                  navy: Navy| {
                     TileId::all().find_map(|tile| {
-                        match navy_map_action(tile, focus, &turn, &map, &ocean, &diplomacy, &navy) {
+                        match navy_map_action(
+                            tile, focus, &turn, &map, &provinces, &ocean, &diplomacy, &navy,
+                        ) {
                             NavyMapAction::SailToSea(target) => Some((tile, target)),
                             _ => None,
                         }

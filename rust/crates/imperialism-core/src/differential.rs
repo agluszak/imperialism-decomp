@@ -16,8 +16,9 @@ use crate::navy_orders::zone_hop_distances_from;
 use crate::tactical_battle::{army_battle_differential_snapshot, start_army_battle};
 use crate::{
     ArmyAction, ArmyActionRejection, CombatMovesContinuation, DiplomacyState, GameSnapshot,
-    MajorNationId, MapMgr, MilitaryUnitId, MilitaryUnits, Missions, Nations, Navy, Ocean, RngState,
-    TacticalHex, TaskForceId, TechnologyState, TradeMarketState, TurnState,
+    MajorNationId, MapMgr, MilitaryUnitId, MilitaryUnits, Missions, MissionsMut, Nations, Navy,
+    Ocean, Provinces, RngState, TacticalHex, TaskForceId, TechnologyState, TradeMarketState,
+    TurnContinuation, TurnState,
 };
 use bevy_ecs::prelude::{Res, ResMut};
 use serde::{Deserialize, Serialize};
@@ -45,17 +46,17 @@ pub fn diplomacy_ally_scores(
 ) -> (f32, f32, f32) {
     (
         state.read(
-            |map: Res<MapMgr>,
+            |provinces: Provinces,
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
-             military_units: Res<MilitaryUnits>,
+             military_units: MilitaryUnits,
              navy: Navy| {
                 army_ratio_with_secondary(
                     nation,
                     target.nation(),
                     secondary,
-                    &map,
+                    &provinces,
                     &technology,
                     &diplomacy,
                     &nations,
@@ -65,17 +66,17 @@ pub fn diplomacy_ally_scores(
             },
         ),
         state.read(
-            |map: Res<MapMgr>,
+            |provinces: Provinces,
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
-             military_units: Res<MilitaryUnits>,
+             military_units: MilitaryUnits,
              navy: Navy| {
                 navy_ratio_with_secondary(
                     nation,
                     target.nation(),
                     secondary,
-                    &map,
+                    &provinces,
                     &technology,
                     &diplomacy,
                     &nations,
@@ -85,16 +86,16 @@ pub fn diplomacy_ally_scores(
             },
         ),
         state.read(
-            |map: Res<MapMgr>,
+            |provinces: Provinces,
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
-             military_units: Res<MilitaryUnits>,
+             military_units: MilitaryUnits,
              navy: Navy| {
                 peace_threat(
                     nation,
                     target,
-                    &map,
+                    &provinces,
                     &technology,
                     &diplomacy,
                     &nations,
@@ -153,14 +154,25 @@ pub fn combat_moves(
         None => state.run(do_combat_moves),
     }?;
     enter_land_battle(next, &mut state.continuation);
-    start_army_battle(
-        false,
-        &state.turn,
-        &state.map,
-        &mut state.rng,
-        &state.nations,
-        &state.military_units,
-        &mut state.continuation,
+    state.access(
+        |turn: Res<TurnState>,
+         map: Res<MapMgr>,
+         provinces: Provinces,
+         mut rng: ResMut<RngState>,
+         nations: Res<Nations>,
+         military_units: MilitaryUnits,
+         mut continuation: ResMut<TurnContinuation>| {
+            start_army_battle(
+                false,
+                &turn,
+                &map,
+                &provinces,
+                &mut rng,
+                &nations,
+                &military_units,
+                &mut continuation,
+            )
+        },
     );
     Some(take_land_battle_continuation(&mut state.continuation))
 }
@@ -235,16 +247,18 @@ pub fn reassess_control_sea_missions(state: &mut GameSnapshot) {
     state.access(
         |turn: Res<TurnState>,
          map: Res<MapMgr>,
+         provinces: Provinces,
          ocean: Res<Ocean>,
          technology: Res<TechnologyState>,
          diplomacy: Res<DiplomacyState>,
          nations: Res<Nations>,
-         military_units: Res<MilitaryUnits>,
+         military_units: MilitaryUnits,
          navy: Navy,
-         mut missions: ResMut<Missions>| {
+         mut missions: MissionsMut| {
             crate::military_cleanup::reassess_control_sea_missions(
                 &turn,
                 &map,
+                &provinces,
                 &ocean,
                 &technology,
                 &diplomacy,
@@ -288,15 +302,17 @@ impl From<&Metrics> for NationOrderPriorityMetrics {
 pub fn recompute_nation_order_priority_metrics(state: &GameSnapshot) -> NationOrderPriorityMetrics {
     NationOrderPriorityMetrics::from(&state.read(
         |map: Res<MapMgr>,
+         provinces: Provinces,
          ocean: Res<Ocean>,
          technology: Res<TechnologyState>,
          diplomacy: Res<DiplomacyState>,
          nations: Res<Nations>,
-         military_units: Res<MilitaryUnits>,
+         military_units: MilitaryUnits,
          navy: Navy,
-         missions: Res<Missions>| {
+         missions: Missions| {
             crate::military_cleanup::recompute_nation_order_priority_metrics(
                 &map,
+                &provinces,
                 &ocean,
                 &technology,
                 &diplomacy,
@@ -327,9 +343,9 @@ pub fn plan_ai_military_development(
          market: Res<TradeMarketState>,
          technology: Res<TechnologyState>,
          mut nations: ResMut<Nations>,
-         military_units: Res<MilitaryUnits>,
+         military_units: MilitaryUnits,
          navy: Navy,
-         missions: Res<Missions>| {
+         missions: Missions| {
             crate::military_cleanup::plan_ai_military_development(
                 nation,
                 &ocean,

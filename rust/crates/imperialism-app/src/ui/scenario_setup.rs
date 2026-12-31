@@ -12,7 +12,7 @@ use bevy::ui::InteractionDisabled;
 #[cfg(test)]
 use bevy::ui_widgets::Activate;
 use bevy::ui_widgets::Button;
-use imperialism_core::{MapMgr, create_scenario_game};
+use imperialism_core::{MapMgr, ProvinceRecords, create_scenario_game};
 use imperialism_formats::{RetailTextStylePreset, ScenarioInfo};
 
 // TTextList draws only complete 16-pixel rows in Startup 1503's list.
@@ -41,6 +41,7 @@ struct ScenarioChoice {
 /// into the game, and the chooser drops the other visited scenarios on exit.
 struct LoadedScenario {
     map: MapMgr,
+    provinces: ProvinceRecords,
     preview: SetupMap,
 }
 
@@ -50,12 +51,16 @@ impl ScenarioChoice {
         if let Some(loaded) = &mut self.loaded {
             loaded.preview.select(nation);
         } else {
-            let map = retail
+            let (map, provinces) = retail
                 .assets()
                 .scenario_map(self.info.scenario)
                 .expect("installed scenario map");
             let preview = SetupMap::new(|tile| map[tile].owner_nation, nation);
-            self.loaded = Some(LoadedScenario { map, preview });
+            self.loaded = Some(LoadedScenario {
+                map,
+                provinces,
+                preview,
+            });
         }
     }
 }
@@ -308,7 +313,11 @@ fn on_start_scenario(
 ) {
     let index = view.selected;
     let choice = &mut view.choices[index];
-    let LoadedScenario { map, preview } = choice.loaded.take().expect("selected scenario");
+    let LoadedScenario {
+        map,
+        provinces,
+        preview,
+    } = choice.loaded.take().expect("selected scenario");
     let nation = preview.nation();
     let difficulty = choice.info.difficulty_by_nation[nation]
         .expect("scenario chooser only permits available nations");
@@ -319,6 +328,7 @@ fn on_start_scenario(
         .expect("installed scenario script");
     let game = create_scenario_game(
         map,
+        provinces,
         scenario,
         &instructions,
         nation,
@@ -340,7 +350,7 @@ fn on_exit_scenario_setup(
 mod tests {
     use super::super::satellite_preview::{OWNER_MAP_HEIGHT, OWNER_MAP_WIDTH};
     use super::*;
-    use imperialism_core::{GameSnapshot, TurnState};
+    use imperialism_core::TurnState;
     fn scenario_app() -> anyhow::Result<App> {
         let mut app = crate::ui::test_support::retail_app(AppState::ScenarioSetup)?;
         let names = app
@@ -581,8 +591,8 @@ mod tests {
             app.world_mut().trigger(Activate { entity });
         }
         app.world_mut().flush();
-        let game = GameSnapshot::capture(app.world());
-        assert_eq!(game.map.tiles.as_ptr(), tile_storage);
+        let map = app.world().resource::<imperialism_core::MapMgr>();
+        assert_eq!(map.tiles.as_ptr(), tile_storage);
         app.update();
         assert_ne!(
             *app.world().resource::<State<AppState>>().get(),

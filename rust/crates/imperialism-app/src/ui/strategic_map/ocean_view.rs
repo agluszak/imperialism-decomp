@@ -8,6 +8,7 @@ use super::{
 };
 use crate::ui::retail::raster::{ShownPicture, draw_map_image};
 use crate::ui::retail::{RetailTextAssets, absolute_node};
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::text::LineHeight;
 use bevy::ui::RelativeCursorPosition;
@@ -108,14 +109,35 @@ pub(super) fn sync_ocean_view_frames(
 
 type OceanCanvas<'a> = (Entity, &'a mut OceanMapCanvas, Option<&'a ImageNode>);
 
+/// The game state the overview raster draws.
+#[derive(SystemParam)]
+pub(super) struct OverviewGame<'w, 's> {
+    turn: Res<'w, TurnState>,
+    map: Res<'w, MapMgr>,
+    provinces: Provinces<'w, 's>,
+    province_changes: ProvinceChanges<'w, 's>,
+    ocean: Res<'w, Ocean>,
+    technology: Res<'w, TechnologyState>,
+    military_units: MilitaryUnits<'w, 's>,
+    army_changes: MilitaryUnitChanges<'w, 's>,
+    civilian_units: Res<'w, CivilianUnits>,
+}
+
+impl OverviewGame<'_, '_> {
+    fn is_changed(&self) -> bool {
+        self.turn.is_changed()
+            || self.map.is_changed()
+            || self.province_changes.is_changed()
+            || self.ocean.is_changed()
+            || self.technology.is_changed()
+            || self.army_changes.is_changed()
+            || self.civilian_units.is_changed()
+    }
+}
+
 pub(super) fn sync_ocean_canvas(
     mut commands: Commands,
-    turn: Res<TurnState>,
-    map_state: Res<MapMgr>,
-    ocean_state: Res<Ocean>,
-    technology: Res<TechnologyState>,
-    military_units: Res<MilitaryUnits>,
-    civilian_units: Res<CivilianUnits>,
+    game: OverviewGame,
     map: Res<StrategicView>,
     retail: Res<crate::RetailAssetsResource>,
     mut images: ResMut<Assets<Image>>,
@@ -134,29 +156,22 @@ pub(super) fn sync_ocean_canvas(
     };
     let (entity, mut canvas, image) = canvas.into_inner();
     let hover = hover.into_inner();
-    let projection = OceanProjection::new(map_state.geometry(), &ocean);
+    let projection = OceanProjection::new(game.map.geometry(), &ocean);
     let moved = canvas.last_view != Some(projection);
     // Hover and tool selection do not affect the raster. Decode the overview
     // art and allocate its image only when the player first zooms out.
-    if moved
-        || (turn.is_changed()
-            || map_state.is_changed()
-            || ocean_state.is_changed()
-            || technology.is_changed()
-            || military_units.is_changed()
-            || civilian_units.is_changed())
-        || retail.is_changed()
-    {
+    if moved || game.is_changed() || retail.is_changed() {
         let art = art.get_or_insert_with(|| OceanRenderAssets::load(&retail));
         let picture = raster.paint(
             &projection,
             art,
-            &turn,
-            &map_state,
-            &ocean_state,
-            &technology,
-            &military_units,
-            &civilian_units,
+            &game.turn,
+            &game.map,
+            &game.provinces,
+            &game.ocean,
+            &game.technology,
+            &game.military_units,
+            &game.civilian_units,
         );
         if canvas.shown.replace(picture) || retail.is_changed() {
             draw_map_image(
@@ -574,7 +589,7 @@ mod tests {
         let tiles = TileId::all()
             .map(|tile| parts.map[tile])
             .collect::<Vec<_>>();
-        parts.map = MapMgr::from_parts(MapTopology::Bounded, tiles, parts.map.provinces.clone());
+        parts.map = MapMgr::new(MapTopology::Bounded, tiles);
         let state = parts.with_loaded_stacks();
 
         assert_eq!(
@@ -637,7 +652,11 @@ mod tests {
         keep_only_owned_tile(&mut first_parts.map, owner, first_tile);
         let mut first = first_parts.with_loaded_stacks();
         assert_eq!(
-            overlay_anchor_for_nation(nation, &first.map, &mut first.nations),
+            first.access(
+                |map: Res<MapMgr>, provinces: Provinces, mut nations: ResMut<Nations>| {
+                    overlay_anchor_for_nation(nation, &map, &provinces, &mut nations)
+                }
+            ),
             Some(first_tile)
         );
 
@@ -645,7 +664,11 @@ mod tests {
         keep_only_owned_tile(&mut second_parts.map, owner, second_tile);
         let mut second = second_parts.with_loaded_stacks();
         assert_eq!(
-            overlay_anchor_for_nation(nation, &second.map, &mut second.nations),
+            second.access(
+                |map: Res<MapMgr>, provinces: Provinces, mut nations: ResMut<Nations>| {
+                    overlay_anchor_for_nation(nation, &map, &provinces, &mut nations)
+                }
+            ),
             Some(second_tile)
         );
 
