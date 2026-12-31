@@ -426,12 +426,13 @@ mod tests {
         };
         let [liner, frigate, spare] = [0, 1, 2].map(ShipId::new);
         let [first, second] = [0, 1].map(TaskForceId::new);
+        let admiral = crate::ObjectIdAllocator::default().admiral();
         let mut navy = Navy::default();
         navy.insert_ship(liner, ship(ShipType::ShipOfTheLine));
         navy.insert_ship(frigate, ship(ShipType::Frigate));
         navy.insert_ship(spare, ship(ShipType::Frigate));
         navy.insert_admiral(
-            AdmiralId::new(0),
+            admiral,
             AdmiralState {
                 nation: NATION,
                 name: String::new(),
@@ -457,7 +458,7 @@ mod tests {
 
         // The force follows its new admiral.
         navy.assign_ship(spare, first);
-        navy.reassign_admiral(AdmiralId::new(0));
+        navy.reassign_admiral(admiral);
         assert!(
             navy.admiral_assigned_to(navy[first].flagship().unwrap())
                 .is_some()
@@ -467,7 +468,7 @@ mod tests {
         assert_eq!(navy.task_force_of_ship(spare), None);
         navy.remove_ship(frigate);
         navy.remove_ship(spare);
-        navy.reassign_admiral(AdmiralId::new(0));
+        navy.reassign_admiral(admiral);
         assert_eq!(navy.admirals().len(), 0);
     }
 }
