@@ -249,11 +249,10 @@ fn land_sales_cross_the_newspaper_boundary_once_and_center_each_tile() -> anyhow
     Ok(())
 }
 
-#[test]
-#[ignore = "requires IMPERIALISM_RETAIL_DIR"]
-fn city_visits_show_the_named_rival_once_per_turn() -> anyhow::Result<()> {
+/// A game where one rival's transport capacity earns city advice on the turn.
+fn outpaced_transport(economic_turn: i32) -> (GameState, String) {
     let mut parts = test_support::beginning_of_game_parts();
-    parts.turn.economic_turn = 10;
+    parts.turn.economic_turn = economic_turn;
     let player = parts.turn.active_nation;
     let rival = MajorNationId::all()
         .find(|id| id.nation() != player)
@@ -274,8 +273,32 @@ fn city_visits_show_the_named_rival_once_per_turn() -> anyhow::Result<()> {
         .filter_map(|id| parts.nations.minor(id).cloned().map(|power| (id, power)))
         .collect();
     parts.nations = Nations::new(majors, minors);
+    (GameState::from_parts(parts), name)
+}
+
+#[test]
+fn a_later_game_waits_for_the_last_turn_with_city_advice() {
+    let mut world = World::new();
+    world.init_resource::<LastCityAdvice>();
+    let mut advised = |turn| {
+        ui::insert_game_session_world(&mut world, outpaced_transport(turn).0);
+        world.run_system_once(queue_city_advice).unwrap();
+        let mut queues = world.query_filtered::<Entity, With<PendingTurnMessages>>();
+        let queue = queues.iter(&world).next();
+        queue.is_some_and(|queue| world.despawn(queue))
+    };
+    assert_eq!(
+        [20, 10, 20, 30].map(&mut advised),
+        [true, false, false, true]
+    );
+}
+
+#[test]
+#[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+fn city_visits_show_the_named_rival_once_per_turn() -> anyhow::Result<()> {
+    let (game, name) = outpaced_transport(10);
     let mut app = test_support::retail_app(AppState::City)?;
-    ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+    ui::insert_game_session_world(app.world_mut(), game);
     app.add_plugins((ui::GameShellPlugin, TurnMessagesPlugin));
     app.update();
     assert!(

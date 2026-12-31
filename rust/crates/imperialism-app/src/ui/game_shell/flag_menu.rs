@@ -5,7 +5,6 @@ use crate::ui::generated;
 use crate::ui::input::{ScreenAction, bind_screen_action};
 use crate::ui::linger::{bind_linger_dialog, open_linger_dialog};
 use crate::ui::retail::{RetailTextAssets, SceneParts};
-use crate::ui::session::remove_game_session;
 use crate::ui::window::{DialogChoice, bind_modal_keys, bind_window_action, open_dialog};
 use bevy::app::AppExit;
 use bevy::prelude::*;
@@ -149,14 +148,10 @@ fn bind_prompt(
     let linger = bind_linger_dialog(&mut commands, root, scenes.of(root));
     linger.set_confirmation_body(&mut commands, &assets, body);
     let accept = move |_: On<DialogChoice>,
-                       mut commands: Commands,
                        mut next: ResMut<NextState<AppState>>,
                        mut exit: MessageWriter<AppExit>| {
         match prompt {
-            Prompt::NewGame => {
-                remove_game_session(&mut commands);
-                next.set(AppState::MainMenu);
-            }
+            Prompt::NewGame => next.set(AppState::MainMenu),
             Prompt::Quit => {
                 exit.write(AppExit::Success);
             }
@@ -175,7 +170,7 @@ mod tests {
     fn open_menu() -> anyhow::Result<(App, Entity)> {
         let mut app = test_support::retail_app(AppState::StrategicMap)?;
         insert_game_session_world(app.world_mut(), test_support::beginning_of_game());
-        app.add_plugins(LoadSavePlugin);
+        app.add_plugins((crate::ui::GameSessionPlugin, LoadSavePlugin));
         let flag = app.world_mut().spawn(Node::default()).id();
         bind_open_control(&mut app.world_mut().commands(), flag);
         app.update();

@@ -69,7 +69,7 @@ pub(crate) use scenario_setup::ScenarioSetupPlugin;
 #[cfg(test)]
 pub(crate) use session::insert_game_session_world;
 pub(crate) use session::{
-    CityWindows, GameCatalog, GameSession, remove_game_session, restore_game,
+    CityWindows, GameCatalog, GameSession, GameSessionPlugin, remove_game_session, restore_game,
 };
 pub(crate) use strategic_map::StrategicMapPlugin;
 pub(crate) use strategic_map::StrategicView;

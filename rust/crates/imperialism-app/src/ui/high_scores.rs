@@ -148,9 +148,13 @@ mod tests {
         use imperialism_core::{GameState, TurnContinuation};
 
         let mut app = App::new();
-        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
-            .init_resource::<crate::ui::GamePreferences>()
-            .insert_state(AppState::HighScore);
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::state::app::StatesPlugin,
+            crate::ui::GameSessionPlugin,
+        ))
+        .init_resource::<crate::ui::GamePreferences>()
+        .insert_state(AppState::HighScore);
         let mut parts = crate::ui::test_support::beginning_of_game_parts();
         parts.continuation = TurnContinuation::HighScores;
         insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
