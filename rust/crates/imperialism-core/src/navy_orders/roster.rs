@@ -91,14 +91,17 @@ impl GameState {
     }
 
     pub(crate) fn free_task_force(&mut self, force: TaskForceId) {
+        let Some(nation) = self.task_force(force).map(|entry| entry.nation) else {
+            return;
+        };
+        if nation == self.turn.active_nation {
+            self.destroy_order_marker(force);
+        }
         let Some(removed) = self.navy.release_task_force(force) else {
             return;
         };
         // `TTaskForce::Free` calls `TOcean::ForgetForce` after detaching the ships.
-        if removed.nation == self.turn.active_nation {
-            if let Some(tile) = removed.order_marker {
-                self.map[tile].action = None;
-            }
+        if nation == self.turn.active_nation {
             self.refresh_zone_focus(removed.location, removed.nation);
         }
         for mission in self.missions.values_mut() {

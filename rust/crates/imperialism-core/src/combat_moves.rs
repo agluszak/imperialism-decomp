@@ -1,5 +1,6 @@
 //! Combat-movement phase (`TArmyMgr::DoCombatMoves`) without tactical battle UI.
 
+use crate::military::release_from_army_missions;
 use crate::military_phase::strategic_combat_class;
 use crate::*;
 use indexmap::IndexMap;
@@ -464,11 +465,7 @@ impl GameState {
                 // and battle report still refer to it until FinishArmyMoves.
                 unit.stationed_province = None;
                 unit.order = MilitaryOrder::at(unit.order.code, None);
-                for mission in self.missions.values_mut() {
-                    if let Some(army) = mission.data.army_mut() {
-                        army.units.shift_remove(id);
-                    }
-                }
+                release_from_army_missions(&mut self.missions, |unit| unit == *id);
             }
         }
         if chosen.is_some() {
