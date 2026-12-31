@@ -191,11 +191,10 @@ pub(super) fn finish_land_battle_animations(
     if !queue.events.as_slice().is_empty() || !playing.is_empty() {
         return;
     }
-    if let Some(destination) = queue.destination {
+    if let Some(stop) = timeline.active.take().and_then(|queue| queue.stop) {
         music.stop_all();
-        navigation.enter(destination);
+        navigation.present(stop);
     }
-    timeline.active = None;
 }
 
 pub(super) fn play_next_battle_event(
@@ -330,6 +329,6 @@ pub(super) fn queue_land_battle_progress(
     }
     timeline.active = Some(BattlePlayback {
         events: progress.events.into_iter(),
-        destination: stop.map(|stop| navigation.destination(game, stop)),
+        stop: stop.map(|stop| navigation.resolve(game, stop)),
     });
 }

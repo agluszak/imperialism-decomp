@@ -143,7 +143,7 @@ struct BattleTimeline {
 /// Bevy flushes the commands that spawn the first effect.
 struct BattlePlayback {
     events: std::vec::IntoIter<ArmyBattleEvent>,
-    destination: Option<AppState>,
+    stop: Option<TurnStop>,
 }
 
 fn playback_idle(timeline: Single<&BattleTimeline>) -> bool {

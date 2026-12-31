@@ -507,7 +507,7 @@ fn animation_defers_only_the_report_after_an_unwatched_followup() {
     );
     let mut field = app.world_mut().get_mut::<BattleTimeline>(field).unwrap();
     let queue = field.active.as_mut().expect("playing the committed result");
-    assert_eq!(queue.destination, Some(AppState::BattleReport));
+    assert_eq!(queue.stop, Some(TurnStop::PostCombatReports));
     assert_eq!(queue.events.next(), Some(ArmyBattleEvent::Rally));
     app.update();
     app.update();
@@ -670,7 +670,7 @@ fn multi_step_glide_keeps_the_intermediate_sprite_during_reaction_fire() {
         .single(app.world())
         .unwrap();
     let playback = BattlePlayback {
-        destination: None,
+        stop: None,
         events: vec![
             ArmyBattleEvent::Attack {
                 attacker: reactor.id,

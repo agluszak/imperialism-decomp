@@ -10,6 +10,7 @@ use bevy::input_focus::AutoFocus;
 use bevy::prelude::*;
 use bevy::text::{EditableText, EditableTextFilter};
 use bevy::ui_widgets::SelectAllOnFocus;
+use imperialism_core::TownNaming;
 use imperialism_formats::{TOWN_NAME_LENGTH, is_save_text_character, normalize_town_name};
 
 pub(crate) struct TownNamingPlugin;
@@ -36,13 +37,15 @@ fn bind_town_naming(
     scenes: SceneParts<generated::Mapview3508>,
     mut nodes: Query<(&mut Node, Option<&mut ImageNode>)>,
     retail_assets: Res<RetailAssetsResource>,
-    mut session: ResMut<GameSession>,
+    session: Res<GameSession>,
 ) {
     let scene = scenes.of(root);
-    let Some((nation, tile, suggestion)) = session.edit(|game| {
-        let (nation, tile) = game.prepare_pending_town_naming()?;
-        Some((nation, tile, game.roll_pending_town_name_suggestion()))
-    }) else {
+    let Some(TownNaming {
+        nation,
+        tile,
+        suggestion,
+    }) = session.game().current_town_naming()
+    else {
         return;
     };
     let suggestion = retail_assets.ui_string(0x1c52, u16::from(suggestion));
@@ -58,8 +61,7 @@ fn bind_town_naming(
             ..EditableText::new(normalize_town_name(&suggestion))
         },
     ));
-    // Both buttons submit the current field. Only a successful naming
-    // advances the turn and retires this screen.
+    // Both buttons submit the current field.
     for button in ResourceDialog::TownList.bind(
         &mut commands,
         root,
@@ -75,11 +77,7 @@ fn bind_town_naming(
             move |_: On<DialogChoice>, fields: Query<&EditableText>, turn: TurnResponse| {
                 let field = fields.get(name).expect("bound town name");
                 let name = normalize_town_name(&field.value().to_string());
-                turn.answer_if(|game| {
-                    game.name_pending_town(name)
-                        .is_ok()
-                        .then(|| game.advance_turn())
-                });
+                turn.answer(|game| game.answer_town_naming(name));
             },
         );
     }
