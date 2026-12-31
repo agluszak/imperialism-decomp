@@ -133,22 +133,23 @@ pub(super) fn select_map_tile(
 ) {
     use StrategicMapClick as Click;
     let tile = event.tile;
-    let selection = map.selection.0;
-    let effect = session.apply(|game| game.click_strategic_map(selection, tile));
-    match effect {
+    let from = map.selection.0;
+    let StrategicMapOutcome {
+        click,
+        selection,
+        completion,
+    } = session.apply(|game| game.click_strategic_map(from, tile));
+    let game = session.game();
+    match click {
         Click::Ignored | Click::StaleMarker | Click::ArmyOrderRejected(_) | Click::Marched => {}
-        Click::SelectProvince(province) => {
-            session.edit(|game| map.select(game, StrategicSelection::Army(province)));
-        }
+        Click::SelectProvince(_) => map.show(game, selection),
         Click::SelectCivilian(unit) => {
             if unit.is_some() {
                 audio.play(&mut commands, CIVILIAN_SELECTED_SOUND);
             }
-            session.edit(|game| map.select(game, StrategicSelection::Civilian(unit)));
+            map.show(game, selection);
         }
-        Click::SelectZone(focus) => {
-            session.edit(|game| map.select_navy(game, focus));
-        }
+        Click::SelectZone(_) => map.show_centered(game, selection),
         Click::Garrison(province) => spawn_garrison(&mut commands, province),
         Click::SpyReport(province) => spawn_army_report(&mut commands, province),
         Click::CivilianReport(unit) => spawn_civilian_report(&mut commands, unit),
@@ -164,16 +165,16 @@ pub(super) fn select_map_tile(
             CivilianOrderRejection::Blocked | CivilianOrderRejection::InsufficientFunds => {}
         },
         Click::CivilianOrderIssued(_) | Click::OrdersIssued => {
-            let sound = match effect {
+            let sound = match click {
                 Click::CivilianOrderIssued(action) => civilian_order_sound(action),
                 // TArmyMgr::MoveArmies and the accepted hostile move.
-                Click::OrdersIssued if map.selection.army().is_some() => Some(SoundId::new(0x3aa7)),
+                Click::OrdersIssued if from.army().is_some() => Some(SoundId::new(0x3aa7)),
                 _ => None,
             };
             if let Some(sound) = sound {
                 audio.play(&mut commands, sound);
             }
-            session.edit(|game| map.cycle_selection(game, &mut commands));
+            map.show_cycle(game, &mut commands, (selection, completion));
         }
     }
 }
@@ -298,7 +299,7 @@ mod tests {
     #[test]
     fn waking_a_civilian_updates_both_cursor_and_highlight_without_moving_the_pointer() {
         let (game, selected, origin, hovered) = super::super::tests::two_engineers();
-        let nation = game.turn().active_nation;
+
         let mut app = App::new();
         let root = app
             .world_mut()
@@ -349,7 +350,7 @@ mod tests {
 
         app.world_mut()
             .resource_mut::<GameSession>()
-            .edit(|game| game.clear_nation_civilian_action_modes(nation));
+            .edit(|game| game.wake_civilians(StrategicSelection::None));
         app.update();
         assert_eq!(
             *app.world().get::<RequestedCursor>(root).unwrap(),
@@ -374,13 +375,14 @@ mod tests {
         );
         assert_eq!(
             game.click_strategic_map(StrategicSelection::None, tile)
-                .into_inner(),
+                .into_inner()
+                .click,
             StrategicMapClick::SelectProvince(province)
         );
         let selection = StrategicSelection::Army(province);
         assert_eq!(map_hover(&game, selection, Some(tile)), (1011, None));
         assert_eq!(
-            game.click_strategic_map(selection, tile).into_inner(),
+            game.click_strategic_map(selection, tile).into_inner().click,
             StrategicMapClick::Garrison(province)
         );
     }
@@ -591,17 +593,11 @@ mod tests {
     #[test]
     fn switching_to_land_orders_releases_the_temporary_fleet() {
         let (mut game, _, force, ship) = two_frigates_in_player_port();
-        let mut world = World::new();
-        let mut state = super::super::map_interaction::test_map(&mut world);
-        let mut map = state.get_mut(&mut world).unwrap();
-        map.select_navy(&mut game, NavyFocus::Force(force));
-        map.select_army(&mut game, ProvinceId::new(1));
+        let fleet = StrategicSelection::Navy(Some(NavyFocus::Force(force)));
+        let army = game.select_army(fleet, ProvinceId::new(1));
         assert!(game.task_force(force).is_none());
         assert!(game.ship(ship).is_some());
-        assert_eq!(
-            map.selection.0,
-            StrategicSelection::Army(ProvinceId::new(1))
-        );
+        assert_eq!(army, StrategicSelection::Army(ProvinceId::new(1)));
     }
 
     #[test]
@@ -684,7 +680,8 @@ mod tests {
         let mut world = World::new();
         let mut state = super::super::map_interaction::test_map(&mut world);
         let mut map = state.get_mut(&mut world).unwrap();
-        session.edit(|game| map.select_navy(game, NavyFocus::Force(force)));
+        let fleet = StrategicSelection::Navy(Some(NavyFocus::Force(force)));
+        map.show_centered(session.game(), fleet);
         assert_eq!(map.selection.navy_force(), Some(force));
         assert_eq!(
             map.selection.navy().unwrap().zone(session.game()),
@@ -723,7 +720,10 @@ mod tests {
             )
             .expect("selected frigates can reach open sea");
         assert_eq!(
-            session.edit(|game| game.click_strategic_map(map.selection.0, tile).into_inner()),
+            session.edit(|game| game
+                .click_strategic_map(map.selection.0, tile)
+                .into_inner()
+                .click),
             StrategicMapClick::OrdersIssued
         );
         let fleet = session.game().task_force(force).expect("committed force");

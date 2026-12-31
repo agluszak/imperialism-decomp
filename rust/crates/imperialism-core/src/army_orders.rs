@@ -259,7 +259,7 @@ impl GameState {
     }
 
     /// `TArmyMgr::ClearNationArmyActionModesAndCycleSelection` unit walk.
-    pub fn clear_nation_army_action_modes(&mut self, nation: NationId) {
+    pub(crate) fn clear_nation_army_action_modes(&mut self, nation: NationId) {
         let Some(owner) = self.nations.common(nation) else {
             return;
         };
@@ -948,7 +948,7 @@ mod tests {
             );
             assert_eq!(
                 state
-                    .click_strategic_map(
+                    .resolve_strategic_click(
                         pending.map_or(StrategicSelection::None, StrategicSelection::Army),
                         tile
                     )
@@ -971,7 +971,7 @@ mod tests {
         let tile = TileId::new(40);
         state.map[tile].province = Some(to);
         let outcome = state
-            .click_strategic_map(StrategicSelection::Army(from), tile)
+            .resolve_strategic_click(StrategicSelection::Army(from), tile)
             .into_inner();
         assert_eq!(outcome, StrategicMapClick::OrdersIssued);
         assert_eq!(state.military_units[0].order.code, Redeploy);

@@ -28,7 +28,7 @@ impl NavyFocus {
 
 /// The roster points to an existing order or focuses a fleet for new orders.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum NavyRosterTarget {
+pub(crate) enum NavyRosterTarget {
     Focus(NavyFocus),
     Order(Option<TileId>),
 }
@@ -51,7 +51,7 @@ pub enum NavyMapAction {
 
 impl GameState {
     /// Start a new focus after the previous force has been released or committed.
-    pub fn focus_navy_zone(&mut self, zone: OceanZoneId) -> NavyFocus {
+    pub(crate) fn focus_navy_zone(&mut self, zone: OceanZoneId) -> NavyFocus {
         self.demand_task_force_for_zone(zone, self.turn.active_nation)
             .map_or(NavyFocus::Zone(zone), NavyFocus::Force)
     }
@@ -78,7 +78,7 @@ impl GameState {
 
     /// `TViewMgr::MakeNavyRosterDialog` resolves the selected ship on dismissal.
     /// Only uncommitted ships can be assembled for orders.
-    pub fn select_navy_roster_ship(
+    pub(crate) fn select_navy_roster_ship(
         &mut self,
         current: Option<NavyFocus>,
         ship: ShipId,

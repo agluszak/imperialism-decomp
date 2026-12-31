@@ -407,10 +407,9 @@ fn cycling_a_finished_engineer_waits_for_the_map_and_shows_the_third_rail_tip_on
             move |mut session: ResMut<GameSession>,
                   mut map: MapInteraction,
                   mut commands: Commands| {
-                session.edit(|game| {
-                    map.cycle_selection(game, &mut commands);
-                    assert_eq!(game.take_civilian_completion(id), None);
-                });
+                let cycle = session.edit(|game| game.enter_terrain_map());
+                map.show_cycle(session.game(), &mut commands, cycle);
+                assert_eq!(session.edit(|game| game.enter_terrain_map()).1, None);
             },
         )
         .unwrap();

@@ -237,8 +237,9 @@ fn bind_disband_dialog(
               mut commands: Commands,
               mut map: MapInteraction,
               mut session: ResMut<GameSession>| {
-            if session.order(|game| game.disband_civilian(unit)).is_ok() {
-                session.edit(|game| map.cycle_selection(game, &mut commands));
+            let from = map.selection.0;
+            if let Ok(cycle) = session.order(|game| game.disband_civilian(from, unit)) {
+                map.show_cycle(session.game(), &mut commands, cycle);
             }
         },
     );
@@ -289,12 +290,13 @@ fn bind_engineer_dialog(
                       mut commands: Commands,
                       assets: Res<crate::RetailAssetsResource>,
                       mut audio: RetailAudioAssets| {
+                    let from = map.selection.0;
                     match session
-                        .order(|game| game.queue_engineer_construction(unit, option.choice))
+                        .order(|game| game.order_engineer_construction(from, unit, option.choice))
                     {
-                        Ok(()) => {
+                        Ok(cycle) => {
                             audio.play(&mut commands, option.choice.confirm_sound());
-                            session.edit(|game| map.cycle_selection(game, &mut commands));
+                            map.show_cycle(session.game(), &mut commands, cycle);
                         }
                         Err(CivilianOrderRejection::InsufficientFunds) => {
                             let cost = session
@@ -556,12 +558,12 @@ fn bind_purchase_dialog(
                   mut session: ResMut<GameSession>,
                   mut audio: RetailAudioAssets,
                   mut commands: Commands| {
-                if session
-                    .order(|game| game.confirm_developer_tile_purchase(unit, tile))
-                    .is_ok()
+                let from = map.selection.0;
+                if let Ok(cycle) =
+                    session.order(|game| game.order_developer_purchase(from, unit, tile))
                 {
                     audio.play(&mut commands, SoundId::new(0x2335));
-                    session.edit(|game| map.cycle_selection(game, &mut commands));
+                    map.show_cycle(session.game(), &mut commands, cycle);
                 }
             },
         );
@@ -729,10 +731,8 @@ fn bind_friendly_fleet_report(
     let force = report.force;
     commands.entity(cancel).observe(
         move |_: On<DialogChoice>, mut map: MapInteraction, mut session: ResMut<GameSession>| {
-            let zone = NavyFocus::Force(force).zone(session.game());
-            session.edit(|game| game.cancel_task_force(force));
-            session
-                .edit(|game| map.select(game, StrategicSelection::Navy(zone.map(NavyFocus::Zone))));
+            let next = session.edit(|game| game.recall_fleet(map.selection.0, force));
+            map.show(session.game(), next);
         },
     );
     bind_close_buttons(commands, root, scene.okay, Some(cancel));

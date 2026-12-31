@@ -205,16 +205,8 @@ impl MapInteraction<'_, '_> {
         self.view.set_if_neq(next);
     }
 
-    pub(super) fn select(&mut self, game: &mut GameState, next: StrategicSelection) {
-        if let Some(focus) = self.selection.navy()
-            && next.navy() != Some(focus)
-        {
-            game.release_navy_focus(focus);
-        }
-        self.show_tool(game, next);
-    }
-
-    fn show_tool(&mut self, game: &GameState, next: StrategicSelection) {
+    /// Show the selection that core moved to. Civilians need the detailed map.
+    pub(super) fn show(&mut self, game: &GameState, next: StrategicSelection) {
         if matches!(next, StrategicSelection::Civilian(_))
             && !matches!(self.selection.0, StrategicSelection::Civilian(_))
             && self.view.is_overview()
@@ -224,18 +216,19 @@ impl MapInteraction<'_, '_> {
         self.selection.set_if_neq(MapSelection(next));
     }
 
-    pub(crate) fn cycle_selection(&mut self, game: &mut GameState, commands: &mut Commands) {
-        let result = game.cycle_strategic_selection(self.selection.0);
-        self.show_selection(game, commands, result);
+    pub(super) fn show_centered(&mut self, game: &GameState, next: StrategicSelection) {
+        self.show(game, next);
+        self.center_selection(game);
     }
 
-    pub(super) fn show_selection(
+    /// The order cycle leaves the camera alone when no unit is left.
+    pub(in crate::ui) fn show_cycle(
         &mut self,
         game: &GameState,
         commands: &mut Commands,
-        (next, completion): (StrategicSelection, Option<CivilianCompletion>),
+        (next, completion): StrategicCycle,
     ) {
-        self.show_tool(game, next);
+        self.show(game, next);
         if next != StrategicSelection::None {
             self.center_selection(game);
         }
@@ -260,17 +253,6 @@ impl MapInteraction<'_, '_> {
         if let Some(tile) = tile {
             self.center_on(game, tile);
         }
-    }
-
-    pub(super) fn select_navy(&mut self, game: &mut GameState, focus: NavyFocus) {
-        self.select(game, StrategicSelection::Navy(Some(focus)));
-        self.center_selection(game);
-    }
-
-    pub(super) fn select_army(&mut self, game: &mut GameState, province: ProvinceId) {
-        self.select(game, StrategicSelection::Army(province));
-        game.apply_army_province_selection(Some(province));
-        self.center_selection(game);
     }
 }
 
@@ -313,7 +295,7 @@ mod tests {
 
     #[test]
     fn zoom_transfers_retail_dialog_centers_and_civilian_transition_only() {
-        let mut session = session();
+        let session = session();
         let mut world = World::new();
         let mut state = test_map(&mut world);
         let mut map = state.get_mut(&mut world).unwrap();
@@ -350,15 +332,15 @@ mod tests {
         assert_eq!(detailed_column, ocean_column);
         assert_eq!(detailed_row, ocean_row + 1);
 
-        session.edit(|game| map.select(game, StrategicSelection::Army(ProvinceId::new(1))));
+        map.show(session.game(), StrategicSelection::Army(ProvinceId::new(1)));
         map.view.toggle_zoom(session.game());
-        session.edit(|game| map.select(game, StrategicSelection::Civilian(None)));
+        map.show(session.game(), StrategicSelection::Civilian(None));
         assert!(
             !map.view.is_overview(),
             "switching into civilian from overview forces detailed"
         );
         map.view.toggle_zoom(session.game());
-        session.edit(|game| map.select(game, StrategicSelection::Civilian(None)));
+        map.show(session.game(), StrategicSelection::Civilian(None));
         assert!(
             map.view.is_overview(),
             "already-civilian select leaves overview in place"
@@ -376,7 +358,7 @@ mod tests {
 
     #[test]
     fn a_zone_without_a_task_force_still_centers_the_map() {
-        let mut session = session();
+        let session = session();
         let mut world = World::new();
         let mut state = test_map(&mut world);
         let mut map = state.get_mut(&mut world).unwrap();
@@ -388,7 +370,10 @@ mod tests {
             panic!("loaded origin is detailed");
         };
         let zone = OceanZoneId::new(0);
-        session.edit(|game| map.select_navy(game, NavyFocus::Zone(zone)));
+        map.show_centered(
+            session.game(),
+            StrategicSelection::Navy(Some(NavyFocus::Zone(zone))),
+        );
         assert_eq!(
             map.selection.0,
             StrategicSelection::Navy(Some(NavyFocus::Zone(zone)))
@@ -402,23 +387,5 @@ mod tests {
             session.game().map().viewport_origin_centered_on(center)
         );
         assert_ne!(origin, origin_before);
-    }
-
-    #[test]
-    fn selection_cannot_carry_a_foreign_payload() {
-        let mut session = session();
-        let mut world = World::new();
-        let mut state = test_map(&mut world);
-        let mut map = state.get_mut(&mut world).unwrap();
-        session.edit(|game| {
-            map.select(
-                game,
-                StrategicSelection::Civilian(Some(CivilianUnitId::from_serialized(1))),
-            )
-        });
-        session.edit(|game| map.select(game, StrategicSelection::Army(ProvinceId::new(1))));
-        assert_eq!(map.selection.civilian(), None);
-        assert_eq!(map.selection.army(), Some(ProvinceId::new(1)));
-        assert_eq!(map.selection.navy(), None);
     }
 }

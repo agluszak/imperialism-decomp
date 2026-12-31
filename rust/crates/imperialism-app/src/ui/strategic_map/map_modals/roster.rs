@@ -141,7 +141,8 @@ pub(super) fn bind_army_roster(
             move |_: On<DialogChoice>,
                   mut map: MapInteraction,
                   mut session: ResMut<GameSession>| {
-                session.edit(|game| map.select_army(game, province));
+                let next = session.edit(|game| game.select_army(map.selection.0, province));
+                map.show_centered(session.game(), next);
             },
         );
         bind_dialog_choice(&mut commands, parent, root);
@@ -225,18 +226,19 @@ fn bind_mini_ship(
         move |_: On<DialogChoice>, mut map: MapInteraction, mut session: ResMut<GameSession>| {
             // The order badge is a snapshot. A ship can leave its force while
             // this book is open, so resolve its current orders on activation.
-            session.edit(
-                |game| match game.select_navy_roster_ship(map.selection.navy(), ship) {
-                    Some(NavyRosterTarget::Focus(focus)) => map.select_navy(game, focus),
-                    Some(NavyRosterTarget::Order(marker)) => {
-                        map.select(game, StrategicSelection::None);
-                        if let Some(tile) = marker {
-                            map.center_on(game, tile);
-                        }
-                    }
-                    None => {}
-                },
-            );
+            let from = map.selection.0;
+            let Ok((next, marker)) = session.order(|game| game.select_roster_ship(from, ship))
+            else {
+                return;
+            };
+            if next == StrategicSelection::None {
+                map.show(session.game(), next);
+                if let Some(tile) = marker {
+                    map.center_on(session.game(), tile);
+                }
+            } else {
+                map.show_centered(session.game(), next);
+            }
         },
     );
     bind_dialog_choice(commands, parent, root);
