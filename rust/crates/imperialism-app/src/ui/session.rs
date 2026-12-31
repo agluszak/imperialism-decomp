@@ -5,7 +5,7 @@ use bevy::ecs::query::QueryFilter;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use imperialism_core::{
-    Change, GameData, GameState, MajorNationId, PhaseCode, TileId, TurnStop,
+    Change, GameData, GameState, MajorNationId, PhaseCode, Refusal, TileId, TurnStop,
     capital_selection_view_origin, enter_strategic_map_without_capital_selection,
     requires_capital_site_selection,
 };
@@ -57,8 +57,12 @@ pub(super) fn game_or_view_changed<F: QueryFilter + 'static>(
 }
 
 pub(super) trait GameOrders {
-    /// Issue an order that leaves the game alone when core refuses it.
-    fn order<T, E>(&mut self, order: impl FnOnce(&mut GameState) -> Result<T, E>) -> Result<T, E>;
+    /// Issue an order that leaves the game alone when core refuses it. An
+    /// operation whose error is not a [`Refusal`] goes through `apply`.
+    fn order<T, E: Refusal>(
+        &mut self,
+        order: impl FnOnce(&mut GameState) -> Result<T, E>,
+    ) -> Result<T, E>;
 
     /// Run an operation that reports for itself whether it changed the game.
     fn apply<T>(&mut self, operation: impl FnOnce(&mut GameState) -> Change<T>) -> T;
@@ -69,7 +73,10 @@ pub(super) trait GameOrders {
 }
 
 impl<S: DetectChangesMut<Inner = GameSession>> GameOrders for S {
-    fn order<T, E>(&mut self, order: impl FnOnce(&mut GameState) -> Result<T, E>) -> Result<T, E> {
+    fn order<T, E: Refusal>(
+        &mut self,
+        order: impl FnOnce(&mut GameState) -> Result<T, E>,
+    ) -> Result<T, E> {
         self.apply(|game| match order(game) {
             Ok(value) => Change::Changed(Ok(value)),
             Err(refusal) => Change::Unchanged(Err(refusal)),
@@ -354,8 +361,58 @@ pub(super) const fn next_prompt(screen: AppState) -> OnTransition<AppState> {
 mod tests {
     use super::super::test_support;
     use super::*;
-    use imperialism_core::CityFacilitySlot;
+    use imperialism_core::{
+        CityFacilitySlot, CityOrderId, ProductionConstraint, TradeCommodity, TradeOrderEdit,
+    };
     use imperialism_formats::{CityWindowPosition, SavedSettings};
+
+    #[test]
+    fn screens_redraw_exactly_when_the_stored_game_can_have_changed() {
+        let nation = MajorNationId::new(0);
+        let recruits = CityOrderId::PopulationGrowth;
+        let mut world = World::new();
+        world.insert_resource(GameSession::new(test_support::beginning_of_game()));
+        let mut changes = |write: &dyn Fn(&mut Mut<GameSession>)| {
+            world.clear_trackers();
+            let mut session = world.resource_mut::<GameSession>();
+            let before = session.game().clone();
+            write(&mut session);
+            let changed = session.is_changed();
+            assert!(changed || *session.game() == before);
+            changed
+        };
+
+        // Retail records why it rejected a city order.
+        let reject = |session: &mut Mut<GameSession>| {
+            let limit = session.game().city_order_limit(nation, recruits);
+            assert_ne!(limit.constraint, ProductionConstraint::Resources);
+            let result =
+                session.apply(|game| game.set_city_order_quantity(nation, recruits, i16::MAX));
+            assert_eq!(result, Err(limit));
+        };
+        assert!(changes(&reject));
+        assert!(!changes(&reject));
+        assert!(changes(&|session| {
+            let result = session.apply(|game| game.set_city_order_quantity(nation, recruits, 0));
+            assert_eq!(result, Ok(()));
+        }));
+
+        // An offer has to exist before its quantity can be edited.
+        assert!(!changes(&|session| {
+            let edit = TradeOrderEdit::StepOffer(1);
+            let result =
+                session.order(|game| game.edit_trade_order(nation, TradeCommodity::Food, edit));
+            assert!(result.is_err());
+        }));
+
+        // An animation frame alone does not redraw anything.
+        world.clear_trackers();
+        let mut session = world.resource_mut::<GameSession>();
+        session.next_civilian_animation_rand();
+        assert!(!session.is_changed());
+        session.edit(|_| ());
+        assert!(session.is_changed());
+    }
 
     fn saved_game(economic_turn: i32, origin: u16) -> LoadedGame {
         let mut parts = test_support::beginning_of_game_parts();

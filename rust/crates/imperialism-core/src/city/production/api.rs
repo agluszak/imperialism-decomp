@@ -60,31 +60,37 @@ impl GameState {
 
     /// Current ordered quantity for a city production row.
     pub fn city_order_quantity(&self, nation: MajorNationId, order: CityOrderId) -> i16 {
-        let city = self.nations.city(nation);
+        self.city_order_progress(nation, order).quantity
+    }
+
+    fn city_order_progress(&self, nation: MajorNationId, order: CityOrderId) -> ProductionProgress {
+        let orders = &self.nations.city(nation).orders;
         match order {
-            CityOrderId::Item(output) => city.orders.items[output].progress.quantity,
-            CityOrderId::CivilianRecruit(kind) => city.orders.civilian_recruitment[kind].quantity,
+            CityOrderId::Item(output) => orders.items[output].progress,
+            CityOrderId::CivilianRecruit(kind) => orders.civilian_recruitment[kind],
             CityOrderId::MilitaryRecruit(category) => {
-                city.orders.military_recruitment[category].progress.quantity
+                orders.military_recruitment[category].progress
             }
-            CityOrderId::Ship(track) => city.orders.ships[track].progress.quantity,
-            CityOrderId::Training(level) => city.orders.training[level].quantity,
-            CityOrderId::Expansion(facility) => city.orders.expansions[facility].progress.quantity,
-            CityOrderId::FoodProcessing => city.orders.food_processing.quantity,
-            CityOrderId::PowerPlant => city.orders.power_plant.progress.quantity,
-            CityOrderId::TransportCapacity => city.orders.transport_capacity.progress.quantity,
-            CityOrderId::PopulationGrowth => city.orders.population_growth.quantity,
+            CityOrderId::Ship(track) => orders.ships[track].progress,
+            CityOrderId::Training(level) => orders.training[level],
+            CityOrderId::Expansion(facility) => orders.expansions[facility].progress,
+            CityOrderId::FoodProcessing => orders.food_processing,
+            CityOrderId::PowerPlant => orders.power_plant.progress,
+            CityOrderId::TransportCapacity => orders.transport_capacity.progress,
+            CityOrderId::PopulationGrowth => orders.population_growth,
         }
     }
 
     /// Applies an absolute retail city-order quantity and reports whether retail accepted it.
+    /// Like retail, a rejected quantity can still record a new limiting constraint.
     pub fn set_city_order_quantity(
         &mut self,
         nation: MajorNationId,
         order: CityOrderId,
         quantity: i16,
-    ) -> Result<(), OrderLimit> {
+    ) -> Change<Result<(), OrderLimit>> {
         let limit = self.city_order_limit(nation, order);
+        let before = self.city_order_progress(nation, order);
         let MajorNation { common, city, .. } = self.nations.major_mut(nation);
         let CityState {
             orders,
@@ -173,7 +179,10 @@ impl GameState {
                 quantity,
             ),
         };
-        if accepted { Ok(()) } else { Err(limit) }
+        Change::when(
+            accepted || self.city_order_progress(nation, order) != before,
+            accepted.then_some(()).ok_or(limit),
+        )
     }
 
     /// Applies a signed quantity step through the same absolute retail setter.
@@ -182,7 +191,7 @@ impl GameState {
         nation: MajorNationId,
         order: CityOrderId,
         delta: i16,
-    ) -> Result<(), OrderLimit> {
+    ) -> Change<Result<(), OrderLimit>> {
         let quantity = self.city_order_quantity(nation, order);
         self.set_city_order_quantity(nation, order, quantity + delta)
     }

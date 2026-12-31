@@ -69,7 +69,7 @@ impl BuildingChangeDialog {
                 }
             }
             Self::Construction(facility) | Self::Expansion(facility) => {
-                let _ = session.order(|game| game.set_facility_expansion(nation, facility, accept));
+                let _ = session.apply(|game| game.set_facility_expansion(nation, facility, accept));
             }
         }
     }
