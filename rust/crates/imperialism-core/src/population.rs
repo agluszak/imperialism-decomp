@@ -557,10 +557,17 @@ impl PopulationState {
 
     /// TGreatPower::ComputeNationRuntimeAdvisoryMetricCase6 uses unassigned
     /// production labor and power plant output, with a signed 16-bit result.
-    pub(crate) fn available_labor(&self) -> i16 {
+    pub fn available_labor(&self) -> i16 {
         self.production_labor()
             .strength()
             .wrapping_add(self.extra())
+    }
+
+    /// Workers of one band that new orders can still take.
+    pub fn available_workers(&self, band: SkillBand) -> i16 {
+        self.production_labor
+            .band(band)
+            .min(self.strength / band.weight())
     }
 
     pub const fn extra(&self) -> i16 {

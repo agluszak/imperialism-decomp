@@ -10,14 +10,7 @@ pub(crate) fn recruit_limit(
     owner: &GreatPowerState,
     treasury: i32,
 ) -> OrderLimit {
-    let production = &city.population.production_labor;
-    let (available, divisor) = match spec.workforce {
-        SkillBand::Low => (production.low, 1),
-        SkillBand::Medium => (production.medium, 2),
-        SkillBand::High => (production.high, 4),
-    };
-    let workforce_limit = available.min(city.population.strength / divisor);
-
+    let workforce_limit = city.population.available_workers(spec.workforce);
     let primary_limit = city.stockpile[spec.primary.resource] / spec.primary.per_unit();
     let secondary_limit = if let Some(secondary) = spec.secondary {
         city.stockpile[secondary.resource] / secondary.per_unit()

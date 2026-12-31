@@ -96,10 +96,26 @@ pub enum TrainingLevel {
 }
 
 impl TrainingLevel {
-    pub(crate) const fn input_band(self) -> SkillBand {
+    pub const fn input_band(self) -> SkillBand {
         match self {
             Self::Medium => SkillBand::Low,
             Self::High => SkillBand::Medium,
+        }
+    }
+
+    /// Paper used for each worker trained.
+    pub const fn paper_cost(self) -> i16 {
+        match self {
+            Self::Medium => 1,
+            Self::High => 2,
+        }
+    }
+
+    /// Cash paid for each worker trained.
+    pub const fn cash_cost(self) -> i32 {
+        match self {
+            Self::Medium => 100,
+            Self::High => 1_000,
         }
     }
 }

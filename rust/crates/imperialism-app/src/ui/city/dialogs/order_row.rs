@@ -40,8 +40,7 @@ pub(in crate::ui::city) fn bind_order_bar(
     let range = match order {
         CityOrderId::Item(item) => city.production_orders[item.facility()],
         CityOrderId::FoodProcessing | CityOrderId::TransportCapacity => {
-            let labor = city.population.production_labor();
-            ((labor.high * 2 + labor.medium) * 2 + city.population.extra() + labor.low) / 2
+            city.population.available_labor() / 2
         }
         _ => session.game().city_order_limit(nation, order).maximum,
     };
