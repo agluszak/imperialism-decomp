@@ -1,6 +1,5 @@
 use super::retail::absolute_node;
 use super::retail::raster::{IndexedRasterExt, ShownPicture, draw_map_image, indexed_picture};
-use super::session::GameSession;
 use crate::RetailAssetsResource;
 use bevy::ecs::{schedule::ScheduleConfigs, system::ScheduleSystem};
 use bevy::prelude::*;
@@ -180,10 +179,7 @@ pub(super) fn project_map_layers() -> ScheduleConfigs<ScheduleSystem> {
 }
 
 // Nested conditions can run outside the owning screen, before a game is installed.
-fn view_or_game_changed(
-    view: Option<Res<StrategicView>>,
-    session: Option<Res<GameSession>>,
-) -> bool {
+fn view_or_game_changed(view: Option<Res<StrategicView>>, session: Option<Res<GameState>>) -> bool {
     view.is_some_and(|view| view.is_changed())
         || session.is_some_and(|session| session.is_changed())
 }
@@ -220,7 +216,7 @@ struct TerrainView {
 
 fn sync_strategic_base_terrain(
     mut commands: Commands,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     camera: Res<StrategicView>,
     selection: Option<Single<&MapSelection>>,
     retail: Res<RetailAssetsResource>,
@@ -239,7 +235,7 @@ fn sync_strategic_base_terrain(
         show_cities: selection.is_some(),
         selected: selection.and_then(|selection| selection.civilian()),
     };
-    view.paint(session.game(), &art, &mut scratch.0);
+    view.paint(&session, &art, &mut scratch.0);
     if !canvas.shown.replace(&scratch.0) {
         return;
     }
@@ -268,7 +264,7 @@ impl Default for ViewportPixels {
 
 pub(super) fn sync_strategic_selection(
     mut commands: Commands,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     camera: Res<StrategicView>,
     retail: Res<RetailAssetsResource>,
     mut images: ResMut<Assets<Image>>,
@@ -288,7 +284,7 @@ pub(super) fn sync_strategic_selection(
     };
     scratch.0.pixels.fill(0);
     highlight.draw(
-        &DetailedMapProjection::new(session.game().map().geometry(), origin),
+        &DetailedMapProjection::new(session.map().geometry(), origin),
         &mut scratch.0,
     );
     draw_map_image(

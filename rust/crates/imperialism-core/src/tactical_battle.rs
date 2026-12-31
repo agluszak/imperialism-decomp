@@ -691,20 +691,13 @@ impl GameState {
         })
     }
 
-    pub(crate) fn army_action_at(
+    pub fn army_action_at(
         &mut self,
         target: TacticalHex,
         options: TurnOptions,
-    ) -> Change<Result<(ArmyAction, ArmyBattleProgress), ArmyActionRejection>> {
-        let result = self
-            .dispatch_army_action(target)
-            .map(|action| (action, self.finish_army_action(options)));
-        // A live hit refreshes the reachable hexes before it can be refused.
-        // Deployment refuses without touching the battle.
-        let live = self
-            .army_battle()
-            .is_some_and(|battle| battle.stage() == ArmyBattleStage::Live);
-        Change::when(live || result.is_ok(), result)
+    ) -> Result<(ArmyAction, ArmyBattleProgress), ArmyActionRejection> {
+        self.dispatch_army_action(target)
+            .map(|action| (action, self.finish_army_action(options)))
     }
 
     #[cfg(feature = "oracle")]

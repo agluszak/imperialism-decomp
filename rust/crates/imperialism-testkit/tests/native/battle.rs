@@ -124,10 +124,7 @@ native!(interactive_army_battle_retreat, |state, _: EmptyCase| {
 fn move_unit(state: &mut GameState, target: i32) -> i32 {
     let target = TacticalHex::from_index(target).unwrap();
     let options = turn_options(state);
-    let (action, _) = state
-        .act(|player| player.army_action_at(target, options))
-        .0
-        .unwrap();
+    let (action, _) = state.army_action_at(target, options).unwrap();
     let ArmyAction::Move(moved) = action else {
         panic!("native move target must classify as Move");
     };

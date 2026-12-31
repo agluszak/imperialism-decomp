@@ -1,4 +1,3 @@
-use super::GameSession;
 use super::RetailUiAssets;
 use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_report_navigation};
@@ -129,7 +128,7 @@ fn bind_deal_book(
     mut commands: Commands,
     scene: Single<(Entity, &generated::Flagview8800), Added<generated::Flagview8800>>,
     mut assets: RetailUiAssets,
-    session: Res<GameSession>,
+    session: Res<GameState>,
 ) {
     let (root, scene) = *scene;
     let end = scene.end;
@@ -163,7 +162,7 @@ pub(super) fn bind_offer_book(
     root: Entity,
     scene: &generated::Flagview8500,
     assets: &mut RetailUiAssets,
-    session: &GameSession,
+    session: &GameState,
 ) {
     let book = scene.book;
     // The generated category hosts are already positioned relative to this book.
@@ -199,9 +198,9 @@ fn bind_book(
     root: Entity,
     controls: DealBookControls,
     assets: &mut RetailUiAssets,
-    session: &GameSession,
+    session: &GameState,
 ) {
-    let advanced = session.game().technology().advanced_production_unlocked();
+    let advanced = session.technology().advanced_production_unlocked();
     let (base, history) = match controls.home {
         BookHome::Report(history) => (TAB_STRIP_BASE, Some(history)),
         BookHome::Offer { .. } => (OFFER_TAB_STRIP_BASE, None),
@@ -267,14 +266,13 @@ fn bind_book(
     }
 
     if let Some(hosts) = history {
-        let state = session.game();
         spawn_pages(
             commands,
             hosts,
-            state
+            session
                 .deal_book_history(session.active_major_nation())
                 .into_pages(),
-            |commands, host, _, rows| spawn_history_rows(commands, assets, state, host, rows),
+            |commands, host, _, rows| spawn_history_rows(commands, assets, session, host, rows),
         );
     }
     commands
@@ -329,12 +327,12 @@ struct OpenDealBookSection {
 fn on_deal_book_tabs_click(
     mut click: On<PointerClick>,
     mut commands: Commands,
-    session: Res<GameSession>,
+    session: Res<GameState>,
 ) {
     let Some(hit) = click.hit.position else {
         return;
     };
-    let advanced = session.game().technology().advanced_production_unlocked();
+    let advanced = session.technology().advanced_production_unlocked();
     let Some(commodity) = tab_commodity(hit.y, advanced) else {
         return;
     };
@@ -379,7 +377,7 @@ fn tab_band(row: u8) -> Rect {
 }
 
 fn hover_deal_book_tabs(
-    session: Res<GameSession>,
+    session: Res<GameState>,
     screen: Single<(&DealBookControls, Ref<DealBookView>)>,
     cursors: Query<Ref<RelativeCursorPosition>>,
     highlight: Single<(&mut Node, &mut Visibility, &mut ImageNode), With<TabHighlight>>,
@@ -389,7 +387,7 @@ fn hover_deal_book_tabs(
     if !view.is_changed() && !cursor.is_changed() {
         return;
     }
-    let advanced = session.game().technology().advanced_production_unlocked();
+    let advanced = session.technology().advanced_production_unlocked();
     let shown = cursor
         .normalized
         .filter(|_| cursor.cursor_over())
@@ -416,7 +414,7 @@ fn hover_deal_book_tabs(
 fn bind_section(
     mut commands: Commands,
     mut assets: RetailUiAssets,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     screen: Single<(&DealBookControls, &DealBookView, &mut PageIndex), Changed<DealBookView>>,
     highlight: Single<Entity, With<TabHighlight>>,
     mut texts: Query<&mut Text>,
@@ -427,7 +425,6 @@ fn bind_section(
     // Even when the last spread was on its first page, show_page needs
     // to project the new spread after its children have been spawned.
     page.0 = 0;
-    let state = session.game();
     let at_home = *view == DealBookView::Home;
     // Only the active commodity needs a spread. Keep the report history
     // and offer editor alive under their own hosts.
@@ -470,7 +467,7 @@ fn bind_section(
             } else {
                 TAB_STRIP_BASE
             };
-            let advanced = state.technology().advanced_production_unlocked();
+            let advanced = session.technology().advanced_production_unlocked();
             let strip = base.offset(i16::from(advanced));
             pictures.get_mut(screen.tabs).expect("offer tabs").image =
                 assets.picture(strip.offset(4));
@@ -505,11 +502,11 @@ fn bind_section(
             spawn_pages(
                 &mut commands,
                 screen.category,
-                state
+                session
                     .deal_book_category(session.active_major_nation(), commodity)
                     .into_pages(),
                 |commands, host, sold, rows| {
-                    spawn_category_rows(commands, &mut assets, state, host, sold, rows)
+                    spawn_category_rows(commands, &mut assets, &session, host, sold, rows)
                 },
             );
             let template = assets.get_string(0x2741, 3);
@@ -517,7 +514,7 @@ fn bind_section(
             (
                 category_background,
                 assets.fill_brackets(&template, &[&name]),
-                assets.turn_date(state.turn().economic_turn, " "),
+                assets.turn_date(session.turn().economic_turn, " "),
             )
         }
     };

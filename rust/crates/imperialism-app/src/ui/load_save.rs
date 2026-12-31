@@ -9,7 +9,7 @@ use crate::ui::satellite_preview::SatellitePreview;
 use crate::ui::session::{Briefings, menu_destination};
 use crate::ui::widgets::RetailPictureSwap;
 use crate::ui::window::DialogChoice;
-use crate::ui::{CityWindows, GameSession, StrategicView, restore_game};
+use crate::ui::{CityWindows, StrategicView, restore_game};
 use bevy::ecs::system::SystemParam;
 use bevy::input::{ButtonState, keyboard::KeyboardInput};
 use bevy::input_focus::tab_navigation::TabIndex;
@@ -108,7 +108,7 @@ fn rng_for_load(existing: Option<&GameState>) -> RngState {
 /// No save is available when loading from the main menu.
 #[derive(SystemParam)]
 struct CurrentGame<'w> {
-    session: Res<'w, GameSession>,
+    session: Res<'w, GameState>,
     map: Res<'w, StrategicView>,
     city_windows: Res<'w, CityWindows>,
     briefings: Res<'w, Briefings>,
@@ -117,7 +117,7 @@ struct CurrentGame<'w> {
 
 impl CurrentGame<'_> {
     fn save(&self, directory: &Path, slot: SaveSlot, label: &str) -> Result<(), SaveFileError> {
-        let game = self.session.game();
+        let game = &*self.session;
         let bytes = write_game_state(
             game,
             self.map.detailed_origin(game),
@@ -140,7 +140,7 @@ fn autosave_newspaper(
     directory: Res<SaveDirectory>,
     assets: Res<RetailAssetsResource>,
 ) {
-    if !current.session.game().turn().newspaper_autosave_due() {
+    if !current.session.turn().newspaper_autosave_due() {
         return;
     }
     let label = assets.ui_string(0x2758, 9);
@@ -164,7 +164,7 @@ fn bind_load_save(
     scene: Single<(Entity, &generated::Linger1502), Added<generated::Linger1502>>,
     mut assets: RetailUiAssets,
     save_dir: Res<SaveDirectory>,
-    session: Option<Res<GameSession>>,
+    session: Option<Res<GameState>>,
     screen: Res<State<AppState>>,
 ) {
     let (root, scene) = *scene;
@@ -211,7 +211,7 @@ fn bind_load_save(
         );
         bind_save_actions(&mut commands, scene, empty_label);
         let session = session.expect("saving requires an active game");
-        let game = session.game();
+        let game = &*session;
         SatellitePreview::selected(
             |tile| game.map()[tile].owner_nation,
             game.turn().active_nation,
@@ -446,7 +446,7 @@ fn populate_slots(
 
 fn on_cancel(
     _activate: On<ScreenAction>,
-    session: Option<Res<GameSession>>,
+    session: Option<Res<GameState>>,
     mut next_state: ResMut<NextState<AppState>>,
 ) {
     next_state.set(menu_destination(session.as_deref()));
@@ -456,7 +456,7 @@ fn on_load(
     _activate: On<ScreenAction>,
     selection: Single<&LoadSelection>,
     save_dir: Res<SaveDirectory>,
-    session: Option<Res<GameSession>>,
+    session: Option<Res<GameState>>,
     mut next_state: ResMut<NextState<AppState>>,
     mut commands: Commands,
 ) {
@@ -583,14 +583,14 @@ fn bind_load_save_notice(
 fn bind_confirm_load(commands: &mut Commands, okay: Entity, slot: SaveSlot) {
     let confirm = move |_: On<DialogChoice>,
                         save_dir: Res<SaveDirectory>,
-                        session: Res<GameSession>,
+                        session: Res<GameState>,
                         mut next_state: ResMut<NextState<AppState>>,
                         mut commands: Commands| {
         apply_load(
             &mut commands,
             &save_dir.0,
             slot,
-            Some(session.game()),
+            Some(&session),
             &mut next_state,
         );
     };
@@ -623,9 +623,9 @@ mod tests {
         GameState::from_parts(parts)
     }
 
-    fn save_fixture(directory: &Path, slot: SaveSlot, session: &GameSession, label: &str) {
+    fn save_fixture(directory: &Path, slot: SaveSlot, session: &GameState, label: &str) {
         let mut world = World::new();
-        insert_game_session_world(&mut world, session.game().clone());
+        insert_game_session_world(&mut world, session.clone());
         let mut current = bevy::ecs::system::SystemState::<CurrentGame>::new(&mut world);
         current
             .get(&world)
@@ -915,7 +915,7 @@ mod tests {
             .spawn((Window::default(), PrimaryWindow))
             .id();
         let directory = tempfile::tempdir()?;
-        let session = GameSession::new(fixture_state());
+        let session = fixture_state();
         save_fixture(directory.path(), SaveSlot::Numbered(0), &session, "England");
         save_fixture(directory.path(), SaveSlot::Autosave, &session, "Auto");
         app.insert_resource(SaveDirectory(directory.path().to_owned()))
@@ -970,12 +970,7 @@ mod tests {
         let directory = tempfile::tempdir()?;
         let valid = SaveSlot::Numbered(0);
         let short = SaveSlot::Numbered(1);
-        save_fixture(
-            directory.path(),
-            valid,
-            &GameSession::new(fixture_state()),
-            "England",
-        );
+        save_fixture(directory.path(), valid, &(fixture_state()), "England");
         std::fs::write(retail_save_path(directory.path(), short), b"short")?;
         app.insert_resource(SaveDirectory(directory.path().to_owned()))
             .add_plugins(LoadSavePlugin);
@@ -1085,7 +1080,7 @@ mod tests {
                 .run_system_once(crate::ui::window::no_modal)
                 .unwrap()
         );
-        assert_eq!(*app.world().resource::<GameSession>().game(), original);
+        assert_eq!(*app.world().resource::<GameState>(), original);
         assert_eq!(
             app.world().resource::<State<AppState>>().get(),
             &AppState::LoadGame
@@ -1161,10 +1156,7 @@ mod tests {
         }
         menu.update();
         assert_eq!(menu.world().resource::<Briefings>().0, loaded.help_index);
-        assert_eq!(
-            menu.world().resource::<GameSession>().game().game_data(),
-            &catalog
-        );
+        assert_eq!(menu.world().resource::<GameState>().game_data(), &catalog);
         assert_eq!(
             menu.world().resource::<State<AppState>>().get(),
             &AppState::StrategicMap
@@ -1201,7 +1193,7 @@ mod tests {
         save_fixture(
             dir.path(),
             SaveSlot::Numbered(1),
-            &GameSession::new(original.clone()),
+            &(original.clone()),
             "England",
         );
         let catalog = imperialism_core::GameData::from_news_story_ids(vec![8, 3, 5]);
@@ -1241,7 +1233,7 @@ mod tests {
         app.update();
         let mut expected = reloaded_fixture_state();
         expected.set_game_data(catalog);
-        assert_eq!(*app.world().resource::<GameSession>().game(), expected);
+        assert_eq!(*app.world().resource::<GameState>(), expected);
         assert_eq!(
             app.world().resource::<State<AppState>>().get(),
             &AppState::StrategicMap
@@ -1251,7 +1243,7 @@ mod tests {
     #[test]
     fn save_helper_overwrites_an_existing_slot_file() {
         let original = fixture_state();
-        let session = GameSession::new(original.clone());
+        let session = original.clone();
         let dir = tempfile::tempdir().unwrap();
         save_fixture(dir.path(), SaveSlot::Numbered(0), &session, "First");
         save_fixture(dir.path(), SaveSlot::Numbered(0), &session, "Second");
@@ -1309,7 +1301,7 @@ mod tests {
                 .insert_resource(GameCatalog(catalog.clone()));
             crate::initialize_app_state(&mut app, Some(loaded));
             assert_eq!(app.world().resource::<State<AppState>>().get(), &expected);
-            let restored = app.world().resource::<GameSession>().game();
+            let restored = app.world().resource::<GameState>();
             assert_eq!(restored.turn().phase(), phase);
             assert_eq!(restored.game_data(), &catalog);
             assert_eq!(restored.rng(), game.rng());
@@ -1319,7 +1311,7 @@ mod tests {
     #[test]
     fn in_game_load_inherits_the_live_session_rng() {
         let original = fixture_state();
-        let session = GameSession::new(original.clone());
+        let session = original.clone();
         let dir = tempfile::tempdir().unwrap();
         save_fixture(dir.path(), SaveSlot::Numbered(0), &session, "England");
         let loaded = load_game_from_path(
@@ -1333,7 +1325,7 @@ mod tests {
     #[test]
     fn main_menu_load_uses_retail_startup_rng_context() {
         let original = fixture_state();
-        let session = GameSession::new(original.clone());
+        let session = original.clone();
         let dir = tempfile::tempdir().unwrap();
         save_fixture(dir.path(), SaveSlot::Numbered(0), &session, "England");
         let loaded = load_game_from_path(
@@ -1401,7 +1393,7 @@ mod tests {
         let end = newspaper.end;
         app.world_mut().trigger(Activate { entity: end });
         app.update();
-        let after = app.world().resource::<GameSession>().game().clone();
+        let after = app.world().resource::<GameState>().clone();
         assert!(after.can_reopen_newspaper());
         std::fs::write(&path, b"previous save")?;
         app.world_mut()
@@ -1409,7 +1401,7 @@ mod tests {
             .set(AppState::Newspaper);
         app.update();
         assert_eq!(std::fs::read(&path)?, b"previous save");
-        assert_eq!(*app.world().resource::<GameSession>().game(), after);
+        assert_eq!(*app.world().resource::<GameState>(), after);
 
         std::fs::write(&path, bytes)?;
         ui::remove_game_session(&mut app.world_mut().commands());
@@ -1423,7 +1415,7 @@ mod tests {
             app.world_mut().trigger(Activate { entity });
             app.update();
         }
-        let loaded = app.world().resource::<GameSession>().game();
+        let loaded = app.world().resource::<GameState>();
         assert_eq!(loaded.turn().phase(), PhaseCode::STRATEGIC_MAP);
         assert_eq!(loaded.turn().economic_turn, 10);
         let assets = app.world().resource::<RetailAssetsResource>();

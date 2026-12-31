@@ -1,4 +1,5 @@
 use super::*;
+use imperialism_core::GameState;
 
 #[derive(Component)]
 pub(in crate::ui::city) struct CityBuildingDialog {
@@ -45,7 +46,7 @@ fn open_building(
     request: On<OpenBuilding>,
     dialogs: Query<&CityBuildingDialog>,
     mut audio: crate::media::RetailAudioAssets,
-    mut session: ResMut<GameSession>,
+    mut session: ResMut<GameState>,
     mut commands: Commands,
 ) {
     let slot = request.slot;
@@ -53,7 +54,7 @@ fn open_building(
     if dialogs.iter().any(|dialog| dialog.slot == slot) {
         return;
     }
-    match city_building_click(session.game(), nation, slot) {
+    match city_building_click(&session, nation, slot) {
         Some(CityBuildingClick::Construction) => {
             open_city_construction_dialog(&mut commands, &mut session, nation, slot);
         }
@@ -156,7 +157,7 @@ fn bind_city_dialog_caption(
 }
 
 pub(in crate::ui::city) fn restore_city_dialogs(
-    session: Res<GameSession>,
+    session: Res<GameState>,
     mut windows: ResMut<CityWindows>,
     mut commands: Commands,
 ) {
@@ -178,7 +179,7 @@ pub(in crate::ui::city) fn restore_city_dialogs(
 }
 
 pub(in crate::ui::city) fn leave_city_screen(
-    session: Res<GameSession>,
+    session: Res<GameState>,
     mut windows: ResMut<CityWindows>,
     dialogs: Query<(&CityBuildingDialog, &Node), With<CaptionedWindow>>,
 ) {
@@ -200,7 +201,7 @@ fn live_window_owns_its_position_until_city_exit() -> anyhow::Result<()> {
     use crate::ui::{insert_game_session_world, test_support};
     let mut app = test_support::retail_app(AppState::City)?;
     insert_game_session_world(app.world_mut(), test_support::beginning_of_game());
-    let nation = app.world().resource::<GameSession>().active_major_nation();
+    let nation = app.world().resource::<GameState>().active_major_nation();
     let slot = CityFacilitySlot::LumberMill;
     app.world_mut().resource_mut::<CityWindows>().0[nation][slot] =
         Some(CityWindowPosition { left: 31, top: 47 });

@@ -1,4 +1,5 @@
 use super::*;
+use imperialism_core::GameState;
 
 const DETAIL_ROW_WIDTH: i32 = 236;
 const DETAIL_ROW_HEIGHT: i32 = 49;
@@ -23,11 +24,11 @@ struct DetailArt {
 pub(super) fn on_battle_report_detail(
     _activate: On<ScreenAction>,
     mut commands: Commands,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     view: Single<&BattleReportView>,
 ) {
     // The info button may still reflect the prior selection until Update.
-    if !view.has_details(session.game()) {
+    if !view.has_details(&session) {
         return;
     }
     // The book stays on the engagement for which it was opened.
@@ -45,10 +46,10 @@ fn bind_detail(
     mut commands: Commands,
     scenes: SceneParts<generated::Diplo1352>,
     mut assets: crate::ui::RetailUiAssets,
-    session: Res<GameSession>,
+    session: Res<GameState>,
 ) {
     let scene = scenes.of(root);
-    let report = &session.game().battle_reports()[selected];
+    let report = &session.battle_reports()[selected];
     let page_panel = scene.page;
     let pagf_panel = scene.pagf;
     let okay = scene.okay;
@@ -93,7 +94,7 @@ fn bind_detail(
             spawn_detail_row(
                 &mut commands,
                 &mut assets,
-                session.game(),
+                &session,
                 &art,
                 panel,
                 index,

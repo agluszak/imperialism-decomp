@@ -1,5 +1,6 @@
 use super::*;
 use crate::ui::generated;
+use imperialism_core::GameState;
 
 const TACTICAL_FIRE_SFX: [u16; 30] = [
     0x3a98, 0x3a98, 0x3a98, 0x3a98, 0x3a99, 0x3a99, 0x3a9b, 0x3a9b, 0x3a98, 0x3a98, 0x3a98, 0x3a98,
@@ -314,11 +315,11 @@ pub(super) fn queue_land_battle_progress(
     timeline: &mut BattleTimeline,
     progress: ArmyBattleProgress,
     navigation: &mut TurnNavigation,
-    session: &GameSession,
+    session: &GameState,
     music: &mut ResMut<MusicDirector>,
 ) {
     let stop = progress.completion.map(|result| {
-        music.cue_tactical_result(session.game().turn().active_nation, result.winner);
+        music.cue_tactical_result(session.turn().active_nation, result.winner);
         result.stop
     });
     if progress.events.is_empty() {

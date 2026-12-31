@@ -3,14 +3,15 @@
 This directory is an independent Cargo workspace and a first-class sibling of the C++
 reconstruction in `../decomp/`. Run Rust commands from this directory.
 
-- `imperialism-core` owns deterministic game state and direct typed rule operations. It has no Bevy
-  dependency and exposes non-state effects only when a current consumer requires them; there is no
-  universal command bus.
+- `imperialism-core` owns deterministic game state and direct typed rule operations. Of Bevy it
+  uses only `bevy_ecs`. It exposes non-state effects only when a current consumer requires them;
+  there is no universal command bus. State is [moving into ECS](docs/ecs-migration.md) in stages.
 - `imperialism-formats` parses retail files and accesses retail assets directly, including movie
   paths, GOG music-track files, WAVE resources, and the host-frame chrome bitmap.
-- `imperialism-app` is the only Bevy-dependent crate and owns presentation, lifecycle, and media
-  playback. WAVE effects use Bevy audio; GStreamer stays behind `media::MovieBackend`. There is no
-  MCI/DirectSound/VfW reconstruction. See [docs/media.md](docs/media.md).
+- `imperialism-app` is the only crate that depends on the Bevy engine. It owns presentation,
+  lifecycle, and media playback. WAVE effects use Bevy audio; GStreamer stays behind
+  `media::MovieBackend`. There is no MCI/DirectSound/VfW reconstruction. See
+  [docs/media.md](docs/media.md).
 - `imperialism-testkit` reads named semantic captures and runs process-isolated differential
   checks.
 

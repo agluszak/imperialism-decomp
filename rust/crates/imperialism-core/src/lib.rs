@@ -44,7 +44,6 @@ mod news;
 mod ocean;
 mod order_cycle;
 mod pending;
-mod player_actions;
 mod population;
 mod random_map;
 mod random_map_terrain;
@@ -172,8 +171,6 @@ pub use news::{
 pub use ocean::{Ocean, OceanRoute, PortZone, Zone, ZoneKind};
 pub use order_cycle::{StrategicCycle, StrategicSelection};
 pub use pending::{PendingActionState, PendingActionStatus, TurnReward};
-pub(crate) use player_actions::Change;
-pub use player_actions::PlayerActions;
 pub use population::{
     FoodOutcome, LaborPool, PopulationAccumulator, PopulationState, SkillBand, StrikePhase,
 };

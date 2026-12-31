@@ -5,8 +5,8 @@ use bevy::ecs::query::QueryFilter;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use imperialism_core::{
-    GameData, GameState, MajorNationId, PhaseCode, PlayerActions, TileId, TurnAnswer, TurnOptions,
-    TurnStop, capital_selection_view_origin,
+    GameData, GameState, MajorNationId, PhaseCode, TileId, TurnAnswer, TurnOptions, TurnStop,
+    capital_selection_view_origin,
 };
 use imperialism_formats::{CityWindowLayout, HelpIndex, LoadedGame};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -35,63 +35,21 @@ pub(super) fn clock_seed() -> u32 {
 #[derive(Resource)]
 pub(crate) struct GameCatalog(pub GameData);
 
-/// Authoritative in-memory game owned by the running Bevy app. Screens redraw
-/// when its change tick moves, so the state can only be written through
-/// [`GameActions`] and [`TurnNavigation`], which decide whether it does.
-#[derive(Resource, Debug, PartialEq)]
-pub(crate) struct GameSession {
-    game: GameState,
-}
-
 /// Redraw condition for a view of the game: the game changed or a view matches
 /// `F`. Bevy evaluates it every frame, even when another condition skips the
 /// system. Pair it with the screen's state, whose views are new on each entry.
 /// A system also held back by a modal must check its inputs itself, or it would
 /// miss what changed in the meantime.
 pub(super) fn game_or_view_changed<F: QueryFilter + 'static>(
-    session: Option<Res<GameSession>>,
+    session: Option<Res<GameState>>,
     views: Query<(), F>,
 ) -> bool {
     session.is_some_and(|session| session.is_changed()) || !views.is_empty()
 }
 
-pub(super) trait GameActions {
-    /// Perform one action of the player or the current screen. Core reports
-    /// whether the game changed, and only a change redraws the screen.
-    fn act<T>(&mut self, action: impl FnOnce(PlayerActions<'_>) -> T) -> T;
-
-    /// Animations draw from a random stream that they share with the simulation.
-    /// This changes nothing that a screen displays.
-    fn next_civilian_animation_rand(&mut self) -> i32;
-}
-
-impl<S: DetectChangesMut<Inner = GameSession>> GameActions for S {
-    fn act<T>(&mut self, action: impl FnOnce(PlayerActions<'_>) -> T) -> T {
-        let game = &mut self.bypass_change_detection().game;
-        #[cfg(test)]
-        let before = game.clone();
-        let (result, changed) = game.act(action);
-        #[cfg(test)]
-        assert!(
-            changed || *game == before,
-            "an action changed the game without reporting it"
-        );
-        if changed {
-            self.set_changed();
-        }
-        result
-    }
-
-    fn next_civilian_animation_rand(&mut self) -> i32 {
-        self.bypass_change_detection()
-            .game
-            .next_civilian_animation_rand()
-    }
-}
-
 /// Preferences and Load can be opened from either menu. Only the flag
 /// menu has a running game to return to.
-pub(super) fn menu_destination(session: Option<&GameSession>) -> AppState {
+pub(super) fn menu_destination(session: Option<&GameState>) -> AppState {
     if session.is_some() {
         AppState::StrategicMap
     } else {
@@ -106,27 +64,6 @@ pub(crate) struct CityWindows(pub CityWindowLayout);
 /// Retail minister briefing selection and reading history, saved with the game.
 #[derive(Resource, Debug, Default, PartialEq)]
 pub(crate) struct Briefings(pub HelpIndex);
-
-impl GameSession {
-    pub(crate) fn new(game: GameState) -> Self {
-        Self { game }
-    }
-
-    pub(crate) fn game(&self) -> &GameState {
-        &self.game
-    }
-
-    /// Arrange a test with an operation that no screen offers.
-    #[cfg(test)]
-    pub(crate) fn edit<T>(&mut self, edit: impl FnOnce(&mut GameState) -> T) -> T {
-        edit(&mut self.game)
-    }
-
-    pub(crate) fn active_major_nation(&self) -> MajorNationId {
-        MajorNationId::from_nation(self.game.turn().active_nation)
-            .expect("interactive screens require an active major nation")
-    }
-}
 
 /// Saves and optional reports can resume one of the two interactive map phases.
 /// Reports encountered during turn processing must instead resume their continuation.
@@ -157,7 +94,7 @@ fn install_session(
         loaded.game.turn().selected_asset_set,
     );
     preferences.restore_settings(loaded.settings);
-    commands.insert_resource(GameSession::new(loaded.game));
+    commands.insert_resource(loaded.game);
     commands.insert_resource(StrategicView::Detailed {
         origin: loaded.map_view_origin,
     });
@@ -175,7 +112,7 @@ pub(crate) fn insert_game_session_world(world: &mut World, game: GameState) {
 
 pub(crate) fn remove_game_session(commands: &mut Commands) {
     commands.run_system_cached_with(super::retail::select_map_art, 0);
-    commands.remove_resource::<GameSession>();
+    commands.remove_resource::<GameState>();
     commands.remove_resource::<StrategicView>();
     commands.remove_resource::<CityWindows>();
     commands.insert_resource(Briefings::default());
@@ -210,13 +147,13 @@ fn new_session(
 /// its resulting stop always use the same session, including for repeated prompts.
 #[derive(SystemParam)]
 pub(super) struct TurnResponse<'w, 's> {
-    session: ResMut<'w, GameSession>,
+    session: ResMut<'w, GameState>,
     navigation: TurnNavigation<'w, 's>,
 }
 
 impl TurnResponse<'_, '_> {
     pub(super) fn game(&self) -> &GameState {
-        self.session.game()
+        &self.session
     }
 
     pub(super) fn answer(mut self, answer: TurnAnswer) {
@@ -268,9 +205,8 @@ impl TurnNavigation<'_, '_> {
     }
 
     /// Answer the stop that the current screen shows, and go to the next one.
-    pub(super) fn answer(&mut self, session: &mut GameSession, answer: TurnAnswer) {
-        let stop = session
-            .game
+    pub(super) fn answer(&mut self, game: &mut GameState, answer: TurnAnswer) {
+        let stop = game
             .answer(answer, self.turn_options())
             .expect("a screen answers the stop it shows");
         self.present(stop);
@@ -344,58 +280,8 @@ pub(super) const fn next_prompt(screen: AppState) -> OnTransition<AppState> {
 mod tests {
     use super::super::test_support;
     use super::*;
-    use imperialism_core::{
-        CityFacilitySlot, CityOrderId, ProductionConstraint, TradeCommodity, TradeOrderEdit,
-    };
+    use imperialism_core::CityFacilitySlot;
     use imperialism_formats::{CityWindowPosition, SavedSettings};
-
-    #[test]
-    fn screens_redraw_exactly_when_the_stored_game_can_have_changed() {
-        let nation = MajorNationId::new(0);
-        let recruits = CityOrderId::PopulationGrowth;
-        let mut world = World::new();
-        world.insert_resource(GameSession::new(test_support::beginning_of_game()));
-        let mut changes = |write: &dyn Fn(&mut Mut<GameSession>)| {
-            world.clear_trackers();
-            let mut session = world.resource_mut::<GameSession>();
-            let before = session.game().clone();
-            write(&mut session);
-            let changed = session.is_changed();
-            assert!(changed || *session.game() == before);
-            changed
-        };
-
-        // Retail records why it rejected a city order.
-        let reject = |session: &mut Mut<GameSession>| {
-            let limit = session.game().city_order_limit(nation, recruits);
-            assert_ne!(limit.constraint, ProductionConstraint::Resources);
-            let result =
-                session.act(|player| player.set_city_order_quantity(nation, recruits, i16::MAX));
-            assert_eq!(result, Err(limit));
-        };
-        assert!(changes(&reject));
-        assert!(!changes(&reject));
-        assert!(changes(&|session| {
-            let result = session.act(|player| player.set_city_order_quantity(nation, recruits, 0));
-            assert_eq!(result, Ok(()));
-        }));
-
-        // An offer has to exist before its quantity can be edited.
-        assert!(!changes(&|session| {
-            let edit = TradeOrderEdit::StepOffer(1);
-            let result =
-                session.act(|player| player.edit_trade_order(nation, TradeCommodity::Food, edit));
-            assert!(result.is_err());
-        }));
-
-        // An animation frame alone does not redraw anything.
-        world.clear_trackers();
-        let mut session = world.resource_mut::<GameSession>();
-        session.next_civilian_animation_rand();
-        assert!(!session.is_changed());
-        session.edit(|_| ());
-        assert!(session.is_changed());
-    }
 
     fn saved_game(economic_turn: i32, origin: u16) -> LoadedGame {
         let mut parts = test_support::beginning_of_game_parts();
@@ -441,7 +327,7 @@ mod tests {
         let mut owned = world.query::<&DespawnOnExit<AppState>>();
         assert!(owned.iter(world).all(|owner| owner.0 == screen));
         (
-            world.get_resource::<GameSession>().map(|s| s.game.clone()),
+            world.get_resource::<GameState>().cloned(),
             world.get_resource::<StrategicView>().copied(),
             world.get_resource::<CityWindows>().map(|windows| windows.0),
             world.resource::<Briefings>().0.clone(),

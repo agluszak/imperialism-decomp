@@ -271,12 +271,12 @@ impl GameState {
     }
 
     /// Reserve the whole next step or release the existing reservation on cancel.
-    pub(crate) fn set_facility_expansion(
+    pub fn set_facility_expansion(
         &mut self,
         nation: MajorNationId,
         facility: ExpandableFacility,
         enabled: bool,
-    ) -> Change<Result<(), OrderLimit>> {
+    ) -> Result<(), OrderLimit> {
         let quantity = if enabled {
             let (_, additional) = self.nations.major(nation).expansion_capacity(facility);
             additional
@@ -476,31 +476,19 @@ mod tests {
             let terms = game.facility_expansion(nation, facility);
             assert_eq!(terms.next_capacity, expected);
             assert!(!terms.can_reserve);
-            assert!(
-                game.set_facility_expansion(nation, facility, true)
-                    .into_inner()
-                    .is_err()
-            );
+            assert!(game.set_facility_expansion(nation, facility, true).is_err());
             assert_eq!(game.city_order_quantity(nation, order), 0);
 
             game.nations.city_mut(nation).stockpile[ResourceKind::Steel] = quantity;
             assert!(game.facility_expansion(nation, facility).can_reserve);
-            assert_eq!(
-                game.set_facility_expansion(nation, facility, true)
-                    .into_inner(),
-                Ok(())
-            );
+            assert_eq!(game.set_facility_expansion(nation, facility, true), Ok(()));
             assert_eq!(game.city_order_quantity(nation, order), quantity);
             assert!(game.facility_expansion(nation, facility).can_reserve);
             for input in [ResourceKind::Lumber, ResourceKind::Steel] {
                 assert_eq!(game.nations.city(nation).stockpile[input], 0);
             }
 
-            assert_eq!(
-                game.set_facility_expansion(nation, facility, false)
-                    .into_inner(),
-                Ok(())
-            );
+            assert_eq!(game.set_facility_expansion(nation, facility, false), Ok(()));
             assert_eq!(game.city_order_quantity(nation, order), 0);
             for input in [ResourceKind::Lumber, ResourceKind::Steel] {
                 assert_eq!(game.nations.city(nation).stockpile[input], quantity);

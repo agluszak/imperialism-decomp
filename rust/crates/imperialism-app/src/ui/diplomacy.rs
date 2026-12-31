@@ -1,4 +1,3 @@
-use super::GameSession;
 use super::RetailUiAssets;
 use super::council_map::{country_picture, spawn_vote_flags};
 use super::cursor::RequestedCursor;
@@ -17,7 +16,7 @@ use super::input::{
 use super::linger::{Minister, MinisterHeading, bind_linger_dialog, open_linger_dialog};
 use super::retail::resources::ResourceKindRetailResources;
 use super::retail::{RetailTextAssets, SceneParts, absolute_node};
-use super::session::{GameActions, TurnResponse, game_or_view_changed, next_prompt};
+use super::session::{TurnResponse, game_or_view_changed, next_prompt};
 use super::window::DialogChoice;
 use crate::AppState;
 use crate::RetailAssetsResource;
@@ -316,9 +315,9 @@ impl Plugin for DiplomacyPlugin {
     }
 }
 
-fn enter_diplomacy_screen(mut commands: Commands, session: Res<GameSession>) {
+fn enter_diplomacy_screen(mut commands: Commands, session: Res<GameState>) {
     let root = commands.spawn_scene(generated::diplo_2008()).id();
-    let screen = DiplomacyScreen::open(session.game());
+    let screen = DiplomacyScreen::open(&session);
     commands
         .entity(root)
         .insert((screen, DespawnOnExit(AppState::Diplomacy)));
@@ -328,11 +327,11 @@ fn bind_diplomacy_screen(
     mut commands: Commands,
     scene: Single<(Entity, &generated::Diplo2008), Added<generated::Diplo2008>>,
     mut assets: RetailUiAssets,
-    session: Res<GameSession>,
+    session: Res<GameState>,
 ) {
     let (root, scene) = *scene;
     bind_game_status_display(&mut commands, &assets, root, [scene.seas, scene.trea]);
-    let view = bind_diplomacy_controls(&mut commands, root, scene, &mut assets, session.game());
+    let view = bind_diplomacy_controls(&mut commands, root, scene, &mut assets, &session);
     let panel_content = bind_diplomacy_panel_text(&mut commands, &assets, scene, &view);
     commands.entity(root).insert((view, panel_content));
 }
@@ -452,8 +451,8 @@ fn bind_diplomacy_tabs(
         };
         let choose = move |_: On<ScreenAction>,
                            screen: Single<&mut DiplomacyScreen>,
-                           session: Res<GameSession>| {
-            let next = screen.with_topic(destination, session.game().turn().active_nation);
+                           session: Res<GameState>| {
+            let next = screen.with_topic(destination, session.turn().active_nation);
             screen.into_inner().set_if_neq(next);
         };
         entity

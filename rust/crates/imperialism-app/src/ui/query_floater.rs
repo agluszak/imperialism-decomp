@@ -2,11 +2,11 @@ use super::generated;
 use super::input::{ScreenAction, bind_screen_action};
 use super::linger::{Minister, bind_linger_dialog, open_linger_dialog};
 use super::retail::{RetailTextAssets, RetailUiAssets, SceneParts};
-use super::session::GameSession;
 use super::window::{bind_modal_keys, bind_window_action, open_dialog};
 use crate::AppState;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
+use imperialism_core::GameState;
 use imperialism_formats::RetailTextStylePreset;
 
 pub(crate) fn bind_query_floater_control(commands: &mut Commands, query: Entity) {
@@ -42,7 +42,7 @@ fn bind_query_floater(
     mut commands: Commands,
     scenes: SceneParts<generated::Linger4122>,
     assets: RetailTextAssets,
-    session: Option<Res<GameSession>>,
+    session: Option<Res<GameState>>,
 ) {
     let scene = scenes.of(root);
     for (control, index) in [
@@ -85,7 +85,7 @@ fn bind_query_floater(
             root,
             button,
             move |_: On<ScreenAction>,
-                  session: Option<Res<GameSession>>,
+                  session: Option<Res<GameState>>,
                   state: Res<State<AppState>>,
                   mut next: ResMut<NextState<AppState>>,
                   mut commands: Commands| {
@@ -101,7 +101,7 @@ fn bind_query_floater(
                                 &mut commands,
                                 root,
                                 report,
-                                session.game(),
+                                &session,
                                 *state.get(),
                                 &mut next,
                             );
@@ -150,9 +150,9 @@ fn bind_notice(
     mut commands: Commands,
     scenes: SceneParts<generated::Linger2020>,
     mut assets: RetailUiAssets,
-    session: Res<GameSession>,
+    session: Res<GameState>,
 ) {
-    let turn = session.game().turn();
+    let turn = session.turn();
     let (minister, text) = match report {
         UnavailableReport::Newspaper => (Minister::Interior, assets.ui_string(0x275e, 6)),
         UnavailableReport::DealBook => (Minister::Military, assets.get_string(0x2741, 9)),
@@ -278,7 +278,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(*app.world().resource::<GameSession>().game(), game);
+        assert_eq!(*app.world().resource::<GameState>(), game);
         Ok(())
     }
 }

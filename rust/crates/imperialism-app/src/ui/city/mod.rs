@@ -13,7 +13,7 @@ use super::window::{
     CaptionedWindow, CaptionedWindowParts, bind_captioned_close, bind_modal_keys, open_dialog,
     set_window_position, window_position,
 };
-use super::{CityWindows, GameSession, set_child_visible};
+use super::{CityWindows, set_child_visible};
 use crate::{AppState, RetailAssetsResource};
 use bevy::ecs::system::SystemParam;
 use bevy::log::warn;
@@ -150,7 +150,7 @@ fn generated_city_dialogs_bind_and_leave_text_unchanged_on_idle_frames() -> anyh
 
     let mut app = test_support::retail_app(AppState::City)?;
     insert_game_session_world(app.world_mut(), test_support::beginning_of_game());
-    let nation = app.world().resource::<GameSession>().active_major_nation();
+    let nation = app.world().resource::<GameState>().active_major_nation();
     for (_, position) in &mut app.world_mut().resource_mut::<CityWindows>().0[nation] {
         *position = Some(CityWindowPosition { left: 0, top: 0 });
     }
@@ -226,8 +226,7 @@ fn generated_city_dialogs_bind_and_leave_text_unchanged_on_idle_frames() -> anyh
     let order = CityOrderId::Item(ManufacturedItem::Lumber);
     let amount = |app: &App| {
         app.world()
-            .resource::<GameSession>()
-            .game()
+            .resource::<GameState>()
             .city_order_quantity(nation, order)
     };
     let initial = amount(&app);
@@ -254,7 +253,7 @@ fn generated_city_dialogs_bind_and_leave_text_unchanged_on_idle_frames() -> anyh
         value.to_string()
     );
 
-    let game = app.world().resource::<GameSession>().game();
+    let game = app.world().resource::<GameState>();
     let capacity =
         game.nations().major(nation).city.production_orders[CityFacilitySlot::LumberMill];
     let span = |value| px((150 * i32::from(value) / i32::from(capacity)).clamp(0, 150));

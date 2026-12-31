@@ -1,4 +1,5 @@
 use super::*;
+use imperialism_core::GameState;
 
 pub(super) fn generate_battle_report_caption(
     assets: &RetailAssetsResource,

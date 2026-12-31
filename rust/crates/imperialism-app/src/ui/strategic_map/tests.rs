@@ -740,9 +740,7 @@ fn only_a_change_that_shows_on_the_map_sends_a_new_picture() -> anyhow::Result<(
             let before = app.world().resource_ref::<Assets<Image>>().last_changed();
             let mut parts = test_support::beginning_of_game_parts();
             change(&mut parts);
-            app.world_mut()
-                .resource_mut::<GameSession>()
-                .edit(|game| *game = GameState::from_parts(parts));
+            *app.world_mut().resource_mut::<GameState>() = GameState::from_parts(parts);
             app.update();
             app.world().resource_ref::<Assets<Image>>().last_changed() != before
         };

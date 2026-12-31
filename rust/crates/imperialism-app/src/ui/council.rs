@@ -10,7 +10,7 @@ use super::hover_help::HoverHelpText;
 use super::input::{ScreenAction, bind_screen_action};
 use super::linger::{bind_linger_dialog, open_linger_dialog};
 use super::retail::{RetailUiAssets, SceneParts};
-use super::session::{GameSession, TurnResponse, next_prompt};
+use super::session::{TurnResponse, next_prompt};
 use super::widgets::RetailPictureSwap;
 use super::window::DialogChoice;
 use crate::AppState;
@@ -85,12 +85,12 @@ fn spawn_council(mut commands: Commands) {
 fn bind_council(
     mut commands: Commands,
     scene: Single<(Entity, &generated::Diplo2016), Added<generated::Diplo2016>>,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     mut assets: RetailUiAssets,
     mut audio: RetailAudioAssets,
 ) {
     let (root, scene) = *scene;
-    let game = session.game();
+    let game = &*session;
     let stage = game.council_stage().expect("council continuation");
     let result = matches!(stage, CouncilStage::Victory | CouncilStage::Defeat);
     let end = scene.end;
@@ -315,7 +315,7 @@ fn reveal_stats(
 
 fn bind_victory_prompt(
     In(root): In<Entity>,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     scenes: SceneParts<generated::Linger2020>,
     mut commands: Commands,
     mut assets: RetailUiAssets,
@@ -324,7 +324,7 @@ fn bind_victory_prompt(
     linger.set_minister(
         &mut commands,
         &mut assets,
-        session.game().turn().active_nation,
+        session.turn().active_nation,
         crate::ui::linger::Minister::Foreign,
     );
     let message = assets.ui_string(0x275d, 7);
@@ -433,7 +433,7 @@ mod tests {
         app.world_mut().trigger(Activate { entity: cancel });
         app.update();
         assert!(app.world().get_entity(prompt).is_err());
-        let game = app.world().resource::<GameSession>().game();
+        let game = app.world().resource::<GameState>();
         assert_eq!(game.council_stage(), Some(CouncilStage::Vote));
         assert_eq!(game.rng(), &rng);
         assert!(app.world().get::<InteractionDisabled>(end).is_none());
@@ -476,7 +476,7 @@ mod tests {
                 &destination
             );
             let scoring = stage == CouncilStage::Victory;
-            assert_eq!(app.world().contains_resource::<GameSession>(), scoring);
+            assert_eq!(app.world().contains_resource::<GameState>(), scoring);
             assert_eq!(
                 app.world().contains_resource::<ui::StrategicView>(),
                 scoring

@@ -59,41 +59,32 @@ screen tree.
 
 ## State and rendering
 
-`GameSession` owns authoritative `GameState`. Do not mirror gameplay into
-ECS or split `GameState` into smaller component authorities. Camera,
-selection, window positions and other presentation state have a distinct
-screen-local resource/component owner. Hover, press, focus and slider state
-belong to the widget.
+The `GameState` resource is the game in progress. Do not mirror gameplay into
+UI components. Camera, selection, window positions and other presentation
+state have a distinct screen-local resource/component owner. Hover, press,
+focus and slider state belong to the widget.
 
-The state inside `GameSession` is private, so its change tick is a reliable
-signal to redraw. Read it with `game()`. There are two ways to write it:
+Screens read `Res<GameState>` and redraw when it changes. An input handler
+that issues an order takes `ResMut<GameState>` and calls the core operation.
+Taking the state mutably counts as a change, so only a handler that may
+write should do it, and a system that builds or binds a view never does. If entry
+to a screen must first change the game, do it in a separate system ordered
+before them, as Trade, Diplomacy and the battle reports do.
 
-- `act` performs one of core's `PlayerActions`, such as an order or the
-  preparation of a screen. A closure can run only one, and core notes whether it
-  changed the game apart from the closure's result, so a screen cannot combine
-  operations, answer the turn or misreport a change. List a new action in `player_actions.rs`
-  under what it promises: `refusable` actions leave the game alone when they
-  fail, `reported` ones say for themselves what a rejection changed, such as a
-  city quantity that records its limiting constraint, and `effective` ones
-  always count as a change.
-- `TurnResponse` gives a `TurnAnswer` to the current prompt and goes where the
-  turn stops next.
-  A screen with its own pending work uses `TurnNavigation` directly.
+`TurnResponse` gives a `TurnAnswer` to the current prompt and goes where the
+turn stops next. A screen with its own pending work uses `TurnNavigation`
+directly.
 
-`next_civilian_animation_rand` also advances the shared random stream, without
-a redraw. Test builds check that `act` reports every change.
-
-Do not bypass change detection or call `set_changed` in a screen. Systems that build or
-bind a view take `Res<GameSession>`. If entry to a screen must first change the
-game, do it in a separate system ordered before them, as Trade, Diplomacy and
-the battle reports do.
+Do not bypass change detection or call `set_changed` in a screen. The civilian
+work animation is the exception: it draws from the random stream it shares
+with the simulation, which no view shows.
 
 Give state the lifetime of its owner:
 
 - The process owns preferences, the catalog, retail assets, audio, and the few
   values retail itself never resets. Say so on the type, as `LastCityAdvice`
   and `AlternateInteriorMinister` do.
-- A game owns `GameSession`, `StrategicView`, `CityWindows` and `Briefings`.
+- A game owns `GameState`, `StrategicView`, `CityWindows` and `Briefings`.
   `install_session` replaces all of them. Entering the main menu ends them,
   after the last screen has closed.
 - A screen owns its entities, with their view components, and any resource it
@@ -122,7 +113,7 @@ not the painting.
 Open a dialog with `open_dialog` or `open_linger_dialog`. They spawn the modal
 and run its binder, so a dialog cannot appear with unbound controls.
 
-Screens read the session to render, including after orders issued
+Screens read the game to render, including after orders issued
 outside a button handler. On entering Trade, core refreshes capacity before
 recalling orders. Its borrowed `TradeBoard` shares one bid count across
 the rows of a render. Each edit checks the live ledger again, so a sale
@@ -221,7 +212,7 @@ A hidden strip resumes at the current frame when revealed.
 
 ## Strategic map orders
 
-`StrategicView` is the session's camera. It survives visits to other screens
+`StrategicView` is the game's camera. It survives visits to other screens
 and supplies the origin for saves. `MapSelection` lives on the strategic
 map root. Each new root starts a new order cycle. City placement uses
 the camera without a selection. Use `MapInteraction` for orders that can

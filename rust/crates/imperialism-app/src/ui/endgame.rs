@@ -3,7 +3,7 @@
 use super::generated;
 use super::input::{ScreenAction, bind_screen_action};
 use super::retail::RetailTextAssets;
-use super::session::{GameSession, TurnNavigation, TurnResponse};
+use super::session::{TurnNavigation, TurnResponse};
 use crate::media::{MovieBackend, MusicDirector};
 use crate::ui::load_save::SaveDirectory;
 use crate::{AppState, RetailAssetsResource};
@@ -42,12 +42,12 @@ fn spawn_opening_cinematic(
     mut images: ResMut<Assets<Image>>,
     mut music: ResMut<MusicDirector>,
     save_dir: Res<SaveDirectory>,
-    session: Option<ResMut<GameSession>>,
+    session: Option<ResMut<GameState>>,
     navigation: TurnNavigation,
 ) {
     music.stop_all();
     let movie_id = session.as_ref().map_or(MovieId::Open, |session| {
-        match session.game().opening_cinematic_movie() {
+        match session.opening_cinematic_movie() {
             CinematicKind::Vote => MovieId::Vote,
             CinematicKind::Win => MovieId::Win,
             CinematicKind::Lose => MovieId::Lose,
@@ -56,10 +56,9 @@ fn spawn_opening_cinematic(
     // TSimMgr::StartNextPhase records either kind of victory before the movie,
     // even if playback fails or the player quits before the score screen.
     if movie_id == MovieId::Win
-        && let Some(session) = session.as_deref()
-        && let Some(nation) = MajorNationId::from_nation(session.game().turn().active_nation)
+        && let Some(game) = session.as_deref()
+        && let Some(nation) = MajorNationId::from_nation(game.turn().active_nation)
     {
-        let game = session.game();
         let name = game
             .nations()
             .display_name(nation.nation())
@@ -115,7 +114,7 @@ fn spawn_opening_cinematic(
 
 fn cinematic_skip_requested(
     screen: Res<State<AppState>>,
-    session: Option<Res<GameSession>>,
+    session: Option<Res<GameState>>,
     keyboard: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
 ) -> bool {
@@ -135,7 +134,7 @@ fn pump_opening_cinematic(
     In(skip): In<bool>,
     active: Single<(&MovieBackend, &ImageNode)>,
     mut images: ResMut<Assets<Image>>,
-    session: Option<ResMut<GameSession>>,
+    session: Option<ResMut<GameState>>,
     navigation: TurnNavigation,
 ) {
     let (movie, node) = active.into_inner();
@@ -150,7 +149,7 @@ fn pump_opening_cinematic(
     finish_opening_cinematic(session, navigation);
 }
 
-fn finish_opening_cinematic(session: Option<ResMut<GameSession>>, mut navigation: TurnNavigation) {
+fn finish_opening_cinematic(session: Option<ResMut<GameState>>, mut navigation: TurnNavigation) {
     let Some(mut session) = session else {
         navigation.next.set(AppState::MainMenu);
         return;
@@ -168,11 +167,11 @@ fn spawn_game_score(mut commands: Commands) {
 fn bind_game_score(
     mut commands: Commands,
     scene: Single<&generated::Startup1515, Added<generated::Startup1515>>,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     assets: RetailTextAssets,
 ) {
     bind_screen_action(&mut commands, scene.done, on_game_score_close);
-    let game = session.game();
+    let game = &*session;
     let Some(nation) = MajorNationId::from_nation(game.turn().active_nation) else {
         return;
     };
@@ -290,7 +289,7 @@ mod tests {
             app.world_mut().trigger(Activate { entity });
             app.update();
             assert_eq!(*app.world().resource::<State<AppState>>().get(), screen);
-            assert!(app.world().contains_resource::<GameSession>());
+            assert!(app.world().contains_resource::<GameState>());
             app.world_mut().despawn(modal);
             app.world_mut().trigger(Activate { entity });
             app.update();
@@ -299,7 +298,7 @@ mod tests {
             *app.world().resource::<State<AppState>>().get(),
             AppState::MainMenu
         );
-        assert!(!app.world().contains_resource::<GameSession>());
+        assert!(!app.world().contains_resource::<GameState>());
         Ok(())
     }
 
@@ -356,8 +355,7 @@ mod tests {
         );
         assert_eq!(
             app.world()
-                .resource::<GameSession>()
-                .game()
+                .resource::<GameState>()
                 .opening_cinematic_movie(),
             CinematicKind::Lose
         );

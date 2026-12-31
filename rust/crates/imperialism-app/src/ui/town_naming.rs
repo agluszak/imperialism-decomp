@@ -1,4 +1,3 @@
-use crate::ui::GameSession;
 use crate::ui::generated;
 use crate::ui::retail::SceneParts;
 use crate::ui::session::TurnResponse;
@@ -10,7 +9,7 @@ use bevy::input_focus::AutoFocus;
 use bevy::prelude::*;
 use bevy::text::{EditableText, EditableTextFilter};
 use bevy::ui_widgets::SelectAllOnFocus;
-use imperialism_core::{TownNaming, TurnAnswer};
+use imperialism_core::{GameState, TownNaming, TurnAnswer};
 use imperialism_formats::{TOWN_NAME_LENGTH, is_save_text_character, normalize_town_name};
 
 pub(crate) struct TownNamingPlugin;
@@ -37,19 +36,19 @@ fn bind_town_naming(
     scenes: SceneParts<generated::Mapview3508>,
     mut nodes: Query<(&mut Node, Option<&mut ImageNode>)>,
     retail_assets: Res<RetailAssetsResource>,
-    session: Res<GameSession>,
+    session: Res<GameState>,
 ) {
     let scene = scenes.of(root);
     let Some(TownNaming {
         nation,
         tile,
         suggestion,
-    }) = session.game().current_town_naming()
+    }) = session.current_town_naming()
     else {
         return;
     };
     let suggestion = retail_assets.ui_string(0x1c52, u16::from(suggestion));
-    let yields = session.game().nations().major(nation).towns[&tile].resource_yield_by_type;
+    let yields = session.nations().major(nation).towns[&tile].resource_yield_by_type;
     let name = scene.name;
     commands.entity(name).insert((
         AutoFocus,

@@ -7,7 +7,7 @@ use super::input::{ScreenAction, bind_screen_action, screen_control_accepts_inpu
 use super::linger::spawn_text_notice;
 use super::retail::RetailUiAssets;
 use super::retail::resources::ResourceKindRetailResources;
-use super::session::{Briefings, GameSession, TurnResponse, next_prompt};
+use super::session::{Briefings, TurnResponse, next_prompt};
 use super::widgets::RetailPictureSwap;
 use crate::AppState;
 use bevy::input_focus::AutoFocus;
@@ -53,7 +53,7 @@ fn bind_offer_sheet(
     scene: Single<(Entity, &generated::Flagview8500), Added<generated::Flagview8500>>,
     images: Query<&ImageNode>,
     mut assets: RetailUiAssets,
-    session: Res<GameSession>,
+    session: Res<GameState>,
 ) {
     let (root, scene) = *scene;
     bind_offer_book(&mut commands, root, scene, &mut assets, &session);
@@ -123,17 +123,14 @@ fn bind_offer_sheet(
 
 fn render_advice(
     scene: Single<&generated::Flagview8500>,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     briefings: Res<Briefings>,
     assets: Res<crate::RetailAssetsResource>,
     mut advice: Query<(&mut Text, &mut TextLayout)>,
 ) {
     let (mut text, mut layout) = advice.get_mut(scene.info).expect("bound trade advice");
-    (text.0, layout.justify) = trade_advice(
-        &assets,
-        session.game(),
-        briefings.0.trade_advice_detail_level(),
-    );
+    (text.0, layout.justify) =
+        trade_advice(&assets, &session, briefings.0.trade_advice_detail_level());
 }
 
 fn render_offer_sheet(
@@ -144,12 +141,12 @@ fn render_offer_sheet(
     mut texts: Query<&mut Text>,
     mut images: Query<&mut ImageNode>,
     mut assets: RetailUiAssets,
-    session: Res<GameSession>,
+    session: Res<GameState>,
 ) {
     // Enter and Escape can answer an offer while its book is open.
     // Always show the editor when presenting the next offer.
     book.into_inner().set_if_neq(DealBookView::Home);
-    let game = session.game();
+    let game = &*session;
     let offer = game
         .pending_trade_offer()
         .expect("Offer Sheet requires a core trade continuation");
@@ -435,7 +432,7 @@ mod tests {
             world.get::<ImageNode>(stop).unwrap().image,
             world.get::<RetailPictureSwap>(stop).unwrap().active
         );
-        assert_eq!(*world.resource::<GameSession>().game(), state);
+        assert_eq!(*world.resource::<GameState>(), state);
 
         // TOfferDeskPicture::DoKeyEvent still answers the offer from the book.
         select(app.world_mut(), 0.);
@@ -461,7 +458,7 @@ mod tests {
             )
             .unwrap();
         let world = app.world();
-        assert_eq!(*world.resource::<GameSession>().game(), state);
+        assert_eq!(*world.resource::<GameState>(), state);
         assert_eq!(world.get::<Visibility>(book), Some(&Visibility::Hidden));
         Ok(())
     }
@@ -521,7 +518,7 @@ mod tests {
             stop_buying: true,
         };
         state.answer(answer, OPTIONS).unwrap();
-        let game = world.resource::<GameSession>().game();
+        let game = world.resource::<GameState>();
         assert_eq!(
             game.player_trade_order(buyer, offer.commodity),
             PlayerTradeOrder::None
@@ -551,7 +548,7 @@ mod tests {
             .entity_mut(amount)
             .insert(EditableText::new("1"));
         app.world_mut().trigger(ToggleChecked { entity: stop });
-        app.world_mut().resource_mut::<GameSession>().set_changed();
+        app.world_mut().resource_mut::<GameState>().set_changed();
         app.update();
         for (expected, justify) in [
             ("Industrial Need:", Justify::Left),
@@ -579,7 +576,7 @@ mod tests {
             );
             assert!(app.world().get::<Checked>(stop).is_some());
         }
-        assert_eq!(*app.world().resource::<GameSession>().game(), state);
+        assert_eq!(*app.world().resource::<GameState>(), state);
         Ok(())
     }
 
@@ -623,7 +620,7 @@ mod tests {
         }
         app.update();
         assert!(app.world().get_entity(modal).is_err());
-        assert_eq!(*app.world().resource::<GameSession>().game(), state);
+        assert_eq!(*app.world().resource::<GameState>(), state);
         assert_eq!(
             app.world()
                 .resource::<Briefings>()
@@ -651,7 +648,7 @@ mod tests {
                 OPTIONS,
             )
             .unwrap();
-        assert_eq!(*app.world().resource::<GameSession>().game(), state);
+        assert_eq!(*app.world().resource::<GameState>(), state);
         Ok(())
     }
 
@@ -687,7 +684,7 @@ mod tests {
         assert_ne!(initial.commodity, next.commodity);
         app.world_mut().trigger(Activate { entity: reject });
         app.world_mut().flush();
-        assert_eq!(*app.world().resource::<GameSession>().game(), state);
+        assert_eq!(*app.world().resource::<GameState>(), state);
         // AI sellers may make further offers. Compare each pair of activations
         // to exactly one core reply, including the final one that closes the sheet.
         while let Some(offer) = state.pending_trade_offer() {
@@ -713,7 +710,7 @@ mod tests {
             app.world_mut().trigger(Activate { entity: reject });
             app.world_mut().trigger(Activate { entity: reject });
             app.world_mut().flush();
-            assert_eq!(*app.world().resource::<GameSession>().game(), state);
+            assert_eq!(*app.world().resource::<GameState>(), state);
         }
         Ok(())
     }

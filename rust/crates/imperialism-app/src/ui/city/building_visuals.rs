@@ -6,6 +6,7 @@ use crate::ui::retail::SceneParts;
 use crate::ui::retail::absolute_node;
 use crate::ui::retail::raster::IndexedRasterExt;
 use crate::ui::widgets::PlacardParts;
+use imperialism_core::GameState;
 
 pub(crate) struct CityBuildingVisual {
     pub(crate) slot: CityFacilitySlot,
@@ -244,7 +245,7 @@ fn bind_city_screen(
     scenes: SceneParts<generated::Citymain2011>,
     time: Res<Time>,
     mut assets: RetailUiAssets,
-    session: Res<GameSession>,
+    session: Res<GameState>,
 ) {
     let scene = scenes.of(root);
     bind_management_nav(
@@ -271,7 +272,7 @@ fn bind_city_screen(
         ChildOf(main),
     ));
     let summary = bind_city_summary_values(&mut commands, scene);
-    let buildings = spawn_city_buildings(&mut commands, main, session.game(), nation, &mut assets);
+    let buildings = spawn_city_buildings(&mut commands, main, &session, nation, &mut assets);
     commands.entity(main).insert((
         CityCanvas {
             buildings,
@@ -316,7 +317,7 @@ fn bind_city_summary_values(
 // TCityProductionView::InitializeCityProductionDialog uses unmet food needs here.
 // The counters themselves display predicted total demand after population growth.
 pub(super) fn render_city_summary_help(
-    session: Res<GameSession>,
+    session: Res<GameState>,
     summary: Single<Ref<CitySummaryUi>>,
     assets: Res<RetailAssetsResource>,
     mut sources: Query<(Ref<Visibility>, &mut HoverHelpText)>,
@@ -346,7 +347,7 @@ pub(super) fn render_city_summary_help(
         }
     }
 
-    let game = session.game();
+    let game = &*session;
     let nation = session.active_major_nation();
     let template = assets.get_string(0x2734, 0x1e);
     for &(resource, placard) in &summary.needs {
@@ -571,7 +572,7 @@ pub(super) fn animate_city_building_actions(
 }
 
 pub(super) fn render_city_summary(
-    session: Res<GameSession>,
+    session: Res<GameState>,
     summary: Single<&CitySummaryUi>,
     mut placards: Query<(&Node, &mut Visibility, &PlacardParts)>,
     mut labels: Query<(&mut Node, &mut Text), Without<PlacardParts>>,
@@ -594,11 +595,7 @@ pub(super) fn render_city_summary(
             label.top = px(top);
         }
     };
-    let city = &session
-        .game()
-        .nations()
-        .major(session.active_major_nation())
-        .city;
+    let city = &session.nations().major(session.active_major_nation()).city;
     let labor = city.population.baseline_labor();
     show(summary.labor[0], labor.low);
     show(summary.labor[1], labor.medium);
@@ -654,7 +651,7 @@ fn city_building_help(
 }
 
 pub(super) fn render_city_hover(
-    session: Res<GameSession>,
+    session: Res<GameState>,
     canvas: Single<(
         &RelativeCursorPosition,
         &CityCanvas,
@@ -670,9 +667,9 @@ pub(super) fn render_city_hover(
         .normalized
         .filter(|_| hovered.get() && cursor.cursor_over())
         .and_then(|position| canvas.building_at(position))
-        .filter(|&slot| city_oil_industry_unlocked(session.game(), nation, slot));
+        .filter(|&slot| city_oil_industry_unlocked(&session, nation, slot));
     let title = selected
-        .map(|slot| city_building_help(&assets, session.game(), nation, slot))
+        .map(|slot| city_building_help(&assets, &session, nation, slot))
         .unwrap_or_default();
     help.set_if_neq(HoverHelpText(title));
     for building in &canvas.buildings {
@@ -689,20 +686,20 @@ pub(super) fn render_city_hover(
 }
 
 pub(super) fn render_city_buildings(
-    session: Res<GameSession>,
+    session: Res<GameState>,
     canvas: Single<&CityCanvas>,
     mut assets: RetailUiAssets,
     mut pictures: Query<(&mut ImageNode, &mut Visibility), Without<CityAction>>,
     mut actions: Query<(&CityAction, &mut Visibility)>,
 ) {
     let nation = session.active_major_nation();
-    let city = &session.game().nations().major(nation).city;
+    let city = &session.nations().major(nation).city;
     for building in &canvas.buildings {
         let slot = building.layout.slot;
         let (image, mut visibility) = pictures
             .get_mut(building.node)
             .expect("bound city building");
-        let level = city_building_level(session.game(), nation, slot);
+        let level = city_building_level(&session, nation, slot);
         if let Some(picture) = city_building_picture(city, slot, level) {
             image
                 .map_unchanged(|node| &mut node.image)
@@ -724,7 +721,6 @@ pub(super) fn render_city_buildings(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::session::GameActions;
     use imperialism_formats::DibPalette;
 
     #[test]
@@ -785,7 +781,7 @@ mod tests {
             (image.image.clone(), image.last_changed())
         };
         let original = mill(app.world());
-        app.world_mut().resource_mut::<GameSession>().set_changed();
+        app.world_mut().resource_mut::<GameState>().set_changed();
         app.update();
         assert_eq!(mill(app.world()), original);
         for state in [AppState::StrategicMap, AppState::City] {
@@ -829,7 +825,7 @@ mod tests {
         let summary = world.query::<&CitySummaryUi>().single(world)?;
         let power = summary.power;
         let assets = world.resource::<RetailAssetsResource>();
-        let game = world.resource::<GameSession>().game();
+        let game = world.resource::<GameState>();
         for (placard, value, help) in [(summary.sick, "2", 1), (summary.dead, "1", 3)] {
             assert!(world.get::<InheritedVisibility>(placard).unwrap().get());
             let label = world.get::<PlacardParts>(placard).unwrap().text;
@@ -901,8 +897,8 @@ mod tests {
         assert!(!world.get::<InheritedVisibility>(power).unwrap().get());
         assert_eq!(
             world
-                .resource_mut::<GameSession>()
-                .act(|player| player.adjust_city_order(nation, CityOrderId::PowerPlant, 6)),
+                .resource_mut::<GameState>()
+                .adjust_city_order(nation, CityOrderId::PowerPlant, 6),
             Ok(())
         );
         app.update();
@@ -931,14 +927,12 @@ mod tests {
     #[test]
     fn city_summary_writes_only_changed_labels() {
         let mut app = App::new();
-        app.insert_resource(GameSession::new(
-            crate::ui::test_support::beginning_of_game(),
-        ))
-        .add_systems(
-            Update,
-            render_city_summary
-                .run_if(crate::ui::session::game_or_view_changed::<Added<CitySummaryUi>>),
-        );
+        app.insert_resource(crate::ui::test_support::beginning_of_game())
+            .add_systems(
+                Update,
+                render_city_summary
+                    .run_if(crate::ui::session::game_or_view_changed::<Added<CitySummaryUi>>),
+            );
         let mut placard = || {
             let text = app
                 .world_mut()
@@ -979,7 +973,7 @@ mod tests {
         assert!(!app.world().get::<Text>(label).unwrap().0.is_empty());
         app.update();
         assert_eq!(tick(&app), first);
-        app.world_mut().resource_mut::<GameSession>().set_changed();
+        app.world_mut().resource_mut::<GameState>().set_changed();
         app.update();
         assert_eq!(tick(&app), first);
 
@@ -988,7 +982,7 @@ mod tests {
         // An idle frame leaves the widget alone. The next refresh should restore it.
         app.update();
         assert!(app.world().get::<Text>(label).unwrap().0.is_empty());
-        app.world_mut().resource_mut::<GameSession>().set_changed();
+        app.world_mut().resource_mut::<GameState>().set_changed();
         app.update();
         assert_eq!(app.world().get::<Text>(label).unwrap(), &expected);
     }

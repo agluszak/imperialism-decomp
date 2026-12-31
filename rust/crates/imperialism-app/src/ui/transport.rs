@@ -1,4 +1,3 @@
-use super::GameSession;
 use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_management_nav};
 use super::generated::{self, TransportMetalRow, TransportRow};
@@ -6,7 +5,7 @@ use super::hover_help::HoverHelpText;
 use super::input::ScreenAction;
 use super::retail::RetailTextAssets;
 use super::retail::resources::ResourceKindRetailResources;
-use super::session::{GameActions, game_or_view_changed};
+use super::session::game_or_view_changed;
 use super::widgets::transport_gauge::{
     TRANSPORT_GAUGE_FULL_PALETTE, TRANSPORT_GAUGE_PARTIAL_PALETTE,
 };
@@ -120,12 +119,12 @@ fn bind_transport_screen(
     {
         bind_step_pair(&mut commands, [row.left, row.rght], move |delta| {
             move |_: On<ScreenAction>,
-                  mut session: ResMut<GameSession>,
+                  mut session: ResMut<GameState>,
                   mut audio: RetailAudioAssets,
                   mut commands: Commands| {
                 let nation = session.active_major_nation();
                 if session
-                    .act(|player| player.step_transport_allocation(nation, allocation, delta))
+                    .step_transport_allocation(nation, allocation, delta)
                     .is_ok()
                 {
                     audio.play(&mut commands, SoundId::UI_CLICK);
@@ -135,13 +134,13 @@ fn bind_transport_screen(
     }
 }
 
-fn prepare_transport(mut session: ResMut<GameSession>) {
+fn prepare_transport(mut session: ResMut<GameState>) {
     let nation = session.active_major_nation();
-    session.act(|player| player.rebuild_nation_resource_yields(nation));
+    session.rebuild_nation_resource_yields(nation);
 }
 
 fn render_transport(
-    session: Res<GameSession>,
+    session: Res<GameState>,
     scene: Single<Ref<generated::Transport2014>>,
     gauges: Query<&TransportGaugeParts>,
     mut commands: Commands,
@@ -166,7 +165,7 @@ fn render_transport(
         money,
     } in allocation_rows(&scene)
     {
-        let status = session.game().transport_row_status(nation, allocation);
+        let status = session.transport_row_status(nation, allocation);
         let gauge = gauges.get(row.node).expect("transport row gauge");
         let limit = gauge.limit.zip(status.limit());
         // A step only reallocates current yields. Supply, requirements and
@@ -216,7 +215,7 @@ fn render_transport(
             color(entity, status.allocated >= limit);
         }
     }
-    let capacities = session.game().nations().major(nation).economy.capacities;
+    let capacities = session.nations().major(nation).economy.capacities;
     let current = capacities.reserved_transport;
     let total = capacities.transport;
     let gauge = gauges
@@ -364,7 +363,7 @@ mod tests {
         app.update();
         let scene = crate::ui::test_support::scene::<generated::Transport2014>(app.world_mut());
         let rows = allocation_rows(&scene);
-        let session = app.world().resource::<GameSession>();
+        let session = app.world().resource::<GameState>();
         let nation = session.active_major_nation();
         let (
             AllocationRow {
@@ -373,12 +372,7 @@ mod tests {
             old,
         ) = rows
             .into_iter()
-            .map(|row| {
-                (
-                    row,
-                    session.game().transport_row_status(nation, row.allocation),
-                )
-            })
+            .map(|row| (row, session.transport_row_status(nation, row.allocation)))
             .find(|(_, status)| status.can_decrease() || status.can_increase())
             .expect("fixture has an adjustable allocation");
         let idle = rows
@@ -415,10 +409,10 @@ mod tests {
         app.world_mut().trigger(Step { entity });
         app.update();
 
-        let session = app.world().resource::<GameSession>();
-        let status = session.game().transport_row_status(nation, allocation);
+        let session = app.world().resource::<GameState>();
+        let status = session.transport_row_status(nation, allocation);
         assert_ne!(status.allocated, old.allocated);
-        let caps = session.game().nations().major(nation).economy.capacities;
+        let caps = session.nations().major(nation).economy.capacities;
         for (node, caption, current, total) in [
             (row.node, row.text, status.allocated, status.available),
             (

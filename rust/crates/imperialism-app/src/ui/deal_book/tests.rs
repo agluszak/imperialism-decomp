@@ -1,5 +1,6 @@
 use super::*;
 use bevy::ecs::system::RunSystemOnce;
+use imperialism_core::GameState;
 
 fn controls(history: [Entity; 2], previous: Entity, next: Entity) -> DealBookControls {
     DealBookControls {

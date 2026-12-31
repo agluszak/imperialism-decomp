@@ -256,7 +256,7 @@ impl GreatPowerState {
         self.item_potentials[resource] = value.min(self.capacities.trade_offer);
     }
 
-    pub(crate) fn remember_trade_bids(&mut self) {
+    pub fn remember_trade_bids(&mut self) {
         self.remembered_trade_offers_by_resource
             .clone_from(&self.item_potentials);
     }

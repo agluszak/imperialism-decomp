@@ -4,7 +4,7 @@ use super::hover_help::{HoverHelpText, bind_hover_help_texts};
 use super::input::{ScreenAction, bind_screen_action, screen_control_accepts_input};
 use super::query_floater::bind_query_floater_control;
 use super::random_setup::{COUNTRY_NAME_MAX_CHARS, NationNameMode};
-use super::session::{GameSession, menu_destination};
+use super::session::menu_destination;
 use super::widgets::RetailTwoPicSliderParts;
 use crate::AppState;
 use crate::media::RetailAudioAssets;
@@ -15,6 +15,7 @@ use bevy::ui_widgets::{
 };
 use enum_map::{Enum, EnumMap};
 use imperialism_core::Difficulty;
+use imperialism_core::GameState;
 use imperialism_formats::{SavedSettings, SoundId};
 use std::fmt::Write;
 use std::path::Path;
@@ -408,7 +409,7 @@ fn on_preferences_activate(
     checked: Query<(), With<Checked>>,
     values: Query<&SliderValue>,
     mut prefs: ResMut<GamePreferences>,
-    session: Option<Res<GameSession>>,
+    session: Option<Res<GameState>>,
     directory: Res<SaveDirectory>,
     mut next_state: ResMut<NextState<AppState>>,
 ) {

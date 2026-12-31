@@ -1,11 +1,10 @@
-use super::GameSession;
 use super::RetailUiAssets;
 use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_management_nav};
 use super::generated::{self, TradeCluster};
 use super::input::{ScreenAction, bind_screen_action};
 use super::retail::absolute_node;
-use super::session::{GameActions, game_or_view_changed};
+use super::session::game_or_view_changed;
 use super::widgets::amount_bar::{
     AmountBarClick, amount_bar_x_from_normalized, bind_amount_bar_click,
     trade_amount_bar_click_value, trade_amount_bar_geometry,
@@ -78,8 +77,8 @@ impl Plugin for TradePlugin {
     }
 }
 
-fn enter_trade_screen(mut commands: Commands, session: Res<GameSession>) {
-    let root = if session.game().technology().advanced_production_unlocked() {
+fn enter_trade_screen(mut commands: Commands, session: Res<GameState>) {
+    let root = if session.technology().advanced_production_unlocked() {
         commands.spawn_scene(generated::trade_2010()).id()
     } else {
         commands.spawn_scene(generated::trade_2009()).id()
@@ -91,7 +90,7 @@ fn bind_trade_screen(
     mut commands: Commands,
     scene: Single<(Entity, &generated::Trade2009), Added<generated::Trade2009>>,
     amount_bars: Query<&AmountBarParts>,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     mut assets: RetailUiAssets,
 ) {
     let (root, scene) = *scene;
@@ -110,7 +109,7 @@ fn bind_trade_screen(
 
     // Editing orders leaves cargo capacity, stock, prices and supply needs
     // fixed until we leave the board. Bind those displays once.
-    let board = session.game().trade_board(session.active_major_nation());
+    let board = session.trade_board(session.active_major_nation());
     let capacity = board.capacity;
     let geometry = trade_amount_bar_geometry(capacity);
     commands
@@ -172,19 +171,19 @@ fn bind_trade_screen(
     });
 }
 
-fn open_trade(mut session: ResMut<GameSession>) {
+fn open_trade(mut session: ResMut<GameState>) {
     let nation = session.active_major_nation();
-    session.act(|player| player.open_trade_board(nation));
+    session.open_trade_board(nation);
 }
 
-fn close_trade(mut session: ResMut<GameSession>) {
+fn close_trade(mut session: ResMut<GameState>) {
     let nation = session.active_major_nation();
-    session.act(|player| player.remember_trade_bids(nation));
+    session.remember_trade_bids(nation);
 }
 
-fn edit_order(session: &mut ResMut<GameSession>, commodity: TradeCommodity, edit: TradeOrderEdit) {
+fn edit_order(session: &mut ResMut<GameState>, commodity: TradeCommodity, edit: TradeOrderEdit) {
     let nation = session.active_major_nation();
-    let _ = session.act(|player| player.edit_trade_order(nation, commodity, edit));
+    let _ = session.edit_trade_order(nation, commodity, edit);
 }
 
 fn bind_trade_row(
@@ -199,13 +198,13 @@ fn bind_trade_row(
     bind_trade_card(commands, row.offr, commodity, TradeCardKind::Offer);
 
     bind_step_pair(commands, [row.left, row.rght], move |delta| {
-        move |_: On<ScreenAction>, mut session: ResMut<GameSession>| {
+        move |_: On<ScreenAction>, mut session: ResMut<GameState>| {
             edit_order(&mut session, commodity, TradeOrderEdit::StepOffer(delta));
         }
     });
 
     let geometry = trade_amount_bar_geometry(capacity);
-    let on_gauge_click = move |click: On<AmountBarClick>, mut session: ResMut<GameSession>| {
+    let on_gauge_click = move |click: On<AmountBarClick>, mut session: ResMut<GameState>| {
         let x = amount_bar_x_from_normalized(geometry, click.x);
         let quantity = trade_amount_bar_click_value(geometry, x);
         edit_order(
@@ -241,7 +240,7 @@ fn spawn_trade_row_text(
 }
 
 fn render_trade(
-    session: Res<GameSession>,
+    session: Res<GameState>,
     board_view: Single<(&generated::Trade2009, &TradeCards)>,
     amount_bars: Query<&AmountBarParts>,
     mut texts: Query<&mut Text>,
@@ -250,7 +249,7 @@ fn render_trade(
     mut visibility: Query<&mut Visibility>,
 ) {
     let (scene, cards) = *board_view;
-    let board = session.game().trade_board(session.active_major_nation());
+    let board = session.trade_board(session.active_major_nation());
     let capacity = board.capacity;
     let geometry = trade_amount_bar_geometry(capacity);
     let mut show = |entity, visible| {
@@ -368,7 +367,7 @@ fn bind_trade_card(
         // TTradeOrderPicture::DoMouseCommand uses this wave for both tabs.
         ButtonClickSound(SoundId::new(0x4269)),
     ));
-    let toggle = move |_: On<ScreenAction>, mut session: ResMut<GameSession>| {
+    let toggle = move |_: On<ScreenAction>, mut session: ResMut<GameState>| {
         edit_order(&mut session, commodity, edit);
     };
     bind_screen_action(commands, entity, toggle);
@@ -395,13 +394,12 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .init_resource::<NextState<AppState>>();
         enable_visibility(&mut app);
-        let mut session = GameSession::new(beginning_of_game());
+        let mut session = beginning_of_game();
         let nation = session.active_major_nation();
         // Exercise an unlocked commodity so a core technology check cannot mask an input bug.
         let commodity = TradeCommodity::Timber;
-        session.edit(|game| game.refresh_merchant_capacity(nation));
-        let _ = session
-            .edit(|game| game.set_player_trade_order(nation, commodity, PlayerTradeOrder::None));
+        session.refresh_merchant_capacity(nation);
+        let _ = session.set_player_trade_order(nation, commodity, PlayerTradeOrder::None);
         app.insert_resource(session);
 
         let world = app.world_mut();
@@ -414,8 +412,7 @@ mod tests {
 
         let order = |app: &App| {
             app.world()
-                .resource::<GameSession>()
-                .game()
+                .resource::<GameState>()
                 .player_trade_order(nation, commodity)
         };
         assert!(!app.world().get::<InheritedVisibility>(card).unwrap().get());
@@ -504,15 +501,13 @@ mod tests {
                 let mut next = world.resource_mut::<NextState<AppState>>();
                 assert!(matches!(*next, NextState::Pending(AppState::Transport)));
                 *next = NextState::Unchanged;
-                let mut session = world.resource_mut::<GameSession>();
+                let mut session = world.resource_mut::<GameState>();
                 assert_eq!(
-                    session.game().player_trade_order(nation, commodity),
+                    session.player_trade_order(nation, commodity),
                     expected,
                     "key: {by_key}, bid first: {bid_first}"
                 );
-                let _ = session.edit(|game| {
-                    game.set_player_trade_order(nation, commodity, PlayerTradeOrder::None)
-                });
+                let _ = session.set_player_trade_order(nation, commodity, PlayerTradeOrder::None);
             }
         }
         Ok(())
@@ -634,15 +629,12 @@ mod tests {
             )
         };
         let before = last_changed(app.world());
-        // A held arrow can repeat at the sale ceiling. It must leave the
-        // change tick untouched, even when the button itself is enabled.
-        let tick = app.world().resource_ref::<GameSession>().last_changed();
+        // A held arrow can repeat at the sale ceiling. It must leave
+        // the game alone, even when the button itself is enabled.
+        let game = app.world().resource::<GameState>().clone();
         app.world_mut().trigger(Step { entity: sale.rght });
         app.update();
-        assert_eq!(
-            app.world().resource_ref::<GameSession>().last_changed(),
-            tick
-        );
+        assert!(*app.world().resource::<GameState>() == game);
         app.world_mut().trigger(Step { entity: sale.left });
         app.update();
         assert_eq!(
@@ -666,13 +658,10 @@ mod tests {
             app.world_mut().flush();
         }
         // The fifth click arrives before the renderer hides the idle tabs.
-        let tick = app.world().resource_ref::<GameSession>().last_changed();
+        let game = app.world().resource::<GameState>().clone();
         app.world_mut().trigger(Activate { entity: idle.card });
         app.update();
-        assert_eq!(
-            app.world().resource_ref::<GameSession>().last_changed(),
-            tick
-        );
+        assert!(*app.world().resource::<GameState>() == game);
         assert_eq!(
             app.world().get::<Visibility>(idle.card),
             Some(&Visibility::Hidden)

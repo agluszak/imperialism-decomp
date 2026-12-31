@@ -27,9 +27,8 @@ struct CityItemOrderResult {
 }
 
 fn set_item_order(state: &mut GameState, case: CityItemOrderCase) -> CityItemOrderResult {
-    let (result, _) = state.act(|player| {
-        player.set_city_order_quantity(case.nation, CityOrderId::Item(case.output), case.quantity)
-    });
+    let result =
+        state.set_city_order_quantity(case.nation, CityOrderId::Item(case.output), case.quantity);
     let order = &state.city(case.nation).orders.items[case.output];
     CityItemOrderResult {
         applied: u8::from(result.is_ok()),

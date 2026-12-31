@@ -6,14 +6,13 @@ use super::hover_help::HoverHelpText;
 use super::input::{ScreenAction, bind_screen_action};
 use super::retail::palette::major_nation_palette;
 use super::retail::{RetailBaseline, RetailUiAssets};
-use super::session::GameSession;
 use super::widgets::RetailPictureSwap;
 use crate::{AppState, media::RetailAudioAssets};
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 #[cfg(test)]
 use bevy::ui_widgets::Activate;
-use imperialism_core::{MajorNationTable, StatusMetric};
+use imperialism_core::{GameState, MajorNationTable, StatusMetric};
 use imperialism_formats::{PictureId, RetailTextStylePreset, SoundId};
 
 #[derive(Component)]
@@ -47,7 +46,7 @@ fn bind(
     mut commands: Commands,
     scene: Single<(Entity, &generated::Linger4300), Added<generated::Linger4300>>,
     mut assets: RetailUiAssets,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     mut images: Query<&mut ImageNode>,
 ) {
     let (root, scene) = *scene;
@@ -101,7 +100,7 @@ fn bind(
             .insert((StatusTab(metric), HoverHelpText(caption)));
         bind_screen_action(&mut commands, entity, select_tab);
     }
-    let rows = spawn_rows(&mut commands, &mut assets, main, session.game(), foreground);
+    let rows = spawn_rows(&mut commands, &mut assets, main, &session, foreground);
     commands.entity(root).insert(StatusChart {
         selected,
         title,
@@ -189,7 +188,7 @@ fn select_tab(
     mut images: Query<&mut ImageNode>,
     mut texts: Query<&mut Text>,
     mut nodes: Query<&mut Node>,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     mut audio: RetailAudioAssets,
     mut commands: Commands,
 ) {
@@ -201,7 +200,7 @@ fn select_tab(
     chart.selected = activate.entity;
     images.get_mut(chart.selected).unwrap().color = Color::WHITE;
     texts.get_mut(chart.title).unwrap().0.clone_from(&caption.0);
-    for (rank, (id, value)) in session.game().status_chart(tab.0).into_iter().enumerate() {
+    for (rank, (id, value)) in session.status_chart(tab.0).into_iter().enumerate() {
         let row = chart.rows[id].as_ref().expect("eligible nation has a row");
         let mut node = nodes.get_mut(row.root).unwrap();
         let top = px(row_top(rank));
@@ -228,8 +227,8 @@ fn at(x: i32, y: i32) -> Node {
     }
 }
 
-fn close(_: On<ScreenAction>, session: Res<GameSession>, mut next: ResMut<NextState<AppState>>) {
-    next.set(super::session::player_map(session.game()).unwrap_or(AppState::StrategicMap));
+fn close(_: On<ScreenAction>, session: Res<GameState>, mut next: ResMut<NextState<AppState>>) {
+    next.set(super::session::player_map(&session).unwrap_or(AppState::StrategicMap));
 }
 
 #[cfg(test)]
@@ -311,7 +310,7 @@ mod tests {
             app.world().resource::<State<AppState>>().get(),
             &AppState::StrategicMap
         );
-        assert_eq!(*app.world().resource::<GameSession>().game(), game);
+        assert_eq!(*app.world().resource::<GameState>(), game);
         Ok(())
     }
 }

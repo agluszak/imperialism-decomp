@@ -5,6 +5,7 @@ use super::{MapSelection, StrategicView};
 use super::{StrategicTerrainArt, compose_strategic_tile};
 use crate::AppState;
 use crate::media::RetailAudioAssets;
+use crate::ui::generated;
 use crate::ui::input::{ScreenAction, bind_screen_action, screen_accepts_input};
 use crate::ui::retail::palette::view_mgr_color;
 use crate::ui::retail::raster::IndexedRasterExt;
@@ -14,7 +15,6 @@ use crate::ui::window::{
     CaptionedWindowParts, bind_captioned_close, bind_modal_keys, dismiss_on_activate, open_dialog,
     set_window_position,
 };
-use crate::ui::{GameSession, generated};
 use bevy::prelude::*;
 use bevy::ui_widgets::Button;
 use imperialism_core::*;
@@ -56,11 +56,11 @@ pub(super) fn register(app: &mut App) {
 fn inspect_tile(
     event: On<InspectTile>,
     mut commands: Commands,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     windows: Query<Entity, With<TerrainHelp>>,
 ) {
     let tile = event.0;
-    let game = session.game();
+    let game = &*session;
     if game.map().pending_river_mouth_tile == Some(tile) {
         open_dialog(
             &mut commands,
@@ -260,7 +260,7 @@ fn render_terrain(
     window: Single<(Entity, &TerrainHelp, &mut SelectedTopic), Changed<TerrainHelp>>,
     scenes: SceneParts<generated::Linger3005>,
     art: Res<StrategicTerrainArt>,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     camera: Res<StrategicView>,
     selection: Single<&MapSelection>,
     mut assets: RetailUiAssets,
@@ -268,7 +268,7 @@ fn render_terrain(
 ) {
     let (root, help, mut selected) = window.into_inner();
     let scene = scenes.of(root);
-    let game = session.game();
+    let game = &*session;
     // A new tile always refreshes the description, even if topic zero was selected.
     selected.0 = 0;
     for (index, entity) in topic_buttons(scene).into_iter().enumerate() {

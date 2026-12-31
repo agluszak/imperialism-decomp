@@ -3,7 +3,7 @@ use bevy::ecs::system::RunSystemOnce;
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Activate;
 use imperialism_core::{
-    GameStateParts, MajorNationId, ManagementScreen, MinorNationId, Nations, PhaseCode,
+    GameState, GameStateParts, MajorNationId, ManagementScreen, MinorNationId, Nations, PhaseCode,
     ResourceKind, TileId, TurnContinuation, TurnStartEvent, TurnState,
 };
 use indexmap::IndexMap;
@@ -239,12 +239,12 @@ fn land_sales_cross_the_newspaper_boundary_once_and_center_each_tile() -> anyhow
             app.world().resource::<State<AppState>>().get(),
             &AppState::StrategicMap
         );
-        let session = app.world().resource::<GameSession>();
-        assert_eq!(session.game().pending_land_sales().count(), 0);
+        let session = app.world().resource::<GameState>();
+        assert_eq!(session.pending_land_sales().count(), 0);
         let map = app.world().resource::<StrategicView>();
         assert_eq!(
-            map.detailed_origin(session.game()),
-            session.game().map().viewport_origin_centered_on(sale.tile)
+            map.detailed_origin(session),
+            session.map().viewport_origin_centered_on(sale.tile)
         );
         assert!(body_text(&mut app).contains(&buyer_name));
         dismiss(&mut app);
@@ -307,8 +307,7 @@ fn city_visits_show_the_named_rival_once_per_turn() -> anyhow::Result<()> {
     app.update();
     assert!(
         app.world()
-            .resource::<GameSession>()
-            .game()
+            .resource::<GameState>()
             .turn()
             .visited(ManagementScreen::City)
     );
@@ -330,8 +329,7 @@ fn city_visits_show_the_named_rival_once_per_turn() -> anyhow::Result<()> {
     }
     assert!(
         app.world()
-            .resource::<GameSession>()
-            .game()
+            .resource::<GameState>()
             .turn()
             .visited(ManagementScreen::Trade)
     );
@@ -388,7 +386,7 @@ fn production_waits_for_earlier_modal_and_award_then_dismisses_once() -> anyhow:
     app.world_mut().trigger(Activate { entity: okay });
     app.update();
     assert_eq!(modals.iter(app.world()).count(), 0);
-    assert_eq!(*app.world().resource::<GameSession>().game(), game);
+    assert_eq!(*app.world().resource::<GameState>(), game);
     Ok(())
 }
 
@@ -431,12 +429,12 @@ fn cycling_a_finished_engineer_waits_for_the_map_and_shows_the_third_rail_tip_on
     app.world_mut().spawn(MapSelection::default());
     app.world_mut()
         .run_system_once(
-            move |mut session: ResMut<GameSession>,
+            move |mut session: ResMut<GameState>,
                   mut map: MapInteraction,
                   mut commands: Commands| {
-                let cycle = session.edit(|game| game.enter_terrain_map());
-                map.show_cycle(session.game(), &mut commands, cycle);
-                assert_eq!(session.edit(|game| game.enter_terrain_map()).1, None);
+                let cycle = session.enter_terrain_map();
+                map.show_cycle(&session, &mut commands, cycle);
+                assert_eq!(session.enter_terrain_map().1, None);
             },
         )
         .unwrap();
@@ -530,8 +528,7 @@ fn concurrent_map_notices_stay_in_order_without_replacing_each_other() -> anyhow
     let body = body_text(&mut app);
     let buyer = app
         .world()
-        .resource::<GameSession>()
-        .game()
+        .resource::<GameState>()
         .nations()
         .display_name(MajorNationId::new(0).nation())
         .unwrap();

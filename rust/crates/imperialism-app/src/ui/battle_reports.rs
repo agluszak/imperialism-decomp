@@ -7,7 +7,7 @@ use super::retail::raster::IndexedRasterExt;
 use super::retail::resources::{SHIP_ROSTER_ATLAS, ShipTypeRetailResources};
 use super::retail::{RetailTextAssets, SceneParts, absolute_node};
 use super::satellite_preview::nation_owner_palette;
-use super::session::{GameActions, GameSession, TurnResponse};
+use super::session::TurnResponse;
 use super::widgets::{bind_paged_rows, set_control_visible};
 use super::window::{bind_dialog_choice, bind_modal_keys, open_dialog};
 use crate::{AppState, RetailAssetsResource};
@@ -65,7 +65,7 @@ impl Plugin for BattleReportPlugin {
                 super::diplomacy_map::layout_diplomacy_nation_label_entities,
                 blink_selected_battle_report_marker,
             )
-                .run_if(in_state(AppState::BattleReport).and_then(resource_exists::<GameSession>)),
+                .run_if(in_state(AppState::BattleReport).and_then(resource_exists::<GameState>)),
         );
     }
 }
@@ -77,17 +77,12 @@ fn spawn_battle_report(mut commands: Commands) {
         .insert(DespawnOnExit(AppState::BattleReport));
 }
 
-fn prepare_battle_report(
-    mut session: ResMut<GameSession>,
-    assets: super::retail::RetailTextAssets,
-) {
-    session.act(|player| player.remember_overlay_anchors());
+fn prepare_battle_report(mut session: ResMut<GameState>, assets: super::retail::RetailTextAssets) {
+    session.remember_overlay_anchors();
     // Every surviving player with reports visits this screen before the
     // newspaper autosave. Reopening the book preserves the original captions.
-    session.act(|player| {
-        player.capture_battle_report_captions(|game, report, side| {
-            generate_battle_report_caption(&assets, game, report, side)
-        })
+    session.capture_battle_report_captions(|game, report, side| {
+        generate_battle_report_caption(&assets, game, report, side)
     });
 }
 
@@ -95,11 +90,11 @@ fn bind_battle_report(
     mut commands: Commands,
     scene: Single<(Entity, &generated::Diplo1351), Added<generated::Diplo1351>>,
     mut assets: super::RetailUiAssets,
-    session: Res<GameSession>,
+    session: Res<GameState>,
 ) {
     let (root, scene) = *scene;
     let main = scene.main;
-    spawn_battle_report_map(&mut commands, &mut assets, main, session.game());
+    spawn_battle_report_map(&mut commands, &mut assets, main, &session);
     let okay = scene.okay;
     let query = scene.quer;
     commands.entity(query).remove::<InteractionDisabled>();
@@ -112,7 +107,7 @@ fn bind_battle_report(
     );
     bind_modal_keys(&mut commands, root, Some(okay), None);
     bind_screen_action(&mut commands, scene.info, on_battle_report_detail);
-    let last = session.game().battle_reports().len().saturating_sub(1);
+    let last = session.battle_reports().len().saturating_sub(1);
     for (entity, is_previous) in [(scene.prev, true), (scene.next, false)] {
         bind_screen_action(
             &mut commands,
@@ -143,14 +138,14 @@ fn captured_caption(side: &BattleReportSide) -> &BattleReportCaption {
 /// Projects the selected report's text, flags, and step/info visibility.
 fn render_battle_report(
     mut commands: Commands,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     screen: Single<(&generated::Diplo1351, &BattleReportView), Changed<BattleReportView>>,
     mut assets: super::RetailUiAssets,
     mut texts: Query<&mut Text>,
     mut flags: Query<&mut ImageNode>,
 ) {
     let (scene, view) = *screen;
-    let reports = session.game().battle_reports();
+    let reports = session.battle_reports();
     let Some(report) = reports.get(view.selected) else {
         for entity in [
             scene.resu, scene.loca, scene.fadm, scene.eadm, scene.fshp, scene.eshp,
@@ -168,11 +163,11 @@ fn render_battle_report(
     let mut set_text = |entity, value| {
         texts.get_mut(entity).expect("bound battle-report text").0 = value;
     };
-    let (group, index) = battle_report_result_string_index(session.game(), report);
+    let (group, index) = battle_report_result_string_index(&session, report);
     set_text(scene.resu, assets.get_string(group, index));
     set_text(
         scene.loca,
-        battle_report_location_text(&assets, session.game(), report.kind),
+        battle_report_location_text(&assets, &session, report.kind),
     );
     for (name, overlay, flag, slot) in [
         (scene.fadm, scene.fshp, scene.fflg, participant),
@@ -189,7 +184,7 @@ fn render_battle_report(
     for (entity, visible) in [
         (scene.prev, view.selected != 0),
         (scene.next, view.selected + 1 < count),
-        (scene.info, view.has_details(session.game())),
+        (scene.info, view.has_details(&session)),
     ] {
         set_control_visible(&mut commands, entity, visible);
     }

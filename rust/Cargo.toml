@@ -40,6 +40,8 @@ bevy = { version = "0.20.1", default-features = false, features = [
     "dynamic_linking",
     "debug"
 ] }
+# The simulation needs only the ECS. Keep the version in step with Bevy.
+bevy_ecs = { version = "0.20.1", default-features = false, features = ["std"] }
 clap = { version = "4", features = ["derive"] }
 enum-map = { version = "3", features = ["serde"] }
 indexmap = { version = "2", features = ["serde"] }

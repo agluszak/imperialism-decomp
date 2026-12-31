@@ -1,4 +1,5 @@
 use super::*;
+use imperialism_core::GameState;
 
 const MAP_LEFT: f32 = 49.0;
 const MAP_TOP: f32 = 45.0;

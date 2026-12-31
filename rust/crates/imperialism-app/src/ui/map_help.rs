@@ -3,11 +3,11 @@ use super::input::{ScreenAction, bind_screen_action};
 use super::retail::SceneParts;
 use super::session::Briefings;
 use super::window::CaptionedWindowParts;
-use super::{GamePreferences, GameSession, RetailUiAssets};
+use super::{GamePreferences, RetailUiAssets};
 use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
 use bevy::ui_widgets::Button as UiButton;
-use imperialism_core::{CouncilStage, MajorNationId};
+use imperialism_core::{CouncilStage, GameState, MajorNationId};
 use imperialism_formats::{HelpIndex, HelpSet, PictureId, RetailTextStylePreset};
 
 const LINK_BLUE: Color = Color::srgb(0.05, 0.08, 0.65);
@@ -112,14 +112,14 @@ impl HelpRequest {
 fn queue_automatic_help(
     mut commands: Commands,
     state: Res<State<AppState>>,
-    session: Option<Res<GameSession>>,
+    session: Option<Res<GameState>>,
     preferences: Res<GamePreferences>,
     mut briefings: ResMut<Briefings>,
 ) {
     let (Some(session), Some(context)) = (session, briefing_event(*state.get())) else {
         return;
     };
-    let turn = session.game().turn();
+    let turn = session.turn();
     if preferences.automatic_help()
         && turn.turn_cooldown_defer_counter < 1
         && let Some(set) = briefings.0.automatic(context, turn.economic_turn)
@@ -133,14 +133,14 @@ fn open_help(
     mut commands: Commands,
     request: Res<HelpRequest>,
     state: Res<State<AppState>>,
-    session: Option<Res<GameSession>>,
+    session: Option<Res<GameState>>,
     mut briefings: ResMut<Briefings>,
     mut views: Query<&mut MapHelpView>,
 ) {
     commands.remove_resource::<HelpRequest>();
     let turn = session
         .as_ref()
-        .map_or(0, |session| session.game().turn().economic_turn);
+        .map_or(0, |session| session.turn().economic_turn);
     let Some(set) = request.select(*state.get(), &briefings.0, turn) else {
         return;
     };
@@ -149,7 +149,7 @@ fn open_help(
     {
         briefings
             .0
-            .mark_shown(set.group, session.game().turn().active_nation);
+            .mark_shown(set.group, session.turn().active_nation);
     }
     if let Ok(mut view) = views.single_mut() {
         view.set = set;
@@ -168,7 +168,7 @@ fn bind_help(
     captioned_parts: Query<&CaptionedWindowParts>,
     scenes: SceneParts<generated::Linger3000>,
     mut assets: RetailUiAssets,
-    session: Option<Res<GameSession>>,
+    session: Option<Res<GameState>>,
 ) {
     let scene = scenes.of(root);
     if let Ok(parts) = captioned_parts.get(root) {
@@ -178,9 +178,7 @@ fn bind_help(
     // for the picture and minister title. The context ID only picks the set.
     let book = help_book(
         *state.get(),
-        session
-            .as_ref()
-            .and_then(|session| session.game().council_stage()),
+        session.as_ref().and_then(|session| session.council_stage()),
     );
     commands.entity(scene.dlog).insert(ImageNode::new(
         assets.picture(PictureId::new(3000 + book as i16)),
@@ -188,7 +186,7 @@ fn bind_help(
     let coat = scene.coat;
     if let Some(player) = session
         .as_ref()
-        .and_then(|session| MajorNationId::from_nation(session.game().turn().active_nation))
+        .and_then(|session| MajorNationId::from_nation(session.turn().active_nation))
     {
         commands.entity(coat).insert(ImageNode::new(
             assets.picture(PictureId::new(9500 + i16::from(player.get()))),

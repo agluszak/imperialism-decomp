@@ -1,4 +1,5 @@
 use super::*;
+use imperialism_core::GameState;
 
 const FLAG_ATLAS: PictureId = PictureId::new(0x21fb);
 const PAGE_WIDTH: f32 = 240.0;

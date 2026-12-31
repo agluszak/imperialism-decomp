@@ -46,11 +46,11 @@ fn vote_appearance(
 pub(super) fn update_council_vote_flags(
     In(tier): In<Option<i16>>,
     mut commands: Commands,
-    session: Res<super::GameSession>,
+    session: Res<GameState>,
     mut flags: Query<(Entity, &BallotFlag, &mut Visibility, &mut ImageNode)>,
 ) {
     let Some(current) = tier else { return };
-    let ballot = session.game().diplomacy();
+    let ballot = session.diplomacy();
     for (entity, flag, mut visibility, image) in &mut flags {
         let tier = ballot.council_vote_tiers[flag.0];
         if tier.is_some_and(|tier| tier > current) {

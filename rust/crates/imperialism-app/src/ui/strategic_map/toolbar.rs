@@ -5,12 +5,12 @@ use super::MapSelection;
 use super::army_toolbar::{ArmyToolbarView, bind_army_toolbar};
 use super::civilian_toolbar::{CivilianToolbarView, bind_civilian_toolbar};
 use super::navy_toolbar::{NavyToolbarView, bind_navy_toolbar};
-use crate::ui::GameSession;
 use crate::ui::generated;
 use crate::ui::retail::RetailUiAssets;
 use crate::ui::widgets::{NumberedArrowParts, PlacardParts};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use imperialism_core::GameState;
 use imperialism_core::StrategicSelection;
 use imperialism_formats::PictureId;
 
@@ -40,7 +40,7 @@ pub(super) fn bind_toolbars(
 
 pub(super) fn sync_toolbars(
     mut commands: Commands,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     toolbar: Single<(&MapSelection, &mut MapToolbars)>,
     mut pages: Query<&mut Node>,
     mut widgets: ToolbarWidgets,
@@ -50,7 +50,7 @@ pub(super) fn sync_toolbars(
         StrategicSelection::Civilian(unit) => {
             views
                 .civilian
-                .render(&mut commands, &mut widgets, session.game(), unit);
+                .render(&mut commands, &mut widgets, &session, unit);
             Some(views.civilian.page)
         }
         StrategicSelection::Army(province) => {
@@ -61,7 +61,7 @@ pub(super) fn sync_toolbars(
             views.navy.render(
                 &mut commands,
                 &mut widgets,
-                session.game(),
+                &session,
                 selection.navy_force(),
             );
             Some(views.navy.page)
@@ -186,12 +186,12 @@ mod tests {
         let camera = *world.resource::<StrategicView>();
         let selection = world.get::<MapSelection>(root).unwrap().0;
         assert!(selection.civilian().is_some());
-        let tick = world.resource_ref::<GameSession>().last_changed();
+        let before = world.resource::<GameState>().clone();
 
         // A hidden navy button cannot cycle the civilian, even on direct activation.
         world.trigger(Activate { entity: next_fleet });
         world.flush();
-        assert_eq!(world.resource_ref::<GameSession>().last_changed(), tick);
+        assert!(*world.resource::<GameState>() == before);
 
         // A queued alert owns input before its dialog appears.
         crate::ui::turn_messages::queue_alerts(&mut world.commands(), vec![TurnAlert::Starvation]);
@@ -200,7 +200,7 @@ mod tests {
             world.trigger(Activate { entity });
             world.flush();
         }
-        assert_eq!(world.resource_ref::<GameSession>().last_changed(), tick);
+        assert!(*world.resource::<GameState>() == before);
         assert_eq!(world.get::<MapSelection>(root).unwrap().0, selection);
         assert_eq!(*world.resource::<StrategicView>(), camera);
 
@@ -251,7 +251,7 @@ mod tests {
         let items = |app: &App| app.world().get::<Children>(legend).unwrap().to_vec();
         let initial_items = items(&app);
         assert!(!initial_items.is_empty());
-        app.world_mut().resource_mut::<GameSession>().set_changed();
+        app.world_mut().resource_mut::<GameState>().set_changed();
         app.update();
         assert_eq!(
             items(&app),
@@ -261,12 +261,11 @@ mod tests {
         for zoom in [false, true] {
             app.world_mut()
                 .run_system_once(
-                    move |mut map: ResMut<super::super::StrategicView>,
-                          session: Res<GameSession>| {
+                    move |mut map: ResMut<super::super::StrategicView>, session: Res<GameState>| {
                         if zoom {
-                            map.toggle_zoom(session.game());
+                            map.toggle_zoom(&session);
                         } else {
-                            map.scroll(session.game(), MapEdges::RIGHT);
+                            map.scroll(&session, MapEdges::RIGHT);
                         }
                     },
                 )

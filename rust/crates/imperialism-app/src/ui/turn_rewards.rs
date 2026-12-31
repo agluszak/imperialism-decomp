@@ -3,7 +3,6 @@
 use super::generated;
 use super::linger::{Minister, insert_linger_text};
 use super::retail::{RetailUiAssets, SceneParts};
-use super::session::GameSession;
 use super::window::{bind_modal_keys, dismiss_on_activate, open_dialog};
 use crate::{AppState, media::RetailAudioAssets};
 use bevy::prelude::*;
@@ -26,7 +25,7 @@ fn bind(
     scenes: SceneParts<generated::Minister9480>,
     mut assets: RetailUiAssets,
     mut audio: RetailAudioAssets,
-    session: Res<GameSession>,
+    session: Res<GameState>,
 ) {
     let scene = scenes.of(root);
     let okay = scene.okay;
@@ -44,7 +43,7 @@ fn bind(
             .entity(control)
             .insert(ImageNode::new(assets.picture(PictureId::new(id))));
     }
-    let body = reward_text(reward, &assets, session.game());
+    let body = reward_text(reward, &assets, &session);
     insert_linger_text(&mut commands, &assets, scene.info, body, 0);
     audio.play(&mut commands, sound);
 }
@@ -183,7 +182,7 @@ mod tests {
         }
         app.update();
         assert_eq!(notices.iter(app.world()).count(), 0);
-        assert_eq!(*app.world().resource::<GameSession>().game(), game);
+        assert_eq!(*app.world().resource::<GameState>(), game);
         Ok(())
     }
 }

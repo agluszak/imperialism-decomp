@@ -3,12 +3,13 @@ use super::generated;
 use super::input::{ScreenAction, bind_screen_action};
 use super::retail::resources::TechnologyRetailResources;
 use super::retail::{RetailTextAssets, RetailUiAssets};
-use super::session::{GameSession, TurnResponse, next_prompt};
+use super::session::{TurnResponse, next_prompt};
 use crate::AppState;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 #[cfg(test)]
 use bevy::ui_widgets::Activate;
+use imperialism_core::GameState;
 
 pub(crate) struct TechnologyAdvancePlugin;
 
@@ -34,7 +35,7 @@ fn spawn_technology_advance(mut commands: Commands) {
     let root = commands.spawn_scene(generated::tech_2200()).id();
     commands
         .entity(root)
-        .insert((DespawnOnExit(AppState::TechnologyAdvance),));
+        .insert(DespawnOnExit(AppState::TechnologyAdvance));
 }
 
 fn bind_technology_advance(
@@ -50,14 +51,13 @@ fn bind_technology_advance(
 }
 
 fn render_technology_advance(
-    session: Res<GameSession>,
+    session: Res<GameState>,
     scene: Single<&generated::Tech2200>,
     mut assets: RetailUiAssets,
     mut pictures: Query<&mut ImageNode>,
     mut texts: Query<&mut Text>,
 ) {
     let tech = session
-        .game()
         .current_technology_report()
         .expect("technology report continuation");
     let picture = assets.picture(tech.status_picture());
@@ -105,7 +105,7 @@ mod tests {
         let modal = app.world_mut().spawn(crate::ui::window::ModalWindow).id();
         app.world_mut().trigger(Activate { entity: end });
         app.update();
-        assert!(*app.world().resource::<GameSession>().game() == expected);
+        assert!(*app.world().resource::<GameState>() == expected);
         app.world_mut().despawn(modal);
         for next in [Some(Technology::CottonGin), None] {
             let current = expected.current_technology_report().unwrap();
@@ -122,7 +122,7 @@ mod tests {
                 app.world_mut().trigger(Activate { entity: end });
             }
             app.world_mut().flush();
-            assert_eq!(*app.world().resource::<GameSession>().game(), expected);
+            assert_eq!(*app.world().resource::<GameState>(), expected);
             app.update();
         }
         Ok(())

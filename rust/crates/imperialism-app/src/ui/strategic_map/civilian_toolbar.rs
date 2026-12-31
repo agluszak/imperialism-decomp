@@ -5,11 +5,9 @@ use super::super::retail::{RetailTextAssets, RetailUiAssets, absolute_node};
 use super::map_modals::{spawn_civilian_disband, spawn_civilian_roster};
 use super::toolbar::ToolbarWidgets;
 use super::{MapInteraction, MapSelection};
-use crate::ui::GameSession;
 use crate::ui::generated::CivToolbar;
 use crate::ui::input::{ScreenAction, bind_screen_action};
 use crate::ui::retail::resources::CivilianUnitKindRetailResources;
-use crate::ui::session::GameActions;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 use imperialism_core::*;
@@ -99,11 +97,11 @@ pub(super) fn bind_civilian_toolbar(
             entity,
             move |_: On<ScreenAction>,
                   mut commands: Commands,
-                  mut session: ResMut<GameSession>,
+                  mut session: ResMut<GameState>,
                   mut map: MapInteraction| {
                 let from = map.selection.0;
-                if let Ok(cycle) = session.act(|player| player.finish_civilian(from, mode)) {
-                    map.show_cycle(session.game(), &mut commands, cycle);
+                if let Ok(cycle) = session.finish_civilian(from, mode) {
+                    map.show_cycle(&session, &mut commands, cycle);
                 }
             },
         );

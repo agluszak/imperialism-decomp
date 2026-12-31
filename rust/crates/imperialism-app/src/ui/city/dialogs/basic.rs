@@ -1,5 +1,6 @@
 use super::*;
 use crate::ui::generated;
+use imperialism_core::GameState;
 
 fn warehouse_stocks(scene: &generated::Citydlog9213) -> [(Entity, ResourceKind); 20] {
     [
@@ -31,10 +32,10 @@ pub(in crate::ui::city) fn bind_warehouse(
     mut commands: Commands,
     scenes: SceneParts<generated::Citydlog9213>,
     mut assets: RetailUiAssets,
-    session: Res<GameSession>,
+    session: Res<GameState>,
 ) {
     let scene = scenes.of(root);
-    let advanced_production_unlocked = session.game().technology().advanced_production_unlocked();
+    let advanced_production_unlocked = session.technology().advanced_production_unlocked();
     for control in [scene.oil, scene.fuel, scene.powe] {
         set_child_visible(&mut commands, control, advanced_production_unlocked);
         if advanced_production_unlocked {
@@ -82,7 +83,7 @@ pub(in crate::ui::city) fn bind_food(
     mut commands: Commands,
     scenes: SceneParts<generated::Citydlog9212>,
     assets: RetailUiAssets,
-    session: Res<GameSession>,
+    session: Res<GameState>,
 ) {
     let scene = scenes.of(root);
     let slot = CityFacilitySlot::FoodProcessing;
@@ -105,7 +106,7 @@ pub(in crate::ui::city) fn bind_power(
     mut commands: Commands,
     scenes: SceneParts<generated::Citydlog9211>,
     assets: RetailUiAssets,
-    session: Res<GameSession>,
+    session: Res<GameState>,
 ) {
     let scene = scenes.of(root);
     let slot = CityFacilitySlot::PowerPlant;
@@ -121,7 +122,7 @@ pub(in crate::ui::city) fn bind_transport(
     mut commands: Commands,
     scenes: SceneParts<generated::Citydlog9214>,
     assets: RetailUiAssets,
-    session: Res<GameSession>,
+    session: Res<GameState>,
 ) {
     let scene = scenes.of(root);
     let slot = CityFacilitySlot::Transport;
@@ -143,7 +144,7 @@ pub(in crate::ui::city) fn bind_population(
     mut commands: Commands,
     scenes: SceneParts<generated::Citydlog9215>,
     assets: RetailUiAssets,
-    session: Res<GameSession>,
+    session: Res<GameState>,
 ) {
     let scene = scenes.of(root);
     let slot = CityFacilitySlot::RegionalPopulation;
@@ -162,14 +163,10 @@ pub(in crate::ui::city) fn bind_population(
 
 pub(in crate::ui::city) fn render_warehouse(
     scene: Single<&generated::Citydlog9213>,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     mut ui: CityUi,
 ) {
-    let city = &session
-        .game()
-        .nations()
-        .major(session.active_major_nation())
-        .city;
+    let city = &session.nations().major(session.active_major_nation()).city;
     for (entity, resource) in warehouse_stocks(&scene) {
         let value = if resource == ResourceKind::Livestock {
             city.stockpile[ResourceKind::Fish] + city.stockpile[ResourceKind::Livestock]
@@ -184,11 +181,11 @@ pub(in crate::ui::city) fn render_warehouse(
 
 pub(in crate::ui::city) fn render_food(
     scene: Single<&generated::Citydlog9212>,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     mut ui: CityUi,
 ) {
     let nation = session.active_major_nation();
-    let city = &session.game().nations().major(nation).city;
+    let city = &session.nations().major(nation).city;
     ui.visible(scene.labv, city.population.strength() >= 2);
     ui.visible(scene.grai, city.stockpile[ResourceKind::Grain] >= 2);
     ui.visible(scene.prod, city.stockpile[ResourceKind::Fruit] >= 1);
@@ -200,11 +197,11 @@ pub(in crate::ui::city) fn render_food(
 
 pub(in crate::ui::city) fn render_transport(
     scene: Single<&generated::Citydlog9214>,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     mut ui: CityUi,
 ) {
     let nation = session.active_major_nation();
-    let city = &session.game().nations().major(nation).city;
+    let city = &session.nations().major(nation).city;
     ui.visible(scene.labv, city.population.strength() >= 2);
     ui.visible(scene.lumb, city.stockpile[ResourceKind::Lumber] < 1);
     ui.visible(scene.stee, city.stockpile[ResourceKind::Steel] < 1);
@@ -212,12 +209,12 @@ pub(in crate::ui::city) fn render_transport(
 
 pub(in crate::ui::city) fn render_population(
     scene: Single<&generated::Citydlog9215>,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     assets: Res<RetailAssetsResource>,
     mut ui: CityUi,
 ) {
     let nation = session.active_major_nation();
-    let major = session.game().nations().major(nation);
+    let major = session.nations().major(nation);
     let city = &major.city;
     let capacity_template = city_text(&assets, 0x10);
     let province_template = city_text(&assets, 0x1d);
@@ -244,7 +241,6 @@ pub(in crate::ui::city) fn render_population(
 #[test]
 #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
 fn food_slider_keeps_its_opening_scale_when_power_changes() -> anyhow::Result<()> {
-    use crate::ui::session::GameActions;
     use crate::ui::test_support;
     use crate::ui::widgets::AmountBarParts;
     let mut parts = test_support::beginning_of_game_parts();
@@ -272,8 +268,8 @@ fn food_slider_keeps_its_opening_scale_when_power_changes() -> anyhow::Result<()
     assert!(matches!(width, Val::Px(value) if value > 0.0));
     assert_eq!(
         world
-            .resource_mut::<GameSession>()
-            .act(|player| player.adjust_city_order(nation, CityOrderId::PowerPlant, 6)),
+            .resource_mut::<GameState>()
+            .adjust_city_order(nation, CityOrderId::PowerPlant, 6),
         Ok(())
     );
     app.update();

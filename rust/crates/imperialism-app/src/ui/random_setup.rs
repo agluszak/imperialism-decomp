@@ -122,7 +122,7 @@ impl Plugin for RandomSetupPlugin {
 fn finish_random_setup_step(
     mut commands: Commands,
     destination: Res<State<AppState>>,
-    session: Option<Res<crate::ui::GameSession>>,
+    session: Option<Res<GameState>>,
 ) {
     match destination.get() {
         AppState::CitySite => {}
@@ -130,9 +130,8 @@ fn finish_random_setup_step(
         // Keep only the setup draft when returning to the options screen.
         AppState::RandomSetup => crate::ui::remove_game_session(&mut commands),
         // Reports change screens without advancing capital selection.
-        _ if session.is_some_and(|s| {
-            crate::ui::session::player_map(s.game()) == Some(AppState::CitySite)
-        }) => {}
+        _ if session
+            .is_some_and(|s| crate::ui::session::player_map(&s) == Some(AppState::CitySite)) => {}
         _ => {
             commands.remove_resource::<RandomPlanet>();
         }
@@ -754,7 +753,7 @@ mod tests {
         world.trigger(Activate { entity: okay });
         world.flush();
         assert!(world.get_entity(root).is_err());
-        let game = world.resource::<crate::ui::GameSession>().game();
+        let game = world.resource::<GameState>();
         assert_eq!(game.nations().display_name(nation), Some("BAtlantis"));
         assert_eq!(game.turn().difficulty, Difficulty::Hard);
         assert_eq!(
@@ -973,7 +972,7 @@ mod tests {
                 .last_changed(),
             preview
         );
-        assert!(!app.world().contains_resource::<crate::ui::GameSession>());
+        assert!(!app.world().contains_resource::<GameState>());
 
         let country = setup(app.world_mut()).coun;
         assert_eq!(
@@ -1009,7 +1008,7 @@ mod tests {
             test_support::scene::<generated::Linger2020>(w).okay
         });
         assert_eq!(screen(&app), AppState::MainMenu);
-        assert!(!app.world().contains_resource::<crate::ui::GameSession>());
+        assert!(!app.world().contains_resource::<GameState>());
         assert!(!app.world().contains_resource::<crate::ui::StrategicView>());
         Ok(())
     }
@@ -1071,7 +1070,7 @@ mod tests {
             .resource_mut::<NextState<AppState>>()
             .set(AppState::RandomSetup);
         app.update();
-        assert!(!app.world().contains_resource::<crate::ui::GameSession>());
+        assert!(!app.world().contains_resource::<GameState>());
         let new_map = setup(app.world_mut()).map;
         let restored = &app.world().get::<ImageNode>(new_map).unwrap().image;
         assert_ne!(restored, &image);

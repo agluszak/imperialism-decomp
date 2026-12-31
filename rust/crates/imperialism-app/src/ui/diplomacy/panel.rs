@@ -1,4 +1,5 @@
 use super::*;
+use imperialism_core::GameState;
 
 const TREATY_LABEL_CENTERS: [(f32, f32); 7] = [
     (74.0, 63.0),
@@ -322,7 +323,7 @@ pub(super) fn layout_diplomacy_panel_text(
 }
 
 pub(super) fn sync_diplomacy_panel_text(
-    session: Res<GameSession>,
+    session: Res<GameState>,
     screen: Single<&DiplomacyScreen>,
     panels: Single<&DiplomacyPanelContent>,
     mut texts: Query<&mut Text>,
@@ -330,7 +331,7 @@ pub(super) fn sync_diplomacy_panel_text(
     mut images: Query<&mut ImageNode>,
     mut assets: RetailUiAssets,
 ) {
-    let state = session.game();
+    let state = &*session;
     let mut write = |entity, value: String| {
         texts
             .get_mut(entity)

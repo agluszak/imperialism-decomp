@@ -1,4 +1,5 @@
 use super::*;
+use imperialism_core::GameState;
 
 pub(super) enum DiplomacyNotice {
     Rejected(PlayerDiplomacyRejection),
@@ -19,14 +20,14 @@ pub(super) struct DiplomacyTarget {
 pub(super) fn on_diplomacy_map_click(
     click: On<PointerClick>,
     keys: Res<ButtonInput<KeyCode>>,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     mut commands: Commands,
 ) {
     if click.original_event_target() == click.entity
         && let Some(nation) = click
             .hit
             .position
-            .and_then(|position| nation_at_normalized(session.game(), position.truncate()))
+            .and_then(|position| nation_at_normalized(&session, position.truncate()))
     {
         commands.trigger(DiplomacyTarget {
             entity: click.entity,
@@ -40,7 +41,7 @@ pub(super) fn apply_diplomacy_target(
     click: On<DiplomacyTarget>,
     mut audio: RetailAudioAssets,
     screen: Single<&mut DiplomacyScreen>,
-    mut session: ResMut<GameSession>,
+    mut session: ResMut<GameState>,
     mut commands: Commands,
 ) {
     let target = click.nation;
@@ -53,16 +54,16 @@ pub(super) fn apply_diplomacy_target(
             Ok(())
         }
         DiplomacyMode::Council => return,
-        DiplomacyMode::Treaty(policy) => session
-            .act(|player| player.toggle_player_diplomacy_policy(source, target, policy, false)),
-        DiplomacyMode::Grant(grant) => {
-            session.act(|player| player.toggle_player_diplomacy_grant(source, target, grant))
+        DiplomacyMode::Treaty(policy) => {
+            session.toggle_player_diplomacy_policy(source, target, policy, false)
         }
+        DiplomacyMode::Grant(grant) => session.toggle_player_diplomacy_grant(source, target, grant),
         DiplomacyMode::Trade(TradePolicyChoice::ColonyBoycott) => {
-            session.act(|player| player.toggle_player_colony_boycott(source, target))
+            session.toggle_player_colony_boycott(source, target)
         }
-        DiplomacyMode::Trade(TradePolicyChoice::Policy(score)) => session
-            .act(|player| player.apply_player_trade_policy(source, target, score, click.ctrl)),
+        DiplomacyMode::Trade(TradePolicyChoice::Policy(score)) => {
+            session.apply_player_trade_policy(source, target, score, click.ctrl)
+        }
     };
     answer_order(&mut commands, &mut audio, posted, target, mode);
 }
@@ -111,7 +112,7 @@ fn bind_diplomacy_notice(
     mut commands: Commands,
     scenes: SceneParts<generated::Linger2020>,
     mut assets: RetailUiAssets,
-    session: Res<GameSession>,
+    session: Res<GameState>,
 ) {
     let linger = bind_linger_dialog(&mut commands, root, scenes.of(root));
     let player = session.active_major_nation().nation();
@@ -133,16 +134,14 @@ fn bind_diplomacy_notice(
                 Minister::Foreign,
                 MinisterHeading::Report(title),
             );
-            let body = diplomacy_entanglement_body(session.game(), &assets, target, policy);
+            let body = diplomacy_entanglement_body(&session, &assets, target, policy);
             linger.set_confirmation_body(&mut commands, &assets, body);
             let accept = move |_: On<DialogChoice>,
-                               mut session: ResMut<GameSession>,
+                               mut session: ResMut<GameState>,
                                mut commands: Commands,
                                mut audio: RetailAudioAssets| {
                 let source = session.active_major_nation();
-                let posted = session.act(|player| {
-                    player.toggle_player_diplomacy_policy(source, target, policy, true)
-                });
+                let posted = session.toggle_player_diplomacy_policy(source, target, policy, true);
                 let mode = DiplomacyMode::Treaty(policy);
                 answer_order(&mut commands, &mut audio, posted, target, mode);
             };

@@ -1,4 +1,5 @@
 use super::*;
+use imperialism_core::GameState;
 
 pub(super) const DIPLOMACY_IDLE_CURSOR: u16 = 0x41b;
 const DIPLOMACY_CURSOR_BY_ACTION: EnumMap<DiplomacyMapAction, u16> = EnumMap::from_array([
@@ -211,7 +212,7 @@ fn spawn_diplomacy_map_icons(
 pub(super) fn sync_diplomacy_map_cursor(
     map: Single<(&RelativeCursorPosition, &mut RequestedCursor), With<DiplomacyMapPicture>>,
     screen: Single<&DiplomacyScreen>,
-    session: Res<GameSession>,
+    session: Res<GameState>,
 ) {
     let (cursor, mut requested) = map.into_inner();
     if !cursor.cursor_over() {
@@ -220,14 +221,10 @@ pub(super) fn sync_diplomacy_map_cursor(
     }
     let target = cursor
         .normalized
-        .and_then(|point| nation_at_normalized(session.game(), point));
+        .and_then(|point| nation_at_normalized(&session, point));
     let action = screen.map_action();
     let valid = target.is_some_and(|target| {
-        session.game().player_diplomacy_map_action_is_valid(
-            session.active_major_nation(),
-            target,
-            action,
-        )
+        session.player_diplomacy_map_action_is_valid(session.active_major_nation(), target, action)
     });
     let id = diplomacy_map_cursor_resource_id(action, screen.mode.cursor_offset(), valid);
     requested.set_if_neq(RequestedCursor::TurnEvent(id));
@@ -255,7 +252,7 @@ pub(super) fn diplomacy_map_cursor_resource_id(
 }
 
 pub(super) fn sync_diplomacy_information(
-    session: Res<GameSession>,
+    session: Res<GameState>,
     screen: Single<&DiplomacyScreen>,
     mut icons: Query<(
         &DiplomacyNationIcon,
@@ -264,7 +261,7 @@ pub(super) fn sync_diplomacy_information(
         &mut Visibility,
     )>,
 ) {
-    let state = session.game();
+    let state = &*session;
     let Some(framed) = state.nations().common(screen.framed_nation) else {
         for (_, _, _, mut visibility) in &mut icons {
             visibility.set_if_neq(Visibility::Hidden);
@@ -357,14 +354,14 @@ pub(super) fn sync_diplomacy_information(
 
 pub(super) fn render_diplomacy_map(
     mut commands: Commands,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     assets: Res<RetailAssetsResource>,
     mut images: ResMut<Assets<Image>>,
     screen: Single<&DiplomacyScreen>,
     map: Single<(Entity, &mut DiplomacyMapPicture, Option<&ImageNode>)>,
 ) {
     let (entity, mut map, image_node) = map.into_inner();
-    let state = session.game();
+    let state = &*session;
     let framed = screen.framed_nation;
     let fills = match screen.mode.overlay() {
         DiplomacyInformationOverlay::RelationshipNotch => Some(NationTable::from_fn(|nation| {

@@ -1,7 +1,6 @@
 //! In-game toolbar mini-map: `TMiniMapView::Draw` / `TrackMouse` plus the
 //! `TMacViewMgr` owner-color atlas.
 
-use super::super::GameSession;
 use super::super::retail::absolute_node;
 use super::super::retail::raster::{IndexedRasterExt, draw_map_image, indexed_picture};
 use super::StrategicView;
@@ -117,13 +116,13 @@ type MiniMapCanvas<'a> = (
 
 pub(super) fn sync_minimap(
     mut commands: Commands,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     map: Res<StrategicView>,
     mut images: ResMut<Assets<Image>>,
     retail_assets: Res<RetailAssetsResource>,
     mut minimaps: Query<MiniMapCanvas<'_>>,
 ) {
-    let game = session.game();
+    let game = &*session;
     for (entity, input, mut surface, node) in &mut minimaps {
         // A new canvas samples the live view (including ocean zoom) on its
         // first update. Panning only samples the existing ownership atlas.
@@ -202,7 +201,7 @@ fn queue_drag_end(
 
 fn track_minimap(
     gesture: On<MiniMapGesture>,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     mut map: ResMut<StrategicView>,
     mut minimaps: Query<&mut MiniMap>,
 ) {
@@ -221,11 +220,11 @@ fn track_minimap(
         (GestureStep::Release, Some(last)) => {
             minimap.drag_pixel = None;
             let pixel = gesture.pixel.unwrap_or(last);
-            let (window, marker) = active_minimap_view(session.game(), *map);
+            let (window, marker) = active_minimap_view(&session, *map);
             let (column, row) =
                 minimap_release_cell(pixel, window.source_column, window.source_row, marker);
             let mut view = *map;
-            view.set_upper_left(session.game(), IVec2::new(column, row));
+            view.set_upper_left(&session, IVec2::new(column, row));
             map.set_if_neq(view);
         }
         // A drag released over its own target emits both Click and DragEnd.
@@ -472,7 +471,7 @@ mod tests {
         let game = fixture_state();
         let origin = TileId::new(20 * 108 + 40);
         let target = game.map().viewport_origin_from_upper_left(42, 23);
-        world.insert_resource(GameSession::new(game));
+        world.insert_resource(game);
         world.insert_resource(StrategicView::Detailed { origin });
         let entity = bind_test_minimap(&mut world);
         let position = Vec2::new(60.5, 40.5);
@@ -519,7 +518,7 @@ mod tests {
         world.init_resource::<NextState<crate::AppState>>();
         let game = fixture_state();
         let origin = TileId::new(20 * 108 + 40);
-        world.insert_resource(GameSession::new(game));
+        world.insert_resource(game);
         world.insert_resource(StrategicView::Detailed { origin });
         let entity = bind_test_minimap(&mut world);
         let gesture = |world: &mut World, position: Vec2, leaves: bool| {
@@ -592,7 +591,7 @@ mod tests {
         let expected = minimap_surface(&game)
             .draw(&game, map, None)
             .to_image(archives.default_dib_palette());
-        app.insert_resource(GameSession::new(game))
+        app.insert_resource(game)
             .insert_resource(map)
             .insert_resource(archives)
             .init_resource::<Assets<Image>>()
@@ -617,14 +616,14 @@ mod tests {
         let (indexed, rgba, matches) = pixels(&app);
         assert!(matches);
         let painted = app.world().resource_ref::<Assets<Image>>().last_changed();
-        app.world_mut().resource_mut::<GameSession>().set_changed();
+        app.world_mut().resource_mut::<GameState>().set_changed();
         app.update();
         assert_eq!(
             app.world().resource_ref::<Assets<Image>>().last_changed(),
             painted
         );
         map.scroll(
-            app.world().resource::<GameSession>().game(),
+            app.world().resource::<GameState>(),
             super::super::MapEdges::RIGHT,
         );
         app.insert_resource(map);

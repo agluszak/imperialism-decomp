@@ -3,11 +3,9 @@
 use super::map_modals::spawn_navy_roster;
 use super::toolbar::{ToolbarWidgets, UnitRow, UnitRowParts};
 use super::{MapInteraction, MapSelection};
-use crate::ui::GameSession;
 use crate::ui::generated::NavyToolbarCluster;
 use crate::ui::input::{ScreenAction, bind_screen_action};
 use crate::ui::retail::resources::ShipTypeRetailResources;
-use crate::ui::session::GameActions;
 use bevy::prelude::*;
 use bevy::ui::Checked;
 use enum_map::EnumMap;
@@ -39,12 +37,10 @@ pub(super) fn bind_navy_toolbar(
                 commands,
                 button,
                 move |_: On<ScreenAction>,
-                      mut session: ResMut<GameSession>,
+                      mut session: ResMut<GameState>,
                       selection: Single<&MapSelection>| {
                     if let Some(force) = selection.navy_force() {
-                        let _ = session.act(|player| {
-                            player.select_task_force_toolbar_class(force, class, select)
-                        });
+                        let _ = session.select_task_force_toolbar_class(force, class, select);
                     }
                 },
             );
@@ -61,10 +57,10 @@ pub(super) fn bind_navy_toolbar(
             commands,
             button,
             move |_: On<ScreenAction>,
-                  mut session: ResMut<GameSession>,
+                  mut session: ResMut<GameState>,
                   selection: Single<&MapSelection>| {
                 if let Some(force) = selection.navy_force() {
-                    let _ = session.act(|player| player.set_task_force_aggression(force, level));
+                    let _ = session.set_task_force_aggression(force, level);
                 }
             },
         );
@@ -80,12 +76,12 @@ pub(super) fn bind_navy_toolbar(
             control,
             move |_: On<ScreenAction>,
                   mut commands: Commands,
-                  mut session: ResMut<GameSession>,
+                  mut session: ResMut<GameState>,
                   mut map: MapInteraction| {
                 // Cycling can retire this page before another activation is applied.
                 let from = map.selection.0;
-                if let Ok(cycle) = session.act(|player| player.finish_fleet(from, reserve_extra)) {
-                    map.show_cycle(session.game(), &mut commands, cycle);
+                if let Ok(cycle) = session.finish_fleet(from, reserve_extra) {
+                    map.show_cycle(&session, &mut commands, cycle);
                 }
             },
         );
@@ -240,7 +236,7 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(State::new(AppState::StrategicMap))
             .init_resource::<NextState<AppState>>()
-            .insert_resource(GameSession::new(game))
+            .insert_resource(game)
             .init_resource::<super::super::StrategicView>();
         let root = app
             .world_mut()
@@ -257,7 +253,7 @@ mod tests {
             .resource_mut::<NextState<AppState>>()
             .set(AppState::Trade);
         world.flush();
-        let game = world.resource::<GameSession>().game();
+        let game = world.resource::<GameState>();
         assert!(game.task_force(first).is_some());
         assert!(game.task_force(selected).is_some());
         assert_eq!(
@@ -269,7 +265,7 @@ mod tests {
         world.trigger(free_ships());
         world.flush();
 
-        let game = app.world().resource::<GameSession>().game();
+        let game = app.world().resource::<GameState>();
         assert!(game.task_force(first).is_none());
         assert!(game.task_force(selected).is_none());
         assert_eq!(
@@ -313,10 +309,9 @@ mod tests {
             .add_plugins(StrategicMapPlugin);
         app.world_mut().spawn((PrimaryWindow, Window::default()));
         app.update();
-        // Install both test forces after map entry has cleared old drafts.
+        *// Install both test forces after map entry has cleared old drafts.
         app.world_mut()
-            .resource_mut::<GameSession>()
-            .edit(|game| *game = state);
+            .resource_mut::<GameState>() = state;
         let toolbar =
             test_support::scene::<crate::ui::generated::Mapview2013>(app.world_mut()).unav;
         let buttons = [toolbar.agr0, toolbar.agr1, toolbar.agr2];
@@ -335,7 +330,7 @@ mod tests {
         app.world_mut().trigger(Activate { entity: buttons[1] });
         app.update();
         assert_eq!(checked(&app), [false, true, false]);
-        let game = app.world().resource::<GameSession>().game();
+        let game = app.world().resource::<GameState>();
         assert_eq!(
             game.task_force(aggressive).unwrap().aggression,
             NavalAggression::Balanced

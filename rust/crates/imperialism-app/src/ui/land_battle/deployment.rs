@@ -1,5 +1,6 @@
 use super::*;
 use crate::ui::satellite_preview::SatellitePreview;
+use imperialism_core::GameState;
 
 /// TTacticalHolaPicture offers automatic placement before manual deployment.
 pub(super) fn bind_deployment_choice(
@@ -7,9 +8,9 @@ pub(super) fn bind_deployment_choice(
     mut commands: Commands,
     scenes: SceneParts<generated::Tactical3865>,
     mut assets: RetailUiAssets,
-    session: Res<GameSession>,
+    session: Res<GameState>,
 ) {
-    let game = session.game();
+    let game = &*session;
     let pending = game.pending_land_battle().expect("pending deployment");
     let scene = scenes.of(root);
     for (coat, nation) in [

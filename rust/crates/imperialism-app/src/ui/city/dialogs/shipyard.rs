@@ -2,6 +2,7 @@ use super::*;
 use crate::ui::generated;
 use crate::ui::retail::raster::IndexedRasterExt;
 use crate::ui::widgets::RetailPictureSwap;
+use imperialism_core::GameState;
 
 fn shipyard_rows(scene: &generated::Shipyard9207) -> ShipOrderTable<RecruitmentRow> {
     ShipOrderTable::from_array([
@@ -52,13 +53,13 @@ pub(in crate::ui::city) fn bind_shipyard(
     mut commands: Commands,
     scenes: SceneParts<generated::Shipyard9207>,
     mut assets: RetailUiAssets,
-    session: Res<GameSession>,
+    session: Res<GameState>,
 ) {
     let scene = scenes.of(root);
     let labels = [scene.titl, scene.fix0, scene.fix1];
     bind_recruitment_labels(&mut commands, &assets, labels, 0x2736, 0xe);
     let nation = session.active_major_nation();
-    let city = &session.game().nations().major(nation).city;
+    let city = &session.nations().major(nation).city;
     let queue_icons = assets.indexed_picture(PictureId::new(9807));
     for (slot, row) in shipyard_rows(scene) {
         let ship_type = city.orders.ships[slot].ship_type;
@@ -130,7 +131,7 @@ fn shipyard_queue_pictures(
 
 pub(in crate::ui::city) fn render_shipyard(
     dialog: Single<(&generated::Shipyard9207, Ref<ShipyardUi>)>,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     mut assets: RetailUiAssets,
     mut ui: CityUi,
 ) {
@@ -140,12 +141,10 @@ pub(in crate::ui::city) fn render_shipyard(
         row.render(
             &mut ui,
             slot == view.selected,
-            session
-                .game()
-                .city_order_quantity(nation, CityOrderId::Ship(slot)),
+            session.city_order_quantity(nation, CityOrderId::Ship(slot)),
         );
     }
-    let major = session.game().nations().major(nation);
+    let major = session.nations().major(nation);
     let city = &major.city;
     let ship_type = city.orders.ships[view.selected].ship_type;
     if ship_type == ShipType::NoShip {

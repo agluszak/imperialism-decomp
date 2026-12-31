@@ -1,6 +1,7 @@
 use super::*;
 use crate::ui::generated::OrderRow;
 use crate::ui::input::{ScreenAction, bind_screen_action};
+use imperialism_core::GameState;
 
 /// The controls every capacity-center dialog has. The seven dialogs differ in
 /// their products and inputs.
@@ -182,7 +183,7 @@ pub(in crate::ui::city) fn bind_industry<T: IndustryScene>(
     mut commands: Commands,
     scenes: SceneParts<T>,
     assets: RetailUiAssets,
-    session: Res<GameSession>,
+    session: Res<GameState>,
 ) {
     let controls = scenes.of(root).controls();
     let slot = T::FACILITY.slot();
@@ -215,14 +216,14 @@ pub(in crate::ui::city) fn bind_industry<T: IndustryScene>(
 
 pub(in crate::ui::city) fn render_industry(
     dialogs: Query<(&CityBuildingDialog, &IndustryControls)>,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     assets: Res<RetailAssetsResource>,
     mut ui: CityUi,
 ) {
     let nation = session.active_major_nation();
     for (dialog, view) in &dialogs {
         let slot = dialog.slot;
-        let city = &session.game().nations().major(nation).city;
+        let city = &session.nations().major(nation).city;
         let capacity_template = city_text(&assets, 0x10);
         ui.text(
             view.capacity,

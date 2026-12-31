@@ -3,11 +3,9 @@
 use super::map_modals::{spawn_army_roster, spawn_garrison};
 use super::toolbar::{ToolbarWidgets, UnitRow, UnitRowParts};
 use super::{MapInteraction, MapSelection};
-use crate::ui::GameSession;
 use crate::ui::generated::ArmyToolbar;
 use crate::ui::input::{ScreenAction, bind_screen_action};
 use crate::ui::retail::resources::MilitaryUnitKindRetailResources;
-use crate::ui::session::GameActions;
 use bevy::prelude::*;
 use imperialism_core::*;
 use imperialism_formats::*;
@@ -45,12 +43,10 @@ pub(super) fn bind_army_toolbar(
                 commands,
                 button,
                 move |_: On<ScreenAction>,
-                      mut session: ResMut<GameSession>,
+                      mut session: ResMut<GameState>,
                       selection: Single<&MapSelection>| {
                     if let Some(province) = selection.army() {
-                        session.act(|player| {
-                            player.adjust_army_availability(province, category, change)
-                        });
+                        session.adjust_army_availability(province, category, change);
                     }
                 },
             );
@@ -68,11 +64,11 @@ pub(super) fn bind_army_toolbar(
             control,
             move |_: On<ScreenAction>,
                   mut commands: Commands,
-                  mut session: ResMut<GameSession>,
+                  mut session: ResMut<GameState>,
                   mut map: MapInteraction| {
                 let from = map.selection.0;
-                if let Ok(cycle) = session.act(|player| player.finish_army(from, mode)) {
-                    map.show_cycle(session.game(), &mut commands, cycle);
+                if let Ok(cycle) = session.finish_army(from, mode) {
+                    map.show_cycle(&session, &mut commands, cycle);
                 }
             },
         );
@@ -102,12 +98,12 @@ impl ArmyToolbarView {
     pub(super) fn render(
         &self,
         widgets: &mut ToolbarWidgets,
-        session: &GameSession,
+        session: &GameState,
         province: ProvinceId,
     ) {
-        let counts = session.game().army_toolbar_counts(province);
+        let counts = session.army_toolbar_counts(province);
         let capabilities =
-            &session.game().technology().selected_capability_slots[session.active_major_nation()];
+            &session.technology().selected_capability_slots[session.active_major_nation()];
         for (category, row) in &self.rows {
             let total = counts.totals[category];
             widgets.set_picture(

@@ -6,21 +6,20 @@ use super::{
     view_or_game_changed,
 };
 use crate::AppState;
-use crate::ui::GameSession;
 use crate::ui::RetailUiAssets;
 use crate::ui::game_shell::{bind_game_status_display, bind_management_control, bind_map_nav};
 use crate::ui::generated;
 use crate::ui::hover_help::HoverHelpText;
 use crate::ui::input::{ScreenAction, bind_screen_action, screen_accepts_input};
 use crate::ui::linger::spawn_text_notice;
-use crate::ui::session::{GameActions, TurnResponse, game_or_view_changed};
+use crate::ui::session::{TurnResponse, game_or_view_changed};
 use crate::ui::widgets::RetailPictureSwap;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 #[cfg(test)]
 use bevy::ui_widgets::Activate;
 use bevy::window::PrimaryWindow;
-use imperialism_core::{ManagementScreen, TurnAnswer, TurnState};
+use imperialism_core::{GameState, ManagementScreen, TurnAnswer, TurnState};
 use imperialism_formats::PictureId;
 
 pub(crate) struct StrategicMapPlugin;
@@ -87,7 +86,7 @@ fn scroll_strategic_map(
     time: Res<Time>,
     mut last_scroll_tick: Local<Option<u128>>,
     window: Single<&Window, With<PrimaryWindow>>,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     mut map: ResMut<StrategicView>,
 ) {
     let Some(cursor) = window.cursor_position() else {
@@ -103,7 +102,7 @@ fn scroll_strategic_map(
     }
     *last_scroll_tick = Some(tick16);
     let mut view = *map;
-    view.scroll(session.game(), edges);
+    view.scroll(&session, edges);
     map.set_if_neq(view);
 }
 
@@ -139,27 +138,27 @@ fn spawn_strategic_map(mut commands: Commands) {
 
 fn enter_strategic_map_view(
     mut commands: Commands,
-    mut session: ResMut<GameSession>,
+    mut session: ResMut<GameState>,
     mut map: MapInteraction,
 ) {
-    let origin = map.view.detailed_origin(session.game());
-    let result = session.act(|player| player.enter_terrain_map());
+    let origin = map.view.detailed_origin(&session);
+    let result = session.enter_terrain_map();
     map.view.set_if_neq(StrategicView::Detailed { origin });
-    map.show_cycle(session.game(), &mut commands, result);
+    map.show_cycle(&session, &mut commands, result);
 }
 
 fn bind_strategic_map(
     mut commands: Commands,
     scene: Single<(Entity, &generated::Mapview2013), Added<generated::Mapview2013>>,
     mut assets: RetailUiAssets,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     unit_rows: UnitRowParts,
 ) {
     let (root, scene) = *scene;
     bind_map_nav(&mut commands, root, scene.flag, scene.quer, |i| {
         assets.get_string(0x2730, i)
     });
-    bind_map_management_controls(&mut commands, &mut assets, scene, session.game().turn());
+    bind_map_management_controls(&mut commands, &mut assets, scene, session.turn());
     let end = scene.done;
     commands
         .entity(end)
@@ -193,11 +192,11 @@ fn on_ocean_toggle(
     press: On<ScreenAction>,
     mut commands: Commands,
     assets: Res<crate::RetailAssetsResource>,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     mut map: ResMut<StrategicView>,
 ) {
     if press.ctrl {
-        let tag = session.game().map().scenario_tag.as_str();
+        let tag = session.map().scenario_tag.as_str();
         let mut body = String::new();
         if !tag.is_empty() {
             body = assets.fill_brackets(&assets.get_string(0x273f, 1), &[tag]);
@@ -218,7 +217,7 @@ fn on_ocean_toggle(
         }
         return;
     }
-    map.toggle_zoom(session.game());
+    map.toggle_zoom(&session);
 }
 
 // TAssetMgr::FormatVersionStringFromVersionResource omits trailing zeros.
@@ -302,7 +301,7 @@ mod tests {
         let root = world.spawn(MapSelection::default()).id();
         world.run_system_once(enter_strategic_map_view).unwrap();
         let map = world.resource::<StrategicView>();
-        let game = world.resource::<GameSession>().game();
+        let game = world.resource::<GameState>();
         assert_eq!(
             world.get::<MapSelection>(root).unwrap().0,
             StrategicSelection::Army(province)
@@ -328,7 +327,7 @@ mod tests {
         world.run_system_once(scroll_strategic_map).unwrap();
 
         assert_ne!(*world.resource::<StrategicView>(), before);
-        assert!(!world.is_resource_changed::<GameSession>());
+        assert!(!world.is_resource_changed::<GameState>());
     }
 
     #[test]
@@ -431,10 +430,10 @@ mod tests {
             app.world().resource::<NextState<AppState>>(),
             NextState::Pending(_)
         ));
-        let after = app.world().resource::<GameSession>().game().clone();
+        let after = app.world().resource::<GameState>().clone();
         app.world_mut().trigger(Activate { entity });
         app.world_mut().flush();
-        assert_eq!(*app.world().resource::<GameSession>().game(), after);
+        assert_eq!(*app.world().resource::<GameState>(), after);
     }
 
     #[test]
@@ -464,11 +463,11 @@ mod tests {
             app.world_mut().trigger(Activate { entity: end });
         }
         app.update();
-        assert!(*app.world().resource::<GameSession>().game() == expected);
+        assert!(*app.world().resource::<GameState>() == expected);
         assert!(app.world().get_entity(end).is_ok());
         // The message queue takes over the guard after the transition.
         app.world_mut().trigger(Activate { entity: end });
-        assert!(*app.world().resource::<GameSession>().game() == expected);
+        assert!(*app.world().resource::<GameState>() == expected);
     }
 
     #[test]
@@ -523,8 +522,7 @@ mod tests {
         app.world_mut().flush();
         assert!(
             app.world()
-                .resource::<GameSession>()
-                .game()
+                .resource::<GameState>()
                 .battle_reports()
                 .is_empty()
         );

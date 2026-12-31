@@ -1,7 +1,7 @@
 use super::*;
 use crate::ui::generated;
-use crate::ui::session::GameActions;
 use crate::ui::window::{DialogChoice, bind_dialog_choice};
+use imperialism_core::GameState;
 
 #[derive(Clone, Copy)]
 pub(in crate::ui::city) enum BuildingChangeDialog {
@@ -12,13 +12,13 @@ pub(in crate::ui::city) enum BuildingChangeDialog {
 
 pub(in crate::ui::city) fn open_city_construction_dialog(
     commands: &mut Commands,
-    session: &mut impl GameActions,
+    session: &mut GameState,
     nation: MajorNationId,
     slot: CityFacilitySlot,
 ) {
     let dialog = if slot == CityFacilitySlot::PowerPlant {
         // Reopening first refunds a pending upgrade, even if the player cancels.
-        session.act(|player| player.set_power_plant_upgrade(nation, false));
+        session.set_power_plant_upgrade(nation, false);
         BuildingChangeDialog::PowerPlant
     } else {
         BuildingChangeDialog::Construction(
@@ -60,17 +60,16 @@ impl BuildingChangeDialog {
         }
     }
 
-    fn apply(self, mut session: ResMut<GameSession>, accept: bool) {
+    fn apply(self, mut session: ResMut<GameState>, accept: bool) {
         let nation = session.active_major_nation();
         match self {
             Self::PowerPlant => {
                 if accept {
-                    let _ = session.act(|player| player.order_power_plant_upgrade(nation));
+                    let _ = session.order_power_plant_upgrade(nation);
                 }
             }
             Self::Construction(facility) | Self::Expansion(facility) => {
-                let _ =
-                    session.act(|player| player.set_facility_expansion(nation, facility, accept));
+                let _ = session.set_facility_expansion(nation, facility, accept);
             }
         }
     }
@@ -91,7 +90,7 @@ fn bind_construction_dialog(
     mut commands: Commands,
     scenes: SceneParts<generated::Citydlog9220>,
     mut assets: RetailUiAssets,
-    session: Res<GameSession>,
+    session: Res<GameState>,
 ) {
     let scene = scenes.of(root);
     let controls = BuildingChangeControls {
@@ -104,14 +103,7 @@ fn bind_construction_dialog(
         cancel: scene.cncl,
     };
     bind_construction_details(&mut commands, &assets, scene, dialog.slot());
-    bind_building_change(
-        &mut commands,
-        &mut assets,
-        session.game(),
-        root,
-        dialog,
-        controls,
-    );
+    bind_building_change(&mut commands, &mut assets, &session, root, dialog, controls);
 }
 
 fn bind_expansion_dialog(
@@ -119,7 +111,7 @@ fn bind_expansion_dialog(
     mut commands: Commands,
     scenes: SceneParts<generated::Citydlog9221>,
     mut assets: RetailUiAssets,
-    session: Res<GameSession>,
+    session: Res<GameState>,
 ) {
     let scene = scenes.of(root);
     let controls = BuildingChangeControls {
@@ -131,14 +123,7 @@ fn bind_expansion_dialog(
         okay: scene.okay,
         cancel: scene.cncl,
     };
-    bind_building_change(
-        &mut commands,
-        &mut assets,
-        session.game(),
-        root,
-        dialog,
-        controls,
-    );
+    bind_building_change(&mut commands, &mut assets, &session, root, dialog, controls);
 }
 
 fn bind_building_change(
@@ -195,9 +180,11 @@ fn bind_building_change(
     let BuildingChangeControls { okay, cancel, .. } = controls;
     for (button, accept) in [(okay, true), (cancel, false)] {
         bind_dialog_choice(commands, button, root);
-        commands.entity(button).observe(
-            move |_: On<DialogChoice>, session: ResMut<GameSession>| dialog.apply(session, accept),
-        );
+        commands
+            .entity(button)
+            .observe(move |_: On<DialogChoice>, session: ResMut<GameState>| {
+                dialog.apply(session, accept)
+            });
     }
     if !can_reserve {
         commands
@@ -267,16 +254,13 @@ mod tests {
         configure(&mut major);
         parts.nations = Nations::new([(nation, major)], indexmap::IndexMap::new());
         let mut app = test_support::retail_app(AppState::City)?;
-        app.insert_resource(GameSession::new(GameState::from_parts(parts)));
+        app.insert_resource(GameState::from_parts(parts));
         Ok(app)
     }
 
     fn major(app: &App) -> &MajorNation {
-        let session = app.world().resource::<GameSession>();
-        session
-            .game()
-            .nations()
-            .major(session.active_major_nation())
+        let session = app.world().resource::<GameState>();
+        session.nations().major(session.active_major_nation())
     }
 
     /// A single modal has fully bound controls in the spawning flush.
@@ -292,7 +276,7 @@ mod tests {
 
     fn open_power_plant(app: &mut App) -> generated::Citydlog9220 {
         app.world_mut()
-            .resource_scope(|world, mut session: Mut<GameSession>| {
+            .resource_scope(|world, mut session: Mut<GameState>| {
                 let nation = session.active_major_nation();
                 open_city_construction_dialog(
                     &mut world.commands(),
@@ -416,9 +400,9 @@ mod tests {
             }
             app.world_mut().flush();
             assert!(app.world().get_entity(okay).is_err());
-            let session = app.world().resource::<GameSession>();
+            let session = app.world().resource::<GameState>();
             assert_eq!(
-                session.game().city_order_quantity(
+                session.city_order_quantity(
                     session.active_major_nation(),
                     CityOrderId::Expansion(facility)
                 ),

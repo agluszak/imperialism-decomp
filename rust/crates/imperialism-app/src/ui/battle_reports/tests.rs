@@ -5,6 +5,7 @@ use super::*;
 use crate::ui::test_support::{self, beginning_of_game};
 use crate::ui::window::ModalWindow;
 use bevy::ui_widgets::Activate;
+use imperialism_core::GameState;
 
 #[test]
 fn stock_bar_source_switches_strips_and_caps_width() {
@@ -265,7 +266,7 @@ fn land_report_resolves_the_province_and_country_in_the_location_caption() -> an
     let mut app = report_app()?;
     let location = test_support::scene::<generated::Diplo1351>(app.world_mut()).loca;
     let text = &app.world().get::<Text>(location).unwrap().0;
-    let game = app.world().resource::<GameSession>().game();
+    let game = app.world().resource::<GameState>();
     let province = &game.map().provinces[ProvinceId::new(21)];
     let name = game
         .nations()
@@ -305,7 +306,7 @@ fn only_the_selected_report_blinks_and_idle_markers_stay_unchanged() -> anyhow::
     assert_eq!(rect(app.world(), first), Some(marker_rect(1)));
     assert_eq!(rect(app.world(), second), Some(marker_rect(0)));
 
-    app.world_mut().resource_mut::<GameSession>().set_changed();
+    app.world_mut().resource_mut::<GameState>().set_changed();
     app.world_mut().trigger(Activate { entity: previous });
     app.update();
     assert_eq!(

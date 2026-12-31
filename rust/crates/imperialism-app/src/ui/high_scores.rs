@@ -5,10 +5,11 @@ use super::input::{ScreenAction, bind_screen_action};
 use super::load_save::SaveDirectory;
 use super::retail::RetailBaseline;
 use super::retail::RetailTextAssets;
-use super::session::{GameSession, TurnNavigation};
+use super::session::TurnNavigation;
 use crate::AppState;
 use bevy::prelude::*;
 use bevy::ui_widgets::Button;
+use imperialism_core::GameState;
 use imperialism_formats::{HighScoreTable, RetailTextStylePreset, read_scores_dat};
 use std::path::{Path, PathBuf};
 
@@ -93,11 +94,7 @@ fn score_cells(table: HighScoreTable) -> impl Iterator<Item = (i32, i32, String)
         })
 }
 
-fn close(
-    _: On<ScreenAction>,
-    session: Option<ResMut<GameSession>>,
-    mut navigation: TurnNavigation,
-) {
+fn close(_: On<ScreenAction>, session: Option<ResMut<GameState>>, mut navigation: TurnNavigation) {
     if navigation.transition_pending() {
         return;
     }
@@ -166,7 +163,7 @@ mod tests {
             *world.resource::<State<AppState>>().get(),
             AppState::MainMenu
         );
-        assert!(!world.contains_resource::<GameSession>());
+        assert!(!world.contains_resource::<GameState>());
         assert!(!world.contains_resource::<StrategicView>());
         assert!(!world.contains_resource::<CityWindows>());
     }

@@ -230,7 +230,7 @@ pub struct TurnOptions {
 /// What the player can answer to a [`TurnStop`].
 ///
 /// [`TurnStop::LandBattle`] and [`TurnStop::NavalBattle`] have no answer here.
-/// They are played with [`crate::PlayerActions`], and finishing one resumes the turn.
+/// They are played with the battle orders, and finishing one resumes the turn.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TurnAnswer {
     /// To [`TurnStop::PlayerOrders`], and again after [`TurnStop::TurnAlerts`].

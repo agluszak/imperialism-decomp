@@ -83,14 +83,13 @@ impl GameState {
 
     /// Applies an absolute retail city-order quantity and reports whether retail accepted it.
     /// Like retail, a rejected quantity can still record a new limiting constraint.
-    pub(crate) fn set_city_order_quantity(
+    pub fn set_city_order_quantity(
         &mut self,
         nation: MajorNationId,
         order: CityOrderId,
         quantity: i16,
-    ) -> Change<Result<(), OrderLimit>> {
+    ) -> Result<(), OrderLimit> {
         let limit = self.city_order_limit(nation, order);
-        let before = self.city_order_progress(nation, order);
         let MajorNation { common, city, .. } = self.nations.major_mut(nation);
         let CityState {
             orders,
@@ -179,19 +178,16 @@ impl GameState {
                 quantity,
             ),
         };
-        Change::when(
-            accepted || self.city_order_progress(nation, order) != before,
-            accepted.then_some(()).ok_or(limit),
-        )
+        accepted.then_some(()).ok_or(limit)
     }
 
     /// Applies a signed quantity step through the same absolute retail setter.
-    pub(crate) fn adjust_city_order(
+    pub fn adjust_city_order(
         &mut self,
         nation: MajorNationId,
         order: CityOrderId,
         delta: i16,
-    ) -> Change<Result<(), OrderLimit>> {
+    ) -> Result<(), OrderLimit> {
         let quantity = self.city_order_quantity(nation, order);
         self.set_city_order_quantity(nation, order, quantity + delta)
     }

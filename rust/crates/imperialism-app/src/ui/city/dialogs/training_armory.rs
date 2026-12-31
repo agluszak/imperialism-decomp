@@ -1,6 +1,7 @@
 use super::*;
 use crate::ui::generated;
 use crate::ui::widgets::RetailPictureSwap;
+use imperialism_core::GameState;
 
 #[derive(Component)]
 pub(in crate::ui::city) struct ArmoryUi {
@@ -58,7 +59,7 @@ pub(in crate::ui::city) fn bind_training(
     mut commands: Commands,
     scenes: SceneParts<generated::Citydlog9209>,
     assets: RetailUiAssets,
-    session: Res<GameSession>,
+    session: Res<GameState>,
 ) {
     let scene = scenes.of(root);
     bind_dialog_name(
@@ -102,11 +103,11 @@ pub(in crate::ui::city) fn bind_armory(
     mut commands: Commands,
     scenes: SceneParts<generated::Armory9208>,
     mut assets: RetailUiAssets,
-    session: Res<GameSession>,
+    session: Res<GameState>,
 ) {
     let scene = scenes.of(root);
     let nation = session.active_major_nation();
-    let city = &session.game().nations().major(nation).city;
+    let city = &session.nations().major(nation).city;
     let normal_color = assets.palette_color(0xd2);
     let (title_font, _, title_line_height, _) = assets.text_style(ARMORY_TITLE_TEXT_STYLE);
     let (unit_font, _, unit_line_height, _) = assets.text_style(ARMORY_UNIT_TEXT_STYLE);
@@ -176,11 +177,11 @@ pub(in crate::ui::city) fn bind_armory(
 
 pub(in crate::ui::city) fn render_training(
     scene: Single<&generated::Citydlog9209>,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     mut ui: CityUi,
 ) {
     let nation = session.active_major_nation();
-    let major = session.game().nations().major(nation);
+    let major = session.nations().major(nation);
     let city = &major.city;
     let budget = major
         .economy
@@ -203,7 +204,7 @@ pub(in crate::ui::city) fn render_training(
 
 pub(in crate::ui::city) fn render_armory(
     dialog: Single<(&generated::Armory9208, Ref<ArmoryUi>)>,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     mut assets: RetailUiAssets,
     mut ui: CityUi,
 ) {
@@ -215,12 +216,10 @@ pub(in crate::ui::city) fn render_armory(
         row.render(
             &mut ui,
             category == view.selected,
-            session
-                .game()
-                .city_order_quantity(nation, CityOrderId::MilitaryRecruit(category)),
+            session.city_order_quantity(nation, CityOrderId::MilitaryRecruit(category)),
         );
     }
-    let major = session.game().nations().major(nation);
+    let major = session.nations().major(nation);
     let city = &major.city;
     let order = &city.orders.military_recruitment[view.selected];
     let spec = military_recruitment_spec(order.unit_kind).expect("recruit recipe");

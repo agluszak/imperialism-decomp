@@ -1,4 +1,5 @@
 use super::*;
+use imperialism_core::GameState;
 
 /// Bound to the proposal text only when the turn is paused for a letter.
 #[derive(Component)]
@@ -74,11 +75,8 @@ pub(super) fn answer_diplomacy_offer<const ACCEPT: bool>(
     }
 }
 
-pub(super) fn pose_next_letter(
-    mut screen: Single<&mut DiplomacyScreen>,
-    session: Res<GameSession>,
-) {
-    screen.pose_pending(session.game());
+pub(super) fn pose_next_letter(mut screen: Single<&mut DiplomacyScreen>, session: Res<GameState>) {
+    screen.pose_pending(&session);
 }
 
 fn diplomacy_offer_message(
@@ -131,10 +129,10 @@ fn diplomacy_war_join_message(
 
 pub(super) fn render_diplomacy_letter(
     mut text: Single<&mut Text, With<DiplomacyLetter>>,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     assets: Res<RetailAssetsResource>,
 ) {
-    let game = session.game();
+    let game = &*session;
     text.0 = match game.diplomacy_phase_result() {
         DiplomacyPhaseResult::Offer(prompt) => diplomacy_offer_message(game, &assets, prompt),
         DiplomacyPhaseResult::WarJoin(prompt) => diplomacy_war_join_message(game, &assets, prompt),

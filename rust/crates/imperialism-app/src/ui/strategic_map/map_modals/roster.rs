@@ -5,8 +5,8 @@ use crate::ui::generated;
 use crate::ui::hover_help::HoverHelpText;
 use crate::ui::retail::SceneParts;
 use crate::ui::retail::resources::SHIP_ROSTER_ATLAS;
-use crate::ui::session::GameActions;
 use bevy::text::FontSource;
+use imperialism_core::GameState;
 use imperialism_formats::resolve_retail_text_style;
 
 #[derive(Component)]
@@ -127,10 +127,10 @@ pub(super) fn bind_army_roster(
     scenes: SceneParts<generated::Mapview3500>,
     mut assets: RetailUiAssets,
     fonts: Res<Assets<Font>>,
-    session: Res<GameSession>,
+    session: Res<GameState>,
 ) {
     let scene = scenes.of(root);
-    let model = session.game().army_roster_model();
+    let model = session.army_roster_model();
     let mut roster = RosterBuilder::new(scene, MINI_ROSTER_LAYOUT);
     spawn_roster_title(&mut commands, scene.dlog, &assets, 0x2746, 0xb);
     let width = widths(&assets, &fonts, ARMY_NAME);
@@ -138,11 +138,9 @@ pub(super) fn bind_army_roster(
         let province = row.province;
         let parent = roster.spawn_row_container(&mut commands);
         commands.entity(parent).insert(Button).observe(
-            move |_: On<DialogChoice>,
-                  mut map: MapInteraction,
-                  mut session: ResMut<GameSession>| {
-                let next = session.act(|player| player.select_army(map.selection.0, province));
-                map.show_centered(session.game(), next);
+            move |_: On<DialogChoice>, mut map: MapInteraction, mut session: ResMut<GameState>| {
+                let next = session.select_army(map.selection.0, province);
+                map.show_centered(&session, next);
             },
         );
         bind_dialog_choice(&mut commands, parent, root);
@@ -181,10 +179,10 @@ pub(super) fn bind_navy_roster(
     scenes: SceneParts<generated::Mapview3500>,
     mut assets: RetailUiAssets,
     fonts: Res<Assets<Font>>,
-    session: Res<GameSession>,
+    session: Res<GameState>,
 ) {
     let scene = scenes.of(root);
-    let game = session.game();
+    let game = &*session;
     let layout = match kind {
         NavyRosterKind::Nation => MINI_ROSTER_LAYOUT,
         NavyRosterKind::TaskForce(_) => GARRISON_LAYOUT,
@@ -223,21 +221,20 @@ fn bind_mini_ship(
 ) {
     let ship = row.ship;
     commands.entity(parent).insert(Button).observe(
-        move |_: On<DialogChoice>, mut map: MapInteraction, mut session: ResMut<GameSession>| {
+        move |_: On<DialogChoice>, mut map: MapInteraction, mut session: ResMut<GameState>| {
             // The order badge is a snapshot. A ship can leave its force while
             // this book is open, so resolve its current orders on activation.
             let from = map.selection.0;
-            let Ok((next, marker)) = session.act(|player| player.select_roster_ship(from, ship))
-            else {
+            let Ok((next, marker)) = session.select_roster_ship(from, ship) else {
                 return;
             };
             if next == StrategicSelection::None {
-                map.show(session.game(), next);
+                map.show(&session, next);
                 if let Some(tile) = marker {
-                    map.center_on(session.game(), tile);
+                    map.center_on(&session, tile);
                 }
             } else {
-                map.show_centered(session.game(), next);
+                map.show_centered(&session, next);
             }
         },
     );
@@ -300,8 +297,8 @@ fn bind_ship(
         root,
         parent,
         portrait,
-        move |_: On<ScreenAction>, mut session: ResMut<GameSession>| {
-            let _ = session.act(|player| player.toggle_task_force_ship(force, ship));
+        move |_: On<ScreenAction>, mut session: ResMut<GameState>| {
+            let _ = session.toggle_task_force_ship(force, ship);
         },
     );
     if let Some(admiral) = row.admiral {
@@ -348,18 +345,17 @@ fn bind_ship(
 }
 
 fn project_ships(
-    session: Res<GameSession>,
+    session: Res<GameState>,
     assets: Res<crate::RetailAssetsResource>,
     lines: Query<Ref<ShipLine>>,
     mut texts: Query<&mut Text>,
     mut icons: Query<(&mut ImageNode, Has<Pressed>)>,
 ) {
     for line in &lines {
-        let Some(ship) = session.game().ship(line.ship) else {
+        let Some(ship) = session.ship(line.ship) else {
             continue;
         };
         let selected = session
-            .game()
             .task_force(line.force)
             .and_then(|force| force.ship_selected(line.ship))
             .unwrap_or(false);
@@ -446,8 +442,7 @@ mod tests {
     fn open_national_book_at(app: &mut App, ship: ShipId) -> Entity {
         let index = app
             .world()
-            .resource::<GameSession>()
-            .game()
+            .resource::<GameState>()
             .navy_roster_rows(NavyRosterKind::Nation)
             .iter()
             .position(|row| row.ship == ship)
@@ -473,13 +468,13 @@ mod tests {
             let entity = open_national_book_at(&mut app, ship);
             if cancel_before_activation {
                 app.world_mut()
-                    .resource_mut::<GameSession>()
-                    .edit(|game| game.cancel_task_force(force));
+                    .resource_mut::<GameState>()
+                    .cancel_task_force(force);
             }
             activate(&mut app, entity);
             let selection = app.world().get::<MapSelection>(map_root).unwrap().0;
             let selected = selection.navy_force().expect("ship assembled for orders");
-            let game = app.world().resource::<GameSession>().game();
+            let game = app.world().resource::<GameState>();
             assert_eq!(selected != force, cancel_before_activation);
             let fleet = game.task_force(selected).expect("live fleet");
             assert_eq!(fleet.location, zone);
@@ -529,7 +524,7 @@ mod tests {
         activate(&mut app, row);
         let selection = app.world().get::<MapSelection>(map_root).unwrap();
         let editable = selection.navy_force().expect("loose ship selected");
-        let game = app.world().resource::<GameSession>().game();
+        let game = app.world().resource::<GameState>();
         assert_ne!(editable, force);
         assert_eq!(
             game.task_force(editable).unwrap().ship_selected(loose),
@@ -551,7 +546,7 @@ mod tests {
         assert!(badges.contains(&(16. * 5.)));
         activate(&mut app, row);
         let selection = app.world().get::<MapSelection>(map_root).unwrap();
-        let game = app.world().resource::<GameSession>().game();
+        let game = app.world().resource::<GameState>();
         assert_eq!(selection.0, StrategicSelection::None);
         assert_eq!(
             app.world()
@@ -592,7 +587,7 @@ mod tests {
         let (portrait, name) = (line.portrait, line.name);
         // Direct activation, like a keyboard shortcut, bypasses pointer picking.
         activate(&mut app, portrait);
-        let game = app.world().resource::<GameSession>().game();
+        let game = app.world().resource::<GameState>();
         assert_eq!(
             game.task_force(force).unwrap().ship_selected(ship),
             Some(false)
@@ -613,7 +608,7 @@ mod tests {
 
         let cover = app.world_mut().spawn(crate::ui::window::ModalWindow).id();
         activate(&mut app, portrait);
-        let game = app.world().resource::<GameSession>().game();
+        let game = app.world().resource::<GameState>();
         assert_eq!(
             game.task_force(force).unwrap().ship_selected(ship),
             Some(false)
@@ -621,7 +616,7 @@ mod tests {
         app.world_mut().despawn(cover);
 
         // A press and release change only the portrait, even with no game writes.
-        let game_tick = app.world().resource_ref::<GameSession>().last_changed();
+        let game_tick = app.world().resource_ref::<GameState>().last_changed();
         let portrait_frame = |app: &App| {
             let image = app.world().entity(portrait).get_ref::<ImageNode>().unwrap();
             (image.rect.unwrap().min.x, image.last_changed())
@@ -636,14 +631,14 @@ mod tests {
         app.update();
         assert_eq!(portrait_frame(&app).0, 0.);
         assert_eq!(
-            app.world().resource_ref::<GameSession>().last_changed(),
+            app.world().resource_ref::<GameState>().last_changed(),
             game_tick
         );
 
         // Selection may have changed since the observer was bound.
         app.world_mut()
-            .resource_mut::<GameSession>()
-            .edit(|game| game.set_task_force_ship_selected(force, ship, true));
+            .resource_mut::<GameState>()
+            .set_task_force_ship_selected(force, ship, true);
         for expected in [false, true, false] {
             activate(&mut app, portrait);
             assert_eq!(
@@ -671,7 +666,7 @@ mod tests {
                     .x,
                 if expected { 80. } else { 0. }
             );
-            let game = app.world().resource::<GameSession>().game();
+            let game = app.world().resource::<GameState>();
             assert_eq!(
                 game.task_force(force).unwrap().ships().last(),
                 Some((ship, expected))
@@ -697,7 +692,7 @@ mod tests {
                 .insert(EditableText::new("L’Étoile"));
             activate(&mut app, close);
             assert!(app.world().get::<Text>(name).unwrap().0.ends_with(expected));
-            let game = app.world().resource::<GameSession>().game();
+            let game = app.world().resource::<GameState>();
             assert_eq!(game.ship(ship).unwrap().name, expected);
             assert_eq!(
                 game.task_force(force).unwrap().ships().last(),

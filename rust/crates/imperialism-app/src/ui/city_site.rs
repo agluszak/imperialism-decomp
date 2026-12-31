@@ -1,4 +1,5 @@
 use crate::ui::RetailUiAssets;
+use crate::ui::StrategicView;
 use crate::ui::generated;
 use crate::ui::hover_help::bind_hover_help_texts;
 use crate::ui::input::{ScreenAction, bind_screen_action, screen_accepts_input};
@@ -13,7 +14,6 @@ use crate::ui::strategic_map::{
 use crate::ui::widgets::ResourceDialog;
 use crate::ui::widgets::ResourceDialogControls;
 use crate::ui::window::{DialogChoice, no_modal, open_dialog};
-use crate::ui::{GameSession, StrategicView};
 use crate::{AppState, RetailAssetsResource};
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
@@ -140,7 +140,7 @@ fn bind_city_site_message(
     mut commands: Commands,
     scenes: SceneParts<generated::Linger2020>,
     mut assets: RetailUiAssets,
-    session: Res<GameSession>,
+    session: Res<GameState>,
 ) {
     let linger = bind_linger_dialog(&mut commands, root, scenes.of(root));
     let coat = COAT_PICTURE_BASE.offset(i16::from(session.active_major_nation().get()));
@@ -171,7 +171,7 @@ fn bind_city_site_message(
 }
 
 fn sync_city_site_hover(
-    session: Res<GameSession>,
+    session: Res<GameState>,
     map: Res<StrategicView>,
     cursor: Single<Ref<RelativeCursorPosition>, With<StrategicBaseTerrainCanvas>>,
     mut hover: Single<&mut MapHover>,
@@ -183,9 +183,9 @@ fn sync_city_site_hover(
     let highlighted = cursor
         .normalized
         .filter(|_| cursor.cursor_over())
-        .and_then(|pos| map.tile_at(session.game(), pos))
-        .filter(|&tile| highlights_city_site_candidate(session.game(), nation, tile));
-    hover.set_if_neq(MapHover::city_site(session.game(), nation, highlighted));
+        .and_then(|pos| map.tile_at(&session, pos))
+        .filter(|&tile| highlights_city_site_candidate(&session, nation, tile));
+    hover.set_if_neq(MapHover::city_site(&session, nation, highlighted));
 }
 
 fn highlights_city_site_candidate(state: &GameState, nation: MajorNationId, tile: TileId) -> bool {
@@ -200,7 +200,7 @@ fn highlights_city_site_candidate(state: &GameState, nation: MajorNationId, tile
 
 fn on_city_site_map_click(
     click: On<PointerClick>,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     map: Res<StrategicView>,
     mut commands: Commands,
 ) {
@@ -210,7 +210,7 @@ fn on_city_site_map_click(
     let Some(tile) = click
         .hit
         .position
-        .and_then(|hit| map.tile_at(session.game(), hit.truncate()))
+        .and_then(|hit| map.tile_at(&session, hit.truncate()))
     else {
         return;
     };
@@ -220,14 +220,10 @@ fn on_city_site_map_click(
     });
 }
 
-fn select_city_site(
-    selection: On<SelectMapTile>,
-    session: Res<GameSession>,
-    mut commands: Commands,
-) {
+fn select_city_site(selection: On<SelectMapTile>, session: Res<GameState>, mut commands: Commands) {
     let tile = selection.tile;
     let nation = session.active_major_nation();
-    match validate_capital_site_selection(session.game(), nation, tile) {
+    match validate_capital_site_selection(&session, nation, tile) {
         Ok(site) => {
             open_dialog(
                 &mut commands,
@@ -238,7 +234,7 @@ fn select_city_site(
             );
         }
         Err(error) => {
-            let id = city_site_error_string(error, session.game(), tile);
+            let id = city_site_error_string(error, &session, tile);
             CitySiteMessage::InvalidSite(id).show(&mut commands);
         }
     }
@@ -250,10 +246,10 @@ fn bind_new_city_dialog(
     scenes: SceneParts<generated::Startup953>,
     mut nodes: Query<(&mut Node, Option<&mut ImageNode>)>,
     assets: RetailTextAssets,
-    session: Res<GameSession>,
+    session: Res<GameState>,
 ) {
     let scene = scenes.of(root);
-    let report = capital_site_report(session.game(), site);
+    let report = capital_site_report(&session, site);
     let [okay, cancel] = ResourceDialog::CityGrid.bind(
         &mut commands,
         root,
@@ -377,13 +373,13 @@ mod tests {
         );
         app.update();
         let world = app.world_mut();
-        let before = world.resource_ref::<GameSession>().last_changed();
+        let before = world.resource_ref::<GameState>().last_changed();
         for entity in [cancel, okay] {
             world.trigger(Activate { entity });
         }
         world.flush();
         assert!(modals.iter(world).next().is_none());
-        assert_eq!(world.resource_ref::<GameSession>().last_changed(), before);
+        assert_eq!(world.resource_ref::<GameState>().last_changed(), before);
         assert!(matches!(
             world.resource::<NextState<AppState>>(),
             NextState::Unchanged
@@ -462,7 +458,7 @@ mod tests {
             normalized: Some(Vec2::new(-0.41, -0.43)),
         };
         app.update();
-        let game = app.world().resource::<GameSession>().game();
+        let game = app.world().resource::<GameState>();
         assert!(
             app.world().get::<MapHover>(overlay).unwrap()
                 == &MapHover::city_site(game, nation, Some(origin))

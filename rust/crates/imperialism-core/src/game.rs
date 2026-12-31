@@ -1,4 +1,5 @@
 use crate::*;
+use bevy_ecs::prelude::Resource;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -36,7 +37,7 @@ impl GameData {
 /// immutable catalogs. `GameStateParts` exposes the same fields to loaders.
 macro_rules! game_state {
     ($($(#[doc = $doc:literal])* $(#[serde($serde:ident)])? $field:ident: $ty:ty,)*) => {
-        #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+        #[derive(Clone, Debug, Deserialize, PartialEq, Resource, Serialize)]
         pub struct GameState {
             $($(#[doc = $doc])* $(#[serde($serde)])? pub(crate) $field: $ty,)*
             /// Immutable catalogs for this session. Restored from retail data on load.
@@ -120,6 +121,12 @@ impl GameState {
 
     pub const fn turn(&self) -> &TurnState {
         &self.turn
+    }
+
+    /// The human player's great power.
+    pub fn active_major_nation(&self) -> MajorNationId {
+        MajorNationId::from_nation(self.turn.active_nation)
+            .expect("interactive screens require an active major nation")
     }
 
     pub const fn unit_ids(&self) -> &UnitIdAllocator {

@@ -4,7 +4,7 @@
 //! action frames into the tile cache. Keep live sprites over the terrain bitmap
 //! so scrolling can move an animation without restarting it.
 
-use super::super::{ANIMATOR_TICK, GameSession};
+use super::super::ANIMATOR_TICK;
 use super::map_projection::DetailedMapProjection;
 use super::{MapSelection, StrategicView};
 use super::{TILE_SIZE, VIEWPORT_HEIGHT, VIEWPORT_WIDTH};
@@ -13,7 +13,6 @@ use crate::ui::RetailUiAssets;
 use crate::ui::retail::absolute_node;
 use crate::ui::retail::raster::{IndexedRasterExt, indexed_picture};
 use crate::ui::retail::resources::CivilianUnitKindRetailResources;
-use crate::ui::session::GameActions;
 use bevy::prelude::*;
 use enum_map::Enum;
 use imperialism_core::*;
@@ -214,7 +213,7 @@ pub(super) fn bind_strategic_units(commands: &mut Commands, map: Entity) {
 
 pub(super) fn sync_strategic_units(
     mut commands: Commands,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     camera: Res<StrategicView>,
     selection: Option<Single<&MapSelection>>,
     mut assets: RetailUiAssets,
@@ -222,7 +221,7 @@ pub(super) fn sync_strategic_units(
     layers: Query<(Entity, Option<&Children>), With<StrategicUnitLayer>>,
     mut units: Query<(&ProjectedUnit, &mut Node)>,
 ) {
-    let state = session.game();
+    let state = &*session;
     let selection = selection.map_or(StrategicSelection::None, |selection| selection.0);
     let atlas = fleet_atlas_picture_id(state);
     let fleet_changed = sprites.fleet_atlas_id != atlas;
@@ -354,10 +353,12 @@ pub(super) fn animate_strategic_selection(
 pub(super) fn animate_civilian_work(
     time: Res<Time>,
     mut clock: Local<AnimatorClock>,
-    mut session: ResMut<GameSession>,
+    mut session: ResMut<GameState>,
     layers: Query<&Children, With<StrategicUnitLayer>>,
     mut units: Query<(&ProjectedUnit, &mut CivilianWorkAnimation)>,
 ) {
+    // No view shows the random streams, so these draws must not redraw one.
+    let session = session.bypass_change_detection();
     clock.0.tick(time.delta());
     for _ in 0..clock.0.times_finished_this_tick() {
         for &child in layers.iter().flatten() {
@@ -407,7 +408,7 @@ impl FromWorld for StrategicUnitSprites {
                 }
             }
         }
-        let fleet_atlas_id = fleet_atlas_picture_id(world.resource::<GameSession>().game());
+        let fleet_atlas_id = fleet_atlas_picture_id(world.resource::<GameState>());
         Self {
             civilians,
             work_frames: HashMap::new(),
@@ -1034,7 +1035,7 @@ mod tests {
         // TCivAnimation2::Tick with srand(1).
         let play = |frames: &[u64]| {
             let mut world = World::new();
-            world.insert_resource(GameSession::new(fixture_state()));
+            world.insert_resource(fixture_state());
             world.init_resource::<Time>();
             let layer = world.spawn(StrategicUnitLayer).id();
             let unit = fixture_state().civilian_units().next().unwrap().0;
@@ -1063,7 +1064,7 @@ mod tests {
                 let animation = world.get::<CivilianWorkAnimation>(worker).unwrap();
                 (animation.step, animation.ticks)
             });
-            let rng = *world.resource::<GameSession>().game().rng();
+            let rng = *world.resource::<GameState>().rng();
             (steps, rng.crt_rand.state())
         };
         let expected = play(&[16; 36]);
@@ -1164,7 +1165,7 @@ mod tests {
         let image = app.world().get::<ImageNode>(canvas).unwrap().image.clone();
         let verify_terrain = |world: &World, origin| {
             let expected = render_terrain(
-                world.resource::<GameSession>().game(),
+                world.resource::<GameState>(),
                 origin,
                 false,
                 world.resource::<StrategicTerrainArt>(),
@@ -1268,20 +1269,13 @@ mod tests {
             .query_filtered::<Entity, With<CivilianWorkAnimation>>();
         let worker = workers.single(app.world())?;
         let left = app.world().get::<Node>(worker).unwrap().left;
-        let rng = |app: &App| {
-            app.world()
-                .resource::<GameSession>()
-                .game()
-                .rng()
-                .crt_rand
-                .state()
-        };
-        let initial_tick = app.world().resource_ref::<GameSession>().last_changed();
+        let rng = |app: &App| app.world().resource::<GameState>().rng().crt_rand.state();
+        let initial_tick = app.world().resource_ref::<GameState>().last_changed();
         assert_eq!(rng(&app), 1);
         app.update();
         let mut view = *app.world().resource::<StrategicView>();
         view.scroll(
-            app.world().resource::<GameSession>().game(),
+            app.world().resource::<GameState>(),
             super::super::MapEdges::RIGHT,
         );
         *app.world_mut().resource_mut::<StrategicView>() = view;
@@ -1319,11 +1313,11 @@ mod tests {
             bound_images
         );
         assert_eq!(
-            app.world().resource_ref::<GameSession>().last_changed(),
+            app.world().resource_ref::<GameState>().last_changed(),
             initial_tick
         );
 
-        view.toggle_zoom(app.world().resource::<GameSession>().game());
+        view.toggle_zoom(app.world().resource::<GameState>());
         *app.world_mut().resource_mut::<StrategicView>() = view;
         for _ in 0..6 {
             app.update();

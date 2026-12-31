@@ -2,10 +2,10 @@
 
 use super::StrategicView;
 use crate::AppState;
+use crate::ui::generated;
 use crate::ui::linger::{bind_linger_dialog, open_linger_dialog};
 use crate::ui::retail::{RetailTextAssets, RetailUiAssets, SceneParts};
 use crate::ui::window::{DialogChoice, bind_dialog_choice, bind_modal_keys, open_dialog};
-use crate::ui::{GameSession, generated};
 use bevy::input_focus::AutoFocus;
 use bevy::input_focus::tab_navigation::TabIndex;
 use bevy::prelude::*;
@@ -95,7 +95,7 @@ fn bind_search(
     commands.entity(okay).insert(TabIndex(1)).observe(
         move |_: On<DialogChoice>,
               fields: Query<&EditableText>,
-              session: Res<GameSession>,
+              session: Res<GameState>,
               mut map: ResMut<StrategicView>,
               mut commands: Commands| {
             let name = fields
@@ -103,8 +103,8 @@ fn bind_search(
                 .expect("bound map search field")
                 .value()
                 .to_string();
-            if let Some(tile) = kind.target(session.game(), &name) {
-                map.center_on(session.game(), tile);
+            if let Some(tile) = kind.target(&session, &name) {
+                map.center_on(&session, tile);
             } else if !name.is_empty() {
                 open_linger_dialog(
                     &mut commands,
@@ -121,7 +121,7 @@ fn bind_search_miss(
     In((root, kind, name)): In<(Entity, MapSearch, String)>,
     scenes: SceneParts<generated::Linger2020>,
     mut assets: RetailUiAssets,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     mut commands: Commands,
 ) {
     let template = match kind {
@@ -133,7 +133,7 @@ fn bind_search_miss(
     dialog.set_minister(
         &mut commands,
         &mut assets,
-        session.game().turn().active_nation,
+        session.turn().active_nation,
         crate::ui::linger::Minister::Foreign,
     );
     dialog.set_notice_body(&mut commands, &assets, body);

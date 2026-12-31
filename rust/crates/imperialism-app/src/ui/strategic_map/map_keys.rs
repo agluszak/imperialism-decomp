@@ -4,9 +4,7 @@ use super::MapInteraction;
 use super::map_modals::{spawn_army_roster, spawn_civilian_roster, spawn_navy_roster};
 use super::map_search::MapSearch;
 use crate::AppState;
-use crate::ui::GameSession;
 use crate::ui::input::screen_accepts_input;
-use crate::ui::session::GameActions;
 use bevy::input::{
     ButtonState,
     keyboard::{Key, KeyboardInput},
@@ -14,7 +12,7 @@ use bevy::input::{
 use bevy::input_focus::FocusedInput;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use imperialism_core::{NavyRosterKind, TileId};
+use imperialism_core::{GameState, NavyRosterKind, TileId};
 
 pub(super) fn register(app: &mut App) {
     app.add_observer(
@@ -75,7 +73,7 @@ fn map_hotkeys(
 fn apply_shortcut(
     shortcut: On<MapShortcut>,
     mut commands: Commands,
-    mut session: ResMut<GameSession>,
+    mut session: ResMut<GameState>,
     mut map: MapInteraction,
 ) {
     match *shortcut {
@@ -84,28 +82,28 @@ fn apply_shortcut(
         MapShortcut::ArmyRoster => spawn_army_roster(&mut commands),
         MapShortcut::NavyRoster => spawn_navy_roster(&mut commands, NavyRosterKind::Nation),
         MapShortcut::WakeArmies => {
-            if let Some(cycle) = session.act(|player| player.wake_armies(map.selection.0)) {
-                map.show_cycle(session.game(), &mut commands, cycle);
+            if let Some(cycle) = session.wake_armies(map.selection.0) {
+                map.show_cycle(&session, &mut commands, cycle);
             }
         }
         MapShortcut::WakeCivilians => {
-            if let Some(cycle) = session.act(|player| player.wake_civilians(map.selection.0)) {
-                map.show_cycle(session.game(), &mut commands, cycle);
+            if let Some(cycle) = session.wake_civilians(map.selection.0) {
+                map.show_cycle(&session, &mut commands, cycle);
             }
         }
-        MapShortcut::CenterTile(tile) => map.center_on(session.game(), tile),
-        MapShortcut::CenterSelection => map.center_selection(session.game()),
+        MapShortcut::CenterTile(tile) => map.center_on(&session, tile),
+        MapShortcut::CenterSelection => map.center_selection(&session),
         MapShortcut::CenterHome => {
-            let game = session.game();
+            let game = &*session;
             if let Some(tile) = game.representative_tile_for_nation(game.turn().active_nation) {
-                map.center_on(session.game(), tile);
+                map.center_on(&session, tile);
             }
         }
         MapShortcut::FreeShips => {
-            let next = session.act(|player| player.free_player_ships(map.selection.0));
-            map.show(session.game(), next);
+            let next = session.free_player_ships(map.selection.0);
+            map.show(&session, next);
         }
-        MapShortcut::ToggleZoom => map.view.toggle_zoom(session.game()),
+        MapShortcut::ToggleZoom => map.view.toggle_zoom(&session),
     }
 }
 
@@ -215,10 +213,10 @@ mod tests {
             .get_ref::<MapSelection>()
             .unwrap()
             .last_changed();
-        let initial_tick = app.world().resource_ref::<GameSession>().last_changed();
+        let initial_tick = app.world().resource_ref::<GameState>().last_changed();
         let camera = |app: &App| {
             assert_eq!(
-                app.world().resource_ref::<GameSession>().last_changed(),
+                app.world().resource_ref::<GameState>().last_changed(),
                 initial_tick
             );
             let selection = app.world().entity(root).get_ref::<MapSelection>().unwrap();

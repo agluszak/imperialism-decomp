@@ -20,15 +20,13 @@ impl GameState {
     }
 
     /// Apply one press of the map. An accepted order moves on to the next unit.
-    pub(crate) fn click_strategic_map(
+    pub fn click_strategic_map(
         &mut self,
         selection: StrategicSelection,
         tile: TileId,
-    ) -> Change<StrategicMapOutcome> {
+    ) -> StrategicMapOutcome {
         use StrategicMapClick as Click;
-        let change = self.resolve_strategic_click(selection, tile);
-        let changed = change.is_changed();
-        let click = change.into_inner();
+        let click = self.resolve_strategic_click(selection, tile);
         let (selection, completion) = match click {
             Click::SelectProvince(province) => (
                 self.change_strategic_selection(selection, StrategicSelection::Army(province)),
@@ -47,14 +45,11 @@ impl GameState {
             }
             _ => (selection, None),
         };
-        Change::when(
-            changed,
-            StrategicMapOutcome {
-                click,
-                selection,
-                completion,
-            },
-        )
+        StrategicMapOutcome {
+            click,
+            selection,
+            completion,
+        }
     }
 
     /// Select an army from the national roster.

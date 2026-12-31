@@ -6,7 +6,7 @@ use super::linger::{Minister, MinisterHeading, bind_linger_dialog, open_linger_d
 use super::preferences::GamePreferences;
 use super::retail::resources::ResourceKindRetailResources;
 use super::retail::{RetailUiAssets, SceneParts};
-use super::session::{Briefings, GameSession, TurnResponse};
+use super::session::{Briefings, TurnResponse};
 use super::strategic_map::StrategicView;
 use super::window::{DialogChoice, no_modal};
 use crate::media::RetailAudioAssets;
@@ -32,7 +32,7 @@ impl Plugin for TurnMessagesPlugin {
             .add_systems(
                 Update,
                 show_next.run_if(
-                    resource_exists::<GameSession>
+                    resource_exists::<GameState>
                         .and_then(no_modal)
                         .and_then(not(no_pending_messages)),
                 ),
@@ -132,14 +132,14 @@ struct LastCityAdvice(i32);
 
 fn queue_city_advice(
     mut commands: Commands,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     preferences: Res<GamePreferences>,
     mut last_shown: ResMut<LastCityAdvice>,
 ) {
-    let tick = session.game().turn().economic_turn;
+    let tick = session.turn().economic_turn;
     if preferences.turn_alerts_enabled()
         && last_shown.0 < tick
-        && let Some(message) = session.game().city_advice()
+        && let Some(message) = session.city_advice()
     {
         last_shown.0 = tick;
         PendingTurnMessages {
@@ -152,13 +152,13 @@ fn queue_city_advice(
 
 fn queue_newspaper(
     mut commands: Commands,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     assets: Res<RetailAssetsResource>,
 ) {
-    if !session.game().newspaper_messages_due() {
+    if !session.newspaper_messages_due() {
         return;
     }
-    let game = session.game();
+    let game = &*session;
     let nation = session.active_major_nation();
     let mut pending = PendingTurnMessages {
         rewards: 0..game.news().rewards.len(),
@@ -183,7 +183,7 @@ fn show_next(
     mut commands: Commands,
     mut pending: Query<(&DespawnOnExit<AppState>, &mut PendingTurnMessages)>,
     screen: Res<State<AppState>>,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     mut map: ResMut<StrategicView>,
     mut briefings: ResMut<Briefings>,
     mut audio: RetailAudioAssets,
@@ -197,7 +197,7 @@ fn show_next(
         return;
     };
     if let Some(index) = pending.rewards.next() {
-        super::turn_rewards::spawn(&mut commands, session.game().news().rewards[index]);
+        super::turn_rewards::spawn(&mut commands, session.news().rewards[index]);
         return;
     }
     let notice = pending
@@ -207,13 +207,13 @@ fn show_next(
     match &notice {
         Notice::Production(_) => audio.play(&mut commands, SoundId::new(0xbcb)),
         Notice::LandSale(sale) => {
-            map.center_on(session.game(), sale.tile);
+            map.center_on(&session, sale.tile);
         }
         Notice::Civilian(completion) => {
             if let Some(sound) = super::strategic_map::completion_sound(*completion) {
                 audio.play(&mut commands, sound);
             }
-            if session.game().turn().difficulty != Difficulty::Introductory
+            if session.turn().difficulty != Difficulty::Introductory
                 || !briefings.0.record_civilian_completion(*completion)
             {
                 return;
@@ -240,17 +240,17 @@ fn spawn_notice(commands: &mut Commands, notice: Notice, owner: AppState) {
 fn bind_notice(
     In((root, notice)): In<(Entity, Notice)>,
     mut commands: Commands,
-    session: Res<GameSession>,
+    session: Res<GameState>,
     scenes: SceneParts<generated::Linger2020>,
     mut assets: RetailUiAssets,
 ) {
     let debt = matches!(notice, Notice::Debt);
     let linger = bind_linger_dialog(&mut commands, root, scenes.of(root));
-    let (minister, heading, body) = notice.text(session.game(), &assets);
+    let (minister, heading, body) = notice.text(&session, &assets);
     linger.set_minister_heading(
         &mut commands,
         &mut assets,
-        session.game().turn().active_nation,
+        session.turn().active_nation,
         minister,
         heading,
     );

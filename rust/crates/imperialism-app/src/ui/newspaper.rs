@@ -5,7 +5,7 @@ use super::game_shell::bind_report_navigation;
 use super::generated;
 use super::input::ScreenAction;
 use super::retail::{RetailTextAssets, absolute_node};
-use super::session::{GameSession, TurnResponse, player_map};
+use super::session::{TurnResponse, player_map};
 use crate::AppState;
 use crate::media::RetailAudioAssets;
 use bevy::prelude::*;
@@ -37,12 +37,12 @@ fn bind_newspaper(
     scene: Single<(Entity, &generated::Flagview8451), Added<generated::Flagview8451>>,
     assets: RetailTextAssets,
     mut audio: RetailAudioAssets,
-    session: Res<GameSession>,
+    session: Res<GameState>,
 ) {
     let (root, scene) = *scene;
     // TViewMgr::ShowNewspaper plays the page sound for both entry paths.
     audio.play(&mut commands, SoundId::new(0x14b4));
-    let game = session.game();
+    let game = &*session;
     let turn = game.turn().economic_turn;
     let nation = MajorNationId::from_nation(game.turn().active_nation)
         .filter(|&id| game.nations().major_is_present(id));
@@ -228,7 +228,7 @@ mod tests {
         app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
             .insert_state(AppState::Newspaper)
             .init_resource::<crate::ui::GamePreferences>()
-            .insert_resource(GameSession::new(game.clone()));
+            .insert_resource(game.clone());
         let world = app.world_mut();
         let entity = world
             .spawn((Visibility::Inherited, InheritedVisibility::VISIBLE))
@@ -242,7 +242,7 @@ mod tests {
             *app.world().resource::<State<AppState>>().get(),
             AppState::StrategicMap
         );
-        assert_eq!(*app.world().resource::<GameSession>().game(), game);
+        assert_eq!(*app.world().resource::<GameState>(), game);
     }
 
     #[test]
@@ -319,13 +319,13 @@ mod tests {
             .remove::<bevy::ui::InteractionDisabled>();
         world.trigger(Activate { entity: end });
         world.flush();
-        assert_eq!(*world.resource::<GameSession>().game(), game);
+        assert_eq!(*world.resource::<GameState>(), game);
         app.update();
         assert_eq!(
             *app.world().resource::<State<AppState>>().get(),
             AppState::StrategicMap
         );
-        assert_eq!(*app.world().resource::<GameSession>().game(), game);
+        assert_eq!(*app.world().resource::<GameState>(), game);
         Ok(())
     }
 
@@ -376,7 +376,7 @@ mod tests {
             }
             app.update();
             assert_eq!(app.world().resource::<Briefings>().0, history);
-            assert_eq!(*app.world().resource::<GameSession>().game(), expected);
+            assert_eq!(*app.world().resource::<GameState>(), expected);
         }
         app.world_mut().trigger(Activate { entity: help });
         app.update();
@@ -396,7 +396,7 @@ mod tests {
             *app.world().resource::<State<AppState>>().get(),
             AppState::StrategicMap
         );
-        assert_eq!(*app.world().resource::<GameSession>().game(), expected);
+        assert_eq!(*app.world().resource::<GameState>(), expected);
         Ok(())
     }
 }

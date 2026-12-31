@@ -9,7 +9,6 @@ use roster::{StrengthBar, spawn_strength_bar};
 use super::MapInteraction;
 use crate::AppState;
 use crate::media::RetailAudioAssets;
-use crate::ui::GameSession;
 use crate::ui::generated;
 use crate::ui::input::{ScreenAction, bind_control_action};
 use crate::ui::linger::{bind_linger_dialog, open_linger_dialog, spawn_text_notice};
@@ -18,7 +17,6 @@ use crate::ui::retail::resources::EngineerConstructionChoiceRetailResources;
 use crate::ui::retail::resources::ResourceKindRetailResources;
 use crate::ui::retail::resources::ShipTypeRetailResources;
 use crate::ui::retail::{RetailTextAssets, SceneParts, absolute_node as rect};
-use crate::ui::session::GameActions;
 use crate::ui::widgets::{EnabledControls, bind_paged_rows};
 use crate::ui::window::{
     DialogChoice, bind_dialog_choice, bind_modal_keys, open_dialog, window_action_scope,
@@ -90,7 +88,7 @@ fn roster_changed<Line: Component>() -> impl SystemCondition<()> {
     in_state(AppState::StrategicMap)
         .and_then(any_with_component::<Line>)
         .and_then(
-            resource_exists_and_changed::<GameSession>
+            resource_exists_and_changed::<GameState>
                 .or_eager(any_match_filter::<Added<Line>>)
                 .or_eager(any_match_filter::<Added<Pressed>>)
                 .or_eager(any_component_removed::<Pressed>),
@@ -221,11 +219,10 @@ fn bind_disband_dialog(
     mut commands: Commands,
     scenes: SceneParts<generated::Linger2020>,
     assets: RetailTextAssets,
-    session: Res<GameSession>,
+    session: Res<GameState>,
 ) {
     let linger = bind_linger_dialog(&mut commands, root, scenes.of(root));
     let kind = session
-        .game()
         .civilian_unit(unit)
         .expect("disband dialog retains its civilian")
         .unit_type();
@@ -237,10 +234,10 @@ fn bind_disband_dialog(
         move |_: On<DialogChoice>,
               mut commands: Commands,
               mut map: MapInteraction,
-              mut session: ResMut<GameSession>| {
+              mut session: ResMut<GameState>| {
             let from = map.selection.0;
-            if let Ok(cycle) = session.act(|player| player.disband_civilian(from, unit)) {
-                map.show_cycle(session.game(), &mut commands, cycle);
+            if let Ok(cycle) = session.disband_civilian(from, unit) {
+                map.show_cycle(&session, &mut commands, cycle);
             }
         },
     );
@@ -251,10 +248,10 @@ fn bind_engineer_dialog(
     mut commands: Commands,
     scenes: SceneParts<generated::Mapview7200>,
     mut assets: RetailUiAssets,
-    session: Res<GameSession>,
+    session: Res<GameState>,
 ) {
     let scene = scenes.of(root);
-    let state = session.game();
+    let state = &*session;
     let dialog = scene.dlog;
     let title = scene.titl;
     let (font, layout, height, _) = assets.text_style(RetailTextStylePreset::built(14, 1));
@@ -287,21 +284,18 @@ fn bind_engineer_dialog(
             .observe(
                 move |_: On<DialogChoice>,
                       mut map: MapInteraction,
-                      mut session: ResMut<GameSession>,
+                      mut session: ResMut<GameState>,
                       mut commands: Commands,
                       assets: Res<crate::RetailAssetsResource>,
                       mut audio: RetailAudioAssets| {
                     let from = map.selection.0;
-                    match session
-                        .act(|player| player.order_engineer_construction(from, unit, option.choice))
-                    {
+                    match session.order_engineer_construction(from, unit, option.choice) {
                         Ok(cycle) => {
                             audio.play(&mut commands, option.choice.confirm_sound());
-                            map.show_cycle(session.game(), &mut commands, cycle);
+                            map.show_cycle(&session, &mut commands, cycle);
                         }
                         Err(CivilianOrderRejection::InsufficientFunds) => {
                             let cost = session
-                                .game()
                                 .engineer_construction_options(unit)
                                 .into_iter()
                                 .find(|entry| entry.choice == option.choice)
@@ -538,9 +532,9 @@ fn bind_purchase_dialog(
     mut commands: Commands,
     scenes: SceneParts<generated::Linger2020>,
     assets: RetailTextAssets,
-    session: Res<GameSession>,
+    session: Res<GameState>,
 ) {
-    let state = session.game();
+    let state = &*session;
     let linger = bind_linger_dialog(&mut commands, root, scenes.of(root));
     let title = assets.get_string(0x274d, 0);
     let city = city_name(state, tile);
@@ -556,15 +550,13 @@ fn bind_purchase_dialog(
         commands.entity(linger.okay).observe(
             move |_: On<DialogChoice>,
                   mut map: MapInteraction,
-                  mut session: ResMut<GameSession>,
+                  mut session: ResMut<GameState>,
                   mut audio: RetailAudioAssets,
                   mut commands: Commands| {
                 let from = map.selection.0;
-                if let Ok(cycle) =
-                    session.act(|player| player.order_developer_purchase(from, unit, tile))
-                {
+                if let Ok(cycle) = session.order_developer_purchase(from, unit, tile) {
                     audio.play(&mut commands, SoundId::new(0x2335));
-                    map.show_cycle(session.game(), &mut commands, cycle);
+                    map.show_cycle(&session, &mut commands, cycle);
                 }
             },
         );
@@ -642,7 +634,7 @@ fn escape_declines_an_affordable_developer_purchase() -> anyhow::Result<()> {
     });
     app.update();
     assert!(app.world().get_entity(modal).is_err());
-    assert_eq!(*app.world().resource::<GameSession>().game(), game);
+    assert_eq!(*app.world().resource::<GameState>(), game);
     Ok(())
 }
 
@@ -658,10 +650,10 @@ fn bind_army_report(
     mut commands: Commands,
     scenes: SceneParts<generated::Mapview3100>,
     assets: RetailTextAssets,
-    session: Res<GameSession>,
+    session: Res<GameState>,
 ) {
     let scene = scenes.of(root);
-    let report = session.game().army_report_model(province);
+    let report = session.army_report_model(province);
     let composition = army_composition_text(&assets, &report.composition);
     let order_template = assets.get_string(0x2744, if report.owned_by_viewer { 0xa } else { 0xe });
     let orders = assets.fill_brackets(&order_template, &[&report.city_name]);
@@ -684,9 +676,9 @@ fn bind_fleet_report(
     friendly: SceneParts<generated::Mapview9474>,
     enemy: SceneParts<generated::Mapview9475>,
     assets: RetailTextAssets,
-    session: Res<GameSession>,
+    session: Res<GameState>,
 ) {
-    let Some(model) = session.game().fleet_report_model(kind) else {
+    let Some(model) = session.fleet_report_model(kind) else {
         commands.entity(root).try_despawn();
         return;
     };
@@ -731,9 +723,9 @@ fn bind_friendly_fleet_report(
     let cancel = scene.canc;
     let force = report.force;
     commands.entity(cancel).observe(
-        move |_: On<DialogChoice>, mut map: MapInteraction, mut session: ResMut<GameSession>| {
-            let next = session.act(|player| player.recall_fleet(map.selection.0, force));
-            map.show(session.game(), next);
+        move |_: On<DialogChoice>, mut map: MapInteraction, mut session: ResMut<GameState>| {
+            let next = session.recall_fleet(map.selection.0, force);
+            map.show(&session, next);
         },
     );
     bind_close_buttons(commands, root, scene.okay, Some(cancel));
