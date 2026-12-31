@@ -334,6 +334,7 @@ mod tests {
 
     fn test_app() -> App {
         let mut app = App::new();
+        app.init_resource::<ButtonInput<KeyCode>>();
         app.add_plugins((MinimalPlugins, AssetPlugin::default(), ScenePlugin))
             .add_message::<KeyboardInput>()
             .add_plugins(InputFocusPlugin)

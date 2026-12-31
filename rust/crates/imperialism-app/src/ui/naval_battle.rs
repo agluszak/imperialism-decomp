@@ -645,6 +645,7 @@ mod tests {
 
     fn test_app(state: GameState) -> App {
         let mut app = App::new();
+        app.init_resource::<ButtonInput<KeyCode>>();
         app.add_plugins(MinimalPlugins)
             .add_plugins(StatesPlugin)
             .insert_resource(GameSession::new(state))

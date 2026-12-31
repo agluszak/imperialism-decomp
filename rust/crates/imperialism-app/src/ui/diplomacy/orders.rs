@@ -8,17 +8,16 @@ pub(super) enum DiplomacyNotice {
     },
 }
 
+/// A country click. A queued tab or radio press before it decides the order.
 #[derive(EntityEvent)]
 pub(super) struct DiplomacyTarget {
     entity: Entity,
-    mode: DiplomacyMode,
     nation: NationId,
-    control: bool,
+    ctrl: bool,
 }
 
 pub(super) fn on_diplomacy_map_click(
     click: On<PointerClick>,
-    screen: Single<&DiplomacyScreen>,
     keys: Res<ButtonInput<KeyCode>>,
     session: Res<GameSession>,
     mut commands: Commands,
@@ -29,13 +28,10 @@ pub(super) fn on_diplomacy_map_click(
             .position
             .and_then(|position| nation_at_normalized(session.game(), position.truncate()))
     {
-        // A later radio press can change the selected order before the
-        // foreground check runs. Keep the order, hit and modifier together.
         commands.trigger(DiplomacyTarget {
             entity: click.entity,
-            mode: screen.mode,
             nation,
-            control: keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]),
+            ctrl: ctrl_held(&keys),
         });
     }
 }
@@ -49,29 +45,27 @@ pub(super) fn apply_diplomacy_target(
 ) {
     let target = click.nation;
     let source = session.active_major_nation();
-    let posted = match click.mode {
-        DiplomacyMode::Information { .. } | DiplomacyMode::Offers => {
-            if screen.mode != click.mode {
-                return;
+    let mode = screen.mode;
+    let posted =
+        match mode {
+            DiplomacyMode::Information { .. } | DiplomacyMode::Offers => {
+                let next = screen.inspecting(target);
+                screen.into_inner().set_if_neq(next);
+                Ok(())
             }
-            let next = screen.inspecting(target);
-            screen.into_inner().set_if_neq(next);
-            Ok(())
-        }
-        DiplomacyMode::Council => return,
-        DiplomacyMode::Treaty(policy) => {
-            session.order(|game| game.toggle_player_diplomacy_policy(source, target, policy, false))
-        }
-        DiplomacyMode::Grant(grant) => {
-            session.order(|game| game.toggle_player_diplomacy_grant(source, target, grant))
-        }
-        DiplomacyMode::Trade(TradePolicyChoice::ColonyBoycott) => {
-            session.order(|game| game.toggle_player_colony_boycott(source, target))
-        }
-        DiplomacyMode::Trade(TradePolicyChoice::Policy(score)) => session
-            .order(|game| game.apply_player_trade_policy(source, target, score, click.control)),
-    };
-    answer_order(&mut commands, &mut audio, posted, target, click.mode);
+            DiplomacyMode::Council => return,
+            DiplomacyMode::Treaty(policy) => session
+                .order(|game| game.toggle_player_diplomacy_policy(source, target, policy, false)),
+            DiplomacyMode::Grant(grant) => {
+                session.order(|game| game.toggle_player_diplomacy_grant(source, target, grant))
+            }
+            DiplomacyMode::Trade(TradePolicyChoice::ColonyBoycott) => {
+                session.order(|game| game.toggle_player_colony_boycott(source, target))
+            }
+            DiplomacyMode::Trade(TradePolicyChoice::Policy(score)) => session
+                .order(|game| game.apply_player_trade_policy(source, target, score, click.ctrl)),
+        };
+    answer_order(&mut commands, &mut audio, posted, target, mode);
 }
 
 fn answer_order(

@@ -67,7 +67,10 @@ fn bind_credits(
 fn consume_request(mut commands: Commands, button: Single<Entity, With<AdvanceCredits>>) {
     // Drop blocked presses too, so dismissing a modal cannot replay them.
     commands.entity(*button).remove::<AdvanceCredits>();
-    commands.trigger(ScreenAction { entity: *button });
+    commands.trigger(ScreenAction {
+        entity: *button,
+        ctrl: false,
+    });
 }
 
 fn advance_credits(

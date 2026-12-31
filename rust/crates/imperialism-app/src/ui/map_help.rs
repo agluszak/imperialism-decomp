@@ -1,12 +1,12 @@
 use super::generated;
-use super::input::screen_accepts_input;
+use super::input::{ScreenAction, bind_screen_action};
 use super::retail::SceneParts;
 use super::session::Briefings;
 use super::window::CaptionedWindowParts;
 use super::{GamePreferences, GameSession, RetailUiAssets};
 use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
-use bevy::ui_widgets::{Activate, Button as UiButton};
+use bevy::ui_widgets::Button as UiButton;
 use imperialism_core::{CouncilStage, MajorNationId};
 use imperialism_formats::{HelpIndex, HelpSet, PictureId, RetailTextStylePreset};
 
@@ -257,11 +257,9 @@ fn bind_help(
         body,
     };
 
-    commands.spawn(
-        Observer::new(on_help_link)
-            .with_entities(topics.into_iter().chain([previous, next, toggle]))
-            .run_if(screen_accepts_input()),
-    );
+    for link in topics.into_iter().chain([previous, next, toggle]) {
+        bind_screen_action(&mut commands, link, on_help_link);
+    }
 
     commands.entity(scene.more).insert(Visibility::Hidden);
     commands.entity(root).insert(view);
@@ -272,18 +270,14 @@ fn topic_links(scene: &generated::Linger3000) -> [Entity; 5] {
 }
 
 fn on_help_link(
-    activate: On<Activate>,
+    activate: On<ScreenAction>,
     window: Single<(&generated::Linger3000, &mut MapHelpView)>,
-    visibility: Query<&Visibility>,
     briefings: Res<Briefings>,
 ) {
     let (scene, mut view) = window.into_inner();
-    // A hidden button can retain keyboard focus. Also check the active page
-    // because several activations may arrive before the next projection.
+    // Several activations can arrive before the next projection hides the
+    // links of the page that was left.
     let link = activate.entity;
-    if *visibility.get(link).expect("bound help link") == Visibility::Hidden {
-        return;
-    }
     if view.topic.is_some() {
         if link == scene.togl {
             view.topic = None;
@@ -386,6 +380,7 @@ fn set_text(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::ui_widgets::Activate;
 
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]

@@ -647,6 +647,7 @@ mod tests {
     #[test]
     fn technology_purchase_is_ignored_without_a_game_session() {
         let mut app = App::new();
+        app.init_resource::<ButtonInput<KeyCode>>();
         app.add_plugins(MinimalPlugins)
             .add_plugins(bevy::state::app::StatesPlugin)
             .insert_state(AppState::TechnologyStore)

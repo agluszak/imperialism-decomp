@@ -93,21 +93,17 @@ pub(super) fn bind_navy_toolbar(
     bind_screen_action(
         commands,
         scene.bomb,
-        |_: On<ScreenAction>,
-         keys: Res<ButtonInput<KeyCode>>,
-         mut commands: Commands,
-         selection: Single<&MapSelection>| {
+        |press: On<ScreenAction>, mut commands: Commands, selection: Single<&MapSelection>| {
             if !matches!(selection.0, StrategicSelection::Navy(_)) {
                 return;
             }
-            let roster =
-                if keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight) {
-                    NavyRosterKind::Nation
-                } else if let Some(force) = selection.navy_force() {
-                    NavyRosterKind::TaskForce(force)
-                } else {
-                    return;
-                };
+            let roster = if press.ctrl {
+                NavyRosterKind::Nation
+            } else if let Some(force) = selection.navy_force() {
+                NavyRosterKind::TaskForce(force)
+            } else {
+                return;
+            };
             spawn_navy_roster(&mut commands, roster);
         },
     );
@@ -255,7 +251,7 @@ mod tests {
         super::super::map_keys::register(&mut app);
         let world = app.world_mut();
         let window = world.spawn((PrimaryWindow, Window::default())).id();
-        let free_ships = || super::super::tests::key_event(window, KeyCode::KeyA, "A");
+        let free_ships = || crate::ui::test_support::key_event(window, KeyCode::KeyA, "A");
         world.trigger(free_ships());
         world
             .resource_mut::<NextState<AppState>>()
