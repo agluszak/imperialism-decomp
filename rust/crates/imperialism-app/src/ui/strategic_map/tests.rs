@@ -18,11 +18,6 @@ use crate::ui::retail::palette::major_nation_palette;
 use crate::ui::test_support::{
     beginning_map_view_origin, beginning_of_game_parts_with, strategic_map_beginning_context,
 };
-use bevy::input::{
-    ButtonState,
-    keyboard::{Key, KeyboardInput},
-};
-use bevy::input_focus::FocusedInput;
 use bevy::picking::pointer::PointerButton;
 use imperialism_core::{
     GameState, GameStateParts, MapMgr, MapTopology, NationId, STRATEGIC_TILE_COUNT, TerrainKind,
@@ -47,22 +42,6 @@ pub(super) fn render_terrain(
 
 fn fixture_parts() -> GameStateParts {
     beginning_of_game_parts_with(strategic_map_beginning_context())
-}
-
-pub(super) fn key_event(
-    window: Entity,
-    key_code: KeyCode,
-    letter: &str,
-) -> FocusedInput<KeyboardInput> {
-    let input = KeyboardInput {
-        key_code,
-        logical_key: Key::Character(letter.into()),
-        state: ButtonState::Pressed,
-        text: Some(letter.into()),
-        repeat: false,
-        window,
-    };
-    FocusedInput::new(window, input, window)
 }
 
 pub(super) fn press_top_left_tile(app: &mut App, button: PointerButton) {

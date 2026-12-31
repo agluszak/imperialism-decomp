@@ -110,9 +110,10 @@ fn apply_shortcut(
 
 #[cfg(test)]
 mod tests {
-    use super::super::{MapSelection, tests::key_event};
+    use super::super::MapSelection;
     use super::*;
     use crate::RetailAssetsResource;
+    use crate::ui::test_support::key_event;
     use crate::ui::{self, test_support, window::ModalWindow};
     use imperialism_core::StrategicSelection;
 

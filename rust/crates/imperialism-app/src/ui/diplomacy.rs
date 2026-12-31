@@ -11,7 +11,8 @@ use super::game_shell::{bind_game_status_display, bind_management_nav};
 use super::generated;
 use super::hover_help::HoverHelpText;
 use super::input::{
-    ScreenAction, bind_screen_action, screen_accepts_input, screen_control_accepts_input,
+    ScreenAction, bind_radio_action, bind_screen_action, ctrl_held, screen_accepts_input,
+    screen_control_accepts_input,
 };
 use super::linger::{Minister, MinisterHeading, bind_linger_dialog, open_linger_dialog};
 use super::retail::resources::ResourceKindRetailResources;
@@ -28,7 +29,7 @@ use bevy::math::Rect;
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 use bevy::ui::{Checked, InteractionDisabled, RelativeCursorPosition};
-use bevy::ui_widgets::{Activate, ValueChange};
+use bevy::ui_widgets::Activate;
 use bevy::window::PrimaryWindow;
 use enum_map::{Enum, EnumMap, enum_map};
 use imperialism_core::*;
@@ -551,21 +552,16 @@ fn bind_diplomacy_radios(
 }
 
 fn bind_diplomacy_radio(commands: &mut Commands, control: Entity, mode: DiplomacyMode) {
-    commands
-        .entity(control)
-        .insert(DiplomacyRadio(mode))
-        .observe(on_diplomacy_radio.run_if(screen_accepts_input()));
+    commands.entity(control).insert(DiplomacyRadio(mode));
+    bind_radio_action(commands, control, on_diplomacy_radio);
 }
 
 fn on_diplomacy_radio(
-    change: On<ValueChange<bool>>,
+    press: On<ScreenAction>,
     radios: Query<&DiplomacyRadio>,
     screen: Single<&mut DiplomacyScreen>,
 ) {
-    if !change.value {
-        return;
-    }
-    let mode = radios.get(change.source).expect("bound diplomacy choice").0;
+    let mode = radios.get(press.entity).expect("bound diplomacy choice").0;
     if screen.topic() == mode.topic() {
         screen
             .into_inner()

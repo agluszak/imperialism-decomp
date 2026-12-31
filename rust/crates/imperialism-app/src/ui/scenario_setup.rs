@@ -166,7 +166,8 @@ fn bind_scenario_setup(
         .entity(map)
         .insert(ImageNode::default())
         .remove::<InteractionDisabled>()
-        .observe(on_map_click.run_if(screen_control_accepts_input(map)));
+        .observe(on_map_click.run_if(screen_control_accepts_input(map)))
+        .observe(select_map_nation.run_if(screen_control_accepts_input(map)));
     let start = scene.star;
     commands.entity(start).remove::<InteractionDisabled>();
     bind_screen_action(&mut commands, start, on_start_scenario);
@@ -227,15 +228,29 @@ fn scenario_row(title: String, index: usize) -> impl Scene {
     }
 }
 
-fn on_map_click(click: On<PointerClick>, mut view: Single<&mut ScenarioSetupView>) {
-    if click.original_event_target() != click.entity {
-        return;
+/// A press on the preview, resolved against the scenario selected by then.
+#[derive(EntityEvent)]
+struct SelectMapNation {
+    entity: Entity,
+    position: Vec2,
+}
+
+fn on_map_click(click: On<PointerClick>, mut commands: Commands) {
+    if click.original_event_target() == click.entity
+        && let Some(hit) = click.hit.position
+    {
+        commands.trigger(SelectMapNation {
+            entity: click.entity,
+            position: hit.truncate(),
+        });
     }
+}
+
+fn select_map_nation(click: On<SelectMapNation>, mut view: Single<&mut ScenarioSetupView>) {
     let index = view.selected;
     let choice = &view.choices[index];
     let loaded = choice.loaded.as_ref().expect("selected scenario");
-    if let Some(hit) = click.hit.position
-        && let Some(nation) = loaded.preview.choice_at(hit.truncate())
+    if let Some(nation) = loaded.preview.choice_at(click.position)
         && choice.info.difficulty_by_nation[nation].is_some()
     {
         view.choices[index]

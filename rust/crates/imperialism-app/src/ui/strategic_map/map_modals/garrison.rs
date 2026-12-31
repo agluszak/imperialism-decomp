@@ -136,11 +136,8 @@ fn bind_unit(
             root,
             parent,
             portrait,
-            move |_: On<ScreenAction>,
-                  keys: Res<ButtonInput<KeyCode>>,
-                  mut session: ResMut<GameSession>| {
-                let dismiss = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
-                let _ = session.order(|game| game.toggle_garrison_unit_ready(unit, dismiss));
+            move |press: On<ScreenAction>, mut session: ResMut<GameSession>| {
+                let _ = session.order(|game| game.toggle_garrison_unit_ready(unit, press.ctrl));
             },
         );
     }
@@ -578,7 +575,13 @@ mod tests {
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::ControlLeft);
-        activate(&mut app, portrait);
+        // The press decides, even if Ctrl is released before it takes effect.
+        app.world_mut().trigger(Activate { entity: portrait });
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(KeyCode::ControlLeft);
+        app.world_mut().flush();
+        app.update();
         assert!(
             app.world()
                 .resource::<GameSession>()

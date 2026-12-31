@@ -114,14 +114,11 @@ pub(super) fn bind_civilian_toolbar(
     bind_screen_action(
         commands,
         disband,
-        |_: On<ScreenAction>,
-         keys: Res<ButtonInput<KeyCode>>,
-         mut commands: Commands,
-         selection: Single<&MapSelection>| {
+        |press: On<ScreenAction>, mut commands: Commands, selection: Single<&MapSelection>| {
             let Some(unit) = selection.civilian() else {
                 return;
             };
-            if keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight) {
+            if press.ctrl {
                 spawn_civilian_roster(&mut commands);
             } else {
                 spawn_civilian_disband(&mut commands, unit);

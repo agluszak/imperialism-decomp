@@ -239,7 +239,8 @@ fn bind_book(
             ImageNode::new(assets.picture(tab_base.offset(4))),
             RelativeCursorPosition::default(),
         ))
-        .observe(on_deal_book_tabs_click.run_if(screen_accepts_input()));
+        .observe(on_deal_book_tabs_click.run_if(screen_accepts_input()))
+        .observe(open_deal_book_section.run_if(screen_accepts_input()));
     bind_screen_action(commands, controls.bookmark, on_book_back);
     if history.is_none() {
         commands
@@ -318,13 +319,17 @@ fn on_book_back(
     }
 }
 
+/// A press on one commodity of the tab strip.
+#[derive(EntityEvent)]
+struct OpenDealBookSection {
+    entity: Entity,
+    commodity: TradeCommodity,
+}
+
 fn on_deal_book_tabs_click(
     mut click: On<PointerClick>,
     mut commands: Commands,
-    mut audio: RetailAudioAssets,
     session: Res<GameSession>,
-    book: Single<(&DealBookControls, &mut DealBookView, &mut PageIndex)>,
-    mut visibility: Query<&mut Visibility>,
 ) {
     let Some(hit) = click.hit.position else {
         return;
@@ -334,13 +339,26 @@ fn on_deal_book_tabs_click(
         return;
     };
     click.propagate(false);
+    commands.trigger(OpenDealBookSection {
+        entity: click.entity,
+        commodity,
+    });
+}
+
+fn open_deal_book_section(
+    press: On<OpenDealBookSection>,
+    mut commands: Commands,
+    mut audio: RetailAudioAssets,
+    book: Single<(&DealBookControls, &mut DealBookView, &mut PageIndex)>,
+    mut visibility: Query<&mut Visibility>,
+) {
     let (screen, mut view, mut page) = book.into_inner();
     let opening = matches!(screen.home, BookHome::Offer { .. }) && *view == DealBookView::Home;
     audio.play(
         &mut commands,
         SoundId::new(if opening { 0x13ee } else { 0x13f0 }),
     );
-    if view.set_if_neq(DealBookView::Category(commodity)) {
+    if view.set_if_neq(DealBookView::Category(press.commodity)) {
         screen.hide_corners(&mut visibility);
     } else if page.0 != 0 {
         page.0 = 0;

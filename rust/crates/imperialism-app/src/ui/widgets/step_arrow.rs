@@ -225,6 +225,7 @@ mod tests {
 
     fn test_app() -> App {
         let mut app = App::new();
+        app.init_resource::<ButtonInput<KeyCode>>();
         // Only advance_time drives the repeat clock, even under a busy test runner.
         app.add_plugins(ButtonPlugin)
             .init_resource::<Time<Real>>()

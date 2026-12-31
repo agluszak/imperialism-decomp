@@ -196,14 +196,13 @@ fn on_end_turn(
 }
 
 fn on_ocean_toggle(
-    _: On<ScreenAction>,
-    keys: Res<ButtonInput<KeyCode>>,
+    press: On<ScreenAction>,
     mut commands: Commands,
     assets: Res<crate::RetailAssetsResource>,
     session: Res<GameSession>,
     mut map: ResMut<StrategicView>,
 ) {
-    if keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight) {
+    if press.ctrl {
         let tag = session.game().map().scenario_tag.as_str();
         let mut body = String::new();
         if !tag.is_empty() {
@@ -422,6 +421,7 @@ mod tests {
     #[test]
     fn end_turn_only_accepts_one_activation_before_the_screen_changes() {
         let mut app = App::new();
+        app.init_resource::<ButtonInput<KeyCode>>();
         app.insert_resource(State::new(AppState::StrategicMap))
             .init_resource::<NextState<AppState>>()
             .init_resource::<crate::ui::GamePreferences>();
@@ -454,6 +454,7 @@ mod tests {
         let mut expected = GameState::from_parts(parts);
         expected.resume_retail_save_on_strategic_map();
         let mut app = App::new();
+        app.init_resource::<ButtonInput<KeyCode>>();
         app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
             .insert_state(AppState::StrategicMap)
             .init_resource::<GamePreferences>();
@@ -514,6 +515,7 @@ mod tests {
         assert_eq!(loaded.game.battle_reports(), game.battle_reports());
 
         let mut app = App::new();
+        app.init_resource::<ButtonInput<KeyCode>>();
         app.insert_resource(State::new(AppState::StrategicMap))
             .init_resource::<NextState<AppState>>()
             .init_resource::<GamePreferences>()

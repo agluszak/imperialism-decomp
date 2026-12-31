@@ -5,7 +5,7 @@ use super::{MapSelection, StrategicView};
 use super::{StrategicTerrainArt, compose_strategic_tile};
 use crate::AppState;
 use crate::media::RetailAudioAssets;
-use crate::ui::input::{screen_accepts_input, screen_control_accepts_input};
+use crate::ui::input::{ScreenAction, bind_screen_action, screen_accepts_input};
 use crate::ui::retail::palette::view_mgr_color;
 use crate::ui::retail::raster::IndexedRasterExt;
 use crate::ui::retail::{RetailTextAssets, RetailUiAssets, SceneParts};
@@ -16,7 +16,7 @@ use crate::ui::window::{
 };
 use crate::ui::{GameSession, generated};
 use bevy::prelude::*;
-use bevy::ui_widgets::{Activate, Button};
+use bevy::ui_widgets::Button;
 use imperialism_core::*;
 use imperialism_formats::{RetailTextStylePreset, SoundId};
 
@@ -228,7 +228,7 @@ fn bind_terrain(
         if underline {
             button.insert(Underline);
         }
-        let select = move |_: On<Activate>,
+        let select = move |_: On<ScreenAction>,
                            mut windows: Query<&mut SelectedTopic>,
                            mut audio: RetailAudioAssets,
                            mut commands: Commands| {
@@ -239,7 +239,7 @@ fn bind_terrain(
                 audio.play(&mut commands, SoundId::new(0x1b58));
             }
         };
-        button.observe(select.run_if(screen_control_accepts_input(entity)));
+        bind_screen_action(&mut commands, entity, select);
     }
     for (control, family, justify) in [(scene.titl, 1, 1), (scene.item, 1, 1), (scene.info, 3, 0)] {
         let (font, layout, height, _) =
@@ -337,6 +337,7 @@ mod tests {
     use super::super::tests::press_top_left_tile;
     use super::*;
     use crate::ui::{self, test_support};
+    use bevy::ui_widgets::Activate;
 
     use bevy::picking::pointer::PointerButton;
 

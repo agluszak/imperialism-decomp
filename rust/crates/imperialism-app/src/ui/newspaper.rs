@@ -227,6 +227,7 @@ mod tests {
         let mut game = test_support::beginning_of_game();
         game.resume_retail_save_on_strategic_map();
         let mut app = App::new();
+        app.init_resource::<ButtonInput<KeyCode>>();
         app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
             .insert_state(AppState::Newspaper)
             .init_resource::<crate::ui::GamePreferences>()

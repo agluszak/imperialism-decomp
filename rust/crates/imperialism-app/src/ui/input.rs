@@ -4,7 +4,7 @@ use super::window::no_modal;
 use crate::AppState;
 use bevy::ecs::system::IntoObserverSystem;
 use bevy::prelude::*;
-use bevy::ui_widgets::Activate;
+use bevy::ui_widgets::{Activate, ValueChange};
 
 /// Controls remain alive until Bevy applies the first requested transition.
 pub(super) fn no_pending_transition(next: Res<NextState<AppState>>) -> bool {
@@ -29,17 +29,47 @@ pub(super) fn screen_control_accepts_input(entity: Entity) -> impl SystemConditi
 /// installed their editors, changed the foreground window or left the screen.
 ///
 /// Everything that changes the game or the screen runs this way, whichever
-/// widget it comes from. A press that also needs a position queues an event of
-/// its own.
+/// widget or key it comes from. The queued event holds only the physical input:
+/// the control, the position and the modifiers. What that means is decided in
+/// command order, because an earlier input can still change it.
 #[derive(EntityEvent)]
 pub(super) struct ScreenAction {
     pub entity: Entity,
+    /// Ctrl was held during the press.
+    pub ctrl: bool,
 }
 
-fn enqueue_screen_action<E: EntityEvent>(press: On<E>, mut commands: Commands) {
+pub(super) fn ctrl_held(keys: &ButtonInput<KeyCode>) -> bool {
+    keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight])
+}
+
+fn enqueue_screen_action<E: EntityEvent>(
+    press: On<E>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut commands: Commands,
+) {
     commands.trigger(ScreenAction {
         entity: press.event_target(),
+        ctrl: ctrl_held(&keys),
     });
+}
+
+/// Run `action` when a radio button becomes the selected one.
+pub(super) fn bind_radio_action<M: 'static>(
+    commands: &mut Commands,
+    radio: Entity,
+    action: impl IntoObserverSystem<ScreenAction, M>,
+) {
+    let enqueue =
+        |change: On<ValueChange<bool>>, keys: Res<ButtonInput<KeyCode>>, mut commands: Commands| {
+            if change.value {
+                commands.trigger(ScreenAction {
+                    entity: change.source,
+                    ctrl: ctrl_held(&keys),
+                });
+            }
+        };
+    bind_queued_action(commands, radio, screen_accepts_input, enqueue, action);
 }
 
 pub(super) fn bind_screen_action<M: 'static>(

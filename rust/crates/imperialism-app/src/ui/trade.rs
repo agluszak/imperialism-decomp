@@ -391,6 +391,7 @@ mod tests {
     #[test]
     fn bid_card_rejects_activation_while_hidden_or_leaving_trade() {
         let mut app = App::new();
+        app.init_resource::<ButtonInput<KeyCode>>();
         app.add_plugins(MinimalPlugins)
             .init_resource::<NextState<AppState>>();
         enable_visibility(&mut app);
@@ -458,48 +459,63 @@ mod tests {
         assert_eq!(order(&app), PlayerTradeOrder::Buy);
     }
 
-    /// Both presses can arrive before Bevy flushes the commands of the first.
+    /// Every press can arrive before Bevy flushes the commands of the first.
     #[test]
-    fn a_bid_pressed_after_leaving_trade_does_not_change_the_order() {
-        let mut app = App::new();
-        app.add_plugins(MinimalPlugins)
-            .init_resource::<NextState<AppState>>();
-        enable_visibility(&mut app);
-        let mut session = GameSession::new(beginning_of_game());
-        let nation = session.active_major_nation();
+    #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
+    fn a_bid_only_counts_before_leaving_trade_by_button_or_key() -> anyhow::Result<()> {
+        use crate::ui::{GameShellPlugin, test_support};
+
         let commodity = TradeCommodity::Timber;
-        session.edit(|game| {
-            game.refresh_merchant_capacity(nation);
-            let _ = game.set_player_trade_order(nation, commodity, PlayerTradeOrder::None);
-        });
-        app.insert_resource(session);
-
-        let world = app.world_mut();
-        let [exit, card] = std::array::from_fn(|_| world.spawn(Node::default()).id());
-        let mut commands = world.commands();
-        bind_screen_action(
-            &mut commands,
-            exit,
-            |_: On<ScreenAction>, mut next: ResMut<NextState<AppState>>| {
-                next.set(AppState::StrategicMap);
-            },
-        );
-        bind_trade_card(&mut commands, card, commodity, TradeCardKind::Bid);
+        let mut app = test_support::retail_app(AppState::Trade)?;
+        let mut game = beginning_of_game();
+        let nation = MajorNationId::from_nation(game.turn().active_nation).unwrap();
+        game.refresh_merchant_capacity(nation);
+        crate::ui::insert_game_session_world(app.world_mut(), game);
+        app.add_plugins((GameShellPlugin, TradePlugin));
+        let window = app
+            .world_mut()
+            .spawn((Window::default(), bevy::window::PrimaryWindow))
+            .id();
         app.update();
+        let scene = test_support::scene::<generated::Trade2009>(app.world_mut());
+        let bid = trade_rows(&scene)[commodity].card;
 
-        let order = |world: &World| {
-            world
-                .resource::<GameSession>()
-                .game()
-                .player_trade_order(nation, commodity)
-        };
         let world = app.world_mut();
-        world.trigger(Activate { entity: card });
-        world.trigger(Activate { entity: exit });
-        world.trigger(Activate { entity: card });
-        world.flush();
-        // The first bid preceded the exit. The second must not take it back.
-        assert_eq!(order(world), PlayerTradeOrder::Buy);
+        for by_key in [false, true] {
+            let leave = |world: &mut World| {
+                if by_key {
+                    world.trigger(test_support::key_event(window, KeyCode::Digit1, "1"));
+                } else {
+                    let entity = scene.topb.tran;
+                    world.trigger(Activate { entity });
+                }
+            };
+            for (bid_first, expected) in [
+                (true, PlayerTradeOrder::Buy),
+                (false, PlayerTradeOrder::None),
+            ] {
+                if bid_first {
+                    world.trigger(Activate { entity: bid });
+                }
+                leave(world);
+                world.trigger(Activate { entity: bid });
+                world.flush();
+
+                let mut next = world.resource_mut::<NextState<AppState>>();
+                assert!(matches!(*next, NextState::Pending(AppState::Transport)));
+                *next = NextState::Unchanged;
+                let mut session = world.resource_mut::<GameSession>();
+                assert_eq!(
+                    session.game().player_trade_order(nation, commodity),
+                    expected,
+                    "key: {by_key}, bid first: {bid_first}"
+                );
+                let _ = session.edit(|game| {
+                    game.set_player_trade_order(nation, commodity, PlayerTradeOrder::None)
+                });
+            }
+        }
+        Ok(())
     }
 
     #[test]
