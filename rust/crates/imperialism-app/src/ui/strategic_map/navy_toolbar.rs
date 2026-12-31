@@ -1,10 +1,10 @@
 //! Right-hand navy command page (`unav` / `TNavyToolbarCluster`).
 
-use super::super::retail::RetailTree;
 use super::map_modals::spawn_navy_roster;
 use super::toolbar::{ToolbarWidgets, UnitRow, UnitRowParts};
 use super::{MapInteraction, MapSelection};
 use crate::ui::GameSession;
+use crate::ui::generated::NavyToolbarCluster;
 use crate::ui::retail::resources::ShipTypeRetailResources;
 use crate::ui::session::{ScreenAction, bind_screen_action};
 use bevy::prelude::*;
@@ -13,7 +13,6 @@ use enum_map::EnumMap;
 use imperialism_core::{
     GameState, NavalAggression, NavyRosterKind, NavyToolbarClass, StrategicSelection, TaskForceId,
 };
-use imperialism_formats::*;
 
 pub(super) struct NavyToolbarView {
     pub(super) page: Entity,
@@ -23,23 +22,17 @@ pub(super) struct NavyToolbarView {
 
 pub(super) fn bind_navy_toolbar(
     commands: &mut Commands,
-    root: Entity,
-    tree: &RetailTree,
+    scene: &NavyToolbarCluster,
     parts: &UnitRowParts,
 ) -> NavyToolbarView {
-    let page = tree.find(root, fourcc!("unav"));
     let classes = EnumMap::from_fn(|class| {
-        let tag = match class {
-            NavyToolbarClass::Class0 => fourcc!("cls0"),
-            NavyToolbarClass::Class1 => fourcc!("cls1"),
-            NavyToolbarClass::Class2 => fourcc!("cls2"),
-            NavyToolbarClass::Class3 => fourcc!("cls3"),
+        let cluster = match class {
+            NavyToolbarClass::Class0 => scene.cls0,
+            NavyToolbarClass::Class1 => scene.cls1,
+            NavyToolbarClass::Class2 => scene.cls2,
+            NavyToolbarClass::Class3 => scene.cls3,
         };
-        let cluster = tree.child(page, tag);
-        let (row, [upper, lower]) = parts.bind(
-            tree.child(cluster, fourcc!("ship")),
-            tree.child(cluster, fourcc!("arro")),
-        );
+        let (row, [upper, lower]) = parts.bind(cluster.ship, cluster.arro);
         for (button, select) in [(upper, true), (lower, false)] {
             bind_screen_action(
                 commands,
@@ -58,12 +51,11 @@ pub(super) fn bind_navy_toolbar(
         row
     });
     let aggression = [
-        (fourcc!("agr0"), NavalAggression::Cautious),
-        (fourcc!("agr1"), NavalAggression::Balanced),
-        (fourcc!("agr2"), NavalAggression::Aggressive),
+        (scene.agr0, NavalAggression::Cautious),
+        (scene.agr1, NavalAggression::Balanced),
+        (scene.agr2, NavalAggression::Aggressive),
     ]
-    .map(|(tag, level)| {
-        let button = tree.child(page, tag);
+    .map(|(button, level)| {
         bind_screen_action(
             commands,
             button,
@@ -77,14 +69,14 @@ pub(super) fn bind_navy_toolbar(
         );
         (button, level)
     });
-    for (tag, reserve_extra) in [
-        (fourcc!("dfnd"), Some(false)),
-        (fourcc!("done"), Some(true)),
-        (fourcc!("next"), None),
+    for (control, reserve_extra) in [
+        (scene.dfnd, Some(false)),
+        (scene.done, Some(true)),
+        (scene.next, None),
     ] {
         bind_screen_action(
             commands,
-            tree.child(page, tag),
+            control,
             move |_: On<ScreenAction>,
                   mut commands: Commands,
                   mut session: ResMut<GameSession>,
@@ -104,7 +96,7 @@ pub(super) fn bind_navy_toolbar(
     }
     bind_screen_action(
         commands,
-        tree.child(page, fourcc!("bomb")),
+        scene.bomb,
         |_: On<ScreenAction>,
          keys: Res<ButtonInput<KeyCode>>,
          mut commands: Commands,
@@ -124,7 +116,7 @@ pub(super) fn bind_navy_toolbar(
         },
     );
     NavyToolbarView {
-        page,
+        page: scene.node,
         classes,
         aggression,
     }
@@ -175,11 +167,11 @@ fn sync_navy_aggression(
 #[cfg(test)]
 mod tests {
     use super::super::StrategicMapPlugin;
-    use super::super::toolbar::MapToolbars;
+
     use super::*;
     use crate::AppState;
     use crate::ui::{insert_game_session_world, test_support};
-    use bevy::ecs::system::RunSystemOnce;
+
     use bevy::ui_widgets::Activate;
     use bevy::window::PrimaryWindow;
     use imperialism_core::*;
@@ -325,16 +317,9 @@ mod tests {
         app.update();
         // Install both test forces after map entry has cleared old drafts.
         app.world_mut().resource_mut::<GameSession>().game = state;
-        let buttons = app
-            .world_mut()
-            .run_system_once(
-                |tree: RetailTree, root: Single<Entity, With<MapToolbars>>| {
-                    let page = tree.find(*root, fourcc!("unav"));
-                    [fourcc!("agr0"), fourcc!("agr1"), fourcc!("agr2")]
-                        .map(|tag| tree.child(page, tag))
-                },
-            )
-            .unwrap();
+        let toolbar =
+            test_support::scene::<crate::ui::generated::Mapview2013>(app.world_mut()).unav;
+        let buttons = [toolbar.agr0, toolbar.agr1, toolbar.agr2];
         let checked =
             |app: &App| buttons.map(|button| app.world().entity(button).contains::<Checked>());
         let root = super::super::tests::map_root(&mut app);

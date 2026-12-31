@@ -1,11 +1,12 @@
 //! Right-hand civilian command page (`uciv` / `TCivToolbar` + `TCivDescription`).
 
 use super::super::format_currency;
-use super::super::retail::{RetailTextAssets, RetailTree, RetailUiAssets, absolute_node};
+use super::super::retail::{RetailTextAssets, RetailUiAssets, absolute_node};
 use super::map_modals::{spawn_civilian_disband, spawn_civilian_roster};
 use super::toolbar::ToolbarWidgets;
 use super::{MapInteraction, MapSelection};
 use crate::ui::GameSession;
+use crate::ui::generated::CivToolbar;
 use crate::ui::retail::resources::CivilianUnitKindRetailResources;
 use crate::ui::session::{ScreenAction, bind_screen_action};
 use bevy::prelude::*;
@@ -13,9 +14,6 @@ use bevy::ui::InteractionDisabled;
 use imperialism_core::*;
 use imperialism_formats::*;
 
-const PAGE_TAG: FourCc = fourcc!("uciv");
-const PORTRAIT_TAG: FourCc = fourcc!("unit");
-const LEGEND_TAG: FourCc = fourcc!("back");
 const CIVILIAN_LEGEND_GROUP: u16 = 0x272d;
 const RESOURCE_ICON_ATLAS: PictureId = PictureId::new(750);
 const DEVELOPMENT_STRIP_ATLAS: PictureId = PictureId::new(751);
@@ -80,25 +78,20 @@ struct LegendAtlases {
 pub(super) fn bind_civilian_toolbar(
     commands: &mut Commands,
     assets: &mut RetailUiAssets,
-    root: Entity,
-    tree: &RetailTree,
+    scene: &CivToolbar,
 ) -> CivilianToolbarView {
-    let page = tree.find(root, PAGE_TAG);
-    let portrait = tree.child(page, PORTRAIT_TAG);
-    commands.entity(portrait).insert(Visibility::Hidden);
-    let legend = tree.child(page, LEGEND_TAG);
+    commands.entity(scene.unit).insert(Visibility::Hidden);
     let atlases = LegendAtlases {
         resources: transparent_atlas(assets, RESOURCE_ICON_ATLAS),
         development: transparent_atlas(assets, DEVELOPMENT_STRIP_ATLAS),
         terrain: transparent_atlas(assets, TERRAIN_ICON_ATLAS),
     };
     let [sleep, later, done] = [
-        (fourcc!("dfnd"), CivilianIdleOrderMode::Sleep),
-        (fourcc!("latr"), CivilianIdleOrderMode::Later),
-        (fourcc!("done"), CivilianIdleOrderMode::Done),
+        (scene.dfnd, CivilianIdleOrderMode::Sleep),
+        (scene.latr, CivilianIdleOrderMode::Later),
+        (scene.done, CivilianIdleOrderMode::Done),
     ]
-    .map(|(tag, mode)| {
-        let entity = tree.child(page, tag);
+    .map(|(entity, mode)| {
         commands.entity(entity).insert(InteractionDisabled);
         bind_screen_action(
             commands,
@@ -117,7 +110,7 @@ pub(super) fn bind_civilian_toolbar(
         );
         entity
     });
-    let disband = tree.child(page, fourcc!("garr"));
+    let disband = scene.garr;
     commands.entity(disband).insert(InteractionDisabled);
     bind_screen_action(
         commands,
@@ -137,9 +130,9 @@ pub(super) fn bind_civilian_toolbar(
         },
     );
     CivilianToolbarView {
-        page,
-        portrait,
-        legend,
+        page: scene.node,
+        portrait: scene.unit,
+        legend: scene.back,
         commands: [sleep, later, done, disband],
         atlases,
         layout: None,

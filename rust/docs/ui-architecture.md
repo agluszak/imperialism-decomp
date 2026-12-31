@@ -24,8 +24,10 @@ screen tree.
   and disconnected cycles fail generation. Group Windows patches by view
   once when loading evidence. Keep their order within each view and parse
   additional child nodes with the same parser as the base Windows nodes.
+- `ui/generated` has one scene function per recovered view, and a component
+  on its root with an `Entity` field for each control.
 - `ui/retail` owns image handles, palette and font resolution, scene
-  primitives and scoped `RetailTree` lookups.
+  primitives and `SceneParts`.
 - `ui/widgets` owns reusable controls and their input and visual behavior.
   Screens bind controls to typed operations. For example, the paired arrows
   supply direction and repeat timing, while each screen chooses the amount
@@ -33,16 +35,24 @@ screen tree.
 
 ## Identity and ownership
 
-- A scoped `FourCc` or `RetailTag` identifies a recovered control **only
-  while binding**. Tags are immutable evidence and are not globally unique.
+- The generated scene component is the only way to reach a recovered control.
+  Its fields are named after the retail tags, so `scene.okay` replaces a tag
+  lookup and a missing or renamed control fails compilation. Tags do not
+  exist at runtime.
+- A tag is unique within its scope. Containers that repeat tags, such as
+  `clu0` to `clu9` or the unit toolbars, become row structs that nest in the
+  scene component. `scene.uciv.done` is the civilian toolbar's button and
+  `scene.done` ends the turn. A row drops its own number from the tags of
+  its children. Two siblings with the same tag get no field.
 - Typed game IDs identify domain concepts; Bevy `Entity` identifies a live
-  presentation object. Generated Rust field names, string paths, `Name`,
-  and generated node IDs are not additional identity systems.
-- One independently lived screen/dialog may retain a root semantic view
-  containing the minimum stable control `Entity` handles and screen-local
-  state. Repeated rows are normally plain Rust fields, not leaf components.
-- Fixed screens resolve controls once with `RetailTree`; normal input and
-  rendering must not repeatedly search the recovered tree.
+  presentation object. Repeated controls with a domain meaning are listed
+  once, in one function from the scene to `(domain ID, controls)` pairs.
+- Fixed screens bind on `Single<(Entity, &generated::Scene), Added<..>>` and
+  read the same component when rendering. Dialogs that may be open more than
+  once use `SceneParts<generated::Scene>` with the root they were given.
+- A screen's own view component holds only state the scene cannot supply,
+  such as a selection or the entities it spawned. Do not copy generated
+  handles into it or add a marker for a root that already has a scene type.
 - For a snapshot screen, populate once and retain no unnecessary live view.
   Dynamic world objects and interactive collections may use ordinary ECS
   components where their independent lifetime requires it.
@@ -245,23 +255,19 @@ static assets. Reusable scene fragments and Parts may contribute children,
 but codegen must merge those children with recovered ones into one hierarchy.
 `ChildOf` is the runtime hierarchy and lifetime owner.
 
-The generator shares repeated controls through private Bevy `SceneList`
-functions. It compares ordered child declarations after applying platform
-patches and resolving artwork. A helper stays in its scene family unless
-several families use it, as with the management toolbar. The armory and
-university pass each quantity counter's tag to their respective helpers.
-Each call creates fresh children under the original parent, preserving tag
-scope and drawing order.
+The scene component and the hierarchy come from the same nodes, so a field
+always resolves to a control that was spawned with the scene. Variants of a
+view with the same controls share one component type. Row structs are shared
+by every scene family in `generated/mod.rs`. Containers in `ROW_CLASSES`
+stay rows even where a scene has only one, which lets screens share bindings.
 
 Use `@absolute_bounds` to patch pixel bounds inside a scene while retaining
 the widget's clipping, padding and alignment. Use `absolute_node` when
 spawning a complete `Node` directly. A centered caption uses its resolved
 line height to adjust only the top inset.
 
-Use a compact scoped tag-to-domain table for repeated recovered controls
-sharing semantics. Do not generate a typed public field for every retail node,
-invent a selector registry, dynamic binder, generalized `Binding<T>` graph,
-lens layer or second tree representation.
+Do not invent a selector registry, dynamic binder, generalized `Binding<T>`
+graph, lens layer or second tree representation.
 
 Bind once, then use direct `Entity` handles or widget interaction state.
 Create a custom relationship or independently queried leaf component only

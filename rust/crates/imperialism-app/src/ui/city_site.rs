@@ -3,13 +3,14 @@ use crate::ui::generated;
 use crate::ui::hover_help::bind_hover_help_texts;
 use crate::ui::linger::{Minister, bind_linger_dialog, spawn_linger_dialog};
 use crate::ui::query_floater::bind_query_floater_control;
-use crate::ui::retail::{RetailTextAssets, RetailTree};
+use crate::ui::retail::{RetailTextAssets, SceneParts};
 use crate::ui::session::{ScreenAction, TurnResponse, bind_screen_action, screen_accepts_input};
 use crate::ui::strategic_map::{
     MapHover, SelectMapTile, StrategicBaseTerrainCanvas, bind_map_layers, project_map_layers,
     sync_strategic_selection,
 };
 use crate::ui::widgets::ResourceDialog;
+use crate::ui::widgets::ResourceDialogControls;
 use crate::ui::window::{DialogChoice, no_modal, spawn_modal_window};
 use crate::ui::{GameSession, StrategicView};
 use crate::{AppState, RetailAssetsResource};
@@ -17,9 +18,7 @@ use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 use bevy::ui::RelativeCursorPosition;
 use imperialism_core::*;
-use imperialism_formats::{
-    PictureId, RetailTextStylePreset, StringGroup, StringResourceId, fourcc,
-};
+use imperialism_formats::{PictureId, RetailTextStylePreset, StringGroup, StringResourceId};
 
 const PLACE_CITY_STRING_GROUP: u16 = 0x273f;
 const BAD_CITY_SITE_STRINGS: StringGroup = StringGroup::new(0x273b);
@@ -51,9 +50,6 @@ fn city_site_error_string(
     };
     BAD_CITY_SITE_STRINGS.offset(offset)
 }
-
-#[derive(Component)]
-struct CitySiteRoot;
 
 enum CitySiteMessage {
     Intro,
@@ -87,20 +83,18 @@ fn enter_city_site(mut commands: Commands) {
     let root = commands.spawn_scene(generated::startup_952()).id();
     commands
         .entity(root)
-        .insert((CitySiteRoot, DespawnOnExit(AppState::CitySite)));
+        .insert(DespawnOnExit(AppState::CitySite));
 }
 
 fn bind_city_site(
     mut commands: Commands,
-    root: Single<Entity, Added<CitySiteRoot>>,
-    tree: RetailTree,
+    scene: Single<&generated::Startup952, Added<generated::Startup952>>,
     assets: Res<RetailAssetsResource>,
 ) {
-    let root = *root;
-    bind_city_site_controls(&mut commands, root, &tree, &assets);
-    let map = bind_map_layers(&mut commands, root, &tree, ZIndex(-1));
+    bind_city_site_controls(&mut commands, *scene, &assets);
+    bind_map_layers(&mut commands, scene.dlog, scene.tool, ZIndex(-1));
     commands
-        .entity(map)
+        .entity(scene.dlog)
         .observe(on_city_site_map_click.run_if(screen_accepts_input()))
         .observe(select_city_site.run_if(screen_accepts_input()));
     CitySiteMessage::Intro.show(&mut commands);
@@ -108,25 +102,19 @@ fn bind_city_site(
 
 fn bind_city_site_controls(
     commands: &mut Commands,
-    root: Entity,
-    tree: &RetailTree,
+    scene: &generated::Startup952,
     assets: &RetailAssetsResource,
 ) {
-    bind_query_floater_control(commands, root, tree);
-    bind_screen_action(commands, tree.find(root, fourcc!("canc")), cancel_city_site);
+    bind_query_floater_control(commands, scene.quer);
+    bind_screen_action(commands, scene.canc, cancel_city_site);
     // HoverHelpBar + recovered curs style come from codegen / Windows deltas.
     bind_hover_help_texts(
         commands,
-        root,
-        tree,
         [
-            (fourcc!("main"), String::new()),
-            (fourcc!("DLOG"), String::new()),
-            (
-                fourcc!("canc"),
-                assets.ui_string(PLACE_CITY_STRING_GROUP, 9),
-            ),
-            (fourcc!("quer"), assets.ui_string(0x2730, 3)),
+            (scene.main, String::new()),
+            (scene.dlog, String::new()),
+            (scene.canc, assets.ui_string(PLACE_CITY_STRING_GROUP, 9)),
+            (scene.quer, assets.ui_string(0x2730, 3)),
         ],
     );
 }
@@ -145,11 +133,11 @@ impl CitySiteMessage {
 fn bind_city_site_message(
     In((root, message)): In<(Entity, CitySiteMessage)>,
     mut commands: Commands,
-    tree: RetailTree,
+    scenes: SceneParts<generated::Linger2020>,
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
 ) {
-    let linger = bind_linger_dialog(&mut commands, root, &tree);
+    let linger = bind_linger_dialog(&mut commands, root, scenes.of(root));
     let coat = COAT_PICTURE_BASE.offset(i16::from(session.active_major_nation().get()));
     commands
         .entity(linger.coat)
@@ -250,14 +238,24 @@ fn select_city_site(
 fn bind_new_city_dialog(
     In((root, site)): In<(Entity, CapitalSite)>,
     mut commands: Commands,
-    tree: RetailTree,
+    scenes: SceneParts<generated::Startup953>,
     mut nodes: Query<(&mut Node, Option<&mut ImageNode>)>,
     assets: RetailTextAssets,
     session: Res<GameSession>,
 ) {
+    let scene = scenes.of(root);
     let report = capital_site_report(&session.game, site);
-    let [okay, cancel] =
-        ResourceDialog::CityGrid.bind(&mut commands, &tree, root, &mut nodes, report.yields);
+    let [okay, cancel] = ResourceDialog::CityGrid.bind(
+        &mut commands,
+        root,
+        ResourceDialogControls {
+            window: scene.wind,
+            dialog: scene.dlog,
+            buttons: [scene.okay, scene.cncl],
+        },
+        &mut nodes,
+        report.yields,
+    );
     for button in [okay, cancel] {
         commands
             .entity(button)
@@ -272,7 +270,7 @@ fn bind_new_city_dialog(
     let title = assets.get_string(PLACE_CITY_STRING_GROUP, 7);
     let color = TextColor(assets.palette_color(0x5c));
     commands
-        .entity(tree.find(root, fourcc!("titl")))
+        .entity(scene.titl)
         .insert((Text::new(retail_lines(&title)), color));
     let summary = assets.fill_brackets(
         &assets.get_string(PLACE_CITY_STRING_GROUP, 5),
@@ -283,7 +281,7 @@ fn bind_new_city_dialog(
     );
     let (font, layout, line_height, _) =
         assets.text_style(RetailTextStylePreset::explicit(1, 0, 12, 1));
-    commands.entity(tree.find(root, fourcc!("sust"))).insert((
+    commands.entity(scene.sust).insert((
         Text::new(retail_lines(&summary)),
         font,
         layout,
@@ -300,7 +298,6 @@ fn retail_lines(text: &str) -> String {
 mod tests {
     use super::*;
     use crate::ui::{test_support, window::ModalWindow};
-    use bevy::ecs::system::RunSystemOnce;
     use bevy::ui_widgets::Activate;
 
     #[test]
@@ -350,12 +347,13 @@ mod tests {
         pick(world, site.tile());
         pick(world, water);
         world.flush();
-        let root = modals.single(world)?;
-        let [summary, cancel, okay] = world
-            .run_system_once(move |tree: RetailTree| {
-                [fourcc!("sust"), fourcc!("cncl"), fourcc!("okay")].map(|tag| tree.find(root, tag))
-            })
-            .unwrap();
+        let _root = modals.single(world)?;
+        let generated::Startup953 {
+            sust: summary,
+            cncl: cancel,
+            okay,
+            ..
+        } = test_support::scene(world);
         let assets = world.resource::<RetailAssetsResource>();
         let expected = assets.fill_brackets(
             &assets.get_string(PLACE_CITY_STRING_GROUP, 5),

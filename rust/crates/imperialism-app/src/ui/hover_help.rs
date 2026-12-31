@@ -1,8 +1,6 @@
-use super::retail::RetailTree;
 use bevy::picking::hover::DirectlyHovered;
 use bevy::prelude::*;
 use bevy::ui::UiSystems;
-use imperialism_formats::FourCc;
 
 /// Hover-help string shown in the screen's info bar while this control is the cursor hit.
 ///
@@ -42,14 +40,10 @@ pub(crate) fn register_hover_help(app: &mut App) {
 
 pub(crate) fn bind_hover_help_texts(
     commands: &mut Commands,
-    root: Entity,
-    tree: &RetailTree,
-    texts: impl IntoIterator<Item = (FourCc, String)>,
+    texts: impl IntoIterator<Item = (Entity, String)>,
 ) {
-    for (tag, text) in texts {
-        commands
-            .entity(tree.find(root, tag))
-            .insert(HoverHelpText(text));
+    for (control, text) in texts {
+        commands.entity(control).insert(HoverHelpText(text));
     }
 }
 

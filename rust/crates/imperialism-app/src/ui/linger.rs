@@ -1,5 +1,5 @@
 use super::generated;
-use super::retail::{RetailTextAssets, RetailTree, RetailUiAssets, absolute_node};
+use super::retail::{RetailTextAssets, RetailUiAssets, SceneParts, absolute_node};
 use super::widgets::set_control_visible;
 use super::window::{bind_dialog_choice, bind_modal_keys, spawn_modal_window};
 use crate::AppState;
@@ -10,7 +10,7 @@ use bevy::ui_widgets::{
     Activate, Button, ControlOrientation, ScrollArea, Scrollbar, ScrollbarThumb,
 };
 use imperialism_core::{MajorNationId, NationId};
-use imperialism_formats::{PictureId, RetailTextStylePreset, fourcc};
+use imperialism_formats::{PictureId, RetailTextStylePreset};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Minister {
@@ -74,11 +74,11 @@ pub(super) fn spawn_text_notice(
 
 fn bind_text_notice(
     In((root, title, body)): In<(Entity, Option<&'static str>, String)>,
-    tree: RetailTree,
+    scenes: SceneParts<generated::Linger2020>,
     assets: RetailTextAssets,
     mut commands: Commands,
 ) {
-    let dialog = bind_linger_dialog(&mut commands, root, &tree);
+    let dialog = bind_linger_dialog(&mut commands, root, scenes.of(root));
     if let Some(title) = title {
         dialog.set_title(&mut commands, &assets, title);
     }
@@ -88,12 +88,11 @@ fn bind_text_notice(
 pub fn bind_linger_dialog(
     commands: &mut Commands,
     root: Entity,
-    tree: &RetailTree,
+    scene: &generated::Linger2020,
 ) -> LingerControls {
-    let view = tree.view(root);
     // TViewMgr puts overflowing reports in a TScrollView. Keep the recovered
     // info frame and let Bevy measure the text at its natural height.
-    let frame = view.find(fourcc!("info"));
+    let frame = scene.info;
     commands
         .entity(frame)
         .insert((ScrollArea, Pickable::default()))
@@ -115,12 +114,12 @@ pub fn bind_linger_dialog(
         .id();
     commands.entity(frame).insert(MeasureMessageBody);
     let controls = LingerControls {
-        dialog: view.find(fourcc!("DLOG")),
-        title: view.find(fourcc!("titl")),
+        dialog: scene.dlog,
+        title: scene.titl,
         body,
-        okay: view.find(fourcc!("okay")),
-        cancel: view.find(fourcc!("cncl")),
-        coat: view.find(fourcc!("coat")),
+        okay: scene.okay,
+        cancel: scene.cncl,
+        coat: scene.coat,
     };
     for button in [controls.okay, controls.cancel] {
         bind_dialog_choice(commands, button, root);

@@ -1,24 +1,17 @@
 use super::RetailUiAssets;
 use super::random_setup::RandomPlanet;
-use super::retail::RetailTree;
 use super::session::{screen_accepts_input, screen_control_accepts_input};
+use crate::ui::generated;
 use bevy::math::Rect;
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
-use imperialism_formats::{PictureId, fourcc};
+use imperialism_formats::PictureId;
 
 const FIRST_MAJOR_NATION_COAT_PICTURE: PictureId = PictureId::new(0x11c6);
 const FLAG_ATLAS_PICTURE: PictureId = PictureId::new(8699);
 const FLAG_WIDTH: f32 = 32.0;
 const FLAG_HEIGHT: f32 = 24.0;
 const OFF_MAP_PALETTE: u8 = 0x10;
-
-#[derive(Component)]
-pub(super) struct RandomSetupMapView {
-    map: Entity,
-    coat: Entity,
-    flag: Entity,
-}
 
 #[derive(EntityEvent)]
 struct SelectMapNation {
@@ -28,13 +21,11 @@ struct SelectMapNation {
 
 pub(super) fn bind_random_setup_map(
     commands: &mut Commands,
-    root: Entity,
-    tree: &RetailTree,
+    scene: &generated::Startup1501,
     assets: &mut RetailUiAssets,
 ) {
-    let map = tree.find(root, fourcc!("map "));
-    let flag = tree.find(root, fourcc!("flag"));
-    let coat = tree.find(root, fourcc!("coat"));
+    let map = scene.map;
+    let flag = scene.flag;
     commands
         .entity(map)
         .insert(ImageNode::default())
@@ -42,27 +33,24 @@ pub(super) fn bind_random_setup_map(
         .observe(select_map_nation.run_if(screen_control_accepts_input(map)));
     let atlas = assets.keyed_picture(FLAG_ATLAS_PICTURE, OFF_MAP_PALETTE);
     commands.entity(flag).insert(ImageNode::new(atlas));
-    commands
-        .entity(root)
-        .insert(RandomSetupMapView { map, coat, flag });
 }
 
 pub(super) fn render_map_preview(
     preview: Res<RandomPlanet>,
-    view: Single<&RandomSetupMapView>,
+    scene: Single<&generated::Startup1501>,
     mut pictures: RetailUiAssets,
     mut nodes: Query<&mut ImageNode>,
 ) {
-    let map = nodes.get_mut(view.map).expect("bound random map");
+    let map = nodes.get_mut(scene.map).expect("bound random map");
     preview.map.draw(map, &mut pictures);
     let nation = preview.map.nation();
     let left = f32::from(nation.get()) * FLAG_WIDTH;
     let rect = Some(Rect::new(left, 0.0, left + FLAG_WIDTH, FLAG_HEIGHT));
-    let mut flag = nodes.get_mut(view.flag).expect("bound nation flag");
+    let mut flag = nodes.get_mut(scene.flag).expect("bound nation flag");
     if flag.rect != rect {
         flag.rect = rect;
         let picture = FIRST_MAJOR_NATION_COAT_PICTURE.offset(i16::from(nation.get()));
-        nodes.get_mut(view.coat).expect("bound coat of arms").image = pictures.picture(picture);
+        nodes.get_mut(scene.coat).expect("bound coat of arms").image = pictures.picture(picture);
     }
 }
 
@@ -101,7 +89,7 @@ fn map_click_uses_original_position_on_replaced_surface() -> anyhow::Result<()> 
         .add_plugins(super::random_setup::RandomSetupPlugin);
     app.update();
     let world = app.world_mut();
-    let map = world.query::<&RandomSetupMapView>().single(world)?.map;
+    let map = crate::ui::test_support::scene::<generated::Startup1501>(world).map;
     let preview = world.resource::<RandomPlanet>();
     let original_hit = preview.map.choice_at(Vec2::ZERO);
     let selected = preview.map.nation();

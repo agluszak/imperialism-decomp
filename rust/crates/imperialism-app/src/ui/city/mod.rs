@@ -6,7 +6,7 @@ use super::retail::resources::{
     CityFacilityRetailResources, CivilianUnitKindRetailResources, MilitaryUnitKindRetailResources,
     ResourceKindRetailResources, ShipTypeRetailResources,
 };
-use super::retail::{RetailTree, RetailUiAssets};
+use super::retail::{RetailUiAssets, SceneParts};
 use super::widgets::placard_text_layout;
 use super::window::{
     CaptionedWindow, CaptionedWindowParts, bind_captioned_close, bind_modal_keys,
@@ -28,11 +28,9 @@ use std::time::Duration;
 
 mod building_layout_generated;
 mod building_visuals;
-mod control_tags;
 mod dialogs;
 mod lifecycle;
 use building_visuals::*;
-use control_tags::resource_control_tag;
 use dialogs::*;
 use lifecycle::*;
 
@@ -136,7 +134,6 @@ impl Plugin for CityPlugin {
 fn generated_city_dialogs_bind_and_leave_text_unchanged_on_idle_frames() -> anyhow::Result<()> {
     use crate::ui::widgets::{AmountBarParts, Step};
     use crate::ui::{insert_game_session_world, test_support};
-    use bevy::ecs::system::RunSystemOnce;
     use std::collections::{BTreeMap, BTreeSet};
 
     let mut app = test_support::retail_app(AppState::City)?;
@@ -150,34 +147,22 @@ fn generated_city_dialogs_bind_and_leave_text_unchanged_on_idle_frames() -> anyh
 
     // Marker controls are blank in the recovered scene until DoStartup binds them.
     let world = app.world_mut();
-    let mut controls = world.query::<(&crate::ui::retail::RetailTag, &Text)>();
-    for tag in [
-        fourcc!("cott"),
-        fourcc!("wool"),
-        fourcc!("pap1"),
-        fourcc!("mon2"),
-        fourcc!("traV"),
+    let textile = test_support::scene::<generated::Citydlog9200>(world);
+    let school = test_support::scene::<generated::Citydlog9209>(world);
+    for marker in [
+        textile.cott,
+        textile.wool,
+        school.pap1,
+        school.mon2,
+        school.trav,
     ] {
-        assert!(
-            controls
-                .iter(world)
-                .any(|(id, text)| id.0 == tag && text.0 == "X"),
-            "{tag:?}"
-        );
+        assert_eq!(world.get::<Text>(marker).unwrap().0, "X");
     }
-    let mut help = world.query::<(&crate::ui::retail::RetailTag, &HoverHelpText)>();
-    for (tag, index) in [
-        (fourcc!("equa"), 0),
-        (fourcc!("expa"), 0x12),
-        (fourcc!("equ5"), 0x1f),
-    ] {
-        let expected = world
-            .resource::<RetailAssetsResource>()
-            .get_string(CITY_TEXT_STRING_GROUP, index);
-        assert!(
-            help.iter(world)
-                .any(|(id, text)| id.0 == tag && text.0 == expected),
-            "{tag:?}"
+    let assets = world.resource::<RetailAssetsResource>();
+    for (control, index) in [(textile.equa, 0), (textile.expa, 0x12), (school.equ5, 0x1f)] {
+        assert_eq!(
+            world.get::<HoverHelpText>(control).unwrap().0,
+            city_text(assets, index)
         );
     }
 
@@ -194,22 +179,11 @@ fn generated_city_dialogs_bind_and_leave_text_unchanged_on_idle_frames() -> anyh
         );
     }
     assert!(dialogs.values().all(Option::is_some));
-    let university = dialogs[CityFacilitySlot::University].unwrap();
     let mill = dialogs[CityFacilitySlot::LumberMill].unwrap();
-    let (levels, bar, quantity, increase) = app
-        .world_mut()
-        .run_system_once(move |tree: RetailTree| {
-            let levels = [fourcc!("fix2"), fourcc!("fix3"), fourcc!("fix4")]
-                .map(|tag| tree.find(university, tag));
-            let row = tree.view(tree.find(mill, fourcc!("lumb")));
-            (
-                levels,
-                row.find(fourcc!("bar ")),
-                row.find(fourcc!("move")),
-                row.find(fourcc!("rght")),
-            )
-        })
-        .unwrap();
+    let university = test_support::scene::<generated::Univ9210>(app.world_mut());
+    let levels = [university.fix2, university.fix3, university.fix4];
+    let row = test_support::scene::<generated::Citydlog9204>(app.world_mut()).lumb;
+    let (bar, quantity, increase) = (row.bar, row.move_, row.rght);
     for (entity, caption) in levels.into_iter().zip(["Level 1", "Level 2", "Level 3"]) {
         assert_eq!(app.world().get::<Text>(entity).unwrap().0, caption);
     }

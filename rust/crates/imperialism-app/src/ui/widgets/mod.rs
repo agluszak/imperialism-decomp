@@ -26,7 +26,7 @@ pub(super) use page_corner::{PageIndex, RetailPageCorner, bind_paged_rows};
 pub(super) use placard::{
     PlacardParts, placard_text_layout, retail_army_placard, retail_placard, retail_ship_placard,
 };
-pub(super) use resource_dialog::ResourceDialog;
+pub(super) use resource_dialog::{ResourceDialog, ResourceDialogControls};
 pub(super) use slider::{RetailTwoPicSliderParts, retail_two_pic_slider};
 pub(super) use step_arrow::{RetailSidewaysArrow, RetailSidewaysArrowHilite, Step, bind_step_pair};
 pub(super) use transport_gauge::{

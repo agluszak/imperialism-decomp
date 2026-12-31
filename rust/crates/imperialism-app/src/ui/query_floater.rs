@@ -1,33 +1,16 @@
 use super::generated;
 use super::linger::{Minister, bind_linger_dialog, spawn_linger_dialog};
-use super::retail::{RetailTextAssets, RetailTree, RetailUiAssets};
+use super::retail::{RetailTextAssets, RetailUiAssets, SceneParts};
 use super::session::{GameSession, ScreenAction, bind_screen_action};
 use super::window::{bind_modal_keys, bind_window_action, spawn_modal_window};
 use crate::AppState;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
-use imperialism_formats::{FourCc, RetailTextStylePreset, fourcc};
+use imperialism_formats::RetailTextStylePreset;
 
-const QUERY_LABELS: [(FourCc, u16); 8] = [
-    (fourcc!("titl"), 1),
-    (fourcc!("tex0"), 2),
-    (fourcc!("tex1"), 3),
-    (fourcc!("tex2"), 4),
-    (fourcc!("tex3"), 5),
-    (fourcc!("tex4"), 6),
-    (fourcc!("tex5"), 7),
-    (fourcc!("tex6"), 8),
-];
-
-pub(crate) fn bind_query_floater_control(
-    commands: &mut Commands,
-    root: Entity,
-    tree: &RetailTree,
-) -> Entity {
-    let query = tree.find(root, fourcc!("quer"));
+pub(crate) fn bind_query_floater_control(commands: &mut Commands, query: Entity) {
     commands.entity(query).remove::<InteractionDisabled>();
     bind_screen_action(commands, query, open_query_floater);
-    query
 }
 
 fn open_query_floater(_: On<ScreenAction>, state: Res<State<AppState>>, mut commands: Commands) {
@@ -51,16 +34,25 @@ enum Action {
 fn bind_query_floater(
     In(root): In<Entity>,
     mut commands: Commands,
-    tree: RetailTree,
+    scenes: SceneParts<generated::Linger4122>,
     assets: RetailTextAssets,
     session: Option<Res<GameSession>>,
 ) {
-    let view = tree.view(root);
-    for (tag, index) in QUERY_LABELS {
+    let scene = scenes.of(root);
+    for (control, index) in [
+        (scene.titl, 1),
+        (scene.tex0, 2),
+        (scene.tex1, 3),
+        (scene.tex2, 4),
+        (scene.tex3, 5),
+        (scene.tex4, 6),
+        (scene.tex5, 7),
+        (scene.tex6, 8),
+    ] {
         let alignment = i32::from(matches!(index, 1 | 8));
         let (font, layout, height, _) =
             assets.text_style(RetailTextStylePreset::built(12, alignment));
-        commands.entity(view.find(tag)).insert((
+        commands.entity(control).insert((
             Text::new(assets.ui_string(0x2757, index)),
             font,
             layout,
@@ -68,19 +60,15 @@ fn bind_query_floater(
             TextColor(assets.palette_color(if index == 1 { 0x5c } else { 0x28 })),
         ));
     }
-    for (tag, action) in [
-        (fourcc!("cncl"), Action::Cancel),
-        (fourcc!("advi"), Action::Help(super::map_help::spawn)),
-        (
-            fourcc!("oref"),
-            Action::Help(super::map_help::spawn_reference),
-        ),
-        (fourcc!("char"), Action::Report(AppState::GameStatus)),
-        (fourcc!("batt"), Action::Report(AppState::BattleReport)),
-        (fourcc!("news"), Action::Report(AppState::Newspaper)),
-        (fourcc!("deal"), Action::Report(AppState::DealBook)),
+    for (button, action) in [
+        (scene.cncl, Action::Cancel),
+        (scene.advi, Action::Help(super::map_help::spawn)),
+        (scene.oref, Action::Help(super::map_help::spawn_reference)),
+        (scene.char, Action::Report(AppState::GameStatus)),
+        (scene.batt, Action::Report(AppState::BattleReport)),
+        (scene.news, Action::Report(AppState::Newspaper)),
+        (scene.deal, Action::Report(AppState::DealBook)),
     ] {
-        let button = view.find(tag);
         if matches!(action, Action::Report(_)) && session.is_none() {
             commands.entity(button).insert(InteractionDisabled);
             continue;
@@ -155,7 +143,7 @@ fn open_report(
 fn bind_notice(
     In((root, report)): In<(Entity, UnavailableReport)>,
     mut commands: Commands,
-    tree: RetailTree,
+    scenes: SceneParts<generated::Linger2020>,
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
 ) {
@@ -168,7 +156,7 @@ fn bind_notice(
             assets.get_string(0x273d, if turn.economic_turn == 1 { 0x1e } else { 0x12 }),
         ),
     };
-    let controls = bind_linger_dialog(&mut commands, root, &tree);
+    let controls = bind_linger_dialog(&mut commands, root, scenes.of(root));
     controls.set_minister(&mut commands, &mut assets, turn.active_nation, minister);
     controls.set_notice_body(&mut commands, &assets, text);
 }
@@ -177,8 +165,7 @@ fn bind_notice(
 mod tests {
     use super::*;
     use crate::ui::window::ModalWindow;
-    use crate::ui::{self, retail::RetailTag, test_support};
-    use bevy::ecs::system::RunSystemOnce;
+    use crate::ui::{self, test_support};
     use bevy::ui_widgets::Activate;
 
     fn open_menu(game: imperialism_core::GameState) -> anyhow::Result<App> {
@@ -201,9 +188,7 @@ mod tests {
         let world = app.world_mut();
         let mut modals = world.query_filtered::<Entity, With<ModalWindow>>();
         let root = modals.single(world)?;
-        let entity = world
-            .run_system_once(move |tree: RetailTree| tree.find(root, fourcc!("batt")))
-            .unwrap();
+        let entity = test_support::scene::<generated::Linger4122>(world).batt;
         world.entity_mut(entity).insert(InteractionDisabled);
         world.trigger(Activate { entity });
         world.flush();
@@ -226,21 +211,18 @@ mod tests {
             .world_mut()
             .query_filtered::<Entity, With<ModalWindow>>()
             .single(app.world())?;
-        let [battle, status, cancel] = app
-            .world_mut()
-            .run_system_once(move |tree: RetailTree| {
-                [fourcc!("batt"), fourcc!("char"), fourcc!("cncl")].map(|tag| tree.find(menu, tag))
-            })
-            .unwrap();
+        let generated::Linger4122 {
+            batt: battle,
+            char: status,
+            cncl: cancel,
+            ..
+        } = test_support::scene(app.world_mut());
         for entity in [battle, battle, status, cancel] {
             app.world_mut().trigger(Activate { entity });
         }
         app.update();
         let notice = test_support::nested_modal(app.world_mut(), menu);
-        let okay = app
-            .world_mut()
-            .run_system_once(move |tree: RetailTree| tree.find(notice, fourcc!("okay")))
-            .unwrap();
+        let okay = test_support::scene::<generated::Linger2020>(app.world_mut()).okay;
         // The notice is still on top until the dismissal command runs.
         for entity in [okay, status, cancel] {
             app.world_mut().trigger(Activate { entity });
@@ -267,14 +249,14 @@ mod tests {
             .world_mut()
             .query_filtered::<Entity, With<ModalWindow>>();
         let menu = menus.single(app.world())?;
-        let mut tags = app.world_mut().query::<(Entity, &RetailTag)>();
-        for tag in [fourcc!("batt"), fourcc!("deal"), fourcc!("news")] {
-            for target in [tag, fourcc!("okay")] {
-                let entity = tags
-                    .iter(app.world())
-                    .find(|(_, id)| id.0 == target)
-                    .unwrap()
-                    .0;
+        let scene = test_support::scene::<generated::Linger4122>(app.world_mut());
+        for report in [scene.batt, scene.deal, scene.news] {
+            for dismiss in [false, true] {
+                let entity = if dismiss {
+                    test_support::scene::<generated::Linger2020>(app.world_mut()).okay
+                } else {
+                    report
+                };
                 assert!(app.world().get::<InteractionDisabled>(entity).is_none());
                 app.world_mut().trigger(Activate { entity });
                 app.update();
@@ -283,11 +265,11 @@ mod tests {
                         .iter(app.world())
                         .filter(|&entity| entity != menu)
                         .count(),
-                    usize::from(target == tag)
+                    usize::from(!dismiss)
                 );
                 assert_eq!(
                     usize::from(app.world().get_entity(menu).is_ok()),
-                    usize::from(tag != fourcc!("news"))
+                    usize::from(report != scene.news)
                 );
             }
         }

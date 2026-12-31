@@ -3,12 +3,12 @@
 use super::generated;
 use super::load_save::SaveDirectory;
 use super::retail::RetailBaseline;
-use super::retail::{RetailTextAssets, RetailTree};
+use super::retail::RetailTextAssets;
 use super::session::{GameSession, ScreenAction, TurnNavigation, bind_screen_action};
 use crate::AppState;
 use bevy::prelude::*;
 use bevy::ui_widgets::Button;
-use imperialism_formats::{HighScoreTable, RetailTextStylePreset, fourcc, read_scores_dat};
+use imperialism_formats::{HighScoreTable, RetailTextStylePreset, read_scores_dat};
 use std::path::{Path, PathBuf};
 
 impl SaveDirectory {
@@ -23,9 +23,6 @@ impl SaveDirectory {
     }
 }
 
-#[derive(Component)]
-struct HighScoreRoot;
-
 pub(super) fn register(app: &mut App) {
     app.add_systems(OnEnter(AppState::HighScore), (spawn, bind).chain());
 }
@@ -34,23 +31,21 @@ fn spawn(mut commands: Commands) {
     let root = commands.spawn_scene(generated::startup_1504()).id();
     commands
         .entity(root)
-        .insert((HighScoreRoot, DespawnOnExit(AppState::HighScore)));
+        .insert(DespawnOnExit(AppState::HighScore));
 }
 
 fn bind(
     mut commands: Commands,
-    root: Single<Entity, Added<HighScoreRoot>>,
-    tree: RetailTree,
+    scene: Single<&generated::Startup1504, Added<generated::Startup1504>>,
     assets: RetailTextAssets,
     directory: Option<Res<SaveDirectory>>,
 ) {
-    let main = tree.find(*root, fourcc!("main"));
+    let scene = *scene;
+    let main = scene.main;
     // The entire picture sends command 10, including when scores.dat is absent.
     commands.entity(main).insert((Button, Pickable::default()));
     bind_screen_action(&mut commands, main, close);
-    commands
-        .entity(tree.find(*root, fourcc!("labl")))
-        .insert(Pickable::IGNORE);
+    commands.entity(scene.labl).insert(Pickable::IGNORE);
     let Some(bytes) =
         directory.and_then(|dir| std::fs::read(dir.scores_path(assets.assets().root())).ok())
     else {

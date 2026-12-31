@@ -3,7 +3,6 @@ use super::generated;
 use super::hover_help::{HoverHelpText, bind_hover_help_texts};
 use super::query_floater::bind_query_floater_control;
 use super::random_setup::{COUNTRY_NAME_MAX_CHARS, NationNameMode};
-use super::retail::RetailTree;
 use super::session::{
     GameSession, ScreenAction, bind_screen_action, menu_destination, screen_control_accepts_input,
 };
@@ -17,38 +16,31 @@ use bevy::ui_widgets::{
 };
 use enum_map::{Enum, EnumMap};
 use imperialism_core::Difficulty;
-use imperialism_formats::{SavedSettings, SoundId, fourcc};
+use imperialism_formats::{SavedSettings, SoundId};
 use std::fmt::Write;
 use std::path::Path;
 
-/// `g_anGamePreferenceIndexByRow` and the controls for each displayed row.
-const PREFERENCE_ROWS: [(
-    PreferenceSlot,
-    imperialism_formats::FourCc,
-    imperialism_formats::FourCc,
-); 5] = [
-    (
-        PreferenceSlot::MusicVolume,
-        fourcc!("opta"),
-        fourcc!("txta"),
-    ),
-    (
-        PreferenceSlot::SoundVolume,
-        fourcc!("optb"),
-        fourcc!("txtb"),
-    ),
-    (PreferenceSlot::TurnAlerts, fourcc!("optc"), fourcc!("txtc")),
-    (
-        PreferenceSlot::AutomaticHelp,
-        fourcc!("optd"),
-        fourcc!("txtd"),
-    ),
-    (
-        PreferenceSlot::TacticalBattle,
-        fourcc!("opte"),
-        fourcc!("txte"),
-    ),
-];
+/// One row of `g_anGamePreferenceIndexByRow`. The volume rows have no checkbox.
+struct PreferenceRow {
+    slot: PreferenceSlot,
+    checkbox: Option<Entity>,
+    label: Entity,
+}
+
+fn preference_rows(scene: &generated::Linger4150) -> [PreferenceRow; 5] {
+    [
+        (PreferenceSlot::MusicVolume, None, scene.txta),
+        (PreferenceSlot::SoundVolume, None, scene.txtb),
+        (PreferenceSlot::TurnAlerts, Some(scene.optc), scene.txtc),
+        (PreferenceSlot::AutomaticHelp, Some(scene.optd), scene.txtd),
+        (PreferenceSlot::TacticalBattle, Some(scene.opte), scene.txte),
+    ]
+    .map(|(slot, checkbox, label)| PreferenceRow {
+        slot,
+        checkbox,
+        label,
+    })
+}
 
 /// Retail `TSimMgr::preferenceValues[14]`.
 #[derive(Clone, Copy, Debug, Enum, Eq, PartialEq)]
@@ -239,18 +231,6 @@ impl GamePreferences {
     }
 }
 
-#[derive(Component)]
-struct PreferencesRoot;
-
-#[derive(Component)]
-struct PreferencesView {
-    music: Entity,
-    sound: Entity,
-    auto_resolution: Entity,
-    /// Dialog-local checkbox draft state; slot captured at bind time.
-    checkboxes: Vec<(Entity, PreferenceSlot)>,
-}
-
 #[derive(EntityEvent)]
 struct PreviewVolume {
     entity: Entity,
@@ -272,37 +252,38 @@ fn spawn_preferences(mut commands: Commands) {
     let root = commands.spawn_scene(generated::linger_4150()).id();
     commands
         .entity(root)
-        .insert((PreferencesRoot, DespawnOnExit(AppState::Preferences)));
+        .insert(DespawnOnExit(AppState::Preferences));
 }
 
 fn bind_preferences(
     mut commands: Commands,
-    root: Single<Entity, Added<PreferencesRoot>>,
-    tree: RetailTree,
+    scene: Single<&generated::Linger4150, Added<generated::Linger4150>>,
     prefs: Res<GamePreferences>,
     assets: Res<crate::RetailAssetsResource>,
     slider_parts: Query<&RetailTwoPicSliderParts>,
 ) {
-    let root = *root;
-    bind_query_floater_control(&mut commands, root, &tree);
+    bind_query_floater_control(&mut commands, scene.quer);
     // HoverHelpBar + recovered curs style come from codegen / Windows deltas.
     bind_hover_help_texts(
         &mut commands,
-        root,
-        &tree,
         [
-            (fourcc!("okay"), assets.ui_string(0x2743, 0x25)),
-            (fourcc!("quer"), assets.ui_string(0x2730, 3)),
+            (scene.okay, assets.ui_string(0x2743, 0x25)),
+            (scene.quer, assets.ui_string(0x2730, 3)),
         ],
     );
 
-    let mut checkboxes = Vec::new();
-    for (row, &(slot, checkbox_tag, label_tag)) in PREFERENCE_ROWS.iter().enumerate() {
-        let checkbox = tree.try_find(root, checkbox_tag);
-        // Missing opta/optb: label-only row always uses the "on" caption.
+    for (
+        row,
+        PreferenceRow {
+            slot,
+            checkbox,
+            label,
+        },
+    ) in preference_rows(*scene).into_iter().enumerate()
+    {
+        // A label without a checkbox always uses the "on" caption.
         let enabled = prefs.values[slot] != 0;
         let caption = preference_caption(&assets, row, checkbox.is_none() || enabled);
-        let label = tree.find(root, label_tag);
         commands
             .entity(label)
             .insert((Text::new(caption.clone()), AccessibleLabel::new(caption)));
@@ -332,15 +313,12 @@ fn bind_preferences(
         } else {
             entity.remove::<Checked>();
         }
-        checkboxes.push((checkbox, slot));
     }
 
-    let [music, sound] = [
-        (fourcc!("musi"), 0x27u16, PreferenceSlot::MusicVolume),
-        (fourcc!("soun"), 0x26, PreferenceSlot::SoundVolume),
-    ]
-    .map(|(tag, hover, slot)| {
-        let slider_root = tree.find(root, tag);
+    for (slider_root, hover, slot) in [
+        (scene.musi, 0x27u16, PreferenceSlot::MusicVolume),
+        (scene.soun, 0x26, PreferenceSlot::SoundVolume),
+    ] {
         let input = slider_parts
             .get(slider_root)
             .expect("bound two-pic slider")
@@ -366,31 +344,21 @@ fn bind_preferences(
             .observe(change_volume.run_if(screen_control_accepts_input(input)))
             .observe(on_volume_preview.run_if(screen_control_accepts_input(input)))
             .remove::<InteractionDisabled>();
-        input
-    });
-    commands.entity(root).insert(PreferencesView {
-        music,
-        sound,
-        auto_resolution: tree.find(root, fourcc!("yess")),
-        checkboxes,
-    });
+    }
 
-    let okay = tree.find(root, fourcc!("okay"));
+    let okay = scene.okay;
     commands.entity(okay).remove::<InteractionDisabled>();
     bind_screen_action(&mut commands, okay, on_preferences_activate);
 
     commands
-        .entity(tree.find(root, fourcc!("tpca")))
+        .entity(scene.tpca)
         .insert(Text::new(assets.ui_string(0x2763, 0x18)));
-    let resolution = tree.find(root, fourcc!("opca"));
+    let resolution = scene.opca;
     commands
         .entity(resolution)
         .observe(radio_self_update.run_if(screen_control_accepts_input(resolution)));
-    for (tag, index, enabled) in [
-        (fourcc!("yess"), 0x16, true),
-        (fourcc!("nooo"), 0x17, false),
-    ] {
-        let mut option = commands.entity(tree.find(root, tag));
+    for (control, index, enabled) in [(scene.yess, 0x16, true), (scene.nooo, 0x17, false)] {
+        let mut option = commands.entity(control);
         option.insert((
             Text::new(assets.ui_string(0x2763, index)),
             Pickable::default(),
@@ -427,7 +395,8 @@ fn preference_caption(assets: &crate::RetailAssetsResource, row: usize, is_on: b
 
 fn on_preferences_activate(
     _activate: On<ScreenAction>,
-    view: Single<&PreferencesView>,
+    scene: Single<&generated::Linger4150>,
+    sliders: Query<&RetailTwoPicSliderParts>,
     checked: Query<(), With<Checked>>,
     values: Query<&SliderValue>,
     mut prefs: ResMut<GamePreferences>,
@@ -437,14 +406,20 @@ fn on_preferences_activate(
 ) {
     // TGamePreferencesPicture writes each checkbox to its mapped preference
     // slot, then takes the two volume values from the sliders.
-    for &(entity, slot) in &view.checkboxes {
-        prefs.values[slot] = i16::from(checked.contains(entity));
+    for row in preference_rows(&scene) {
+        let Some(entity) = row.checkbox else {
+            continue;
+        };
+        prefs.values[row.slot] = i16::from(checked.contains(entity));
     }
-    prefs.values[PreferenceSlot::MusicVolume] =
-        values.get(view.music).expect("bound music slider").0 as i16;
-    prefs.values[PreferenceSlot::SoundVolume] =
-        values.get(view.sound).expect("bound sound slider").0 as i16;
-    prefs.auto_resolution = checked.contains(view.auto_resolution);
+    for (slider, slot) in [
+        (scene.musi, PreferenceSlot::MusicVolume),
+        (scene.soun, PreferenceSlot::SoundVolume),
+    ] {
+        let input = sliders.get(slider).expect("bound two-pic slider").input;
+        prefs.values[slot] = values.get(input).expect("bound volume slider").0 as i16;
+    }
+    prefs.auto_resolution = checked.contains(scene.yess);
     prefs.persist(&directory.0);
     next_state.set(menu_destination(session.as_deref()));
 }
@@ -452,15 +427,16 @@ fn on_preferences_activate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::retail::RetailTag;
+    use crate::ui::test_support;
     use bevy::ui_widgets::Activate;
 
-    fn control(world: &mut World, tag: imperialism_formats::FourCc) -> Entity {
-        world
-            .query::<(Entity, &RetailTag)>()
-            .iter(world)
-            .find_map(|(id, found)| (found.0 == tag).then_some(id))
-            .expect("preference control")
+    fn controls(world: &mut World) -> generated::Linger4150 {
+        test_support::scene(world)
+    }
+
+    fn slider_inputs(world: &World, scene: generated::Linger4150) -> (Entity, Entity) {
+        let input = |slider| world.get::<RetailTwoPicSliderParts>(slider).unwrap().input;
+        (input(scene.musi), input(scene.soun))
     }
 
     #[test]
@@ -469,11 +445,8 @@ mod tests {
         let mut app = crate::ui::test_support::retail_app(AppState::Preferences)?;
         app.add_plugins(PreferencesPlugin);
         app.update();
-        let view = app
-            .world_mut()
-            .query::<&PreferencesView>()
-            .single(app.world())?;
-        let (music, sound) = (view.music, view.sound);
+        let scene = controls(app.world_mut());
+        let (music, sound) = slider_inputs(app.world(), scene);
         let change = |app: &mut App, source, value: f32, is_final| {
             app.world_mut().trigger(ValueChange {
                 source,
@@ -530,8 +503,12 @@ mod tests {
             .insert_resource(SaveDirectory(directory.path().to_owned()));
         app.update();
         let world = app.world_mut();
-        let [group, disabled, okay] =
-            [fourcc!("opca"), fourcc!("nooo"), fourcc!("okay")].map(|tag| control(world, tag));
+        let generated::Linger4150 {
+            opca: group,
+            nooo: disabled,
+            okay,
+            ..
+        } = controls(world);
         world.trigger(ValueChange {
             source: group,
             value: disabled,
@@ -559,15 +536,15 @@ mod tests {
             .insert_resource(SaveDirectory(directory.path().to_owned()));
         app.update();
         let world = app.world_mut();
-        let [help, group, disabled, okay] = [
-            fourcc!("optd"),
-            fourcc!("opca"),
-            fourcc!("nooo"),
-            fourcc!("okay"),
-        ]
-        .map(|tag| control(world, tag));
-        let view = world.query::<&PreferencesView>().single(world)?;
-        let (music, sound) = (view.music, view.sound);
+        let scene = controls(world);
+        let generated::Linger4150 {
+            optd: help,
+            opca: group,
+            nooo: disabled,
+            okay,
+            ..
+        } = scene;
+        let (music, sound) = slider_inputs(world, scene);
 
         world.trigger(ValueChange {
             source: help,
@@ -616,9 +593,10 @@ mod tests {
             .insert_resource(SaveDirectory(directory.path().to_owned()));
         app.update();
         let world = app.world_mut();
-        let view = world.query::<&PreferencesView>().single(world)?;
-        let sliders = [view.music, view.sound];
-        let okay = control(world, fourcc!("okay"));
+        let scene = controls(world);
+        let (music, sound) = slider_inputs(world, scene);
+        let sliders = [music, sound];
+        let okay = scene.okay;
         world.trigger(Activate { entity: okay });
         world.flush();
         let mut previews = world.query::<&PlaybackSettings>();

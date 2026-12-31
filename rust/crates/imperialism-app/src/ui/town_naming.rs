@@ -1,15 +1,16 @@
 use crate::ui::GameSession;
 use crate::ui::generated;
-use crate::ui::retail::RetailTree;
+use crate::ui::retail::SceneParts;
 use crate::ui::session::TurnNavigation;
 use crate::ui::widgets::ResourceDialog;
+use crate::ui::widgets::ResourceDialogControls;
 use crate::ui::window::{DialogChoice, spawn_modal_window};
 use crate::{AppState, RetailAssetsResource};
 use bevy::input_focus::AutoFocus;
 use bevy::prelude::*;
 use bevy::text::{EditableText, EditableTextFilter};
 use bevy::ui_widgets::SelectAllOnFocus;
-use imperialism_formats::{TOWN_NAME_LENGTH, fourcc, is_save_text_character, normalize_town_name};
+use imperialism_formats::{TOWN_NAME_LENGTH, is_save_text_character, normalize_town_name};
 
 pub(crate) struct TownNamingPlugin;
 
@@ -31,11 +32,12 @@ fn spawn_town_naming(mut commands: Commands) {
 fn bind_town_naming(
     In(root): In<Entity>,
     mut commands: Commands,
-    tree: RetailTree,
+    scenes: SceneParts<generated::Mapview3508>,
     mut nodes: Query<(&mut Node, Option<&mut ImageNode>)>,
     retail_assets: Res<RetailAssetsResource>,
     mut session: ResMut<GameSession>,
 ) {
+    let scene = scenes.of(root);
     let Some((nation, tile)) = session.game.prepare_pending_town_naming() else {
         return;
     };
@@ -44,7 +46,7 @@ fn bind_town_naming(
         u16::from(session.game.roll_pending_town_name_suggestion()),
     );
     let yields = session.game.nations().major(nation).towns[&tile].resource_yield_by_type;
-    let name = tree.find(root, fourcc!("name"));
+    let name = scene.name;
     commands.entity(name).insert((
         AutoFocus,
         SelectAllOnFocus,
@@ -57,7 +59,17 @@ fn bind_town_naming(
     ));
     // Both buttons submit the current field. Only a successful naming
     // advances the turn and retires this screen.
-    for button in ResourceDialog::TownList.bind(&mut commands, &tree, root, &mut nodes, yields) {
+    for button in ResourceDialog::TownList.bind(
+        &mut commands,
+        root,
+        ResourceDialogControls {
+            window: scene.wind,
+            dialog: scene.dlog,
+            buttons: [scene.okay, scene.cncl],
+        },
+        &mut nodes,
+        yields,
+    ) {
         commands.entity(button).observe(
             move |_: On<DialogChoice>,
                   fields: Query<&EditableText>,

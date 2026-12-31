@@ -6,7 +6,8 @@ use super::army_toolbar::{ArmyToolbarView, bind_army_toolbar};
 use super::civilian_toolbar::{CivilianToolbarView, bind_civilian_toolbar};
 use super::navy_toolbar::{NavyToolbarView, bind_navy_toolbar};
 use crate::ui::GameSession;
-use crate::ui::retail::{RetailTree, RetailUiAssets};
+use crate::ui::generated;
+use crate::ui::retail::RetailUiAssets;
 use crate::ui::widgets::{NumberedArrowParts, PlacardParts};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -23,13 +24,13 @@ pub(super) struct MapToolbars {
 pub(super) fn bind_toolbars(
     commands: &mut Commands,
     root: Entity,
-    tree: &RetailTree,
+    scene: &generated::Mapview2013,
     assets: &mut RetailUiAssets,
     parts: &UnitRowParts,
 ) {
-    let civilian = bind_civilian_toolbar(commands, assets, root, tree);
-    let army = bind_army_toolbar(commands, root, tree, parts);
-    let navy = bind_navy_toolbar(commands, root, tree, parts);
+    let civilian = bind_civilian_toolbar(commands, assets, &scene.uciv);
+    let army = bind_army_toolbar(commands, &scene.uarm, parts);
+    let navy = bind_navy_toolbar(commands, &scene.unav, parts);
     commands.entity(root).insert(MapToolbars {
         civilian,
         army,
@@ -165,7 +166,6 @@ mod tests {
     use crate::ui::{insert_game_session_world, test_support};
     use bevy::ecs::system::RunSystemOnce;
     use bevy::window::PrimaryWindow;
-    use imperialism_formats::fourcc;
 
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
@@ -180,16 +180,8 @@ mod tests {
             .add_plugins(StrategicMapPlugin);
         app.update();
         let root = super::super::tests::map_root(&mut app);
-        let (next_fleet, done, zoom) = app
-            .world_mut()
-            .run_system_once(move |tree: RetailTree, view: Single<&MapToolbars>| {
-                (
-                    tree.child(view.navy.page, fourcc!("next")),
-                    tree.child(view.civilian.page, fourcc!("done")),
-                    tree.find(root, fourcc!("ZmOt")),
-                )
-            })
-            .unwrap();
+        let scene = test_support::scene::<generated::Mapview2013>(app.world_mut());
+        let (next_fleet, done, zoom) = (scene.unav.next, scene.uciv.done, scene.zmot);
         let world = app.world_mut();
         let camera = *world.resource::<StrategicView>();
         let selection = world.get::<MapSelection>(root).unwrap().0;
@@ -239,15 +231,9 @@ mod tests {
         app.update();
 
         let root = super::super::tests::map_root(&mut app);
-        let (pages, legend) = app
-            .world_mut()
-            .run_system_once(|tree: RetailTree, view: Single<&MapToolbars>| {
-                (
-                    [view.civilian.page, view.army.page, view.navy.page],
-                    tree.child(view.civilian.page, fourcc!("back")),
-                )
-            })
-            .unwrap();
+        let scene = test_support::scene::<generated::Mapview2013>(app.world_mut());
+        let pages = [scene.uciv.node, scene.uarm.node, scene.unav.node];
+        let legend = scene.uciv.back;
         let [civilian, army, navy] = pages;
         let check_pages = |app: &App, active| {
             for (page, y) in pages.into_iter().zip([143, 146, 144]) {

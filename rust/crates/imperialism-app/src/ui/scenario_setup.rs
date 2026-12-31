@@ -1,7 +1,7 @@
 use super::generated;
 use super::hover_help::bind_hover_help_texts;
 use super::retail::palette::view_mgr_color;
-use super::retail::{RetailTextAssets, RetailTree, retail_built_text_style, retail_text_shadow};
+use super::retail::{RetailTextAssets, retail_built_text_style, retail_text_shadow};
 use super::satellite_preview::SetupMap;
 use super::session::{
     GameCatalog, ScreenAction, TurnNavigation, bind_screen_action, screen_control_accepts_input,
@@ -14,7 +14,7 @@ use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Activate;
 use bevy::ui_widgets::Button;
 use imperialism_core::{MapMgr, create_scenario_game};
-use imperialism_formats::{RetailTextStylePreset, ScenarioInfo, fourcc};
+use imperialism_formats::{RetailTextStylePreset, ScenarioInfo};
 
 // TTextList draws only complete 16-pixel rows in Startup 1503's list.
 const ROW_HEIGHT: usize = 16;
@@ -26,15 +26,9 @@ struct ScenarioRow(usize);
 #[derive(Component, Default)]
 struct ScenarioPage(usize);
 
-#[derive(Component)]
-struct ScenarioSetupRoot;
-
 /// The chooser owns the loaded scenarios until its generated root despawns.
 #[derive(Component)]
 struct ScenarioSetupView {
-    scenario_description: Entity,
-    nation_description: Entity,
-    map: Entity,
     choices: Vec<ScenarioChoice>,
     selected: usize,
 }
@@ -86,17 +80,16 @@ fn enter_scenario_setup(mut commands: Commands) {
     let root = commands.spawn_scene(generated::startup_1503()).id();
     commands
         .entity(root)
-        .insert((ScenarioSetupRoot, DespawnOnExit(AppState::ScenarioSetup)));
+        .insert(DespawnOnExit(AppState::ScenarioSetup));
 }
 
 fn bind_scenario_setup(
     mut commands: Commands,
-    root: Single<Entity, Added<ScenarioSetupRoot>>,
-    tree: RetailTree,
+    scene: Single<(Entity, &generated::Startup1503), Added<generated::Startup1503>>,
     retail: Res<RetailAssetsResource>,
     fonts: RetailTextAssets,
 ) {
-    let root = *root;
+    let (root, scene) = *scene;
     let mut choices = retail
         .assets()
         .single_player_scenarios()
@@ -109,7 +102,7 @@ fn bind_scenario_setup(
         .expect("installed single-player scenarios")
         .show_default_nation(&retail);
 
-    let list = tree.find(root, fourcc!("list"));
+    let list = scene.list;
     for (index, choice) in choices.iter().enumerate() {
         let button = commands
             .spawn_scene(scenario_row(choice.info.title.clone(), index))
@@ -128,7 +121,7 @@ fn bind_scenario_setup(
         bind_screen_action(&mut commands, button, on_scenario_row);
     }
 
-    let more = tree.find(root, fourcc!("more"));
+    let more = scene.more;
     if choices.len() > PAGE_SIZE {
         let (font, layout, height, _) = fonts.text_style(RetailTextStylePreset::built(14, 1));
         commands.entity(more).insert((
@@ -148,20 +141,18 @@ fn bind_scenario_setup(
     }
     bind_hover_help_texts(
         &mut commands,
-        root,
-        &tree,
         [
-            (fourcc!("exit"), retail.ui_string(0x2737, 0x14)),
-            (fourcc!("pmap"), retail.ui_string(0x2737, 0x16)),
-            (fourcc!("star"), retail.ui_string(0x2758, 0x19)),
-            (fourcc!("list"), retail.ui_string(0x2758, 0x1a)),
-            (fourcc!("more"), retail.ui_string(0x2758, 0x1c)),
+            (scene.exit, retail.ui_string(0x2737, 0x14)),
+            (scene.pmap, retail.ui_string(0x2737, 0x16)),
+            (scene.star, retail.ui_string(0x2758, 0x19)),
+            (scene.list, retail.ui_string(0x2758, 0x1a)),
+            (scene.more, retail.ui_string(0x2758, 0x1c)),
         ],
     );
 
-    let scenario_description = tree.find(root, fourcc!("sdes"));
-    let nation_description = tree.find(root, fourcc!("cdes"));
-    let map = tree.find(root, fourcc!("pmap"));
+    let scenario_description = scene.sdes;
+    let nation_description = scene.cdes;
+    let map = scene.pmap;
     for entity in [scenario_description, nation_description] {
         let (font, layout, height, _) = fonts.text_style(RetailTextStylePreset::built(12, -2));
         commands.entity(entity).insert((
@@ -177,18 +168,11 @@ fn bind_scenario_setup(
         .insert(ImageNode::default())
         .remove::<InteractionDisabled>()
         .observe(on_map_click.run_if(screen_control_accepts_input(map)));
-    let start = tree.find(root, fourcc!("star"));
+    let start = scene.star;
     commands.entity(start).remove::<InteractionDisabled>();
     bind_screen_action(&mut commands, start, on_start_scenario);
-    bind_screen_action(
-        &mut commands,
-        tree.find(root, fourcc!("exit")),
-        on_exit_scenario_setup,
-    );
+    bind_screen_action(&mut commands, scene.exit, on_exit_scenario_setup);
     commands.entity(root).insert(ScenarioSetupView {
-        scenario_description,
-        nation_description,
-        map,
         choices,
         selected: 0,
     });
@@ -265,12 +249,13 @@ fn on_map_click(click: On<PointerClick>, mut view: Single<&mut ScenarioSetupView
 }
 
 fn render_scenario_setup(
-    view: Single<&ScenarioSetupView>,
+    screen: Single<(&generated::Startup1503, &ScenarioSetupView)>,
     mut retail: super::RetailUiAssets,
     mut texts: Query<&mut Text>,
     mut nodes: Query<&mut ImageNode>,
     mut rows: Query<(&ScenarioRow, &mut BackgroundColor)>,
 ) {
+    let (scene, view) = *screen;
     for (row, mut background) in &mut rows {
         background.set_if_neq(BackgroundColor(if row.0 == view.selected {
             retail.palette_color(view_mgr_color(5))
@@ -284,9 +269,9 @@ fn render_scenario_setup(
     };
     let info = &choice.info;
     for (entity, value) in [
-        (view.scenario_description, &info.description),
+        (scene.sdes, &info.description),
         (
-            view.nation_description,
+            scene.cdes,
             &info.nation_descriptions[loaded.preview.nation()],
         ),
     ] {
@@ -295,7 +280,7 @@ fn render_scenario_setup(
             text.0.clone_from(value);
         }
     }
-    let map = nodes.get_mut(view.map).expect("bound scenario map");
+    let map = nodes.get_mut(scene.pmap).expect("bound scenario map");
     loaded.preview.draw(map, &mut retail);
 }
 
@@ -364,21 +349,16 @@ mod tests {
             .unwrap()
     }
 
-    fn control(app: &mut App, tag: imperialism_formats::FourCc) -> Entity {
-        app.world_mut()
-            .query::<(Entity, &crate::ui::retail::RetailTag)>()
-            .iter(app.world())
-            .find(|(_, found)| found.0 == tag)
-            .unwrap()
-            .0
+    fn controls(app: &mut App) -> generated::Startup1503 {
+        crate::ui::test_support::scene(app.world_mut())
     }
 
     fn click_other_nation(app: &mut App, available: bool) -> anyhow::Result<()> {
+        let map = controls(app).pmap;
         let view = app
             .world_mut()
             .query::<&ScenarioSetupView>()
             .single(app.world())?;
-        let map = view.map;
         let choice = &view.choices[view.selected];
         let loaded = choice.loaded.as_ref().unwrap();
         let position = (0..OWNER_MAP_HEIGHT)
@@ -412,15 +392,11 @@ mod tests {
                 .unwrap()
                 .0
         });
+        let map = controls(&mut app).pmap;
         let mut views = app.world_mut().query::<&ScenarioSetupView>();
         let view = views.single(app.world())?;
         let default_nation = view.choices[0].info.preview_nation;
-        let image = app
-            .world()
-            .get::<ImageNode>(view.map)
-            .unwrap()
-            .image
-            .clone();
+        let image = app.world().get::<ImageNode>(map).unwrap().image.clone();
         let initial = map_pixels(app.world(), &image).to_vec();
         click_other_nation(&mut app, true)?;
         assert_ne!(map_pixels(app.world(), &image), initial);
@@ -440,8 +416,8 @@ mod tests {
         assert_eq!(restored.preview.nation(), default_nation);
         assert_eq!(map_pixels(app.world(), &image), initial);
 
-        let exit = control(&mut app, fourcc!("exit"));
-        let start = control(&mut app, fourcc!("star"));
+        let exit = controls(&mut app).exit;
+        let start = controls(&mut app).star;
         app.world_mut().trigger(Activate { entity: exit });
         app.world_mut().trigger(Activate { entity: start });
         app.update();
@@ -459,11 +435,14 @@ mod tests {
     fn scenario_controls_update_only_changed_content_and_release_the_chooser() -> anyhow::Result<()>
     {
         let mut app = scenario_app()?;
+        let generated::Startup1503 {
+            pmap: map,
+            sdes: description,
+            ..
+        } = controls(&mut app);
         let mut views = app.world_mut().query::<(Entity, &ScenarioSetupView)>();
         let (root, view) = views.single(app.world())?;
-        let map = view.map;
         let image = app.world().get::<ImageNode>(map).unwrap().image.clone();
-        let description = view.scenario_description;
         assert_eq!(
             view.choices
                 .iter()
@@ -579,8 +558,8 @@ mod tests {
             .map
             .tiles
             .as_ptr();
-        let start = control(&mut app, fourcc!("star"));
-        let exit = control(&mut app, fourcc!("exit"));
+        let start = controls(&mut app).star;
+        let exit = controls(&mut app).exit;
         // The retiring chooser must neither start a second game nor change
         // the destination of the game it just installed.
         for entity in [start, first_row, start, exit] {

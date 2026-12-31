@@ -142,11 +142,8 @@ mod tests {
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn search_blocks_queued_rosters_and_repeated_confirmation() -> anyhow::Result<()> {
-        use crate::ui::retail::RetailTree;
-        use bevy::ecs::system::RunSystemOnce;
         use bevy::text::EditableText;
         use bevy::ui_widgets::Activate;
-        use imperialism_formats::{OKAY, fourcc};
 
         let (mut app, window) = hotkey_app()?;
         let world = app.world_mut();
@@ -158,11 +155,12 @@ mod tests {
         world.flush();
         let mut dialogs = world.query_filtered::<Entity, With<ModalWindow>>();
         let root = dialogs.single(world)?;
-        let [prompt, field, okay] = world
-            .run_system_once(move |tree: RetailTree| {
-                [fourcc!("inst"), fourcc!("plan"), OKAY].map(|tag| tree.find(root, tag))
-            })
-            .unwrap();
+        let crate::ui::generated::Linger954 {
+            inst: prompt,
+            plan: field,
+            okay,
+            ..
+        } = test_support::scene(world);
         let assets = world.resource::<RetailAssetsResource>();
         let name = "Missing city";
         let miss = assets.fill_brackets(&assets.get_string(0x2758, 0xd), &[name]);
@@ -186,9 +184,7 @@ mod tests {
                 .iter(world)
                 .any(|line| line.0 == miss)
         );
-        let okay = world
-            .run_system_once(move |tree: RetailTree| tree.find(notice, OKAY))
-            .unwrap();
+        let okay = test_support::scene_in::<crate::ui::generated::Linger2020>(world, notice).okay;
         app.update();
         app.world_mut().trigger(Activate { entity: okay });
         app.world_mut().flush();

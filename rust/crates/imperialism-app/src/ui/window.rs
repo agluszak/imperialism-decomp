@@ -10,7 +10,6 @@ use bevy::input_focus::{AutoFocus, FocusCause, FocusedInput, InputFocus};
 use bevy::picking::events::{PointerDrag, PointerPress};
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
-use bevy::scene::SceneList;
 use bevy::text::FontSize;
 use bevy::ui_widgets::{Activate, Button};
 
@@ -33,8 +32,8 @@ pub struct CaptionedWindowParts {
     pub close: Entity,
 }
 
-/// Caption bar, close control, and recovered content on the captioned window root.
-pub fn captioned_window(content: impl SceneList) -> impl Scene {
+/// Caption bar and close control. The generated scene appends its content.
+pub fn captioned_window() -> impl Scene {
     bsn! {
         #Window
         CaptionedWindow
@@ -76,8 +75,6 @@ pub fn captioned_window(content: impl SceneList) -> impl Scene {
                     Pickable::IGNORE
                 ]
             ]
-            --
-            {content}
         ]
     }
 }
@@ -381,7 +378,7 @@ mod tests {
         let mut app = test_app();
         let floating = app
             .world_mut()
-            .spawn_scene(captioned_window(bsn_list! {}))
+            .spawn_scene(captioned_window())
             .expect("captioned window scene")
             .id();
         let first = app.world_mut().spawn(ModalWindow).id();
@@ -688,7 +685,7 @@ mod tests {
                     width: px(64),
                     height: px(48),
                 }
-                @captioned_window(bsn_list! {})
+                @captioned_window()
             })
             .expect("captioned window scene")
             .id();
@@ -719,7 +716,7 @@ mod tests {
         let modal = app.world_mut().spawn(ModalWindow).id();
         let window = app
             .world_mut()
-            .spawn_scene(captioned_window(bsn_list! {}))
+            .spawn_scene(captioned_window())
             .expect("captioned window scene")
             .id();
         app.world_mut().entity_mut(window).insert(ChildOf(modal));

@@ -8,7 +8,7 @@ use super::game_shell::GameNavigation;
 use super::generated;
 use super::hover_help::HoverHelpText;
 use super::linger::{bind_linger_dialog, spawn_linger_dialog};
-use super::retail::{RetailTree, RetailUiAssets, RetailView};
+use super::retail::{RetailUiAssets, SceneParts};
 use super::session::{
     GameSession, ScreenAction, TurnNavigation, TurnResponse, bind_screen_action, next_prompt,
 };
@@ -19,7 +19,7 @@ use crate::media::RetailAudioAssets;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 use imperialism_core::{CouncilDecision, CouncilStage, GameState, MajorNationId};
-use imperialism_formats::{PictureId, RetailTextStylePreset, SoundId, fourcc};
+use imperialism_formats::{PictureId, RetailTextStylePreset, SoundId};
 
 pub(super) fn register(app: &mut App) {
     app.add_systems(
@@ -29,9 +29,9 @@ pub(super) fn register(app: &mut App) {
     .add_systems(
         next_prompt(AppState::CouncilOfGovernors),
         |mut commands: Commands,
-         controls: Single<&CouncilControls>,
+         scene: Single<&generated::Diplo2016>,
          mut audio: RetailAudioAssets| {
-            reveal_stats(&mut commands, &controls, &mut audio);
+            reveal_stats(&mut commands, &scene, &mut audio);
         },
     )
     .add_systems(
@@ -44,13 +44,12 @@ pub(super) fn register(app: &mut App) {
     );
 }
 
-#[derive(Component)]
-struct CouncilRoot;
-
-#[derive(Component)]
-struct CouncilControls {
-    end: Entity,
-    stats: Vec<Entity>,
+/// TCouncilView::DisplayStats reveals the captions and counts together.
+fn vote_stats(scene: &generated::Diplo2016) -> [Entity; 14] {
+    [
+        scene.ttl0, scene.ttl1, scene.ttl2, scene.ttl3, scene.sco0, scene.num0, scene.num1,
+        scene.num2, scene.num3, scene.sco1, scene.num4, scene.num5, scene.num6, scene.num7,
+    ]
 }
 
 #[derive(Component)]
@@ -76,24 +75,23 @@ fn spawn_council(mut commands: Commands) {
     let root = commands.spawn_scene(generated::diplo_2016()).id();
     commands
         .entity(root)
-        .insert((CouncilRoot, DespawnOnExit(AppState::CouncilOfGovernors)));
+        .insert(DespawnOnExit(AppState::CouncilOfGovernors));
 }
 
 fn bind_council(
     mut commands: Commands,
-    root: Single<Entity, Added<CouncilRoot>>,
-    tree: RetailTree,
+    scene: Single<(Entity, &generated::Diplo2016), Added<generated::Diplo2016>>,
     mut session: ResMut<GameSession>,
     mut assets: RetailUiAssets,
     mut audio: RetailAudioAssets,
 ) {
-    let view = tree.view(*root);
+    let (root, scene) = *scene;
     let game = &mut session.game;
     let stage = game.council_stage().expect("council continuation");
     let result = matches!(stage, CouncilStage::Victory | CouncilStage::Defeat);
-    let end = view.find(fourcc!("end "));
+    let end = scene.end;
     bind_screen_action(&mut commands, end, on_council_close);
-    let query = view.find(fourcc!("quer"));
+    let query = scene.quer;
     bind_screen_action(
         &mut commands,
         query,
@@ -122,7 +120,7 @@ fn bind_council(
         assets.get_string(0x2733, 0x5e)
     };
     let (font, layout, height, _) = assets.text_style(RetailTextStylePreset::built(16, -2));
-    commands.entity(view.find(fourcc!("titl"))).insert((
+    commands.entity(scene.titl).insert((
         Text::new(title),
         font,
         layout,
@@ -136,11 +134,11 @@ fn bind_council(
     spawn_council_map(
         &mut commands,
         &mut assets,
-        view.find(fourcc!("main")),
+        scene.main,
         game,
         (!result).then_some(0),
     );
-    let stats = bind_vote_counts(&mut commands, &mut assets, &view, game);
+    bind_vote_counts(&mut commands, &mut assets, scene, game);
     if !result {
         commands.entity(end).insert((
             InteractionDisabled,
@@ -149,74 +147,53 @@ fn bind_council(
         commands
             .entity(query)
             .insert(HoverHelpText(assets.ui_string(0x2730, 3)));
-        for &entity in &stats {
+        for entity in vote_stats(scene) {
             commands.entity(entity).insert(Visibility::Hidden);
         }
         // TCouncilView holds turnEventCursors[26] for the life of the ballot.
         commands
-            .entity(*root)
+            .entity(root)
             .insert((CouncilTicker::new(game), RequestedCursor::TurnEvent(1026)));
     }
     // Score/Restart replace the End command after a result movie.
-    commands.entity(*root).insert((
-        CouncilControls { end, stats },
-        GameNavigation::Report {
-            end: (!result).then_some(end),
-        },
-    ));
+    commands.entity(root).insert(GameNavigation::Report {
+        end: (!result).then_some(end),
+    });
 }
 
-// TCouncilView::StartVoting and DisplayStats. Bind once so the ticker can
-// reveal the fields together without searching for tags again.
+// TCouncilView::StartVoting and DisplayStats.
 fn bind_vote_counts(
     commands: &mut Commands,
     assets: &mut RetailUiAssets,
-    view: &RetailView,
+    scene: &generated::Diplo2016,
     game: &GameState,
-) -> Vec<Entity> {
+) {
     let counts = game.council_vote_counts();
     let congress = game.diplomacy().congress;
     let candidates = [
         (
             congress.chairman,
             congress.chairman_support,
-            fourcc!("can0"),
-            fourcc!("coa0"),
-            fourcc!("sco0"),
-            [
-                fourcc!("num0"),
-                fourcc!("num1"),
-                fourcc!("num2"),
-                fourcc!("num3"),
-            ],
+            scene.can0,
+            scene.coa0,
+            scene.sco0,
+            [scene.num0, scene.num1, scene.num2, scene.num3],
         ),
         (
             congress.counterpart,
             congress.counterpart_support,
-            fourcc!("can1"),
-            fourcc!("coa1"),
-            fourcc!("sco1"),
-            [
-                fourcc!("num4"),
-                fourcc!("num5"),
-                fourcc!("num6"),
-                fourcc!("num7"),
-            ],
+            scene.can1,
+            scene.coa1,
+            scene.sco1,
+            [scene.num4, scene.num5, scene.num6, scene.num7],
         ),
     ];
     let label_color = assets.palette_color(0x5c);
-    let mut stats = Vec::with_capacity(14);
     let (font, layout, height, _) = assets.text_style(RetailTextStylePreset::built(12, 1));
-    for (row, tag) in [
-        fourcc!("ttl0"),
-        fourcc!("ttl1"),
-        fourcc!("ttl2"),
-        fourcc!("ttl3"),
-    ]
-    .into_iter()
-    .enumerate()
+    for (row, entity) in [scene.ttl0, scene.ttl1, scene.ttl2, scene.ttl3]
+        .into_iter()
+        .enumerate()
     {
-        let entity = view.find(tag);
         commands.entity(entity).insert((
             Text::new(assets.ui_string(0x2733, 0x5a + row as u16)),
             font.clone(),
@@ -224,21 +201,12 @@ fn bind_vote_counts(
             height,
             TextColor(label_color),
         ));
-        stats.push(entity);
     }
     for (column, (candidate, total, name, coat, score, numbers)) in
         candidates.into_iter().enumerate()
     {
         let candidate = candidate.expect("council requires two candidates");
-        bind_candidate(
-            commands,
-            assets,
-            view.find(name),
-            view.find(coat),
-            game,
-            candidate,
-        );
-        let score = view.find(score);
+        bind_candidate(commands, assets, name, coat, game, candidate);
         commands.entity(score).insert((
             Text::new(total.to_string()),
             TextColor(label_color),
@@ -247,13 +215,11 @@ fn bind_vote_counts(
                 color: assets.palette_color(0x13),
             },
         ));
-        stats.push(score);
         let (font, layout, height, _) = assets.text_style(RetailTextStylePreset::built(
             12,
             if column == 0 { -1 } else { 0 },
         ));
-        for (tag, count) in numbers.into_iter().zip(counts[column]) {
-            let entity = view.find(tag);
+        for (entity, count) in numbers.into_iter().zip(counts[column]) {
             commands.entity(entity).insert((
                 Text::new(count.to_string()),
                 font.clone(),
@@ -261,10 +227,8 @@ fn bind_vote_counts(
                 height,
                 TextColor(label_color),
             ));
-            stats.push(entity);
         }
     }
-    stats
 }
 
 fn bind_candidate(
@@ -304,13 +268,13 @@ fn tick_ballot(time: Res<Time>, ticker: Single<&mut CouncilTicker>) -> Option<i1
 }
 
 fn finish_ballot(
-    ticker: Single<(Entity, &CouncilTicker, &CouncilControls)>,
+    ticker: Single<(Entity, &CouncilTicker, &generated::Diplo2016)>,
     mut session: ResMut<GameSession>,
     mut commands: Commands,
     mut audio: RetailAudioAssets,
     mut navigation: TurnNavigation,
 ) {
-    let (root, ticker, controls) = ticker.into_inner();
+    let (root, ticker, scene) = ticker.into_inner();
     if ticker.tier < ticker.finish {
         return;
     }
@@ -318,7 +282,7 @@ fn finish_ballot(
         .entity(root)
         .remove::<(CouncilTicker, RequestedCursor)>();
     match session.game.council_stage().expect("council continuation") {
-        CouncilStage::Vote => reveal_stats(&mut commands, controls, &mut audio),
+        CouncilStage::Vote => reveal_stats(&mut commands, scene, &mut audio),
         CouncilStage::Decided => {
             let stop = session.game.close_council_of_governors();
             navigation.apply(&mut session.game, stop)
@@ -335,26 +299,24 @@ fn finish_ballot(
 
 fn reveal_stats(
     commands: &mut Commands,
-    controls: &CouncilControls,
+    scene: &generated::Diplo2016,
     audio: &mut RetailAudioAssets,
 ) {
-    for &entity in &controls.stats {
+    for entity in vote_stats(scene) {
         commands.entity(entity).insert(Visibility::Inherited);
     }
-    commands
-        .entity(controls.end)
-        .remove::<InteractionDisabled>();
+    commands.entity(scene.end).remove::<InteractionDisabled>();
     audio.play(commands, SoundId::new(0x1f42));
 }
 
 fn bind_victory_prompt(
     In(root): In<Entity>,
     session: Res<GameSession>,
-    tree: RetailTree,
+    scenes: SceneParts<generated::Linger2020>,
     mut commands: Commands,
     mut assets: RetailUiAssets,
 ) {
-    let linger = bind_linger_dialog(&mut commands, root, &tree);
+    let linger = bind_linger_dialog(&mut commands, root, scenes.of(root));
     linger.set_minister(
         &mut commands,
         &mut assets,
@@ -390,7 +352,6 @@ mod tests {
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn retail_council_reveals_votes_before_offering_the_player_victory() -> anyhow::Result<()> {
         use crate::ui::council_map::BallotFlag;
-        use crate::ui::retail::RetailTag;
         use bevy::time::TimeUpdateStrategy;
         use imperialism_core::ProvinceId;
 
@@ -435,13 +396,9 @@ mod tests {
             *cursors.single(app.world())?,
             RequestedCursor::TurnEvent(1026)
         );
-        let controls = app
-            .world_mut()
-            .query::<&CouncilControls>()
-            .single(app.world())
-            .unwrap();
-        let end = controls.end;
-        let stats = controls.stats.clone();
+        let scene = test_support::scene::<generated::Diplo2016>(app.world_mut());
+        let end = scene.end;
+        let stats = vote_stats(&scene);
         assert!(app.world().get::<InteractionDisabled>(end).is_some());
         assert!(
             stats
@@ -467,13 +424,7 @@ mod tests {
         app.world_mut().flush();
         assert_eq!(dialogs.single(app.world())?, prompt);
         assert!(cursors.iter(app.world()).next().is_none());
-        let cancel = app
-            .world_mut()
-            .query::<(Entity, &RetailTag)>()
-            .iter(app.world())
-            .find(|(_, tag)| tag.0 == fourcc!("cncl"))
-            .expect("victory prompt")
-            .0;
+        let cancel = test_support::scene::<generated::Linger2020>(app.world_mut()).cncl;
         assert!(app.world().get::<InteractionDisabled>(cancel).is_none());
         app.world_mut().trigger(Activate { entity: cancel });
         app.update();

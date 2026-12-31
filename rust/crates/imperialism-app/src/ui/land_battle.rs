@@ -11,12 +11,12 @@ use super::hover_help::{HoverHelpText, bind_hover_help_texts};
 use super::linger::{bind_linger_dialog, spawn_linger_dialog};
 use super::retail::palette::view_mgr_color;
 use super::retail::resources::MilitaryUnitKindRetailResources;
-use super::retail::{RetailTextAssets, RetailTree, absolute_node};
+use super::retail::{RetailTextAssets, absolute_node};
 use super::session::{
     GameSession, ScreenAction, TurnNavigation, bind_control_action, screen_accepts_input,
 };
 #[cfg(test)]
-use super::tactical_viewport::{BATTLEFIELD_HEIGHT_PX, BATTLEFIELD_WIDTH_PX};
+use super::tactical_viewport::BATTLEFIELD_WIDTH_PX;
 use super::tactical_viewport::{
     TACTICAL_TILE_ROW_HEIGHT_PX, TACTICAL_TILE_WIDTH_PX, TacticalEdgeScroll, TacticalScroll,
     TacticalViewport, battlefield_click_pixel, battlefield_cursor_pixel, rect_xywh,
@@ -28,6 +28,7 @@ use super::window::{
 };
 use crate::AppState;
 use crate::media::MusicDirector;
+use crate::ui::retail::SceneParts;
 use animation::{
     advance_tactical_effects, advance_tactical_glides, finish_land_battle_animations,
     hide_gliding_units, play_next_battle_event, queue_land_battle_progress,
@@ -38,7 +39,7 @@ use bevy::ui::InteractionDisabled;
 use bevy::ui::RelativeCursorPosition;
 use bevy::ui_widgets::Activate;
 use imperialism_core::*;
-use imperialism_formats::{PictureId, RetailTextStylePreset, SoundId, fourcc};
+use imperialism_formats::{PictureId, RetailTextStylePreset, SoundId};
 use projection::{
     animate_land_battle_selection, position_outline, project_land_battle, spawn_hex_outline,
 };
@@ -61,18 +62,9 @@ const TACTICAL_UNIT_STATUS_ATLAS_PICTURE: PictureId = PictureId::new(0x244);
 const TACTICAL_TRANSPARENT_INDEX: u8 = 0x10;
 
 #[derive(Component)]
-struct LandBattleRoot;
-
-#[derive(Component)]
-struct LandBattleView {
-    help: Entity,
-    target: Entity,
-    done: Entity,
-    auto: Entity,
-    retreat: Entity,
-    coat: Entity,
-    current_portrait: BattlePortrait,
-    other_portrait: BattlePortrait,
+struct BattlePortraitPair {
+    current: BattlePortrait,
+    other: BattlePortrait,
 }
 
 struct BattlePortrait {
@@ -259,62 +251,54 @@ fn spawn_land_battle(mut commands: Commands) {
     let root = commands.spawn_scene(generated::tactical_3800()).id();
     commands
         .entity(root)
-        .insert((LandBattleRoot, DespawnOnExit(AppState::LandBattle)));
+        .insert(DespawnOnExit(AppState::LandBattle));
 }
 
 fn bind_land_battle(
     mut commands: Commands,
-    root: Single<Entity, Added<LandBattleRoot>>,
-    tree: RetailTree,
+    scene: Single<(Entity, &generated::Tactical3800), Added<generated::Tactical3800>>,
     assets: Res<crate::RetailAssetsResource>,
 ) {
-    let view = bind_land_battle_controls(&mut commands, *root, &tree);
+    let (root, scene) = *scene;
+    let portraits = bind_land_battle_controls(&mut commands, scene);
     // HoverHelpBar + recovered curs style come from codegen / Windows deltas.
     bind_hover_help_texts(
         &mut commands,
-        *root,
-        &tree,
         [
-            (fourcc!("help"), assets.ui_string(0x273d, 0x20)),
-            (fourcc!("targ"), assets.ui_string(0x273d, 0x21)),
-            (fourcc!("auto"), assets.ui_string(0x273d, 0x24)),
-            (fourcc!("DLOG"), String::new()),
+            (scene.help, assets.ui_string(0x273d, 0x20)),
+            (scene.targ, assets.ui_string(0x273d, 0x21)),
+            (scene.auto, assets.ui_string(0x273d, 0x24)),
+            (scene.dlog, String::new()),
         ],
     );
-    commands.entity(*root).insert(view);
+    commands.entity(root).insert(portraits);
 }
 
 fn bind_land_battle_controls(
     commands: &mut Commands,
-    root: Entity,
-    tree: &RetailTree,
-) -> LandBattleView {
+    scene: &generated::Tactical3800,
+) -> BattlePortraitPair {
     commands
-        .entity(tree.try_find(root, fourcc!("main")).unwrap_or(root))
+        .entity(scene.main)
         .insert(TacticalEdgeScroll::default());
-    let help = tree.find(root, fourcc!("help"));
-    let target = tree.find(root, fourcc!("targ"));
-    let done = tree.find(root, fourcc!("done"));
-    let auto = tree.find(root, fourcc!("auto"));
-    let retreat = tree.find(root, fourcc!("retr"));
     // A prior activation can open the retreat dialog or start playback in this flush.
-    for button in [help, target, done, auto, retreat] {
+    for button in [scene.help, scene.targ, scene.done, scene.auto, scene.retr] {
         commands.entity(button).remove::<InteractionDisabled>();
     }
     let show_help = |_: On<ScreenAction>, mut commands: Commands| {
         super::map_help::spawn(&mut commands, AppState::LandBattle);
     };
-    bind_control_action(commands, help, battle_accepts_input, show_help);
+    bind_control_action(commands, scene.help, battle_accepts_input, show_help);
     bind_control_action(
         commands,
-        target,
+        scene.targ,
         battle_accepts_input,
         cycle_land_battle_target,
     );
     for (entity, control) in [
-        (done, ArmyBattleControl::Done),
-        (auto, ArmyBattleControl::Auto),
-        (retreat, ArmyBattleControl::Retreat),
+        (scene.done, ArmyBattleControl::Done),
+        (scene.auto, ArmyBattleControl::Auto),
+        (scene.retr, ArmyBattleControl::Retreat),
     ] {
         let activate = move |_: On<ScreenAction>, mut input: LandBattleInput| {
             if control == ArmyBattleControl::Retreat
@@ -334,7 +318,7 @@ fn bind_land_battle_controls(
         };
         bind_control_action(commands, entity, battle_accepts_input, activate);
     }
-    let field = tree.find(root, fourcc!("DLOG"));
+    let field = scene.dlog;
     let layer = |commands: &mut Commands, parent| {
         commands
             .spawn((
@@ -385,15 +369,9 @@ fn bind_land_battle_controls(
             .id();
         BattlePortrait { image, experience }
     };
-    LandBattleView {
-        help,
-        target,
-        done,
-        auto,
-        retreat,
-        coat: tree.find(root, fourcc!("coat")),
-        current_portrait: portrait(tree.find(root, fourcc!("curr")), -10),
-        other_portrait: portrait(tree.find(root, fourcc!("tpic")), -11),
+    BattlePortraitPair {
+        current: portrait(scene.curr, -10),
+        other: portrait(scene.tpic, -11),
     }
 }
 
@@ -402,18 +380,18 @@ fn bind_land_battle_controls(
 fn bind_land_battle_result(
     In((root, summary)): In<(Entity, ArmyBattleSummary)>,
     mut commands: Commands,
-    tree: RetailTree,
+    scenes: SceneParts<generated::Tactical3821>,
     mut assets: RetailUiAssets,
     session: Res<GameSession>,
 ) {
+    let scene = scenes.of(root);
     let game = &session.game;
     let player = game.turn().active_nation;
     let won = summary.winner == player;
-    let view = tree.view(root);
     // TTacticalAdiosPicture::DoPostCreate centers all three labels and
     // positions the window via TViewMgr::GetTopLeftFor's tactical bounds.
     commands
-        .entity(view.find(fourcc!("WIND")))
+        .entity(scene.wind)
         .entry::<Node>()
         .and_modify(|mut node| {
             if let (Val::Px(width), Val::Px(height)) = (node.width, node.height) {
@@ -426,7 +404,7 @@ fn bind_land_battle_result(
         });
     let picture = PictureId::new(if won { 0xeed } else { 0xefb }).offset(i16::from(player.get()));
     commands
-        .entity(view.find(fourcc!("DLOG")))
+        .entity(scene.dlog)
         .insert(ImageNode::new(assets.picture(picture)));
 
     let title = match (player == summary.attacker, won) {
@@ -459,7 +437,7 @@ fn bind_land_battle_result(
         casualties(summary.attacker, summary.attacker_losses),
         casualties(summary.defender, summary.defender_losses)
     );
-    let frame = view.find(fourcc!("info"));
+    let frame = scene.info;
     commands
         .entity(frame)
         .entry::<Node>()
@@ -477,12 +455,8 @@ fn bind_land_battle_result(
         ))
         .id();
     for (field, text, size) in [
-        (
-            view.find(fourcc!("titl")),
-            assets.get_string(0x273d, title),
-            12,
-        ),
-        (view.find(fourcc!("loca")), location, 10),
+        (scene.titl, assets.get_string(0x273d, title), 12),
+        (scene.loca, location, 10),
         (body, info, 10),
     ] {
         let (font, layout, height, _) = assets.text_style(RetailTextStylePreset::built(size, 1));
@@ -494,7 +468,7 @@ fn bind_land_battle_result(
             TextColor(assets.palette_color(0)),
         ));
     }
-    let okay = view.find(fourcc!("okay"));
+    let okay = scene.okay;
     bind_dialog_choice(&mut commands, okay, root);
     bind_modal_keys(&mut commands, root, Some(okay), None);
 }
@@ -502,10 +476,10 @@ fn bind_land_battle_result(
 fn bind_land_battle_retreat_prompt(
     In(root): In<Entity>,
     mut commands: Commands,
-    tree: RetailTree,
+    scenes: SceneParts<generated::Linger2020>,
     assets: RetailTextAssets,
 ) {
-    let linger = bind_linger_dialog(&mut commands, root, &tree);
+    let linger = bind_linger_dialog(&mut commands, root, scenes.of(root));
     let body = assets.ui_string(0x273d, 0x32);
     linger.set_confirmation_body(&mut commands, &assets, body);
     commands
@@ -664,7 +638,7 @@ fn track_land_battle_hover(
 fn project_land_battle_toolbar(
     mut commands: Commands,
     session: Res<GameSession>,
-    view: Single<&LandBattleView>,
+    scene: Single<&generated::Tactical3800>,
     field: Single<(Ref<LandBattleVisuals>, &mut HoverHelpText), With<LandBattlefield>>,
     mut visibilities: Query<&mut Visibility>,
     mut images: Query<&mut ImageNode>,
@@ -687,7 +661,7 @@ fn project_land_battle_toolbar(
     }
     let coat = assets.picture(tactical_coat_picture(battle.nation(battle.active_side())));
     images
-        .get_mut(view.coat)
+        .get_mut(scene.coat)
         .expect("land battle coat")
         .map_unchanged(|node| &mut node.image)
         .set_if_neq(coat);
@@ -699,7 +673,7 @@ fn project_land_battle_toolbar(
         Visibility::Inherited
     };
     let mut stage_changed = visuals.is_added();
-    for entity in [view.target, view.auto] {
+    for entity in [scene.targ, scene.auto] {
         let changed = visibilities
             .get_mut(entity)
             .expect("land battle toolbar control")
@@ -717,8 +691,8 @@ fn project_land_battle_toolbar(
         return;
     }
     let buttons = match stage {
-        ArmyBattleStage::Deploying => [(view.done, 0xed4, 0x2e), (view.retreat, 0xed2, 0x2f)],
-        ArmyBattleStage::Live => [(view.done, 0xece, 0x22), (view.retreat, 0xed0, 0x23)],
+        ArmyBattleStage::Deploying => [(scene.done, 0xed4, 0x2e), (scene.retr, 0xed2, 0x2f)],
+        ArmyBattleStage::Live => [(scene.done, 0xece, 0x22), (scene.retr, 0xed0, 0x23)],
     };
     for (entity, picture, help_index) in buttons {
         commands.entity(entity).insert((
@@ -730,7 +704,7 @@ fn project_land_battle_toolbar(
 
 #[derive(bevy::ecs::system::SystemParam)]
 struct BattlePortraits<'w, 's> {
-    view: Single<'w, 's, &'static LandBattleView>,
+    portraits: Single<'w, 's, &'static BattlePortraitPair>,
     hover: Single<'w, 's, Ref<'static, BattleHover>>,
     visuals: Single<'w, 's, Ref<'static, LandBattleVisuals>>,
     images: Query<
@@ -791,13 +765,10 @@ impl BattlePortraits<'_, '_> {
             }
         };
         if refresh {
-            draw(
-                &self.view.current_portrait,
-                session.game.selected_army_unit(),
-            );
+            draw(&self.portraits.current, session.game.selected_army_unit());
         }
         draw(
-            &self.view.other_portrait,
+            &self.portraits.other,
             self.hover.0.and_then(|hex| battle.unit_at(hex)),
         );
     }
@@ -941,15 +912,15 @@ fn cycle_land_battle_target(
 
 fn land_battle_keyboard(
     keys: Res<ButtonInput<KeyCode>>,
-    view: Single<&LandBattleView>,
+    scene: Single<&generated::Tactical3800>,
     mut input: LandBattleInput,
 ) {
     let entity = if keys.just_pressed(KeyCode::Space) {
-        Some(view.target)
+        Some(scene.targ)
     } else if keys.just_pressed(KeyCode::KeyD) {
-        Some(view.done)
+        Some(scene.done)
     } else if keys.just_pressed(KeyCode::KeyH) {
-        Some(view.help)
+        Some(scene.help)
     } else {
         None
     };

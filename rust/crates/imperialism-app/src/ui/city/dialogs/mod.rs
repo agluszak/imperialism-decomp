@@ -12,13 +12,13 @@ pub(in crate::ui::city) use basic::*;
 pub(in crate::ui::city) use construction::*;
 pub(in crate::ui::city) use industry::*;
 pub(in crate::ui::city) use order_row::render_order_bars;
-use order_row::{SelectionRow, bind_order_bar, bind_recruitment_order_row};
+use order_row::{RecruitmentRow, bind_order_bar, bind_recruitment_order_row};
 pub(in crate::ui::city) use shipyard::*;
 pub(in crate::ui::city) use training_armory::*;
 pub(in crate::ui::city) use university::*;
 
 // TIndustryView and TTradeSchoolView share the same 9pt input indicator.
-fn bind_input_marker(commands: &mut Commands, assets: &RetailUiAssets, control: Entity) -> Entity {
+fn bind_input_marker(commands: &mut Commands, assets: &RetailUiAssets, control: Entity) {
     let (font, layout, height, _) = assets.text_style(RetailTextStylePreset::built(9, 0));
     commands.entity(control).insert((
         Text::new("X"),
@@ -28,23 +28,46 @@ fn bind_input_marker(commands: &mut Commands, assets: &RetailUiAssets, control: 
         TextColor(assets.palette_color(0xcb)),
         Pickable::IGNORE,
     ));
-    control
+}
+
+fn bind_dialog_name(
+    commands: &mut Commands,
+    assets: &RetailUiAssets,
+    name: Entity,
+    slot: CityFacilitySlot,
+) {
+    commands
+        .entity(name)
+        .insert(Text::new(assets.string(slot.name_string())));
+}
+
+fn bind_equation(
+    commands: &mut Commands,
+    assets: &RetailUiAssets,
+    equation: Entity,
+    slot: CityFacilitySlot,
+) {
+    let help = city_text(assets, u16::from(slot.retail()));
+    commands.entity(equation).insert(HoverHelpText(help));
+}
+
+/// The word between two alternative inputs or products.
+fn bind_connective(commands: &mut Commands, assets: &RetailUiAssets, connective: Entity) {
+    commands
+        .entity(connective)
+        .insert((Text::new(city_text(assets, 0x11)), Pickable::IGNORE));
 }
 
 fn bind_recruitment_labels(
     commands: &mut Commands,
     assets: &RetailUiAssets,
-    root: Entity,
-    tree: &RetailTree,
+    labels: [Entity; 3],
     group: u16,
     title_index: u16,
 ) {
-    for (tag, index) in [fourcc!("titl"), fourcc!("fix0"), fourcc!("fix1")]
-        .into_iter()
-        .zip(title_index..)
-    {
+    for (label, index) in labels.into_iter().zip(title_index..) {
         commands
-            .entity(tree.find(root, tag))
+            .entity(label)
             .insert(Text::new(assets.ui_string(group, index)));
     }
 }

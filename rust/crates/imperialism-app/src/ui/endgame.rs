@@ -1,7 +1,7 @@
 //! Retail cinematics, Council of Governors, Game Score, and high-score screens.
 
 use super::generated;
-use super::retail::{RetailTextAssets, RetailTree};
+use super::retail::RetailTextAssets;
 use super::session::{GameSession, ScreenAction, TurnNavigation, TurnResponse, bind_screen_action};
 use crate::media::{MovieBackend, MusicDirector};
 use crate::ui::load_save::SaveDirectory;
@@ -10,13 +10,10 @@ use bevy::prelude::*;
 use bevy::ui::widget::NodeImageMode;
 use imperialism_core::*;
 use imperialism_formats::{
-    FourCc, MovieId, OverwritePolicy, RetailTextStylePreset, SaveFileError, empty_high_score_table,
-    fourcc, insert_high_score, read_scores_dat, write_save_file, write_scores_dat,
+    MovieId, OverwritePolicy, RetailTextStylePreset, SaveFileError, empty_high_score_table,
+    insert_high_score, read_scores_dat, write_save_file, write_scores_dat,
 };
 use std::time::Duration;
-
-#[derive(Component)]
-struct GameScoreRoot;
 
 pub(crate) struct EndgamePlugin;
 
@@ -165,22 +162,16 @@ fn spawn_game_score(mut commands: Commands) {
     let root = commands.spawn_scene(generated::startup_1515()).id();
     commands
         .entity(root)
-        .insert((GameScoreRoot, DespawnOnExit(AppState::GameScore)));
+        .insert(DespawnOnExit(AppState::GameScore));
 }
 
 fn bind_game_score(
     mut commands: Commands,
-    root: Single<Entity, Added<GameScoreRoot>>,
-    tree: RetailTree,
+    scene: Single<&generated::Startup1515, Added<generated::Startup1515>>,
     session: Res<GameSession>,
     assets: RetailTextAssets,
 ) {
-    let view = tree.view(*root);
-    bind_screen_action(
-        &mut commands,
-        view.find(fourcc!("done")),
-        on_game_score_close,
-    );
+    bind_screen_action(&mut commands, scene.done, on_game_score_close);
     let game = &session.game;
     let Some(nation) = MajorNationId::from_nation(game.turn().active_nation) else {
         return;
@@ -189,11 +180,11 @@ fn bind_game_score(
         .nations()
         .display_name(nation.nation())
         .unwrap_or_default();
-    let mut set_text = |tag, text: String, size| {
+    let mut set_text = |control, text: String, size| {
         // TDropShadowText draws the brown copy last, one pixel up and left.
         // Keep the picture's per-control alignment (labels left, values right).
         let (font, _, height, _) = assets.text_style(RetailTextStylePreset::built(size, 0));
-        commands.entity(view.find(tag)).insert((
+        commands.entity(control).insert((
             Text::new(text),
             font,
             height,
@@ -205,13 +196,30 @@ fn bind_game_score(
         ));
     };
     set_text(
-        fourcc!("vict"),
+        scene.vict,
         assets.fill_brackets(&assets.get_string(0x2761, 0), &[name]),
         24,
     );
-    set_text(fourcc!("ptfr"), assets.get_string(0x2761, 1), 14);
+    set_text(scene.ptfr, assets.get_string(0x2761, 1), 14);
     let rows = game.generate_game_score(nation).rows();
-    for (index, ((label_tag, value_tag), value)) in SCORE_ROWS.into_iter().zip(rows).enumerate() {
+    for (index, ((label_control, value_control), value)) in [
+        (scene.scra, scene.numa),
+        (scene.scrb, scene.numb),
+        (scene.scrc, scene.numc),
+        (scene.scrd, scene.numd),
+        (scene.scre, scene.nume),
+        (scene.scrf, scene.numf),
+        (scene.scrg, scene.numg),
+        (scene.scrh, scene.numh),
+        (scene.scri, scene.numi),
+        (scene.scrj, scene.numj),
+        (scene.scrk, scene.numk),
+        (scene.scrl, scene.numl),
+    ]
+    .into_iter()
+    .zip(rows)
+    .enumerate()
+    {
         let mut label = assets.get_string(0x2761, index as u16 + 2);
         let value = if index == 10 {
             let difficulty =
@@ -222,34 +230,19 @@ fn bind_game_score(
             value.to_string()
         };
         let size = if index == 11 { 18 } else { 14 };
-        set_text(label_tag, label, size);
-        set_text(value_tag, value, size);
+        set_text(label_control, label, size);
+        set_text(value_control, value, size);
     }
     // The difficulty name can extend into the gap before the multiplier.
     // Avoid wrapping "Nigh-on Impossible" across the rule above the total.
     commands
-        .entity(view.find(fourcc!("scrk")))
+        .entity(scene.scrk)
         .insert(TextLayout::default().with_no_wrap());
 }
 
 fn difficulty_multiplier(tenths: i32) -> String {
     format!("x{}", f64::from(tenths) / 10.0)
 }
-
-const SCORE_ROWS: [(FourCc, FourCc); 12] = [
-    (fourcc!("scra"), fourcc!("numa")),
-    (fourcc!("scrb"), fourcc!("numb")),
-    (fourcc!("scrc"), fourcc!("numc")),
-    (fourcc!("scrd"), fourcc!("numd")),
-    (fourcc!("scre"), fourcc!("nume")),
-    (fourcc!("scrf"), fourcc!("numf")),
-    (fourcc!("scrg"), fourcc!("numg")),
-    (fourcc!("scrh"), fourcc!("numh")),
-    (fourcc!("scri"), fourcc!("numi")),
-    (fourcc!("scrj"), fourcc!("numj")),
-    (fourcc!("scrk"), fourcc!("numk")),
-    (fourcc!("scrl"), fourcc!("numl")),
-];
 
 fn on_game_score_close(_: On<ScreenAction>, turn: TurnResponse) {
     turn.answer(GameState::close_game_score);
@@ -274,8 +267,8 @@ mod tests {
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn covered_score_screens_preserve_the_endgame_until_dismissed() -> anyhow::Result<()> {
-        use crate::ui::{self, retail::RetailTag, test_support, window::ModalWindow};
-        use bevy::ui_widgets::{Activate, Button};
+        use crate::ui::{self, test_support, window::ModalWindow};
+        use bevy::ui_widgets::Activate;
 
         let mut parts = test_support::beginning_of_game_parts();
         parts.continuation = TurnContinuation::GameScore;
@@ -284,17 +277,15 @@ mod tests {
         app.add_plugins(EndgamePlugin);
         app.update();
 
-        for (screen, tag) in [
-            (AppState::GameScore, fourcc!("done")),
-            (AppState::HighScore, fourcc!("main")),
+        let score_done =
+            |world: &mut World| test_support::scene::<generated::Startup1515>(world).done;
+        let high_main =
+            |world: &mut World| test_support::scene::<generated::Startup1504>(world).main;
+        for (screen, exit) in [
+            (AppState::GameScore, score_done as fn(&mut World) -> Entity),
+            (AppState::HighScore, high_main),
         ] {
-            let entity = app
-                .world_mut()
-                .query_filtered::<(Entity, &RetailTag), With<Button>>()
-                .iter(app.world())
-                .find(|(_, t)| t.0 == tag)
-                .unwrap()
-                .0;
+            let entity = exit(app.world_mut());
             let modal = app.world_mut().spawn(ModalWindow).id();
             app.world_mut().trigger(Activate { entity });
             app.update();

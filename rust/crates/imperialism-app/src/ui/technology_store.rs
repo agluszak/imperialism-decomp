@@ -7,7 +7,7 @@ use super::management::ManagementOrders;
 use super::map_help;
 use super::retail::resources::TechnologyRetailResources;
 use super::retail::{
-    RetailTextAssets, RetailTree, RetailUiAssets, absolute_bounds, retail_text_style,
+    RetailTextAssets, RetailUiAssets, SceneParts, absolute_bounds, retail_text_style,
 };
 use super::session::{
     GameSession, ScreenAction, bind_control_action, bind_screen_action,
@@ -15,6 +15,7 @@ use super::session::{
 };
 use super::widgets::{bind_paged_rows, retail_picture_swap};
 use super::window::{bind_modal_keys, dismiss_on_activate, spawn_modal_window};
+use crate::ui::game_shell::ManagementNav;
 use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
@@ -22,12 +23,9 @@ use bevy::ui_widgets::Button;
 use imperialism_core::{
     ManagementScreen, Technology, TechnologyOffer, TechnologyResearchRejection,
 };
-use imperialism_formats::{PictureId, RetailTextStylePreset, fourcc};
+use imperialism_formats::{PictureId, RetailTextStylePreset};
 
 const TECHNOLOGIES_PER_PAGE: usize = 6;
-
-#[derive(Component)]
-struct TechnologyStoreRoot;
 
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 enum TechnologyAction {
@@ -60,34 +58,36 @@ impl Plugin for TechnologyStorePlugin {
 
 fn spawn_technology_store(mut commands: Commands) {
     let root = commands.spawn_scene(generated::techstore_2300()).id();
-    commands.entity(root).insert((
-        TechnologyStoreRoot,
-        DespawnOnExit(AppState::TechnologyStore),
-    ));
+    commands
+        .entity(root)
+        .insert((DespawnOnExit(AppState::TechnologyStore),));
 }
 
 fn bind_technology_store(
     mut commands: Commands,
-    root: Single<Entity, Added<TechnologyStoreRoot>>,
-    tree: RetailTree,
+    scene: Single<(Entity, &generated::Techstore2300), Added<generated::Techstore2300>>,
     assets: RetailTextAssets,
     session: Res<GameSession>,
     mut nodes: Query<&mut Node>,
 ) {
-    let root = *root;
+    let (root, scene) = *scene;
     bind_management_nav(
         &mut commands,
         root,
-        &tree,
+        &ManagementNav {
+            toolbar: scene.topb,
+            query: scene.quer,
+            end: scene.end,
+        },
         ManagementScreen::Technology,
         |i| assets.get_string(0x2730, i),
     );
-    bind_game_status_display(&mut commands, &assets, root, &tree);
-    let help = tree.find(root, fourcc!("quer"));
+    bind_game_status_display(&mut commands, &assets, root, [scene.seas, scene.trea]);
+    let help = scene.quer;
     commands.entity(help).remove::<InteractionDisabled>();
     bind_screen_action(&mut commands, help, on_technology_help);
 
-    let page = tree.find(root, fourcc!("page"));
+    let page = scene.page;
     nodes
         .get_mut(page)
         .expect("technology-store page node")
@@ -105,7 +105,13 @@ fn bind_technology_store(
         let scene = technology_row_scene(&assets, y, technology, year, offer);
         commands.spawn_scene(scene).insert(ChildOf(page));
     }
-    bind_paged_rows(&mut commands, root, [page], TECHNOLOGIES_PER_PAGE);
+    bind_paged_rows(
+        &mut commands,
+        root,
+        [scene.lcor, scene.rcor],
+        [page],
+        TECHNOLOGIES_PER_PAGE,
+    );
 }
 
 fn technology_caption(value: String) -> impl Scene {
@@ -235,13 +241,13 @@ fn render_research(
 fn bind_history(
     In((root, technology)): In<(Entity, Technology)>,
     mut commands: Commands,
-    tree: RetailTree,
+    scenes: SceneParts<generated::Techstore2370>,
     mut assets: RetailUiAssets,
 ) {
-    let view = tree.view(root);
+    let scene = scenes.of(root);
     let (title_font, title_layout, title_line_height, _) =
         assets.text_style(RetailTextStylePreset::explicit(1, 0, 18, 1));
-    commands.entity(view.find(fourcc!("titl"))).insert((
+    commands.entity(scene.titl).insert((
         Text::new(assets.string(technology.name_string())),
         title_font,
         title_layout,
@@ -249,12 +255,10 @@ fn bind_history(
         TextColor(Color::BLACK),
     ));
     let picture = assets.picture(technology.history_picture());
-    commands
-        .entity(view.find(fourcc!("pict")))
-        .insert(ImageNode::new(picture));
+    commands.entity(scene.pict).insert(ImageNode::new(picture));
 
     // ScrollArea / ScrollPosition / overflow come from codegen for TScrollView.
-    let scroll = view.find(fourcc!("scvw"));
+    let scroll = scene.scvw;
     let (body_font, body_layout, body_line_height, _) =
         assets.text_style(RetailTextStylePreset::explicit(1, 0, 12, -2));
     commands.spawn((
@@ -270,7 +274,7 @@ fn bind_history(
         Pickable::IGNORE,
         ChildOf(scroll),
     ));
-    let okay = view.find(fourcc!("okay"));
+    let okay = scene.okay;
     dismiss_on_activate(&mut commands, okay, root);
     bind_modal_keys(&mut commands, root, Some(okay), None);
 }
@@ -349,16 +353,12 @@ mod tests {
         let purchase = button(&mut app, TechnologyAction::Purchase(tech)).unwrap();
         let history = button(&mut app, TechnologyAction::History(tech)).unwrap();
         let row = app.world().get::<ChildOf>(purchase).unwrap().parent();
-        let root = app
-            .world_mut()
-            .query_filtered::<Entity, With<TechnologyStoreRoot>>()
-            .single(app.world())?;
-        let [page, next, previous] = app
-            .world_mut()
-            .run_system_once(move |tree: RetailTree| {
-                [fourcc!("page"), fourcc!("rcor"), fourcc!("lcor")].map(|tag| tree.find(root, tag))
-            })
-            .unwrap();
+        let generated::Techstore2300 {
+            page,
+            rcor: next,
+            lcor: previous,
+            ..
+        } = test_support::scene(app.world_mut());
         let rows = app.world().get::<Children>(page).unwrap();
         let target = rows
             .chunks(TECHNOLOGIES_PER_PAGE)
@@ -487,14 +487,7 @@ mod tests {
         let history = button(&mut app, TechnologyAction::History(expensive)).unwrap();
         let buy = button(&mut app, TechnologyAction::Purchase(expensive)).unwrap();
         let refund = button(&mut app, TechnologyAction::Purchase(pending)).unwrap();
-        let next = app
-            .world_mut()
-            .run_system_once(
-                |tree: RetailTree, root: Single<Entity, With<TechnologyStoreRoot>>| {
-                    tree.find(*root, fourcc!("rcor"))
-                },
-            )
-            .unwrap();
+        let next = test_support::scene::<generated::Techstore2300>(app.world_mut()).rcor;
         let mut pages = app.world_mut().query::<&ui::widgets::PageIndex>();
         let mut modals = app
             .world_mut()
@@ -511,10 +504,7 @@ mod tests {
                 let body = test_support::linger_body(app.world_mut(), modal);
                 assert!(!app.world().get::<Text>(body).unwrap().0.is_empty());
             } else {
-                let title = app
-                    .world_mut()
-                    .run_system_once(move |tree: RetailTree| tree.find(modal, fourcc!("titl")))
-                    .unwrap();
+                let title = test_support::scene::<generated::Techstore2370>(app.world_mut()).titl;
                 assert_eq!(
                     app.world().get::<Text>(title).unwrap().0,
                     app.world()
