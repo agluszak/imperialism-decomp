@@ -152,8 +152,7 @@ fn queue_city_advice(
 
 fn queue_newspaper(
     mut commands: Commands,
-    mut session: ResMut<GameSession>,
-    preferences: Res<GamePreferences>,
+    session: Res<GameSession>,
     assets: Res<RetailAssetsResource>,
 ) {
     if !session.game().newspaper_messages_due() {
@@ -174,14 +173,9 @@ fn queue_newspaper(
     ) {
         pending.notices.push_back(Notice::Production(body));
     }
-    if preferences.turn_alerts_enabled() {
-        pending.notices.extend(
-            session
-                .edit(|game| game.newspaper_advice())
-                .into_iter()
-                .map(Notice::Advice),
-        );
-    }
+    pending
+        .notices
+        .extend(game.newspaper_advice().iter().cloned().map(Notice::Advice));
     pending.spawn(&mut commands, AppState::Newspaper);
 }
 

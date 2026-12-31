@@ -2,6 +2,7 @@
 //! The game owns the rules and event order. Views own localized strings and dismissal.
 
 use crate::*;
+use serde::{Deserialize, Serialize};
 
 /// TSimMgr::SetFlags persists these visits until the next season.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -31,7 +32,7 @@ impl TurnState {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum CityGap {
     Transport,
     Army,
@@ -46,7 +47,7 @@ pub enum CityGap {
     Refining,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum TurnAdvice {
     City {
         gap: CityGap,
@@ -70,7 +71,7 @@ pub enum TurnAdvice {
 impl GameState {
     /// Optional back issues skip THelpMgr's post-dispatch prompts.
     pub fn newspaper_messages_due(&self) -> bool {
-        matches!(self.continuation, TurnContinuation::Newspaper)
+        matches!(self.continuation, TurnContinuation::Newspaper { .. })
             && self.turn.turn_cooldown_defer_counter < 1
     }
 
@@ -147,13 +148,36 @@ impl GameState {
         Some(TurnAdvice::City { gap, leader })
     }
 
-    /// CheckOtherTurnStartWarnings runs once on a fresh edition. Looking up
-    /// diplomatic favorites can consume random draws, even if no message results.
-    pub fn newspaper_advice(&mut self) -> Vec<TurnAdvice> {
-        let mut messages = Vec::new();
-        if !self.newspaper_messages_due() {
-            return messages;
+    /// Choose the minister messages of a fresh edition, as
+    /// THelpMgr::HandlePostDispatchTurnStateEventUpdates does when it reaches the
+    /// news phase. Looking up diplomatic favorites can consume random draws, even
+    /// if no message results, so an edition is only delivered once.
+    pub fn deliver_newspaper(&mut self, turn_alerts_enabled: bool) {
+        if self.continuation != (TurnContinuation::Newspaper { advice: None }) {
+            return;
         }
+        let advice = if turn_alerts_enabled && self.newspaper_messages_due() {
+            self.check_other_turn_start_warnings()
+        } else {
+            Vec::new()
+        };
+        self.continuation = TurnContinuation::Newspaper {
+            advice: Some(advice),
+        };
+    }
+
+    /// The messages chosen when the newspaper was delivered.
+    pub fn newspaper_advice(&self) -> &[TurnAdvice] {
+        match &self.continuation {
+            TurnContinuation::Newspaper {
+                advice: Some(advice),
+            } => advice,
+            _ => &[],
+        }
+    }
+
+    fn check_other_turn_start_warnings(&mut self) -> Vec<TurnAdvice> {
+        let mut messages = Vec::new();
         let Some(player) = MajorNationId::from_nation(self.turn.active_nation) else {
             return messages;
         };
