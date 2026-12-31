@@ -41,9 +41,9 @@ pub(super) fn bind_navy_toolbar(
                       mut session: ResMut<GameSession>,
                       selection: Single<&MapSelection>| {
                     if let Some(force) = selection.navy_force() {
-                        session
-                            .game
-                            .select_task_force_toolbar_class(force, class, select);
+                        session.edit(|game| {
+                            game.select_task_force_toolbar_class(force, class, select)
+                        });
                     }
                 },
             );
@@ -63,7 +63,7 @@ pub(super) fn bind_navy_toolbar(
                   mut session: ResMut<GameSession>,
                   selection: Single<&MapSelection>| {
                 if let Some(force) = selection.navy_force() {
-                    session.game.set_task_force_aggression(force, level);
+                    session.edit(|game| game.set_task_force_aggression(force, level));
                 }
             },
         );
@@ -88,9 +88,9 @@ pub(super) fn bind_navy_toolbar(
                 if let (Some(force), Some(reserve_extra)) =
                     (map.selection.navy_force(), reserve_extra)
                 {
-                    session.game.drop_task_force_ships(force, reserve_extra);
+                    session.edit(|game| game.drop_task_force_ships(force, reserve_extra));
                 }
-                map.cycle_selection(&mut session.game, &mut commands);
+                session.edit(|game| map.cycle_selection(game, &mut commands));
             },
         );
     }
@@ -259,7 +259,7 @@ mod tests {
             .resource_mut::<NextState<AppState>>()
             .set(AppState::Trade);
         world.flush();
-        let game = &world.resource::<GameSession>().game;
+        let game = world.resource::<GameSession>().game();
         assert!(game.task_force(first).is_some());
         assert!(game.task_force(selected).is_some());
         assert_eq!(
@@ -271,7 +271,7 @@ mod tests {
         world.trigger(free_ships());
         world.flush();
 
-        let game = &app.world().resource::<GameSession>().game;
+        let game = app.world().resource::<GameSession>().game();
         assert!(game.task_force(first).is_none());
         assert!(game.task_force(selected).is_none());
         assert_eq!(
@@ -316,7 +316,9 @@ mod tests {
         app.world_mut().spawn((PrimaryWindow, Window::default()));
         app.update();
         // Install both test forces after map entry has cleared old drafts.
-        app.world_mut().resource_mut::<GameSession>().game = state;
+        app.world_mut()
+            .resource_mut::<GameSession>()
+            .edit(|game| *game = state);
         let toolbar =
             test_support::scene::<crate::ui::generated::Mapview2013>(app.world_mut()).unav;
         let buttons = [toolbar.agr0, toolbar.agr1, toolbar.agr2];
@@ -335,7 +337,7 @@ mod tests {
         app.world_mut().trigger(Activate { entity: buttons[1] });
         app.update();
         assert_eq!(checked(&app), [false, true, false]);
-        let game = &app.world().resource::<GameSession>().game;
+        let game = app.world().resource::<GameSession>().game();
         assert_eq!(
             game.task_force(aggressive).unwrap().aggression,
             NavalAggression::Balanced

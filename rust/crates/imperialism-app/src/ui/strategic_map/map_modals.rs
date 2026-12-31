@@ -17,7 +17,7 @@ use crate::ui::retail::resources::EngineerConstructionChoiceRetailResources;
 use crate::ui::retail::resources::ResourceKindRetailResources;
 use crate::ui::retail::resources::ShipTypeRetailResources;
 use crate::ui::retail::{RetailTextAssets, SceneParts, absolute_node as rect};
-use crate::ui::session::{ScreenAction, bind_control_action};
+use crate::ui::session::{GameOrders, ScreenAction, bind_control_action};
 use crate::ui::widgets::{EnabledControls, bind_paged_rows};
 use crate::ui::window::{
     DialogChoice, bind_dialog_choice, bind_modal_keys, spawn_modal_window, window_action_scope,
@@ -178,7 +178,7 @@ fn bind_disband_dialog(
 ) {
     let linger = bind_linger_dialog(&mut commands, root, scenes.of(root));
     let kind = session
-        .game
+        .game()
         .civilian_unit(unit)
         .expect("disband dialog retains its civilian")
         .unit_type();
@@ -191,8 +191,8 @@ fn bind_disband_dialog(
               mut commands: Commands,
               mut map: MapInteraction,
               mut session: ResMut<GameSession>| {
-            if session.game.disband_civilian(unit) {
-                map.cycle_selection(&mut session.game, &mut commands);
+            if session.order(|game| game.disband_civilian(unit)) {
+                session.edit(|game| map.cycle_selection(game, &mut commands));
             }
         },
     );
@@ -206,7 +206,7 @@ fn bind_engineer_dialog(
     session: Res<GameSession>,
 ) {
     let scene = scenes.of(root);
-    let state = &session.game;
+    let state = session.game();
     let dialog = scene.dlog;
     let title = scene.titl;
     let (font, layout, height, _) = assets.text_style(RetailTextStylePreset::built(14, 1));
@@ -244,16 +244,15 @@ fn bind_engineer_dialog(
                       assets: Res<crate::RetailAssetsResource>,
                       mut audio: RetailAudioAssets| {
                     match session
-                        .game
-                        .queue_engineer_construction(unit, option.choice)
+                        .order(|game| game.queue_engineer_construction(unit, option.choice))
                     {
                         Ok(()) => {
                             audio.play(&mut commands, option.choice.confirm_sound());
-                            map.cycle_selection(&mut session.game, &mut commands);
+                            session.edit(|game| map.cycle_selection(game, &mut commands));
                         }
                         Err(CivilianOrderRejection::InsufficientFunds) => {
                             let cost = session
-                                .game
+                                .game()
                                 .engineer_construction_options(unit)
                                 .into_iter()
                                 .find(|entry| entry.choice == option.choice)
@@ -492,7 +491,7 @@ fn bind_purchase_dialog(
     assets: RetailTextAssets,
     session: Res<GameSession>,
 ) {
-    let state = &session.game;
+    let state = session.game();
     let linger = bind_linger_dialog(&mut commands, root, scenes.of(root));
     let title = assets.get_string(0x274d, 0);
     let city = city_name(state, tile);
@@ -512,12 +511,11 @@ fn bind_purchase_dialog(
                   mut audio: RetailAudioAssets,
                   mut commands: Commands| {
                 if session
-                    .game
-                    .confirm_developer_tile_purchase(unit, tile)
+                    .order(|game| game.confirm_developer_tile_purchase(unit, tile))
                     .is_ok()
                 {
                     audio.play(&mut commands, SoundId::new(0x2335));
-                    map.cycle_selection(&mut session.game, &mut commands);
+                    session.edit(|game| map.cycle_selection(game, &mut commands));
                 }
             },
         );
@@ -595,7 +593,7 @@ fn escape_declines_an_affordable_developer_purchase() -> anyhow::Result<()> {
     });
     app.update();
     assert!(app.world().get_entity(modal).is_err());
-    assert_eq!(app.world().resource::<GameSession>().game, game);
+    assert_eq!(*app.world().resource::<GameSession>().game(), game);
     Ok(())
 }
 
@@ -614,7 +612,7 @@ fn bind_army_report(
     session: Res<GameSession>,
 ) {
     let scene = scenes.of(root);
-    let report = session.game.army_report_model(province);
+    let report = session.game().army_report_model(province);
     let composition = army_composition_text(&assets, &report.composition);
     let order_template = assets.get_string(0x2744, if report.owned_by_viewer { 0xa } else { 0xe });
     let orders = assets.fill_brackets(&order_template, &[&report.city_name]);
@@ -639,7 +637,7 @@ fn bind_fleet_report(
     assets: RetailTextAssets,
     session: Res<GameSession>,
 ) {
-    let Some(model) = session.game.fleet_report_model(kind) else {
+    let Some(model) = session.game().fleet_report_model(kind) else {
         commands.entity(root).try_despawn();
         return;
     };
@@ -685,12 +683,10 @@ fn bind_friendly_fleet_report(
     let force = report.force;
     commands.entity(cancel).observe(
         move |_: On<DialogChoice>, mut map: MapInteraction, mut session: ResMut<GameSession>| {
-            let zone = NavyFocus::Force(force).zone(&session.game);
-            session.game.cancel_task_force(force);
-            map.select(
-                &mut session.game,
-                StrategicSelection::Navy(zone.map(NavyFocus::Zone)),
-            );
+            let zone = NavyFocus::Force(force).zone(session.game());
+            session.edit(|game| game.cancel_task_force(force));
+            session
+                .edit(|game| map.select(game, StrategicSelection::Navy(zone.map(NavyFocus::Zone))));
         },
     );
     bind_close_buttons(commands, root, scene.okay, Some(cancel));

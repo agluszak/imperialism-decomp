@@ -77,39 +77,39 @@ fn apply_shortcut(
     mut session: ResMut<GameSession>,
     mut map: MapInteraction,
 ) {
-    let nation = session.game.turn().active_nation;
+    let nation = session.game().turn().active_nation;
     match *shortcut {
         MapShortcut::Search(search) => search.open(&mut commands),
         MapShortcut::CivilianRoster => spawn_civilian_roster(&mut commands),
         MapShortcut::ArmyRoster => spawn_army_roster(&mut commands),
         MapShortcut::NavyRoster => spawn_navy_roster(&mut commands, NavyRosterKind::Nation),
         MapShortcut::WakeArmies => {
-            session.game.clear_nation_army_action_modes(nation);
+            session.edit(|game| game.clear_nation_army_action_modes(nation));
             if !map.selection.has_target() {
-                map.cycle_selection(&mut session.game, &mut commands);
+                session.edit(|game| map.cycle_selection(game, &mut commands));
             }
         }
         MapShortcut::WakeCivilians => {
-            session.game.clear_nation_civilian_action_modes(nation);
+            session.edit(|game| game.clear_nation_civilian_action_modes(nation));
             if !map.selection.has_target() {
-                map.cycle_selection(&mut session.game, &mut commands);
+                session.edit(|game| map.cycle_selection(game, &mut commands));
             }
         }
-        MapShortcut::CenterTile(tile) => map.center_on(&session.game, tile),
-        MapShortcut::CenterSelection => map.center_selection(&session.game),
+        MapShortcut::CenterTile(tile) => map.center_on(session.game(), tile),
+        MapShortcut::CenterSelection => map.center_selection(session.game()),
         MapShortcut::CenterHome => {
-            if let Some(tile) = session.game.representative_tile_for_nation(nation) {
-                map.center_on(&session.game, tile);
+            if let Some(tile) = session.game().representative_tile_for_nation(nation) {
+                map.center_on(session.game(), tile);
             }
         }
         MapShortcut::FreeShips => {
             if let Some(focus @ NavyFocus::Force(_)) = map.selection.navy() {
-                let zone = focus.zone(&session.game);
+                let zone = focus.zone(session.game());
                 map.selection.0 = StrategicSelection::Navy(zone.map(NavyFocus::Zone));
             }
-            session.game.free_ships_of(nation);
+            session.edit(|game| game.free_ships_of(nation));
         }
-        MapShortcut::ToggleZoom => map.view.toggle_zoom(&session.game),
+        MapShortcut::ToggleZoom => map.view.toggle_zoom(session.game()),
     }
 }
 

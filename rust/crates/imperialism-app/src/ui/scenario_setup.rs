@@ -566,7 +566,7 @@ mod tests {
             app.world_mut().trigger(Activate { entity });
         }
         app.world_mut().flush();
-        let game = &app.world().resource::<crate::ui::GameSession>().game;
+        let game = app.world().resource::<crate::ui::GameSession>().game();
         assert_eq!(game.map().tiles.as_ptr(), tile_storage);
         app.update();
         assert_ne!(

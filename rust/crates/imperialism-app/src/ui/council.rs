@@ -9,9 +9,7 @@ use super::generated;
 use super::hover_help::HoverHelpText;
 use super::linger::{bind_linger_dialog, spawn_linger_dialog};
 use super::retail::{RetailUiAssets, SceneParts};
-use super::session::{
-    GameSession, ScreenAction, TurnNavigation, TurnResponse, bind_screen_action, next_prompt,
-};
+use super::session::{GameSession, ScreenAction, TurnResponse, bind_screen_action, next_prompt};
 use super::widgets::RetailPictureSwap;
 use super::window::DialogChoice;
 use crate::AppState;
@@ -24,7 +22,12 @@ use imperialism_formats::{PictureId, RetailTextStylePreset, SoundId};
 pub(super) fn register(app: &mut App) {
     app.add_systems(
         OnEnter(AppState::CouncilOfGovernors),
-        (spawn_council, bind_council).chain(),
+        (
+            super::diplomacy_map::prepare_map_labels,
+            spawn_council,
+            bind_council,
+        )
+            .chain(),
     )
     .add_systems(
         next_prompt(AppState::CouncilOfGovernors),
@@ -81,12 +84,12 @@ fn spawn_council(mut commands: Commands) {
 fn bind_council(
     mut commands: Commands,
     scene: Single<(Entity, &generated::Diplo2016), Added<generated::Diplo2016>>,
-    mut session: ResMut<GameSession>,
+    session: Res<GameSession>,
     mut assets: RetailUiAssets,
     mut audio: RetailAudioAssets,
 ) {
     let (root, scene) = *scene;
-    let game = &mut session.game;
+    let game = session.game();
     let stage = game.council_stage().expect("council continuation");
     let result = matches!(stage, CouncilStage::Victory | CouncilStage::Defeat);
     let end = scene.end;
@@ -269,10 +272,9 @@ fn tick_ballot(time: Res<Time>, ticker: Single<&mut CouncilTicker>) -> Option<i1
 
 fn finish_ballot(
     ticker: Single<(Entity, &CouncilTicker, &generated::Diplo2016)>,
-    mut session: ResMut<GameSession>,
+    turn: TurnResponse,
     mut commands: Commands,
     mut audio: RetailAudioAssets,
-    mut navigation: TurnNavigation,
 ) {
     let (root, ticker, scene) = ticker.into_inner();
     if ticker.tier < ticker.finish {
@@ -281,12 +283,9 @@ fn finish_ballot(
     commands
         .entity(root)
         .remove::<(CouncilTicker, RequestedCursor)>();
-    match session.game.council_stage().expect("council continuation") {
+    match turn.game().council_stage().expect("council continuation") {
         CouncilStage::Vote => reveal_stats(&mut commands, scene, &mut audio),
-        CouncilStage::Decided => {
-            let stop = session.game.close_council_of_governors();
-            navigation.apply(&mut session.game, stop)
-        }
+        CouncilStage::Decided => turn.answer(GameState::close_council_of_governors),
         CouncilStage::VictoryDecision => {
             let root = spawn_linger_dialog(&mut commands, AppState::CouncilOfGovernors);
             commands.run_system_cached_with(bind_victory_prompt, root);
@@ -320,7 +319,7 @@ fn bind_victory_prompt(
     linger.set_minister(
         &mut commands,
         &mut assets,
-        session.game.turn().active_nation,
+        session.game().turn().active_nation,
         crate::ui::linger::Minister::Foreign,
     );
     let message = assets.ui_string(0x275d, 7);
@@ -429,7 +428,7 @@ mod tests {
         app.world_mut().trigger(Activate { entity: cancel });
         app.update();
         assert!(app.world().get_entity(prompt).is_err());
-        let game = &app.world().resource::<GameSession>().game;
+        let game = app.world().resource::<GameSession>().game();
         assert_eq!(game.council_stage(), Some(CouncilStage::Vote));
         assert_eq!(game.rng(), &rng);
         assert!(app.world().get::<InteractionDisabled>(end).is_none());

@@ -34,7 +34,7 @@ pub(in crate::ui::city) fn bind_warehouse(
     session: Res<GameSession>,
 ) {
     let scene = scenes.of(root);
-    let advanced_production_unlocked = session.game.technology().advanced_production_unlocked();
+    let advanced_production_unlocked = session.game().technology().advanced_production_unlocked();
     for control in [scene.oil, scene.fuel, scene.powe] {
         set_child_visible(&mut commands, control, advanced_production_unlocked);
         if advanced_production_unlocked {
@@ -169,7 +169,7 @@ pub(in crate::ui::city) fn render_warehouse(
         return;
     }
     let city = &session
-        .game
+        .game()
         .nations()
         .major(session.active_major_nation())
         .city;
@@ -194,7 +194,7 @@ pub(in crate::ui::city) fn render_food(
         return;
     }
     let nation = session.active_major_nation();
-    let city = &session.game.nations().major(nation).city;
+    let city = &session.game().nations().major(nation).city;
     ui.visible(scene.labv, city.population.strength() >= 2);
     ui.visible(scene.grai, city.stockpile[ResourceKind::Grain] >= 2);
     ui.visible(scene.prod, city.stockpile[ResourceKind::Fruit] >= 1);
@@ -213,7 +213,7 @@ pub(in crate::ui::city) fn render_transport(
         return;
     }
     let nation = session.active_major_nation();
-    let city = &session.game.nations().major(nation).city;
+    let city = &session.game().nations().major(nation).city;
     ui.visible(scene.labv, city.population.strength() >= 2);
     ui.visible(scene.lumb, city.stockpile[ResourceKind::Lumber] < 1);
     ui.visible(scene.stee, city.stockpile[ResourceKind::Steel] < 1);
@@ -229,7 +229,7 @@ pub(in crate::ui::city) fn render_population(
         return;
     }
     let nation = session.active_major_nation();
-    let major = session.game.nations().major(nation);
+    let major = session.game().nations().major(nation);
     let city = &major.city;
     let capacity_template = city_text(&assets, 0x10);
     let province_template = city_text(&assets, 0x1d);
@@ -281,9 +281,10 @@ fn food_slider_keeps_its_opening_scale_when_power_changes() -> anyhow::Result<()
     let bar = *world.get::<AmountBarParts>(control).unwrap();
     let width = world.get::<Node>(bar.fill).unwrap().width;
     assert!(matches!(width, Val::Px(value) if value > 0.0));
-    let game = &mut world.resource_mut::<GameSession>().game;
     assert_eq!(
-        game.adjust_city_order(nation, CityOrderId::PowerPlant, 6),
+        world
+            .resource_mut::<GameSession>()
+            .edit(|game| game.adjust_city_order(nation, CityOrderId::PowerPlant, 6)),
         CityOrderUpdate::Applied
     );
     app.update();

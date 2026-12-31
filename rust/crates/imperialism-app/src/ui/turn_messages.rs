@@ -130,10 +130,10 @@ fn queue_city_advice(
     mut last_shown: Local<i32>,
 ) {
     // The global advisory tick advances only after a successful comparison.
-    let tick = session.game.turn().economic_turn;
+    let tick = session.game().turn().economic_turn;
     if preferences.turn_alerts_enabled()
         && *last_shown < tick
-        && let Some(message) = session.game.city_advice()
+        && let Some(message) = session.game().city_advice()
     {
         *last_shown = tick;
         PendingTurnMessages {
@@ -150,10 +150,10 @@ fn queue_newspaper(
     preferences: Res<GamePreferences>,
     assets: Res<RetailAssetsResource>,
 ) {
-    if !session.game.newspaper_messages_due() {
+    if !session.game().newspaper_messages_due() {
         return;
     }
-    let game = &session.game;
+    let game = session.game();
     let nation = session.active_major_nation();
     let mut pending = PendingTurnMessages {
         rewards: 0..game.news().rewards.len(),
@@ -171,8 +171,7 @@ fn queue_newspaper(
     if preferences.turn_alerts_enabled() {
         pending.notices.extend(
             session
-                .game
-                .newspaper_advice()
+                .edit(|game| game.newspaper_advice())
                 .into_iter()
                 .map(Notice::Advice),
         );
@@ -198,7 +197,7 @@ fn show_next(
         return;
     };
     if let Some(index) = pending.rewards.next() {
-        super::turn_rewards::spawn(&mut commands, session.game.news().rewards[index]);
+        super::turn_rewards::spawn(&mut commands, session.game().news().rewards[index]);
         return;
     }
     let notice = pending
@@ -208,13 +207,13 @@ fn show_next(
     match &notice {
         Notice::Production(_) => audio.play(&mut commands, SoundId::new(0xbcb)),
         Notice::LandSale(sale) => {
-            map.center_on(&session.game, sale.tile);
+            map.center_on(session.game(), sale.tile);
         }
         Notice::Civilian(completion) => {
             if let Some(sound) = super::strategic_map::completion_sound(*completion) {
                 audio.play(&mut commands, sound);
             }
-            if session.game.turn().difficulty != Difficulty::Introductory
+            if session.game().turn().difficulty != Difficulty::Introductory
                 || !briefings.0.record_civilian_completion(*completion)
             {
                 return;
@@ -248,11 +247,11 @@ fn bind_notice(
 ) {
     let debt = matches!(notice, Notice::Debt);
     let linger = bind_linger_dialog(&mut commands, root, scenes.of(root));
-    let (minister, heading, body) = notice.text(&session.game, &assets);
+    let (minister, heading, body) = notice.text(session.game(), &assets);
     linger.set_minister_heading(
         &mut commands,
         &mut assets,
-        session.game.turn().active_nation,
+        session.game().turn().active_nation,
         minister,
         heading,
     );

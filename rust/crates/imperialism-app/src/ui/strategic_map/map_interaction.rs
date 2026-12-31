@@ -317,51 +317,48 @@ mod tests {
         let mut world = World::new();
         let mut state = test_map(&mut world);
         let mut map = state.get_mut(&mut world).unwrap();
-        map.view.set_upper_left(&session.game, IVec2::new(10, 10));
+        map.view.set_upper_left(session.game(), IVec2::new(10, 10));
         let StrategicView::Detailed { origin } = *map.view else {
             panic!("loaded origin is detailed");
         };
-        let detailed_center = detailed_center_tile(&session.game, origin);
+        let detailed_center = detailed_center_tile(session.game(), origin);
 
-        map.view.toggle_zoom(&session.game);
+        map.view.toggle_zoom(session.game());
         let StrategicView::Overview(ocean) = *map.view else {
             panic!("toggle zoom from detailed enters overview");
         };
         assert_eq!(
-            ocean.center_tile(&session.game.map().geometry()),
+            ocean.center_tile(&session.game().map().geometry()),
             detailed_center
         );
 
-        map.view.scroll(&session.game, MapEdges::RIGHT);
+        map.view.scroll(session.game(), MapEdges::RIGHT);
         let StrategicView::Overview(ocean) = *map.view else {
             panic!("scroll keeps overview");
         };
-        let ocean_center = ocean.center_tile(&session.game.map().geometry());
-        map.view.toggle_zoom(&session.game);
+        let ocean_center = ocean.center_tile(&session.game().map().geometry());
+        map.view.toggle_zoom(session.game());
         let StrategicView::Detailed { origin } = *map.view else {
             panic!("toggle zoom from overview enters detailed");
         };
-        let (ocean_row, ocean_column) = session.game.map().geometry().row_column(ocean_center);
+        let (ocean_row, ocean_column) = session.game().map().geometry().row_column(ocean_center);
         let (detailed_row, detailed_column) = session
-            .game
+            .game()
             .map()
             .geometry()
-            .row_column(detailed_center_tile(&session.game, origin));
+            .row_column(detailed_center_tile(session.game(), origin));
         assert_eq!(detailed_column, ocean_column);
         assert_eq!(detailed_row, ocean_row + 1);
 
-        map.select(
-            &mut session.game,
-            StrategicSelection::Army(ProvinceId::new(1)),
-        );
-        map.view.toggle_zoom(&session.game);
-        map.select(&mut session.game, StrategicSelection::Civilian(None));
+        session.edit(|game| map.select(game, StrategicSelection::Army(ProvinceId::new(1))));
+        map.view.toggle_zoom(session.game());
+        session.edit(|game| map.select(game, StrategicSelection::Civilian(None)));
         assert!(
             !map.view.is_overview(),
             "switching into civilian from overview forces detailed"
         );
-        map.view.toggle_zoom(&session.game);
-        map.select(&mut session.game, StrategicSelection::Civilian(None));
+        map.view.toggle_zoom(session.game());
+        session.edit(|game| map.select(game, StrategicSelection::Civilian(None)));
         assert!(
             map.view.is_overview(),
             "already-civilian select leaves overview in place"
@@ -383,7 +380,7 @@ mod tests {
         let mut world = World::new();
         let mut state = test_map(&mut world);
         let mut map = state.get_mut(&mut world).unwrap();
-        map.view.set_upper_left(&session.game, IVec2::new(10, 10));
+        map.view.set_upper_left(session.game(), IVec2::new(10, 10));
         let StrategicView::Detailed {
             origin: origin_before,
         } = *map.view
@@ -391,18 +388,18 @@ mod tests {
             panic!("loaded origin is detailed");
         };
         let zone = OceanZoneId::new(0);
-        map.select_navy(&mut session.game, NavyFocus::Zone(zone));
+        session.edit(|game| map.select_navy(game, NavyFocus::Zone(zone)));
         assert_eq!(
             map.selection.0,
             StrategicSelection::Navy(Some(NavyFocus::Zone(zone)))
         );
-        let center = navy_zone_center_tile(&session.game, zone).expect("zone 0 has a center tile");
+        let center = navy_zone_center_tile(session.game(), zone).expect("zone 0 has a center tile");
         let StrategicView::Detailed { origin } = *map.view else {
             panic!("navy center stays on the detailed map");
         };
         assert_eq!(
             origin,
-            session.game.map().viewport_origin_centered_on(center)
+            session.game().map().viewport_origin_centered_on(center)
         );
         assert_ne!(origin, origin_before);
     }
@@ -413,14 +410,13 @@ mod tests {
         let mut world = World::new();
         let mut state = test_map(&mut world);
         let mut map = state.get_mut(&mut world).unwrap();
-        map.select(
-            &mut session.game,
-            StrategicSelection::Civilian(Some(CivilianUnitId::from_serialized(1))),
-        );
-        map.select(
-            &mut session.game,
-            StrategicSelection::Army(ProvinceId::new(1)),
-        );
+        session.edit(|game| {
+            map.select(
+                game,
+                StrategicSelection::Civilian(Some(CivilianUnitId::from_serialized(1))),
+            )
+        });
+        session.edit(|game| map.select(game, StrategicSelection::Army(ProvinceId::new(1))));
         assert_eq!(map.selection.civilian(), None);
         assert_eq!(map.selection.army(), Some(ProvinceId::new(1)));
         assert_eq!(map.selection.navy(), None);

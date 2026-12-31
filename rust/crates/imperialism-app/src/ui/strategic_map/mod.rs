@@ -246,7 +246,7 @@ fn sync_strategic_base_terrain(
     if canvas.last_view == Some(view) && !session.is_changed() {
         return;
     }
-    view.paint(&session.game, &art, &mut scratch.0);
+    view.paint(session.game(), &art, &mut scratch.0);
     draw_map_image(
         &mut commands,
         &mut images,
@@ -293,7 +293,7 @@ pub(super) fn sync_strategic_selection(
     };
     scratch.0.pixels.fill(0);
     highlight.draw(
-        &DetailedMapProjection::new(session.game.map().geometry(), origin),
+        &DetailedMapProjection::new(session.game().map().geometry(), origin),
         &mut scratch.0,
     );
     draw_map_image(

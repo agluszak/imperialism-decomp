@@ -46,7 +46,7 @@ fn spawn_opening_cinematic(
 ) {
     music.stop_all();
     let movie_id = session.as_ref().map_or(MovieId::Open, |session| {
-        match session.game.opening_cinematic_movie() {
+        match session.game().opening_cinematic_movie() {
             CinematicKind::Vote => MovieId::Vote,
             CinematicKind::Win => MovieId::Win,
             CinematicKind::Lose => MovieId::Lose,
@@ -56,9 +56,9 @@ fn spawn_opening_cinematic(
     // even if playback fails or the player quits before the score screen.
     if movie_id == MovieId::Win
         && let Some(session) = session.as_deref()
-        && let Some(nation) = MajorNationId::from_nation(session.game.turn().active_nation)
+        && let Some(nation) = MajorNationId::from_nation(session.game().turn().active_nation)
     {
-        let game = &session.game;
+        let game = session.game();
         let name = game
             .nations()
             .display_name(nation.nation())
@@ -154,8 +154,10 @@ fn finish_opening_cinematic(session: Option<ResMut<GameSession>>, mut navigation
         navigation.next.set(AppState::MainMenu);
         return;
     };
-    let stop = session.game.close_opening_cinematic();
-    navigation.apply(&mut session.game, stop);
+    session.edit(|game| {
+        let stop = game.close_opening_cinematic();
+        navigation.apply(game, stop);
+    });
 }
 
 fn spawn_game_score(mut commands: Commands) {
@@ -172,7 +174,7 @@ fn bind_game_score(
     assets: RetailTextAssets,
 ) {
     bind_screen_action(&mut commands, scene.done, on_game_score_close);
-    let game = &session.game;
+    let game = session.game();
     let Some(nation) = MajorNationId::from_nation(game.turn().active_nation) else {
         return;
     };
@@ -357,7 +359,7 @@ mod tests {
         assert_eq!(
             app.world()
                 .resource::<GameSession>()
-                .game
+                .game()
                 .opening_cinematic_movie(),
             CinematicKind::Lose
         );

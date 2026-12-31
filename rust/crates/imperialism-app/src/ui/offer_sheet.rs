@@ -133,7 +133,7 @@ fn render_advice(
     let (mut text, mut layout) = advice.get_mut(scene.info).expect("bound trade advice");
     (text.0, layout.justify) = trade_advice(
         &assets,
-        &session.game,
+        session.game(),
         briefings.0.trade_advice_detail_level(),
     );
 }
@@ -151,7 +151,7 @@ fn render_offer_sheet(
     // Enter and Escape can answer an offer while its book is open.
     // Always show the editor when presenting the next offer.
     book.into_inner().set_if_neq(DealBookView::Home);
-    let game = &session.game;
+    let game = session.game();
     let offer = game
         .pending_trade_offer()
         .expect("Offer Sheet requires a core trade continuation");
@@ -433,7 +433,7 @@ mod tests {
             world.get::<ImageNode>(stop).unwrap().image,
             world.get::<RetailPictureSwap>(stop).unwrap().active
         );
-        assert_eq!(world.resource::<GameSession>().game, state);
+        assert_eq!(*world.resource::<GameSession>().game(), state);
 
         // TOfferDeskPicture::DoKeyEvent still answers the offer from the book.
         select(app.world_mut(), 0.);
@@ -451,7 +451,7 @@ mod tests {
         app.update();
         state.answer_trade_offer(0, true);
         let world = app.world();
-        assert_eq!(world.resource::<GameSession>().game, state);
+        assert_eq!(*world.resource::<GameSession>().game(), state);
         assert_eq!(world.get::<Visibility>(book), Some(&Visibility::Hidden));
         Ok(())
     }
@@ -507,7 +507,7 @@ mod tests {
         world.trigger(Activate { entity: accept });
         world.flush();
         state.answer_trade_offer(purchase_limit(offer), true);
-        let game = &world.resource::<GameSession>().game;
+        let game = world.resource::<GameSession>().game();
         assert_eq!(
             game.player_trade_order(buyer, offer.commodity),
             PlayerTradeOrder::None
@@ -565,7 +565,7 @@ mod tests {
             );
             assert!(app.world().get::<Checked>(stop).is_some());
         }
-        assert_eq!(app.world().resource::<GameSession>().game, state);
+        assert_eq!(*app.world().resource::<GameSession>().game(), state);
         Ok(())
     }
 
@@ -609,7 +609,7 @@ mod tests {
         }
         app.update();
         assert!(app.world().get_entity(modal).is_err());
-        assert_eq!(app.world().resource::<GameSession>().game, state);
+        assert_eq!(*app.world().resource::<GameSession>().game(), state);
         assert_eq!(
             app.world()
                 .resource::<Briefings>()
@@ -629,7 +629,7 @@ mod tests {
         app.world_mut().trigger(Activate { entity: reject });
         app.world_mut().flush();
         state.answer_trade_offer(0, true);
-        assert_eq!(app.world().resource::<GameSession>().game, state);
+        assert_eq!(*app.world().resource::<GameSession>().game(), state);
         Ok(())
     }
 
@@ -657,7 +657,7 @@ mod tests {
         assert_ne!(initial.commodity, next.commodity);
         app.world_mut().trigger(Activate { entity: reject });
         app.world_mut().flush();
-        assert_eq!(app.world().resource::<GameSession>().game, state);
+        assert_eq!(*app.world().resource::<GameSession>().game(), state);
         // AI sellers may make further offers. Compare each pair of activations
         // to exactly one core reply, including the final one that closes the sheet.
         while let Some(offer) = state.pending_trade_offer() {
@@ -675,7 +675,7 @@ mod tests {
             app.world_mut().trigger(Activate { entity: reject });
             app.world_mut().trigger(Activate { entity: reject });
             app.world_mut().flush();
-            assert_eq!(app.world().resource::<GameSession>().game, state);
+            assert_eq!(*app.world().resource::<GameSession>().game(), state);
         }
         Ok(())
     }

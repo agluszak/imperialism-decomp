@@ -200,7 +200,7 @@ fn bind_book(
     assets: &mut RetailUiAssets,
     session: &GameSession,
 ) {
-    let advanced = session.game.technology().advanced_production_unlocked();
+    let advanced = session.game().technology().advanced_production_unlocked();
     let (base, history) = match controls.home {
         BookHome::Report(history) => (TAB_STRIP_BASE, Some(history)),
         BookHome::Offer { .. } => (OFFER_TAB_STRIP_BASE, None),
@@ -265,7 +265,7 @@ fn bind_book(
     }
 
     if let Some(hosts) = history {
-        let state = &session.game;
+        let state = session.game();
         spawn_pages(
             commands,
             hosts,
@@ -328,7 +328,7 @@ fn on_deal_book_tabs_click(
     let Some(hit) = click.hit.position else {
         return;
     };
-    let advanced = session.game.technology().advanced_production_unlocked();
+    let advanced = session.game().technology().advanced_production_unlocked();
     let Some(commodity) = tab_commodity(hit.y, advanced) else {
         return;
     };
@@ -370,7 +370,7 @@ fn hover_deal_book_tabs(
     if !view.is_changed() && !cursor.is_changed() {
         return;
     }
-    let advanced = session.game.technology().advanced_production_unlocked();
+    let advanced = session.game().technology().advanced_production_unlocked();
     let shown = cursor
         .normalized
         .filter(|_| cursor.cursor_over())
@@ -408,7 +408,7 @@ fn bind_section(
     // Even when the last spread was on its first page, show_page needs
     // to project the new spread after its children have been spawned.
     page.0 = 0;
-    let state = &session.game;
+    let state = session.game();
     let at_home = *view == DealBookView::Home;
     // Only the active commodity needs a spread. Keep the report history
     // and offer editor alive under their own hosts.

@@ -53,7 +53,7 @@ fn open_building(
     if dialogs.iter().any(|dialog| dialog.slot == slot) {
         return;
     }
-    match city_building_click(&session.game, nation, slot) {
+    match city_building_click(session.game(), nation, slot) {
         Some(CityBuildingClick::Construction) => {
             open_city_construction_dialog(&mut commands, &mut session, slot);
         }

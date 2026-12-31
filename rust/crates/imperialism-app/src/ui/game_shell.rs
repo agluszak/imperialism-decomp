@@ -51,12 +51,12 @@ impl Plugin for GameShellPlugin {
                        mut commands: Commands| {
                     // TViewMgr::DispatchTurnEvent plays these only for optional
                     // visits, never for a diplomatic response during turn processing.
-                    if session.game.turn().phase() == imperialism_core::PhaseCode::STRATEGIC_MAP
+                    if session.game().turn().phase() == imperialism_core::PhaseCode::STRATEGIC_MAP
                         && let Some(id) = sound
                     {
                         audio.play(&mut commands, SoundId::new(id));
                     }
-                    session.game.visit_management_screen(screen);
+                    session.edit(|game| game.visit_management_screen(screen));
                 })
                 .run_if(resource_exists::<GameSession>),
             );
@@ -118,9 +118,9 @@ fn render_game_status(
     if views.is_empty() || (!session_changed && !views.iter().any(|view| view.is_added())) {
         return;
     }
-    let date = retail.turn_date(session.game.turn().economic_turn, ", ");
+    let date = retail.turn_date(session.game().turn().economic_turn, ", ");
     let nation = session.active_major_nation();
-    let treasury = format_currency(session.game.nations().major(nation).common.treasury);
+    let treasury = format_currency(session.game().nations().major(nation).common.treasury);
     for view in &views {
         if !session_changed && !view.is_added() {
             continue;
@@ -309,8 +309,8 @@ fn open_management_screen(
     next_state: &mut NextState<AppState>,
 ) {
     if session
-        .game
-        .nation_is_eligible_for_optional_phase(session.game.turn().active_nation)
+        .game()
+        .nation_is_eligible_for_optional_phase(session.game().turn().active_nation)
     {
         next_state.set(destination);
     }

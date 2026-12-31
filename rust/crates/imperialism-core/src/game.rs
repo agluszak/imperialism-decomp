@@ -271,6 +271,14 @@ impl GameState {
     /// `TCountry::GetOrComputeOverlayAnchorTileIndex`: the country's diplomacy-map
     /// overlay anchor. Computed once (from the wrapped-world representative tile)
     /// and cached in `NationCommonState`, matching retail's lazy, serialized cache.
+    /// The original fills this serialized cache once, on the first screen that
+    /// labels countries. Later changes of territory keep the old anchors.
+    pub fn remember_overlay_anchors(&mut self) {
+        for nation in NationId::all() {
+            self.overlay_anchor_for_nation(nation);
+        }
+    }
+
     pub fn overlay_anchor_for_nation(&mut self, nation: NationId) -> Option<TileId> {
         if let Some(anchor) = self.nations.common(nation)?.overlay_anchor_tile {
             return Some(anchor);

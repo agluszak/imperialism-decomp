@@ -236,11 +236,11 @@ fn land_sales_cross_the_newspaper_boundary_once_and_center_each_tile() -> anyhow
             &AppState::StrategicMap
         );
         let session = app.world().resource::<GameSession>();
-        assert_eq!(session.game.pending_land_sales().count(), 0);
+        assert_eq!(session.game().pending_land_sales().count(), 0);
         let map = app.world().resource::<StrategicView>();
         assert_eq!(
-            map.detailed_origin(&session.game),
-            session.game.map().viewport_origin_centered_on(sale.tile)
+            map.detailed_origin(session.game()),
+            session.game().map().viewport_origin_centered_on(sale.tile)
         );
         assert!(body_text(&mut app).contains(&buyer_name));
         dismiss(&mut app);
@@ -281,7 +281,7 @@ fn city_visits_show_the_named_rival_once_per_turn() -> anyhow::Result<()> {
     assert!(
         app.world()
             .resource::<GameSession>()
-            .game
+            .game()
             .turn()
             .visited(ManagementScreen::City)
     );
@@ -304,7 +304,7 @@ fn city_visits_show_the_named_rival_once_per_turn() -> anyhow::Result<()> {
     assert!(
         app.world()
             .resource::<GameSession>()
-            .game
+            .game()
             .turn()
             .visited(ManagementScreen::Trade)
     );
@@ -361,7 +361,7 @@ fn production_waits_for_earlier_modal_and_award_then_dismisses_once() -> anyhow:
     app.world_mut().trigger(Activate { entity: okay });
     app.update();
     assert_eq!(modals.iter(app.world()).count(), 0);
-    assert_eq!(app.world().resource::<GameSession>().game, game);
+    assert_eq!(*app.world().resource::<GameSession>().game(), game);
     Ok(())
 }
 
@@ -407,8 +407,10 @@ fn cycling_a_finished_engineer_waits_for_the_map_and_shows_the_third_rail_tip_on
             move |mut session: ResMut<GameSession>,
                   mut map: MapInteraction,
                   mut commands: Commands| {
-                map.cycle_selection(&mut session.game, &mut commands);
-                assert_eq!(session.game.take_civilian_completion(id), None);
+                session.edit(|game| {
+                    map.cycle_selection(game, &mut commands);
+                    assert_eq!(game.take_civilian_completion(id), None);
+                });
             },
         )
         .unwrap();
@@ -503,7 +505,7 @@ fn concurrent_map_notices_stay_in_order_without_replacing_each_other() -> anyhow
     let buyer = app
         .world()
         .resource::<GameSession>()
-        .game
+        .game()
         .nations()
         .display_name(MajorNationId::new(0).nation())
         .unwrap();
