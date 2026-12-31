@@ -11,13 +11,14 @@ use crate::AppState;
 use crate::media::RetailAudioAssets;
 use crate::ui::GameSession;
 use crate::ui::generated;
+use crate::ui::input::{ScreenAction, bind_control_action};
 use crate::ui::linger::{bind_linger_dialog, open_linger_dialog, spawn_text_notice};
 use crate::ui::retail::resources::CivilianUnitKindRetailResources;
 use crate::ui::retail::resources::EngineerConstructionChoiceRetailResources;
 use crate::ui::retail::resources::ResourceKindRetailResources;
 use crate::ui::retail::resources::ShipTypeRetailResources;
 use crate::ui::retail::{RetailTextAssets, SceneParts, absolute_node as rect};
-use crate::ui::session::{GameOrders, ScreenAction, bind_control_action};
+use crate::ui::session::GameOrders;
 use crate::ui::widgets::{EnabledControls, bind_paged_rows};
 use crate::ui::window::{
     DialogChoice, bind_dialog_choice, bind_modal_keys, open_dialog, window_action_scope,

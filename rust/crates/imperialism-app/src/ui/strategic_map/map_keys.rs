@@ -5,7 +5,7 @@ use super::map_modals::{spawn_army_roster, spawn_civilian_roster, spawn_navy_ros
 use super::map_search::MapSearch;
 use crate::AppState;
 use crate::ui::GameSession;
-use crate::ui::session::screen_accepts_input;
+use crate::ui::input::screen_accepts_input;
 use bevy::input::{
     ButtonState,
     keyboard::{Key, KeyboardInput},

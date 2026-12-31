@@ -10,13 +10,13 @@ use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_management_nav};
 use super::generated;
 use super::hover_help::HoverHelpText;
+use super::input::{
+    ScreenAction, bind_screen_action, screen_accepts_input, screen_control_accepts_input,
+};
 use super::linger::{Minister, MinisterHeading, bind_linger_dialog, open_linger_dialog};
 use super::retail::resources::ResourceKindRetailResources;
 use super::retail::{RetailTextAssets, SceneParts, absolute_node};
-use super::session::{
-    GameOrders, TurnResponse, game_or_view_changed, next_prompt, screen_accepts_input,
-    screen_control_accepts_input,
-};
+use super::session::{GameOrders, TurnResponse, game_or_view_changed, next_prompt};
 use super::window::DialogChoice;
 use crate::AppState;
 use crate::RetailAssetsResource;
@@ -398,12 +398,8 @@ fn bind_diplomacy_controls(
                 ButtonClickSound(SoundId::new(0x1388)),
             ));
         }
-        commands
-            .entity(accept)
-            .observe(answer_diplomacy_offer::<true>.run_if(screen_accepts_input()));
-        commands
-            .entity(reject)
-            .observe(answer_diplomacy_offer::<false>.run_if(screen_accepts_input()));
+        bind_screen_action(commands, accept, answer_diplomacy_offer::<true>);
+        bind_screen_action(commands, reject, answer_diplomacy_offer::<false>);
     } else {
         for button in [accept, reject] {
             commands.entity(button).insert(InteractionDisabled);
@@ -453,7 +449,7 @@ fn bind_diplomacy_tabs(
         } else {
             assets.get_string(0x2733, 0x52 + index as u16)
         };
-        let choose = move |_: On<Activate>,
+        let choose = move |_: On<ScreenAction>,
                            screen: Single<&mut DiplomacyScreen>,
                            session: Res<GameSession>| {
             let next = screen.with_topic(destination, session.game().turn().active_nation);
@@ -461,8 +457,8 @@ fn bind_diplomacy_tabs(
         };
         entity
             .remove::<InteractionDisabled>()
-            .insert(HoverHelpText(hint))
-            .observe(choose.run_if(screen_accepts_input()));
+            .insert(HoverHelpText(hint));
+        bind_screen_action(commands, control, choose);
     }
 }
 

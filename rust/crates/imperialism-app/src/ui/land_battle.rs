@@ -8,14 +8,12 @@ use super::RetailUiAssets;
 use super::cursor::RequestedCursor;
 use super::generated;
 use super::hover_help::{HoverHelpText, bind_hover_help_texts};
+use super::input::{ScreenAction, bind_control_action, screen_accepts_input};
 use super::linger::{bind_linger_dialog, open_linger_dialog};
 use super::retail::palette::view_mgr_color;
 use super::retail::resources::MilitaryUnitKindRetailResources;
 use super::retail::{RetailTextAssets, absolute_node};
-use super::session::{
-    GameOrders, GameSession, ScreenAction, TurnNavigation, bind_control_action,
-    game_or_view_changed, screen_accepts_input,
-};
+use super::session::{GameOrders, GameSession, TurnNavigation, game_or_view_changed};
 #[cfg(test)]
 use super::tactical_viewport::BATTLEFIELD_WIDTH_PX;
 use super::tactical_viewport::{
@@ -351,7 +349,8 @@ fn bind_land_battle_controls(
             RelativeCursorPosition::default(),
             Pickable::default(),
         ))
-        .observe(on_battlefield_click.run_if(battle_accepts_input()));
+        .observe(on_battlefield_click.run_if(battle_accepts_input()))
+        .observe(apply_land_battle_target.run_if(battle_accepts_input()));
     commands
         .entity(field)
         .entry::<Node>()
@@ -856,27 +855,39 @@ impl LandBattleInput<'_, '_> {
 
 fn on_battlefield_click(
     click: On<PointerClick>,
-    mut input: LandBattleInput,
+    mut commands: Commands,
+    session: Res<GameSession>,
+    field: Single<&LandBattlefield>,
     surfaces: Query<&Node>,
 ) {
     let Some(point) = battlefield_click_pixel(&click) else {
         return;
     };
-    let Some(battle) = input.session.game().army_battle() else {
+    let Some(battle) = session.game().army_battle() else {
         return;
     };
     // A previous order can have requested a pan before the displayed surface moves.
-    let Val::Px(left) = surfaces
-        .get(input.field.surface)
-        .expect("battle surface")
-        .left
-    else {
+    let Val::Px(left) = surfaces.get(field.surface).expect("battle surface").left else {
         return;
     };
     let map = land_viewport(battle.column_count(), -left as i32);
     if let Some(target) = hex_at_pixel(&map, point) {
-        input.act_at(target);
+        commands.trigger(LandBattleTarget {
+            entity: click.entity,
+            target,
+        });
     }
+}
+
+/// The hex under the click, which a later pan of the surface must not change.
+#[derive(EntityEvent)]
+struct LandBattleTarget {
+    entity: Entity,
+    target: TacticalHex,
+}
+
+fn apply_land_battle_target(click: On<LandBattleTarget>, mut input: LandBattleInput) {
+    input.act_at(click.target);
 }
 
 fn cycle_land_battle_target(

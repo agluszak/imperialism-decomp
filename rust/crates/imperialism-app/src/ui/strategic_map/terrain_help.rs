@@ -5,10 +5,10 @@ use super::{MapSelection, StrategicView};
 use super::{StrategicTerrainArt, compose_strategic_tile};
 use crate::AppState;
 use crate::media::RetailAudioAssets;
+use crate::ui::input::{screen_accepts_input, screen_control_accepts_input};
 use crate::ui::retail::palette::view_mgr_color;
 use crate::ui::retail::raster::IndexedRasterExt;
 use crate::ui::retail::{RetailTextAssets, RetailUiAssets, SceneParts};
-use crate::ui::session::{screen_accepts_input, screen_control_accepts_input};
 use crate::ui::widgets::set_control_visible;
 use crate::ui::window::{
     CaptionedWindowParts, bind_captioned_close, bind_modal_keys, dismiss_on_activate, open_dialog,

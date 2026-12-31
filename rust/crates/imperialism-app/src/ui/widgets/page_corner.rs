@@ -4,7 +4,7 @@
 //! Valid corners use stock [`Button`] release activation like other controls.
 
 use super::set_control_visible;
-use crate::ui::session::ScreenAction;
+use crate::ui::input::ScreenAction;
 use crate::ui::window::bind_window_action;
 use bevy::picking::PickingSystems;
 use bevy::picking::backend::{HitData, PointerHits};

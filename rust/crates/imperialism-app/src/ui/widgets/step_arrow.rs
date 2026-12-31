@@ -5,7 +5,7 @@
 //! path with [`RetailSidewaysArrowHilite`].
 
 use super::EnabledControls;
-use crate::ui::session::screen_control_accepts_input;
+use crate::ui::input::{ScreenAction, bind_screen_action_on};
 use bevy::ecs::event::PropagateEntityTrigger;
 use bevy::ecs::query::QueryData;
 use bevy::ecs::system::IntoObserverSystem;
@@ -44,15 +44,13 @@ pub struct Step {
 }
 
 /// Bind the recovered arrows once. Screens choose the operation and its side effects.
-pub(in crate::ui) fn bind_step_pair<M: 'static, S: IntoObserverSystem<Step, M>>(
+pub(in crate::ui) fn bind_step_pair<M: 'static, S: IntoObserverSystem<ScreenAction, M>>(
     commands: &mut Commands,
     [decrease, increase]: [Entity; 2],
-    on_step: impl Fn(i16) -> S,
+    action: impl Fn(i16) -> S,
 ) {
     for (arrow, delta) in [(decrease, -1), (increase, 1)] {
-        commands
-            .entity(arrow)
-            .observe(on_step(delta).run_if(screen_control_accepts_input(arrow)));
+        bind_screen_action_on::<Step, _>(commands, arrow, action(delta));
     }
 }
 
@@ -412,25 +410,31 @@ mod tests {
             std::array::from_fn(|_| app.world_mut().spawn((Node::default(), ChildOf(row))).id());
         app.add_systems(Startup, move |mut commands: Commands| {
             bind_step_pair(&mut commands, [left, right], |delta| {
-                move |_: On<Step>, mut steps: ResMut<Steps>| steps.0.push(delta)
+                move |_: On<ScreenAction>, mut steps: ResMut<Steps>| steps.0.push(delta)
             });
         });
         app.update();
         app.world_mut().trigger(Step { entity: left });
+        app.world_mut().flush();
         app.world_mut().trigger(Step { entity: right });
+        app.world_mut().flush();
         let modal = app.world_mut().spawn(crate::ui::window::ModalWindow).id();
         app.world_mut().trigger(Step { entity: right });
+        app.world_mut().flush();
         app.world_mut().despawn(modal);
         app.world_mut().entity_mut(left).insert(InteractionDisabled);
         app.world_mut().trigger(Step { entity: left });
+        app.world_mut().flush();
         app.world_mut().entity_mut(right).insert(Visibility::Hidden);
         app.world_mut().trigger(Step { entity: right });
+        app.world_mut().flush();
         app.world_mut()
             .entity_mut(right)
             .insert(Visibility::Inherited);
         app.world_mut().entity_mut(row).insert(Visibility::Hidden);
         app.update();
         app.world_mut().trigger(Step { entity: right });
+        app.world_mut().flush();
         assert_eq!(app.world().resource::<Steps>().0, [-1, 1]);
     }
 

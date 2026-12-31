@@ -234,6 +234,12 @@ through `TurnResponse::answer`, which applies the typed core operation and
 routes the resulting stop together. `close_report` returns optional reports
 to the current map phase without advancing the simulation.
 
+Core performs any work that belongs to presenting a prompt, including random
+draws, before it reports the stop. For example, `current_town_naming` already
+holds the suggested name, so binding the prompt twice cannot draw twice.
+`TurnNavigation` resolves the battles the player does not watch, then
+presents the remaining stop. Presenting never changes the game.
+
 Newspaper selection happens once in `GameState::construct_newspaper_pages`.
 A page records the chosen row for each story. Read both text blocks from
 that row when binding the view, including when reopening a back issue.
@@ -268,6 +274,13 @@ and again when the action runs in command order. This rejects a press on
 a hidden button even if it becomes visible before the queue drains. It
 also rejects stale input after an earlier action opens a dialog or starts
 a screen transition.
+
+Everything that changes the game or the screen runs in command order,
+whichever control or pointer event it comes from. An immediate observer
+would let a later press overtake the exit or dialog that an earlier press
+requested. When the action also needs the click position or a modifier key,
+capture them in an event with `bind_queued_action`, as `AmountBarClick`
+does. Only feedback local to a widget or view may apply at once.
 
 For additional restrictions such as battle playback or a paged parent
 row, supply the scope to `bind_control_action` so both checks include it.

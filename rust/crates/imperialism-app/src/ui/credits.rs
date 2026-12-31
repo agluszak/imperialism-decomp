@@ -1,6 +1,6 @@
 use super::generated;
+use super::input::{ScreenAction, screen_control_accepts_input};
 use super::retail::RetailTextAssets;
-use super::session::{ScreenAction, screen_control_accepts_input};
 use crate::AppState;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;

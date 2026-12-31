@@ -145,7 +145,7 @@ impl Plugin for CityPlugin {
 #[test]
 #[ignore = "requires IMPERIALISM_RETAIL_DIR with the English installation"]
 fn generated_city_dialogs_bind_and_leave_text_unchanged_on_idle_frames() -> anyhow::Result<()> {
-    use crate::ui::widgets::{AmountBarParts, Step};
+    use crate::ui::widgets::{AmountBarParts, step_arrow::Step};
     use crate::ui::{insert_game_session_world, test_support};
     use std::collections::{BTreeMap, BTreeSet};
 

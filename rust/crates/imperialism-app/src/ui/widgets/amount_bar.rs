@@ -2,7 +2,10 @@
 //!
 //! Screens own interaction and presentation via retained child entity handles.
 
+use crate::ui::input::{bind_queued_action, screen_accepts_input};
 use crate::ui::retail::{absolute_bounds, retail_background_color};
+use bevy::ecs::system::IntoObserverSystem;
+use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 
 pub const INDUSTRY_AMOUNT_BAR: AmountBarGeometry = AmountBarGeometry {
@@ -147,6 +150,30 @@ pub fn quantize_amount_bar_value(value: i16, step: i16) -> i16 {
         let step = i32::from(step);
         ((step / 2 + i32::from(value)) / step * step) as i16
     }
+}
+
+/// A click on an amount bar, queued with its normalized position.
+#[derive(EntityEvent)]
+pub(in crate::ui) struct AmountBarClick {
+    pub entity: Entity,
+    pub x: f32,
+}
+
+pub(in crate::ui) fn bind_amount_bar_click<M: 'static>(
+    commands: &mut Commands,
+    bar: Entity,
+    action: impl IntoObserverSystem<AmountBarClick, M>,
+) {
+    let enqueue = |mut click: On<PointerClick>, mut commands: Commands| {
+        if let Some(position) = click.hit.position {
+            click.propagate(false);
+            commands.trigger(AmountBarClick {
+                entity: click.entity,
+                x: position.x,
+            });
+        }
+    };
+    bind_queued_action(commands, bar, screen_accepts_input, enqueue, action);
 }
 
 #[cfg(test)]

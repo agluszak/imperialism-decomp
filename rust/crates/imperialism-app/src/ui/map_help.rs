@@ -1,6 +1,7 @@
 use super::generated;
+use super::input::screen_accepts_input;
 use super::retail::SceneParts;
-use super::session::{Briefings, screen_accepts_input};
+use super::session::Briefings;
 use super::window::CaptionedWindowParts;
 use super::{GamePreferences, GameSession, RetailUiAssets};
 use crate::{AppState, RetailAssetsResource};
