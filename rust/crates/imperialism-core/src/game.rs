@@ -32,69 +32,69 @@ impl GameData {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct GameState {
-    pub(crate) turn: TurnState,
-    pub(crate) unit_ids: UnitIdAllocator,
-    pub(crate) map: MapMgr,
-    pub(crate) ocean: Ocean,
-    pub(crate) rng: RngState,
-    pub(crate) market: TradeMarketState,
-    pub(crate) technology: TechnologyState,
-    pub(crate) diplomacy: DiplomacyState,
-    pub(crate) nations: Nations,
-    pub(crate) military_units: IndexMap<MilitaryUnitId, MilitaryUnitState>,
-    pub(crate) civilian_units: IndexMap<CivilianUnitId, CivilianUnitState>,
-    pub(crate) object_ids: ObjectIdAllocator,
-    pub(crate) ships: IndexMap<ShipId, ShipState>,
-    pub(crate) admirals: IndexMap<AdmiralId, AdmiralState>,
-    pub(crate) task_forces: IndexMap<TaskForceId, TaskForceState>,
-    pub(crate) missions: IndexMap<MissionId, MissionState>,
-    pub(crate) news: NewsState,
-    pub(crate) pending: PendingWorkState,
+/// Declares the simulation once. `GameState` owns it with private fields and the
+/// immutable catalogs. `GameStateParts` exposes the same fields to loaders.
+macro_rules! game_state {
+    ($($(#[doc = $doc:literal])* $(#[serde($serde:ident)])? $field:ident: $ty:ty,)*) => {
+        #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+        pub struct GameState {
+            $($(#[doc = $doc])* $(#[serde($serde)])? pub(crate) $field: $ty,)*
+            /// Immutable catalogs for this session. Restored from retail data on load.
+            #[serde(skip)]
+            pub(crate) data: GameData,
+        }
+
+        /// Construction-only parameter object for assembling [`GameState`].
+        ///
+        /// Formats loaders consume this immediately. It is not a second long-lived game
+        /// representation and must not be serialized or retained beside `GameState`.
+        #[derive(Clone, Debug)]
+        pub struct GameStateParts {
+            $($(#[doc = $doc])* pub $field: $ty,)*
+        }
+
+        impl GameState {
+            fn assemble(parts: GameStateParts) -> Self {
+                Self {
+                    $($field: parts.$field,)*
+                    data: GameData::default(),
+                }
+            }
+        }
+    };
+}
+
+game_state! {
+    turn: TurnState,
+    unit_ids: UnitIdAllocator,
+    map: MapMgr,
+    ocean: Ocean,
+    rng: RngState,
+    market: TradeMarketState,
+    technology: TechnologyState,
+    diplomacy: DiplomacyState,
+    nations: Nations,
+    military_units: IndexMap<MilitaryUnitId, MilitaryUnitState>,
+    civilian_units: IndexMap<CivilianUnitId, CivilianUnitState>,
+    object_ids: ObjectIdAllocator,
+    ships: IndexMap<ShipId, ShipState>,
+    admirals: IndexMap<AdmiralId, AdmiralState>,
+    task_forces: IndexMap<TaskForceId, TaskForceState>,
+    missions: IndexMap<MissionId, MissionState>,
+    news: NewsState,
+    pending: PendingWorkState,
     /// `TArmyMgr::mapContextActionRecordList04`. Marker fields are omitted from `.imp`.
     #[serde(default)]
-    pub(crate) battle_reports: Vec<crate::BattleReport>,
+    battle_reports: Vec<crate::BattleReport>,
     /// Live interruptible-phase resume state. Not written to `.imp`.
     #[serde(default)]
-    pub(crate) continuation: crate::turn_flow::TurnContinuation,
-    /// Immutable catalogs for this session. Restored from retail data on load.
-    #[serde(skip)]
-    pub(crate) data: GameData,
+    continuation: crate::turn_flow::TurnContinuation,
 }
 
 /// A player order that the game declines without a reason to show, such as one
 /// for a unit that is already gone. A refused order changes nothing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct OrderRefused;
-
-/// Construction-only parameter object for assembling [`GameState`].
-///
-/// Formats loaders consume this immediately. It is not a second long-lived game
-/// representation and must not be serialized or retained beside `GameState`.
-#[derive(Clone, Debug)]
-pub struct GameStateParts {
-    pub turn: TurnState,
-    pub unit_ids: UnitIdAllocator,
-    pub map: MapMgr,
-    pub ocean: Ocean,
-    pub rng: RngState,
-    pub market: TradeMarketState,
-    pub technology: TechnologyState,
-    pub diplomacy: DiplomacyState,
-    pub nations: Nations,
-    pub military_units: IndexMap<MilitaryUnitId, MilitaryUnitState>,
-    pub civilian_units: IndexMap<CivilianUnitId, CivilianUnitState>,
-    pub object_ids: ObjectIdAllocator,
-    pub ships: IndexMap<ShipId, ShipState>,
-    pub admirals: IndexMap<AdmiralId, AdmiralState>,
-    pub task_forces: IndexMap<TaskForceId, TaskForceState>,
-    pub missions: IndexMap<MissionId, MissionState>,
-    pub news: NewsState,
-    pub pending: PendingWorkState,
-    pub battle_reports: Vec<crate::BattleReport>,
-    pub continuation: crate::turn_flow::TurnContinuation,
-}
 
 impl GameState {
     /// Assembles authoritative state from loader-built parts.
@@ -109,29 +109,7 @@ impl GameState {
                 *depth += 1;
             }
         }
-        let mut state = Self {
-            turn: parts.turn,
-            unit_ids: parts.unit_ids,
-            map: parts.map,
-            ocean: parts.ocean,
-            rng: parts.rng,
-            market: parts.market,
-            technology: parts.technology,
-            diplomacy: parts.diplomacy,
-            nations: parts.nations,
-            military_units: parts.military_units,
-            civilian_units: parts.civilian_units,
-            object_ids: parts.object_ids,
-            ships: parts.ships,
-            admirals: parts.admirals,
-            task_forces: parts.task_forces,
-            missions: parts.missions,
-            news: parts.news,
-            pending: parts.pending,
-            battle_reports: parts.battle_reports,
-            continuation: parts.continuation,
-            data: GameData::default(),
-        };
+        let mut state = Self::assemble(parts);
         for force in state.task_forces.keys().copied().collect::<Vec<_>>() {
             if state.task_forces[&force].flagship.is_none() {
                 state.elect_task_force_flagship(force);
