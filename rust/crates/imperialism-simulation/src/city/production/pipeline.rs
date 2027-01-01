@@ -3,9 +3,9 @@
 use super::order_items::{produce_item, restock_item};
 use super::*;
 use crate::city_transport_phase::CitySlot;
-use crate::military::insert_named_ship;
+use crate::military::launch_ship;
 use crate::news::announce_later;
-use crate::recruitment::{Recruits, muster_regiments, produce_civilian_recruits};
+use crate::recruitment::{CivilianRecruits, Recruits, muster_regiments};
 use bevy_ecs::prelude::*;
 use bevy_ecs::schedule::ScheduleConfigs;
 use bevy_ecs::system::ScheduleSystem;
@@ -127,12 +127,18 @@ fn close_production(
     produced_civilians
 }
 
-fn place_civilians(In(trained): In<CivilianUnitTable<i16>>, world: &mut World) {
-    // Placement depends on every earlier recruit's tile.
-    let nation = world.resource::<CitySlot>().nation;
+fn place_civilians(
+    In(trained): In<CivilianUnitTable<i16>>,
+    slot: Res<CitySlot>,
+    mut commands: Commands,
+) {
     for (kind, quantity) in trained {
         if quantity != 0 {
-            produce_civilian_recruits(nation, kind, quantity, world);
+            commands.trigger(CivilianRecruits {
+                nation: slot.nation,
+                kind,
+                quantity,
+            });
         }
     }
 }
@@ -223,21 +229,13 @@ fn launch_ships(
             let nation = slot.nation.nation();
             for _ in 0..quantity {
                 arms += i32::from(ship_order_costs(ship_type).arms);
-                commands.queue(move |world: &mut World| {
-                    insert_named_ship(
-                        ShipRecord {
-                            ship_type,
-                            location,
-                            nation,
-                            aggression: NavalAggression::Balanced,
-                            name: String::new(),
-                            strength: ship_stock_cap(ship_type),
-                            experience: 0,
-                            selection: ShipSelection::Available,
-                        },
-                        world,
-                    );
-                });
+                launch_ship(
+                    nation,
+                    ship_type,
+                    location,
+                    NavalAggression::Balanced,
+                    &mut commands,
+                );
             }
         }
         order.progress.quantity = 0;

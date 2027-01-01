@@ -4,13 +4,11 @@ use crate::ai::interior::{plan_ai_orders, rebalance_ai_transport};
 use crate::city::production::pipeline::{end_city_cycle, unit_production};
 use crate::city_tasks::{fulfill_transport_requests, resume_city_tasks};
 use crate::civilian_phase::count_resource_yields;
-use crate::military::{insert_named_admiral, insert_named_ship};
+use crate::military::{CommissionAdmiral, launch_ship};
 use crate::military_phase::eligible_great_power;
 use crate::news::announce_later;
 use crate::ocean::first_port_zone_for_nation;
-use crate::recruitment::{
-    UnnamedUnits, find_reachable_recruit_spawn_tile, insert_idle_civilian, name_land_units,
-};
+use crate::recruitment::{NameLandUnits, RecruitCivilian};
 use crate::trade::set_merchant_capacity;
 use crate::transport::add_created_items;
 use crate::*;
@@ -146,7 +144,7 @@ pub(crate) fn city_turn_schedule() -> Schedule {
             refresh_potentials,
             units_and_rewards(),
             // Yields see the old counters. New villages and towns pay from next turn.
-            count_resource_yields,
+            current_city.pipe(count_resource_yields).map(drop),
             current_city.pipe(advance_owned_regions),
             (settle_player_output, end_city_cycle())
                 .chain()
@@ -204,20 +202,8 @@ fn grant_monument_ships(
     );
 }
 
-fn name_recruits(
-    slot: Res<CitySlot>,
-    mut rng: ResMut<SimulationRng>,
-    nations: Res<NationEntities>,
-    mut names: Query<&mut UnitNaming>,
-    mut units: UnnamedUnits,
-) {
-    name_land_units(
-        slot.nation.nation(),
-        &mut rng,
-        &nations,
-        &mut names,
-        &mut units,
-    );
+fn name_recruits(slot: Res<CitySlot>, mut commands: Commands) {
+    commands.trigger(NameLandUnits(slot.nation.nation()));
 }
 
 fn spawn_pending_army_growth_unit(
@@ -304,26 +290,18 @@ fn needs_overseas_developer(
 fn spawn_pending_overseas_developer(
     slot: Res<CitySlot>,
     mut cities: Query<(&HomeTile, &mut PendingActions)>,
-    map: Res<MapMgr>,
-    civilians: StandingCivilians,
     mut commands: Commands,
 ) {
     let (home, mut actions) = cities.get_mut(slot.entity).unwrap();
     actions.0[PendingActionKind::OverseasDeveloperReward].queue();
-    let home = home
-        .0
-        .expect("overseas-developer pending requires a home tile");
-    if let Some(tile) = find_reachable_recruit_spawn_tile(home, false, &map, &civilians) {
-        let nation = slot.nation.nation();
-        commands.queue(move |world: &mut World| {
-            insert_idle_civilian(
-                nation,
-                CivilianUnitKind::Developer,
-                CivilianLocation::OnMap(tile),
-                world,
-            );
-        });
-    }
+    commands.trigger(RecruitCivilian {
+        nation: slot.nation.nation(),
+        kind: CivilianUnitKind::Developer,
+        home: home
+            .0
+            .expect("overseas-developer pending requires a home tile"),
+        opening: false,
+    });
 }
 
 fn settle_player_output(
@@ -502,24 +480,21 @@ fn spawn_pending_navy_growth_unit(
 ) {
     let nation = slot.nation.nation();
     let ship_type = technology.navy_growth_ship_type;
-    let ship = crate::city::ship_creates_navy_object(ship_type).then(|| ShipRecord {
-        ship_type,
-        location: first_port_zone_for_nation(nation, &map, &ocean)
-            .expect("navy growth requires a port"),
-        aggression: NavalAggression::Balanced,
-        nation,
-        name: String::new(),
-        strength: crate::city::ship_stock_cap(ship_type),
-        experience: 0,
-        selection: ShipSelection::Available,
+    let flagship = crate::city::ship_creates_navy_object(ship_type).then(|| {
+        let zone =
+            first_port_zone_for_nation(nation, &map, &ocean).expect("navy growth requires a port");
+        launch_ship(
+            nation,
+            ship_type,
+            zone,
+            NavalAggression::Balanced,
+            &mut commands,
+        )
     });
     let mut counts = cities.get_mut(slot.entity).unwrap();
     let count = &mut counts.ship_order_count_by_type[ship_type];
     *count = count.wrapping_add(1);
-    commands.queue(move |world: &mut World| {
-        let flagship = ship.map(|ship| insert_named_ship(ship, world));
-        insert_named_admiral(nation, flagship, world);
-    });
+    commands.trigger(CommissionAdmiral { nation, flagship });
     for unit in [ProducedUnit::Admiral, ProducedUnit::Warship(ship_type)] {
         announce_later(slot.nation, unit, 1, &turn, slot.auto, &mut pending);
     }
@@ -701,7 +676,7 @@ mod tests {
                 &mut TransportNeeds,
                 &mut PendingShip,
             )>,
-             mut units: UpgradableUnits| {
+             mut units: crate::technology::UpgradableUnits| {
                 let (mut city, mut minister, mut capacities, mut needs, mut ship) =
                     cities.get_mut(nations.nation(nation).unwrap()).unwrap();
                 interior::process_ai_city_orders(

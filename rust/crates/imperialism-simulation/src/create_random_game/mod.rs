@@ -165,7 +165,7 @@ pub fn create_random_game(
             });
     }
     let mut world = state.start();
-    grant_minor_starting_units(&mut world);
+    world.run_system_cached(grant_minor_starting_units).unwrap();
     world.run_system_cached(initial_missions).unwrap();
     GameSnapshot::take(&mut world)
 }

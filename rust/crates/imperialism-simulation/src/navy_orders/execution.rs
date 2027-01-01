@@ -605,18 +605,19 @@ pub(crate) fn finish_navy_orders_schedule() -> Schedule {
 
 /// `TZone::OccupyBy` handles a newly created ship before the next fleet rebuild.
 pub(crate) fn occupy_new_ship_zone(
-    ship: Entity,
-    turn: &TurnState,
-    map: &mut MapMgr,
-    provinces: &ProvinceEntities,
-    owners: &ProvinceOwners,
-    ocean: &Ocean,
-    ships: &Query<(Entity, &Owner, &SeaZone), With<ShipId>>,
-    loose: &LooseShips,
+    launch: On<crate::military::ShipLaunched>,
+    turn: Res<TurnState>,
+    mut map: ResMut<MapMgr>,
+    provinces: Res<ProvinceEntities>,
+    owners: ProvinceOwners,
+    ocean: Res<Ocean>,
+    ships: Query<(Entity, &Owner, &SeaZone), With<ShipId>>,
+    loose: LooseShips,
 ) {
+    let ship = launch.entity;
     let (_, &Owner(nation), &SeaZone(zone)) = ships.get(ship).expect("the ship was launched");
     let player = turn.active_nation;
-    refresh_zone_focus(zone, player, map, ocean, loose);
+    refresh_zone_focus(zone, player, &mut map, &ocean, &loose);
     let Some(area) = ocean.zones.get(usize::from(zone.get())) else {
         return;
     };
@@ -624,7 +625,7 @@ pub(crate) fn occupy_new_ship_zone(
         return;
     };
     let mut occupants = 0u32;
-    for (other, owner, location) in ships {
+    for (other, owner, location) in &ships {
         if other != ship && location.0 == zone {
             occupants |= 1 << owner.0.get();
         }
@@ -633,10 +634,10 @@ pub(crate) fn occupy_new_ship_zone(
         return;
     }
     if nation == player {
-        mark_foreign_fleets(center, occupants, turn, map);
-    } else if player_sees_zone(zone, occupants, turn, provinces, owners, ocean) {
+        mark_foreign_fleets(center, occupants, &turn, &mut map);
+    } else if player_sees_zone(zone, occupants, &turn, &provinces, &owners, &ocean) {
         // The arrival path uses the player's slot, even for an incoming foreign fleet.
-        place_fleet_marker(center, player.get(), map);
+        place_fleet_marker(center, player.get(), &mut map);
     }
 }
 
@@ -1107,31 +1108,9 @@ pub(super) fn prune_sunk_force_ships(force: Entity, world: &mut World) {
         },
     );
     for ship in sunk {
-        remove_ship_completely(ship, world);
+        crate::navy::remove_ship(ship, world);
     }
     world.trigger(crate::navy::ElectFlagship { entity: force });
-}
-
-fn remove_ship_completely(ship: Entity, world: &mut World) {
-    crate::navy::remove_ship(ship, world);
-    world.access(|mut missions: Query<&mut NavyAssignment>| {
-        for mut navy in &mut missions {
-            if navy.ships.contains_key(&ship) || navy.selected_ship == Some(ship) {
-                navy.ships.shift_remove(&ship);
-                navy.selected_ship = navy.selected_ship.filter(|&selected| selected != ship);
-            }
-        }
-    });
-}
-
-pub(crate) fn retire_ship_and_reassign_admiral(ship: Entity, world: &mut World) {
-    let admiral = world
-        .get::<LedBy>(ship)
-        .and_then(|admirals| admirals.iter().next());
-    remove_ship_completely(ship, world);
-    if let Some(admiral) = admiral {
-        crate::navy::reassign_admiral(admiral, world);
-    }
 }
 
 fn control_sea_blockade_port(
@@ -1194,7 +1173,7 @@ mod tests {
     use super::super::tests::{encounter_force, frigate, opposing_forces, zone};
     use super::*;
     use crate::StartGame;
-    use crate::military::insert_named_ship;
+    use crate::military::launch_ship;
     use crate::military_phase::IssueOrders;
     use crate::navy_orders::map_action::navy_map_action;
     use crate::navy_orders::naval_battle::{ensure_navy_battle, navy_battle};
@@ -1503,10 +1482,16 @@ mod tests {
         state.turn.active_nation = NationId::new(3);
         let nation = state.turn.active_nation;
         let world = &mut state.start();
-        insert_named_ship(frigate(nation, sea, NavalAggression::Cautious), world);
-        let foreign = frigate(NationId::new(2), sea, NavalAggression::Cautious);
-        insert_named_ship(foreign.clone(), world);
-        insert_named_ship(foreign, world);
+        for owner in [nation, NationId::new(2), NationId::new(2)] {
+            launch_ship(
+                owner,
+                ShipType::Frigate,
+                sea,
+                NavalAggression::Cautious,
+                &mut world.commands(),
+            );
+        }
+        world.flush();
         assert_eq!(
             world.resource::<MapMgr>()[center].action,
             TileAction::try_from_retail(10)
@@ -1565,7 +1550,7 @@ mod tests {
             NavyMapAction::Intelligence(foreign)
         );
 
-        remove_ship_completely(crate::test_support::ship(ship, world), world);
+        crate::navy::remove_ship(crate::test_support::ship(ship, world), world);
         world.run_schedule(FinishNavyOrders);
         assert_eq!(world.resource::<MapMgr>()[center].action, None);
         assert_eq!(world.resource::<MapMgr>()[nearby].action, None);
@@ -1668,7 +1653,7 @@ mod tests {
         let new = detach_force(world, ship);
         assert_eq!(navy_record(world).task_force_of_ship(ship), Some(new));
         assert_eq!(navy_record(world)[old].flagship, Some(companion));
-        remove_ship_completely(crate::test_support::ship(ship, world), world);
+        crate::navy::remove_ship(crate::test_support::ship(ship, world), world);
         assert!(navy_record(world).task_force_of_ship(ship).is_none());
         assert_eq!(navy_record(world)[new].flagship, None);
         join(companion, new, world);

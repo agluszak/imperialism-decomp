@@ -40,30 +40,25 @@ const TACTICAL_TERRAIN: [&str; 4] = [
 
 impl Battle {
     pub fn init(
-        turn: &TurnState,
+        battle: &PendingLandBattle,
         map: &MapMgr,
-        provinces: &ProvinceEntities,
-        forts: &Query<&Fortification>,
+        fort_level: FortLevel,
+        player: Option<NationId>,
+        at_capital: impl Fn(NationId) -> bool,
+        units: impl Iterator<
+            Item = (
+                MilitaryUnitId,
+                (MilitaryUnitKind, Strength, Experience, MilitaryOrder),
+            ),
+        >,
         rng: &mut SimulationRng,
-        nations: &NationEntities,
-        homes: &Query<&HomeTile>,
-        units: &DeployedUnits,
-        continuation_state: &TurnContinuation,
     ) -> Self {
-        let TurnContinuation::LandBattle(continuation) = continuation_state else {
-            panic!("army battle requires a pending land battle");
-        };
-        let battle = &continuation.battle;
-        let fort_level = provinces.read(battle.province, forts).0;
         let composition = classify_city_gate_terrain(battle.province, map);
 
         let empty_side = |nation: NationId, retreat_toward_north: bool| Side {
             ready: false,
-            auto_play: nation != turn.active_nation,
-            at_home_capital: nations
-                .get(nation, homes)
-                .and_then(|home| home.0)
-                .is_some_and(|home| map[home].province == Some(battle.province)),
+            auto_play: Some(nation) != player,
+            at_home_capital: at_capital(nation),
             nation,
             deployment_cursor: 0,
             units: Vec::new(),
@@ -108,12 +103,7 @@ impl Battle {
             events: Vec::new(),
         };
 
-        let units: HashMap<_, _> = units
-            .iter()
-            .map(|(&id, &kind, &strength, &experience, &order)| {
-                (id, (kind, strength, experience, order))
-            })
-            .collect();
+        let units: HashMap<_, _> = units.collect();
         // The attackers are inserted first, so initiative rolls and the initial action
         // order both follow source stack order. Missing units consume no roll.
         for (side, ids) in [

@@ -1,14 +1,17 @@
 //! Combat-movement phase (`TArmyMgr::DoCombatMoves`) without tactical battle UI.
 
-use crate::army::{disband, garrison_chain, release_from_army_missions, units_by_id};
+use crate::army::{disband, release_from_army_missions, units_by_id};
 use crate::battle_report::{ReportedUnits, append_land_battle_report};
 use crate::military_phase::strategic_combat_class;
-use crate::territory::change_province_owner;
+use crate::territory::ChangeProvinceOwner;
 use crate::*;
 use bevy_ecs::prelude::*;
+use bevy_ecs::schedule::ScheduleConfigs;
+use bevy_ecs::system::ScheduleSystem;
 use imperialism_model::*;
 use indexmap::IndexMap;
-use std::collections::{HashMap, VecDeque};
+use std::cmp::Reverse;
+use std::collections::VecDeque;
 
 const STACK_COMPOSITION: StrategicCombatClassTable<StrategicCombatClassTable<i16>> =
     StrategicCombatClassTable::from_array([
@@ -29,227 +32,83 @@ enum StackMove {
     RetreatTo(Option<Entity>),
 }
 
-/// The units of each province in the order retail links them. During an
-/// uninterrupted march this is arrival order, so a later stack sees any troops
-/// that have just moved into its province.
-struct Garrisons(HashMap<Entity, Vec<Entity>>);
+/// Retail links each garrison by category, newest first. During one march,
+/// arrivals go before all troops in the same category, regardless of seniority.
+type Garrisons = ProvinceTable<Vec<(ArmyUnitCategory, Reverse<Seniority>, Entity)>>;
 
-impl Garrisons {
-    fn new(provinces: Res<ProvinceEntities>, units: StationedUnits) -> Self {
-        Self(
-            ProvinceId::all()
-                .map(|province| provinces[province])
-                .map(|province| (province, garrison_chain(province, &units)))
-                .collect(),
-        )
-    }
-
-    fn transfer(
-        &mut self,
-        unit: Entity,
-        origin: Option<Entity>,
-        destination: Option<Entity>,
-        kinds: &Query<&MilitaryUnitKind>,
-    ) {
-        if let Some(origin) = origin {
-            self.0
-                .get_mut(&origin)
-                .expect("the origin is a province")
-                .retain(|&other| other != unit);
-        }
-        if let Some(destination) = destination {
-            // Retail links a new unit before the first equal category.
-            let category = |unit| {
-                kinds
-                    .get(unit)
-                    .expect("a garrison lists units")
-                    .tactical_category()
-            };
-            let chain = self
-                .0
-                .get_mut(&destination)
-                .expect("the destination is a province");
-            let at = chain.partition_point(|&other| category(other) < category(unit));
-            chain.insert(at, unit);
-        }
-    }
+struct Marches {
+    garrisons: Garrisons,
+    remaining: VecDeque<ArmyStack>,
+    owners: ProvinceTable<Option<NationId>>,
 }
 
-/// Retail `TArmyMgr::DoCombatMoves` for a non-client host.
-///
-/// Identical orders produce identical movement and battle-creation state.
-/// The first would-be tactical battle is returned with the remaining stacks
-/// for the turn driver to store as [`imperialism_model::TurnContinuation::LandBattle`].
-pub fn do_combat_moves(world: &mut World) -> Option<CombatMovesContinuation> {
-    let garrisons = world.access(Garrisons::new);
-    let stacks = world.access(
-        |provinces: Res<ProvinceEntities>,
-         province_ids: Query<&ProvinceId>,
-         mut rng: ResMut<SimulationRng>,
-         nations: Res<NationEntities>,
-         eligible: Query<&DiplomacyEligible>,
-         kinds: Query<&MilitaryUnitKind>,
-         mut units: Query<(&Owner, &mut MilitaryOrder, &mut Strength)>| {
-            form_stacks(
-                &garrisons,
-                &provinces,
-                &province_ids,
-                &mut rng,
-                &nations,
-                &eligible,
-                &kinds,
-                &mut units,
-            )
-        },
-    );
-    let owner_cache = world.access(
-        |provinces: Res<ProvinceEntities>,
-         owners: ProvinceOwners,
-         nations: Res<NationEntities>,
-         statuses: Query<&CountryStatus>| {
-            normalized_owner_cache(&provinces, &owners, &nations, &statuses)
-        },
-    );
-    resolve_next_move(garrisons, stacks.into(), owner_cache, world)
+/// Only a completed march passes its ownership changes to FinishArmyMoves.
+/// A tactical stop keeps them in the saved battle continuation instead.
+#[derive(Resource)]
+struct Occupations(ProvinceTable<Option<NationId>>);
+
+pub(crate) fn combat_moves_phase() -> ScheduleConfigs<ScheduleSystem> {
+    (
+        form_stacks.pipe(advance_stacks),
+        finish_army_moves.run_if(resource_exists::<Occupations>),
+    )
+        .chain()
 }
 
-pub(crate) fn resume_combat_moves(
-    continuation: CombatMovesContinuation,
-    world: &mut World,
-) -> Option<CombatMovesContinuation> {
-    let ids = world.access(|units: Query<(Entity, &MilitaryUnitId)>| units_by_id(&units));
-    let remaining = continuation
-        .remaining
-        .into_iter()
-        .map(|stack| stack.with_units(|id| ids.get(&id).copied()))
-        .collect();
-    let garrisons = world.access(Garrisons::new);
-    resolve_next_move(garrisons, remaining, continuation.owner_cache, world)
-}
-
-pub fn pending_land_battle(continuation_state: &TurnContinuation) -> Option<&PendingLandBattle> {
-    match continuation_state {
-        imperialism_model::TurnContinuation::LandBattle(continuation) => Some(&continuation.battle),
+pub fn pending_land_battle(continuation: &TurnContinuation) -> Option<&PendingLandBattle> {
+    match continuation {
+        TurnContinuation::LandBattle(moves) => Some(&moves.battle),
         _ => None,
     }
 }
 
-/// `TArmyMgr::EndTacticalBattle` records losses before redistribution.
-/// The caller removes casualties before resuming the remaining moves.
-pub(crate) fn resolve_land_battle(
-    continuation: &mut CombatMovesContinuation,
-    attacker_won: bool,
-    world: &mut World,
-) {
-    let battle = &continuation.battle;
-    let ids = world.access(|units: Query<(Entity, &MilitaryUnitId)>| units_by_id(&units));
-    let entities = |units: &[MilitaryUnitId]| -> Vec<Entity> {
-        units.iter().filter_map(|id| ids.get(id).copied()).collect()
-    };
-    let attackers = entities(&battle.attacker_units);
-    let defenders = entities(&battle.defender_units);
-    world.access(
-        |units: ReportedUnits, mut battle_reports: ResMut<BattleReports>| {
-            append_land_battle_report(
-                LandBattleOutcome::Fought,
-                battle.province,
-                battle.attacker_nation,
-                battle.defender_nation,
-                &attackers,
-                &defenders,
-                attacker_won,
-                &units,
-                &mut battle_reports,
-            );
-        },
-    );
-
-    // A tactical stop has no live province index. The next stack, if
-    // any, will see the roster after the casualties have been removed.
-    let (winners, losers, movement) = if attacker_won {
-        world.access(
-            |map: Res<MapMgr>,
-             provinces: Res<ProvinceEntities>,
-             mut rng: ResMut<SimulationRng>,
-             mut units: Query<(&Owner, &MilitaryUnitKind, &Strength, &mut MilitaryOrder)>,
-             mut retail: Query<&mut RetailUnitFields>,
-             mut missions: Query<&mut ArmyAssignment>,
-             mut commands: Commands| {
-                redistribute_losers(
-                    &defenders,
-                    battle.province,
-                    &continuation.owner_cache,
-                    &map,
-                    &provinces,
-                    &mut rng,
-                    &mut units,
-                    &mut retail,
-                    &mut missions,
-                    &mut commands,
-                );
-            },
-        );
-        continuation.owner_cache[battle.province] = Some(battle.attacker_nation);
-        (&attackers, &defenders, StackMove::Advance)
-    } else {
-        let source = continuation
-            .retreat_source
-            .map(|source| world.resource::<ProvinceEntities>()[source]);
-        (&defenders, &attackers, StackMove::RetreatTo(source))
-    };
-    world.access(
-        |mut units: Query<&mut MilitaryOrder>,
-         mut experience: Query<(&Strength, &mut Experience)>,
-         mut commands: Commands| {
-            for &unit in &attackers {
-                march(unit, movement, &mut units, &mut commands);
-            }
-            grow_stack_experience(winners, EXPERIENCE_WINNER, &mut experience);
-            grow_stack_experience(losers, EXPERIENCE_LOSER, &mut experience);
-        },
-    );
-}
-
-/// Stores a `DoCombatMoves` land-battle continuation (same as `advance_turn`).
-pub fn enter_land_battle(
-    continuation: CombatMovesContinuation,
-    continuation_state: &mut TurnContinuation,
-) {
-    *continuation_state = imperialism_model::TurnContinuation::LandBattle(continuation);
-}
-
-pub(crate) fn take_land_battle_continuation(
-    continuation_state: &mut TurnContinuation,
-) -> CombatMovesContinuation {
-    let imperialism_model::TurnContinuation::LandBattle(continuation) =
-        std::mem::take(continuation_state)
-    else {
-        panic!("land-battle resume requires a combat-moves continuation");
-    };
-    continuation
-}
-
-/// Continues `DoCombatMoves` after the current land battle has been resolved.
-pub(crate) fn resume_after_land_battle(continuation: CombatMovesContinuation, world: &mut World) {
-    if let Some(continuation) = resume_combat_moves(continuation, world) {
-        enter_land_battle(continuation, &mut world.resource_mut::<TurnContinuation>());
-    }
-}
-
+/// A tactical stop releases the province lists. Rebuild them from survivors,
+/// retaining every unplayed stack's sort key and position in the queue.
 fn form_stacks(
-    garrisons: &Garrisons,
-    provinces: &ProvinceEntities,
-    province_ids: &Query<&ProvinceId>,
-    rng: &mut SimulationRng,
-    nations: &NationEntities,
-    eligible: &Query<&DiplomacyEligible>,
-    kinds: &Query<&MilitaryUnitKind>,
-    units: &mut Query<(&Owner, &mut MilitaryOrder, &mut Strength)>,
-) -> Vec<ArmyStack> {
+    mut continuation: ResMut<TurnContinuation>,
+    provinces: Res<ProvinceEntities>,
+    province_ids: Query<&ProvinceId>,
+    owners: ProvinceOwners,
+    nations: Res<NationEntities>,
+    statuses: Query<&CountryStatus>,
+    eligible: Query<&DiplomacyEligible>,
+    stationed: StationedUnits,
+    ids: Query<(Entity, &MilitaryUnitId)>,
+    mut units: Query<(&Owner, &MilitaryUnitKind, &mut MilitaryOrder, &mut Strength)>,
+    mut rng: ResMut<SimulationRng>,
+) -> Marches {
+    let mut garrisons = Garrisons::default();
+    for (unit, &seniority, kind, station) in &stationed {
+        let &province = province_ids
+            .get(station.0)
+            .expect("a unit stands in a province");
+        garrisons[province].push((kind.tactical_category(), Reverse(seniority), unit));
+    }
+    for province in ProvinceId::all() {
+        garrisons[province].sort_unstable();
+    }
+    match std::mem::take(&mut *continuation) {
+        TurnContinuation::LandBattle(saved) => {
+            let ids = units_by_id(&ids);
+            let remaining = saved
+                .remaining
+                .into_iter()
+                .map(|stack| stack.with_units(|id| ids.get(&id).copied()))
+                .collect();
+            return Marches {
+                garrisons,
+                remaining,
+                owners: saved.owner_cache,
+            };
+        }
+        TurnContinuation::None => {}
+        _ => unreachable!("combat moves start with no decision or resume a land battle"),
+    }
+
     let mut stacks = IndexMap::<(Entity, NationId), ArmyStack>::new();
     for source in ProvinceId::all() {
-        for &unit in &garrisons.0[&provinces[source]] {
-            let (&Owner(owner), mut order, mut strength) =
+        for &(_, _, unit) in &garrisons[source] {
+            let (&Owner(owner), _, mut order, mut strength) =
                 units.get_mut(unit).expect("a garrison lists units");
             let Some(target) = order.target else {
                 let rested = if strength.0 < 0x191 {
@@ -259,13 +118,12 @@ fn form_stacks(
                 };
                 strength.set_if_neq(Strength(rested));
                 if let Some(major) = MajorNationId::from_nation(owner)
-                    && !nations.read(major, eligible).0
+                    && !nations.read(major, &eligible).0
                 {
                     order.set_if_neq(MilitaryOrder::new(MilitaryOrderCode::Sleep));
                 }
                 continue;
             };
-
             stacks
                 .entry((target, owner))
                 .or_insert_with(|| ArmyStack {
@@ -280,189 +138,180 @@ fn form_stacks(
         }
     }
 
-    let mut stacks = stacks
-        .into_values()
-        .map(|mut stack| {
-            stack.units.reverse();
-            stack
-        })
-        .collect::<Vec<_>>();
-    stacks.reverse();
-
+    // Both linked lists prepend. The rolls precede the randomized quicksort.
+    let mut stacks: Vec<_> = stacks.into_values().rev().collect();
     for stack in &mut stacks {
+        stack.units.reverse();
         let mut min_class = StrategicCombatClass::Third;
         let mut max_class = StrategicCombatClass::First;
         for &unit in &stack.units {
-            let &kind = kinds
-                .get(unit)
-                .expect("formed stacks only contain live units");
-            let class = strategic_combat_class(kind);
+            let class = strategic_combat_class(*units.get(unit).unwrap().1);
             min_class = min_class.min(class);
             max_class = max_class.max(class);
         }
         let composition = STACK_COMPOSITION[max_class][min_class];
-        let roll = rng.next_crt_rand();
-        stack.sort_key = (composition << 8) + (roll & 0xff) as i16;
+        stack.sort_key = (composition << 8) + (rng.next_crt_rand() & 0xff) as i16;
     }
-    sort_stacks_descending(&mut stacks, rng);
-    stacks
+    sort_stacks_descending(&mut stacks, &mut rng);
+    Marches {
+        garrisons,
+        remaining: stacks.into(),
+        owners: ProvinceTable::from_fn(|province| {
+            normalized_province_owner(province, &provinces, &owners, &nations, &statuses)
+        }),
+    }
 }
 
-fn resolve_next_move(
-    mut garrisons: Garrisons,
-    mut remaining: VecDeque<ArmyStack>,
-    mut owner_cache: ProvinceTable<Option<NationId>>,
-    world: &mut World,
-) -> Option<CombatMovesContinuation> {
+/// ResolveNextMove tests each stack against earlier arrivals and occupations.
+/// Commands update the ECS at the end of the march, before the next battle.
+fn advance_stacks(
+    In(Marches {
+        mut garrisons,
+        mut remaining,
+        mut owners,
+    }): In<Marches>,
+    provinces: Res<ProvinceEntities>,
+    province_ids: Query<&ProvinceId>,
+    turn: Res<TurnState>,
+    diplomacy: Res<DiplomacyState>,
+    nations: Res<NationEntities>,
+    units: Query<(
+        &MilitaryUnitId,
+        &MilitaryUnitKind,
+        &Seniority,
+        Option<&StationedIn>,
+    )>,
+    mut orders: Query<&mut MilitaryOrder>,
+    reported: ReportedUnits,
+    mut reports: ResMut<BattleReports>,
+    mut continuation: ResMut<TurnContinuation>,
+    mut commands: Commands,
+) {
     while let Some(stack) = remaining.pop_front() {
-        if owner_cache[stack.dest] == Some(stack.owner) {
-            move_stack(&stack.units, StackMove::Advance, &mut garrisons, world);
-            continue;
-        }
-        if let Some((attackers, defenders, defender)) =
-            try_create_land_battle(&mut garrisons, &stack, &mut owner_cache, world)
-        {
-            return Some(world.access(
-                |ids: Query<&MilitaryUnitId>,
-                 stations: Query<&StationedIn>,
-                 province_ids: Query<&ProvinceId>| {
-                    let id = |unit: Entity| ids.get(unit).ok().copied();
-                    // ResolveConflict initializes the tactical stack from the head
-                    // of the march, before checking which units still have orders.
-                    let retreat_source = stack
-                        .units
-                        .iter()
-                        .find(|&&unit| ids.contains(unit))
-                        .and_then(|&head| stations.get(head).ok())
-                        .map(|station| *province_ids.get(station.0).expect("a province"));
-                    CombatMovesContinuation {
-                        remaining: remaining
-                            .into_iter()
-                            .map(|stack| stack.with_units(id))
-                            .collect(),
-                        retreat_source,
-                        owner_cache,
-                        battle: PendingLandBattle {
-                            province: stack.dest,
-                            attacker_nation: stack.owner,
-                            defender_nation: defender,
-                            attacker_units: attackers.into_iter().filter_map(id).collect(),
-                            defender_units: defenders.into_iter().filter_map(id).collect(),
-                        },
-                        army_battle: None,
-                    }
-                },
-            ));
-        }
-    }
-    finalize_military_units_without_ui(&owner_cache, world);
-    None
-}
+        let destination = provinces[stack.dest];
+        let cached_owner = owners[stack.dest];
+        let (moving, movement) = if cached_owner == Some(stack.owner) {
+            (stack.units, StackMove::Advance)
+        } else {
+            // ResolveConflict prepends each unit still ordered to this target.
+            let attackers: Vec<_> = stack
+                .units
+                .iter()
+                .rev()
+                .copied()
+                .filter(|&unit| {
+                    orders
+                        .get(unit)
+                        .is_ok_and(|order| order.target == Some(destination))
+                })
+                .collect();
+            if attackers.is_empty() {
+                continue;
+            }
+            let defenders: Vec<_> = garrisons[stack.dest]
+                .iter()
+                .rev()
+                .map(|&(_, _, unit)| unit)
+                .collect();
+            let defender = cached_owner.expect("a contested province has an owner");
+            let preempted = !nation_pair_war_stamp_out_of_date(
+                stack.owner,
+                cached_owner,
+                &turn,
+                &diplomacy,
+                &nations,
+            );
+            if !preempted && !defenders.is_empty() {
+                let id = |unit| units.get(unit).ok().map(|(&id, ..)| id);
+                // The tactical stack starts at the head of the original march,
+                // even if that unit no longer has the order to attack.
+                let retreat_source = stack
+                    .units
+                    .iter()
+                    .find_map(|&unit| units.get(unit).ok())
+                    .and_then(|(_, _, _, station)| station)
+                    .map(|station| *province_ids.get(station.0).expect("a province"));
+                *continuation = TurnContinuation::LandBattle(CombatMovesContinuation {
+                    remaining: remaining
+                        .into_iter()
+                        .map(|stack| stack.with_units(id))
+                        .collect(),
+                    retreat_source,
+                    owner_cache: owners,
+                    battle: PendingLandBattle {
+                        province: stack.dest,
+                        attacker_nation: stack.owner,
+                        defender_nation: defender,
+                        attacker_units: attackers.into_iter().filter_map(id).collect(),
+                        defender_units: defenders.into_iter().filter_map(id).collect(),
+                    },
+                    army_battle: None,
+                });
+                return;
+            }
 
-/// The attackers, the defenders and the defending nation of a battle that the
-/// stack runs into. A stack that meets no resistance completes its march.
-fn try_create_land_battle(
-    garrisons: &mut Garrisons,
-    stack: &ArmyStack,
-    owner_cache: &mut ProvinceTable<Option<NationId>>,
-    world: &mut World,
-) -> Option<(Vec<Entity>, Vec<Entity>, NationId)> {
-    let cached_owner = owner_cache[stack.dest];
-    let destination = world.resource::<ProvinceEntities>()[stack.dest];
-    // ResolveConflict prepends each unit to its side's tactical stack.
-    let attackers: Vec<_> = stack
-        .units
-        .iter()
-        .rev()
-        .copied()
-        .filter(|&unit| {
-            world
-                .get::<MilitaryOrder>(unit)
-                .is_some_and(|order| order.target == Some(destination))
-        })
-        .collect();
-    if attackers.is_empty() {
-        return None;
-    }
-    let defenders: Vec<_> = garrisons.0[&destination].iter().rev().copied().collect();
-    let preempted = !nation_pair_war_stamp_out_of_date(
-        stack.owner,
-        cached_owner,
-        world.resource(),
-        world.resource(),
-        world.resource(),
-    );
-    let defender = cached_owner.expect("a contested province has an owner");
-    if !preempted && !defenders.is_empty() {
-        return Some((attackers, defenders, defender));
-    }
-
-    let (outcome, reported_defenders) = if preempted {
-        (LandBattleOutcome::Preempted, defenders)
-    } else {
-        (LandBattleOutcome::UncontestedTakeover, Vec::new())
-    };
-    world.access(
-        |units: ReportedUnits, mut battle_reports: ResMut<BattleReports>| {
+            let outcome = if preempted {
+                LandBattleOutcome::Preempted
+            } else {
+                LandBattleOutcome::UncontestedTakeover
+            };
             append_land_battle_report(
                 outcome,
                 stack.dest,
                 stack.owner,
                 defender,
                 &attackers,
-                &reported_defenders,
+                &defenders,
                 !preempted,
-                &units,
-                &mut battle_reports,
+                &reported,
+                &mut reports,
             );
-        },
-    );
-    if preempted {
-        // Retail records the tactical units but retreats the original march.
-        let source = world.resource::<ProvinceEntities>()[stack.source];
-        move_stack(
-            &stack.units,
-            StackMove::RetreatTo(Some(source)),
-            garrisons,
-            world,
-        );
-    } else {
-        move_stack(&attackers, StackMove::Advance, garrisons, world);
-        owner_cache[stack.dest] = Some(stack.owner);
-    }
-    None
-}
-
-fn move_stack(stack: &[Entity], movement: StackMove, garrisons: &mut Garrisons, world: &mut World) {
-    world.access(
-        |kinds: Query<&MilitaryUnitKind>,
-         stations: Query<&StationedIn>,
-         mut units: Query<&mut MilitaryOrder>,
-         mut commands: Commands| {
-            for &unit in stack {
-                let Some(destination) = march(unit, movement, &mut units, &mut commands) else {
-                    continue;
-                };
-                let origin = stations.get(unit).ok().map(|station| station.0);
-                if matches!(movement, StackMove::Advance) || origin != destination {
-                    garrisons.transfer(unit, origin, destination, &kinds);
-                }
+            if preempted {
+                // Retail reports the tactical units but retreats the whole march.
+                (
+                    stack.units,
+                    StackMove::RetreatTo(Some(provinces[stack.source])),
+                )
+            } else {
+                owners[stack.dest] = Some(stack.owner);
+                (attackers, StackMove::Advance)
             }
-        },
-    );
+        };
+
+        for unit in moving {
+            let Ok(order) = orders.get_mut(unit) else {
+                continue;
+            };
+            let (_, kind, &seniority, station) = units.get(unit).expect("a marching unit");
+            let origin = station.map(|station| station.0);
+            let target = march(unit, order, movement, &mut commands);
+            if matches!(movement, StackMove::RetreatTo(_)) && origin == target {
+                continue;
+            }
+            if let Some(origin) = origin {
+                let &province = province_ids.get(origin).unwrap();
+                garrisons[province].retain(|&(_, _, other)| other != unit);
+            }
+            if let Some(target) = target {
+                let &province = province_ids.get(target).unwrap();
+                let chain = &mut garrisons[province];
+                let category = kind.tactical_category();
+                let at = chain.partition_point(|&(other, ..)| other < category);
+                chain.insert(at, (category, Reverse(seniority), unit));
+            }
+        }
+    }
+    commands.insert_resource(Occupations(owners));
 }
 
-/// Carry out one unit's order. Returns where it stands now, if it still exists.
+/// MoveAll also moves units whose queued destination was cleared in battle.
 fn march(
     unit: Entity,
+    mut order: Mut<MilitaryOrder>,
     movement: StackMove,
-    orders: &mut Query<&mut MilitaryOrder>,
     commands: &mut Commands,
-) -> Option<Option<Entity>> {
-    let mut order = orders.get_mut(unit).ok()?;
+) -> Option<Entity> {
     let destination = match movement {
-        // A battle earlier in this march can clear a queued destination.
-        // MoveAll still calls MoveTo(-1) for such a unit.
         StackMove::Advance => order.target,
         StackMove::RetreatTo(source) => source,
     };
@@ -472,18 +321,7 @@ fn march(
         Some(province) => unit.insert(StationedIn(province)),
         None => unit.remove::<StationedIn>(),
     };
-    Some(destination)
-}
-
-fn normalized_owner_cache(
-    provinces: &ProvinceEntities,
-    owners: &ProvinceOwners,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
-) -> ProvinceTable<Option<NationId>> {
-    ProvinceTable::from_fn(|province| {
-        normalized_province_owner(province, provinces, owners, nations, statuses)
-    })
+    destination
 }
 
 pub(crate) fn normalized_province_owner(
@@ -519,122 +357,161 @@ pub(crate) fn nation_pair_war_stamp_out_of_date(
     diplomacy.relationship_turns[source][target] != Some(turn.economic_turn as i16)
 }
 
-fn finalize_military_units_without_ui(
-    owner_cache: &ProvinceTable<Option<NationId>>,
-    world: &mut World,
+/// FinishArmyMoves removes casualties and detached units before transferring
+/// territory. Every transfer can alter the holdings and missions of both sides.
+fn finish_army_moves(
+    occupations: Res<Occupations>,
+    mut map: ResMut<MapMgr>,
+    provinces: Res<ProvinceEntities>,
+    owners: ProvinceOwners,
+    nations: Res<NationEntities>,
+    statuses: Query<&CountryStatus>,
+    mut units: Query<(Entity, &Strength, Has<StationedIn>, &mut MilitaryOrder)>,
+    mut missions: Query<&mut ArmyAssignment>,
+    mut commands: Commands,
 ) {
-    for tile in world.resource_mut::<MapMgr>().tiles.iter_mut() {
+    for tile in &mut map.tiles[..] {
         tile.per_tile_visited = 0;
     }
-    // FinishArmyMoves frees casualties and detached units before ownership changes.
-    world.access(
-        |mut units: Query<(Entity, &Strength, Has<StationedIn>, &mut MilitaryOrder)>,
-         mut missions: Query<&mut ArmyAssignment>,
-         mut commands: Commands| {
-            let mut lost = Vec::new();
-            for (unit, strength, stationed, mut order) in &mut units {
-                if strength.0 <= 0 || !stationed {
-                    lost.push(unit);
-                } else if !matches!(
-                    order.code,
-                    MilitaryOrderCode::Sleep | MilitaryOrderCode::Idle
-                ) {
-                    order.code = MilitaryOrderCode::Idle;
+    let mut lost = Vec::new();
+    for (unit, strength, stationed, mut order) in &mut units {
+        if strength.0 <= 0 || !stationed {
+            lost.push(unit);
+        } else if !matches!(
+            order.code,
+            MilitaryOrderCode::Sleep | MilitaryOrderCode::Idle
+        ) {
+            order.code = MilitaryOrderCode::Idle;
+        }
+    }
+    disband(&lost, &mut missions, &mut commands);
+    for province in ProvinceId::all() {
+        let Some(current) = provinces.read(province, &owners).0 else {
+            continue;
+        };
+        let Some(new_owner) = occupations.0[province] else {
+            continue;
+        };
+        if new_owner == current
+            || matches!(
+                *nations.read(current, &statuses),
+                CountryStatus::ColonyOf(master) if master == new_owner
+            )
+        {
+            continue;
+        }
+        commands.trigger(ChangeProvinceOwner {
+            province,
+            new_owner,
+        });
+    }
+    commands.remove_resource::<Occupations>();
+}
+
+/// EndTacticalBattle records casualties before redistributing survivors.
+/// The next march will rebuild its garrisons after the despawns have applied.
+pub(crate) fn resolve_land_battle(
+    In((attacker_won, destroyed)): In<(bool, Vec<Entity>)>,
+    mut continuation: ResMut<TurnContinuation>,
+    ids: Query<(Entity, &MilitaryUnitId)>,
+    mut reports: ResMut<BattleReports>,
+    mut experience: ParamSet<(ReportedUnits, Query<(&Strength, &mut Experience)>)>,
+    provinces: Res<ProvinceEntities>,
+    map: Res<MapMgr>,
+    mut rng: ResMut<SimulationRng>,
+    mut units: Query<(
+        &Owner,
+        &MilitaryUnitKind,
+        &Strength,
+        &mut MilitaryOrder,
+        Option<&mut RetailUnitFields>,
+    )>,
+    mut missions: Query<&mut ArmyAssignment>,
+    mut commands: Commands,
+) {
+    let TurnContinuation::LandBattle(saved) = &mut *continuation else {
+        unreachable!("settlement requires a land battle");
+    };
+    let battle = &saved.battle;
+    let ids = units_by_id(&ids);
+    let entities = |units: &[MilitaryUnitId]| -> Vec<Entity> {
+        units.iter().filter_map(|id| ids.get(id).copied()).collect()
+    };
+    let attackers = entities(&battle.attacker_units);
+    let defenders = entities(&battle.defender_units);
+    append_land_battle_report(
+        LandBattleOutcome::Fought,
+        battle.province,
+        battle.attacker_nation,
+        battle.defender_nation,
+        &attackers,
+        &defenders,
+        attacker_won,
+        &experience.p0(),
+        &mut reports,
+    );
+
+    let (winners, losers, movement) = if attacker_won {
+        if let Some(&head) = defenders.first() {
+            let (&Owner(owner), ..) = units.get(head).expect("a defender is a unit");
+            let mut candidates = map.provinces[battle.province]
+                .adjacency
+                .iter()
+                .copied()
+                .filter(|&province| saved.owner_cache[province] == Some(owner))
+                .take(12);
+            let count = candidates.clone().count();
+            // The whole defending stack shares one draw, including militia.
+            let retreat = (count > 0).then(|| {
+                let index = rng.next_crt_rand() as usize % count;
+                provinces[candidates.nth(index).unwrap()]
+            });
+            for &unit in &defenders {
+                let (_, kind, strength, mut order, retail) = units.get_mut(unit).unwrap();
+                if let Some(chosen) = retreat
+                    && !kind.is_militia_category()
+                {
+                    order.set_if_neq(MilitaryOrder::default());
+                    commands.entity(unit).insert(StationedIn(chosen));
+                } else if retreat.is_some() || strength.0 != 0 {
+                    // Vaporize detaches the unit and clears both paths. It
+                    // remains on the report until FinishArmyMoves.
+                    let code = if retreat.is_some() {
+                        MilitaryOrderCode::Idle
+                    } else {
+                        order.code
+                    };
+                    order.set_if_neq(MilitaryOrder::new(code));
+                    commands.entity(unit).remove::<StationedIn>();
+                    if let Some(mut retail) = retail {
+                        retail.clear_paths();
+                    }
+                    release_from_army_missions(&[unit], &mut missions);
                 }
             }
-            disband(&lost, &mut missions, &mut commands);
-        },
-    );
-    apply_ownership_changes(owner_cache, world);
-}
-
-fn apply_ownership_changes(owner_cache: &ProvinceTable<Option<NationId>>, world: &mut World) {
-    for province in ProvinceId::all() {
-        let entity = world.resource::<ProvinceEntities>()[province];
-        let Some(&ProvinceOwner(Some(current))) = world.get(entity) else {
-            continue;
-        };
-        let Some(new_owner) = owner_cache[province] else {
-            continue;
-        };
-        if new_owner == current {
-            continue;
         }
-        if matches!(
-            *world.nation::<CountryStatus>(current),
-            CountryStatus::ColonyOf(master) if master == new_owner
-        ) {
-            continue;
-        }
-        change_province_owner(province, new_owner, world);
-    }
-}
-
-fn redistribute_losers(
-    defenders: &[Entity],
-    battle_site: ProvinceId,
-    owner_cache: &ProvinceTable<Option<NationId>>,
-    map: &MapMgr,
-    provinces: &ProvinceEntities,
-    rng: &mut SimulationRng,
-    units: &mut Query<(&Owner, &MilitaryUnitKind, &Strength, &mut MilitaryOrder)>,
-    retail: &mut Query<&mut RetailUnitFields>,
-    missions: &mut Query<&mut ArmyAssignment>,
-    commands: &mut Commands,
-) {
-    let Some(&head) = defenders.first() else {
-        return;
+        saved.owner_cache[battle.province] = Some(battle.attacker_nation);
+        (&attackers, &defenders, StackMove::Advance)
+    } else {
+        let source = saved.retreat_source.map(|source| provinces[source]);
+        (&defenders, &attackers, StackMove::RetreatTo(source))
     };
-    let owner = units.get(head).expect("defenders are units").0.0;
-    let mut candidates = [ProvinceId::new(0); 12];
-    let mut count = 0_i32;
-    for &adjacent in &map.provinces[battle_site].adjacency {
-        if owner_cache[adjacent] == Some(owner) {
-            candidates[count as usize] = adjacent;
-            count += 1;
-            if count == 12 {
-                break;
+    for &unit in &attackers {
+        if let Ok((_, _, _, order, _)) = units.get_mut(unit) {
+            march(unit, order, movement, &mut commands);
+        }
+    }
+    let mut survivors = experience.p1();
+    for (stack, amount) in [(winners, EXPERIENCE_WINNER), (losers, EXPERIENCE_LOSER)] {
+        for &unit in stack {
+            if let Ok((strength, mut experience)) = survivors.get_mut(unit)
+                && strength.0 > 0
+            {
+                experience.0 = (experience.0 + amount).min(EXPERIENCE_CAP);
             }
         }
     }
-    let chosen = (count > 0).then(|| provinces[candidates[(rng.next_crt_rand() % count) as usize]]);
-    for &unit in defenders {
-        let (_, kind, strength, mut order) = units.get_mut(unit).expect("defenders are units");
-        if let Some(chosen) = chosen
-            && !kind.is_militia_category()
-        {
-            order.set_if_neq(MilitaryOrder::default());
-            commands.entity(unit).insert(StationedIn(chosen));
-        } else if chosen.is_some() || strength.0 != 0 {
-            // Vaporize detaches the unit and clears both paths. Its stack
-            // and battle report still refer to it until FinishArmyMoves.
-            let code = if chosen.is_some() {
-                MilitaryOrderCode::Idle
-            } else {
-                order.code
-            };
-            order.set_if_neq(MilitaryOrder::new(code));
-            commands.entity(unit).remove::<StationedIn>();
-            if let Ok(mut retail) = retail.get_mut(unit) {
-                retail.clear_paths();
-            }
-            release_from_army_missions(&[unit], missions);
-        }
-    }
-}
-
-fn grow_stack_experience(
-    stack: &[Entity],
-    amount: i16,
-    units: &mut Query<(&Strength, &mut Experience)>,
-) {
-    for &unit in stack {
-        if let Ok((strength, mut experience)) = units.get_mut(unit)
-            && strength.0 > 0
-        {
-            experience.0 = (experience.0 + amount).min(EXPERIENCE_CAP);
-        }
-    }
+    disband(&destroyed, &mut missions, &mut commands);
 }
 
 fn sort_stacks_descending(stacks: &mut [ArmyStack], rng: &mut SimulationRng) {
@@ -714,15 +591,8 @@ mod tests {
         let id = push_unit(&mut state, 0, 1, MilitaryUnitKind::Regulars, Some(2));
         let order = state.military_units[&id].order;
         let world = &mut state.start();
-        let owners = world.access(
-            |provinces: Res<ProvinceEntities>,
-             owners: ProvinceOwners,
-             nations: Res<NationEntities>,
-             statuses: Query<&CountryStatus>| {
-                normalized_owner_cache(&provinces, &owners, &nations, &statuses)
-            },
-        );
-        finalize_military_units_without_ui(&owners, world);
+        world.insert_resource(Occupations(ProvinceTable::default()));
+        world.run_system_cached(finish_army_moves).unwrap();
         assert_eq!(
             unit_records(world)[&id].order,
             MilitaryOrderRecord {
@@ -741,7 +611,9 @@ mod tests {
         let mirrors = [None, Some(ProvinceId::new(2)), None];
         state.military_units[&id].order.target_mirrors = mirrors;
         let world = &mut state.start();
-        assert_eq!(do_combat_moves(world), None);
+        world.run_schedule(RetailStep::CombatMoves);
+        assert!(pending_land_battle(world.resource()).is_none());
+        assert!(!world.contains_resource::<Occupations>());
         let unit = &unit_records(world)[&id];
         assert_eq!(unit.stationed_province, Some(ProvinceId::new(2)));
         assert_eq!(unit.order.code, MilitaryOrderCode::Idle);
@@ -768,16 +640,19 @@ mod tests {
                 seed_war(&mut state);
             }
             let world = &mut state.start();
+            world.run_schedule(RetailStep::CombatMoves);
             let outcome = if at_war {
-                let mut pending = do_combat_moves(world).expect("contested battle");
-                assert_eq!(pending.battle.attacker_units, [first, later]);
-                resolve_land_battle(&mut pending, false, world);
-                assert!(resume_combat_moves(pending, world).is_none());
+                let pending = pending_land_battle(world.resource()).expect("contested battle");
+                assert_eq!(pending.attacker_units, [first, later]);
+                world
+                    .run_system_cached_with(resolve_land_battle, (false, Vec::new()))
+                    .unwrap();
+                world.run_schedule(RetailStep::CombatMoves);
                 LandBattleOutcome::Fought
             } else {
-                assert!(do_combat_moves(world).is_none());
                 LandBattleOutcome::Preempted
             };
+            assert!(pending_land_battle(world.resource()).is_none());
             assert_eq!(
                 world.resource::<BattleReports>()[0].kind,
                 BattleReportKind::Land(ProvinceId::new(2), outcome)
@@ -801,28 +676,14 @@ mod tests {
         let first = push_unit(&mut state, 0, 1, MilitaryUnitKind::Regulars, Some(2));
         let later = push_unit(&mut state, 0, 3, MilitaryUnitKind::Hussars, Some(2));
         let world = &mut state.start();
-        let owners = world.access(
-            |provinces: Res<ProvinceEntities>,
-             owners: ProvinceOwners,
-             nations: Res<NationEntities>,
-             statuses: Query<&CountryStatus>| {
-                normalized_owner_cache(&provinces, &owners, &nations, &statuses)
-            },
-        );
-        assert!(
-            {
-                let garrisons = world.access(Garrisons::new);
-                let stacks = world.access(
-                        |provinces: Res<ProvinceEntities>, province_ids: Query<&ProvinceId>, mut rng: ResMut<SimulationRng>, nations: Res<NationEntities>, eligible: Query<&DiplomacyEligible>, kinds: Query<&MilitaryUnitKind>, mut units: Query<(&Owner, &mut MilitaryOrder, &mut Strength)>| {
-                            form_stacks(&garrisons, &provinces, &province_ids, &mut rng, &nations, &eligible, &kinds, &mut units)
-                        },
-                    );
-                let changed = entity(later, world);
-                *world.get_mut::<MilitaryOrder>(changed).unwrap() = MilitaryOrder::default();
-                resolve_next_move(garrisons, stacks.into(), owners, world)
-            }
-            .is_none()
-        );
+        let stacks = world.run_system_cached(form_stacks).unwrap();
+        let changed = entity(later, world);
+        *world.get_mut::<MilitaryOrder>(changed).unwrap() = MilitaryOrder::default();
+        world
+            .run_system_cached_with(advance_stacks, stacks)
+            .unwrap();
+        world.run_system_cached(finish_army_moves).unwrap();
+        assert!(pending_land_battle(world.resource()).is_none());
         let report = &world.resource::<BattleReports>()[0].sides[BattleReportSideSlot::Left];
         assert_eq!(report.children.len(), 1);
         assert_eq!(
@@ -848,45 +709,31 @@ mod tests {
             let regulars = push_unit(&mut state, 1, 4, MilitaryUnitKind::Regulars, Some(7));
             let militia = push_unit(&mut state, 1, 4, MilitaryUnitKind::Militia, Some(7));
             let site = ProvinceId::new(4);
-            let world = &mut state.start();
-            let owners = world.access(
-                |provinces: Res<ProvinceEntities>,
-                 owners: ProvinceOwners,
-                 nations: Res<NationEntities>,
-                 statuses: Query<&CountryStatus>| {
-                    normalized_owner_cache(&provinces, &owners, &nations, &statuses)
+            state
+                .nations
+                .major_mut(MajorNationId::new(1))
+                .common
+                .owned_regions
+                .0
+                .push(site);
+            let attacker = push_unit(&mut state, 0, 1, MilitaryUnitKind::Hussars, Some(4));
+            state.continuation = TurnContinuation::LandBattle(CombatMovesContinuation {
+                remaining: VecDeque::new(),
+                retreat_source: Some(ProvinceId::new(1)),
+                owner_cache: ProvinceTable::from_fn(|province| state.provinces[province].owner),
+                battle: PendingLandBattle {
+                    province: site,
+                    attacker_nation: NationId::new(0),
+                    defender_nation: NationId::new(1),
+                    attacker_units: vec![attacker],
+                    defender_units: vec![militia, regulars],
                 },
-            );
-            {
-                let defenders = [militia, regulars].map(|unit| entity(unit, world));
-                world.access(
-                    |map: Res<MapMgr>,
-                     provinces: Res<ProvinceEntities>,
-                     mut rng: ResMut<SimulationRng>,
-                     mut units: Query<(
-                        &Owner,
-                        &MilitaryUnitKind,
-                        &Strength,
-                        &mut MilitaryOrder,
-                    )>,
-                     mut retail: Query<&mut RetailUnitFields>,
-                     mut missions: Query<&mut ArmyAssignment>,
-                     mut commands: Commands| {
-                        redistribute_losers(
-                            &defenders,
-                            site,
-                            &owners,
-                            &map,
-                            &provinces,
-                            &mut rng,
-                            &mut units,
-                            &mut retail,
-                            &mut missions,
-                            &mut commands,
-                        );
-                    },
-                );
-            };
+                army_battle: None,
+            });
+            let world = &mut state.start();
+            world
+                .run_system_cached_with(resolve_land_battle, (true, Vec::new()))
+                .unwrap();
 
             let order = if escape {
                 MilitaryOrderCode::Idle
@@ -911,10 +758,31 @@ mod tests {
                 world.resource_mut::<SimulationRng>().next_crt_rand(),
                 if escape { 25789 } else { 15256 }
             );
-            finalize_military_units_without_ui(&owners, world);
+            world.run_schedule(RetailStep::CombatMoves);
             assert_eq!(unit_records(world).contains_key(&regulars), escape);
             assert!(!unit_records(world).contains_key(&militia));
         }
+    }
+
+    #[test]
+    fn later_attack_meets_reinforcements_in_arrival_order() {
+        let mut state = game_state();
+        state.turn.economic_turn = 3;
+        seed_province(&mut state, 1, 0, &[2]);
+        seed_province(&mut state, 2, 0, &[1, 3]);
+        seed_province(&mut state, 3, 1, &[2]);
+        seed_war(&mut state);
+        // The cavalry moves first. The home unit was raised last, so sorting
+        // the defenders by seniority again would put it behind both arrivals.
+        let first = push_unit(&mut state, 0, 1, MilitaryUnitKind::Hussars, Some(2));
+        let second = push_unit(&mut state, 0, 1, MilitaryUnitKind::Hussars, Some(2));
+        let home = push_unit(&mut state, 0, 2, MilitaryUnitKind::Hussars, None);
+        let enemy = push_unit(&mut state, 1, 3, MilitaryUnitKind::Regulars, Some(2));
+        let world = &mut state.start();
+        world.run_schedule(RetailStep::CombatMoves);
+        let battle = pending_land_battle(world.resource()).expect("the infantry attacks");
+        assert_eq!(battle.defender_units, [home, first, second]);
+        assert_eq!(battle.attacker_units, [enemy]);
     }
 
     #[test]
@@ -930,12 +798,11 @@ mod tests {
         state.diplomacy.relationships[NationId::new(1)][NationId::new(0)] =
             DiplomaticRelationship::War;
         let world = &mut state.start();
-        let battle = do_combat_moves(world)
-            .expect("hostile move creates a battle")
-            .battle;
+        world.run_schedule(RetailStep::CombatMoves);
+        let battle = pending_land_battle(world.resource()).expect("hostile move creates a battle");
         assert_eq!(
             battle,
-            PendingLandBattle {
+            &PendingLandBattle {
                 province: ProvinceId::new(2),
                 attacker_nation: NationId::new(0),
                 defender_nation: NationId::new(1),
@@ -955,7 +822,7 @@ mod tests {
             unit_records(world)[1].stationed_province,
             Some(ProvinceId::new(2))
         );
-        assert!(pending_land_battle(world.resource()).is_none());
+        assert!(!world.contains_resource::<Occupations>());
         assert!(
             world.resource::<BattleReports>().is_empty(),
             "land-battle records are written in ApplyPostBattleStackOutcome, not CreateTacticalBattle"
@@ -1112,10 +979,15 @@ mod tests {
 
         let encoded =
             serde_json::to_vec(&GameSnapshot::capture(world)).expect("serialize remaining stacks");
-        let _state: GameSnapshot = serde_json::from_slice(&encoded).expect("deserialize");
-        let continuation = take_land_battle_continuation(&mut world.resource_mut());
-        assert_eq!(continuation.remaining.len(), 1);
-        resume_after_land_battle(continuation, world);
+        let saved: GameSnapshot = serde_json::from_slice(&encoded).expect("deserialize");
+        let TurnContinuation::LandBattle(moves) = &saved.continuation else {
+            panic!("saved battle")
+        };
+        assert_eq!(moves.remaining.len(), 1);
+        let rng = saved.rng;
+        let world = &mut saved.start();
+        world.run_schedule(RetailStep::CombatMoves);
+        assert_eq!(*world.resource::<SimulationRng>(), rng);
         let second = pending_land_battle(world.resource())
             .cloned()
             .expect("remaining hostile stack creates a second battle");
@@ -1191,9 +1063,9 @@ mod tests {
             Some(ProvinceId::new(3))
         );
 
-        let continuation = take_land_battle_continuation(&mut world.resource_mut());
+        world.run_schedule(RetailStep::CombatMoves);
         assert!(
-            resume_combat_moves(continuation, world).is_none(),
+            pending_land_battle(world.resource()).is_none(),
             "remaining uncontested stack should finish combat moves"
         );
         assert_eq!(
@@ -1217,8 +1089,9 @@ mod tests {
             advance_turn(OPTIONS, world),
             imperialism_model::TurnStop::LandBattle
         );
-        let mut continuation = take_land_battle_continuation(&mut world.resource_mut());
-        resolve_land_battle(&mut continuation, true, world);
+        world
+            .run_system_cached_with(resolve_land_battle, (true, Vec::new()))
+            .unwrap();
         assert_eq!(unit_records(world).keys().next().copied(), Some(attacker));
         assert_eq!(
             unit_records(world)[0].stationed_province,
@@ -1233,7 +1106,8 @@ mod tests {
             Some(ProvinceId::new(3))
         );
 
-        assert!(resume_combat_moves(continuation, world).is_none());
+        world.run_schedule(RetailStep::CombatMoves);
+        assert!(pending_land_battle(world.resource()).is_none());
         assert_eq!(
             unit_records(world).keys().copied().collect::<Vec<_>>(),
             [attacker, mover]
@@ -1377,8 +1251,7 @@ mod tests {
             world,
         );
 
-        let continuation = take_land_battle_continuation(&mut world.resource_mut());
-        resume_after_land_battle(continuation, world);
+        world.run_schedule(RetailStep::CombatMoves);
         let second = pending_land_battle(world.resource())
             .cloned()
             .expect("remaining hostile stack creates a second battle");

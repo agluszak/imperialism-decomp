@@ -275,7 +275,7 @@ fn minor_home_garrison_preserves_the_base_state_and_marks_the_capital() {
     state.nations.minors[&minor].common.home_tile.0 = Some(tile);
     state.map.scenario_tag = "+".to_owned(); // Bonus Regulars apply to majors only.
     let world = &mut state.start();
-    grant_minor_starting_units(world);
+    world.run_system_cached(grant_minor_starting_units).unwrap();
     let state = GameSnapshot::capture(world);
 
     use MilitaryUnitKind::{Artillery, Minutemen, Regulars};

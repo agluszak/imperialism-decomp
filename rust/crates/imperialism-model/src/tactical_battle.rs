@@ -11,7 +11,6 @@ use crate::components::{Experience, Strength};
 use crate::military::{ActionClassScores, TACTICAL_COMPOSITION};
 use crate::tactical_movement::{MoveMap, fixed_grid};
 use crate::tactical_tables::*;
-use crate::turn_flow::TurnContinuation;
 use crate::*;
 use bevy_ecs::prelude::*;
 use enum_map::{Enum, EnumMap};

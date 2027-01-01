@@ -23,6 +23,7 @@ impl Plugin for SimulationPlugin {
         #[cfg(any(test, feature = "oracle"))]
         register_retail_steps(app);
         app.add_observer(crate::civilian_work::name_town)
+            .add_observer(crate::tactical_battle::start_army_battle)
             .add_observer(
                 crate::turn_tail::notify_nation_eliminated
                     .pipe(crate::turn_tail::remove_major_nation),
@@ -32,6 +33,11 @@ impl Plugin for SimulationPlugin {
             .add_observer(crate::military_phase::issue_orders)
             .add_observer(crate::military_phase::order_army)
             .add_observer(crate::navy_orders::execution::order_navy);
+        crate::technology::register(app);
+        crate::territory::register(app);
+        crate::civilian_phase::observe_commands(app.world_mut());
+        crate::recruitment::observe_commands(app.world_mut());
+        crate::military::observe_commands(app.world_mut());
         crate::army::observe_commands(app.world_mut());
         crate::navy::observe_commands(app.world_mut());
         crate::player::observe_commands(app.world_mut());
@@ -49,6 +55,8 @@ pub enum RetailStep {
     MilitaryCleanup,
     City,
     Elimination,
+    CombatMoves,
+    HomeCitySetup,
     ReturnToMap,
     AdvisoryMissions,
     ArmyMovement,
@@ -73,6 +81,8 @@ fn register_retail_steps(app: &mut App) {
             crate::military_cleanup::military_cleanup_phase(),
         )
         .add_systems(City, crate::city_transport_phase::city_phase())
+        .add_systems(HomeCitySetup, crate::recruitment::home_city_setup)
+        .add_systems(CombatMoves, crate::combat_moves::combat_moves_phase())
         .add_systems(Elimination, crate::turn_tail::elimination_phase())
         .add_systems(ReturnToMap, crate::turn_tail::return_to_map_phase())
         .add_systems(

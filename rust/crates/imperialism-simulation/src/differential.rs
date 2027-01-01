@@ -2,9 +2,6 @@
 //!
 //! Production runs the turn through `advance_turn` and `answer`.
 
-use crate::combat_moves::{
-    do_combat_moves, enter_land_battle, resume_combat_moves, take_land_battle_continuation,
-};
 use crate::diplomacy_phase::scores::{
     army_ratio_with_secondary, navy_ratio_with_secondary, peace_threat,
 };
@@ -13,16 +10,15 @@ use crate::military_cleanup::{
 };
 use crate::navy_orders::player::coastal_tile_score;
 use crate::navy_orders::zone_hop_distances_from;
-use crate::tactical_battle::{army_battle_differential_snapshot, start_army_battle};
+use crate::tactical_battle::army_battle_differential_snapshot;
 use crate::{FightingShips, FightingUnits, NationAccess, ProvinceOwners, WorldAccess};
 use bevy_ecs::prelude::{Query, Res, ResMut, World};
 use imperialism_model::{
-    ArmyAction, ArmyActionRejection, CombatMovesContinuation, CountryStatus, DeployedUnits,
-    DiplomacyState, Experience, FleetMembers, FleetRoster, Fortification, Holdings, HomeTile,
-    JoinsOrder, MajorNationId, MapMgr, MilitaryUnitId, NationEntities, OceanZoneId, Owner,
-    PhaseCode, Production, ProvinceEntities, ProvinceId, SeaZone, ShipId, ShipType, SimulationRng,
-    Stockpile, Strength, TacticalHex, TaskForceId, TechnologyState, TurnContinuation, TurnState,
-    Workforce,
+    ArmyAction, ArmyActionRejection, CombatMovesContinuation, CountryStatus, DiplomacyState,
+    Experience, FleetMembers, FleetRoster, Holdings, JoinsOrder, MajorNationId, MapMgr,
+    MilitaryUnitId, NationEntities, OceanZoneId, Owner, PhaseCode, Production, ProvinceEntities,
+    ProvinceId, SeaZone, ShipId, ShipType, SimulationRng, Stockpile, Strength, TacticalHex,
+    TaskForceId, TechnologyState, TurnContinuation, TurnState, Workforce,
 };
 use serde::{Deserialize, Serialize};
 
@@ -184,36 +180,18 @@ pub fn combat_moves(
     world: &mut World,
     continuation: Option<CombatMovesContinuation>,
 ) -> Option<CombatMovesContinuation> {
-    let next = match continuation {
-        Some(previous) => resume_combat_moves(previous, world),
-        None => do_combat_moves(world),
-    }?;
-    enter_land_battle(next, &mut world.resource_mut());
-    world.access(
-        |turn: Res<TurnState>,
-         map: Res<MapMgr>,
-         provinces: Res<ProvinceEntities>,
-         forts: Query<&Fortification>,
-         mut rng: ResMut<SimulationRng>,
-         nations: Res<NationEntities>,
-         homes: Query<&HomeTile>,
-         units: DeployedUnits,
-         mut continuation: ResMut<TurnContinuation>| {
-            start_army_battle(
-                false,
-                &turn,
-                &map,
-                &provinces,
-                &forts,
-                &mut rng,
-                &nations,
-                &homes,
-                &units,
-                &mut continuation,
-            );
-        },
-    );
-    Some(take_land_battle_continuation(&mut world.resource_mut()))
+    if let Some(previous) = continuation {
+        *world.resource_mut::<TurnContinuation>() = TurnContinuation::LandBattle(previous);
+    }
+    world.run_schedule(crate::RetailStep::CombatMoves);
+    crate::pending_land_battle(world.resource())?;
+    world.trigger(crate::tactical_battle::StartArmyBattle { interactive: false });
+    let TurnContinuation::LandBattle(started) =
+        std::mem::take(&mut *world.resource_mut::<TurnContinuation>())
+    else {
+        unreachable!("StartBattle keeps the current march");
+    };
+    Some(started)
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

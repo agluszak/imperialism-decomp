@@ -1,14 +1,9 @@
 //! Native transition differentials for technology advances.
 
 use super::{NationCase, NewspaperCase};
-use bevy_ecs::prelude::{Query, Res, ResMut};
-use imperialism_model::{
-    CountryStatus, DiplomacyEligible, GameData, NationEntities, PendingWorkState, TechnologyState,
-    Treasury, TurnState,
-};
-use imperialism_simulation::{
-    WorldAccess, acknowledge_technology_unlock, construct_newspaper_pages,
-};
+use bevy_ecs::system::RunSystemOnce;
+use imperialism_model::GameData;
+use imperialism_simulation::{FinishResearch, construct_newspaper_pages};
 
 native!(
     [
@@ -16,39 +11,26 @@ native!(
         check_technology_advances_ai_purchase
     ],
     |world, (): ()| {
-        world.access(
-            |turn: Res<TurnState>,
-             mut technology: ResMut<TechnologyState>,
-             nations: Res<NationEntities>,
-             statuses: Query<&CountryStatus>,
-             mut treasuries: Query<&mut Treasury>,
-             eligible: Query<&DiplomacyEligible>,
-             mut pending: ResMut<PendingWorkState>| {
-                imperialism_simulation::check_technology_advances(
-                    &turn,
-                    &mut technology,
-                    &nations,
-                    &statuses,
-                    &mut treasuries,
-                    &eligible,
-                    &mut pending,
-                )
-            },
-        );
+        world
+            .run_system_once(imperialism_simulation::check_technology_advances)
+            .unwrap();
     }
 );
 
 native!(
     technology_naval_capability_upgrade,
     |world, case: NationCase| {
-        acknowledge_technology_unlock(case.nation, world);
+        let first = FinishResearch::first(case.nation, world.resource()).unwrap();
+        world.trigger(first);
+        world.flush();
     }
 );
 
 native!(
     technology_naval_capability_sequence,
     |world, case: NationCase| {
-        while acknowledge_technology_unlock(case.nation, world).is_some() {}
+        world.trigger(FinishResearch::All(case.nation));
+        world.flush();
     }
 );
 

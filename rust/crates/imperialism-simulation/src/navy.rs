@@ -13,15 +13,18 @@ use bevy_ecs::system::SystemParam;
 pub use commands::{RenameShip, SelectToolbarClass, SetAggression, ToggleShip};
 use imperialism_model::{
     AdmiralId, Defeated, Experience, Flagship, FleetMembers, FleetRoster, JoinsOrder, Leads, LedBy,
-    MemberOf, NAVY_DESCRIPTORS, NationId, NavalAggression, ObjectIdAllocator, OceanZoneId,
-    OrderMarker, Owner, SeaZone, ShipId, ShipSelection, ShipType, Strength, TaskForceId,
-    TaskForceOrder, TaskForceTarget, finest,
+    MemberOf, NAVY_DESCRIPTORS, NationId, NavalAggression, NavyAssignment, ObjectIdAllocator,
+    OceanZoneId, OrderMarker, Owner, SeaZone, ShipId, ShipSelection, ShipType, Strength,
+    TaskForceId, TaskForceOrder, TaskForceTarget, finest,
 };
 
 pub(crate) fn observe_commands(world: &mut World) {
     commands::observe(world);
     world.add_observer(assign_ships);
     world.add_observer(elect_flagship);
+    world.add_observer(forget_ship);
+    world.add_observer(retire_ship);
+    world.add_observer(reassign_admiral);
     world.add_observer(crate::navy_orders::roster::assemble_task_force);
     world.add_observer(crate::navy_orders::roster::retire_task_force);
     world.add_observer(crate::navy_orders::player::remove_task_force_marker);
@@ -166,43 +169,86 @@ pub(crate) fn award_experience(
     }
 }
 
-/// Take a ship out of its force and leave its admiral ashore.
+/// Both battle losses and obsolete hulls leave the roster and their mission.
+/// Relationships detach the admiral and remove the ship from its task force.
+fn forget_ship(
+    removed: On<Despawn<ShipId>>,
+    roster: Option<ResMut<FleetRoster>>,
+    ships: Query<(&ShipId, Option<&MemberOf>)>,
+    flagships: Query<&Flagship>,
+    mut missions: Query<&mut NavyAssignment>,
+    mut commands: Commands,
+) {
+    // When unloading a game the whole fleet has already left the roster.
+    let Some(mut roster) = roster else { return };
+    let ship = removed.entity;
+    let (id, member) = ships.get(ship).unwrap();
+    roster.ships.shift_remove(id);
+    if let Some(MemberOf(force)) = member
+        && flagships.get(*force) == Ok(&Flagship(Some(ship)))
+    {
+        commands.trigger(ElectFlagship { entity: *force });
+    }
+    for mut navy in &mut missions {
+        if navy.ships.contains_key(&ship) || navy.selected_ship == Some(ship) {
+            navy.ships.shift_remove(&ship);
+            navy.selected_ship = navy.selected_ship.filter(|&selected| selected != ship);
+        }
+    }
+}
+
 pub(crate) fn remove_ship(ship: Entity, world: &mut World) {
-    detach_ship(ship, world);
-    let id = *world.get::<ShipId>(ship).expect("the ship exists");
-    world.resource_mut::<FleetRoster>().ships.shift_remove(&id);
     world.despawn(ship);
+    world.flush();
+}
+
+/// Only the admiral of a ship retired by an advance gets a new posting.
+#[derive(EntityEvent)]
+pub(crate) struct RetireShip {
+    pub entity: Entity,
+}
+
+fn retire_ship(retired: On<RetireShip>, leaders: Query<&LedBy>, mut commands: Commands) {
+    commands.entity(retired.entity).despawn();
+    if let Ok(led_by) = leaders.get(retired.entity)
+        && let Some(entity) = led_by.iter().next()
+    {
+        commands.trigger(ReassignAdmiral { entity });
+    }
+}
+
+#[derive(EntityEvent)]
+struct ReassignAdmiral {
+    entity: Entity,
 }
 
 /// Move an admiral to the nation's finest ship without one. The admiral retires
 /// when there is no such ship.
-pub(crate) fn reassign_admiral(admiral: Entity, world: &mut World) {
-    let nation = *world.get::<Owner>(admiral).expect("the admiral exists");
-    let replacement = world.access(
-        |roster: Res<FleetRoster>,
-         free: Query<&Owner, (With<ShipId>, Without<LedBy>)>,
-         forces: Query<&MemberOf>,
-         finest: Finest| {
-            roster
-                .ships()
-                .rev()
-                .filter(|&ship| free.get(ship) == Ok(&nation))
-                .max_by_key(|&ship| finest.flagship_rank(ship))
-                .map(|ship| (ship, forces.get(ship).ok().map(MemberOf::get)))
-        },
-    );
-    let Some((ship, force)) = replacement else {
-        let id = *world.get::<AdmiralId>(admiral).expect("the admiral exists");
-        world
-            .resource_mut::<FleetRoster>()
-            .admirals
-            .shift_remove(&id);
-        world.despawn(admiral);
-        return;
-    };
-    world.entity_mut(admiral).insert(Leads(ship));
-    if let Some(force) = force {
-        world.trigger(ElectFlagship { entity: force });
+fn reassign_admiral(
+    order: On<ReassignAdmiral>,
+    admirals: Query<(&AdmiralId, &Owner)>,
+    mut roster: ResMut<FleetRoster>,
+    free: Query<&Owner, (With<ShipId>, Without<LedBy>)>,
+    forces: Query<&MemberOf>,
+    finest: Finest,
+    mut commands: Commands,
+) {
+    let (id, nation) = admirals.get(order.entity).unwrap();
+    let replacement = roster
+        .ships()
+        .rev()
+        .filter(|&ship| free.get(ship) == Ok(nation))
+        .max_by_key(|&ship| finest.flagship_rank(ship));
+    if let Some(ship) = replacement {
+        commands.entity(order.entity).insert(Leads(ship));
+        if let Ok(force) = forces.get(ship) {
+            commands.trigger(ElectFlagship {
+                entity: force.get(),
+            });
+        }
+    } else {
+        roster.admirals.shift_remove(id);
+        commands.entity(order.entity).despawn();
     }
 }
 
@@ -313,6 +359,7 @@ pub(crate) fn assign_ship(ship: Entity, entity: Entity, world: &mut World) {
 }
 
 /// Take a ship out of its force, which elects another flagship if it has to.
+#[cfg(test)]
 pub(crate) fn detach_ship(ship: Entity, world: &mut World) {
     let Some(MemberOf(force)) = world.entity_mut(ship).take::<MemberOf>() else {
         return;
@@ -478,6 +525,37 @@ mod tests {
     }
 
     #[test]
+    fn obsolete_ships_release_their_admiral_before_survivors_share_experience() {
+        let mut game = game_state();
+        let mut old = ship(ShipType::ShipOfTheLine);
+        old.experience = 275;
+        let mut newest = ship(ShipType::ShipOfTheLine);
+        newest.experience = 350;
+        game.navy = NavyRecord::from_parts(
+            [
+                (FRIGATE, ship(ShipType::Frigate)),
+                (LINER, old),
+                (SPARE, newest),
+            ],
+            [admiral(SPARE)],
+            [(FIRST, force([FRIGATE, LINER, SPARE]))],
+        )
+        .unwrap();
+        let mut world = game.start();
+        // The admiral can move from SPARE to LINER, then to the last ship.
+        world.trigger(crate::technology::FinishResearch::One(
+            MajorNationId::new(0),
+            Technology::SteelArmorPlate,
+        ));
+        world.flush();
+        let navy = NavyRecord::capture(&world);
+        assert_eq!(navy.ships().len(), 1);
+        assert_eq!(navy.admirals().next().unwrap().1.ship, Some(FRIGATE));
+        assert_eq!(navy[FIRST].flagship, Some(FRIGATE));
+        assert_eq!(navy[FRIGATE].experience, 5);
+    }
+
+    #[test]
     fn every_operation_keeps_membership_flagships_and_admirals_consistent() {
         let admiral = admiral(LINER);
         let commander_entity = |world: &World| {
@@ -525,7 +603,10 @@ mod tests {
         run(&|world| {
             // The force follows its new admiral.
             assign_ship(ship_entity(SPARE, world), force_entity(FIRST, world), world);
-            reassign_admiral(commander_entity(world), world);
+            world.trigger(ReassignAdmiral {
+                entity: commander_entity(world),
+            });
+            world.flush();
             let flagship = flagship(FIRST, world).unwrap();
             assert!(world.get::<LedBy>(ship_entity(flagship, world)).is_some());
         });
@@ -554,7 +635,10 @@ mod tests {
         run(&|world| {
             remove_ship(ship_entity(FRIGATE, world), world);
             remove_ship(ship_entity(SPARE, world), world);
-            reassign_admiral(commander_entity(world), world);
+            world.trigger(ReassignAdmiral {
+                entity: commander_entity(world),
+            });
+            world.flush();
             assert_eq!(NavyRecord::capture(world).admirals().len(), 0);
         });
         NavyRecord::remove(&mut world);

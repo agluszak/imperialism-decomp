@@ -224,14 +224,14 @@ pub(crate) fn initial_missions(
 }
 
 pub(crate) fn defend_acquired_province(
-    In((nation, province)): In<(MajorNationId, ProvinceId)>,
+    In((nation, province)): In<(NationId, ProvinceId)>,
     nations: Res<NationEntities>,
     mut powers: Query<&mut AutoGreatPowerState>,
     links: ProvinceLinks,
     mut missions: NewMissions,
 ) {
     if let Some(mut auto) = nations.get_mut(nation, &mut powers) {
-        missions.defend_province(nation.nation(), province, &links, &mut auto);
+        missions.defend_province(nation, province, &links, &mut auto);
     }
 }
 

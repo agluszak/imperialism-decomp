@@ -927,12 +927,11 @@ fn cycle_land_battle_target(
     _: On<ScreenAction>,
     mut commands: Commands,
     turn: Res<TurnState>,
-    mut rng: ResMut<SimulationRng>,
     mut continuation: ResMut<TurnContinuation>,
     mut field: Single<&mut LandBattlefield>,
     mut audio: crate::media::RetailAudioAssets,
 ) {
-    let Ok(cycle) = cycle_selected_army_target(&turn, &mut rng, &mut continuation) else {
+    let Ok(cycle) = cycle_selected_army_target(turn.active_nation, &mut continuation) else {
         return;
     };
     if !cycle.has_target {

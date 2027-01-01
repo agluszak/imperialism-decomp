@@ -365,17 +365,6 @@ pub(crate) fn insert_land_unit(
     raise_unit(id, unit, world);
 }
 
-pub(crate) fn add_militia(nation: NationId, province: ProvinceId, world: &mut World) {
-    let unit_type = militia_kind(nation, world.resource::<TechnologyState>());
-    insert_land_unit(
-        nation,
-        unit_type,
-        Some(province),
-        MilitaryOrderCode::Sleep,
-        world,
-    );
-}
-
 pub(crate) fn militia_kind(nation: NationId, technology: &TechnologyState) -> MilitaryUnitKind {
     let Some(major) = MajorNationId::from_nation(nation) else {
         return MilitaryUnitKind::Minutemen;
@@ -746,7 +735,7 @@ mod tests {
         );
         world.resource_mut::<Ocean>().zones.clear();
         world
-            .run_system_cached_with(defend_acquired_province, (nation, target))
+            .run_system_cached_with(defend_acquired_province, (nation.nation(), target))
             .unwrap();
         assert!(
             matches!(mission_records(world).first().unwrap().1.data, MissionData::DefendProvince { province, .. } if province == target)

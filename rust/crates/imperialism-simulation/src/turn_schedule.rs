@@ -5,15 +5,14 @@
 use crate::city_site::name_capitals;
 use crate::city_transport_phase::city_phase;
 use crate::civilian_work::{begin_town_naming, civilian_phase};
-use crate::combat_moves::{do_combat_moves, enter_land_battle};
 use crate::diplomacy_phase::do_diplomacy;
 use crate::military_cleanup::military_cleanup_phase;
 use crate::military_phase::military_phase;
 use crate::news::construct_newspaper_pages;
 use crate::pending::{dispatch_pending_status_prompts, mark_all_pending_status_flags_handled};
-use crate::recruitment::finalize_home_city_setup;
-use crate::tactical_battle::fight_unwatched_battles;
-use crate::technology::{apply_technology_advances_phase, consume_interactive_technology_unlock};
+use crate::recruitment::home_city_setup;
+use crate::tactical_battle::combat_phase;
+use crate::technology::technology_phase;
 use crate::trade_phase::{prepare::prepare_opening_trade, trade_phase};
 use crate::turn_advice::{diplomatic_advice, present_newspaper};
 use crate::turn_flow::{enter_strategic_map, request_diplomacy_music};
@@ -91,10 +90,9 @@ pub(crate) fn advance_turn_schedule() -> Schedule {
     );
     schedule.add_systems((
         (
-            fight_unwatched_battles,
             begin_town_naming.run_if(nothing_to_decide),
             (
-                finish_home_cities,
+                home_city_setup,
                 name_capitals.run_if(|turn: Res<TurnState>| turn.scenario_map.is_none()),
                 prepare_opening_trade(),
             )
@@ -117,11 +115,7 @@ pub(crate) fn advance_turn_schedule() -> Schedule {
                 PhaseCode::COMBAT_MOVES,
                 military_phase(),
             ),
-            phase(
-                PhaseCode::COMBAT_MOVES,
-                PhaseCode::MILITARY_CLEANUP,
-                (combat_moves, fight_unwatched_battles).chain(),
-            ),
+            combat_phase(),
             phase(
                 PhaseCode::MILITARY_CLEANUP,
                 PhaseCode::DIPLOMACY_OFFER,
@@ -172,7 +166,7 @@ pub(crate) fn advance_turn_schedule() -> Schedule {
             phase(
                 PhaseCode::TECHNOLOGY_ADVANCES,
                 PhaseCode::NEWSPAPER,
-                (apply_technology_advances_phase, report_next_technology).chain(),
+                technology_phase(),
             ),
         )
             .chain()
@@ -201,18 +195,6 @@ pub(crate) fn advance_turn_schedule() -> Schedule {
 
 fn stop_at(stop: TurnContinuation) -> impl FnMut(ResMut<TurnContinuation>) {
     move |mut continuation| *continuation = stop.clone()
-}
-
-fn finish_home_cities(world: &mut World) {
-    for nation in MajorNationId::all() {
-        finalize_home_city_setup(nation, world);
-    }
-}
-
-fn combat_moves(world: &mut World) {
-    if let Some(continuation) = do_combat_moves(world) {
-        enter_land_battle(continuation, &mut world.resource_mut::<TurnContinuation>());
-    }
 }
 
 fn report_debt(
@@ -249,10 +231,4 @@ fn call_council(
     if quarter_gate(&mut turn, &diplomacy) == QuarterGateResult::DecadeCinematic {
         *continuation = TurnContinuation::DecadeCinematic;
     }
-}
-
-pub(crate) fn report_next_technology(world: &mut World) {
-    *world.resource_mut::<TurnContinuation>() = consume_interactive_technology_unlock(world)
-        .map(TurnContinuation::TechnologyReport)
-        .unwrap_or_default();
 }

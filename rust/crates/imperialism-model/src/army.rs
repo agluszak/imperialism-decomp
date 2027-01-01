@@ -57,6 +57,15 @@ pub struct RetailUnitFields {
 }
 
 impl RetailUnitFields {
+    pub fn newly_raised(kind: MilitaryUnitKind, province: Option<ProvinceId>) -> Self {
+        Self {
+            registered: true,
+            era: kind.spawn_era(),
+            battle_flags: 0,
+            paths: [[province; 3]; 2],
+        }
+    }
+
     pub fn clear_paths(&mut self) {
         self.paths = Default::default();
     }

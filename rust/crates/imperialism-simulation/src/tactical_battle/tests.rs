@@ -1,5 +1,6 @@
 use super::*;
 use crate::StartGame;
+use bevy_ecs::system::RunSystemOnce;
 use imperialism_model::*;
 
 use crate::army::raise_unit;
@@ -30,40 +31,18 @@ fn late_game_units_keep_retail_weights_in_garrisons() {
             ),
             world,
         );
-        let scores = world.access(|provinces: Res<ProvinceEntities>, units: FightingUnits| {
-            stationed_unit_scores(provinces[ProvinceId::new(province)], &units)
-        });
+        let scores = world
+            .run_system_once(
+                move |provinces: Res<ProvinceEntities>, units: FightingUnits| {
+                    stationed_unit_scores(provinces[ProvinceId::new(province)], &units)
+                },
+            )
+            .unwrap();
         assert_eq!(
             scores.components(),
             kind.class_weights().components().map(f32::from)
         );
     }
-}
-
-fn init(world: &mut World) -> Battle {
-    world.access(
-        |turn: Res<TurnState>,
-         map: Res<MapMgr>,
-         provinces: Res<ProvinceEntities>,
-         forts: Query<&Fortification>,
-         mut rng: ResMut<SimulationRng>,
-         nations: Res<NationEntities>,
-         homes: Query<&HomeTile>,
-         units: DeployedUnits,
-         continuation: Res<TurnContinuation>| {
-            Battle::init(
-                &turn,
-                &map,
-                &provinces,
-                &forts,
-                &mut rng,
-                &nations,
-                &homes,
-                &units,
-                &continuation,
-            )
-        },
-    )
 }
 
 /// The running battle, for a test to arrange.
@@ -174,7 +153,8 @@ fn target_cycle_changes_game_state_and_resumes_on_the_next_enemy() {
         advance_turn(OPTIONS, world),
         imperialism_model::TurnStop::LandBattle
     );
-    let mut inner = init(world);
+    ensure_army_battle(OPTIONS, world);
+    let inner = live_battle(world);
     let attacker = inner.sides[BattleSide::Attacker].units[0];
     let first = inner.sides[BattleSide::Defender].units[0];
     let second = inner.sides[BattleSide::Defender].units[1];
@@ -184,22 +164,9 @@ fn target_cycle_changes_game_state_and_resumes_on_the_next_enemy() {
     inner.place_deployed(second, origin + 2);
     inner.live = true;
     inner.set_current_selection(attacker);
-    let TurnContinuation::LandBattle(pending) = &mut *world.resource_mut::<TurnContinuation>()
-    else {
-        unreachable!()
-    };
-    pending.army_battle = Some(Box::new(ArmyBattle { inner }));
-
+    let active = world.resource::<TurnState>().active_nation;
     let before = GameSnapshot::capture(world);
-    let cycle = world
-        .access(
-            |turn: Res<TurnState>,
-             mut continuation: ResMut<TurnContinuation>,
-             mut rng: ResMut<SimulationRng>| {
-                cycle_selected_army_target(&turn, &mut rng, &mut continuation)
-            },
-        )
-        .unwrap();
+    let cycle = cycle_selected_army_target(active, &mut world.resource_mut()).unwrap();
     assert!(cycle.has_target);
     assert_eq!(cycle.center, TacticalHex::from_index(origin + 2));
     assert_ne!(before, GameSnapshot::capture(world));
@@ -210,22 +177,10 @@ fn target_cycle_changes_game_state_and_resumes_on_the_next_enemy() {
         army_battle(&restored.continuation),
         army_battle(world.resource())
     );
-    let next = world
-        .access(
-            |turn: Res<TurnState>,
-             mut continuation: ResMut<TurnContinuation>,
-             mut rng: ResMut<SimulationRng>| {
-                cycle_selected_army_target(&turn, &mut rng, &mut continuation)
-            },
-        )
-        .unwrap();
+    let next = cycle_selected_army_target(active, &mut world.resource_mut()).unwrap();
     assert_eq!(next.center, TacticalHex::from_index(origin + 1));
     assert_eq!(
-        cycle_selected_army_target(
-            &restored.turn,
-            &mut restored.rng,
-            &mut restored.continuation
-        ),
+        cycle_selected_army_target(active, &mut restored.continuation),
         Ok(next)
     );
     assert_eq!(
@@ -714,30 +669,7 @@ fn live_and_auto_commit_casualties_before_the_next_stack_attacks_the_same_provin
     assert_eq!(advance_turn(OPTIONS, state), TurnStop::LandBattle);
 
     // Give both routes the same terminal position.
-    state.access(
-        |turn: Res<TurnState>,
-         map: Res<MapMgr>,
-         provinces: Res<ProvinceEntities>,
-         forts: Query<&Fortification>,
-         mut rng: ResMut<SimulationRng>,
-         nations: Res<NationEntities>,
-         homes: Query<&HomeTile>,
-         units: DeployedUnits,
-         mut continuation: ResMut<TurnContinuation>| {
-            start_army_battle(
-                false,
-                &turn,
-                &map,
-                &provinces,
-                &forts,
-                &mut rng,
-                &nations,
-                &homes,
-                &units,
-                &mut continuation,
-            );
-        },
-    );
+    state.trigger(StartArmyBattle { interactive: false });
     let battle = live_battle(state);
     battle.outcome = BattleOutcome::AttackerWon;
     let defender = battle.sides[BattleSide::Defender].units[0];
@@ -750,7 +682,7 @@ fn live_and_auto_commit_casualties_before_the_next_stack_attacks_the_same_provin
         auto_resolve_land_battle(OPTIONS, auto),
         TurnStop::LandBattle
     );
-    let progress = pump_army_battle(OPTIONS, state);
+    let (_, progress) = play_order(BattleOrder::Begin, OPTIONS, state).unwrap();
     assert_eq!(progress.completion.unwrap().stop, TurnStop::LandBattle);
     assert_eq!(GameSnapshot::capture(state), GameSnapshot::capture(auto));
     assert_eq!(*state.resource::<SimulationRng>(), expected_rng);
@@ -784,15 +716,7 @@ fn rejected_battle_controls_leave_the_same_live_battle_and_streams() {
         assert_eq!(result, Err(ArmyActionRejection::NotControlled));
     }
     assert_eq!(
-        world.access(
-            |turn: Res<TurnState>,
-             mut continuation: ResMut<TurnContinuation>,
-             mut rng: ResMut<SimulationRng>| cycle_selected_army_target(
-                &turn,
-                &mut rng,
-                &mut continuation
-            )
-        ),
+        cycle_selected_army_target(before.turn.active_nation, &mut world.resource_mut()),
         Err(ArmyActionRejection::NotControlled)
     );
     assert_eq!(GameSnapshot::capture(world), before);

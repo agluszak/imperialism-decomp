@@ -1,6 +1,7 @@
 //! What the player tells the government to do. Each command is one event for
 //! the active great power, and the rules decide whether it takes effect.
 
+use crate::civilian_phase::count_resource_yields;
 use crate::diplomacy::{
     PlayerDiplomacyRefusal, apply_player_trade_policy, toggle_player_colony_boycott,
     toggle_player_diplomacy_grant, toggle_player_diplomacy_policy,
@@ -118,9 +119,8 @@ pub(crate) fn observe_commands(world: &mut World) {
     world.add_observer(open_trade_board_command);
     world.add_observer(close_trade_board);
     world.add_observer(edit_order);
-    world.add_observer(open_transport_board);
+    world.add_observer(open_transport_board.pipe(count_resource_yields).map(drop));
     world.add_observer(step_transport);
-    world.add_observer(toggle_research);
     world.add_observer(order_diplomacy);
     world.add_observer(visit_screen);
 }
@@ -268,38 +268,11 @@ fn edit_order(
 fn open_transport_board(
     _: On<OpenTransportBoard>,
     turn: Res<TurnState>,
-    map: Res<MapMgr>,
-    provinces: Res<ProvinceEntities>,
-    development: Query<&Development>,
-    diplomacy: Res<DiplomacyState>,
     nations: Res<NationEntities>,
-    homes: Query<&HomeTile>,
-    mut capacities: Query<&mut NationCapacities>,
-    mut needs: Query<&mut TransportNeeds>,
-    autos: Query<&AutoGreatPowerState>,
-    towns: Query<&Towns>,
-    town_tiles: Query<&TownTile>,
-    mut town_states: Query<&mut TownState>,
-    patrols: SeaPatrols,
-) {
-    let nation = turn.active_major_nation();
-    rebuild_nation_resource_yields(
-        nation,
-        &turn,
-        &map,
-        &provinces,
-        &development,
-        &diplomacy,
-        &nations,
-        &homes,
-        &mut capacities,
-        &mut needs,
-        &autos,
-        &towns,
-        &town_tiles,
-        &mut town_states,
-        &patrols,
-    );
+) -> Entity {
+    nations
+        .nation(turn.active_major_nation())
+        .expect("player is present")
 }
 
 fn step_transport(
@@ -327,29 +300,6 @@ fn step_transport(
     .is_ok()
     {
         commands.trigger(TransportStepped);
-    }
-}
-
-fn toggle_research(
-    command: On<ToggleResearch>,
-    turn: Res<TurnState>,
-    mut technology_state: ResMut<TechnologyState>,
-    nations: Res<NationEntities>,
-    mut treasuries: Query<&mut Treasury>,
-    credits: Query<&Credit>,
-    mut commands: Commands,
-) {
-    let nation = turn.active_major_nation();
-    if let Err(rejection) = toggle_technology_research(
-        nation,
-        command.0,
-        &turn,
-        &mut technology_state,
-        &nations,
-        &mut treasuries,
-        &credits,
-    ) {
-        commands.trigger(ResearchRefused(rejection));
     }
 }
 

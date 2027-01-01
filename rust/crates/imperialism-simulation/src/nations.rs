@@ -22,19 +22,6 @@ pub fn towns_of(
         .collect()
 }
 
-/// The town of a nation on a tile.
-pub(crate) fn town_at(
-    tile: TileId,
-    nation: MajorNationId,
-    nations: &NationEntities,
-    towns: &Query<&Towns>,
-    town_tiles: &Query<&TownTile>,
-) -> Option<Entity> {
-    towns_of(nation, nations, towns, town_tiles)
-        .into_iter()
-        .find_map(|(other, town)| (other == tile).then_some(town))
-}
-
 /// Despawning a great power also removes its linked towns.
 #[cfg(test)]
 pub(crate) fn remove_major(nation: MajorNationId, world: &mut World) {

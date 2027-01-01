@@ -4,7 +4,6 @@ use crate::navy_orders::execution::occupy_new_ship_zone;
 use crate::ocean::first_port_zone_for_nation;
 use crate::*;
 use bevy_ecs::prelude::*;
-use bevy_ecs::query::QueryFilter;
 use bevy_ecs::system::SystemParam;
 use enum_map::EnumMap;
 use imperialism_model::*;
@@ -131,51 +130,104 @@ pub(crate) fn charge_maintenance(arms: i32, treasury: &mut Treasury, budget: &mu
     treasury.0 -= budget.military_expenses;
 }
 
-/// Retail `CreateNavyPrimaryOrderNodeAndAssignDisplayName` / `TShip::IShip`.
-pub(crate) fn insert_named_ship(mut ship: ShipRecord, world: &mut World) -> Entity {
-    ship.name = world.access(
-        |mut rng: ResMut<SimulationRng>, names: Query<&UnitName, With<ShipId>>| {
-            unused_name(ship.nation, &mut rng, &names)
-        },
-    );
-    let ship = insert_ship(ship, world);
-    world.access(
-        |turn: Res<TurnState>,
-         mut map: ResMut<MapMgr>,
-         provinces: Res<ProvinceEntities>,
-         owners: ProvinceOwners,
-         ocean: Res<Ocean>,
-         ships: Query<(Entity, &Owner, &SeaZone), With<ShipId>>,
-         loose: LooseShips| {
-            occupy_new_ship_zone(
-                ship, &turn, &mut map, &provinces, &owners, &ocean, &ships, &loose,
-            )
-        },
-    );
-    ship
+pub(crate) fn observe_commands(world: &mut World) {
+    world.add_observer(register_ship);
+    world.add_observer(occupy_new_ship_zone);
+    world.add_observer(commission_admiral);
 }
 
-/// Retail `TAdmiral` construction and `NameThyself` duplicate retry.
-pub(crate) fn insert_named_admiral(nation: NationId, ship: Option<Entity>, world: &mut World) {
-    let name = world.access(
-        |mut rng: ResMut<SimulationRng>, names: Query<&UnitName, With<AdmiralId>>| {
-            unused_name(nation, &mut rng, &names)
-        },
-    );
-    let id = world.resource_mut::<ObjectIdAllocator>().admiral();
-    imperialism_model::hire_admiral(id, nation, name, ship, world);
+#[derive(EntityEvent)]
+struct LaunchShip {
+    entity: Entity,
+}
+
+#[derive(EntityEvent)]
+pub(crate) struct ShipLaunched {
+    pub entity: Entity,
+}
+
+/// `TShip::IShip`. The caller can assign an admiral to the new ship immediately.
+pub(crate) fn launch_ship(
+    nation: NationId,
+    kind: ShipType,
+    zone: OceanZoneId,
+    aggression: NavalAggression,
+    commands: &mut Commands,
+) -> Entity {
+    let entity = commands
+        .spawn((
+            kind,
+            Owner(nation),
+            SeaZone(zone),
+            JoinsOrder(true),
+            aggression,
+            Strength(crate::city::ship_stock_cap(kind)),
+            Experience(0),
+            ShipSelection::Available,
+        ))
+        .id();
+    commands.trigger(LaunchShip { entity });
+    entity
+}
+
+// Register each ship before naming the next. Two launches in one order can
+// draw the same name, in which case the second must consume another draw.
+fn register_ship(
+    launch: On<LaunchShip>,
+    owners: Query<&Owner>,
+    names: Query<&UnitName, With<ShipId>>,
+    mut rng: ResMut<SimulationRng>,
+    mut ids: ResMut<ObjectIdAllocator>,
+    mut roster: ResMut<FleetRoster>,
+    mut commands: Commands,
+) {
+    let nation = owners.get(launch.entity).unwrap().0;
+    let name = unused_name(nation, &mut rng, |name| {
+        names.iter().any(|existing| existing.0 == name)
+    });
+    let id = ids.ship();
+    commands.entity(launch.entity).insert((id, name));
+    roster.ships.insert(id, launch.entity);
+    commands.trigger(ShipLaunched {
+        entity: launch.entity,
+    });
+}
+
+#[derive(Event)]
+pub(crate) struct CommissionAdmiral {
+    pub nation: NationId,
+    pub flagship: Option<Entity>,
+}
+
+fn commission_admiral(
+    order: On<CommissionAdmiral>,
+    names: Query<&UnitName, With<AdmiralId>>,
+    mut rng: ResMut<SimulationRng>,
+    mut ids: ResMut<ObjectIdAllocator>,
+    mut roster: ResMut<FleetRoster>,
+    mut commands: Commands,
+) {
+    let name = unused_name(order.nation, &mut rng, |name| {
+        names.iter().any(|existing| existing.0 == name)
+    });
+    let id = ids.admiral();
+    let mut admiral = commands.spawn((id, Owner(order.nation), name, Experience(0)));
+    if let Some(ship) = order.flagship {
+        admiral.insert(Leads(ship));
+    }
+    roster.admirals.insert(id, admiral.id());
 }
 
 /// Draw names until no ship, or no admiral, has it.
-fn unused_name<F: QueryFilter>(
+fn unused_name(
     nation: NationId,
     rng: &mut SimulationRng,
-    names: &Query<&UnitName, F>,
-) -> String {
+    taken: impl Fn(&str) -> bool,
+) -> UnitName {
     loop {
         let name = crate::mapped_flavor_text::generate_ethnic_name(&mut rng.zone_status, nation);
-        if !names.iter().any(|existing| existing.0 == name) {
-            return name;
+        if !taken(&name) {
+            return UnitName(name);
         }
     }
 }

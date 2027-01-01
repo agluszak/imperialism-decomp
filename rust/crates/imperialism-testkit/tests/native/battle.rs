@@ -66,15 +66,15 @@ native!(combat_moves_creates_battle, |world, _: EmptyCase| {
 });
 
 native!(auto_resolve_land_battle, |world, _: EmptyCase| {
-    let continuation = do_combat_moves(world).expect("hostile stack creates a battle");
-    enter_land_battle(continuation, &mut world.resource_mut());
+    world.run_schedule(RetailStep::CombatMoves);
+    pending_land_battle(world.resource()).expect("hostile stack creates a battle");
     let options = turn_options(world);
     let _ = imperialism_simulation::auto_resolve_land_battle(options, world);
 });
 
 fn enter_battle(world: &mut World) {
-    let continuation = do_combat_moves(world).expect("hostile stack creates a battle");
-    enter_land_battle(continuation, &mut world.resource_mut());
+    world.run_schedule(RetailStep::CombatMoves);
+    pending_land_battle(world.resource()).expect("hostile stack creates a battle");
     let options = turn_options(world);
     ensure_army_battle(options, world);
     let options = turn_options(world);

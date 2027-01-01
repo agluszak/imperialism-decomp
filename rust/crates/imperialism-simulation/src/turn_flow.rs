@@ -4,7 +4,7 @@ use crate::civilian_work::{NameTown, activate_civilian_selection};
 use crate::diplomacy_phase::resolve_diplomacy_prompt;
 use crate::order_cycle::first_idle_civilian;
 use crate::trade_phase::reply_to_trade_offer;
-use crate::turn_schedule::{AdvanceTurn, report_next_technology};
+use crate::turn_schedule::AdvanceTurn;
 use crate::turn_tail::show_turn_alerts;
 use bevy_ecs::prelude::*;
 use imperialism_model::{
@@ -159,7 +159,8 @@ pub fn answer(
             }
         }
         (Answer::AcknowledgeTechnology, Pending::TechnologyReport(_)) => {
-            report_next_technology(world);
+            world.trigger(crate::technology::NextTechnologyReport);
+            world.flush();
         }
         // The battle reports stay until the next military phase's `CleanUpStacks`.
         (Answer::CloseDealBook, Pending::DealBook)
@@ -296,7 +297,14 @@ pub fn current_technology_report(continuation: &TurnContinuation) -> Option<Tech
 pub fn advance_turn(options: TurnOptions, world: &mut World) -> TurnStop {
     world.resource_mut::<TurnState>().music_muted = !options.music;
     world.insert_resource(options);
-    world.run_schedule(AdvanceTurn);
+    // An unattended battle may expose another battle. The saved phase
+    // skips everything already played, including formation of the stacks.
+    loop {
+        world.run_schedule(AdvanceTurn);
+        if !crate::tactical_battle::battle_finished(world.resource()) {
+            break;
+        }
+    }
     if let Some(stop) = world.resource::<TurnContinuation>().stop() {
         return stop;
     }

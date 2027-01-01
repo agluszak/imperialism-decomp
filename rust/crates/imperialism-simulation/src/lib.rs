@@ -105,7 +105,7 @@ pub use civilian_work::{
 pub use civilians::{
     CivilianPlaces, CivilianWork, civilians_of, front_civilian, front_civilian_of, tile_of,
 };
-pub use combat_moves::{do_combat_moves, enter_land_battle, pending_land_battle};
+pub use combat_moves::pending_land_battle;
 pub use create_random_game::{
     capital_selection_view_origin, create_random_game, create_scenario_game,
 };
@@ -173,7 +173,9 @@ pub use city::buildings::{
 pub use city::production::api::{
     CityEconomy, CityEconomyItem, CityEconomyReadOnly, CityEconomyReadOnlyItem,
 };
-pub use civilian_phase::{can_build_port_at_tile, rebuild_nation_resource_yields};
+#[cfg(feature = "oracle")]
+pub use civilian_phase::CountResourceYields;
+pub use civilian_phase::can_build_port_at_tile;
 pub use diplomacy_phase::council::status::status_chart;
 pub use diplomacy_phase::council::{
     council_vote_counts, newspaper_commodity_power, newspaper_military_power,
@@ -191,9 +193,7 @@ pub use navy_orders::player::{
 };
 #[cfg(any(test, feature = "oracle"))]
 pub use recruitment::produce_military_recruits;
-pub use recruitment::{
-    finalize_home_city_setup, grant_opening_civilians_for_nation, produce_civilian_recruits,
-};
+pub use recruitment::{GrantOpeningCivilians, produce_civilian_recruits};
 pub use rng::hash_retail_scenario_tag;
 #[cfg(any(test, feature = "oracle"))]
 pub use simulation::RetailStep;
@@ -211,10 +211,9 @@ pub use tactical_battle::{
     cycle_selected_army_target, ensure_army_battle, selected_army_unit,
     selected_army_unit_reachable_hexes, synchronize_army_battle,
 };
-pub use technology::{
-    TechnologyResearchRejection, UpgradableUnits, acknowledge_technology_unlock,
-    activate_slot_and_update_ui, check_technology_advances, toggle_technology_research,
-};
+pub use technology::TechnologyResearchRejection;
+#[cfg(any(test, feature = "oracle"))]
+pub use technology::{ActivateLandUnit, FinishResearch, check_technology_advances};
 pub use territory::{
     are_nations_border_linked, change_province_owner, do_nation_territories_share_region_class,
     set_country_status,

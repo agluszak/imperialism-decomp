@@ -1,7 +1,6 @@
 //! Native transition differentials for city/transport phase orchestration.
 
 use super::{EmptyCase, NationCase};
-use bevy_ecs::prelude::{Query, Res, ResMut};
 use bevy_ecs::system::RunSystemOnce;
 use imperialism_model::*;
 use imperialism_simulation::*;
@@ -56,32 +55,12 @@ native!(
 );
 
 native!(army_growth_selected_general, |world, _: EmptyCase| {
-    let nation = MajorNationId::from_nation(world.resource::<TurnState>().active_nation)
-        .expect("active nation is a great power");
-    world.access(
-        |mut technology: ResMut<TechnologyState>,
-         nations: Res<NationEntities>,
-         statuses: Query<&CountryStatus>,
-         mut treasuries: Query<&mut Treasury>,
-         eligible: Query<&DiplomacyEligible>,
-         credits: Query<&Credit>,
-         mut city_orders: Query<&mut CityOrders>,
-         mut stockpiles: Query<&mut Stockpile>,
-         mut units: UpgradableUnits| {
-            activate_slot_and_update_ui(
-                nation,
-                MilitaryUnitKind::GeneralEra2,
-                &mut technology,
-                &nations,
-                &statuses,
-                &mut treasuries,
-                &eligible,
-                &credits,
-                &mut city_orders,
-                &mut stockpiles,
-                &mut units,
-            )
-        },
-    );
+    let player = world.resource::<TurnState>().active_major_nation();
+    let entity = world.resource::<NationEntities>().nation(player).unwrap();
+    world.trigger(ActivateLandUnit {
+        entity,
+        kind: MilitaryUnitKind::GeneralEra2,
+    });
+    world.flush();
     world.run_schedule(RetailStep::City);
 });

@@ -226,7 +226,7 @@ mod tests {
     use super::*;
     use crate::StartGame;
 
-    use crate::civilian_phase::rebuild_nation_resource_yields;
+    use crate::civilian_phase::CountResourceYields;
 
     use crate::test_support::{
         OPTIONS, civilian_records, nation_records, normal_start, province_records, random_start,
@@ -236,8 +236,6 @@ mod tests {
     use crate::turn_flow::{answer, begin_campaign};
 
     use crate::*;
-
-    use bevy_ecs::prelude::Res;
 
     use imperialism_model::*;
 
@@ -502,40 +500,7 @@ mod tests {
                 .any(|(_, unit)| unit.nation == MajorNationId::new(6).nation()),
             "SetHomeCityTileAndDisplayName runs InitialMilitia for the Easy-path capital"
         );
-        world.access(
-            |turn: Res<TurnState>,
-             map: Res<MapMgr>,
-             provinces: Res<ProvinceEntities>,
-             development: Query<&Development>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<NationEntities>,
-             homes: Query<&HomeTile>,
-             mut capacities: Query<&mut NationCapacities>,
-             mut needs: Query<&mut TransportNeeds>,
-             autos: Query<&AutoGreatPowerState>,
-             towns: Query<&Towns>,
-             town_tiles: Query<&TownTile>,
-             mut town_states: Query<&mut TownState>,
-             patrols: SeaPatrols| {
-                rebuild_nation_resource_yields(
-                    MajorNationId::new(6),
-                    &turn,
-                    &map,
-                    &provinces,
-                    &development,
-                    &diplomacy,
-                    &nations,
-                    &homes,
-                    &mut capacities,
-                    &mut needs,
-                    &autos,
-                    &towns,
-                    &town_tiles,
-                    &mut town_states,
-                    &patrols,
-                )
-            },
-        );
+        world.trigger(CountResourceYields(MajorNationId::new(6)));
         assert_opening_civilians(world, MajorNationId::new(6), 2);
     }
 

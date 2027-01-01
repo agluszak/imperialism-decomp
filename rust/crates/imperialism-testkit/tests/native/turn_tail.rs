@@ -104,13 +104,12 @@ native!(
 native!(opening_civilian_grant, |world, (): ()| {
     let nation = MajorNationId::from_nation(world.resource::<TurnState>().active_nation)
         .expect("active nation is a great power");
-    grant_opening_civilians_for_nation(nation, world);
+    world.trigger(GrantOpeningCivilians(nation));
+    world.flush();
 });
 
 native!(opening_home_city_setup, |world, (): ()| {
-    for index in 0..MajorNationId::COUNT {
-        finalize_home_city_setup(MajorNationId::new(index), world);
-    }
+    world.run_schedule(RetailStep::HomeCitySetup);
 });
 
 native!(

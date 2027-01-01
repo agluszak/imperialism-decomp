@@ -293,6 +293,40 @@ The saved phase and continuation are sufficient to resume after a reload.
    Closing it runs the map step, including the idle civilian selection and
    the playlist draw when music is enabled.
 
+### Opening, combat and research
+
+The turn schedule now owns these three paths. None needs an exclusive
+system to dispatch its work. A saved land battle or technology report
+carries the information needed to continue after loading.
+
+1. [PlaceCity](../../decomp/src/game/nation/TGreatPower.cpp) allocates
+   transport from the same supply calculation used for later production.
+   A random map grants civilians before the initial militia. They share a
+   unit ID sequence. Complete each power's grants in slot order and let each
+   recruit see tiles occupied by the last. A scenario supplies its own units.
+2. [FormStacks and ResolveNextMove](../../decomp/src/game/military/TArmyMgr.cpp)
+   visit garrisons by category and seniority. Preserve both list reversals,
+   initiative draws and the retail stack sort. A tactical stop saves the
+   remaining marches, their original sort order and provisional ownership.
+   The next march uses survivors, including troops that just retreated.
+3. [EndTacticalBattle](../../decomp/src/game/military/TArmyMgr.cpp) records
+   the losses, redistributes units and awards experience. Apply deferred
+   changes before reading garrisons again. A new encounter can be watched
+   even if the last one was automatic. Once the marches are exhausted,
+   [ChangeProvinceOwner](../../decomp/src/game/map/TMapMgr.cpp) transfers
+   town markers in linked tile order, resolves losses, then adds the province
+   to its new owner and plans its defense.
+4. [CheckForAdvances](../../decomp/src/game/tactical_ui/TTechMgr.cpp)
+   publishes discoveries in technology order. Only entries already on sale
+   at the start of the phase can be purchased. Each treasury is independent.
+   Apply grants by nation slot and technology ID. Automatic research can
+   combine successive improvements into a single pass over owned land.
+   The active player sees one advance per report. Continue with the next
+   pending grant without charging again or repeating publication.
+5. The shipyard retires obsolete ships in reverse roster order. Release
+   assignments and replace the flagship and admiral before sharing experience
+   with the survivors.
+
 ### Remaining work
 
 | Process | Design decision to verify against retail |

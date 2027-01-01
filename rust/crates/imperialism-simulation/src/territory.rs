@@ -1,185 +1,216 @@
 use crate::advisory_missions::defend_acquired_province;
 use crate::army::disband;
-use crate::civilian_work::order_of;
 use crate::civilians::{
     civilian_roster, civilians_of, dismiss_civilian, move_civilian_to, tile_of,
 };
-use crate::nations::town_at;
 use crate::recruitment::find_reachable_recruit_spawn_tile;
-use crate::{CivilianPlaces, CivilianWork, NationAccess, ProvinceOwners, WorldAccess};
-use bevy_ecs::prelude::{Commands, Entity, Query, Res, ResMut, With, Without, World};
-use imperialism_model::{
-    AiTargetState, ArmyAssignment, AutoGreatPowerState, CountryStatus, DiplomacyState,
-    DiplomaticRelationship, Holdings, HomeTile, MajorNationId, MapMgr, MilitaryUnitId,
-    MinorNationId, MissionObjective, MissionRoster, NationEntities, NationId, Owner,
-    ProvinceEntities, ProvinceId, ProvinceOwner, StationedIn, TileId, TownOf, TownState, TownTile,
-    Towns,
-};
+use crate::{CivilianPlaces, CivilianWork, ProvinceOwners};
+use bevy_app::App;
+use bevy_ecs::prelude::*;
+use imperialism_model::*;
 
 const REGION_CLASS_COUNT: usize = 24;
 
 /// Units between provinces.
 type DetachedUnit = (With<MilitaryUnitId>, Without<StationedIn>);
 
-/// Retail `TMapMgr::ChangeProvinceOwner` and its ordered virtual country dispatch.
+pub(crate) fn register(app: &mut App) {
+    app.add_observer(transfer_province)
+        .add_observer(great_power_loses_province)
+        .add_observer(minor_loses_province)
+        .add_observer(add_province.pipe(defend_acquired_province));
+}
+
+#[derive(Event)]
+pub(crate) struct ChangeProvinceOwner {
+    pub province: ProvinceId,
+    pub new_owner: NationId,
+}
+
+#[derive(Event)]
+struct GreatPowerLostProvince {
+    nation: MajorNationId,
+    province: ProvinceId,
+}
+
+#[derive(Event)]
+struct MinorLostProvince {
+    nation: NationId,
+    province: ProvinceId,
+    new_owner: NationId,
+}
+
+#[derive(Event)]
+struct AddProvince {
+    nation: NationId,
+    province: ProvinceId,
+}
+
+/// Scenario setup needs each transfer to finish before the next instruction.
 pub fn change_province_owner(province: ProvinceId, new_owner: NationId, world: &mut World) {
-    assert!(
-        world.resource::<NationEntities>().contains(new_owner),
-        "province owner change requires the new owner to be present"
-    );
+    world.trigger(ChangeProvinceOwner {
+        province,
+        new_owner,
+    });
+    world.flush();
+}
 
-    let entity = world.resource::<ProvinceEntities>()[province];
-    let old_owner = world
-        .get::<ProvinceOwner>(entity)
-        .and_then(|owner| owner.0)
-        .expect("province owner change requires a current owner");
-    let linked_tiles = world.resource::<MapMgr>().provinces[province]
-        .linked_tiles
-        .clone();
+/// TMapMgr::ChangeProvinceOwner dispatches LoseProvince before AddProvince,
+/// even when a scenario assigns the province back to its current owner.
+fn transfer_province(
+    change: On<ChangeProvinceOwner>,
+    mut map: ResMut<MapMgr>,
+    provinces: Res<ProvinceEntities>,
+    owners: ProvinceOwners,
+    nations: Res<NationEntities>,
+    towns: Query<&Towns>,
+    mut markers: Query<(&TownTile, &mut TownState)>,
+    mut commands: Commands,
+) {
+    let ChangeProvinceOwner {
+        province,
+        new_owner,
+    } = *change;
+    let country = nations.nation(new_owner).expect("the new owner is present");
+    let old_owner = provinces
+        .read(province, &owners)
+        .0
+        .expect("a province has an owner");
 
-    for &tile in &linked_tiles {
-        let old_owner = world.resource_mut::<MapMgr>().set_owner(tile, new_owner);
-        if let Some(old_owner) = old_owner.and_then(MajorNationId::from_nation) {
-            transfer_town(tile, old_owner, new_owner, world);
-        }
-    }
-    world
-        .entity_mut(entity)
-        .insert(ProvinceOwner(Some(new_owner)));
-
-    if let Some(old_owner) = MajorNationId::from_nation(old_owner) {
-        let country = world.resource::<NationEntities>().nation(old_owner);
-        let country = country.expect("province owner change requires the old owner to be present");
-        if let Some(mut auto) = world.get_mut::<AutoGreatPowerState>(country) {
-            auto.province_targets[province] = AiTargetState::Unmarked;
-            let queue = &world.resource::<MissionRoster>().queues[old_owner.nation()];
-            if let Some(&defense) = queue.iter().find(|&&mission| {
-                world.get::<MissionObjective>(mission)
-                    == Some(&MissionObjective::DefendProvince(province))
-            }) {
-                world.despawn(defense);
+    // SetOwner moves town markers to the tail in linked tile order. A tile
+    // can belong to a different power than the province as a whole.
+    for index in 0..map.provinces[province].linked_tiles.len() {
+        let tile = map.provinces[province].linked_tiles[index];
+        let Some(old) = map
+            .set_owner(tile, new_owner)
+            .and_then(MajorNationId::from_nation)
+        else {
+            continue;
+        };
+        let Some(towns) = nations.get(old, &towns) else {
+            continue;
+        };
+        for town in towns.iter() {
+            let (place, mut state) = markers.get_mut(town).expect("towns stand on a tile");
+            if place.0 == tile {
+                assert!(
+                    MajorNationId::from_nation(new_owner).is_some(),
+                    "towns require a great power"
+                );
+                state.owner_nation = new_owner;
+                commands.entity(town).insert(TownOf(country));
+                break;
             }
         }
-        // KillUnitsIn first removes the old owner's civilians in this province.
-        world.access(
-            |map: Res<MapMgr>,
-             nations: Res<NationEntities>,
-             mut holdings: Query<&mut Holdings>,
-             units: Query<(Entity, &Owner), DetachedUnit>,
-             mut civilians: CivilianPlaces,
-             mut missions: Query<&mut ArmyAssignment>,
-             mut commands: Commands| {
-                for civilian in civilians_of(old_owner.nation(), &civilians.as_readonly()) {
-                    let tile = tile_of(civilian, &civilians.as_readonly());
-                    if tile.is_some_and(|tile| map[tile].province == Some(province)) {
-                        dismiss_civilian(civilian, &mut civilians, &mut commands);
-                    }
-                }
-                nations.write(old_owner, &mut holdings).lose(province);
-                // TGreatPower::LoseProvince frees detached units. Troops still
-                // stationed in the lost province survive until eliminated in combat.
-                let detached: Vec<_> = units
-                    .iter()
-                    .filter(|(_, owner)| owner.0 == old_owner.nation())
-                    .map(|(unit, _)| unit)
-                    .collect();
-                disband(&detached, &mut missions, &mut commands);
-            },
-        );
+    }
+    commands
+        .entity(provinces[province])
+        .insert(ProvinceOwner(Some(new_owner)));
+    if let Some(nation) = MajorNationId::from_nation(old_owner) {
+        commands.trigger(GreatPowerLostProvince { nation, province });
     } else {
-        world.access(
-            |mut map_state: ResMut<MapMgr>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<NationEntities>,
-             mut holdings: Query<&mut Holdings>,
-             homes: Query<&HomeTile>,
-             mut civilians: CivilianPlaces,
-             mut work: CivilianWork,
-             mut commands: Commands| {
-                nations.write(old_owner, &mut holdings).lose(province);
-                handle_minor_province_loss(
-                    &linked_tiles,
-                    new_owner,
-                    &mut map_state,
-                    &diplomacy,
-                    &nations,
-                    &homes,
-                    &mut civilians,
-                    &mut work,
-                    &mut commands,
-                );
-            },
-        );
+        commands.trigger(MinorLostProvince {
+            nation: old_owner,
+            province,
+            new_owner,
+        });
     }
-
-    if let Some(new_owner) = MajorNationId::from_nation(new_owner) {
-        add_province(new_owner, province, world);
-        world
-            .run_system_cached_with(defend_acquired_province, (new_owner, province))
-            .unwrap();
-    } else {
-        world.nation_mut::<Holdings>(new_owner).add(province);
-    }
+    commands.trigger(AddProvince {
+        nation: new_owner,
+        province,
+    });
 }
 
-/// Retail `TGreatPower::AddProvince`.
-fn add_province(nation: MajorNationId, province: ProvinceId, world: &mut World) {
-    use imperialism_model::{PendingActionKind, PendingActionStatus, PendingActions};
-    let mut holdings = world.nation_mut::<Holdings>(nation);
-    holdings.add(province);
-    let count = holdings.0.len();
-    let mut pending = world.nation_mut::<PendingActions>(nation);
-    let handled = |kind| {
-        let status = pending.0[kind].status();
-        status.has_reached(PendingActionStatus::HANDLED)
-    };
-    if count >= 9
-        && handled(PendingActionKind::ConqueredCapitalArmoryUpgrade)
-        && !handled(PendingActionKind::ConquestMonumentArmory)
-    {
-        pending.0[PendingActionKind::ConquestMonumentArmory].queue();
-    }
-}
-
-/// Moves a town marker to the end of the new owner's ordered town list.
-fn transfer_town(tile: TileId, old_owner: MajorNationId, new_owner: NationId, world: &mut World) {
-    let Some(town) = world.access(
-        |nations: Res<NationEntities>, towns: Query<&Towns>, town_tiles: Query<&TownTile>| {
-            town_at(tile, old_owner, &nations, &towns, &town_tiles)
-        },
-    ) else {
-        return;
-    };
-    let new_owner = MajorNationId::from_nation(new_owner)
-        .expect("town-bearing tile transfer requires a great-power destination");
-    let country = world.resource::<NationEntities>().nation(new_owner);
-    let country = country.expect("province owner change requires the new owner to be present");
-    let mut town = world.entity_mut(town);
-    town.get_mut::<TownState>()
-        .expect("a town has its state")
-        .owner_nation = new_owner.nation();
-    town.insert(TownOf(country));
-}
-
-fn handle_minor_province_loss(
-    linked_tiles: &[TileId],
-    new_owner: NationId,
-    map: &mut MapMgr,
-    diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-    homes: &Query<&HomeTile>,
-    civilians: &mut CivilianPlaces,
-    work: &mut CivilianWork,
-    commands: &mut Commands,
+fn great_power_loses_province(
+    loss: On<GreatPowerLostProvince>,
+    nations: Res<NationEntities>,
+    mut powers: Query<&mut AutoGreatPowerState>,
+    roster: Res<MissionRoster>,
+    objectives: Query<&MissionObjective>,
+    mut holdings: Query<&mut Holdings>,
+    map: Res<MapMgr>,
+    mut civilians: CivilianPlaces,
+    units: Query<(Entity, &Owner), DetachedUnit>,
+    mut missions: Query<&mut ArmyAssignment>,
+    mut commands: Commands,
 ) {
-    for &tile in linked_tiles {
+    let GreatPowerLostProvince { nation, province } = *loss;
+    if let Some(mut auto) = nations.get_mut(nation, &mut powers) {
+        if let Some(&defense) = roster.queues[nation.nation()].iter().find(|&&mission| {
+            objectives.get(mission).ok() == Some(&MissionObjective::DefendProvince(province))
+        }) {
+            commands.entity(defense).despawn();
+        }
+        auto.province_targets[province] = AiTargetState::Unmarked;
+    }
+    nations.write(nation, &mut holdings).lose(province);
+    for civilian in civilians_of(nation.nation(), &civilians.as_readonly()) {
+        let tile = tile_of(civilian, &civilians.as_readonly());
+        if tile.is_some_and(|tile| map[tile].province == Some(province)) {
+            dismiss_civilian(civilian, &mut civilians, &mut commands);
+        }
+    }
+    // KillUnitsIn frees detached units. Troops still stationed in the lost
+    // province survive until eliminated in combat.
+    let detached: Vec<_> = units
+        .iter()
+        .filter(|(_, owner)| owner.0 == nation.nation())
+        .map(|(unit, _)| unit)
+        .collect();
+    disband(&detached, &mut missions, &mut commands);
+}
+
+/// TGreatPower::AddProvince checks the reward after appending the holding.
+fn add_province(
+    addition: On<AddProvince>,
+    nations: Res<NationEntities>,
+    mut holdings: Query<&mut Holdings>,
+    mut pending: Query<&mut PendingActions>,
+) -> (NationId, ProvinceId) {
+    use PendingActionKind::{ConqueredCapitalArmoryUpgrade, ConquestMonumentArmory};
+    let AddProvince { nation, province } = *addition;
+    let mut owned = nations.write(nation, &mut holdings);
+    owned.add(province);
+    if owned.0.len() >= 9
+        && let Some(mut pending) = nations.get_mut(nation, &mut pending)
+        && pending.0[ConqueredCapitalArmoryUpgrade]
+            .status()
+            .has_reached(PendingActionStatus::HANDLED)
+        && !pending.0[ConquestMonumentArmory]
+            .status()
+            .has_reached(PendingActionStatus::HANDLED)
+    {
+        pending.0[ConquestMonumentArmory].queue();
+    }
+    (nation, province)
+}
+
+fn minor_loses_province(
+    loss: On<MinorLostProvince>,
+    mut map: ResMut<MapMgr>,
+    diplomacy: Res<DiplomacyState>,
+    nations: Res<NationEntities>,
+    mut holdings: Query<&mut Holdings>,
+    homes: Query<&HomeTile>,
+    mut civilians: CivilianPlaces,
+    mut work: CivilianWork,
+    mut commands: Commands,
+) {
+    let MinorLostProvince {
+        nation,
+        province,
+        new_owner,
+    } = *loss;
+    nations.write(nation, &mut holdings).lose(province);
+    let linked_tiles = map.provinces[province].linked_tiles.clone();
+    for &tile in &linked_tiles {
         map[tile].secondary_owner_nation = None;
     }
 
     let roster = civilian_roster(&civilians.as_readonly());
-    // `KillEnemyCiviliansIn`: developers at war are sent home; other enemy
-    // civilian orders are freed. The remaining foreign majors are then deported.
-    for &tile in linked_tiles {
+    // KillEnemyCiviliansIn sends developers home and frees other enemy
+    // civilians. DeportCiviliansIn then displaces the remaining foreign majors.
+    for &tile in &linked_tiles {
         for &civilian in &roster {
             let (_, _, &Owner(nation), location, _) =
                 civilians.get(civilian).expect("listed just now");
@@ -192,20 +223,20 @@ fn handle_minor_province_loss(
             {
                 continue;
             }
-            let (kind, _) = work.get_mut(civilian).expect("civilian work");
-            if *kind == imperialism_model::CivilianUnitKind::Developer {
+            let (kind, _) = work.get(civilian).expect("civilian work");
+            if *kind == CivilianUnitKind::Developer {
                 let home = nations
-                    .read(owner, homes)
+                    .read(owner, &homes)
                     .0
                     .expect("foreign developer requires its owner's home town");
-                move_civilian_to(civilian, home, civilians);
+                move_civilian_to(civilian, home, &mut civilians);
             } else {
-                dismiss_civilian(civilian, civilians, commands);
+                dismiss_civilian(civilian, &mut civilians, &mut commands);
             }
         }
     }
 
-    for &tile in linked_tiles {
+    for &tile in &linked_tiles {
         for &civilian in &roster {
             let (_, _, &Owner(nation), location, _) =
                 civilians.get(civilian).expect("listed just now");
@@ -216,16 +247,16 @@ fn handle_minor_province_loss(
                 continue;
             }
             let home = nations
-                .read(owner, homes)
+                .read(owner, &homes)
                 .0
                 .expect("deported civilian requires its owner's home town");
             if let Some(destination) =
-                find_reachable_recruit_spawn_tile(home, false, map, &civilians.as_readonly())
+                find_reachable_recruit_spawn_tile(home, false, &map, &civilians.as_readonly())
             {
-                *order_of(civilian, work) = imperialism_model::CivilianWorkOrder::Idle;
-                move_civilian_to(civilian, destination, civilians);
+                *work.get_mut(civilian).expect("civilian work").1 = CivilianWorkOrder::Idle;
+                move_civilian_to(civilian, destination, &mut civilians);
             } else {
-                dismiss_civilian(civilian, civilians, commands);
+                dismiss_civilian(civilian, &mut civilians, &mut commands);
             }
         }
     }
@@ -343,58 +374,18 @@ fn any_owned_region_class_seen(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::StartGame;
     use crate::army::raise_unit;
     use crate::civilians::hire_civilian;
     use crate::test_support::{
-        civilian_records, mission_records, nation_records, province_records, unit_records,
+        civilian_records, game_state, mission_records, nation_records, province_records,
+        seed_province, unit_records,
     };
-    use imperialism_model::{
-        AutoGreatPowerState, Consortium, GameSnapshot, MinorNation, MissionData, MissionRecord,
-        PendingActions, ProvinceLand, ProvinceRecord, ProvinceTable, TileOwnerTag,
-    };
-
-    fn do_nation_territories_share_region_class(
-        nation_a: NationId,
-        nation_b: NationId,
-        world: &mut World,
-    ) -> bool {
-        world.access(
-            |map: Res<MapMgr>,
-             nations: Res<NationEntities>,
-             statuses: Query<&CountryStatus>,
-             holdings: Query<&Holdings>| {
-                super::do_nation_territories_share_region_class(
-                    nation_a, nation_b, &map, &nations, &statuses, &holdings,
-                )
-            },
-        )
-    }
+    use crate::{NationAccess, StartGame};
+    use bevy_ecs::system::RunSystemOnce;
 
     fn set_owned(state: &mut GameSnapshot, nation: NationId, provinces: &[u16]) {
         state.nations.common_mut(nation).unwrap().owned_regions.0 =
             provinces.iter().copied().map(ProvinceId::new).collect();
-    }
-
-    fn set_province(
-        state: &mut GameSnapshot,
-        province: u16,
-        owner: Option<u8>,
-        adjacency: &[u16],
-        region_class: Option<u8>,
-    ) {
-        state.map.provinces[ProvinceId::new(province)] = ProvinceLand {
-            former_owner: owner.map(NationId::new),
-            adjacency: adjacency.iter().copied().map(ProvinceId::new).collect(),
-            adjacency_anchor_tiles: vec![TileId::new(0); adjacency.len()],
-            region_class,
-            ..ProvinceLand::default()
-        };
-        state.provinces[ProvinceId::new(province)] = ProvinceRecord {
-            owner: owner.map(NationId::new),
-            last_turn_tick: 0,
-            ..ProvinceRecord::default()
-        };
     }
 
     fn add_minor(state: &mut GameSnapshot, slot: u8, status: CountryStatus, owned: &[u16]) {
@@ -403,9 +394,8 @@ mod tests {
             minor,
             MinorNation {
                 common: {
-                    let template =
-                        &state.nations.majors[&imperialism_model::MajorNationId::new(0)].common;
-                    imperialism_model::NationCommonState::from_parts(
+                    let template = &state.nations.majors[&MajorNationId::new(0)].common;
+                    NationCommonState::from_parts(
                         template.display_name.0.clone(),
                         status,
                         owned.iter().copied().map(ProvinceId::new).collect(),
@@ -422,26 +412,25 @@ mod tests {
 
     #[test]
     fn province_owner_change_updates_map_country_and_town_state_in_retail_order() {
-        let mut state = crate::test_support::game_state();
-        state.map.provinces = ProvinceTable::default();
+        let mut state = game_state();
         set_owned(&mut state, NationId::new(0), &[5, 2]);
-        set_province(&mut state, 5, Some(0), &[], Some(0));
-        set_province(&mut state, 2, Some(0), &[], Some(0));
+        seed_province(&mut state, 5, 0, &[]);
+        seed_province(&mut state, 2, 0, &[]);
         state.map.provinces[ProvinceId::new(2)].former_owner = Some(NationId::new(6));
         set_owned(&mut state, NationId::new(1), &[9]);
-        set_province(&mut state, 9, Some(1), &[], Some(0));
+        seed_province(&mut state, 9, 1, &[]);
         for tile in [20, 21] {
             state.map[TileId::new(tile)].province = Some(ProvinceId::new(2));
             state.map[TileId::new(tile)].owner_nation =
                 Some(TileOwnerTag::from_nation(NationId::new(0)));
+            state.map[TileId::new(tile)].flags = TileFlags::from_bits_retain(0x14);
+            state.nations.major_mut(MajorNationId::new(0)).towns.insert(
+                TileId::new(tile),
+                TownState::for_frog_city(NationId::new(0)),
+            );
         }
-        state.map[TileId::new(20)].flags = imperialism_model::TileFlags::from_bits_retain(0x14);
-        state.nations.majors[&MajorNationId::new(0)].towns.insert(
-            TileId::new(20),
-            imperialism_model::TownState::for_frog_city(NationId::new(0)),
-        );
         state.map.provinces[ProvinceId::new(2)].linked_tiles =
-            vec![TileId::new(20), TileId::new(21)];
+            vec![TileId::new(21), TileId::new(20)];
         state.map[TileId::new(22)].province = Some(ProvinceId::new(5));
         state.map[TileId::new(22)].owner_nation = Some(TileOwnerTag::from_nation(NationId::new(0)));
 
@@ -453,15 +442,11 @@ mod tests {
         change_province_owner(ProvinceId::new(2), NationId::new(1), world);
 
         assert_eq!(
-            world
-                .nation::<Holdings>(imperialism_model::MajorNationId::new(0))
-                .0,
+            world.nation::<Holdings>(MajorNationId::new(0)).0,
             [ProvinceId::new(5)]
         );
         assert_eq!(
-            world
-                .nation::<Holdings>(imperialism_model::MajorNationId::new(1))
-                .0,
+            world.nation::<Holdings>(MajorNationId::new(1)).0,
             [ProvinceId::new(9), ProvinceId::new(2)]
         );
         assert_eq!(
@@ -486,34 +471,28 @@ mod tests {
             world.resource::<MapMgr>()[TileId::new(20)].owner_border_mask,
             0x3d
         );
-        assert!(
-            !nation_records(world).majors[&MajorNationId::new(0)]
-                .towns
-                .contains_key(&TileId::new(20))
-        );
         let nations = nation_records(world);
         assert_eq!(nations.major(old_owner).city.phase.phase_counter, 13);
         assert_eq!(nations.major(new_owner).city.phase.phase_counter, 19);
-        let moved_town = &nations.majors[&MajorNationId::new(1)]
-            .towns
-            .get(&TileId::new(20))
-            .unwrap();
-        assert_eq!(moved_town.owner_nation, NationId::new(1));
+        let towns = &nations.major(new_owner).towns;
+        let order: Vec<_> = towns.keys().copied().collect();
+        assert!(order.ends_with(&[TileId::new(21), TileId::new(20)]));
+        for tile in [TileId::new(20), TileId::new(21)] {
+            assert!(!nations.major(old_owner).towns.contains_key(&tile));
+            assert_eq!(towns[&tile].owner_nation, new_owner.nation());
+        }
         change_province_owner(ProvinceId::new(9), NationId::new(1), world);
         assert_eq!(
-            world
-                .nation::<Holdings>(imperialism_model::MajorNationId::new(1))
-                .0,
+            world.nation::<Holdings>(MajorNationId::new(1)).0,
             [ProvinceId::new(2), ProvinceId::new(9)]
         );
     }
 
     #[test]
     fn automatic_great_power_add_queues_the_retail_defense_mission_and_reward() {
-        let mut state = crate::test_support::game_state();
-        state.map.provinces = ProvinceTable::default();
+        let mut state = game_state();
         set_owned(&mut state, NationId::new(0), &[2]);
-        set_province(&mut state, 2, Some(0), &[10], Some(0));
+        seed_province(&mut state, 2, 0, &[10]);
         state.map.provinces[ProvinceId::new(2)].linked_tiles = vec![TileId::new(20)];
         state.map[TileId::new(20)].province = Some(ProvinceId::new(2));
         state.map[TileId::new(20)].owner_nation = Some(TileOwnerTag::from_nation(NationId::new(0)));
@@ -521,23 +500,19 @@ mod tests {
         let destination_regions: Vec<u16> = (10..18).collect();
         set_owned(&mut state, NationId::new(1), &destination_regions);
         for province in destination_regions {
-            set_province(&mut state, province, Some(1), &[], Some(0));
+            seed_province(&mut state, province, 1, &[]);
         }
         let destination = &mut state.nations.majors[&MajorNationId::new(1)];
         destination.auto = Some(AutoGreatPowerState::default());
-        destination.economy.pending_actions.0
-            [imperialism_model::PendingActionKind::ConqueredCapitalArmoryUpgrade] =
-            imperialism_model::PendingActionState::new(
-                imperialism_model::PendingActionStatus::HANDLED,
-                None,
-            );
+        destination.economy.pending_actions.0[PendingActionKind::ConqueredCapitalArmoryUpgrade] =
+            PendingActionState::new(PendingActionStatus::HANDLED, None);
         let world = &mut state.start();
         hire_civilian(
-            imperialism_model::CivilianUnitId::new(1),
-            imperialism_model::CivilianUnitRecord::idle(
+            CivilianUnitId::new(1),
+            CivilianUnitRecord::idle(
                 NationId::new(0),
-                imperialism_model::CivilianUnitKind::Miner,
-                imperialism_model::CivilianLocation::OnMap(TileId::new(20)),
+                CivilianUnitKind::Miner,
+                CivilianLocation::OnMap(TileId::new(20)),
             ),
             world,
         );
@@ -547,24 +522,11 @@ mod tests {
         assert!(civilian_records(world).is_empty());
         assert_eq!(
             world.nation::<Holdings>(MajorNationId::new(1)).0,
-            [
-                ProvinceId::new(10),
-                ProvinceId::new(11),
-                ProvinceId::new(12),
-                ProvinceId::new(13),
-                ProvinceId::new(14),
-                ProvinceId::new(15),
-                ProvinceId::new(16),
-                ProvinceId::new(17),
-                ProvinceId::new(2),
-            ]
+            [10, 11, 12, 13, 14, 15, 16, 17, 2].map(ProvinceId::new)
         );
         let reward = world.nation::<PendingActions>(MajorNationId::new(1)).0
-            [imperialism_model::PendingActionKind::ConquestMonumentArmory];
-        assert_eq!(
-            reward.status(),
-            imperialism_model::PendingActionStatus::QUEUED
-        );
+            [PendingActionKind::ConquestMonumentArmory];
+        assert_eq!(reward.status(), PendingActionStatus::QUEUED);
         assert_eq!(reward.payload(), None);
         assert_eq!(
             nation_records(world).majors[&MajorNationId::new(1)]
@@ -586,10 +548,9 @@ mod tests {
 
     #[test]
     fn minor_loss_clears_overlay_and_deports_foreign_civilians() {
-        let mut state = crate::test_support::game_state();
-        state.map.provinces = ProvinceTable::default();
+        let mut state = game_state();
         add_minor(&mut state, 7, CountryStatus::Independent, &[2]);
-        set_province(&mut state, 2, Some(7), &[], Some(0));
+        seed_province(&mut state, 2, 7, &[]);
         state.map.provinces[ProvinceId::new(2)].linked_tiles = vec![TileId::new(20)];
         state.map[TileId::new(20)].province = Some(ProvinceId::new(2));
         state.map[TileId::new(20)].owner_nation = Some(TileOwnerTag::from_nation(NationId::new(7)));
@@ -598,13 +559,13 @@ mod tests {
         state.map[TileId::new(1)].owner_nation = Some(TileOwnerTag::from_nation(NationId::new(2)));
         let world = &mut state.start();
         hire_civilian(
-            imperialism_model::CivilianUnitId::new(1),
-            imperialism_model::CivilianUnitRecord {
-                order: imperialism_model::CivilianWorkOrder::Sleep,
-                ..imperialism_model::CivilianUnitRecord::idle(
+            CivilianUnitId::new(1),
+            CivilianUnitRecord {
+                order: CivilianWorkOrder::Sleep,
+                ..CivilianUnitRecord::idle(
                     NationId::new(2),
-                    imperialism_model::CivilianUnitKind::Miner,
-                    imperialism_model::CivilianLocation::OnMap(TileId::new(20)),
+                    CivilianUnitKind::Miner,
+                    CivilianLocation::OnMap(TileId::new(20)),
                 )
             },
             world,
@@ -618,87 +579,85 @@ mod tests {
             None
         );
         assert_eq!(
-            civilian_records(world)[&imperialism_model::CivilianUnitId::new(1)].location,
-            imperialism_model::CivilianLocation::OnMap(TileId::new(1))
+            civilian_records(world)[&CivilianUnitId::new(1)].location,
+            CivilianLocation::OnMap(TileId::new(1))
         );
         assert_eq!(
-            civilian_records(world)[&imperialism_model::CivilianUnitId::new(1)].order,
-            imperialism_model::CivilianWorkOrder::Idle
+            civilian_records(world)[&CivilianUnitId::new(1)].order,
+            CivilianWorkOrder::Idle
         );
     }
 
     #[test]
     fn territory_class_comparison_includes_colonies_in_retail_order_only() {
-        let mut state = crate::test_support::game_state();
-        state.map.provinces = ProvinceTable::default();
+        let mut state = game_state();
         set_owned(&mut state, NationId::new(0), &[9, 2]);
-        set_province(&mut state, 9, Some(0), &[], Some(5));
-        set_province(&mut state, 2, Some(0), &[], Some(3));
+        state.map.provinces[ProvinceId::new(9)].region_class = Some(5);
+        state.map.provinces[ProvinceId::new(2)].region_class = Some(3);
         add_minor(
             &mut state,
             7,
             CountryStatus::ColonyOf(NationId::new(0)),
             &[8],
         );
-        set_province(&mut state, 8, Some(7), &[], Some(7));
+        state.map.provinces[ProvinceId::new(8)].region_class = Some(7);
         add_minor(
             &mut state,
             8,
             CountryStatus::ProtectorateOf(NationId::new(0)),
             &[7],
         );
-        set_province(&mut state, 7, Some(8), &[], Some(11));
+        state.map.provinces[ProvinceId::new(7)].region_class = Some(11);
 
         set_owned(&mut state, NationId::new(1), &[1]);
-        set_province(&mut state, 1, Some(1), &[], Some(7));
+        state.map.provinces[ProvinceId::new(1)].region_class = Some(7);
         set_owned(&mut state, NationId::new(2), &[3]);
-        set_province(&mut state, 3, Some(2), &[], Some(11));
+        state.map.provinces[ProvinceId::new(3)].region_class = Some(11);
         set_owned(&mut state, NationId::new(3), &[4]);
-        set_province(&mut state, 4, Some(3), &[], Some(3));
+        state.map.provinces[ProvinceId::new(4)].region_class = Some(3);
         set_owned(&mut state, NationId::new(4), &[5]);
-        set_province(&mut state, 5, Some(4), &[], Some(13));
+        state.map.provinces[ProvinceId::new(5)].region_class = Some(13);
         add_minor(
             &mut state,
             9,
             CountryStatus::ColonyOf(NationId::new(4)),
             &[6],
         );
-        set_province(&mut state, 6, Some(9), &[], Some(5));
+        state.map.provinces[ProvinceId::new(6)].region_class = Some(5);
 
         let world = &mut state.start();
-        assert!(do_nation_territories_share_region_class(
-            NationId::new(0),
-            NationId::new(1),
-            world
-        ));
-        assert!(!do_nation_territories_share_region_class(
-            NationId::new(0),
-            NationId::new(2),
-            world
-        ));
-        assert!(do_nation_territories_share_region_class(
-            NationId::new(0),
-            NationId::new(3),
-            world
-        ));
-        assert!(do_nation_territories_share_region_class(
-            NationId::new(0),
-            NationId::new(4),
-            world
-        ));
+        let shared = world
+            .run_system_once(
+                |map: Res<MapMgr>,
+                 nations: Res<NationEntities>,
+                 statuses: Query<&CountryStatus>,
+                 holdings: Query<&Holdings>| {
+                    [1, 2, 3, 4].map(|other| {
+                        do_nation_territories_share_region_class(
+                            NationId::new(0),
+                            NationId::new(other),
+                            &map,
+                            &nations,
+                            &statuses,
+                            &holdings,
+                        )
+                    })
+                },
+            )
+            .unwrap();
+        assert_eq!(shared, [true, false, true, true]);
     }
 
     #[test]
     fn border_link_uses_owned_and_adjacency_order_with_direct_owners() {
-        let mut state = crate::test_support::game_state();
-        state.map.provinces = ProvinceTable::default();
+        let mut state = game_state();
         set_owned(&mut state, NationId::new(0), &[10, 4]);
-        set_province(&mut state, 10, Some(0), &[12, 3], Some(0));
-        set_province(&mut state, 12, Some(2), &[], Some(0));
-        set_province(&mut state, 3, Some(1), &[], Some(0));
-        set_province(&mut state, 4, Some(0), &[5, 6], Some(0));
-        set_province(&mut state, 5, Some(3), &[], Some(0));
-        set_province(&mut state, 6, Some(7), &[], Some(0));
+        seed_province(&mut state, 10, 0, &[12, 3]);
+        seed_province(&mut state, 12, 2, &[]);
+        seed_province(&mut state, 3, 1, &[]);
+        seed_province(&mut state, 4, 0, &[5, 6]);
+        seed_province(&mut state, 5, 3, &[]);
+        seed_province(&mut state, 6, 7, &[]);
         add_minor(
             &mut state,
             7,
@@ -707,184 +666,136 @@ mod tests {
         );
 
         let world = &mut state.start();
-        assert!(world.access(
-            |provinces: Res<ProvinceEntities>,
-             owners: ProvinceOwners,
-             map: Res<MapMgr>,
-             nations: Res<NationEntities>,
-             holdings: Query<&Holdings>| are_nations_border_linked(
-                NationId::new(0),
-                NationId::new(1),
-                &map,
-                &provinces,
-                &owners,
-                &nations,
-                &holdings
+        let borders = world
+            .run_system_once(
+                |provinces: Res<ProvinceEntities>,
+                 owners: ProvinceOwners,
+                 map: Res<MapMgr>,
+                 nations: Res<NationEntities>,
+                 holdings: Query<&Holdings>| {
+                    [1, 3, 4].map(|other| {
+                        are_nations_border_linked(
+                            NationId::new(0),
+                            NationId::new(other),
+                            &map,
+                            &provinces,
+                            &owners,
+                            &nations,
+                            &holdings,
+                        )
+                    })
+                },
             )
-        ));
-        assert!(world.access(
-            |provinces: Res<ProvinceEntities>,
-             owners: ProvinceOwners,
-             map: Res<MapMgr>,
-             nations: Res<NationEntities>,
-             holdings: Query<&Holdings>| are_nations_border_linked(
-                NationId::new(0),
-                NationId::new(3),
-                &map,
-                &provinces,
-                &owners,
-                &nations,
-                &holdings
-            )
-        ));
-        assert!(!world.access(
-            |provinces: Res<ProvinceEntities>,
-             owners: ProvinceOwners,
-             map: Res<MapMgr>,
-             nations: Res<NationEntities>,
-             holdings: Query<&Holdings>| are_nations_border_linked(
-                NationId::new(0),
-                NationId::new(4),
-                &map,
-                &provinces,
-                &owners,
-                &nations,
-                &holdings
-            )
-        ));
+            .unwrap();
+        assert_eq!(borders, [true, true, false]);
     }
 
     #[test]
-    fn isolated_province_is_unavailable_without_an_ocean_context() {
-        let mut state = crate::test_support::game_state();
-        state.map.provinces = ProvinceTable::default();
-        set_owned(&mut state, NationId::new(0), &[2]);
-        set_province(&mut state, 2, Some(0), &[], Some(0));
-        state.map.provinces[ProvinceId::new(2)].linked_tiles = vec![TileId::new(20)];
-        state.map[TileId::new(20)].province = Some(ProvinceId::new(2));
-        state.map[TileId::new(20)].owner_nation = Some(TileOwnerTag::from_nation(NationId::new(0)));
-        set_owned(&mut state, NationId::new(1), &[10]);
-        set_province(&mut state, 10, Some(1), &[], Some(0));
-        let destination = &mut state.nations.majors[&MajorNationId::new(1)];
-        destination.auto = Some(AutoGreatPowerState::default());
+    fn isolated_province_can_only_be_defended_with_an_ocean_context() {
+        for coastal in [false, true] {
+            let mut state = game_state();
+            let nation = MajorNationId::new(1);
+            let site = ProvinceId::new(2);
+            set_owned(&mut state, NationId::new(0), &[2]);
+            seed_province(&mut state, 2, 0, &[]);
+            set_owned(&mut state, nation.nation(), &[10]);
+            seed_province(&mut state, 10, 1, &[]);
+            state.nations.major_mut(nation).auto = Some(AutoGreatPowerState::default());
+            if coastal {
+                state.ocean.zones.push(ZoneKind::Zone(Zone {
+                    display_name: String::new(),
+                    status_code: None,
+                    target_tile: None,
+                    seed_owner: None,
+                    active_tile: None,
+                    primary_neighbors: Vec::new(),
+                    secondary_neighbors: vec![ProvinceId::new(2)],
+                }));
+            }
+            let world = &mut state.start();
+            change_province_owner(site, nation.nation(), world);
+            let target = world.nation::<AutoGreatPowerState>(nation).province_targets[site];
+            if coastal {
+                assert_eq!(target, AiTargetState::MissionQueued);
+                let missions = mission_records(world);
+                assert_eq!(missions.len(), 1);
+                let defense = missions.first().unwrap().1;
+                assert_eq!(defense.nation, nation.nation());
+                assert!(
+                    matches!(defense.data, MissionData::DefendProvince { province, .. } if province == site)
+                );
+            } else {
+                assert_eq!(target, AiTargetState::Unmarked);
+                assert!(mission_records(world).is_empty());
+            }
+        }
+    }
 
+    #[test]
+    fn queued_transfers_retire_the_first_owners_defense_before_the_second_acquisition() {
+        let mut state = game_state();
+        let site = ProvinceId::new(2);
+        let power = MajorNationId::new(1);
+        set_owned(&mut state, NationId::new(0), &[2]);
+        seed_province(&mut state, 2, 0, &[10]);
+        set_owned(&mut state, power.nation(), &[10]);
+        seed_province(&mut state, 10, 1, &[]);
+        state.nations.major_mut(power).auto = Some(AutoGreatPowerState::default());
+        add_minor(&mut state, 7, CountryStatus::Independent, &[]);
         let world = &mut state.start();
-        change_province_owner(ProvinceId::new(2), NationId::new(1), world);
+        for new_owner in [power.nation(), NationId::new(7)] {
+            world.commands().trigger(ChangeProvinceOwner {
+                province: site,
+                new_owner,
+            });
+        }
+        world.flush();
+        assert_eq!(world.nation::<Holdings>(power).0, [ProvinceId::new(10)]);
+        assert_eq!(world.nation::<Holdings>(MinorNationId::new(7)).0, [site]);
         assert_eq!(
-            nation_records(world).majors[&MajorNationId::new(1)]
-                .auto
-                .as_ref()
-                .unwrap()
-                .province_targets[ProvinceId::new(2)],
+            world.nation::<AutoGreatPowerState>(power).province_targets[site],
             AiTargetState::Unmarked
         );
         assert!(mission_records(world).is_empty());
     }
 
     #[test]
-    fn isolated_province_is_available_when_an_ocean_context_contains_it() {
-        let mut state = crate::test_support::game_state();
-        state.map.provinces = ProvinceTable::default();
-        set_owned(&mut state, NationId::new(0), &[2]);
-        set_province(&mut state, 2, Some(0), &[], Some(0));
-        state.map.provinces[ProvinceId::new(2)].linked_tiles = vec![TileId::new(20)];
-        state.map[TileId::new(20)].province = Some(ProvinceId::new(2));
-        state.map[TileId::new(20)].owner_nation = Some(TileOwnerTag::from_nation(NationId::new(0)));
-        set_owned(&mut state, NationId::new(1), &[10]);
-        set_province(&mut state, 10, Some(1), &[], Some(0));
-        let destination = &mut state.nations.majors[&MajorNationId::new(1)];
-        destination.auto = Some(AutoGreatPowerState::default());
-        state
-            .ocean
-            .zones
-            .push(imperialism_model::ZoneKind::Zone(imperialism_model::Zone {
-                display_name: String::new(),
-                status_code: None,
-                target_tile: None,
-                seed_owner: None,
-                active_tile: None,
-                primary_neighbors: Vec::new(),
-                secondary_neighbors: vec![ProvinceId::new(2)],
-            }));
-
-        let world = &mut state.start();
-        change_province_owner(ProvinceId::new(2), NationId::new(1), world);
-        assert_eq!(
-            nation_records(world).majors[&MajorNationId::new(1)]
-                .auto
-                .as_ref()
-                .unwrap()
-                .province_targets[ProvinceId::new(2)],
-            AiTargetState::MissionQueued
-        );
-        assert!(matches!(
-            mission_records(world).values().collect::<Vec<_>>().as_slice(),
-            [MissionRecord {
-                nation,
-                data: MissionData::DefendProvince { province, .. },
-                ..
-            }] if *nation == NationId::new(1) && *province == ProvinceId::new(2)
-        ));
-    }
-
-    #[test]
     fn lose_province_kills_civilians_and_off_map_units_but_keeps_stationed_military() {
-        let mut state = crate::test_support::game_state();
-        state.map.provinces = ProvinceTable::default();
+        let mut state = game_state();
         set_owned(&mut state, NationId::new(0), &[5, 2]);
-        set_province(&mut state, 5, Some(0), &[], Some(0));
-        set_province(&mut state, 2, Some(0), &[], Some(0));
+        seed_province(&mut state, 5, 0, &[]);
+        seed_province(&mut state, 2, 0, &[]);
         set_owned(&mut state, NationId::new(1), &[9]);
-        set_province(&mut state, 9, Some(1), &[], Some(0));
+        seed_province(&mut state, 9, 1, &[]);
         state.map.provinces[ProvinceId::new(2)].linked_tiles = vec![TileId::new(20)];
         state.map[TileId::new(20)].province = Some(ProvinceId::new(2));
         state.map[TileId::new(20)].owner_nation = Some(TileOwnerTag::from_nation(NationId::new(0)));
         let world = &mut state.start();
         hire_civilian(
-            imperialism_model::CivilianUnitId::new(1),
-            imperialism_model::CivilianUnitRecord::idle(
+            CivilianUnitId::new(1),
+            CivilianUnitRecord::idle(
                 NationId::new(0),
-                imperialism_model::CivilianUnitKind::Miner,
-                imperialism_model::CivilianLocation::OnMap(TileId::new(20)),
+                CivilianUnitKind::Miner,
+                CivilianLocation::OnMap(TileId::new(20)),
             ),
             world,
         );
-        let stationed = imperialism_model::MilitaryUnitId::new(1);
-        let detached = imperialism_model::MilitaryUnitId::new(2);
-        raise_unit(
-            stationed,
-            imperialism_model::MilitaryUnitRecord {
-                nation: NationId::new(0),
-                unit_type: imperialism_model::MilitaryUnitKind::Minutemen,
-                stationed_province: Some(ProvinceId::new(2)),
-                order: imperialism_model::MilitaryOrderRecord::default(),
-                roster_id: 0,
-                registered: true,
-                name: String::new(),
-                strength: 500,
-                era: imperialism_model::MilitaryEra::First,
-                experience: 0,
-                battle_flags: 0,
-            },
-            world,
-        );
-        raise_unit(
-            detached,
-            imperialism_model::MilitaryUnitRecord {
-                nation: NationId::new(0),
-                unit_type: imperialism_model::MilitaryUnitKind::Minutemen,
-                stationed_province: None,
-                order: imperialism_model::MilitaryOrderRecord::default(),
-                roster_id: 0,
-                registered: true,
-                name: String::new(),
-                strength: 500,
-                era: imperialism_model::MilitaryEra::First,
-                experience: 0,
-                battle_flags: 0,
-            },
-            world,
-        );
+        let stationed = MilitaryUnitId::new(1);
+        for (id, location) in [
+            (stationed, Some(ProvinceId::new(2))),
+            (MilitaryUnitId::new(2), None),
+        ] {
+            raise_unit(
+                id,
+                MilitaryUnitRecord::spawn(
+                    NationId::new(0),
+                    MilitaryUnitKind::Minutemen,
+                    location,
+                    MilitaryOrderCode::Idle,
+                ),
+                world,
+            );
+        }
 
         change_province_owner(ProvinceId::new(2), NationId::new(1), world);
 
