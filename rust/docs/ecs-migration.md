@@ -222,11 +222,49 @@ replace a newer bid. An order recalled above capacity can step down one unit
 at a time. The Board of Trade, transport rows and Offer Sheet read demand
 from the same capital components.
 
+### Military missions
+
+Each power has an ordered [queue of mission entities](../crates/imperialism-model/src/missions.rs).
+An attack or a defense has an army, a naval mission has ships and an invasion
+can have both. The beachhead shares its invasion's queue position. Save IDs
+resolve to live assignments on load. New missions already have entities and
+need no conversion through the save format.
+
+1. [Initial defenses and advisory choices](../crates/imperialism-simulation/src/advisory_missions.rs)
+   use the same province isolation test as a change of ownership. Advisory
+   scoring reads garrison and fleet strengths once before any orders. Moving
+   ships between task forces leaves their positions unchanged. Diplomacy and
+   the CRT stream can change during orders, so finish each power's choices
+   and orders before evaluating the next one.
+2. [DoArmyMovement](../../decomp/src/game/military_ui/TDefenseMinister.cpp)
+   walks the queue in order. An [invasion](../../decomp/src/game/military/TInvadeMission.cpp)
+   gives its beachhead orders first. Its army acts only if the power has
+   explored the target. [Combining forces](../../decomp/src/game/map/TNavyMission.cpp)
+   can [free a force](../../decomp/src/game/navy/TTaskForce.cpp) referenced by
+   another mission. Flush each order's changes before the next observer reads
+   its assignment. A retired mission has no assignment to act on.
+3. [Military cleanup](../../decomp/src/game/ui_screens/TSimMgr.cpp) computes
+   pressure before any power replans. Sum mobile units in seniority order,
+   then add militia in seniority order to preserve floating-point rounding.
+   [Reassessment](../../decomp/src/game/nation/TAutoGreatPower.cpp) adopts
+   unassigned militia into the first matching defense, reviews needs, removes
+   obsolete missions and [ranks the surviving queue](../../decomp/src/game/ui_core/TSortedList.cpp)
+   with CRT pivots. Even equal ranks can swap. Determine holds before
+   releasing mobile units and ships.
+4. Assign ships before army reinforcements, then plan development. Reinforcing
+   one army changes its satisfaction without moving units or changing province
+   strength. Rescore that army and advance an invasion's naval selection on
+   each reinforcement. Compare fitness against the previous winner rounded
+   to a float. Deliver purchases after all powers finish.
+
+The Rust port still assigns free ships to the first eligible fleet in queue
+order. Retail's general ship fitness and reassessment loop, beachhead transport
+requirements and scattered-ship pressure need separate parity cases.
+
 ### Remaining work
 
 | Process | Design decision to verify against retail |
 | --- | --- |
-| Military missions | Query objectives and assignments through creation, review, orders and retirement. Preserve the case where an order ends a later mission. |
 | Turn execution | Make the schedule express dependencies between operations. Test each suspension and resumption against uninterrupted play. |
 | Cleanup | Remove `WorldAccess`, obsolete entry points and redundant lookup methods as the operations using them disappear. |
 

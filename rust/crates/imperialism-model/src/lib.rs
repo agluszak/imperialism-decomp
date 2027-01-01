@@ -132,8 +132,8 @@ pub use military::{
     insert_ship,
 };
 pub use missions::{
-    ArmyAssignment, Attack, Held, Importance, Links, MissionMarker, MissionObjective,
-    MissionRoster, MissionStage, NavyAssignment, PathNation, spawn_mission,
+    ArmyAssignment, Attack, Held, Importance, MissionMarker, MissionObjective, MissionRoster,
+    MissionStage, NavyAssignment, PathNation,
 };
 pub use nation_economy::{
     AidAllocation, BudgetPool, CampaignProgress, ColonyBoycotts, Credit, DealBook,

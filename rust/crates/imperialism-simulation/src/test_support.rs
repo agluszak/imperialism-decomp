@@ -305,6 +305,46 @@ pub(crate) fn push_unit(
     id
 }
 
+pub(crate) fn attack_mission(nation: NationId, target: ProvinceId) -> MissionRecord {
+    MissionRecord {
+        nation,
+        data: MissionData::AttackProvince(AttackMissionState {
+            army: ArmyMissionState {
+                required_equipage_bits: [0; 5],
+                units: Default::default(),
+            },
+            present_province: Some(ProvinceId::new(0)),
+            target_province: target,
+            amassing_province: None,
+        }),
+        path_nation: Some(NationId::new(1)),
+        state: 2,
+        importance_bits: 0,
+        held: false,
+        marker: 1,
+    }
+}
+
+pub(crate) fn control_sea_mission(nation: NationId) -> MissionRecord {
+    MissionRecord {
+        nation,
+        data: MissionData::ControlSeaZone(NavyMissionState {
+            target_zone: Some(OceanZoneId::new(0)),
+            resolved_port_zone: None,
+            selected_ship: None,
+            state: NavyMissionSelection::AssembleAtPort,
+            required_equipage_bits: [0; 4],
+            task_force: None,
+            ships: Default::default(),
+        }),
+        path_nation: None,
+        state: 2,
+        importance_bits: 0,
+        held: false,
+        marker: 0,
+    }
+}
+
 pub(crate) fn defend_mission(nation: NationId, province: ProvinceId) -> MissionRecord {
     MissionRecord {
         nation,

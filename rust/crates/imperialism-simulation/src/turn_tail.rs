@@ -13,7 +13,6 @@ use crate::diplomacy_phase::relationships::set_nation_pair_relationship;
 use crate::diplomacy_phase::war::stop_being_enemies_with;
 use crate::diplomacy_phase::{event_eligible, is_auto};
 use crate::military::{land_capitol_threatened, navy_capitol_threatened};
-use crate::missions::remove_mission;
 use crate::navy_orders::execution::update_naval_occupants;
 use crate::*;
 use bevy_ecs::prelude::*;
@@ -558,18 +557,9 @@ fn remove_major_nation(major: MajorNationId, world: &mut World) {
     // TAutoGreatPower::Free releases missions before TGreatPower and
     // TCountry release their queues and unit lists. Published reports
     // and the independent naval roster belong to other managers.
-    let missions: Vec<_> = world.access(
-        |roster: Res<MissionRoster>, missions: Query<(Entity, &Owner)>| {
-            missions
-                .iter_many(roster.iter().rev())
-                .flatten()
-                .filter(|(_, owner)| owner.0 == removed)
-                .map(|(mission, _)| mission)
-                .collect()
-        },
-    );
-    for mission in missions {
-        remove_mission(mission, world);
+    let missions = std::mem::take(&mut world.resource_mut::<MissionRoster>().queues[removed]);
+    for mission in missions.into_iter().rev() {
+        world.despawn(mission);
     }
     world.access(
         |units: Query<(Entity, &Owner), With<MilitaryUnitId>>,
@@ -623,7 +613,6 @@ mod tests {
     use crate::civilians::hire_civilian;
     use crate::diplomacy::toggle_player_diplomacy_policy;
     use crate::diplomacy_phase::diplomacy_phase_result;
-    use crate::missions::plan_mission;
     use crate::territory::set_country_status;
     use crate::test_support::{
         OPTIONS, WITHOUT_MUSIC, civilian_records, game_state, mission_records, nation_records,
@@ -1377,6 +1366,7 @@ mod tests {
                 world,
             );
         }
+        let mut missions = MissionRecords::default();
         for major in [survivor, eliminated] {
             world.resource_mut::<PendingWorkState>().nations[major]
                 .turn_summary
@@ -1393,8 +1383,9 @@ mod tests {
                 .units
                 .extend(unit_records(world).keys().copied());
             let id = world.resource_mut::<ObjectIdAllocator>().mission();
-            plan_mission(id, mission, world);
+            missions.insert(id, mission);
         }
+        missions.install(world);
         let rng = *world.resource::<SimulationRng>();
         assert_eq!(do_elimination_phase(world), EliminationOutcome::Continue);
         assert_eq!(*world.resource::<SimulationRng>(), rng);

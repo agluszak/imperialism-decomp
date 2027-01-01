@@ -8,21 +8,22 @@ use crate::combat_moves::{
 use crate::diplomacy_phase::scores::{
     army_ratio_with_secondary, navy_ratio_with_secondary, peace_threat,
 };
-use crate::military_cleanup::{NationOrderPriorityMetrics as Metrics, StaffedMission};
-use crate::missions::ReviewedMissions;
+use crate::military_cleanup::{
+    NationOrderPriorityMetrics as Metrics, measure_forces, write_ai_pressure_scores,
+};
+use crate::missions::{for_ai_powers, run_step};
 use crate::navy_orders::player::coastal_tile_score;
 use crate::navy_orders::zone_hop_distances_from;
 use crate::tactical_battle::{army_battle_differential_snapshot, start_army_battle};
 use crate::{FightingShips, FightingUnits, NationAccess, ProvinceOwners, WorldAccess};
 use bevy_ecs::prelude::{Query, Res, ResMut, World};
 use imperialism_model::{
-    ArmyAction, ArmyActionRejection, AutoGreatPowerState, CityScore, CombatMovesContinuation,
-    CountryStatus, DeployedUnits, DiplomacyState, Experience, FleetMembers, FleetRoster,
-    Fortification, Holdings, HomeTile, InteriorCivilianState, JoinsOrder, MajorNationId, MapMgr,
-    MilitaryUnitId, MissionObjective, MissionRoster, NationCapacities, NationEntities, Ocean,
+    ArmyAction, ArmyActionRejection, CombatMovesContinuation, CountryStatus, DeployedUnits,
+    DiplomacyState, Experience, FleetMembers, FleetRoster, Fortification, Holdings, HomeTile,
+    InteriorCivilianState, JoinsOrder, MajorNationId, MapMgr, MilitaryUnitId, NationEntities,
     OceanZoneId, Owner, PhaseCode, Production, ProvinceEntities, ProvinceId, SeaZone, ShipId,
     ShipType, SimulationRng, Stockpile, Strength, TacticalHex, TaskForceId, TechnologyState,
-    TradeMarket, TransportNeeds, TurnContinuation, TurnState, Workforce,
+    TurnContinuation, TurnState, Workforce,
 };
 use serde::{Deserialize, Serialize};
 
@@ -179,22 +180,19 @@ pub fn zone_distance(
     zone_hop_distances_from(origin, world.resource())[usize::from(destination.get())]
 }
 
-/// Ordered unit and ship memberships retained by a saved mission.
-pub fn mission_rosters(
-    data: &imperialism_model::MissionData,
-) -> (
-    Option<&imperialism_model::ArmyMissionState>,
-    Option<&imperialism_model::NavyMissionState>,
-) {
-    (data.army(), data.navy())
-}
-
 pub fn select_and_queue_advisory_map_missions(world: &mut World) {
-    crate::advisory_missions::select_and_queue_advisory_map_missions(world);
+    world
+        .run_system_cached(crate::advisory_missions::relative_forces)
+        .unwrap();
+    bevy_ecs::schedule::Schedule::default()
+        .add_systems(for_ai_powers(crate::advisory_missions::advisory_orders()))
+        .run(world);
 }
 
-pub fn do_army_movement(world: &mut World, nation: MajorNationId) {
-    crate::military_phase::do_army_movement(nation, world);
+pub fn do_army_movement(world: &mut World) {
+    bevy_ecs::schedule::Schedule::default()
+        .add_systems(for_ai_powers(crate::military_phase::issue_orders))
+        .run(world);
 }
 
 /// Native `ResolveNextMove` captures the stacks after `StartBattle` has
@@ -342,49 +340,11 @@ pub fn navy_tactical_init_snapshot(
 }
 
 pub fn reassess_control_sea_missions(world: &mut World) {
-    world.access(
-        |turn: Res<TurnState>,
-         map: Res<MapMgr>,
-         provinces: Res<ProvinceEntities>,
-         owners: ProvinceOwners,
-         forts: Query<&Fortification>,
-         scores: Query<&CityScore>,
-         ocean: Res<Ocean>,
-         technology: Res<TechnologyState>,
-         diplomacy: Res<DiplomacyState>,
-         nations: Res<NationEntities>,
-         (statuses, homes, capacities, autos): (
-            Query<&CountryStatus>,
-            Query<&HomeTile>,
-            Query<&NationCapacities>,
-            Query<&AutoGreatPowerState>,
-        ),
-         units: FightingUnits,
-         navy: FightingShips,
-         roster: Res<MissionRoster>,
-         mut missions: ReviewedMissions| {
-            crate::military_cleanup::reassess_control_sea_missions(
-                &turn,
-                &map,
-                &provinces,
-                &owners,
-                &forts,
-                &scores,
-                &ocean,
-                &technology,
-                &diplomacy,
-                &nations,
-                &statuses,
-                &homes,
-                &capacities,
-                &autos,
-                &units,
-                &navy,
-                &roster,
-                &mut missions,
-            )
-        },
-    );
+    bevy_ecs::schedule::Schedule::default()
+        .add_systems(for_ai_powers(
+            crate::navy_orders::assessment::review_navy_missions::<true>,
+        ))
+        .run(world);
 }
 
 /// IEEE-754 bits of `RecomputeNationOrderPriorityMetrics` for native comparison.
@@ -416,39 +376,9 @@ impl From<&Metrics> for NationOrderPriorityMetrics {
 }
 
 pub fn recompute_nation_order_priority_metrics(world: &mut World) -> NationOrderPriorityMetrics {
-    NationOrderPriorityMetrics::from(&world.access(
-        |map: Res<MapMgr>,
-         provinces: Res<ProvinceEntities>,
-         owners: ProvinceOwners,
-         ocean: Res<Ocean>,
-         technology: Res<TechnologyState>,
-         diplomacy: Res<DiplomacyState>,
-         nations: Res<NationEntities>,
-         statuses: Query<&CountryStatus>,
-         holdings: Query<&Holdings>,
-         homes: Query<&HomeTile>,
-         autos: Query<&AutoGreatPowerState>,
-         units: FightingUnits,
-         navy: FightingShips,
-         missions: Query<(&Owner, &MissionObjective)>| {
-            crate::military_cleanup::recompute_nation_order_priority_metrics(
-                &map,
-                &provinces,
-                &owners,
-                &ocean,
-                &technology,
-                &diplomacy,
-                &nations,
-                &statuses,
-                &holdings,
-                &homes,
-                &autos,
-                &units,
-                &navy,
-                &missions,
-            )
-        },
-    ))
+    world.run_system_cached(measure_forces).unwrap();
+    world.run_system_cached(write_ai_pressure_scores).unwrap();
+    NationOrderPriorityMetrics::from(world.resource::<Metrics>())
 }
 
 pub fn plan_ai_military_development(
@@ -462,33 +392,10 @@ pub fn plan_ai_military_development(
     world
         .nation_mut::<InteriorCivilianState>(nation)
         .average_development_order_allocation = average_allocation;
-    world.access(
-        |provinces: Res<ProvinceEntities>,
-         ocean: Res<Ocean>,
-         market: Res<TradeMarket>,
-         technology: Res<TechnologyState>,
-         nations: Res<NationEntities>,
-         needs: Query<&TransportNeeds>,
-         mut interior: Query<&mut InteriorCivilianState>,
-         units: FightingUnits,
-         navy: FightingShips,
-         roster: Res<MissionRoster>,
-         missions: Query<StaffedMission>| {
-            crate::military_cleanup::plan_ai_military_development(
-                nation,
-                &provinces,
-                &ocean,
-                &market,
-                &technology,
-                &nations,
-                &needs,
-                &mut interior,
-                &units,
-                &navy,
-                &roster,
-                &missions,
-            )
-        },
+    run_step(
+        nation,
+        world,
+        crate::military_cleanup::plan_ai_military_development,
     );
     world
         .nation_mut::<InteriorCivilianState>(nation)

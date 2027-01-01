@@ -1,12 +1,14 @@
-//! AutoGreatPower map missions, including `SelectAndQueueAdvisoryMapMissionsCase16` and its scorer.
+//! The defense minister's initial missions and orders for a military turn.
 
-use crate::diplomacy_phase::{event_eligible, is_auto, status_of};
-use crate::military::{military_power, naval_force};
-use crate::missions::plan_mission;
-use crate::ocean::first_port_zone_for_nation;
+use crate::diplomacy_phase::{event_eligible, status_of};
+use crate::military::{ARMY_POWER_WEIGHT, NAVY_ARMS_BY_SHIP_TYPE, army_strength, naval_strength};
+use crate::missions::ActingPower;
 use crate::provinces::{has_nation_neighbor, has_second_degree_link};
-use crate::*;
+use crate::{FightingShip, FightingShips, FightingUnits, ProvinceOwners};
 use bevy_ecs::prelude::*;
+use bevy_ecs::schedule::ScheduleConfigs;
+use bevy_ecs::system::{ScheduleSystem, SystemParam};
+use imperialism_model::AiTargetState::{Candidate, MissionQueued, Unmarked};
 use imperialism_model::*;
 
 const ADVISORY_RESOURCE_KINDS: [ResourceKind; 4] = [
@@ -24,22 +26,11 @@ const TIER_THRESHOLDS: [[f32; 6]; 5] = [
     [1.5, 1.5, 2.5, 0.0, 1.75, 1.75],
 ];
 
-const NEIGHBOR_UNIT_WEIGHT: MilitaryUnitTable<i32> = MilitaryUnitTable::from_array([
-    70, 137, 135, 164, 165, 211, 193, 300, 95, 243, 230, 265, 230, 275, 323, 549, 170, 450, 471,
-    495, 493, 1010, 715, 913, 193, 260, 360, 200, 200, 200,
-]);
-
 pub(crate) const MISSION_SCORE_DIVISOR: f32 = 5000.0;
 
 const PORT_FRIENDLY_MULTIPLIER: f32 = 1.5;
 
 const PORT_FOREIGN_MULTIPLIER: f32 = 1.25;
-
-#[derive(Clone, Copy)]
-struct AdvisoryCandidate {
-    score: f32,
-    route: AdvisoryRoute,
-}
 
 #[derive(Clone, Copy)]
 enum ProvinceRoute {
@@ -68,429 +59,113 @@ impl AdvisoryRoute {
     }
 }
 
-#[cfg(feature = "oracle")]
-pub(crate) fn select_and_queue_advisory_map_missions(world: &mut World) {
-    let active = world
-        .run_system_cached(crate::military_phase::ai_military_powers)
-        .unwrap();
-    for nation in MajorNationId::all().filter(|&nation| active[nation]) {
-        select_and_queue_advisory_map_missions_for(nation, world);
+/// A new mission goes to the tail of its power's queue. Commands reserve the
+/// entity immediately so the roster and object IDs follow the same order.
+#[derive(SystemParam)]
+pub(crate) struct NewMissions<'w, 's> {
+    commands: Commands<'w, 's>,
+    ids: ResMut<'w, ObjectIdAllocator>,
+    roster: ResMut<'w, MissionRoster>,
+}
+
+impl NewMissions<'_, '_> {
+    fn spawn(
+        &mut self,
+        nation: NationId,
+        objective: MissionObjective,
+        path: PathNation,
+        importance: Importance,
+        forces: impl Bundle,
+    ) {
+        let marker = match objective {
+            MissionObjective::AttackProvince(_) => 1,
+            MissionObjective::Invade(_) => 3,
+            _ => 0,
+        };
+        let mission = self.commands.spawn((
+            self.ids.mission(),
+            Owner(nation),
+            objective,
+            path,
+            MissionStage(2),
+            importance,
+            Held(false),
+            MissionMarker(marker),
+            forces,
+        ));
+        self.roster.queues[nation].push(mission.id());
+    }
+
+    /// The same isolation check applies at setup and on acquiring a province.
+    fn defend_province(
+        &mut self,
+        nation: NationId,
+        province: ProvinceId,
+        links: &ProvinceLinks,
+        auto: &mut AutoGreatPowerState,
+    ) {
+        if !links.available(nation, province) {
+            auto.province_targets[province] = Unmarked;
+            return;
+        }
+        auto.province_targets[province] = MissionQueued;
+        self.spawn(
+            nation,
+            MissionObjective::DefendProvince(province),
+            PathNation(None),
+            Importance(0.0),
+            ArmyAssignment::default(),
+        );
+    }
+
+    fn defend_zone(
+        &mut self,
+        nation: NationId,
+        zone: OceanZoneId,
+        port: Option<OceanZoneId>,
+        importance: f32,
+    ) {
+        let escort = Some(zone) == port;
+        self.spawn(
+            nation,
+            if escort {
+                MissionObjective::Escort
+            } else {
+                MissionObjective::ControlSeaZone
+            },
+            PathNation(None),
+            Importance(if escort { 0.0 } else { importance }),
+            NavyAssignment {
+                target_zone: Some(zone),
+                resolved_port_zone: escort.then_some(zone),
+                ..Default::default()
+            },
+        );
     }
 }
 
-pub(crate) fn select_and_queue_advisory_map_missions_for(nation: MajorNationId, world: &mut World) {
-    world.access(
-        |map: Res<MapMgr>,
-         provinces: Res<ProvinceEntities>,
-         owners: ProvinceOwners,
-         ocean: Res<Ocean>,
-         mut rng: ResMut<SimulationRng>,
-         diplomacy: Res<DiplomacyState>,
-         nations: Res<NationEntities>,
-         statuses: Query<&CountryStatus>,
-         holdings: Query<&Holdings>,
-         rivals: Query<&Rivals>,
-         mut interior: Query<&mut InteriorCivilianState>,
-         mut autos: Query<&mut AutoGreatPowerState>| {
-            populate_case16_advisory_candidates(
-                nation,
-                &map,
-                &provinces,
-                &owners,
-                &ocean,
-                &mut rng,
-                &diplomacy,
-                &nations,
-                &statuses,
-                &holdings,
-                &rivals,
-                &mut interior,
-                &mut autos,
-            )
-        },
-    );
-
-    let mut best: Option<AdvisoryCandidate> = None;
-    let mut best_direct: Option<(f32, ProvinceId)> = None;
-
-    world.access(
-        |map: Res<MapMgr>,
-         provinces: Res<ProvinceEntities>,
-         owners: ProvinceOwners,
-         scores: Query<&CityScore>,
-         ocean: Res<Ocean>,
-         mut rng: ResMut<SimulationRng>,
-         technology: Res<TechnologyState>,
-         diplomacy: Res<DiplomacyState>,
-         nations: Res<NationEntities>,
-         (statuses, holdings, homes, rivals): (
-            Query<&CountryStatus>,
-            Query<&Holdings>,
-            Query<&HomeTile>,
-            Query<&Rivals>,
-        ),
-         (mut autos, production, stockpiles, workforces): (
-            Query<&mut AutoGreatPowerState>,
-            Query<&Production>,
-            Query<&Stockpile>,
-            Query<&Workforce>,
-        ),
-         units: FightingUnits,
-         navy: FightingShips| {
-            for province in ProvinceId::all() {
-                if province_target(nation, province, &nations, &autos.as_readonly())
-                    != Some(AiTargetState::Candidate)
-                {
-                    continue;
-                }
-                let (zone, route) = match province_route(
-                    nation, province, &map, &provinces, &owners, &ocean, &nations, &statuses,
-                ) {
-                    Some(ProvinceRoute::Direct) => (None, AdvisoryRoute::Attack(province)),
-                    Some(ProvinceRoute::Overseas(zone)) => {
-                        (Some(zone), AdvisoryRoute::Invade(province, zone))
-                    }
-                    // CollectSecondaryLinks requires our own province. A friendly
-                    // link would already be direct, so ScoreProvinceByMode's
-                    // different-owner check always gives this route zero. Keep
-                    // its candidate flag and skip the overseas fallback.
-                    Some(ProvinceRoute::SecondDegree) => continue,
-                    None => {
-                        set_province_target(
-                            nation,
-                            province,
-                            AiTargetState::Unmarked,
-                            &nations,
-                            &mut autos,
-                        );
-                        continue;
-                    }
-                };
-                let score = advisory_province_score(
-                    nation,
-                    province,
-                    zone,
-                    &map,
-                    &provinces,
-                    &owners,
-                    &scores,
-                    &ocean,
-                    &technology,
-                    &diplomacy,
-                    &nations,
-                    &statuses,
-                    &holdings,
-                    &homes,
-                    &production,
-                    &stockpiles,
-                    &workforces,
-                    &units,
-                    &navy,
-                );
-                if zone.is_none() && best_direct.is_none_or(|(best_score, _)| score > best_score) {
-                    best_direct = Some((score, province));
-                }
-                if score > best.map_or(0.0, |best| best.score) {
-                    best = Some(AdvisoryCandidate { score, route });
-                }
-            }
-
-            for ordinal in (0..ocean.zones.len()).rev() {
-                if zone_target(nation, ordinal, &nations, &autos.as_readonly())
-                    != Some(AiTargetState::Candidate)
-                {
-                    continue;
-                }
-                let zone = OceanZoneId::new(ordinal as u16);
-                let score = map_action_context_score(
-                    nation,
-                    zone,
-                    &map,
-                    &provinces,
-                    &scores,
-                    &ocean,
-                    &mut rng,
-                    &technology,
-                    &diplomacy,
-                    &nations,
-                    &statuses,
-                    &homes,
-                    &rivals,
-                    &production,
-                    &units,
-                    &navy,
-                );
-                if score > best.map_or(0.0, |best| best.score) {
-                    let route = match ocean.zones[ordinal] {
-                        ZoneKind::PortZone(_) => AdvisoryRoute::Blockade(zone),
-                        ZoneKind::Zone(_) => AdvisoryRoute::DefendZone(zone),
-                    };
-                    best = Some(AdvisoryCandidate { score, route });
-                }
-            }
-        },
-    );
-
-    if let Some(best) = best {
-        let skill = world
-            .nation::<Ministers>(nation)
-            .defense_minister_skill_index;
-        let skill = usize::try_from(skill).expect("defense minister skill is a table row");
-        if best.route.threshold(&TIER_THRESHOLDS[skill]) < best.score {
-            queue_advisory_mission(nation, best.route, world);
-        } else if let Some((_, region)) = best_direct
-            && nation_has_war_relation(nation.nation(), world.resource::<DiplomacyState>())
-            && !world.access(|missions: Query<(&Owner, &MissionMarker)>| {
-                missions
-                    .iter()
-                    .any(|(owner, marker)| owner.0 == nation.nation() && marker.0 & 1 != 0)
-            })
-        {
-            queue_advisory_mission(nation, AdvisoryRoute::Attack(region), world);
-        }
-    }
-
-    let any_eligible_at_war = world.access(
-        |diplomacy: Res<DiplomacyState>,
-         nations: Res<NationEntities>,
-         statuses: Query<&CountryStatus>| {
-            MajorNationId::all().any(|other| {
-                at_war(other.nation(), nation.nation(), &diplomacy)
-                    && event_eligible(other.nation(), &nations, &statuses)
-            })
-        },
-    );
-    if !any_eligible_at_war {
-        return;
-    }
-    for ordinal in (0..world.resource::<Ocean>().zones.len()).rev() {
-        if world.access(
-            |nations: Res<NationEntities>, autos: Query<&AutoGreatPowerState>| {
-                zone_target(nation, ordinal, &nations, &autos) == Some(AiTargetState::MissionQueued)
-            },
-        ) {
-            continue;
-        }
-        let zone = OceanZoneId::new(ordinal as u16);
-        if world.access(
-            |provinces: Res<ProvinceEntities>, owners: ProvinceOwners, ocean: Res<Ocean>| {
-                !zone_has_secondary_neighbor_owner(
-                    zone,
-                    nation.nation(),
-                    &provinces,
-                    &owners,
-                    &ocean,
-                )
-            },
-        ) {
-            continue;
-        }
-        let mask = world.access(|navy: FightingShips| zone_nation_key_mask(zone, &navy));
-        for other in MajorNationId::all() {
-            if other == nation {
-                continue;
-            }
-            if !at_war(
-                nation.nation(),
-                other.nation(),
-                world.resource::<DiplomacyState>(),
-            ) {
-                continue;
-            }
-            if mask & (1 << other.get()) == 0 {
-                continue;
-            }
-            world.access(
-                |nations: Res<NationEntities>, mut autos: Query<&mut AutoGreatPowerState>| {
-                    set_zone_target(
-                        nation,
-                        ordinal,
-                        AiTargetState::Candidate,
-                        &nations,
-                        &mut autos,
-                    )
-                },
-            );
-            queue_advisory_mission(nation, AdvisoryRoute::DefendZone(zone), world);
-        }
-    }
-}
-
-fn populate_case16_advisory_candidates(
-    nation: MajorNationId,
-    map: &MapMgr,
-    provinces: &ProvinceEntities,
-    owners: &ProvinceOwners,
-    ocean: &Ocean,
-    rng: &mut SimulationRng,
-    diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
-    holdings: &Query<&Holdings>,
-    rivals: &Query<&Rivals>,
-    interior: &mut Query<&mut InteriorCivilianState>,
-    autos: &mut Query<&mut AutoGreatPowerState>,
+/// `TAutoGreatPower::CreateInitialMissions`. Mission IDs follow ascending
+/// nation order, even though setup places capitals in reverse.
+pub(crate) fn initial_missions(
+    nations: Res<NationEntities>,
+    mut powers: Query<(&NationId, &HomeTile, &Holdings, &mut AutoGreatPowerState)>,
+    links: ProvinceLinks,
+    mut missions: NewMissions,
 ) {
-    for province in ProvinceId::all() {
-        if province_target(nation, province, nations, &autos.as_readonly())
-            == Some(AiTargetState::Candidate)
-        {
-            set_province_target(nation, province, AiTargetState::Unmarked, nations, autos);
-        }
-    }
-
-    let flagged_majors: Vec<MajorNationId> = MajorNationId::all()
-        .filter(|&slot| {
-            nations.contains(slot.nation()) && nations.read(nation, rivals).0[slot.nation()] != 0
-        })
-        .collect();
-    for slot in flagged_majors {
-        let owned = owned_regions_of(slot.nation(), nations, holdings).to_vec();
-        for region in owned {
-            mark_province_candidate(
-                nation, region, map, provinces, owners, ocean, nations, autos,
-            );
-        }
-        if event_eligible(slot.nation(), nations, statuses) {
-            let colony_regions: Vec<ProvinceId> = MinorNationId::all()
-                .filter(|&minor| {
-                    status_of(minor.nation(), nations, statuses).is_colony_of(slot.nation())
-                })
-                .flat_map(|minor| {
-                    owned_regions_of(minor.nation(), nations, holdings)
-                        .iter()
-                        .copied()
-                })
-                .collect();
-            for region in colony_regions {
-                mark_province_candidate(
-                    nation, region, map, provinces, owners, ocean, nations, autos,
-                );
-            }
-        }
-    }
-
-    let flagged_minors: Vec<NationId> = MinorNationId::all()
-        .map(MinorNationId::nation)
-        .filter(|&minor| nations.read(nation, rivals).0[minor] != 0)
-        .collect();
-    for minor in flagged_minors {
-        let owned = owned_regions_of(minor, nations, holdings).to_vec();
-        for region in owned {
-            mark_province_candidate(
-                nation, region, map, provinces, owners, ocean, nations, autos,
-            );
-        }
-    }
-
-    if nation_has_war_relation(nation.nation(), diplomacy) {
-        let interior = nations.write(nation, interior).into_inner();
-        for resource in ADVISORY_RESOURCE_KINDS {
-            interior.historical_need_by_resource[resource] = 0;
-        }
-        return;
-    }
-
-    for resource in ADVISORY_RESOURCE_KINDS {
-        let need = nations.read(nation, interior).historical_need_by_resource[resource];
-        if need < 5 {
+    let mut ordered = powers.iter_many_mut(nations.in_slot_order()).matched();
+    while let Some((&nation, home, held, mut auto)) = ordered.fetch_next() {
+        if home.0.is_none() {
             continue;
         }
-        let mut candidates = Vec::new();
-        for rec in ProvinceId::all() {
-            let Some(owner) = provinces.read(rec, owners).0 else {
-                continue;
-            };
-            if diplomacy.relationships[nation.nation()][owner] == DiplomaticRelationship::Alliance {
-                continue;
-            }
-            if let CountryStatus::ColonyOf(master) = status_of(owner, nations, statuses)
-                && diplomacy.relationships[nation.nation()][master]
-                    == DiplomaticRelationship::Alliance
-            {
-                continue;
-            }
-            if province_target(nation, rec, nations, &autos.as_readonly())
-                != Some(AiTargetState::Unmarked)
-            {
-                continue;
-            }
-            if i32::from(map.provinces[rec].resource_presence_mask) & (1 << resource as i32) == 0 {
-                continue;
-            }
-            let mut score = diplomacy.standings[nation.nation()][owner];
-            let link_bonus = match province_route(
-                nation, rec, map, provinces, owners, ocean, nations, statuses,
-            ) {
-                Some(ProvinceRoute::Direct) => 0,
-                Some(ProvinceRoute::SecondDegree) => 0x14,
-                Some(ProvinceRoute::Overseas(_)) => 0x28,
-                None => continue,
-            };
-            score = score.wrapping_add(link_bonus);
-            if MajorNationId::from_nation(owner).is_some()
-                && event_eligible(owner, nations, statuses)
-            {
-                score = score.wrapping_add(0x14);
-            }
-            candidates.push((score, rec));
+        for &province in &held.0 {
+            missions.defend_province(nation, province, &links, &mut auto);
         }
-        let mut ranked = Vec::new();
-        for candidate in candidates {
-            insert_scored(&mut ranked, candidate, rng);
-        }
-        for &(_, region) in ranked.iter().take(2) {
-            mark_province_candidate(
-                nation, region, map, provinces, owners, ocean, nations, autos,
-            );
-        }
-    }
-}
-
-fn mark_province_candidate(
-    nation: MajorNationId,
-    province: ProvinceId,
-    map: &MapMgr,
-    provinces: &ProvinceEntities,
-    owners: &ProvinceOwners,
-    ocean: &Ocean,
-    nations: &NationEntities,
-    autos: &mut Query<&mut AutoGreatPowerState>,
-) {
-    if province_target(nation, province, nations, &autos.as_readonly())
-        != Some(AiTargetState::Unmarked)
-    {
-        return;
-    }
-    if province_mission_node_available(province, nation, map, provinces, owners, ocean) {
-        set_province_target(nation, province, AiTargetState::Candidate, nations, autos);
-    }
-}
-
-/// `QueueMapActionMissionsForPortZoneCandidates`. Mission IDs follow
-/// ascending nation order, even though setup places capitals in reverse.
-pub(crate) fn queue_initial_map_missions(world: &mut World) {
-    for nation in MajorNationId::all() {
-        if world.access(
-            |nations: Res<NationEntities>, autos: Query<&AutoGreatPowerState>| {
-                !is_auto(nation, &nations, &autos)
-            },
-        ) || world.nation::<HomeTile>(nation).0.is_none()
-        {
-            continue;
-        }
-        let held = world.nation::<Holdings>(nation).0.clone();
-        for province in held {
-            queue_province_defense(nation, province, world);
-        }
-        let Some(port) = world.access(|map: Res<MapMgr>, ocean: Res<Ocean>| {
-            first_port_zone_for_nation(nation.nation(), &map, &ocean)
-        }) else {
+        let Some(port) = links.ocean.first_port_for_nation(&links.map, nation) else {
             continue;
         };
         // Only the link present when this port was created counts. Later
         // ports can append reverse links and always have larger ordinals.
-        let Some(&neighbor) = world.resource::<Ocean>().zones[usize::from(port.get())]
+        let Some(&neighbor) = links.ocean.zones[usize::from(port.get())]
             .zone()
             .primary_neighbors
             .first()
@@ -499,533 +174,474 @@ pub(crate) fn queue_initial_map_missions(world: &mut World) {
             continue;
         };
         for zone in [neighbor, port] {
-            queue_map_mission(
-                nation,
-                world.access(|map: Res<MapMgr>, ocean: Res<Ocean>| {
-                    zone_defense(nation, zone, &map, &ocean)
-                }),
-                0.0,
-                world,
-            );
+            if let Some(target) = auto.zone_targets.get_mut(usize::from(zone.get())) {
+                *target = MissionQueued;
+            }
+            missions.defend_zone(nation, zone, Some(port), 0.0);
         }
-        queue_map_mission(
+        missions.spawn(
             nation,
-            MissionData::ScatteredShips(empty_navy_mission(None, None)),
-            0.001,
-            world,
+            MissionObjective::ScatteredShips,
+            PathNation(None),
+            Importance(0.001),
+            NavyAssignment::default(),
         );
     }
 }
 
-/// The same availability gate applies at setup and on acquiring a province.
-pub(crate) fn queue_province_defense(
-    nation: MajorNationId,
-    province: ProvinceId,
-    world: &mut World,
+pub(crate) fn defend_acquired_province(
+    In((nation, province)): In<(MajorNationId, ProvinceId)>,
+    nations: Res<NationEntities>,
+    mut powers: Query<&mut AutoGreatPowerState>,
+    links: ProvinceLinks,
+    mut missions: NewMissions,
 ) {
-    if world.access(
-        |nations: Res<NationEntities>, autos: Query<&AutoGreatPowerState>| {
-            !is_auto(nation, &nations, &autos)
-        },
-    ) {
-        return;
-    }
-    if world.access(
-        |map: Res<MapMgr>,
-         provinces: Res<ProvinceEntities>,
-         owners: ProvinceOwners,
-         ocean: Res<Ocean>| {
-            !province_mission_node_available(province, nation, &map, &provinces, &owners, &ocean)
-        },
-    ) {
-        world.access(
-            |nations: Res<NationEntities>, mut autos: Query<&mut AutoGreatPowerState>| {
-                set_province_target(
-                    nation,
-                    province,
-                    AiTargetState::Unmarked,
-                    &nations,
-                    &mut autos,
-                )
-            },
-        );
-        return;
-    }
-    let data = MissionData::DefendProvince {
-        province,
-        army: empty_army(),
-    };
-    queue_map_mission(nation, data, 0.0, world);
-}
-
-fn zone_defense(
-    nation: MajorNationId,
-    zone: OceanZoneId,
-    map: &MapMgr,
-    ocean: &Ocean,
-) -> MissionData {
-    if Some(zone) == first_port_zone_for_nation(nation.nation(), map, ocean) {
-        MissionData::Escort(empty_navy_mission(Some(zone), Some(zone)))
-    } else {
-        MissionData::ControlSeaZone(empty_navy_mission(Some(zone), None))
+    if let Some(mut auto) = nations.get_mut(nation, &mut powers) {
+        missions.defend_province(nation.nation(), province, &links, &mut auto);
     }
 }
 
-fn queue_advisory_mission(nation: MajorNationId, route: AdvisoryRoute, world: &mut World) {
-    use AdvisoryRoute::*;
-    let data = match route {
-        Invade(target, zone) => MissionData::Invade {
-            attack: attack_mission(target),
-            beachhead: Some(empty_navy_mission(Some(zone), None)),
-        },
-        Attack(target)
-            if world.access(
-                |nations: Res<NationEntities>, autos: Query<&AutoGreatPowerState>| {
-                    province_target(nation, target, &nations, &autos)
-                        == Some(AiTargetState::Candidate)
-                },
-            ) =>
-        {
-            MissionData::AttackProvince(attack_mission(target))
-        }
-        Blockade(port)
-            if world.access(
-                |nations: Res<NationEntities>, autos: Query<&AutoGreatPowerState>| {
-                    zone_target(nation, usize::from(port.get()), &nations, &autos)
-                        == Some(AiTargetState::Candidate)
-                },
-            ) =>
-        {
-            let target = world.resource::<Ocean>().zones[usize::from(port.get())]
-                .zone()
-                .primary_neighbors
-                .first()
-                .copied();
-            MissionData::BlockadePort {
-                navy: empty_navy_mission(target, None),
-                port_zone: port,
-            }
-        }
-        DefendZone(zone)
-            if world.access(
-                |nations: Res<NationEntities>, autos: Query<&AutoGreatPowerState>| {
-                    zone_target(nation, usize::from(zone.get()), &nations, &autos)
-                        == Some(AiTargetState::Candidate)
-                },
-            ) =>
-        {
-            world.access(|map: Res<MapMgr>, ocean: Res<Ocean>| {
-                zone_defense(nation, zone, &map, &ocean)
-            })
-        }
-        _ => return,
-    };
-    let importance = world.access(
-        |map: Res<MapMgr>,
-         provinces: Res<ProvinceEntities>,
-         scores: Query<&CityScore>,
-         ocean: Res<Ocean>,
-         nations: Res<NationEntities>,
-         statuses: Query<&CountryStatus>,
-         homes: Query<&HomeTile>| match &data {
-            MissionData::ControlSeaZone(navy) | MissionData::BlockadePort { navy, .. } => navy
-                .target_zone
-                .map(|zone| {
-                    control_sea_zone_importance(
-                        nation, zone, &map, &provinces, &scores, &ocean, &nations, &statuses,
-                        &homes,
-                    )
+#[derive(SystemParam)]
+pub(crate) struct ProvinceLinks<'w, 's> {
+    map: Res<'w, MapMgr>,
+    provinces: Res<'w, ProvinceEntities>,
+    owners: ProvinceOwners<'w, 's>,
+    ocean: Res<'w, Ocean>,
+}
+
+impl ProvinceLinks<'_, '_> {
+    fn owner(&self, province: ProvinceId) -> Option<NationId> {
+        self.provinces.read(province, &self.owners).0
+    }
+
+    /// `TMapMgr::IsProvinceIsolated` checks the nation itself. Colony links
+    /// are considered later when scoring the route.
+    fn available(&self, nation: NationId, province: ProvinceId) -> bool {
+        has_nation_neighbor(province, nation, &self.map, &self.provinces, &self.owners)
+            || has_second_degree_link(province, nation, &self.map, &self.provinces, &self.owners)
+            || self.ocean.context_containing_province(province).is_some()
+    }
+
+    fn route(
+        &self,
+        nation: NationId,
+        province: ProvinceId,
+        nations: &NationEntities,
+        statuses: &Query<&CountryStatus>,
+    ) -> Option<ProvinceRoute> {
+        if self.map.provinces[province]
+            .adjacency
+            .iter()
+            .any(|&neighbor| {
+                self.owner(neighbor).is_some_and(|owner| {
+                    owner == nation || status_of(owner, nations, statuses).is_colony_of(nation)
                 })
-                .unwrap_or(0.0),
-            _ => 0.0,
-        },
-    );
-    queue_map_mission(nation, data, importance, world);
-}
-
-fn queue_map_mission(nation: MajorNationId, data: MissionData, importance: f32, world: &mut World) {
-    let queued = AiTargetState::MissionQueued;
-    let mut path_nation = None;
-    let mut marker = 0;
-    world.access(
-        |provinces: Res<ProvinceEntities>,
-         owners: ProvinceOwners,
-         nations: Res<NationEntities>,
-         mut autos: Query<&mut AutoGreatPowerState>| {
-            match &data {
-                MissionData::AttackProvince(attack) | MissionData::Invade { attack, .. } => {
-                    path_nation = provinces.read(attack.target_province, &owners).0;
-                    marker = if matches!(data, MissionData::Invade { .. }) {
-                        3
-                    } else {
-                        1
-                    };
-                    set_province_target(
-                        nation,
-                        attack.target_province,
-                        queued,
-                        &nations,
-                        &mut autos,
-                    );
-                }
-                MissionData::DefendProvince { province, .. } => {
-                    set_province_target(nation, *province, queued, &nations, &mut autos)
-                }
-                MissionData::ControlSeaZone(navy) | MissionData::Escort(navy) => {
-                    if let Some(zone) = navy.target_zone {
-                        set_zone_target(
-                            nation,
-                            usize::from(zone.get()),
-                            queued,
-                            &nations,
-                            &mut autos,
-                        );
-                    }
-                }
-                MissionData::BlockadePort { port_zone, .. } => set_zone_target(
-                    nation,
-                    usize::from(port_zone.get()),
-                    queued,
-                    &nations,
-                    &mut autos,
-                ),
-                MissionData::ScatteredShips(_) | MissionData::Beachhead(_) => {}
-            }
-        },
-    );
-    let id = world.resource_mut::<ObjectIdAllocator>().mission();
-    plan_mission(
-        id,
-        MissionRecord {
-            nation: nation.nation(),
-            data,
-            path_nation,
-            state: 2,
-            importance_bits: importance.to_bits(),
-            held: false,
-            marker,
-        },
-        world,
-    );
-}
-
-fn advisory_province_score(
-    nation: MajorNationId,
-    province: ProvinceId,
-    zone: Option<OceanZoneId>,
-    map: &MapMgr,
-    provinces: &ProvinceEntities,
-    owners: &ProvinceOwners,
-    scores: &Query<&CityScore>,
-    ocean: &Ocean,
-    technology: &TechnologyState,
-    diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
-    holdings: &Query<&Holdings>,
-    homes: &Query<&HomeTile>,
-    production: &Query<&Production>,
-    stockpiles: &Query<&Stockpile>,
-    workforces: &Query<&Workforce>,
-    units: &FightingUnits,
-    navy: &FightingShips,
-) -> f32 {
-    let Some(owner) = provinces.read(province, owners).0 else {
-        return 0.0;
-    };
-    // Keep retail's multiplication order for ties at the scoring threshold.
-    let major = MajorNationId::from_nation(owner).is_some();
-    let strength = province_strength_factor(province, owner, provinces, nations, holdings, units);
-    let standing = standing_factor(nation, owner, diplomacy);
-    let value = province_score_factor(nation, province, map, provinces, owners, scores, diplomacy);
-    if let Some(zone) = zone {
-        let score = zone_value_factor(
-            zone, map, provinces, scores, ocean, nations, statuses, homes,
-        ) * value;
-        let army = army_power_factor(
-            owner, nations, statuses, production, stockpiles, workforces, units,
-        );
-        if major {
-            score
-                * navy_zone_factor(zone, owner, ocean, navy)
-                * standing
-                * navy_power_factor(
-                    owner, technology, nations, statuses, production, units, navy,
-                )
-                * strength
-                * army
-        } else {
-            score * standing * strength * army
+            })
+        {
+            return Some(ProvinceRoute::Direct);
         }
-    } else {
-        let score = value * standing * strength;
-        if !major {
-            return score;
+        if has_second_degree_link(province, nation, &self.map, &self.provinces, &self.owners) {
+            return Some(ProvinceRoute::SecondDegree);
         }
-        let army = army_power_factor(
-            owner, nations, statuses, production, stockpiles, workforces, units,
-        );
-        let score = score * army * army;
-        score * score
+        // GetSeaZoneAdjacentTo starts at the head of the newest-first list.
+        let ordinal = self
+            .ocean
+            .zones
+            .iter()
+            .rposition(|zone| zone.zone().secondary_neighbors.contains(&province))?;
+        Some(ProvinceRoute::Overseas(OceanZoneId::new(ordinal as u16)))
     }
 }
 
-fn army_power_factor(
-    selected: NationId,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
-    production: &Query<&Production>,
-    stockpiles: &Query<&Stockpile>,
-    workforces: &Query<&Workforce>,
-    units: &FightingUnits,
-) -> f32 {
-    force_ratio_factor(
-        selected,
-        |slot| military_power(slot, nations, production, stockpiles, workforces, units),
-        nations,
-        statuses,
-    )
+/// `TAutoGreatPower::SelectAndQueueAdvisoryMapMissions` for one power.
+pub(crate) fn advisory_orders() -> ScheduleConfigs<ScheduleSystem> {
+    (mark_candidates, select_mission.pipe(queue_orders)).chain()
 }
 
-fn navy_power_factor(
-    selected: NationId,
-    technology: &TechnologyState,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
-    production: &Query<&Production>,
-    units: &FightingUnits,
-    navy: &FightingShips,
-) -> f32 {
-    force_ratio_factor(
-        selected,
-        |slot| naval_force(slot, technology, nations, production, units, navy),
-        nations,
-        statuses,
-    )
-}
+fn mark_candidates(
+    acting: Res<ActingPower>,
+    links: ProvinceLinks,
+    nations: Res<NationEntities>,
+    statuses: Query<&CountryStatus>,
+    holdings: Query<&Holdings>,
+    mut powers: Query<(
+        &Rivals,
+        &mut InteriorCivilianState,
+        &mut AutoGreatPowerState,
+    )>,
+    diplomacy: Res<DiplomacyState>,
+    mut rng: ResMut<SimulationRng>,
+) {
+    let nation = acting.id.nation();
+    let (rivals, mut interior, mut auto) = powers.get_mut(acting.entity).unwrap();
+    let targets = &mut auto.province_targets;
+    for province in ProvinceId::all() {
+        if targets[province] == Candidate {
+            targets[province] = Unmarked;
+        }
+    }
 
-fn force_ratio_factor(
-    selected: NationId,
-    power: impl Fn(MajorNationId) -> f32,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
-) -> f32 {
-    let mut sum = 0.0_f32;
-    let mut result = 0.0_f32;
-    for slot in MajorNationId::all() {
-        if !event_eligible(slot.nation(), nations, statuses) {
+    let mut mark_enemy = |enemy: NationId| {
+        for &province in &nations.read(enemy, &holdings).0 {
+            if targets[province] == Unmarked && links.available(nation, province) {
+                targets[province] = Candidate;
+            }
+        }
+    };
+    for rival in nations.ids().filter(|&id| rivals.0[id] != 0) {
+        mark_enemy(rival);
+        if MajorNationId::from_nation(rival).is_some() && event_eligible(rival, &nations, &statuses)
+        {
+            for colony in nations.minors().map(MinorNationId::nation) {
+                if nations.read(colony, &statuses).is_colony_of(rival) {
+                    mark_enemy(colony);
+                }
+            }
+        }
+    }
+
+    let needs = &mut interior.historical_need_by_resource;
+    if nation_has_war_relation(nation, &diplomacy) {
+        for resource in ADVISORY_RESOURCE_KINDS {
+            needs[resource] = 0;
+        }
+        return;
+    }
+    let allied = |owner: NationId| {
+        diplomacy.relationships[nation][owner] == DiplomaticRelationship::Alliance
+    };
+    for resource in ADVISORY_RESOURCE_KINDS {
+        if needs[resource] < 5 {
             continue;
         }
-        let power = power(slot);
-        sum += power;
-        if slot.nation() == selected {
-            result = power;
+        let mut ranked = Vec::new();
+        for province in ProvinceId::all() {
+            let Some(owner) = links.owner(province) else {
+                continue;
+            };
+            if targets[province] != Unmarked
+                || allied(owner)
+                || matches!(status_of(owner, &nations, &statuses), CountryStatus::ColonyOf(master) if allied(master))
+                || i32::from(links.map.provinces[province].resource_presence_mask)
+                    & (1 << resource as i32)
+                    == 0
+            {
+                continue;
+            }
+            let penalty = match links.route(nation, province, &nations, &statuses) {
+                Some(ProvinceRoute::Direct) => 0,
+                Some(ProvinceRoute::SecondDegree) => 20,
+                Some(ProvinceRoute::Overseas(_)) => 40,
+                None => continue,
+            };
+            let mut score = diplomacy.standings[nation][owner].wrapping_add(penalty);
+            if MajorNationId::from_nation(owner).is_some()
+                && event_eligible(owner, &nations, &statuses)
+            {
+                score = score.wrapping_add(20);
+            }
+            insert_scored(&mut ranked, (score, province), &mut rng);
+        }
+        for (_, province) in ranked.into_iter().take(2) {
+            if links.available(nation, province) {
+                targets[province] = Candidate;
+            }
         }
     }
-    if result == 0.0 {
-        result = 1.0;
+}
+
+/// Both sorted lists compare from the front and draw once for each tied
+/// comparison, including ties below the last candidate we keep.
+fn insert_scored<T>(list: &mut Vec<(i16, T)>, candidate: (i16, T), rng: &mut SimulationRng) {
+    let index = list
+        .iter()
+        .position(|(score, _)| {
+            candidate.0 < *score || (candidate.0 == *score && rng.next_crt_rand() % 2 == 0)
+        })
+        .unwrap_or(list.len());
+    list.insert(index, candidate);
+}
+
+fn nation_has_war_relation(nation: NationId, diplomacy: &DiplomacyState) -> bool {
+    NationId::all().any(|other| at_war(nation, other, diplomacy))
+}
+
+/// Orders can change diplomatic relations and fleet membership, but not
+/// garrison strength or ship positions. Score both populations once per turn.
+#[derive(Resource, Default)]
+pub(crate) struct RelativeForces {
+    army: NationTable<f32>,
+    navy: NationTable<f32>,
+    garrisons: ProvinceTable<i32>,
+    priority: Vec<MajorNationTable<i32>>,
+    total: MajorNationTable<i32>,
+    occupied: MajorNationTable<i32>,
+    masks: Vec<u16>,
+}
+
+impl RelativeForces {
+    fn zone_factor(&self, zone: OceanZoneId, nation: NationId) -> f32 {
+        let Some(major) = MajorNationId::from_nation(nation) else {
+            return 0.0;
+        };
+        let local = self.priority[usize::from(zone.get())][major] as f32;
+        (self.total[major] as f32 + 6.0) / (local * self.occupied[major] as f32 + 6.0)
     }
-    let gps = nations
-        .majors()
-        .filter(|&major| *nations.read(major, statuses) == CountryStatus::Independent)
-        .count() as f32;
-    (sum - -6.0) / (gps * result - -6.0)
 }
 
-fn province_strength_factor(
-    province: ProvinceId,
-    selected: NationId,
-    provinces: &ProvinceEntities,
-    nations: &NationEntities,
-    holdings: &Query<&Holdings>,
-    units: &FightingUnits,
-) -> f32 {
-    let owned = owned_regions_of(selected, nations, holdings).len() as f32;
-    let node = weighted_neighbor_score(provinces[province], units) as f32 * owned;
-    (sum_weighted_neighbor_scores(selected, provinces, nations, holdings, units) as f32 - -100.0)
-        / (node - -100.0)
-}
-
-fn navy_zone_factor(
-    zone: OceanZoneId,
-    selected: NationId,
-    ocean: &Ocean,
-    navy: &FightingShips,
-) -> f32 {
-    let Some(major) = MajorNationId::from_nation(selected) else {
-        return 0.0;
+pub(crate) fn relative_forces(
+    nations: Res<NationEntities>,
+    powers: Query<(
+        &NationId,
+        &CountryStatus,
+        &Production,
+        &Stockpile,
+        &Workforce,
+    )>,
+    technology: Res<TechnologyState>,
+    units: FightingUnits,
+    provinces: Query<&ProvinceId>,
+    ships: FightingShips,
+    ocean: Res<Ocean>,
+    mut forces: ResMut<RelativeForces>,
+) {
+    let mut land = NationTable::<i32>::default();
+    let mut sea = NationTable::<i32>::default();
+    let mut scores = RelativeForces {
+        priority: vec![MajorNationTable::default(); ocean.zones.len()],
+        masks: vec![0; ocean.zones.len()],
+        ..Default::default()
     };
-    let in_zone = navy_priority_in_zone(major, zone, navy) as f32
-        * zone_count_with_nation_bit(major, ocean, navy) as f32;
-    (navy_priority_total(major, navy) as f32 - -6.0) / (in_zone - -6.0)
-}
-
-fn standing_factor(nation: MajorNationId, selected: NationId, diplomacy: &DiplomacyState) -> f32 {
-    100.0 / f32::from(diplomacy.standings[nation.nation()][selected])
-}
-
-fn province_score_factor(
-    nation: MajorNationId,
-    province: ProvinceId,
-    map: &MapMgr,
-    provinces: &ProvinceEntities,
-    owners: &ProvinceOwners,
-    scores: &Query<&CityScore>,
-    diplomacy: &DiplomacyState,
-) -> f32 {
-    let total = map.city_score_total;
-    let mut result = provinces.read(province, scores).0 as f32 / total as f32;
-    if map.provinces[province].former_owner == Some(nation.nation())
-        && let Some(owner) = provinces.read(province, owners).0
-        && owner != nation.nation()
-        && at_war(nation.nation(), owner, diplomacy)
+    for (_, owner, &kind, _, _, station) in &units {
+        land[owner.0] += kind.arms_required();
+        if let Some(station) = station {
+            scores.garrisons[*provinces.get(station.0).unwrap()] += ARMY_POWER_WEIGHT[kind];
+        }
+    }
+    for ship in &ships {
+        let (owner, location, &kind, ..) = ship;
+        let Some(major) = MajorNationId::from_nation(owner.0) else {
+            continue;
+        };
+        sea[owner.0] += NAVY_ARMS_BY_SHIP_TYPE[kind];
+        let value = ship_studliness(ship);
+        scores.total[major] += value;
+        let zone = usize::from(location.0.get());
+        if let Some(mask) = scores.masks.get_mut(zone) {
+            let bit = 1 << major.get();
+            if *mask & bit == 0 {
+                scores.occupied[major] += 1
+            }
+            *mask |= bit;
+            scores.priority[zone][major] += value;
+        }
+    }
+    let mut count = 0.0;
+    let mut total_army = 0.0;
+    let mut total_navy = 0.0;
+    for (&nation, status, production, stock, workforce) in
+        powers.iter_many(nations.in_slot_order()).matched()
     {
-        result *= 1.5;
+        if *status == CountryStatus::Independent {
+            count += 1.0;
+        }
+        if !crate::military_phase::eligible_great_power(status) {
+            continue;
+        }
+        scores.army[nation] = army_strength(land[nation], production, stock, workforce);
+        scores.navy[nation] = naval_strength(land[nation], sea[nation], production, &technology);
+        total_army += scores.army[nation];
+        total_navy += scores.navy[nation];
     }
-    result
+    let ratio = |total: f32, power: f32| {
+        let power = if power == 0.0 { 1.0 } else { power };
+        (total + 6.0) / (count * power + 6.0)
+    };
+    for nation in NationId::all() {
+        scores.army[nation] = ratio(total_army, scores.army[nation]);
+        scores.navy[nation] = ratio(total_navy, scores.navy[nation]);
+    }
+    *forces = scores;
 }
 
-fn zone_value_factor(
-    zone: OceanZoneId,
-    map: &MapMgr,
-    provinces: &ProvinceEntities,
-    scores: &Query<&CityScore>,
-    ocean: &Ocean,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
-    homes: &Query<&HomeTile>,
-) -> f32 {
-    let global = global_zone_value_average(map, provinces, scores, ocean, nations, statuses, homes);
-    if global == 0 {
-        return 0.0;
-    }
-    zone_value_average(
-        zone, map, provinces, scores, ocean, nations, statuses, homes,
-    ) as f32
-        / global as f32
-}
+fn select_mission(
+    forces: Res<RelativeForces>,
+    acting: Res<ActingPower>,
+    links: ProvinceLinks,
+    zones: ZoneValues,
+    holdings: Query<&Holdings>,
+    mut powers: Query<(&Rivals, &Ministers, &mut AutoGreatPowerState)>,
+    diplomacy: Res<DiplomacyState>,
+    mut rng: ResMut<SimulationRng>,
+    roster: Res<MissionRoster>,
+    markers: Query<&MissionMarker>,
+) -> Option<AdvisoryRoute> {
+    let nation = acting.id.nation();
+    let (rivals, ministers, mut auto) = powers.get_mut(acting.entity).unwrap();
+    let mut best = None;
+    let mut best_score = 0.0;
+    let mut best_direct = None;
+    let standing = |other: NationId| 100.0 / f32::from(diplomacy.standings[nation][other]);
+    let average = zones.average();
+    let zone_value = |zone| {
+        if average == 0 {
+            0.0
+        } else {
+            zones.value(zone) as f32 / average as f32
+        }
+    };
 
-fn map_action_context_score(
-    nation: MajorNationId,
-    zone: OceanZoneId,
-    map: &MapMgr,
-    provinces: &ProvinceEntities,
-    scores: &Query<&CityScore>,
-    ocean: &Ocean,
-    rng: &mut SimulationRng,
-    technology: &TechnologyState,
-    diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
-    homes: &Query<&HomeTile>,
-    rivals: &Query<&Rivals>,
-    production: &Query<&Production>,
-    units: &FightingUnits,
-    navy: &FightingShips,
-) -> f32 {
-    let active: Vec<NationId> = NationId::all()
-        .filter(|&slot| nations.read(nation, rivals).0[slot] != 0)
-        .collect();
-    let mut selected = NationId::new(0);
-    let mut composite = 0.0_f32;
-    match active.len() {
-        0 => {
-            let mut independents = Vec::new();
-            for slot in MajorNationId::all().map(MajorNationId::nation) {
-                if slot == nation.nation()
-                    || !nations.contains(slot)
-                    || status_of(slot, nations, statuses) != CountryStatus::Independent
-                {
-                    continue;
+    for province in ProvinceId::all() {
+        if auto.province_targets[province] != Candidate {
+            continue;
+        }
+        let route = match links.route(nation, province, &zones.nations, &zones.statuses) {
+            Some(ProvinceRoute::Direct) => AdvisoryRoute::Attack(province),
+            Some(ProvinceRoute::Overseas(zone)) => AdvisoryRoute::Invade(province, zone),
+            // A secondary link needs our own province. A friendly link would
+            // already be direct, so the different owners give this route zero.
+            // Keep the flag and suppress the overseas fallback.
+            Some(ProvinceRoute::SecondDegree) => continue,
+            None => {
+                auto.province_targets[province] = Unmarked;
+                continue;
+            }
+        };
+        // Keep the multiplication order of ScoreProvinceByMode for ties at
+        // the minister's threshold.
+        let score = links.owner(province).map_or(0.0, |owner| {
+            let major = MajorNationId::from_nation(owner).is_some();
+            let held = zones
+                .nations
+                .get(owner, &holdings)
+                .map_or(&[][..], |held| held.0.as_slice());
+            let local = forces.garrisons[province] as f32 * held.len() as f32;
+            let total: i32 = held.iter().map(|&id| forces.garrisons[id]).sum();
+            let strength = (total as f32 + 100.0) / (local + 100.0);
+            let mut value = zones.city_score(province) as f32 / zones.map.city_score_total as f32;
+            if zones.map.provinces[province].former_owner == Some(nation)
+                && nation != owner
+                && at_war(nation, owner, &diplomacy)
+            {
+                value *= 1.5;
+            }
+            let army = forces.army[owner];
+            if let AdvisoryRoute::Invade(_, zone) = route {
+                let score = zone_value(zone) * value;
+                if major {
+                    score
+                        * forces.zone_factor(zone, owner)
+                        * standing(owner)
+                        * forces.navy[owner]
+                        * strength
+                        * army
+                } else {
+                    score * standing(owner) * strength * army
                 }
+            } else {
+                let score = value * standing(owner) * strength;
+                if !major {
+                    return score;
+                }
+                let score = score * army * army;
+                score * score
+            }
+        });
+        if matches!(route, AdvisoryRoute::Attack(_))
+            && best_direct.is_none_or(|(previous, _)| score > previous)
+        {
+            best_direct = Some((score, route));
+        }
+        if score > best_score {
+            best_score = score;
+            best = Some(route);
+        }
+    }
+
+    for (ordinal, kind) in zones.ocean.zones.iter().enumerate().rev() {
+        if auto.zone_targets.get(ordinal) != Some(&Candidate) {
+            continue;
+        }
+        let zone = OceanZoneId::new(ordinal as u16);
+        let score = match zone_rival(
+            nation,
+            rivals,
+            &zones,
+            &diplomacy,
+            &forces.priority[ordinal],
+            &mut rng,
+        ) {
+            Some(other) => {
+                standing(other)
+                    * zone_value(zone)
+                    * forces.navy[other]
+                    * forces.zone_factor(zone, other)
+            }
+            None => 1.0,
+        };
+        if score > best_score {
+            best_score = score;
+            best = Some(match kind {
+                ZoneKind::PortZone(_) => AdvisoryRoute::Blockade(zone),
+                ZoneKind::Zone(_) => AdvisoryRoute::DefendZone(zone),
+            });
+        }
+    }
+
+    let best = best?;
+    let skill = usize::try_from(ministers.defense_minister_skill_index)
+        .expect("defense minister skill is a table row");
+    if best.threshold(&TIER_THRESHOLDS[skill]) < best_score {
+        return Some(best);
+    }
+    let (_, direct) = best_direct?;
+    let at_war_without_attack = nation_has_war_relation(nation, &diplomacy)
+        && !markers
+            .iter_many(&roster.queues[nation])
+            .matched()
+            .any(|marker| marker.0 & 1 != 0);
+    at_war_without_attack.then_some(direct)
+}
+
+/// With no rival, retail rebuilds the relationship list for *each* candidate
+/// zone. With several, it scores a zone with no rival fleet as a flat 1.0.
+fn zone_rival(
+    nation: NationId,
+    rivals: &Rivals,
+    zones: &ZoneValues,
+    diplomacy: &DiplomacyState,
+    fleet: &MajorNationTable<i32>,
+    rng: &mut SimulationRng,
+) -> Option<NationId> {
+    let mut active = NationId::all().filter(|&other| rivals.0[other] != 0);
+    let Some(first) = active.next() else {
+        let mut ranked = Vec::new();
+        for other in zones.nations.majors().map(MajorNationId::nation) {
+            if other != nation
+                && *zones.nations.read(other, &zones.statuses) == CountryStatus::Independent
+            {
                 insert_scored(
-                    &mut independents,
-                    (diplomacy.standings[nation.nation()][slot], slot),
+                    &mut ranked,
+                    (diplomacy.standings[nation][other], other),
                     rng,
                 );
             }
-            if let Some((_, slot)) = independents.first() {
-                selected = *slot;
-            }
         }
-        1 => selected = active[0],
-        _ => {
-            let mut best_priority = 0;
-            for slot in MajorNationId::all() {
-                if nations.read(nation, rivals).0[slot.nation()] == 0 {
-                    continue;
-                }
-                let priority = navy_priority_in_zone(slot, zone, navy);
-                if priority > best_priority {
-                    best_priority = priority;
-                    selected = slot.nation();
-                }
-            }
-            if best_priority == 0 {
-                composite = 1.0;
-            }
+        return Some(ranked.first().map_or(NationId::new(0), |&(_, other)| other));
+    };
+    if active.next().is_none() {
+        return Some(first);
+    }
+    let mut best = None;
+    let mut priority = 0;
+    for other in MajorNationId::all().filter(|other| rivals.0[other.nation()] != 0) {
+        let force = fleet[other];
+        if force > priority {
+            priority = force;
+            best = Some(other.nation());
         }
     }
-    #[allow(clippy::float_cmp)]
-    if composite == 0.0 {
-        let f2 = navy_power_factor(
-            selected, technology, nations, statuses, production, units, navy,
-        );
-        let f4 = navy_zone_factor(zone, selected, ocean, navy);
-        let f5 = standing_factor(nation, selected, diplomacy);
-        let f7 = zone_value_factor(
-            zone, map, provinces, scores, ocean, nations, statuses, homes,
-        );
-        composite = f5 * f7 * f2 * f4;
-    }
-    composite
-}
-
-fn weighted_neighbor_score(province: Entity, units: &FightingUnits) -> i32 {
-    units
-        .iter()
-        .filter(|(.., station)| *station == Some(&StationedIn(province)))
-        .map(|(_, _, &kind, ..)| NEIGHBOR_UNIT_WEIGHT[kind])
-        .sum()
-}
-
-fn sum_weighted_neighbor_scores(
-    owner: NationId,
-    provinces: &ProvinceEntities,
-    nations: &NationEntities,
-    holdings: &Query<&Holdings>,
-    units: &FightingUnits,
-) -> i32 {
-    owned_regions_of(owner, nations, holdings)
-        .iter()
-        .map(|&province| weighted_neighbor_score(provinces[province], units))
-        .sum()
-}
-
-fn navy_priority_in_zone(nation: MajorNationId, zone: OceanZoneId, navy: &FightingShips) -> i32 {
-    navy.iter()
-        .filter(|(owner, location, ..)| owner.0 == nation.nation() && location.0 == zone)
-        .map(ship_studliness)
-        .sum()
-}
-
-fn navy_priority_total(nation: MajorNationId, navy: &FightingShips) -> i32 {
-    navy.iter()
-        .filter(|(owner, ..)| owner.0 == nation.nation())
-        .map(ship_studliness)
-        .sum()
-}
-
-fn zone_count_with_nation_bit(nation: MajorNationId, ocean: &Ocean, navy: &FightingShips) -> i32 {
-    let bit = 1u16 << nation.get();
-    ocean
-        .zones
-        .iter()
-        .enumerate()
-        .filter(|(ordinal, _)| {
-            zone_nation_key_mask(OceanZoneId::new(*ordinal as u16), navy) & bit != 0
-        })
-        .count() as i32
+    best
 }
 
 pub(crate) fn zone_nation_key_mask(zone: OceanZoneId, navy: &FightingShips) -> u16 {
@@ -1036,207 +652,6 @@ pub(crate) fn zone_nation_key_mask(zone: OceanZoneId, navy: &FightingShips) -> u
         }
     }
     mask
-}
-
-pub(crate) fn zone_value_average(
-    zone: OceanZoneId,
-    map: &MapMgr,
-    provinces: &ProvinceEntities,
-    scores: &Query<&CityScore>,
-    ocean: &Ocean,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
-    homes: &Query<&HomeTile>,
-) -> i32 {
-    match &ocean.zones[usize::from(zone.get())] {
-        ZoneKind::PortZone(port) => {
-            let Some(owner) = map[port.port_tile]
-                .owner_nation
-                .and_then(TileOwnerTag::nation)
-            else {
-                return 0;
-            };
-            if !event_eligible(owner, nations, statuses) {
-                return 0;
-            }
-            nations
-                .get(owner, homes)
-                .and_then(|home| home.0)
-                .and_then(|home| map[home].province)
-                .map(|province| provinces.read(province, scores).0)
-                .unwrap_or(0)
-        }
-        ZoneKind::Zone(zone) => {
-            if zone.secondary_neighbors.is_empty() {
-                return 0;
-            }
-            let sum: i32 = zone
-                .secondary_neighbors
-                .iter()
-                .map(|&province| provinces.read(province, scores).0)
-                .sum();
-            sum / zone.secondary_neighbors.len() as i32
-        }
-    }
-}
-
-fn global_zone_value_average(
-    map: &MapMgr,
-    provinces: &ProvinceEntities,
-    scores: &Query<&CityScore>,
-    ocean: &Ocean,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
-    homes: &Query<&HomeTile>,
-) -> i32 {
-    if ocean.zones.is_empty() {
-        return 0;
-    }
-    let sum: i32 = (0..ocean.zones.len())
-        .map(|ordinal| {
-            zone_value_average(
-                OceanZoneId::new(ordinal as u16),
-                map,
-                provinces,
-                scores,
-                ocean,
-                nations,
-                statuses,
-                homes,
-            )
-        })
-        .sum();
-    sum / ocean.zones.len() as i32
-}
-
-pub(crate) fn control_sea_zone_importance(
-    nation: MajorNationId,
-    target: OceanZoneId,
-    map: &MapMgr,
-    provinces: &ProvinceEntities,
-    scores: &Query<&CityScore>,
-    ocean: &Ocean,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
-    homes: &Query<&HomeTile>,
-) -> f32 {
-    sea_zone_importance(
-        nation.nation(),
-        target,
-        map,
-        provinces,
-        scores,
-        ocean,
-        nations,
-        statuses,
-        homes,
-    )
-}
-
-pub(crate) fn sea_zone_importance(
-    nation: NationId,
-    target: OceanZoneId,
-    map: &MapMgr,
-    provinces: &ProvinceEntities,
-    scores: &Query<&CityScore>,
-    ocean: &Ocean,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
-    homes: &Query<&HomeTile>,
-) -> f32 {
-    sea_zone_importance_score(
-        nation, target, map, provinces, scores, ocean, nations, statuses, homes,
-    ) / MISSION_SCORE_DIVISOR
-}
-
-pub(crate) fn sea_zone_importance_score(
-    nation: NationId,
-    target: OceanZoneId,
-    map: &MapMgr,
-    provinces: &ProvinceEntities,
-    scores: &Query<&CityScore>,
-    ocean: &Ocean,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
-    homes: &Query<&HomeTile>,
-) -> f32 {
-    let mut score = zone_value_average(
-        target, map, provinces, scores, ocean, nations, statuses, homes,
-    ) as f32;
-    for (_ordinal, kind) in ocean.zones.iter().enumerate().rev() {
-        let ZoneKind::PortZone(port) = kind else {
-            continue;
-        };
-        if port.zone.primary_neighbors.first().copied() != Some(target) {
-            continue;
-        }
-        let owner = map[port.port_tile]
-            .owner_nation
-            .and_then(TileOwnerTag::nation);
-        score *= if owner == Some(nation) {
-            PORT_FRIENDLY_MULTIPLIER
-        } else {
-            PORT_FOREIGN_MULTIPLIER
-        };
-    }
-    score
-}
-
-/// `IsNodeTypeLinkUnavailableAndNoActiveMapActionContext` checks the
-/// nation itself. Colony links are considered later when scoring the route.
-fn province_mission_node_available(
-    province: ProvinceId,
-    nation: MajorNationId,
-    map: &MapMgr,
-    provinces: &ProvinceEntities,
-    owners: &ProvinceOwners,
-    ocean: &Ocean,
-) -> bool {
-    let nation = nation.nation();
-    has_nation_neighbor(province, nation, map, provinces, owners)
-        || has_second_degree_link(province, nation, map, provinces, owners)
-        || ocean.context_containing_province(province).is_some()
-}
-
-fn province_route(
-    nation: MajorNationId,
-    province: ProvinceId,
-    map: &MapMgr,
-    provinces: &ProvinceEntities,
-    owners: &ProvinceOwners,
-    ocean: &Ocean,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
-) -> Option<ProvinceRoute> {
-    let nation = nation.nation();
-    if has_nation_neighbor(province, nation, map, provinces, owners)
-        || map.provinces[province].adjacency.iter().any(|&neighbor| {
-            provinces
-                .read(neighbor, owners)
-                .0
-                .is_some_and(|owner| status_of(owner, nations, statuses).is_colony_of(nation))
-        })
-    {
-        return Some(ProvinceRoute::Direct);
-    }
-    if has_second_degree_link(province, nation, map, provinces, owners) {
-        return Some(ProvinceRoute::SecondDegree);
-    }
-    newest_context_containing_province(province, ocean).map(ProvinceRoute::Overseas)
-}
-
-fn newest_context_containing_province(province: ProvinceId, ocean: &Ocean) -> Option<OceanZoneId> {
-    ocean
-        .zones
-        .iter()
-        .enumerate()
-        .rev()
-        .find_map(|(ordinal, zone)| {
-            zone.zone()
-                .secondary_neighbors
-                .contains(&province)
-                .then_some(OceanZoneId::new(ordinal as u16))
-        })
 }
 
 pub(crate) fn zone_has_secondary_neighbor_owner(
@@ -1253,90 +668,6 @@ pub(crate) fn zone_has_secondary_neighbor_owner(
         .any(|&province| provinces.read(province, owners).0 == Some(nation))
 }
 
-fn nation_has_war_relation(nation: NationId, diplomacy: &DiplomacyState) -> bool {
-    NationId::all().any(|other| at_war(nation, other, diplomacy))
-}
-
-fn owned_regions_of<'a>(
-    nation: NationId,
-    nations: &NationEntities,
-    holdings: &'a Query<&Holdings>,
-) -> &'a [ProvinceId] {
-    nations
-        .get(nation, holdings)
-        .map(|holdings| holdings.0.as_slice())
-        .unwrap_or(&[])
-}
-
-fn province_target(
-    nation: MajorNationId,
-    province: ProvinceId,
-    nations: &NationEntities,
-    autos: &Query<&AutoGreatPowerState>,
-) -> Option<AiTargetState> {
-    nations
-        .get(nation, autos)
-        .map(|auto| auto.province_targets[province])
-}
-
-fn set_province_target(
-    nation: MajorNationId,
-    province: ProvinceId,
-    flag: AiTargetState,
-    nations: &NationEntities,
-    autos: &mut Query<&mut AutoGreatPowerState>,
-) {
-    if let Some(mut auto) = nations.get_mut(nation, autos) {
-        auto.province_targets[province] = flag;
-    }
-}
-
-fn zone_target(
-    nation: MajorNationId,
-    ordinal: usize,
-    nations: &NationEntities,
-    autos: &Query<&AutoGreatPowerState>,
-) -> Option<AiTargetState> {
-    nations
-        .get(nation, autos)
-        .and_then(|auto| auto.zone_targets.get(ordinal).copied())
-}
-
-fn set_zone_target(
-    nation: MajorNationId,
-    ordinal: usize,
-    flag: AiTargetState,
-    nations: &NationEntities,
-    autos: &mut Query<&mut AutoGreatPowerState>,
-) {
-    if let Some(mut auto) = nations.get_mut(nation, autos)
-        && let Some(slot) = auto.zone_targets.get_mut(ordinal)
-    {
-        *slot = flag;
-    }
-}
-
-fn insert_scored<T>(list: &mut Vec<(i16, T)>, candidate: (i16, T), rng: &mut SimulationRng) {
-    for index in 0..list.len() {
-        let ordering = match candidate.0.cmp(&list[index].0) {
-            std::cmp::Ordering::Greater => std::cmp::Ordering::Greater,
-            std::cmp::Ordering::Less => std::cmp::Ordering::Less,
-            std::cmp::Ordering::Equal => {
-                if rng.next_crt_rand() % 2 != 0 {
-                    std::cmp::Ordering::Greater
-                } else {
-                    std::cmp::Ordering::Less
-                }
-            }
-        };
-        if ordering != std::cmp::Ordering::Greater {
-            list.insert(index, candidate);
-            return;
-        }
-    }
-    list.push(candidate);
-}
-
 fn ship_studliness((_, _, &ship_type, strength, experience): FightingShip<'_>) -> i32 {
     let desc = imperialism_model::NAVY_DESCRIPTORS[ship_type];
     let task_force = desc.task_force_weight;
@@ -1349,33 +680,240 @@ fn ship_studliness((_, _, &ship_type, strength, experience): FightingShip<'_>) -
     ((navy_term + desc.calculate_weight) * 100 + resolve_term + i32::from(strength.0)) / task_force
 }
 
-fn empty_army() -> ArmyMissionState {
-    ArmyMissionState {
-        required_equipage_bits: [0; 5],
-        units: Default::default(),
+/// Strategic values use coastal city scores at sea, and the owner's capital
+/// at a port. Mission creation and subsequent reviews use the same weighting.
+#[derive(SystemParam)]
+pub(crate) struct ZoneValues<'w, 's> {
+    pub(crate) map: Res<'w, MapMgr>,
+    pub(crate) ocean: Res<'w, Ocean>,
+    provinces: Res<'w, ProvinceEntities>,
+    scores: Query<'w, 's, &'static CityScore>,
+    pub(crate) nations: Res<'w, NationEntities>,
+    pub(crate) statuses: Query<'w, 's, &'static CountryStatus>,
+    homes: Query<'w, 's, &'static HomeTile>,
+}
+
+impl ZoneValues<'_, '_> {
+    fn city_score(&self, province: ProvinceId) -> i32 {
+        self.provinces.read(province, &self.scores).0
+    }
+
+    fn value(&self, zone: OceanZoneId) -> i32 {
+        match &self.ocean.zones[usize::from(zone.get())] {
+            ZoneKind::PortZone(port) => self.map[port.port_tile]
+                .owner_nation
+                .and_then(TileOwnerTag::nation)
+                .filter(|&owner| event_eligible(owner, &self.nations, &self.statuses))
+                .and_then(|owner| self.nations.get(owner, &self.homes)?.0)
+                .and_then(|home| self.map[home].province)
+                .map_or(0, |province| self.city_score(province)),
+            ZoneKind::Zone(zone) => {
+                let coast = &zone.secondary_neighbors;
+                let sum: i32 = coast
+                    .iter()
+                    .map(|&province| self.city_score(province))
+                    .sum();
+                sum.checked_div(coast.len() as i32).unwrap_or(0)
+            }
+        }
+    }
+
+    fn average(&self) -> i32 {
+        let count = self.ocean.zones.len();
+        let sum: i32 = (0..count)
+            .map(|ordinal| self.value(OceanZoneId::new(ordinal as u16)))
+            .sum();
+        sum.checked_div(count as i32).unwrap_or(0)
+    }
+
+    pub(crate) fn score(&self, nation: NationId, target: OceanZoneId) -> f32 {
+        let mut score = self.value(target) as f32;
+        for (_, port) in self.ocean.port_zones().rev() {
+            if port.zone.primary_neighbors.first() != Some(&target) {
+                continue;
+            }
+            let owner = self.map[port.port_tile]
+                .owner_nation
+                .and_then(TileOwnerTag::nation);
+            score *= if owner == Some(nation) {
+                PORT_FRIENDLY_MULTIPLIER
+            } else {
+                PORT_FOREIGN_MULTIPLIER
+            };
+        }
+        score
+    }
+
+    pub(crate) fn importance(&self, nation: NationId, target: OceanZoneId) -> f32 {
+        self.score(nation, target) / MISSION_SCORE_DIVISOR
     }
 }
 
-fn attack_mission(target: ProvinceId) -> AttackMissionState {
-    AttackMissionState {
-        army: empty_army(),
-        present_province: None,
-        target_province: target,
-        amassing_province: None,
+fn queue_orders(
+    In(route): In<Option<AdvisoryRoute>>,
+    acting: Res<ActingPower>,
+    mut autos: Query<&mut AutoGreatPowerState>,
+    zones: ZoneValues,
+    owners: ProvinceOwners,
+    forces: Res<RelativeForces>,
+    diplomacy: Res<DiplomacyState>,
+    mut missions: NewMissions,
+) {
+    let nation = acting.id.nation();
+    let mut auto = autos.get_mut(acting.entity).unwrap();
+    let home = zones.ocean.first_port_for_nation(&zones.map, nation);
+    if let Some(route) = route {
+        match route {
+            AdvisoryRoute::Attack(target) | AdvisoryRoute::Invade(target, _) => {
+                // A beachhead belongs to the invasion. Only its province is marked.
+                auto.province_targets[target] = MissionQueued;
+                let path = PathNation(zones.provinces.read(target, &owners).0);
+                let attack = Attack {
+                    present_province: None,
+                    target_province: target,
+                    amassing_province: None,
+                };
+                let army = ArmyAssignment::default();
+                if let AdvisoryRoute::Invade(_, zone) = route {
+                    let beachhead = NavyAssignment {
+                        target_zone: Some(zone),
+                        ..Default::default()
+                    };
+                    missions.spawn(
+                        nation,
+                        MissionObjective::Invade(attack),
+                        path,
+                        Importance(0.0),
+                        (army, beachhead),
+                    );
+                } else {
+                    missions.spawn(
+                        nation,
+                        MissionObjective::AttackProvince(attack),
+                        path,
+                        Importance(0.0),
+                        army,
+                    );
+                }
+            }
+            AdvisoryRoute::Blockade(port) => {
+                let ordinal = usize::from(port.get());
+                auto.zone_targets[ordinal] = MissionQueued;
+                let target_zone = zones.ocean.zones[ordinal]
+                    .zone()
+                    .primary_neighbors
+                    .first()
+                    .copied();
+                let importance = target_zone.map_or(0.0, |target| zones.importance(nation, target));
+                missions.spawn(
+                    nation,
+                    MissionObjective::BlockadePort(port),
+                    PathNation(None),
+                    Importance(importance),
+                    NavyAssignment {
+                        target_zone,
+                        ..Default::default()
+                    },
+                );
+            }
+            AdvisoryRoute::DefendZone(zone) => {
+                auto.zone_targets[usize::from(zone.get())] = MissionQueued;
+                missions.defend_zone(nation, zone, home, zones.importance(nation, zone));
+            }
+        }
+    }
+
+    if !zones.nations.majors().any(|other| {
+        at_war(other.nation(), nation, &diplomacy)
+            && event_eligible(other.nation(), &zones.nations, &zones.statuses)
+    }) {
+        return;
+    }
+    for (ordinal, status) in auto
+        .zone_targets
+        .iter_mut()
+        .take(zones.ocean.zones.len())
+        .enumerate()
+        .rev()
+    {
+        let zone = OceanZoneId::new(ordinal as u16);
+        if *status == MissionQueued
+            || !zone_has_secondary_neighbor_owner(
+                zone,
+                nation,
+                &zones.provinces,
+                &owners,
+                &zones.ocean,
+            )
+        {
+            continue;
+        }
+        let mask = forces.masks[ordinal];
+        // The queued check is outside the inner loop. Two enemies in one
+        // previously unguarded zone get two missions, in nation order.
+        for other in MajorNationId::all().map(MajorNationId::nation) {
+            if other != nation
+                && at_war(nation, other, &diplomacy)
+                && mask & (1 << other.get()) != 0
+            {
+                *status = MissionQueued;
+                missions.defend_zone(nation, zone, home, zones.importance(nation, zone));
+            }
+        }
     }
 }
 
-fn empty_navy_mission(
-    target_zone: Option<OceanZoneId>,
-    resolved_port_zone: Option<OceanZoneId>,
-) -> NavyMissionState {
-    NavyMissionState {
-        target_zone,
-        resolved_port_zone,
-        selected_ship: None,
-        task_force: None,
-        state: NavyMissionSelection::AssembleAtPort,
-        required_equipage_bits: [0; 4],
-        ships: Default::default(),
+#[test]
+fn tied_timber_candidates_draw_in_ranking_order_and_attack_in_province_order() {
+    use crate::test_support::{game_state, seed_province};
+    use crate::{NationAccess, StartGame};
+
+    let mut state = game_state();
+    let power = MajorNationId::new(0);
+    let nation = power.nation();
+    let enemy = MajorNationId::new(1);
+    let ai = state.nations.major_mut(power);
+    ai.auto = Some(AutoGreatPowerState::default());
+    ai.economy.interior_civilian.historical_need_by_resource[ResourceKind::Timber] = 5;
+    state.diplomacy.standings[nation][enemy.nation()] = 1;
+    seed_province(&mut state, 0, 0, &[1, 2, 3, 4]);
+    for id in 1..=4 {
+        seed_province(&mut state, id, 1, &[0]);
+        let province = ProvinceId::new(id);
+        state
+            .nations
+            .major_mut(enemy)
+            .common
+            .owned_regions
+            .add(province);
+        state.map.provinces[province].resource_presence_mask = 1 << ResourceKind::Timber as u8;
+        state.provinces[province].city_score = 100;
     }
+    state.map.city_score_total = 400;
+    // From seed 8, the first two ties insert at the front. Province 4
+    // loses against all three entries, even though only two will advance.
+    state.rng.seed_crt(8);
+    let mut expected = state.rng;
+    for _ in 0..5 {
+        expected.next_crt_rand();
+    }
+    let mut world = state.start();
+    crate::missions::run_step(
+        power,
+        &mut world,
+        (relative_forces, advisory_orders()).chain(),
+    );
+
+    assert_eq!(*world.resource::<SimulationRng>(), expected);
+    let targets = &world.nation::<AutoGreatPowerState>(power).province_targets;
+    assert_eq!(
+        &targets.as_array()[1..=4],
+        &[Unmarked, MissionQueued, Candidate, Unmarked]
+    );
+    let queue = &world.resource::<MissionRoster>().queues[nation];
+    assert_eq!(queue.len(), 1);
+    let Some(MissionObjective::AttackProvince(attack)) = world.get(queue[0]) else {
+        panic!("expected an attack");
+    };
+    assert_eq!(attack.target_province, ProvinceId::new(2));
 }

@@ -1,10 +1,9 @@
-use crate::advisory_missions::queue_province_defense;
+use crate::advisory_missions::defend_acquired_province;
 use crate::army::disband;
 use crate::civilian_work::order_of;
 use crate::civilians::{
     civilian_roster, civilians_of, dismiss_civilian, move_civilian_to, tile_of,
 };
-use crate::missions::remove_mission;
 use crate::nations::town_at;
 use crate::recruitment::find_reachable_recruit_spawn_tile;
 use crate::{CivilianPlaces, CivilianWork, NationAccess, ProvinceOwners, WorldAccess};
@@ -53,21 +52,12 @@ pub fn change_province_owner(province: ProvinceId, new_owner: NationId, world: &
         let country = country.expect("province owner change requires the old owner to be present");
         if let Some(mut auto) = world.get_mut::<AutoGreatPowerState>(country) {
             auto.province_targets[province] = AiTargetState::Unmarked;
-            let defense = world.access(
-                |roster: Res<MissionRoster>,
-                 missions: Query<(Entity, &Owner, &MissionObjective)>| {
-                    missions
-                        .iter_many(roster.iter())
-                        .flatten()
-                        .find(|(_, owner, objective)| {
-                            owner.0 == old_owner.nation()
-                                && **objective == MissionObjective::DefendProvince(province)
-                        })
-                        .map(|(mission, ..)| mission)
-                },
-            );
-            if let Some(defense) = defense {
-                remove_mission(defense, world);
+            let queue = &world.resource::<MissionRoster>().queues[old_owner.nation()];
+            if let Some(&defense) = queue.iter().find(|&&mission| {
+                world.get::<MissionObjective>(mission)
+                    == Some(&MissionObjective::DefendProvince(province))
+            }) {
+                world.despawn(defense);
             }
         }
         // KillUnitsIn first removes the old owner's civilians in this province.
@@ -124,7 +114,9 @@ pub fn change_province_owner(province: ProvinceId, new_owner: NationId, world: &
 
     if let Some(new_owner) = MajorNationId::from_nation(new_owner) {
         add_province(new_owner, province, world);
-        queue_province_defense(new_owner, province, world);
+        world
+            .run_system_cached_with(defend_acquired_province, (new_owner, province))
+            .unwrap();
     } else {
         world.nation_mut::<Holdings>(new_owner).add(province);
     }

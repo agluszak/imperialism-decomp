@@ -11,11 +11,16 @@ pub struct SimulationPlugin;
 impl Plugin for SimulationPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<crate::civilian_work::CivilianRosters>()
+            .init_resource::<crate::advisory_missions::RelativeForces>()
+            .init_resource::<crate::military_cleanup::NationOrderPriorityMetrics>()
             .init_resource::<TradePhase>()
             .init_resource::<crate::trade_phase::TradeStep>()
             .add_schedule(crate::trade_phase::resolve_trade_schedule())
             .add_schedule(crate::city_transport_phase::city_turn_schedule())
             .add_schedule(crate::turn_schedule::advance_turn_schedule());
+        app.add_observer(crate::missions::retire_mission)
+            .add_observer(crate::military_phase::order_army)
+            .add_observer(crate::navy_orders::execution::order_navy);
         crate::army::observe_commands(app.world_mut());
         crate::navy::observe_commands(app.world_mut());
         crate::player::observe_commands(app.world_mut());

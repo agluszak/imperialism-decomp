@@ -338,10 +338,11 @@ pub struct ArmyMissionState {
 }
 
 /// The three target-selection stages used while assigning a navy mission.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[repr(i32)]
 #[serde(rename_all = "snake_case")]
 pub enum NavyMissionSelection {
+    #[default]
     AssembleAtPort,
     EvadeAtTarget,
     ExecuteAtTarget,

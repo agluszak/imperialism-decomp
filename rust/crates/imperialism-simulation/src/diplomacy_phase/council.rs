@@ -1,14 +1,10 @@
 use crate::diplomacy_phase::{event_eligible, status_of};
+use crate::military::ARMY_POWER_WEIGHT;
 use crate::*;
 use bevy_ecs::prelude::{In, Query, Res, ResMut};
 use imperialism_model::*;
 pub(crate) mod status;
 pub use status::StatusMetric;
-
-const ARMY_POWER_WEIGHT: MilitaryUnitTable<i32> = MilitaryUnitTable::from_array([
-    70, 137, 135, 164, 165, 211, 193, 300, 95, 243, 230, 265, 230, 275, 323, 549, 170, 450, 471,
-    495, 493, 1010, 715, 913, 193, 260, 360, 200, 200, 200,
-]);
 
 const NAVY_POWER_WEIGHT: ShipTypeTable<i32> =
     ShipTypeTable::from_array([0, 0, 0, 150, 300, 0, 0, 200, 400, 650, 0, 450, 1500, 1200]);

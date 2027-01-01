@@ -12,7 +12,12 @@ use imperialism_model::*;
 
 const MILITARY_MAINTENANCE_MULTIPLIER: i32 = 25;
 
-const NAVY_ARMS_BY_SHIP_TYPE: ShipTypeTable<i32> =
+pub(crate) const ARMY_POWER_WEIGHT: MilitaryUnitTable<i32> = MilitaryUnitTable::from_array([
+    70, 137, 135, 164, 165, 211, 193, 300, 95, 243, 230, 265, 230, 275, 323, 549, 170, 450, 471,
+    495, 493, 1010, 715, 913, 193, 260, 360, 200, 200, 200,
+]);
+
+pub(crate) const NAVY_ARMS_BY_SHIP_TYPE: ShipTypeTable<i32> =
     ShipTypeTable::from_array([0, 0, 0, 2, 5, 0, 0, 3, 6, 15, 0, 8, 24, 18]);
 
 pub(crate) fn army_unit_power(nation: NationId, units: &FightingUnits) -> i32 {
@@ -39,17 +44,25 @@ pub(crate) fn military_power(
     workforces: &Query<&Workforce>,
     units: &FightingUnits,
 ) -> f32 {
-    let army = army_unit_power(nation.nation(), units);
+    army_strength(
+        army_unit_power(nation.nation(), units),
+        nations.read(nation, production),
+        nations.read(nation, stockpiles),
+        nations.read(nation, workforces),
+    )
+}
 
-    let reinforcement = {
-        let workforce = nations.read(nation, workforces);
-        let labor = i32::from(workforce.baseline_labor.low);
-        let budget = i32::from(workforce.strength).min(labor);
-        let arms = i32::from(nations.read(nation, stockpiles)[ResourceKind::Arms]);
-        budget.min(arms).min((army / 2).max(0)) as f32
-    };
-    let metalworks =
-        i32::from(nations.read(nation, production).production_orders[CityFacilitySlot::Metalworks]);
+pub(crate) fn army_strength(
+    army: i32,
+    production: &Production,
+    stock: &Stockpile,
+    workforce: &Workforce,
+) -> f32 {
+    let labor = i32::from(workforce.baseline_labor.low);
+    let budget = i32::from(workforce.strength).min(labor);
+    let arms = i32::from(stock[ResourceKind::Arms]);
+    let reinforcement = budget.min(arms).min((army / 2).max(0)) as f32;
+    let metalworks = i32::from(production.production_orders[CityFacilitySlot::Metalworks]);
     let army = army as f32;
     let production = metalworks.min((army * 0.25) as i32);
     army + reinforcement + production as f32
@@ -64,14 +77,27 @@ pub(crate) fn naval_force(
     units: &FightingUnits,
     navy_state: &FightingShips,
 ) -> f32 {
-    let orders = &nations.read(nation, production).production_orders;
+    naval_strength(
+        army_unit_power(nation.nation(), units),
+        navy_arms(nation.nation(), navy_state),
+        nations.read(nation, production),
+        technology,
+    )
+}
+
+pub(crate) fn naval_strength(
+    army: i32,
+    navy: i32,
+    production: &Production,
+    technology: &TechnologyState,
+) -> f32 {
+    let orders = &production.production_orders;
     let ship_production = technology.naval_production_capacity(
         i32::from(orders[CityFacilitySlot::LumberMill]),
         i32::from(orders[CityFacilitySlot::SteelMill]),
     );
-    let navy = navy_arms(nation.nation(), navy_state) as f32;
+    let navy = navy as f32;
     let production = ship_production.min(navy as i32) as f32;
-    let army = army_unit_power(nation.nation(), units);
     let priority_cap = ((navy * 0.5) as i32).min(army) as f32;
     priority_cap + navy + production
 }

@@ -5,26 +5,17 @@ use crate::components::Owner;
 use crate::game::GamePart;
 use crate::{
     ArmyMissionState, AttackMissionState, MilitaryUnitId, MissionData, MissionId, MissionRecord,
-    MissionRecords, NationId, NavyMissionSelection, NavyMissionState, OceanZoneId, ProvinceId,
-    ShipId, TaskForceId,
+    MissionRecords, NationId, NationTable, NavyMissionSelection, NavyMissionState, OceanZoneId,
+    ProvinceId, ShipId, TaskForceId,
 };
 use bevy_ecs::prelude::*;
 use indexmap::{IndexMap, IndexSet};
 use std::collections::HashMap;
 
-/// Every mission in planning order. Those of one nation stay together.
+/// Each power plans, ranks and gives orders in its own queue.
 #[derive(Default, Resource)]
-pub struct MissionRoster(pub Vec<Entity>);
-
-impl MissionRoster {
-    pub fn iter(&self) -> impl DoubleEndedIterator<Item = Entity> + '_ {
-        self.0.iter().copied()
-    }
-
-    /// Changes the order in which the missions are planned.
-    pub fn sort_by_cached_key<K: Ord>(&mut self, key: impl FnMut(&Entity) -> K) {
-        self.0.sort_by_cached_key(key);
-    }
+pub struct MissionRoster {
+    pub queues: NationTable<Vec<Entity>>,
 }
 
 /// Where an army attacks and where it gathers.
@@ -48,14 +39,14 @@ pub enum MissionObjective {
 }
 
 /// The land units that carry out a mission.
-#[derive(Clone, Component, Debug, PartialEq)]
+#[derive(Clone, Component, Debug, Default, PartialEq)]
 pub struct ArmyAssignment {
     pub required: [f32; 5],
     pub units: IndexSet<Entity>,
 }
 
 /// The ships that carry out a mission, and where they go.
-#[derive(Clone, Component, Debug, PartialEq)]
+#[derive(Clone, Component, Debug, Default, PartialEq)]
 pub struct NavyAssignment {
     pub target_zone: Option<OceanZoneId>,
     pub resolved_port_zone: Option<OceanZoneId>,
@@ -98,14 +89,14 @@ pub struct Held(pub bool);
 pub struct MissionMarker(pub u8);
 
 /// The entities of the units, ships and forces that a saved mission names.
-pub struct Links {
+struct Links {
     units: HashMap<MilitaryUnitId, Entity>,
     ships: HashMap<ShipId, Entity>,
     forces: HashMap<TaskForceId, Entity>,
 }
 
 impl Links {
-    pub fn of(world: &mut World) -> Self {
+    fn of(world: &mut World) -> Self {
         /// The entities that carry an identifier of this kind.
         fn entities<Id: Component + Copy + Eq + std::hash::Hash>(
             world: &mut World,
@@ -147,7 +138,7 @@ impl Links {
     }
 }
 
-pub fn spawn_mission(
+fn spawn_mission(
     id: MissionId,
     mission: MissionRecord,
     links: &Links,
@@ -206,24 +197,24 @@ impl GamePart for MissionRecords {
     fn install(self, world: &mut World) {
         Self::remove(world);
         let links = Links::of(world);
-        let missions = self
-            .into_iter()
-            .map(|(id, mission)| spawn_mission(id, mission, &links, world))
-            .collect();
-        world.insert_resource(MissionRoster(missions));
+        let mut roster = MissionRoster::default();
+        for (id, mission) in self {
+            roster.queues[mission.nation].push(spawn_mission(id, mission, &links, world));
+        }
+        world.insert_resource(roster);
     }
 
     fn capture(world: &World) -> Self {
-        world
-            .resource::<MissionRoster>()
-            .iter()
-            .map(|mission| record(world.entity(mission), world))
+        let roster = world.resource::<MissionRoster>();
+        NationId::all()
+            .flat_map(|nation| &roster.queues[nation])
+            .map(|&mission| record(world.entity(mission), world))
             .collect()
     }
 
     fn remove(world: &mut World) {
-        if let Some(MissionRoster(missions)) = world.remove_resource() {
-            for mission in missions {
+        if let Some(roster) = world.remove_resource::<MissionRoster>() {
+            for &mission in roster.queues.as_array().iter().flatten() {
                 world.despawn(mission);
             }
         }

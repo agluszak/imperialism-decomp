@@ -1,4 +1,4 @@
-use crate::advisory_missions::queue_initial_map_missions;
+use crate::advisory_missions::initial_missions;
 use crate::ocean::ensure_port_zone_for_tile;
 use crate::recruitment::grant_minor_starting_units;
 use crate::scenario::apply_scenario_script;
@@ -166,7 +166,7 @@ pub fn create_random_game(
     }
     let mut world = state.start();
     grant_minor_starting_units(&mut world);
-    queue_initial_map_missions(&mut world);
+    world.run_system_cached(initial_missions).unwrap();
     GameSnapshot::take(&mut world)
 }
 
@@ -269,7 +269,7 @@ pub fn create_scenario_game(
     }
 
     // The scenario script assigns militia to the defenses queued at startup.
-    queue_initial_map_missions(&mut world);
+    world.run_system_cached(initial_missions).unwrap();
     apply_scenario_script(instructions, &mut world);
     GameSnapshot::take(&mut world)
 }

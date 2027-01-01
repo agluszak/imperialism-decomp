@@ -221,19 +221,7 @@ native!(advisory_map_missions_case16, |world, _: EmptyCase| {
 });
 
 native!(army_movement_give_orders, |world, _: EmptyCase| {
-    for index in 0..MajorNationId::COUNT {
-        let nation = MajorNationId::new(index);
-        let entity = world.resource::<NationEntities>().nation(nation).unwrap();
-        if world.get::<AutoGreatPowerState>(entity).is_none()
-            || matches!(
-                world.nation::<CountryStatus>(nation),
-                CountryStatus::ProtectorateOf(_)
-            )
-        {
-            continue;
-        }
-        differential::do_army_movement(world, nation);
-    }
+    differential::do_army_movement(world);
 });
 
 native!(

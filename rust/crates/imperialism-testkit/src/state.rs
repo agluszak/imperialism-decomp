@@ -2,7 +2,6 @@
 
 use anyhow::{Context, Result, ensure};
 use imperialism_model::{GameSnapshot, MajorNationId, MissionData, NationId, NationTable, ShipId};
-use imperialism_simulation::differential::mission_rosters;
 use serde::Serialize;
 use serde_json::{Value, to_value};
 use std::collections::HashMap;
@@ -99,11 +98,11 @@ fn same_object_order(left: &GameSnapshot, right: &GameSnapshot) -> bool {
             .entries()
             .zip(right.missions.entries())
             .all(|((id, a), (other, b))| {
-                let (army_a, navy_a) = mission_rosters(&a.data);
-                let (army_b, navy_b) = mission_rosters(&b.data);
                 id == other
-                    && army_a.map(|a| a.units.as_slice()) == army_b.map(|b| b.units.as_slice())
-                    && navy_a.map(|a| a.ships.as_slice()) == navy_b.map(|b| b.ships.as_slice())
+                    && a.data.army().map(|a| a.units.as_slice())
+                        == b.data.army().map(|b| b.units.as_slice())
+                    && a.data.navy().map(|a| a.ships.as_slice())
+                        == b.data.navy().map(|b| b.ships.as_slice())
             })
 }
 
@@ -229,7 +228,7 @@ fn project_objects(game: &GameSnapshot, state: &mut Value) -> Result<()> {
     let mut missions = Vec::new();
     for (_, mission) in game.missions.entries() {
         let mut row = to_value(mission)?;
-        if let (_, Some(navy)) = mission_rosters(&mission.data) {
+        if let Some(navy) = mission.data.navy() {
             let data = &mut row["data"];
             let navy_row = match mission.data {
                 MissionData::Invade { .. } => &mut data["beachhead"],

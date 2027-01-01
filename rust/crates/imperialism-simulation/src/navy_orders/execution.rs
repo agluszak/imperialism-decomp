@@ -1,9 +1,9 @@
 pub(crate) mod interception;
 use super::*;
 use crate::combat_moves::nation_pair_war_stamp_out_of_date;
-use crate::diplomacy_phase::planner::post_policy;
 use crate::diplomacy_phase::war_stamp_stale;
 use crate::military::NavalAggressionTable;
+use crate::military_phase::declare_war;
 use crate::navy_orders::execution::interception::resolve_naval_interactions;
 use crate::navy_orders::naval_battle::commit_outcome;
 use crate::navy_orders::player::refresh_zone_focus;
@@ -16,14 +16,13 @@ use crate::turn_flow::advance_turn;
 use imperialism_model::{
     AdmiralId, BATTLE_REPORT_NAVY_IDENTITY, BattleReport, BattleReportKind, BattleReportSide,
     BattleReportSideSlot, BattleReportSideTable, BattleReportUnit, BattleReportUnitKind,
-    BattleReports, Defeated, DiplomacyPolicy, DiplomacyState, Experience, ExploredBy, Flagship,
-    FleetMembers, FleetRoster, ForeignPolicies, Held, JoinsOrder, LedBy, MajorNationId,
-    MajorNationTable, MapMgr, MemberOf, MissionObjective, MissionRoster, NAVY_DESCRIPTORS,
-    NationEntities, NationId, NavalAggression, NavyAssignment, NavyMissionSelection,
-    NavyOrdersContinuation, NavyPass, Ocean, OceanZoneId, Owner, PendingNavalBattle,
-    ProvinceEntities, ProvinceOwner, SeaZone, ShipId, ShipSelection, ShipType, SimulationRng,
-    Strength, TaskForceId, TaskForceOrder, TaskForceTarget, TileAction, TileId, TileOwnerTag,
-    TurnContinuation, TurnState, UnitName, at_war,
+    BattleReports, Defeated, DiplomacyState, Experience, ExploredBy, Flagship, FleetMembers,
+    FleetRoster, JoinsOrder, LedBy, MajorNationId, MajorNationTable, MapMgr, MemberOf,
+    MissionObjective, NAVY_DESCRIPTORS, NationEntities, NationId, NavalAggression, NavyAssignment,
+    NavyMissionSelection, NavyOrdersContinuation, NavyPass, Ocean, OceanZoneId, Owner,
+    PendingNavalBattle, ProvinceEntities, ProvinceOwner, SeaZone, ShipId, ShipSelection, ShipType,
+    SimulationRng, Strength, TaskForceId, TaskForceOrder, TaskForceTarget, TileAction, TileId,
+    TileOwnerTag, TurnContinuation, TurnState, UnitName, at_war,
 };
 
 pub fn pending_naval_battle(continuation_state: &TurnContinuation) -> Option<&PendingNavalBattle> {
@@ -57,56 +56,157 @@ pub(super) fn resume_after_naval_battle(
     advance_turn(options, world)
 }
 
-pub(crate) fn give_navy_mission_orders(mission: Entity, world: &mut World) {
-    let nation = world
-        .get::<Owner>(mission)
-        .expect("a mission has a nation")
-        .0;
-    let orders = world.access(
-        |map: Res<MapMgr>,
-         ocean: Res<Ocean>,
-         diplomacy: Res<DiplomacyState>,
-         navy_state: FightingShips,
-         mut missions: Query<(&MissionObjective, &mut NavyAssignment)>| {
-            // An invasion may have no beachhead.
-            let (objective, mut navy) = missions.get_mut(mission).ok()?;
-            for selected in navy.ships.values_mut() {
-                *selected = false;
-            }
-            if navy.selection == NavyMissionSelection::AssembleAtPort
-                && navy.resolved_port_zone.is_none()
-                && let Some(target) = navy.target_zone
-            {
-                navy.resolved_port_zone = if *objective == MissionObjective::ControlSeaZone {
-                    control_sea_port_zone(target, nation, &map, &ocean, &diplomacy, &navy_state)
-                } else {
-                    safest_nearby_zone(target, nation, &map, &ocean, &diplomacy, &navy_state)
-                };
-            }
-            let ships: Vec<_> = navy.ships.keys().copied().collect();
-            Some((navy.selection, navy.destination()?, ships))
-        },
-    );
-    let Some((selection, destination, ships)) = orders else {
+#[derive(EntityEvent)]
+pub(crate) struct OrderNavy {
+    pub entity: Entity,
+}
+
+pub(crate) fn order_navy(
+    order: On<OrderNavy>,
+    mut missions: Query<(&Owner, &MissionObjective, &mut NavyAssignment)>,
+    map: Res<MapMgr>,
+    ocean: Res<Ocean>,
+    diplomacy: Res<DiplomacyState>,
+    navy: FightingShips,
+    mut commands: Commands,
+) {
+    let mission = order.entity;
+    let Ok((&Owner(nation), &objective, mut assignment)) = missions.get_mut(mission) else {
         return;
     };
-    if ships.is_empty() {
+    for selected in assignment.ships.values_mut() {
+        *selected = false;
+    }
+    let selection = assignment.selection;
+    if selection == NavyMissionSelection::AssembleAtPort
+        && assignment.resolved_port_zone.is_none()
+        && let Some(target) = assignment.target_zone
+    {
+        assignment.resolved_port_zone = if objective == MissionObjective::ControlSeaZone {
+            control_sea_port_zone(target, nation, &map, &ocean, &diplomacy, &navy)
+        } else {
+            safest_nearby_zone(target, nation, &map, &ocean, &diplomacy, &navy)
+        };
+    }
+    let Some(destination) = assignment.destination() else {
+        return;
+    };
+    if assignment.ships.is_empty() {
         return;
     }
-    consolidate_mission_ships_to(&ships, destination, world);
-    let Some(force) = combine_force_at(mission, nation, &ships, destination, world) else {
-        return;
-    };
-    match selection {
-        NavyMissionSelection::ExecuteAtTarget => give_navy_action_orders(force, mission, world),
-        NavyMissionSelection::EvadeAtTarget => {
-            world.entity_mut(force).insert(TaskForceOrder::Evade);
-        }
-        NavyMissionSelection::AssembleAtPort => {
+
+    // GiveTravelOrders starts with the last ship, then adds its companions
+    // in assignment order. Group once, retaining the order of the flagships.
+    let mut groups = indexmap::IndexMap::<_, (Vec<Entity>, i32)>::new();
+    for &ship in assignment.ships.keys().rev() {
+        let (_, zone, &kind, ..) = navy.get(ship).expect("a ship has a zone");
+        let (group, hops) = groups.entry(zone.0).or_insert((Vec::new(), i32::MAX));
+        group.push(ship);
+        *hops = (*hops).min(descriptor_weight(kind));
+    }
+    let distances = zone_hop_distances_from(destination, &ocean);
+    let mut force = assignment.task_force;
+
+    // Relinking ships changes their old forces and can retire a force
+    // referenced by the next mission. Commit before the next trigger.
+    commands.queue(move |world: &mut World| {
+        for (group, hops) in groups.values() {
+            let travel = demand_exclusive_task_force(group[0], world);
+            for &ship in group[1..].iter().rev() {
+                crate::navy::assign_ship(ship, travel, world);
+            }
+            let origin = world.get::<SeaZone>(travel).unwrap().0;
+            let target = sail_target(origin, *hops, &distances, world.resource());
             world
-                .entity_mut(force)
-                .insert((NavalAggression::Cautious, TaskForceOrder::Patrol));
+                .entity_mut(travel)
+                .insert((TaskForceOrder::Sail, TaskForceTarget::Zone(target)));
+            // Every member just joined. Elect in the final toolbar order.
+            world
+                .run_system_cached_with(crate::navy::elect_flagship, travel)
+                .unwrap();
         }
+        if let Some(elsewhere) =
+            force.filter(|&force| world.get::<SeaZone>(force) != Some(&SeaZone(destination)))
+        {
+            free_task_force(elsewhere, world);
+            force = None;
+        }
+        if let Some((group, _)) = groups.get(&destination) {
+            for &ship in group.iter().rev() {
+                if let Some(force) = force {
+                    crate::navy::assign_ship(ship, force, world);
+                } else {
+                    force = Some(create_task_force(destination, nation, ship, world));
+                }
+            }
+        }
+        world.get_mut::<NavyAssignment>(mission).unwrap().task_force = force;
+        if let Some(entity) = force {
+            world
+                .run_system_cached_with(give_action_orders, (entity, nation, objective, selection))
+                .unwrap();
+        }
+    });
+}
+
+fn give_action_orders(
+    In((entity, nation, objective, selection)): In<(
+        Entity,
+        NationId,
+        MissionObjective,
+        NavyMissionSelection,
+    )>,
+    mut forces: Query<(
+        &SeaZone,
+        &mut NavalAggression,
+        &mut TaskForceOrder,
+        &mut TaskForceTarget,
+    )>,
+    turn: Res<TurnState>,
+    map: Res<MapMgr>,
+    ocean: Res<Ocean>,
+    diplomacy: Res<DiplomacyState>,
+    ships: Query<(&Owner, &SeaZone), With<ShipId>>,
+    provinces: Res<ProvinceEntities>,
+    owners: ProvinceOwners,
+    mut commands: Commands,
+) {
+    use NavyMissionSelection::*;
+    let (zone, mut aggression, mut order, mut target) = forces.get_mut(entity).unwrap();
+    match (selection, objective) {
+        (EvadeAtTarget, _) => *order = TaskForceOrder::Evade,
+        (AssembleAtPort, _) => {
+            *aggression = NavalAggression::Cautious;
+            *order = TaskForceOrder::Patrol;
+        }
+        (ExecuteAtTarget, MissionObjective::ControlSeaZone) => {
+            *aggression = NavalAggression::Balanced;
+            if let Some(port) =
+                control_sea_blockade_port(nation, zone.0, &turn, &map, &ocean, &diplomacy, &ships)
+            {
+                *order = TaskForceOrder::Blockade;
+                *target = TaskForceTarget::Zone(port);
+            } else {
+                *order = TaskForceOrder::Patrol;
+            }
+        }
+        (ExecuteAtTarget, MissionObjective::BlockadePort(port)) => {
+            *order = TaskForceOrder::Blockade;
+            *target = TaskForceTarget::Zone(port);
+        }
+        (ExecuteAtTarget, MissionObjective::Invade(attack)) => {
+            let province = attack.target_province;
+            let &ProvinceOwner(Some(owner)) = owners.get(provinces[province]).unwrap() else {
+                return;
+            };
+            if war_stamp_stale(nation, owner, &turn, &diplomacy) {
+                *order = TaskForceOrder::Marines;
+                *target = TaskForceTarget::Province(province);
+            } else if !at_war(nation, owner, &diplomacy) {
+                commands.queue(declare_war(nation, owner));
+            }
+        }
+        _ => {}
     }
 }
 
@@ -125,34 +225,6 @@ fn control_sea_port_zone(
         Some(home)
     } else {
         safest_nearby_zone(target, nation, map, ocean, diplomacy, navy)
-    }
-}
-
-pub(crate) fn assign_unassigned_ships_to_navy_missions(
-    nation: Owner,
-    fleet: &FleetRoster,
-    ships: &Query<&Owner, With<ShipId>>,
-    roster: &MissionRoster,
-    missions: &mut Query<(&Owner, &Held, &mut NavyAssignment)>,
-) {
-    let assigned: std::collections::HashSet<_> = missions
-        .iter()
-        .flat_map(|(.., navy)| navy.ships.keys().copied())
-        .collect();
-    // Assigning a ship never changes which mission is first in the queue.
-    let first = roster.iter().find(|&mission| {
-        missions
-            .get(mission)
-            .is_ok_and(|(&owner, held, _)| owner == nation && !held.0)
-    });
-    if let Some(first) = first
-        && let Ok((.., mut navy)) = missions.get_mut(first)
-    {
-        for ship in fleet.ships() {
-            if ships.get(ship) == Ok(&nation) && !assigned.contains(&ship) {
-                navy.ships.insert(ship, false);
-            }
-        }
     }
 }
 
@@ -1087,114 +1159,6 @@ pub(crate) fn retire_ship_and_reassign_admiral(ship: Entity, world: &mut World) 
     }
 }
 
-fn consolidate_mission_ships_to(ships: &[Entity], destination: OceanZoneId, world: &mut World) {
-    let mut pending = ships.to_vec();
-    while let Some(ship) = pending.pop() {
-        let location = *world.get::<SeaZone>(ship).expect("a ship has a zone");
-        let force = demand_exclusive_task_force(ship, world);
-        let companions = pending
-            .extract_if(.., |&mut other| {
-                world.get::<SeaZone>(other) == Some(&location)
-            })
-            .collect::<Vec<_>>();
-        for companion in companions {
-            crate::navy::assign_ship(companion, force, world);
-        }
-        order_sail_towards(force, destination, world);
-    }
-}
-
-fn combine_force_at(
-    mission: Entity,
-    nation: NationId,
-    ships: &[Entity],
-    location: OceanZoneId,
-    world: &mut World,
-) -> Option<Entity> {
-    let mut force = world
-        .get::<NavyAssignment>(mission)
-        .and_then(|navy| navy.task_force);
-    if let Some(elsewhere) =
-        force.filter(|&force| world.get::<SeaZone>(force) != Some(&SeaZone(location)))
-    {
-        free_task_force(elsewhere, world);
-        force = None;
-    }
-    for &ship in ships {
-        if world.get::<SeaZone>(ship) != Some(&SeaZone(location)) {
-            continue;
-        }
-        if let Some(force) = force {
-            crate::navy::assign_ship(ship, force, world);
-        } else {
-            force = Some(create_task_force(location, nation, ship, world));
-        }
-    }
-    if let Some(mut navy) = world.get_mut::<NavyAssignment>(mission) {
-        navy.task_force = force;
-    }
-    force
-}
-
-fn give_navy_action_orders(force: Entity, mission: Entity, world: &mut World) {
-    let &Owner(nation) = world.get(mission).expect("a mission has a nation");
-    let &objective = world.get(mission).expect("a mission has an objective");
-    match objective {
-        MissionObjective::ControlSeaZone => {
-            let zone = world.get::<SeaZone>(force).expect("the force exists").0;
-            let blockade = world.access(
-                |turn: Res<TurnState>,
-                 map: Res<MapMgr>,
-                 ocean: Res<Ocean>,
-                 diplomacy: Res<DiplomacyState>,
-                 ships: Query<(&Owner, &SeaZone), With<ShipId>>| {
-                    control_sea_blockade_port(nation, zone, &turn, &map, &ocean, &diplomacy, &ships)
-                },
-            );
-            let mut force = world.entity_mut(force);
-            force.insert(NavalAggression::Balanced);
-            if let Some(port) = blockade {
-                force.insert((TaskForceOrder::Blockade, TaskForceTarget::Zone(port)));
-            } else {
-                force.insert(TaskForceOrder::Patrol);
-            }
-        }
-        MissionObjective::BlockadePort(port_zone) => {
-            world
-                .entity_mut(force)
-                .insert((TaskForceOrder::Blockade, TaskForceTarget::Zone(port_zone)));
-        }
-        MissionObjective::Invade(attack) => {
-            let target_province = attack.target_province;
-            let ProvinceOwner(Some(owner)) = *world
-                .get::<ProvinceOwner>(world.resource::<ProvinceEntities>()[target_province])
-                .expect("a province has all its components")
-            else {
-                return;
-            };
-            if war_stamp_stale(nation, owner, world.resource(), world.resource()) {
-                world.entity_mut(force).insert((
-                    TaskForceOrder::Marines,
-                    TaskForceTarget::Province(target_province),
-                ));
-                return;
-            }
-            if at_war(nation, owner, world.resource()) {
-                return;
-            }
-            if let Some(major) = MajorNationId::from_nation(nation)
-                && world
-                    .nation::<ForeignPolicies>(major)
-                    .diplomacy_policy_by_nation[owner]
-                    != Some(DiplomacyPolicy::DeclareWar)
-            {
-                post_policy(major, owner, DiplomacyPolicy::DeclareWar, world);
-            }
-        }
-        _ => {}
-    }
-}
-
 fn control_sea_blockade_port(
     nation: NationId,
     location: OceanZoneId,
@@ -1233,33 +1197,19 @@ fn control_sea_blockade_port(
     }
 }
 
-fn order_sail_towards(force: Entity, destination: OceanZoneId, world: &mut World) {
-    let (location, hops) = world.access(
-        |forces: Query<(&SeaZone, &FleetMembers)>, ships: Query<(&ShipType, &JoinsOrder)>| {
-            let (zone, members) = forces.get(force).expect("the force has ships");
-            (zone.0, slowest_selected_speed(members, &ships).unwrap_or(0))
-        },
-    );
-    let distances = zone_hop_distances_from(destination, world.resource::<Ocean>());
-    let mut current = location;
+fn sail_target(mut zone: OceanZoneId, hops: i32, distances: &[i16], ocean: &Ocean) -> OceanZoneId {
     for _ in 0..hops {
-        let current_distance = distances[usize::from(current.get())];
-        let mut stepped = false;
-        for &neighbor in &base_zone(current, world.resource::<Ocean>()).primary_neighbors {
-            if distances[usize::from(neighbor.get())] < current_distance {
-                current = neighbor;
-                stepped = true;
-                break;
-            }
-        }
-        if !stepped {
+        let distance = distances[usize::from(zone.get())];
+        let Some(&next) = base_zone(zone, ocean)
+            .primary_neighbors
+            .iter()
+            .find(|next| distances[usize::from(next.get())] < distance)
+        else {
             break;
-        }
+        };
+        zone = next;
     }
-    world
-        .entity_mut(force)
-        .insert((TaskForceOrder::Sail, TaskForceTarget::Zone(current)));
-    crate::navy::detach_unselected_ships(force, world);
+    zone
 }
 
 fn tier_adjust(best_tier: i32, candidate: i32, withdraws: bool) -> i32 {
@@ -1279,7 +1229,6 @@ mod tests {
     use crate::StartGame;
     use crate::military::insert_named_ship;
     use crate::military_phase::run_military_phase;
-    use crate::missions::{plan_mission, remove_mission};
     use crate::navy_orders::map_action::navy_map_action;
     use crate::navy_orders::naval_battle::{ensure_navy_battle, navy_battle};
     use crate::test_support::{
@@ -1810,7 +1759,8 @@ mod tests {
         let replacement = detach_force(world, ship);
         assert_ne!(replacement, removed);
 
-        remove_mission(entity(mission, world), world);
+        let retired = entity(mission, world);
+        world.despawn(retired);
         assert!(
             navy_record(world)
                 .ships()
@@ -1995,7 +1945,8 @@ mod tests {
             imperialism_model::hire_admiral(admiral, nation, String::new(), Some(ship), world);
         }
         let mission = world.resource_mut::<ObjectIdAllocator>().mission();
-        plan_mission(
+        let mut missions = MissionRecords::default();
+        missions.insert(
             mission,
             MissionRecord {
                 nation,
@@ -2014,8 +1965,8 @@ mod tests {
                 held: false,
                 marker: 0,
             },
-            world,
         );
+        missions.install(world);
         for id in [ships[1], ships[3]] {
             let ship = ship(id, world);
             world.entity_mut(ship).insert(Strength(0));
@@ -2166,6 +2117,44 @@ mod tests {
     }
 
     #[test]
+    fn a_later_mission_sees_its_shared_task_force_retire() {
+        let mut state = game_state();
+        let nation = MajorNationId::new(0);
+        let [home, away] = [0, 1].map(OceanZoneId::new);
+        state.ocean.zones = vec![
+            ZoneKind::Zone(zone(vec![away])),
+            ZoneKind::Zone(zone(vec![home])),
+        ];
+        let (second, old) =
+            encounter_force(&mut state, nation.nation(), home, TaskForceOrder::Patrol);
+        let first = add_ship(
+            &mut state,
+            frigate(nation.nation(), away, NavalAggression::Cautious),
+        );
+        let [left, right] = [(first, away), (second, home)].map(|(ship, zone)| {
+            let mut mission = crate::test_support::control_sea_mission(nation.nation());
+            let navy = mission.data.navy_mut().unwrap();
+            navy.task_force = Some(old);
+            navy.target_zone = Some(zone);
+            navy.state = NavyMissionSelection::ExecuteAtTarget;
+            navy.ships.insert(ship, true);
+            let id = state.object_ids.mission();
+            state.missions.insert(id, mission);
+            id
+        });
+        let mut world = state.start();
+        crate::missions::run_step(nation, &mut world, crate::military_phase::issue_orders);
+        let missions = mission_records(&world);
+        let navy = navy_record(&world);
+        let [a, b] = [left, right].map(|id| missions[&id].data.navy().unwrap().task_force.unwrap());
+        assert_ne!(a, b);
+        assert!(!navy.task_forces().any(|(id, _)| id == old));
+        assert_eq!(navy.task_force_of_ship(first), Some(a));
+        assert_eq!(navy.task_force_of_ship(second), Some(b));
+        assert_eq!(navy[b].order, TaskForceOrder::Patrol);
+    }
+
+    #[test]
     fn control_sea_give_orders_sails_an_assigned_frigate_one_descriptor_hop() {
         let mut state = game_state();
         let nation = NationId::new(0);
@@ -2202,7 +2191,11 @@ mod tests {
             },
         );
         let world = &mut state.start();
-        give_navy_mission_orders(entity(mission, world), world);
+        crate::missions::run_step(
+            MajorNationId::new(0),
+            world,
+            crate::military_phase::issue_orders,
+        );
         let force = navy_record(world)
             .task_force_of_ship(ShipId::new(0))
             .expect("assigned ship has a task force");
@@ -2217,13 +2210,21 @@ mod tests {
             "sail orders are stragglers after CarryOutOrders"
         );
 
-        give_navy_mission_orders(entity(mission, world), world);
+        crate::missions::run_step(
+            MajorNationId::new(0),
+            world,
+            crate::military_phase::issue_orders,
+        );
         let _ = carry_out_navy_orders(world);
         assert_eq!(
             navy_record(world)[ShipId::new(0)].location,
             OceanZoneId::new(4)
         );
-        give_navy_mission_orders(entity(mission, world), world);
+        crate::missions::run_step(
+            MajorNationId::new(0),
+            world,
+            crate::military_phase::issue_orders,
+        );
         let patrol = mission_records(world)[&mission]
             .data
             .navy()

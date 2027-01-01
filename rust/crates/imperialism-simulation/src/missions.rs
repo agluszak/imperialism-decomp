@@ -1,65 +1,77 @@
-use crate::WorldAccess;
+//! Each power has its own planning queue. Orders can change diplomacy or
+//! release a task force before the next mission, even within the same queue.
+use crate::military_phase::eligible_great_power;
 use crate::navy_orders::roster::free_task_force;
 use bevy_ecs::prelude::*;
-use imperialism_model::{
-    ArmyAssignment, Importance, Links, MissionId, MissionObjective, MissionRecord, MissionRoster,
-    MissionStage, NavyAssignment, Owner, spawn_mission,
-};
+use bevy_ecs::schedule::{ScheduleConfigs, SingleThreadedExecutor};
+use bevy_ecs::system::ScheduleSystem;
+use imperialism_model::*;
 
-/// What the review of the missions changes, and what it goes by.
-pub(crate) type ReviewedMissions<'w, 's> = Query<
-    'w,
-    's,
-    (
-        &'static Owner,
-        &'static MissionObjective,
-        &'static mut MissionStage,
-        &'static mut Importance,
-        Option<&'static mut ArmyAssignment>,
-        Option<&'static mut NavyAssignment>,
-    ),
->;
-
-/// Plan a mission after the others of its nation.
-pub(crate) fn plan_mission(id: MissionId, mission: MissionRecord, world: &mut World) {
-    let nation = mission.nation;
-    let position = world.access(|roster: Res<MissionRoster>, nations: Query<&Owner>| {
-        let nations: Vec<_> = nations
-            .iter_many(roster.iter())
-            .flatten()
-            .map(|owner| owner.0)
-            .collect();
-        nations
-            .iter()
-            .rposition(|&queued| queued == nation)
-            .map(|last| last + 1)
-            .or_else(|| {
-                nations
-                    .iter()
-                    .position(|queued| queued.get() > nation.get())
-            })
-            .unwrap_or(nations.len())
-    });
-    let links = Links::of(world);
-    let mission = spawn_mission(id, mission, &links, world);
-    world
-        .resource_mut::<MissionRoster>()
-        .0
-        .insert(position, mission);
+#[derive(Resource)]
+pub(crate) struct ActingPower {
+    pub id: MajorNationId,
+    pub entity: Entity,
 }
 
-/// TNavyMission::Free also retires its task force. Invasion missions
-/// own their naval assignment through the beachhead.
-pub(crate) fn remove_mission(mission: Entity, world: &mut World) {
-    world
-        .resource_mut::<MissionRoster>()
-        .0
-        .retain(|&other| other != mission);
-    let force = world
-        .get::<NavyAssignment>(mission)
-        .and_then(|navy| navy.task_force);
-    world.despawn(mission);
-    if let Some(force) = force {
-        free_task_force(force, world);
+/// Both military phases visit eligible computer players in ascending slot order.
+pub(crate) fn for_ai_powers<M>(
+    steps: impl IntoScheduleConfigs<ScheduleSystem, M>,
+) -> ScheduleConfigs<ScheduleSystem> {
+    let mut schedule = Schedule::default();
+    schedule
+        .set_executor(SingleThreadedExecutor::new())
+        .add_systems(steps);
+    let active =
+        |nations: Res<NationEntities>,
+         powers: Query<(Entity, &NationId, &CountryStatus), With<AutoGreatPowerState>>| {
+            powers
+                .iter_many(nations.in_slot_order())
+                .matched()
+                .filter(|(.., status)| eligible_great_power(status))
+                .map(|(entity, &id, _)| ActingPower {
+                    id: MajorNationId::from_nation(id).unwrap(),
+                    entity,
+                })
+                .collect::<Vec<_>>()
+        };
+    active
+        .pipe(move |In(powers): In<Vec<ActingPower>>, world: &mut World| {
+            for power in powers {
+                world.insert_resource(power);
+                schedule.run(world);
+            }
+            world.remove_resource::<ActingPower>();
+        })
+        .into_configs()
+}
+
+/// TNavyMission::Free also retires its task force, including an invasion's beachhead.
+pub(crate) fn retire_mission(
+    removed: On<Despawn<MissionObjective>>,
+    roster: Option<ResMut<MissionRoster>>,
+    missions: Query<(&Owner, Option<&NavyAssignment>)>,
+    mut commands: Commands,
+) {
+    // Unloading a game removes the entire roster and navy separately.
+    let Some(mut roster) = roster else { return };
+    let (owner, navy) = missions.get(removed.entity).unwrap();
+    roster.queues[owner.0].retain(|&mission| mission != removed.entity);
+    if let Some(force) = navy.and_then(|assignment| assignment.task_force) {
+        commands.queue(move |world: &mut World| free_task_force(force, world));
     }
+}
+
+#[cfg(any(test, feature = "oracle"))]
+pub(crate) fn run_step<M>(
+    nation: MajorNationId,
+    world: &mut World,
+    step: impl IntoScheduleConfigs<ScheduleSystem, M>,
+) {
+    let entity = world.resource::<NationEntities>().nation(nation).unwrap();
+    world.insert_resource(ActingPower { id: nation, entity });
+    Schedule::default()
+        .set_executor(SingleThreadedExecutor::new())
+        .add_systems(step)
+        .run(world);
+    world.remove_resource::<ActingPower>();
 }
