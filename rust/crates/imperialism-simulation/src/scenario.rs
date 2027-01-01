@@ -1,5 +1,5 @@
 use crate::civilian_phase::rebuild_nation_resource_yields;
-use crate::civilian_work::{queue_depot_construction, queue_port_construction};
+use crate::civilian_work::{TownSite, build_town};
 use crate::diplomacy_phase::relationships::{set_nation_pair_relationship, set_relationship};
 use crate::military::insert_named_ship;
 use crate::military_phase::insert_land_unit;
@@ -185,29 +185,11 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
         }
         ScenarioInstruction::BuildDepot { tile } => {
             let nation = scenario_tile_major(world.resource::<MapMgr>(), *tile);
-            queue_depot_construction(*tile, nation, world);
-            world.access(
-                |nations: Res<NationEntities>,
-                 mut treasuries: Query<&mut Treasury>,
-                 eligible: Query<&DiplomacyEligible>| {
-                    if !nations.read(nation, &eligible).0 {
-                        nations.write(nation, &mut treasuries).0 += 2_000;
-                    }
-                },
-            )
+            build_town(*tile, nation, TownSite::Depot, world);
         }
         ScenarioInstruction::BuildPort { tile } => {
             let nation = scenario_tile_major(world.resource::<MapMgr>(), *tile);
-            queue_port_construction(*tile, nation, world);
-            world.access(
-                |nations: Res<NationEntities>,
-                 mut treasuries: Query<&mut Treasury>,
-                 eligible: Query<&DiplomacyEligible>| {
-                    if !nations.read(nation, &eligible).0 {
-                        nations.write(nation, &mut treasuries).0 += 3_000;
-                    }
-                },
-            )
+            build_town(*tile, nation, TownSite::Port, world);
         }
         ScenarioInstruction::UnlockTechnology { nation, technology } => {
             apply_scenario_technology(*technology, *nation, world);

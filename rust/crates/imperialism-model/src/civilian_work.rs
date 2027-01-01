@@ -47,8 +47,10 @@ impl CivilianWorkOrder {
             Self::Sleep | Self::Idle => return false,
             Self::Redeploy { .. } | Self::Later | Self::Done => return true,
         };
-        *turns -= 1;
-        *turns == 0
+        // TCivUnit::ContinueOrders decrements a signed short before testing
+        // it. A loaded order can already be at zero.
+        *turns = turns.wrapping_sub(1);
+        *turns < 1
     }
 }
 

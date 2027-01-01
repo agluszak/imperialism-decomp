@@ -4,7 +4,7 @@
 
 use crate::city_site::name_capitals;
 use crate::city_transport_phase::do_city_and_transport;
-use crate::civilian_work::{begin_town_naming, do_civilians};
+use crate::civilian_work::{begin_town_naming, civilian_phase};
 use crate::combat_moves::{do_combat_moves, enter_land_battle};
 use crate::diplomacy_phase::{do_diplomacy, event_eligible};
 use crate::military_cleanup::do_military_cleanup;
@@ -107,7 +107,7 @@ pub(crate) fn advance_turn_schedule() -> Schedule {
         phase(PhaseCode::DIPLOMACY, PhaseCode::TRADE, do_diplomacy).in_set(Diplomacy),
         phase(PhaseCode::TRADE, PhaseCode::CIVILIANS, trade).in_set(Trade),
         (
-            phase(PhaseCode::CIVILIANS, PhaseCode::MILITARY, do_civilians),
+            phase(PhaseCode::CIVILIANS, PhaseCode::MILITARY, civilian_phase()),
             ask_for_town_name.run_if(nothing_to_decide),
         )
             .chain()

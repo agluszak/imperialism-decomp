@@ -178,9 +178,7 @@ JSON_Value* CaptureTouchedTiles(const StrategicTileIndex* tiles, int count) {
   return array.Release();
 }
 
-} // namespace
-
-RuntimeActionResult RunCompletedRailSection(NativeTransition& transition) {
+RuntimeActionResult CompleteRailSection(NativeTransition& transition, short remainingTurns) {
   const NationSlot nationSlot = ActiveNationSlot();
 
   StrategicTileIndex sourceTile = -1;
@@ -194,7 +192,7 @@ RuntimeActionResult RunCompletedRailSection(NativeTransition& transition) {
   g_pGlobalMapState->AddRailSegment(sourceTile, destinationTile, nationSlot);
   civilian->SetOrders(kUnitOrderLayRail, sourceTile);
   civilian->MoveTo(destinationTile);
-  civilian->remainingTurns = 1;
+  civilian->remainingTurns = remainingTurns;
 
   JsonObject args;
   args.Set("civilian", civilian->persistentUnitId);
@@ -208,6 +206,16 @@ RuntimeActionResult RunCompletedRailSection(NativeTransition& transition) {
   const StrategicTileIndex touched[2] = {sourceTile, destinationTile};
   result.Set("tiles", CaptureTouchedTiles(touched, 2));
   return transition.Finish(result.Release());
+}
+
+} // namespace
+
+RuntimeActionResult RunCompletedRailSection(NativeTransition& transition) {
+  return CompleteRailSection(transition, 1);
+}
+
+RuntimeActionResult RunRailSectionAtZeroTurns(NativeTransition& transition) {
+  return CompleteRailSection(transition, 0);
 }
 
 namespace {

@@ -100,6 +100,7 @@ RuntimeActionResult RunReassessControlSeaMissionsDamagedShip(NativeTransition& t
 RuntimeActionResult RunRecomputeNationOrderPriorityMetrics(NativeTransition& transition);
 
 RuntimeActionResult RunCompletedRailSection(NativeTransition& transition);
+RuntimeActionResult RunRailSectionAtZeroTurns(NativeTransition& transition);
 RuntimeActionResult RunIssuedRailSection(NativeTransition& transition);
 RuntimeActionResult RunIssuedDepot(NativeTransition& transition);
 RuntimeActionResult RunIssuedPort(NativeTransition& transition);
@@ -263,6 +264,7 @@ const NativeCase kCases[] = {
     {"reassess_control_sea_missions_damaged_ship", RunReassessControlSeaMissionsDamagedShip},
     {"recompute_nation_order_priority_metrics", RunRecomputeNationOrderPriorityMetrics},
     {"completed_rail_section", RunCompletedRailSection},
+    {"rail_section_at_zero_turns", RunRailSectionAtZeroTurns},
     {"issued_rail_section", RunIssuedRailSection},
     {"issued_depot", RunIssuedDepot},
     {"issued_port", RunIssuedPort},

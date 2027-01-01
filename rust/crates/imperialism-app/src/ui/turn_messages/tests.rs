@@ -7,7 +7,7 @@ use imperialism_model::{
     PhaseCode, ResourceKind, ShipType, TileId, TurnContinuation, TurnStartEvent, TurnState,
 };
 use imperialism_simulation::StartGame;
-use imperialism_simulation::{advance_civilian_work, pending_land_sales};
+use imperialism_simulation::{advance_turn, pending_land_sales};
 use indexmap::IndexMap;
 
 use super::*;
@@ -430,8 +430,8 @@ fn cycling_a_finished_engineer_waits_for_the_map_and_shows_the_third_rail_tip_on
         },
     );
     let game = &mut parts.with_loaded_stacks().start();
-    let id = test_support::civilian(id, game);
-    advance_civilian_work(id, game);
+    game.resource_mut::<TurnState>().phase = PhaseCode::CIVILIANS;
+    advance_turn(test_support::OPTIONS, game);
     use crate::ui::strategic_map::MapSelection;
 
     let mut app = test_support::retail_app(AppState::StrategicMap)?;

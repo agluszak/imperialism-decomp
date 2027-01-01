@@ -273,7 +273,7 @@ pub fn nation_is_eligible_for_optional_phase(
     eligible_great_power(nations.read(nation, statuses))
 }
 
-fn eligible_great_power(status: &CountryStatus) -> bool {
+pub(crate) fn eligible_great_power(status: &CountryStatus) -> bool {
     !matches!(status, CountryStatus::ProtectorateOf(_))
 }
 

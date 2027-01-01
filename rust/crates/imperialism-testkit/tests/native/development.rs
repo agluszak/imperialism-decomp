@@ -120,26 +120,29 @@ native!(
     |world, case: ResourceDevelopmentCase| {
         let workers = [case.extractive_worker, case.surface_worker];
         let touched = workers.map(|worker| civilian_tile(world, worker));
-        for id in workers {
-            advance_civilian_work(worker(id, world), world);
-        }
+        let selected = workers.map(|id| worker(id, world));
+        differential::advance_selected_workers(world, &selected);
         development_result(world, touched)
     }
 );
 
-native!(completed_rail_section, |world, case: EngineerCase| {
-    let CivilianWorkOrder::LayRail { segment, .. } = GameSnapshot::capture(world)
-        .civilian_units
-        .get(&case.civilian)
-        .unwrap()
-        .order
-    else {
-        panic!("engineer must be laying rail");
-    };
-    let touched = [segment.origin(), segment.destination()];
-    advance_civilian_work(worker(case.civilian, world), world);
-    development_result(world, touched)
-});
+native!(
+    [completed_rail_section, rail_section_at_zero_turns],
+    |world, case: EngineerCase| {
+        let CivilianWorkOrder::LayRail { segment, .. } = GameSnapshot::capture(world)
+            .civilian_units
+            .get(&case.civilian)
+            .unwrap()
+            .order
+        else {
+            panic!("engineer must be laying rail");
+        };
+        let touched = [segment.origin(), segment.destination()];
+        let engineer = worker(case.civilian, world);
+        differential::advance_selected_workers(world, &[engineer]);
+        development_result(world, touched)
+    }
+);
 
 native!(issued_depot, |world, case: EngineerCase| {
     build(case.civilian, EngineerConstructionChoice::Depot, world)
@@ -186,6 +189,6 @@ native!(issued_rail_section, |world, case: IssuedRailSectionCase| {
 native!(
     [civilians_phase, second_turn_civilians_phase],
     |world, (): ()| {
-        do_civilians(world);
+        differential::run_civilian_phase(world);
     }
 );

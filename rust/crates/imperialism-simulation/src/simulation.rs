@@ -10,7 +10,8 @@ pub struct SimulationPlugin;
 
 impl Plugin for SimulationPlugin {
     fn build(&self, app: &mut App) {
-        app.add_schedule(crate::turn_schedule::advance_turn_schedule());
+        app.init_resource::<crate::civilian_work::CivilianRosters>()
+            .add_schedule(crate::turn_schedule::advance_turn_schedule());
         crate::army::observe_commands(app.world_mut());
         crate::navy::observe_commands(app.world_mut());
         crate::player::observe_commands(app.world_mut());

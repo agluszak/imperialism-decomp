@@ -98,11 +98,49 @@ together. Advisory selection and orders stay paired per AI power because they
 share diplomacy, mission state and random draws. Army reports must be cleared
 before the navy writes its reports.
 
+### Civilian work
+
+[`TSimMgr::AdvanceGlobalTurnStateMachine`](../../decomp/src/game/ui_screens/TSimMgr.cpp)
+posts military as the next phase before calling `DoCivilians`. Town naming
+can suspend the turn after all powers finish. Resuming must never tick an
+order twice.
+
+1. [`TCivMgr::ResolveCivilianDisputes`](../../decomp/src/game/city_ui/TCivMgr.cpp)
+   runs before the optional-phase eligibility check. Compare developers in
+   ascending tile order and front-to-back stack order. Only a tie with the
+   current winner consumes a CRT draw. Refund losers in that same stack order.
+2. Visit present major powers except protectorates in ascending slot order.
+   [`TGreatPower::ContinueCivilianOrders`](../../decomp/src/game/nation/TGreatPower.cpp)
+   visits the tracked roster in cycle order. Stack depth and cycle position
+   are independent. [`TCivUnit::ContinueOrders`](../../decomp/src/game/military/TCivUnit.cpp)
+   leaves sleepers alone and completes timed work when the decremented
+   signed count is below one. Each depot or port completion retraces supply
+   routes immediately. A rail laid later cannot affect that trace.
+3. [`TCityInteriorMinister::ProcessUnitOrders`](../../decomp/src/game/city_ui/TCityInteriorMinister.cpp)
+   plans after its own completions, even with no workers. Builders precede
+   local development, then prospecting and purchases. The planner checks
+   other powers' development orders, eight-turn purchase orders and completed
+   land claims. Later slots must still have their original countdowns.
+   New assignments first advance next turn.
+4. Humans swap each strictly higher-priority candidate into place immediately.
+   This can reverse equal priorities. The sort can run after all slots because
+   other powers inspect the tile stacks and orders, never a human's cycle.
+   Each nation keeps its own positions in the shared cycle.
+
+The [civilian systems](../crates/imperialism-simulation/src/civilian_work.rs)
+collect one roster per power in one pass after disputes. Only active workers
+enter the mutable work query. Development, prospecting, forts and purchases
+do not affect supply tracing. A power that builds a town defers that town
+and subsequent transport changes together, in cycle order. The schedule
+flushes the batch before [AI planning](../crates/imperialism-simulation/src/ai_civilian.rs).
+Each minister indexes occupied work sites from the live orders and reserves
+new development immediately. Only membership matters for these indexes.
+Tile and roster order still determine every choice and draw.
+
 ### Remaining work
 
 | Process | Design decision to verify against retail |
 | --- | --- |
-| Civilian work | Resolve contested purchases and advance active orders. Determine which completions must be visible to the next civilian or AI planner before batching map changes. |
 | City economy | Check whether a capital ever outlives or changes its owner. Co-locate shared state or model the relationship. Keep task insertion and same-pass execution inside the ordered queue. |
 | Trade | Separate pricing and replies from settlement and accounting. Verify what a later offer observes and resume a pending player decision exactly once. |
 | Military missions | Query objectives and assignments through creation, review, orders and retirement. Preserve the case where an order ends a later mission. |

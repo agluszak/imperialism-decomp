@@ -97,10 +97,10 @@ pub use city_site::{
 pub use civilian_work::{
     CivilianIdleOrderMode, CivilianOrderRejection, CivilianTileAction, EngineerConstructionChoice,
     EngineerConstructionOption, RailOrderRejection, activate_civilian_selection,
-    advance_civilian_work, can_afford_developer_tile_purchase, civilian_tile_action,
-    developer_tile_purchase_cost, do_civilians, engineer_construction_options,
-    engineer_construction_previews, is_civilian_target_eligible, order_rail_construction,
-    queue_engineer_construction, rail_construction_destinations, selectable_civilian_on_tile,
+    can_afford_developer_tile_purchase, civilian_tile_action, developer_tile_purchase_cost,
+    engineer_construction_options, engineer_construction_previews, is_civilian_target_eligible,
+    order_rail_construction, queue_engineer_construction, rail_construction_destinations,
+    selectable_civilian_on_tile,
 };
 pub use civilians::{
     CivilianPlaces, CivilianWork, civilians_of, front_civilian, front_civilian_of, tile_of,

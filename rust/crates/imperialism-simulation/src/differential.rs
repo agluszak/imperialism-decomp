@@ -36,6 +36,7 @@ pub use crate::random_map_terrain::{
 
 pub use crate::trade_phase::take_first_category_deals;
 
+pub use crate::civilian_work::{advance_selected_workers, run_civilian_phase};
 pub use crate::military_phase::run_military_phase;
 
 /// The native case calls `PayForMilitary` for exactly one power.
