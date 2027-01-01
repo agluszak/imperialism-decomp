@@ -248,6 +248,7 @@ mod tests {
         let (game, first, selected) = two_forces();
         let zone = game.navy[selected].location;
         let mut app = App::new();
+        app.add_plugins(imperialism_simulation::SimulationPlugin);
         game.install(app.world_mut());
         let selected_force = test_support::task_force(selected, app.world());
         app.insert_resource(State::new(AppState::StrategicMap))
