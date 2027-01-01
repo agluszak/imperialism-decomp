@@ -122,19 +122,6 @@ fn execute_navy_orders(world: &mut World) {
     }
 }
 
-#[cfg(any(test, feature = "oracle"))]
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, bevy_ecs::schedule::ScheduleLabel)]
-pub(crate) struct MilitaryOrders;
-
-#[cfg(any(test, feature = "oracle"))]
-pub fn run_military_phase(world: &mut World) -> Option<NavyOrdersContinuation> {
-    world.run_schedule(MilitaryOrders);
-    match world.resource::<TurnContinuation>() {
-        TurnContinuation::NavalBattle(battle) => Some(battle.clone()),
-        _ => None,
-    }
-}
-
 pub(crate) fn order_army(
     order: On<OrderArmy>,
     missions: Query<(&Owner, &MissionObjective, &ArmyAssignment)>,
@@ -492,7 +479,7 @@ mod tests {
         );
 
         let world = &mut state.start();
-        run_military_phase(world);
+        world.run_schedule(RetailStep::Military);
         let finances = |nation: MajorNationId| {
             let budget = world.nation::<MilitaryBudget>(nation);
             (
@@ -548,7 +535,7 @@ mod tests {
         }
         let initial = state.military_units.len();
         let world = &mut state.start();
-        run_military_phase(world);
+        world.run_schedule(RetailStep::Military);
         let units = unit_records(world);
         let mut raised = Vec::new();
         for unit in units.values().skip(initial) {
@@ -607,7 +594,7 @@ mod tests {
         );
 
         let world = &mut state.start();
-        let _ = run_military_phase(world);
+        world.run_schedule(RetailStep::Military);
 
         assert_eq!(
             unit_records(world)[&id].order.code,
@@ -643,12 +630,12 @@ mod tests {
         }
 
         let mut human = state.clone().start();
-        human.run_schedule(MilitaryOrders);
+        human.run_schedule(RetailStep::Military);
         assert!(mission_records(&human).is_empty());
 
         state.nations.major_mut(attacker).auto = Some(AutoGreatPowerState::default());
         let world = &mut state.start();
-        let _ = run_military_phase(world);
+        world.run_schedule(RetailStep::Military);
 
         assert_eq!(mission_records(world).len(), 1);
         let missions = mission_records(world);
@@ -707,11 +694,7 @@ mod tests {
         let target = ProvinceId::new(0);
         state.diplomacy.standings[nation.nation()][owner] = 100;
         let world = &mut state.start();
-        world.run_system_cached(relative_forces).unwrap();
-        world.trigger(PlanMissions {
-            entity: world.resource::<NationEntities>().nation(nation).unwrap(),
-        });
-        world.flush();
+        world.run_schedule(RetailStep::AdvisoryMissions);
         assert!(mission_records(world).is_empty());
         assert_eq!(
             nation_records(world)
@@ -724,11 +707,7 @@ mod tests {
         );
 
         world.resource_mut::<DiplomacyState>().standings[nation.nation()][owner] = 1;
-        world.run_system_cached(relative_forces).unwrap();
-        world.trigger(PlanMissions {
-            entity: world.resource::<NationEntities>().nation(nation).unwrap(),
-        });
-        world.flush();
+        world.run_schedule(RetailStep::AdvisoryMissions);
         let missions = mission_records(world);
         let mission = missions.first().unwrap().1;
         let MissionData::Invade {
@@ -753,11 +732,7 @@ mod tests {
         let nation = MajorNationId::new(0);
         set_owned_province(&mut state, 1, 1, &[0]);
         let world = &mut state.start();
-        world.run_system_cached(relative_forces).unwrap();
-        world.trigger(PlanMissions {
-            entity: world.resource::<NationEntities>().nation(nation).unwrap(),
-        });
-        world.flush();
+        world.run_schedule(RetailStep::AdvisoryMissions);
         assert!(mission_records(world).is_empty());
         let target = ProvinceId::new(0);
         assert_eq!(

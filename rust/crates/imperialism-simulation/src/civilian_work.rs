@@ -1303,14 +1303,6 @@ enum Construction {
     Town(TileId, TownSite),
 }
 
-#[cfg(any(test, feature = "oracle"))]
-pub fn run_civilian_phase(world: &mut World) {
-    Schedule::default()
-        .set_executor(bevy_ecs::schedule::SingleThreadedExecutor::new())
-        .add_systems(civilian_phase())
-        .run(world);
-}
-
 /// The native substeps select workers of one power and bypass the rest
 /// of the phase, including disputes and new orders.
 #[cfg(feature = "oracle")]
@@ -2385,7 +2377,7 @@ mod tests {
         assert_eq!(world.nation::<Treasury>(MajorNationId::new(0)).0, 900);
 
         assert_eq!(finished_work(unit, world), None);
-        run_civilian_phase(world);
+        world.run_schedule(crate::RetailStep::Civilians);
         select(unit, world);
         assert_eq!(finished_work(unit, world), Some(CivilianCompletion::Rail));
         assert_eq!(finished_work(unit, world), None);
@@ -2736,7 +2728,7 @@ mod tests {
                 world.entity_mut(builder).insert(CycleOrder(0));
             }
 
-            run_civilian_phase(world);
+            world.run_schedule(crate::RetailStep::Civilians);
 
             let built = town(nation, depot, world).unwrap();
             assert_eq!(
@@ -2952,11 +2944,11 @@ mod tests {
         );
         let completed = &mut GameSnapshot::capture(world).start();
         for _ in 0..3 {
-            run_civilian_phase(completed);
+            completed.run_schedule(crate::RetailStep::Civilians);
         }
         let province = ProvinceId::new(0);
         assert_eq!(fort_level(province, completed), FortLevel::None);
-        run_civilian_phase(completed);
+        completed.run_schedule(crate::RetailStep::Civilians);
         assert_eq!(fort_level(province, completed), FortLevel::One);
         assert!(
             !completed.resource::<MapMgr>()[origin]
@@ -2977,14 +2969,14 @@ mod tests {
         );
         let completed = &mut GameSnapshot::capture(world).start();
         for _ in 0..2 {
-            run_civilian_phase(completed);
+            completed.run_schedule(crate::RetailStep::Civilians);
         }
         assert!(
             !completed.resource::<MapMgr>()[origin]
                 .flags
                 .contains(TileFlags::DEPOT)
         );
-        run_civilian_phase(completed);
+        completed.run_schedule(crate::RetailStep::Civilians);
         assert!(
             completed.resource::<MapMgr>()[origin]
                 .flags
@@ -3153,7 +3145,7 @@ mod tests {
                 source: tile,
                 turns: 1,
             });
-            run_civilian_phase(world);
+            world.run_schedule(crate::RetailStep::Civilians);
             assert!(
                 world.resource_mut::<MapMgr>()[tile]
                     .development
@@ -3471,7 +3463,7 @@ mod tests {
         world.resource_mut::<MapMgr>()[tile].owner_nation = Some(TileOwnerTag::from_nation(owner));
         let rng = *world.resource::<SimulationRng>();
 
-        run_civilian_phase(world);
+        world.run_schedule(crate::RetailStep::Civilians);
 
         assert_eq!(*world.resource::<SimulationRng>(), rng);
         assert_eq!(
@@ -3509,7 +3501,7 @@ mod tests {
         world.resource_mut::<MapMgr>()[tile].owner_nation = Some(TileOwnerTag::from_nation(owner));
         remove_major(eliminated, world);
         let rng = *world.resource_mut::<SimulationRng>();
-        run_civilian_phase(world);
+        world.run_schedule(crate::RetailStep::Civilians);
         assert_eq!(
             world.resource_mut::<MapMgr>()[tile].secondary_owner_nation,
             Some(survivor)
@@ -3557,7 +3549,7 @@ mod tests {
         assert_eq!(front(tile, world), Some(first));
         let mut expected = *world.resource_mut::<SimulationRng>();
         assert_eq!(expected.next_crt_rand() & 1, 1);
-        run_civilian_phase(world);
+        world.run_schedule(crate::RetailStep::Civilians);
         assert_eq!(*world.resource::<SimulationRng>(), expected);
         assert_eq!(
             world.resource_mut::<MapMgr>()[tile].secondary_owner_nation,
@@ -3572,7 +3564,7 @@ mod tests {
             }]
         );
         assert_eq!(front(tile, world), Some(first));
-        run_civilian_phase(world);
+        world.run_schedule(crate::RetailStep::Civilians);
         assert_eq!(*world.resource::<SimulationRng>(), expected);
         assert_eq!(world.nation::<Treasury>(a).0, before + 10_000);
     }
@@ -3589,7 +3581,7 @@ mod tests {
         let b = add(3, CivilianUnitKind::Farmer, nation);
         let miner = add(4, CivilianUnitKind::Miner, nation);
         select(b, world);
-        run_civilian_phase(world);
+        world.run_schedule(crate::RetailStep::Civilians);
         assert_eq!(
             world.access(|civilians: StandingCivilians| civilian_roster(&civilians)),
             [miner, foreign, b, a]
@@ -3648,7 +3640,7 @@ mod tests {
                 )
             },
         );
-        run_civilian_phase(world);
+        world.run_schedule(crate::RetailStep::Civilians);
         assert_eq!(
             *world.get::<CivilianUnitKind>(farmer).unwrap(),
             CivilianUnitKind::Farmer
@@ -3663,7 +3655,7 @@ mod tests {
                 set_country_status(nation, CountryStatus::Independent, &nations, &mut statuses)
             },
         );
-        run_civilian_phase(world);
+        world.run_schedule(crate::RetailStep::Civilians);
         assert_eq!(
             *world.get::<CivilianUnitKind>(miner).unwrap(),
             CivilianUnitKind::Miner

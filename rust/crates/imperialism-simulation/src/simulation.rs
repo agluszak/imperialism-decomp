@@ -20,17 +20,8 @@ impl Plugin for SimulationPlugin {
             .add_schedule(crate::city_transport_phase::city_turn_schedule())
             .add_schedule(crate::navy_orders::execution::finish_navy_orders_schedule())
             .add_schedule(crate::turn_schedule::advance_turn_schedule());
-        // Comparison cases stop at phase boundaries. Register the same system
-        // configurations here so gameplay stays directly on AdvanceTurn.
         #[cfg(any(test, feature = "oracle"))]
-        app.add_systems(
-            crate::military_phase::MilitaryOrders,
-            crate::military_phase::military_phase(),
-        )
-        .add_systems(
-            crate::military_cleanup::MilitaryCleanup,
-            crate::military_cleanup::military_cleanup_phase(),
-        );
+        register_retail_steps(app);
         app.add_observer(crate::missions::retire_mission)
             .add_observer(crate::advisory_missions::plan_missions)
             .add_observer(crate::military_phase::issue_orders)
@@ -40,6 +31,70 @@ impl Plugin for SimulationPlugin {
         crate::navy::observe_commands(app.world_mut());
         crate::player::observe_commands(app.world_mut());
     }
+}
+
+/// Stops used by unit tests and the native comparison driver. Gameplay installs
+/// the same systems directly in AdvanceTurn, where decisions can suspend play.
+#[cfg(any(test, feature = "oracle"))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, bevy_ecs::schedule::ScheduleLabel)]
+pub enum RetailStep {
+    Trade,
+    Civilians,
+    Military,
+    MilitaryCleanup,
+    City,
+    AdvisoryMissions,
+    ArmyMovement,
+    HomeFleets,
+    #[cfg(test)]
+    FleetPreparation,
+}
+
+#[cfg(any(test, feature = "oracle"))]
+fn register_retail_steps(app: &mut App) {
+    use crate::advisory_missions::{PlanMissions, relative_forces};
+    use crate::military_phase::IssueOrders;
+    use crate::missions::AiPowers;
+    use RetailStep::*;
+    use bevy_ecs::prelude::{Commands, IntoScheduleConfigs};
+
+    app.add_systems(Trade, crate::trade_phase::trade_phase())
+        .add_systems(Civilians, crate::civilian_work::civilian_phase())
+        .add_systems(Military, crate::military_phase::military_phase())
+        .add_systems(
+            MilitaryCleanup,
+            crate::military_cleanup::military_cleanup_phase(),
+        )
+        .add_systems(City, crate::city_transport_phase::city_phase())
+        .add_systems(
+            HomeFleets,
+            crate::navy_orders::assessment::review_home_fleets,
+        );
+
+    #[cfg(test)]
+    app.add_systems(
+        FleetPreparation,
+        crate::navy_orders::execution::prepare_to_carry_out_navy_orders(),
+    );
+
+    // Retail also exposes the ministers' two calls independently.
+    app.add_systems(
+        AdvisoryMissions,
+        (
+            relative_forces,
+            |powers: AiPowers, mut commands: Commands| {
+                for (entity, _) in powers.iter() {
+                    commands.trigger(PlanMissions { entity });
+                }
+            },
+        )
+            .chain(),
+    );
+    app.add_systems(ArmyMovement, |powers: AiPowers, mut commands: Commands| {
+        for (_, power) in powers.iter() {
+            commands.trigger(IssueOrders(power.nation()));
+        }
+    });
 }
 
 /// Runs a game without the app.

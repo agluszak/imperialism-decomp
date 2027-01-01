@@ -567,13 +567,18 @@ pub fn produce_military_recruits(
     quantity: i16,
     world: &mut World,
 ) {
-    use bevy_ecs::prelude::IntoSystem;
-    let row = move || {
-        let mut orders = Recruits::from_fn(|_| (kind, 0));
-        orders.as_mut_slice()[0].1 = quantity;
-        orders
-    };
-    crate::city_transport_phase::run_city_step(nation, world, row.pipe(muster_regiments));
+    let (slots, next) = world
+        .run_system_cached(crate::city_transport_phase::city_slots)
+        .unwrap();
+    let mut slot = slots[nation].unwrap();
+    slot.next_seniority = next;
+    world.insert_resource(slot);
+    let mut orders = Recruits::from_fn(|_| (kind, 0));
+    orders.as_mut_slice()[0].1 = quantity;
+    world
+        .run_system_cached_with(muster_regiments, orders)
+        .unwrap();
+    world.remove_resource::<CitySlot>();
 }
 
 fn pending_military_action_payload(military_power: i32, current_level: i32) -> Option<i16> {

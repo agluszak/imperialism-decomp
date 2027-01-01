@@ -189,6 +189,6 @@ native!(issued_rail_section, |world, case: IssuedRailSectionCase| {
 native!(
     [civilians_phase, second_turn_civilians_phase],
     |world, (): ()| {
-        differential::run_civilian_phase(world);
+        world.run_schedule(RetailStep::Civilians);
     }
 );

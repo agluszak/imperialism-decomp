@@ -257,6 +257,12 @@ need no conversion through the save format.
    each reinforcement. Compare fitness against the previous winner rounded
    to a float. Deliver purchases after all powers finish.
 
+The turn schedule installs these systems once. The native driver and unit
+tests use the same configurations at named retail stops. No per-power
+schedule or current-power resource is needed. A power's choice triggers
+orders on its living assignments. Review and reinforcement traverse the
+eligible populations directly.
+
 The Rust port still assigns free ships to the first eligible fleet in queue
 order. Retail's general ship fitness and reassessment loop, beachhead transport
 requirements and scattered-ship pressure need separate parity cases.

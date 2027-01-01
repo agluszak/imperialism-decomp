@@ -64,7 +64,7 @@ pub(crate) fn city_phase() -> ScheduleConfigs<ScheduleSystem> {
 
 // No city changes another country's forces. Count each population once,
 // then apply the local AI upgrades, recruits and launches in retail order.
-fn city_slots(
+pub(crate) fn city_slots(
     armies: Query<(&Seniority, &Owner, &MilitaryUnitKind)>,
     powers: Query<(Entity, &NationId, &CountryStatus, Has<AutoGreatPowerState>), With<CityOrders>>,
     ships: Query<(&Owner, &ShipType)>,
@@ -120,24 +120,6 @@ fn resolve_in_slot_order(
         }
         world.remove_resource::<CitySlot>();
     });
-}
-
-#[cfg(any(test, feature = "oracle"))]
-pub(crate) fn run_city_step<M>(
-    nation: MajorNationId,
-    world: &mut World,
-    step: impl IntoScheduleConfigs<ScheduleSystem, M>,
-) {
-    use bevy_ecs::system::RunSystemOnce;
-    let (slots, next) = world.run_system_once(city_slots).unwrap();
-    let mut slot = slots[nation].unwrap();
-    slot.next_seniority = next;
-    world.insert_resource(slot);
-    Schedule::default()
-        .set_executor(SingleThreadedExecutor::new())
-        .add_systems(step)
-        .run(world);
-    world.remove_resource::<CitySlot>();
 }
 
 fn current_city(slot: Res<CitySlot>) -> Entity {
@@ -653,7 +635,7 @@ mod tests {
         order.unit_kind = Regulars;
         order.progress.quantity = 1;
         let world = &mut game.start();
-        Schedule::default().add_systems(city_phase()).run(world);
+        world.run_schedule(crate::RetailStep::City);
         let records = unit_records(world);
         let tail = records
             .values()
@@ -1378,7 +1360,7 @@ mod tests {
             .queue();
 
         let world = &mut state.start();
-        run_city_step(nation, world, units_and_rewards());
+        world.run_schedule(crate::RetailStep::City);
 
         assert_eq!(navy_record(world).ships().len(), 1);
         let navy = navy_record(world);
@@ -1431,7 +1413,7 @@ mod tests {
             .queue();
 
         let world = &mut state.start();
-        run_city_step(nation, world, units_and_rewards());
+        world.run_schedule(crate::RetailStep::City);
 
         assert_eq!(
             navy_record(world)
@@ -1465,7 +1447,7 @@ mod tests {
             .queue();
 
         let world = &mut state.start();
-        run_city_step(nation, world, units_and_rewards());
+        world.run_schedule(crate::RetailStep::City);
 
         assert_eq!(unit_records(world).len(), 1);
         assert_eq!(
@@ -1507,7 +1489,7 @@ mod tests {
 
         let world = &mut state.start();
         unnamed(world);
-        run_city_step(nation, world, units_and_rewards());
+        world.run_schedule(crate::RetailStep::City);
         let first = *unit_records(world).first().expect("first unit").0;
         assert_eq!(unit_records(world)[&first].name, "1st Regulars");
         assert_eq!(unit_records(world)[&first].roster_id, 1);
@@ -1519,7 +1501,7 @@ mod tests {
         assert_eq!(world.nation::<UnitNaming>(nation).unit_name_counter, 2);
 
         unnamed(world);
-        run_city_step(nation, world, units_and_rewards());
+        world.run_schedule(crate::RetailStep::City);
         let second = *unit_records(world).last().expect("second unit").0;
         assert_eq!(unit_records(world)[&second].name, "2nd Regulars");
         assert_eq!(unit_records(world)[&second].roster_id, 2);

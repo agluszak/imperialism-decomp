@@ -1030,7 +1030,7 @@ mod tests {
             );
 
             let mut world = state.start();
-            crate::civilian_work::run_civilian_phase(&mut world);
+            world.run_schedule(crate::RetailStep::Civilians);
 
             let units = civilian_records(&world);
             assert_eq!(
@@ -1082,7 +1082,7 @@ mod tests {
         assert_eq!(expected.next_crt_rand(), 29_216);
 
         let mut world = state.start();
-        crate::civilian_work::run_civilian_phase(&mut world);
+        world.run_schedule(crate::RetailStep::Civilians);
 
         let units = civilian_records(&world);
         assert_eq!(units[&prospector].location.tile(), Some(tiles[1]));
@@ -1138,7 +1138,7 @@ mod tests {
             );
         }
         let treasury = world.nation::<Treasury>(nation).0;
-        crate::civilian_work::run_civilian_phase(world);
+        world.run_schedule(crate::RetailStep::Civilians);
         let units = civilian_records(world);
         let mut miners = units.values();
         let unit = miners.next().unwrap();

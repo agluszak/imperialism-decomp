@@ -1,7 +1,6 @@
 #![cfg(test)]
 
 use super::*;
-use crate::city::production::pipeline::end_city_cycle;
 use crate::test_support::nation_records;
 use crate::*;
 use bevy_ecs::prelude::{Query, Res, World};
@@ -244,7 +243,7 @@ fn transport_reserves_like_an_item_but_completes_only_once() {
         assert_eq!(tracked[input], 1);
     }
 
-    crate::city_transport_phase::run_city_step(nation, game, end_city_cycle());
+    game.run_schedule(crate::RetailStep::City);
 
     assert_eq!(game.nation::<NationCapacities>(nation).transport, 1);
     assert_eq!(game.nation::<Production>(nation).production_accum[slot], 2);

@@ -272,7 +272,7 @@ pub(super) mod tests {
     use crate::military::navy_capitol_threatened;
     use crate::navy_orders::assessment::navy_zone_similarity_score;
 
-    use crate::test_support::{add_ship, game_state};
+    use crate::test_support::game_state;
     use bevy_ecs::prelude::Res;
 
     pub(super) fn frigate(
@@ -348,63 +348,50 @@ pub(super) mod tests {
             false,
         ]);
         let baselines = navy_category_baselines(&enabled);
-        let mut state = game_state();
-        let id = add_ship(
-            &mut state,
-            frigate(
-                NationId::new(0),
-                OceanZoneId::new(0),
-                NavalAggression::Cautious,
-            ),
+        let ship = (
+            &Owner(NationId::new(0)),
+            &SeaZone(OceanZoneId::new(0)),
+            &ShipType::Frigate,
+            &Strength(900),
+            &Experience(0),
         );
-        let world = &mut state.start();
-        world.access(|roster: Res<FleetRoster>, navy: FightingShips| {
-            let ship = navy.get(roster.ship(id).unwrap()).unwrap();
-            for component in [
-                NavyPriorityComponent::Resolve,
-                NavyPriorityComponent::Descriptor,
-            ] {
-                assert!(ship_priority_contribution(ship, component, &baselines) > 0);
-            }
-        });
+        for component in [
+            NavyPriorityComponent::Resolve,
+            NavyPriorityComponent::Descriptor,
+        ] {
+            assert!(ship_priority_contribution(ship, component, &baselines) > 0);
+        }
     }
 
     #[test]
     fn damaged_ship_contributes_only_distance_weighted_industry() {
-        let mut state = game_state();
+        let technology = TechnologyState::default();
+        let baselines = navy_category_baselines(&technology.industry_enabled_by_slot);
         let zone = OceanZoneId::new(0);
-        let id = add_ship(
-            &mut state,
-            frigate(NationId::new(0), zone, NavalAggression::Cautious),
+        let owner = Owner(NationId::new(0));
+        let location = SeaZone(zone);
+        let frigate = (
+            &owner,
+            &location,
+            &ShipType::Frigate,
+            &Strength(900),
+            &Experience(0),
         );
-        let world = &mut state.start();
+        let kind = ShipType::ShipOfTheLine;
+        let damaged = (&owner, &location, &kind, &Strength(1600), &Experience(0));
         assert_eq!(
-            world.access(|technology: Res<TechnologyState>, navy: FightingShips| {
-                navy_zone_similarity_score(zone, |_| true, &technology, &navy)
-            }),
+            navy_zone_similarity_score(zone, |_| true, &technology, [frigate]),
             153.4
         );
-        let ship = crate::test_support::ship(id, world);
-        world
-            .entity_mut(ship)
-            .insert((ShipType::ShipOfTheLine, Strength(1600)));
-        let baselines =
-            navy_category_baselines(&world.resource::<TechnologyState>().industry_enabled_by_slot);
-        let mut vector = NavyPriorityTable::default();
-        world.access(|roster: Res<FleetRoster>, navy: FightingShips| {
-            let ship = navy.get(roster.ship(id).unwrap()).unwrap();
-            let (_, zone, &ship_type, ..) = ship;
-            assert_eq!(ship_turn_distance(ship_type, zone.0, &[2]), 1);
-            assert_eq!(ship_turn_distance(ship_type, zone.0, &[3]), 2);
-            accumulate_ship_categories(ship, &mut vector, &baselines, 0.8);
-        });
-        assert_eq!(*vector.as_array(), [0.0, 0.0, 0.0, 100.0]);
         assert_eq!(
-            world.access(|technology: Res<TechnologyState>, navy: FightingShips| {
-                navy_zone_similarity_score(zone, |_| true, &technology, &navy)
-            }),
+            navy_zone_similarity_score(zone, |_| true, &technology, [damaged]),
             0.0
         );
+        assert_eq!(ship_turn_distance(kind, zone, &[2]), 1);
+        assert_eq!(ship_turn_distance(kind, zone, &[3]), 2);
+        let mut vector = NavyPriorityTable::default();
+        accumulate_ship_categories(damaged, &mut vector, &baselines, 0.8);
+        assert_eq!(*vector.as_array(), [0.0, 0.0, 0.0, 100.0]);
     }
 
     #[test]

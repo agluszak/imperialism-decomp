@@ -159,7 +159,7 @@ native!(trade_policy_set, |world, case: TradePolicySetCase| {
 native!(
     [trade_phase, trade_phase_sell_only, second_turn_trade_phase],
     |world, (): ()| {
-        begin_trade_phase(world);
+        world.run_schedule(RetailStep::Trade);
         while let Some(offer) = pending_trade_offer(world.resource()) {
             reply_to_trade_offer(world, offer.amount, false);
         }

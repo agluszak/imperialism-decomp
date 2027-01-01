@@ -1195,7 +1195,7 @@ mod tests {
     use super::*;
     use crate::StartGame;
     use crate::military::insert_named_ship;
-    use crate::military_phase::{IssueOrders, run_military_phase};
+    use crate::military_phase::IssueOrders;
     use crate::navy_orders::map_action::navy_map_action;
     use crate::navy_orders::naval_battle::{ensure_navy_battle, navy_battle};
     use crate::navy_orders::roster::create_task_force;
@@ -1449,9 +1449,7 @@ mod tests {
             )
         });
         let world = &mut state.start();
-        Schedule::default()
-            .add_systems(prepare_to_carry_out_navy_orders())
-            .run(world);
+        world.run_schedule(crate::RetailStep::FleetPreparation);
         let raider = force(raider, world);
         world.entity_mut(raider).insert(Defeated(true));
         world.nation_mut::<NationCapacities>(BUYER).trade_offer = 8;
@@ -1593,9 +1591,7 @@ mod tests {
                 add_ship(&mut state, frigate(owner, zone, NavalAggression::Balanced))
             });
         let world = &mut state.start();
-        Schedule::default()
-            .add_systems(prepare_to_carry_out_navy_orders())
-            .run(world);
+        world.run_schedule(crate::RetailStep::FleetPreparation);
 
         let roster = world.resource::<FleetRoster>();
         let assigned = |id| world.get::<MemberOf>(ship(id, world)).unwrap().0;
@@ -1639,9 +1635,7 @@ mod tests {
         }
 
         let world = &mut state.start();
-        Schedule::default()
-            .add_systems(prepare_to_carry_out_navy_orders())
-            .run(world);
+        world.run_schedule(crate::RetailStep::FleetPreparation);
 
         assert_eq!(navy_record(world).task_forces().len(), 2);
         let navy = navy_record(world);
@@ -2027,7 +2021,11 @@ mod tests {
                     .unwrap();
             }
             let world = &mut state.start();
-            assert_eq!(run_military_phase(world), None);
+            world.run_schedule(crate::RetailStep::Military);
+            assert_eq!(
+                *world.resource::<TurnContinuation>(),
+                TurnContinuation::None
+            );
             assert_eq!(world.resource::<BattleReports>()[0].participant, winner);
             assert_eq!(world.resource::<SimulationRng>().crt_rand.state(), rng);
             for (index, (ship, force)) in forces.into_iter().enumerate() {
@@ -2100,7 +2098,11 @@ mod tests {
         let rng_before = state.rng;
 
         let world = &mut state.start();
-        assert_eq!(run_military_phase(world), None);
+        world.run_schedule(crate::RetailStep::Military);
+        assert_eq!(
+            *world.resource::<TurnContinuation>(),
+            TurnContinuation::None
+        );
         assert_ne!(*world.resource::<SimulationRng>(), rng_before);
         assert!(navy_battle(world.resource()).is_none());
     }

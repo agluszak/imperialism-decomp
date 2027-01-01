@@ -51,7 +51,7 @@ oracle!(owned_region_development, |name| {
 native!(
     [city_and_transport_phase, navy_growth_pending],
     |world, _: EmptyCase| {
-        differential::run_city_phase(world);
+        world.run_schedule(RetailStep::City);
     }
 );
 
@@ -83,5 +83,5 @@ native!(army_growth_selected_general, |world, _: EmptyCase| {
             )
         },
     );
-    differential::run_city_phase(world);
+    world.run_schedule(RetailStep::City);
 });

@@ -30,17 +30,25 @@ native!(military_maintenance, |world, case: NationCase| {
     differential::pay_for_military(world, case.nation);
 });
 
+fn military_result(world: &mut bevy_ecs::world::World) -> Option<NavyOrdersContinuation> {
+    world.run_schedule(RetailStep::Military);
+    match world.resource::<TurnContinuation>() {
+        TurnContinuation::NavalBattle(battle) => Some(battle.clone()),
+        _ => None,
+    }
+}
+
 native!(
     [
         military_phase,
         second_turn_military_phase,
         military_phase_ships_without_orders
     ],
-    |world, _: EmptyCase| differential::run_military_phase(world)
+    |world, _: EmptyCase| military_result(world)
 );
 
 native!(second_turn_military_cleanup, |world, (): ()| {
-    world.run_schedule(MilitaryCleanup);
+    world.run_schedule(RetailStep::MilitaryCleanup);
 });
 
 native!(
@@ -94,7 +102,7 @@ fn compare_naval_encounter(
         imperialism_testkit::run_native::<EmptyCase, Option<NavyOrdersContinuation>>(name)?;
     restore_naval_orders(&native.before, &mut native.after.battle_reports);
     native.compare(|world, _| {
-        let result = differential::run_military_phase(world);
+        let result = military_result(world);
         assert_eq!(
             world.resource::<BattleReports>()[0].participant,
             participant
@@ -162,7 +170,7 @@ oracle!(military_phase_naval_tier_exhaustion, |name| {
             world.resource::<BattleReports>().len(),
             case.report_count_before
         );
-        assert!(differential::run_military_phase(world).is_none());
+        assert!(military_result(world).is_none());
         let report = &world.resource::<BattleReports>()[case.report_count_before];
         let winner = report.participant.expect("one force withdrew");
         let after = GameSnapshot::capture(world);
@@ -217,11 +225,11 @@ oracle!(military_phase_naval_tier_exhaustion, |name| {
 });
 
 native!(advisory_map_missions_case16, |world, _: EmptyCase| {
-    differential::select_and_queue_advisory_map_missions(world);
+    world.run_schedule(RetailStep::AdvisoryMissions);
 });
 
 native!(army_movement_give_orders, |world, _: EmptyCase| {
-    differential::do_army_movement(world);
+    world.run_schedule(RetailStep::ArmyMovement);
 });
 
 native!(
@@ -230,7 +238,7 @@ native!(
         reassess_control_sea_missions_damaged_ship
     ],
     |world, _: EmptyCase| {
-        differential::reassess_control_sea_missions(world);
+        world.run_schedule(RetailStep::HomeFleets);
     }
 );
 

@@ -178,8 +178,6 @@ pub use diplomacy_phase::council::{
     council_vote_counts, newspaper_commodity_power, newspaper_military_power,
 };
 pub use mapped_flavor_text::generate_ethnic_name;
-#[cfg(any(test, feature = "oracle"))]
-pub use military_cleanup::MilitaryCleanup;
 pub use military_phase::nation_is_eligible_for_optional_phase;
 pub use navy_orders::execution::pending_naval_battle;
 pub use navy_orders::map_action::{FocusedFleet, navy_map_action};
@@ -196,6 +194,8 @@ pub use recruitment::{
     finalize_home_city_setup, grant_opening_civilians_for_nation, produce_civilian_recruits,
 };
 pub use rng::hash_retail_scenario_tag;
+#[cfg(any(test, feature = "oracle"))]
+pub use simulation::RetailStep;
 pub use strategic_map::{
     StrategicMapAction, StrategicMapClick, StrategicMapOutcome, strategic_map_action,
 };
@@ -226,9 +226,9 @@ pub use trade::{
 };
 #[cfg(feature = "oracle")]
 pub use trade_phase::prepare::{prepare_capital_trade_bids, reset_player_trade_phase};
-pub use trade_phase::{TradeAdvice, pending_trade_offer, pending_trade_offer_cursor};
 #[cfg(feature = "oracle")]
-pub use trade_phase::{begin_trade_phase, reply_to_trade_offer};
+pub use trade_phase::reply_to_trade_offer;
+pub use trade_phase::{TradeAdvice, pending_trade_offer, pending_trade_offer_cursor};
 pub use transport::{
     CityDemand, TransportRowStatus, add_created_items, allocate_transport_needs, direct_transport,
     increase_rolling_stock, settle_transported_items, step_transport_allocation,

@@ -288,18 +288,12 @@ fn queue_navy_growth_pending(pending_actions: &mut PendingActions, arms: i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::city_transport_phase::run_city_step;
-    use crate::pending::mark_all_pending_status_flags_handled;
-    use crate::test_support::navy_record;
+    use crate::test_support::{OPTIONS, game_state, navy_record};
     use crate::*;
-
-    fn check_fleet(slot: Res<CitySlot>, mut actions: Query<&mut PendingActions>) {
-        queue_navy_growth_pending(&mut actions.get_mut(slot.entity).unwrap(), slot.naval_arms);
-    }
 
     #[test]
     fn launched_warship_uses_the_first_port_matching_home() {
-        let mut state = crate::test_support::game_state();
+        let mut state = game_state();
         let home = TileId::new(1);
         state.ocean.zones = vec![
             ZoneKind::Zone(Zone::default()),
@@ -325,7 +319,7 @@ mod tests {
             .quantity = 1;
 
         let world = &mut state.start();
-        run_city_step(nation, world, unit_production());
+        world.run_schedule(crate::RetailStep::City);
 
         assert_eq!(navy_record(world).ships().len(), 1);
         let navy = navy_record(world);
@@ -344,7 +338,7 @@ mod tests {
 
     #[test]
     fn merchant_announcements_precede_recruitment_and_are_issued_once() {
-        let mut state = crate::test_support::game_state();
+        let mut state = game_state();
         let nation = MajorNationId::new(0);
         let orders = &mut state.nations.major_mut(nation).city.orders;
         let merchant = &mut orders.ships[ShipOrderSlot::MerchantEarlyPrimary];
@@ -353,8 +347,8 @@ mod tests {
         orders.civilian_recruitment[CivilianUnitKind::Miner].quantity = 1;
 
         let world = &mut state.start();
-        run_city_step(nation, world, unit_production());
-        run_city_step(nation, world, unit_production());
+        world.run_schedule(crate::RetailStep::City);
+        world.run_schedule(crate::RetailStep::City);
 
         assert_eq!(
             world.resource::<PendingWorkState>().nations[nation].turn_summary,
@@ -373,98 +367,43 @@ mod tests {
         );
     }
 
-    fn test_frigate(nation: MajorNationId) -> ShipRecord {
-        ShipRecord {
-            ship_type: ShipType::Frigate,
-            location: OceanZoneId::new(0),
-            aggression: NavalAggression::Cautious,
-            nation: nation.nation(),
-            name: String::new(),
-            strength: 100,
-            experience: 0,
-            selection: ShipSelection::Available,
-        }
-    }
-
     #[test]
     fn navy_growth_reward_advances_through_newspaper_levels() {
-        let state = crate::test_support::game_state();
+        let mut state = game_state();
         let nation = MajorNationId::new(0);
+        let home = TileId::new(1);
+        state.map[home].former_owner_nation = Some(TileOwnerTag::from_nation(nation.nation()));
+        state.ocean.zones = vec![ZoneKind::PortZone(PortZone {
+            zone: Zone::default(),
+            port_tile: home,
+        })];
         let world = &mut state.start();
-        for _ in 0..13 {
-            insert_ship(test_frigate(nation), world);
-        }
+        let reward = PendingActionKind::NavyGrowthReward;
         assert_eq!(
-            world.nation::<PendingActions>(nation).0[PendingActionKind::NavyGrowthReward]
-                .growth_reward_level(),
+            world.nation::<PendingActions>(nation).0[reward].growth_reward_level(),
             Some(0)
         );
-        run_city_step(nation, world, check_fleet);
-        let pending = world.nation::<PendingActions>(nation).0[PendingActionKind::NavyGrowthReward];
-        assert_eq!(pending.status(), PendingActionStatus::QUEUED);
-        assert_eq!(pending.payload(), Some(1));
 
-        world.access(
-            |technology: Res<TechnologyState>,
-             nations: Res<NationEntities>,
-             statuses: Query<&CountryStatus>,
-             mut pending_actions: Query<&mut PendingActions>| {
-                mark_all_pending_status_flags_handled(
-                    &technology,
-                    &nations,
-                    &statuses,
-                    &mut pending_actions,
-                )
-            },
-        );
-        let pending = world.nation::<PendingActions>(nation).0[PendingActionKind::NavyGrowthReward];
-        assert_eq!(pending.status(), PendingActionStatus::from_retail(0x34));
-        assert_eq!(pending.growth_reward_level(), Some(1));
+        // A ship of the line costs five arms. Each award adds another ship
+        // before the next order, so these launches reach exactly 25, 50 and 100.
+        for (ships, level, status) in [(5, 1, 0x34), (4, 2, 0x35), (9, 3, 0x36)] {
+            world.nation_mut::<CityOrders>(nation).ships[ShipOrderSlot::WarshipEarlySecondary]
+                .progress
+                .quantity = ships;
+            world.run_schedule(crate::RetailStep::City);
+            let pending = world.nation::<PendingActions>(nation).0[reward];
+            assert_eq!(pending.status(), PendingActionStatus::QUEUED);
+            assert_eq!(pending.payload(), Some(level));
 
-        for _ in 0..12 {
-            insert_ship(test_frigate(nation), world);
+            world.resource_mut::<TurnState>().phase = PhaseCode::NEWSPAPER;
+            assert_eq!(advance_turn(OPTIONS, world), TurnStop::Newspaper);
+            let pending = world.nation::<PendingActions>(nation).0[reward];
+            assert_eq!(pending.status(), PendingActionStatus::from_retail(status));
+            assert_eq!(pending.growth_reward_level(), Some(level));
+            assert_eq!(
+                answer(TurnAnswer::CloseNewspaper, OPTIONS, world).unwrap(),
+                TurnStop::PlayerOrders
+            );
         }
-        run_city_step(nation, world, check_fleet);
-        let pending = world.nation::<PendingActions>(nation).0[PendingActionKind::NavyGrowthReward];
-        assert_eq!(pending.status(), PendingActionStatus::QUEUED);
-        assert_eq!(pending.payload(), Some(2));
-
-        world.access(
-            |technology: Res<TechnologyState>,
-             nations: Res<NationEntities>,
-             statuses: Query<&CountryStatus>,
-             mut pending_actions: Query<&mut PendingActions>| {
-                mark_all_pending_status_flags_handled(
-                    &technology,
-                    &nations,
-                    &statuses,
-                    &mut pending_actions,
-                )
-            },
-        );
-        let pending = world.nation::<PendingActions>(nation).0[PendingActionKind::NavyGrowthReward];
-        assert_eq!(pending.status(), PendingActionStatus::from_retail(0x35));
-        assert_eq!(pending.growth_reward_level(), Some(2));
-
-        for _ in 0..25 {
-            insert_ship(test_frigate(nation), world);
-        }
-        run_city_step(nation, world, check_fleet);
-        world.access(
-            |technology: Res<TechnologyState>,
-             nations: Res<NationEntities>,
-             statuses: Query<&CountryStatus>,
-             mut pending_actions: Query<&mut PendingActions>| {
-                mark_all_pending_status_flags_handled(
-                    &technology,
-                    &nations,
-                    &statuses,
-                    &mut pending_actions,
-                )
-            },
-        );
-        let pending = world.nation::<PendingActions>(nation).0[PendingActionKind::NavyGrowthReward];
-        assert_eq!(pending.status(), PendingActionStatus::from_retail(0x36));
-        assert_eq!(pending.growth_reward_level(), Some(3));
     }
 }

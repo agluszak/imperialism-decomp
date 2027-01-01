@@ -195,10 +195,6 @@ pub(crate) fn military_cleanup_phase() -> ScheduleConfigs<ScheduleSystem> {
         .chain()
 }
 
-#[cfg(any(test, feature = "oracle"))]
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, bevy_ecs::schedule::ScheduleLabel)]
-pub struct MilitaryCleanup;
-
 fn deliver_purchases(mut powers: Query<(&CountryStatus, &mut TradeLedger, &mut Stockpile)>) {
     for (status, mut ledger, mut stock) in &mut powers {
         if eligible_great_power(status) {
@@ -1449,7 +1445,7 @@ mod tests {
         state.nations.major_mut(ineligible).common.status =
             CountryStatus::ProtectorateOf(eligible.nation());
         let world = &mut state.start();
-        world.run_schedule(MilitaryCleanup);
+        world.run_schedule(RetailStep::MilitaryCleanup);
 
         assert_eq!(
             navy_record(world)[ShipId::new(0)].selection,
@@ -1600,7 +1596,7 @@ mod tests {
             .insert(mission, defend_mission(nation.nation(), province));
 
         let world = &mut state.start();
-        world.run_schedule(MilitaryCleanup);
+        world.run_schedule(RetailStep::MilitaryCleanup);
 
         let MissionData::DefendProvince { army, .. } = &mission_records(world)[&mission].data
         else {
@@ -1622,7 +1618,7 @@ mod tests {
             .insert(mission, defend_mission(nation.nation(), province));
 
         let world = &mut state.start();
-        world.run_schedule(MilitaryCleanup);
+        world.run_schedule(RetailStep::MilitaryCleanup);
 
         assert!(mission_records(world).is_empty());
     }
@@ -1670,7 +1666,7 @@ mod tests {
             .unwrap();
 
         let world = &mut state.start();
-        world.run_schedule(MilitaryCleanup);
+        world.run_schedule(RetailStep::MilitaryCleanup);
 
         assert_eq!(navy_record(world).task_forces().len(), 1);
         assert_eq!(
@@ -1820,7 +1816,7 @@ mod tests {
             .insert(attack, attack_mission(nation, target));
 
         let mut world = state.start();
-        world.run_schedule(MilitaryCleanup);
+        world.run_schedule(RetailStep::MilitaryCleanup);
 
         let missions = mission_records(&world);
         let defense = &missions[&defense];

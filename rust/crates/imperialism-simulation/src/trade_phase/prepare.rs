@@ -250,16 +250,9 @@ mod tests {
     use bevy_ecs::system::RunSystemOnce;
 
     fn prepare(world: &mut World) {
-        Schedule::default()
-            .add_systems(
-                (
-                    reset_major_ledgers,
-                    prepare_minor_supply,
-                    prepare_major_bids,
-                )
-                    .chain(),
-            )
-            .run(world);
+        world.run_system_once(reset_major_ledgers).unwrap();
+        world.run_system_once(prepare_minor_supply).unwrap();
+        world.run_system_once(prepare_major_bids).unwrap();
     }
 
     #[test]

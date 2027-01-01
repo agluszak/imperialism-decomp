@@ -469,9 +469,8 @@ mod tests {
         let mut expected = state.rng;
         expected.next_crt_rand();
         let world = &mut state.start();
-        Schedule::default()
-            .add_systems((fill_trade_partners, tally_major_trade_bids).chain())
-            .run(world);
+        world.run_system_cached(fill_trade_partners).unwrap();
+        world.run_system_cached(tally_major_trade_bids).unwrap();
         // The minister sets the offer to ten, then the player's request
         // raises it by four. Reversing the requests would cap it at ten.
         let row = &world.resource::<TradeMarket>().rows[TradeCommodity::Steel];

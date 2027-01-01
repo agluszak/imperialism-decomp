@@ -336,7 +336,6 @@ mod tests {
     use super::super::tests::{frigate, zone};
     use super::*;
     use crate::StartGame;
-    use crate::military_cleanup::MilitaryCleanup;
     use crate::test_support::{
         add_ship, attack_mission, control_sea_mission, game_state, mission_records, push_unit,
         seed_province,
@@ -395,7 +394,7 @@ mod tests {
         game.missions.insert(id, mission);
 
         let world = &mut game.start();
-        world.run_schedule(MilitaryCleanup);
+        world.run_schedule(crate::RetailStep::MilitaryCleanup);
 
         // One intact frigate at port scores 176.6. Only the third category rises.
         let missions = mission_records(world);
@@ -416,7 +415,7 @@ mod tests {
         game.missions.insert(id, mission);
 
         let world = &mut game.start();
-        world.run_schedule(MilitaryCleanup);
+        world.run_schedule(crate::RetailStep::MilitaryCleanup);
 
         let missions = mission_records(world);
         let navy = missions[&id].data.navy().unwrap();
@@ -433,7 +432,7 @@ mod tests {
         game.missions.insert(id, patrol());
 
         let world = &mut game.start();
-        world.run_schedule(MilitaryCleanup);
+        world.run_schedule(crate::RetailStep::MilitaryCleanup);
 
         let missions = mission_records(world);
         assert_eq!(missions[&id].state, 2);
@@ -473,7 +472,7 @@ mod tests {
             game.missions.insert(id, invasion(AI));
 
             let world = &mut game.start();
-            world.run_schedule(MilitaryCleanup);
+            world.run_schedule(crate::RetailStep::MilitaryCleanup);
 
             let missions = mission_records(world);
             let mission = &missions[&id].data;
@@ -493,9 +492,9 @@ mod tests {
         game.missions.insert(peer, invasion(PEER));
 
         let world = &mut game.start();
-        world.run_system_cached(review_home_fleets).unwrap();
+        world.run_schedule(crate::RetailStep::HomeFleets);
         assert_eq!(mission_records(world)[&id], invasion(AI));
-        world.run_schedule(MilitaryCleanup);
+        world.run_schedule(crate::RetailStep::MilitaryCleanup);
 
         let missions = mission_records(world);
         assert_eq!(missions[&peer], invasion(PEER));

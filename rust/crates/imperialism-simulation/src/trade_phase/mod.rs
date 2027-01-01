@@ -133,16 +133,6 @@ fn resolve_deals(world: &mut World, storage: Option<Box<TradePhase>>) {
     });
 }
 
-/// Run only the trade systems for a substep comparison with the native oracle.
-#[cfg(any(test, feature = "oracle"))]
-pub fn begin_trade_phase(world: &mut World) -> Option<PendingTradeOffer> {
-    Schedule::default()
-        .set_executor(SingleThreadedExecutor::new())
-        .add_systems(trade_phase())
-        .run(world);
-    pending_trade_offer(world.resource())
-}
-
 /// At the Offer Sheet, C++ reports the pending offer, cursor and first category's
 /// ranked deals in the operation result. Its post-state save omits the session.
 #[cfg(feature = "oracle")]
@@ -225,6 +215,11 @@ mod tests {
         city.output_counts.ship_order_count_by_type[ShipType::Trader] = 2;
         city.output_counts.ship_order_count_by_type[ShipType::Paddlewheeler] = 1;
         city.output_counts.ship_order_count_by_type[ShipType::Freighter] = 1;
+    }
+
+    fn begin_trade_phase(world: &mut World) -> Option<PendingTradeOffer> {
+        world.run_schedule(RetailStep::Trade);
+        pending_trade_offer(world.resource())
     }
 
     fn human_clothing_offer_state() -> GameSnapshot {

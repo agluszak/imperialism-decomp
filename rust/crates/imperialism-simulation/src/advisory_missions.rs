@@ -898,11 +898,7 @@ fn tied_timber_candidates_draw_in_ranking_order_and_attack_in_province_order() {
         expected.next_crt_rand();
     }
     let mut world = state.start();
-    world.run_system_cached(relative_forces).unwrap();
-    world.trigger(PlanMissions {
-        entity: world.resource::<NationEntities>().nation(power).unwrap(),
-    });
-    world.flush();
+    world.run_schedule(crate::RetailStep::AdvisoryMissions);
 
     assert_eq!(*world.resource::<SimulationRng>(), expected);
     let targets = &world.nation::<AutoGreatPowerState>(power).province_targets;

@@ -11,12 +11,11 @@ use crate::diplomacy_phase::scores::{
 use crate::military_cleanup::{
     NationOrderPriorityMetrics as Metrics, measure_forces, write_ai_pressure_scores,
 };
-use crate::missions::AiPowers;
 use crate::navy_orders::player::coastal_tile_score;
 use crate::navy_orders::zone_hop_distances_from;
 use crate::tactical_battle::{army_battle_differential_snapshot, start_army_battle};
 use crate::{FightingShips, FightingUnits, NationAccess, ProvinceOwners, WorldAccess};
-use bevy_ecs::prelude::{Commands, Query, Res, ResMut, World};
+use bevy_ecs::prelude::{Query, Res, ResMut, World};
 use imperialism_model::{
     ArmyAction, ArmyActionRejection, CombatMovesContinuation, CountryStatus, DeployedUnits,
     DiplomacyState, Experience, FleetMembers, FleetRoster, Fortification, Holdings, HomeTile,
@@ -37,8 +36,7 @@ pub use crate::random_map_terrain::{
 
 pub use crate::trade_phase::take_first_category_deals;
 
-pub use crate::civilian_work::{advance_selected_workers, run_civilian_phase};
-pub use crate::military_phase::run_military_phase;
+pub use crate::civilian_work::advance_selected_workers;
 
 /// The native case calls `PayForMilitary` for exactly one power.
 pub fn pay_for_military(world: &mut World, nation: MajorNationId) {
@@ -178,29 +176,6 @@ pub fn zone_distance(
     destination: imperialism_model::OceanZoneId,
 ) -> i16 {
     zone_hop_distances_from(origin, world.resource())[usize::from(destination.get())]
-}
-
-pub fn select_and_queue_advisory_map_missions(world: &mut World) {
-    world
-        .run_system_cached(crate::advisory_missions::relative_forces)
-        .unwrap();
-    world
-        .run_system_cached(|powers: AiPowers, mut commands: Commands| {
-            for (entity, _) in powers.iter() {
-                commands.trigger(crate::advisory_missions::PlanMissions { entity });
-            }
-        })
-        .unwrap();
-}
-
-pub fn do_army_movement(world: &mut World) {
-    world
-        .run_system_cached(|powers: AiPowers, mut commands: Commands| {
-            for (_, power) in powers.iter() {
-                commands.trigger(crate::military_phase::IssueOrders(power.nation()));
-            }
-        })
-        .unwrap();
 }
 
 /// Native `ResolveNextMove` captures the stacks after `StartBattle` has
@@ -347,12 +322,6 @@ pub fn navy_tactical_init_snapshot(
     )
 }
 
-pub fn reassess_control_sea_missions(world: &mut World) {
-    world
-        .run_system_cached(crate::navy_orders::assessment::review_home_fleets)
-        .unwrap();
-}
-
 /// IEEE-754 bits of `RecomputeNationOrderPriorityMetrics` for native comparison.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct NationOrderPriorityMetrics {
@@ -414,13 +383,7 @@ pub fn plan_ai_military_development(
 /// Retail case 8 alone: posts the next phase, then `DoCityAndTransport`.
 pub fn city_and_transport_case(world: &mut World) {
     world.resource_mut::<TurnState>().phase = PhaseCode::GREAT_POWER_PRESSURE;
-    run_city_phase(world);
+    world.run_schedule(crate::RetailStep::City);
 }
 
 pub use crate::city_transport_phase::advance_owned_regions;
-
-pub fn run_city_phase(world: &mut World) {
-    bevy_ecs::schedule::Schedule::default()
-        .add_systems(crate::city_transport_phase::city_phase())
-        .run(world);
-}
