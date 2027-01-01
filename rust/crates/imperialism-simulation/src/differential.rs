@@ -498,5 +498,13 @@ pub fn plan_ai_military_development(
 /// Retail case 8 alone: posts the next phase, then `DoCityAndTransport`.
 pub fn city_and_transport_case(world: &mut World) {
     world.resource_mut::<TurnState>().phase = PhaseCode::GREAT_POWER_PRESSURE;
-    crate::turn_schedule::city_and_transport(world);
+    run_city_phase(world);
+}
+
+pub use crate::city_transport_phase::advance_owned_regions;
+
+pub fn run_city_phase(world: &mut World) {
+    bevy_ecs::schedule::Schedule::default()
+        .add_systems(crate::city_transport_phase::city_phase())
+        .run(world);
 }

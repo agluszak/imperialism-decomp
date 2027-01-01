@@ -398,9 +398,7 @@ pub(super) fn raise_need_planning_metrics(
     {
         auto.trade.temporary_processed_stock[processed] += 4;
     }
-    nations
-        .city_mut(nation, stockpiles)
-        .wrapping_add(resource, 4);
+    nations.write(nation, stockpiles).wrapping_add(resource, 4);
     let potential = nations.read(nation, ledgers).item_potentials[resource];
     set_trade_potential(
         nation,

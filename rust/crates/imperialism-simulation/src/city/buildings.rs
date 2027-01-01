@@ -1,4 +1,3 @@
-use crate::city::production::api::{city_order_limit, set_city_order_quantity};
 use crate::*;
 use bevy_ecs::prelude::Query;
 use imperialism_model::*;
@@ -14,92 +13,39 @@ pub struct FacilityExpansion {
 }
 
 /// The capacity of a facility after its next step, and what the step adds.
-fn next_capacity(
-    nation: MajorNationId,
-    facility: ExpandableFacility,
-    nations: &NationEntities,
-    production: &Query<&Production>,
-) -> (i16, i16) {
-    let production = nations.city(nation, production);
+fn next_capacity(facility: ExpandableFacility, production: &Production) -> (i16, i16) {
     let slot = facility.slot();
     let capacity = production.max_expandable_capacity(slot);
     (capacity, capacity - production.production_orders[slot])
 }
 
 pub fn facility_expansion(
-    nation: MajorNationId,
     facility: ExpandableFacility,
-    nations: &NationEntities,
-    treasuries: &Query<&Treasury>,
-    eligible: &Query<&DiplomacyEligible>,
-    credits: &Query<&Credit>,
-    city_orders: &Query<&CityOrders>,
-    production: &Query<&Production>,
-    stockpiles: &Query<&Stockpile>,
-    workforces: &Query<&Workforce>,
+    city: &CityEconomyReadOnlyItem<'_, '_>,
 ) -> FacilityExpansion {
-    let (next_capacity, additional) = next_capacity(nation, facility, nations, production);
-    let limit = city_order_limit(
-        nation,
-        CityOrderId::Expansion(facility),
-        nations,
-        treasuries,
-        eligible,
-        credits,
-        city_orders,
-        production,
-        stockpiles,
-        workforces,
-    );
+    let (next_capacity, additional) = next_capacity(facility, city.production);
     FacilityExpansion {
         next_capacity,
         next_level: building_level(facility.slot(), next_capacity),
-        can_reserve: additional <= limit.maximum,
+        can_reserve: additional <= city.limit(CityOrderId::Expansion(facility)).maximum,
     }
 }
 
 /// Reserve the whole next step or release the existing reservation on cancel.
 pub fn set_facility_expansion(
-    nation: MajorNationId,
     facility: ExpandableFacility,
     enabled: bool,
-    nations: &NationEntities,
-    treasuries: &mut Query<&mut Treasury>,
-    eligible: &Query<&DiplomacyEligible>,
-    credits: &Query<&Credit>,
-    city_orders: &mut Query<&mut CityOrders>,
-    production: &mut Query<&mut Production>,
-    stockpiles: &mut Query<&mut Stockpile>,
-    workforces: &mut Query<&mut Workforce>,
+    city: &mut CityEconomyItem<'_, '_>,
 ) -> Result<(), OrderLimit> {
     let quantity = if enabled {
-        next_capacity(nation, facility, nations, &production.as_readonly()).1
+        next_capacity(facility, &city.production).1
     } else {
         0
     };
-    set_city_order_quantity(
-        nation,
-        CityOrderId::Expansion(facility),
-        quantity,
-        nations,
-        treasuries,
-        eligible,
-        credits,
-        city_orders,
-        production,
-        stockpiles,
-        workforces,
-    )
+    city.set_quantity(CityOrderId::Expansion(facility), quantity)
 }
 
-pub fn can_afford_power_plant_upgrade(
-    nation: MajorNationId,
-    nations: &NationEntities,
-    treasuries: &Query<&Treasury>,
-    credits: &Query<&Credit>,
-) -> bool {
-    let treasury = nations.read(nation, treasuries);
-    let credit = nations.read(nation, credits);
+pub fn can_afford_power_plant_upgrade(treasury: &Treasury, credit: &Credit) -> bool {
     credit.available_diplomacy_budget(treasury.0) >= POWER_PLANT_UPGRADE_COST
 }
 
@@ -112,7 +58,10 @@ pub fn order_power_plant_upgrade(
     credits: &Query<&Credit>,
     production: &mut Query<&mut Production>,
 ) -> Result<(), OrderRefused> {
-    if !can_afford_power_plant_upgrade(nation, nations, &treasuries.as_readonly(), credits) {
+    if !can_afford_power_plant_upgrade(
+        nations.read(nation, treasuries),
+        nations.read(nation, credits),
+    ) {
         return Err(OrderRefused);
     }
     set_power_plant_upgrade(nation, true, nations, treasuries, production);
@@ -128,7 +77,7 @@ pub fn set_power_plant_upgrade(
     treasuries: &mut Query<&mut Treasury>,
     production: &mut Query<&mut Production>,
 ) {
-    if nations.city(nation, production).power_plant_upgrade_queued == enabled {
+    if nations.read(nation, production).power_plant_upgrade_queued == enabled {
         return;
     }
     let mut treasury = nations.write(nation, treasuries);
@@ -137,9 +86,7 @@ pub fn set_power_plant_upgrade(
     } else {
         treasury.0 += POWER_PLANT_UPGRADE_COST;
     }
-    nations
-        .city_mut(nation, production)
-        .power_plant_upgrade_queued = enabled;
+    nations.write(nation, production).power_plant_upgrade_queued = enabled;
 }
 
 fn building_level(slot: CityFacilitySlot, capacity: i16) -> u8 {
@@ -178,20 +125,19 @@ mod tests {
             |nations: Res<NationEntities>,
              treasuries: Query<&Treasury>,
              credits: Query<&Credit>| {
-                super::can_afford_power_plant_upgrade(nation, &nations, &treasuries, &credits)
+                super::can_afford_power_plant_upgrade(
+                    nations.read(nation, &treasuries),
+                    nations.read(nation, &credits),
+                )
             },
         )
     }
 
     fn city_order_quantity(nation: MajorNationId, order: CityOrderId, world: &mut World) -> i16 {
         world.access(
-            |nations: Res<NationEntities>, city_orders: Query<&CityOrders>| {
-                crate::city::production::api::city_order_quantity(
-                    nation,
-                    order,
-                    &nations,
-                    &city_orders,
-                )
+            |nations: Res<NationEntities>, cities: Query<CityEconomyReadOnly>| {
+                let city = nations.read(nation, &cities);
+                city.quantity(order)
             },
         )
     }
@@ -202,26 +148,9 @@ mod tests {
         world: &mut World,
     ) -> FacilityExpansion {
         world.access(
-            |nations: Res<NationEntities>,
-             treasuries: Query<&Treasury>,
-             eligible: Query<&DiplomacyEligible>,
-             credits: Query<&Credit>,
-             city_orders: Query<&CityOrders>,
-             production: Query<&Production>,
-             stockpiles: Query<&Stockpile>,
-             workforces: Query<&Workforce>| {
-                super::facility_expansion(
-                    nation,
-                    facility,
-                    &nations,
-                    &treasuries,
-                    &eligible,
-                    &credits,
-                    &city_orders,
-                    &production,
-                    &stockpiles,
-                    &workforces,
-                )
+            |nations: Res<NationEntities>, cities: Query<CityEconomyReadOnly>| {
+                let city = nations.read(nation, &cities);
+                super::facility_expansion(facility, &city)
             },
         )
     }
@@ -253,27 +182,9 @@ mod tests {
         world: &mut World,
     ) -> Result<(), OrderLimit> {
         world.access(
-            |nations: Res<NationEntities>,
-             mut treasuries: Query<&mut Treasury>,
-             eligible: Query<&DiplomacyEligible>,
-             credits: Query<&Credit>,
-             mut city_orders: Query<&mut CityOrders>,
-             mut production: Query<&mut Production>,
-             mut stockpiles: Query<&mut Stockpile>,
-             mut workforces: Query<&mut Workforce>| {
-                super::set_facility_expansion(
-                    nation,
-                    facility,
-                    enabled,
-                    &nations,
-                    &mut treasuries,
-                    &eligible,
-                    &credits,
-                    &mut city_orders,
-                    &mut production,
-                    &mut stockpiles,
-                    &mut workforces,
-                )
+            |nations: Res<NationEntities>, mut cities: Query<CityEconomy>| {
+                let mut city = cities.get_mut(nations.nation(nation).unwrap()).unwrap();
+                super::set_facility_expansion(facility, enabled, &mut city)
             },
         )
     }
@@ -358,7 +269,7 @@ mod tests {
         let nation = MajorNationId::new(0);
         let world = &mut game.start();
         let mut level = |facility: ExpandableFacility, current| {
-            world.city_mut::<Production>(nation).production_orders[facility.slot()] = current;
+            world.nation_mut::<Production>(nation).production_orders[facility.slot()] = current;
             facility_expansion(nation, facility, world).next_level
         };
         for (current, expected) in [(0, 1), (4, 2), (8, 3), (24, 4)] {
@@ -445,16 +356,16 @@ mod tests {
         for (current, expected) in [(0, 2), (4, 8), (8, 16)] {
             let quantity = expected - current;
 
-            world.city_mut::<Production>(nation).production_orders[facility.slot()] = current;
-            world.city_mut::<Stockpile>(nation)[ResourceKind::Lumber] = quantity;
-            world.city_mut::<Stockpile>(nation)[ResourceKind::Steel] = quantity - 1;
+            world.nation_mut::<Production>(nation).production_orders[facility.slot()] = current;
+            world.nation_mut::<Stockpile>(nation)[ResourceKind::Lumber] = quantity;
+            world.nation_mut::<Stockpile>(nation)[ResourceKind::Steel] = quantity - 1;
             let terms = facility_expansion(nation, facility, world);
             assert_eq!(terms.next_capacity, expected);
             assert!(!terms.can_reserve);
             assert!(set_facility_expansion(nation, facility, true, world).is_err());
             assert_eq!(city_order_quantity(nation, order, world), 0);
 
-            world.city_mut::<Stockpile>(nation)[ResourceKind::Steel] = quantity;
+            world.nation_mut::<Stockpile>(nation)[ResourceKind::Steel] = quantity;
             assert!(facility_expansion(nation, facility, world).can_reserve);
             assert_eq!(
                 set_facility_expansion(nation, facility, true, world),
@@ -463,7 +374,7 @@ mod tests {
             assert_eq!(city_order_quantity(nation, order, world), quantity);
             assert!(facility_expansion(nation, facility, world).can_reserve);
             for input in [ResourceKind::Lumber, ResourceKind::Steel] {
-                assert_eq!(world.city::<Stockpile>(nation)[input], 0);
+                assert_eq!(world.nation::<Stockpile>(nation)[input], 0);
             }
 
             assert_eq!(
@@ -472,7 +383,7 @@ mod tests {
             );
             assert_eq!(city_order_quantity(nation, order, world), 0);
             for input in [ResourceKind::Lumber, ResourceKind::Steel] {
-                assert_eq!(world.city::<Stockpile>(nation)[input], quantity);
+                assert_eq!(world.nation::<Stockpile>(nation)[input], quantity);
             }
         }
     }
@@ -493,13 +404,21 @@ mod tests {
         assert_eq!(order_power_plant_upgrade(nation, world), Ok(()));
         set_power_plant_upgrade(nation, true, world);
         assert_eq!(world.nation::<Treasury>(nation).0, -1);
-        assert!(world.city::<Production>(nation).power_plant_upgrade_queued);
+        assert!(
+            world
+                .nation::<Production>(nation)
+                .power_plant_upgrade_queued
+        );
         assert!(!can_afford_power_plant_upgrade(nation, world));
 
         set_power_plant_upgrade(nation, false, world);
         set_power_plant_upgrade(nation, false, world);
         assert_eq!(world.nation::<Treasury>(nation).0, 4_999);
-        assert!(!world.city::<Production>(nation).power_plant_upgrade_queued);
+        assert!(
+            !world
+                .nation::<Production>(nation)
+                .power_plant_upgrade_queued
+        );
         assert!(can_afford_power_plant_upgrade(nation, world));
     }
 }

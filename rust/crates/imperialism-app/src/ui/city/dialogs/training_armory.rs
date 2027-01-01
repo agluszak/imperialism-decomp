@@ -60,13 +60,7 @@ pub(in crate::ui::city) fn bind_training(
     assets: RetailUiAssets,
     turn: Res<TurnState>,
     nations: Res<NationEntities>,
-    treasuries: Query<&Treasury>,
-    eligible: Query<&DiplomacyEligible>,
-    credits: Query<&Credit>,
-    city_orders: Query<&CityOrders>,
-    production: Query<&Production>,
-    stockpiles: Query<&Stockpile>,
-    workforces: Query<&Workforce>,
+    cities: Query<CityEconomyReadOnly>,
 ) {
     let scene = scenes.of(root);
     bind_dialog_name(
@@ -95,21 +89,9 @@ pub(in crate::ui::city) fn bind_training(
             .entity(control)
             .insert(HoverHelpText(city_text(&assets, index)));
     }
+    let city = nations.read(turn.active_major_nation(), &cities);
     for (level, row) in TrainingOrderTable::from_array([scene.trai, scene.prof]) {
-        bind_order_bar(
-            &mut commands,
-            row,
-            CityOrderId::Training(level),
-            &turn,
-            &nations,
-            &treasuries,
-            &eligible,
-            &credits,
-            &city_orders,
-            &production,
-            &stockpiles,
-            &workforces,
-        );
+        bind_order_bar(&mut commands, row, CityOrderId::Training(level), &city);
     }
     for control in [
         scene.pap1, scene.pap2, scene.mon1, scene.mon2, scene.untv, scene.trav,
@@ -128,7 +110,7 @@ pub(in crate::ui::city) fn bind_armory(
     city_orders: Query<&CityOrders>,
 ) {
     let scene = scenes.of(root);
-    let nation = turn.active_major_nation();
+    let orders = nations.read(turn.active_major_nation(), &city_orders);
 
     let normal_color = assets.palette_color(0xd2);
     let (title_font, _, title_line_height, _) = assets.text_style(ARMORY_TITLE_TEXT_STYLE);
@@ -152,7 +134,7 @@ pub(in crate::ui::city) fn bind_armory(
                 view.map_unchanged(|v| &mut v.selected).set_if_neq(category);
             },
         );
-        let unit = nations.city(nation, &city_orders).military_recruitment[category].unit_kind;
+        let unit = orders.military_recruitment[category].unit_kind;
         commands
             .entity(row.button)
             .insert(RetailPictureSwap::consecutive(
@@ -201,32 +183,21 @@ pub(in crate::ui::city) fn render_training(
     scene: Single<&generated::Citydlog9209>,
     turn: Res<TurnState>,
     nations: Res<NationEntities>,
-    treasuries: Query<&Treasury>,
-    credits: Query<&Credit>,
-    stockpiles: Query<&Stockpile>,
-    workforces: Query<&Workforce>,
+    cities: Query<(&Treasury, &Credit, &Stockpile, &Workforce)>,
     mut ui: CityUi,
 ) {
-    let nation = turn.active_major_nation();
-
-    let budget = nations
-        .read(nation, &credits)
-        .available_diplomacy_budget(nations.read(nation, &treasuries).0);
+    let (treasury, credit, stockpile, workforce) =
+        nations.read(turn.active_major_nation(), &cities);
+    let budget = credit.available_diplomacy_budget(treasury.0);
     for (level, paper, cash, workers) in [
         (TrainingLevel::Medium, scene.pap1, scene.mon1, scene.untv),
         (TrainingLevel::High, scene.pap2, scene.mon2, scene.trav),
     ] {
-        ui.visible(
-            paper,
-            nations.city(nation, &stockpiles)[ResourceKind::Paper] >= level.paper_cost(),
-        );
+        ui.visible(paper, stockpile[ResourceKind::Paper] >= level.paper_cost());
         ui.visible(cash, budget >= level.cash_cost());
         ui.visible(
             workers,
-            nations
-                .city(nation, &workforces)
-                .available_workers(level.input_band())
-                != 0,
+            workforce.available_workers(level.input_band()) != 0,
         );
     }
 }
@@ -235,53 +206,42 @@ pub(in crate::ui::city) fn render_armory(
     dialog: Single<(&generated::Armory9208, Ref<ArmoryUi>)>,
     turn: Res<TurnState>,
     nations: Res<NationEntities>,
-    treasuries: Query<&Treasury>,
-    city_orders: Query<&CityOrders>,
-    stockpiles: Query<&Stockpile>,
-    workforces: Query<&Workforce>,
+    cities: Query<CityEconomyReadOnly>,
     mut assets: RetailUiAssets,
     mut ui: CityUi,
 ) {
     let (scene, view) = dialog.into_inner();
     let normal_color = assets.palette_color(0xd2);
     let warning_color = assets.palette_color(0xcb);
-    let nation = turn.active_major_nation();
+    let city = nations.read(turn.active_major_nation(), &cities);
     for (category, row) in armory_rows(scene) {
         row.render(
             &mut ui,
             category == view.selected,
-            city_order_quantity(
-                nation,
-                CityOrderId::MilitaryRecruit(category),
-                &nations,
-                &city_orders,
-            ),
+            city.quantity(CityOrderId::MilitaryRecruit(category)),
         );
     }
 
-    let order = &nations.city(nation, &city_orders).military_recruitment[view.selected];
+    let order = &city.orders.military_recruitment[view.selected];
     let spec = military_recruitment_spec(order.unit_kind).expect("recruit recipe");
     let secondary = spec.secondary;
-    let workforce_available = nations
-        .city(nation, &workforces)
-        .available_workers(spec.workforce);
-    let primary_available = nations.city(nation, &stockpiles)[spec.primary.resource];
-    let secondary_available =
-        secondary.map(|item| nations.city(nation, &stockpiles)[item.resource]);
+    let workforce_available = city.workforce.available_workers(spec.workforce);
+    let primary_available = city.stockpile[spec.primary.resource];
+    let secondary_available = secondary.map(|item| city.stockpile[item.resource]);
     let available = [
         workforce_available.to_string(),
         primary_available.to_string(),
         secondary_available
             .map(|v| v.to_string())
             .unwrap_or_default(),
-        format_currency(nations.read(nation, &treasuries).0),
+        format_currency(city.treasury.0),
     ];
     // TArmoryView::UpdateFields compares both stock counts to the primary cost.
     let warnings = [
         workforce_available == 0,
         primary_available < spec.primary.per_unit(),
         secondary_available.is_some_and(|available| available < spec.primary.per_unit()),
-        nations.read(nation, &treasuries).0 < i32::from(spec.cash_per_unit),
+        city.treasury.0 < i32::from(spec.cash_per_unit),
     ];
     for ((entity, value), warning) in [scene.ava0, scene.ava1, scene.ava2, scene.ava3]
         .into_iter()

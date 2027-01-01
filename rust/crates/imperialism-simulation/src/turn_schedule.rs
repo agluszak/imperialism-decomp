@@ -3,7 +3,7 @@
 //! the phases after it, and the next run starts from the phase that is due.
 
 use crate::city_site::name_capitals;
-use crate::city_transport_phase::do_city_and_transport;
+use crate::city_transport_phase::city_phase;
 use crate::civilian_work::{begin_town_naming, civilian_phase};
 use crate::combat_moves::{do_combat_moves, enter_land_battle};
 use crate::diplomacy_phase::{do_diplomacy, event_eligible};
@@ -143,7 +143,7 @@ pub(crate) fn advance_turn_schedule() -> Schedule {
             phase(
                 PhaseCode::CITY_AND_TRANSPORT,
                 PhaseCode::GREAT_POWER_PRESSURE,
-                city_and_transport,
+                city_phase(),
             ),
             phase(
                 PhaseCode::GREAT_POWER_PRESSURE,
@@ -333,13 +333,6 @@ fn elimination(world: &mut World) {
         EliminationOutcome::Victory => TurnContinuation::Victory,
     };
     *world.resource_mut::<TurnContinuation>() = stop;
-}
-
-pub(crate) fn city_and_transport(world: &mut World) {
-    let notices = do_city_and_transport(world);
-    if !notices.is_empty() {
-        *world.resource_mut::<TurnContinuation>() = TurnContinuation::DebtNotices(notices);
-    }
 }
 
 fn great_power_pressure(

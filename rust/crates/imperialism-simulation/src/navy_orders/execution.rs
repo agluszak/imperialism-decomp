@@ -1400,11 +1400,13 @@ mod tests {
             assert_eq!(*world.resource::<SimulationRng>(), expected);
 
             assert_eq!(
-                world.city::<OutputCounts>(BUYER).ship_order_count_by_type[ShipType::Trader],
+                world.nation::<OutputCounts>(BUYER).ship_order_count_by_type[ShipType::Trader],
                 0
             );
             assert_eq!(
-                world.city::<OutputCounts>(RAIDER).ship_order_count_by_type[ShipType::Trader],
+                world
+                    .nation::<OutputCounts>(RAIDER)
+                    .ship_order_count_by_type[ShipType::Trader],
                 if captured { 2 } else { 0 }
             );
             assert_eq!(

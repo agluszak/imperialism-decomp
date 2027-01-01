@@ -676,7 +676,7 @@ pub(super) fn clear_trade_offers(
                         0
                     };
                     nations
-                        .city_mut(nation, stockpiles)
+                        .write(nation, stockpiles)
                         .wrapping_add(resource, next - current);
                 }
             }

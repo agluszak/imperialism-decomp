@@ -453,6 +453,10 @@ mod tests {
         state.map[TileId::new(22)].province = Some(ProvinceId::new(5));
         state.map[TileId::new(22)].owner_nation = Some(TileOwnerTag::from_nation(NationId::new(0)));
 
+        let old_owner = MajorNationId::new(0);
+        let new_owner = MajorNationId::new(1);
+        state.nations.major_mut(old_owner).city.phase.phase_counter = 13;
+        state.nations.major_mut(new_owner).city.phase.phase_counter = 19;
         let world = &mut state.start();
         change_province_owner(ProvinceId::new(2), NationId::new(1), world);
 
@@ -496,6 +500,8 @@ mod tests {
                 .contains_key(&TileId::new(20))
         );
         let nations = nation_records(world);
+        assert_eq!(nations.major(old_owner).city.phase.phase_counter, 13);
+        assert_eq!(nations.major(new_owner).city.phase.phase_counter, 19);
         let moved_town = &nations.majors[&MajorNationId::new(1)]
             .towns
             .get(&TileId::new(20))

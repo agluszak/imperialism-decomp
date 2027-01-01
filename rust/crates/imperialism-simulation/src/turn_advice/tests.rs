@@ -179,14 +179,14 @@ fn labor_metric_counts_available_workers_and_power() {
 fn set_capacity(world: &mut bevy_ecs::world::World, id: MajorNationId, value: i16) {
     world.nation_mut::<NationCapacities>(id).transport = value;
     world.nation_mut::<NationCapacities>(id).trade_offer = value;
-    world.city_mut::<Workforce>(id).production_labor = LaborPool::new(value, 0, 0);
+    world.nation_mut::<Workforce>(id).production_labor = LaborPool::new(value, 0, 0);
     for slot in [
         CityFacilitySlot::TextileMill,
         CityFacilitySlot::SteelMill,
         CityFacilitySlot::LumberMill,
         CityFacilitySlot::OilRefinery,
     ] {
-        world.city_mut::<Production>(id).production_orders[slot] = value;
+        world.nation_mut::<Production>(id).production_orders[slot] = value;
     }
 }
 
@@ -475,7 +475,7 @@ fn newspaper_orders_reports_and_suppresses_reminders_after_two_warnings() {
         vec![WarDeclared(RIVAL.nation()), FoodSubstitution]
     );
     world
-        .city_mut::<CityCondition>(PLAYER)
+        .nation_mut::<CityCondition>(PLAYER)
         .starvation_population_loss = 1;
     assert_eq!(
         advice(true, world),

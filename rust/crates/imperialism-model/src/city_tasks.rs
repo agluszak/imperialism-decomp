@@ -1,11 +1,11 @@
 use crate::*;
 
 impl ItemInputs {
-    pub fn sheet(self, quantity: i16) -> Vec<(ResourceKind, i16)> {
+    pub fn sheet(self, quantity: i16) -> [Option<(ResourceKind, i16)>; 2] {
         match self {
-            Self::Double(resource) => vec![(resource, quantity * 2)],
+            Self::Double(resource) => [Some((resource, quantity * 2)), None],
             Self::Both(primary, secondary) | Self::Either(primary, secondary) => {
-                vec![(primary, quantity), (secondary, quantity)]
+                [Some((primary, quantity)), Some((secondary, quantity))]
             }
         }
     }

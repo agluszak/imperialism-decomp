@@ -1,12 +1,14 @@
-use crate::army::raise_unit;
+use crate::city_transport_phase::CitySlot;
 use crate::civilian_phase::rebuild_nation_resource_yields;
 use crate::civilians::{front_civilian_of, hire_civilian};
 use crate::diplomacy_phase::relationships::set_relationship;
-use crate::military::{army_unit_power, insert_named_ship};
+use crate::military::insert_named_ship;
 use crate::military_phase::{add_militia, insert_land_unit};
 use crate::news::announce_later;
 use crate::transport::allocate_transport_needs;
-use crate::{FightingUnits, NationAccess, SeaPatrols, WorldAccess};
+#[cfg(test)]
+use crate::{FightingUnits, military::army_unit_power};
+use crate::{NationAccess, SeaPatrols, WorldAccess};
 use imperialism_model::{
     AutoGreatPowerState, CityPhase, CivilianLocation, CivilianUnitKind, CivilianUnitRecord,
     CountryStatus, Development, Difficulty, DiplomacyEligible, DiplomacyState, Fortification,
@@ -19,7 +21,8 @@ use imperialism_model::{
     UnitName, UnitNaming,
 };
 
-use bevy_ecs::prelude::{Query, Res, ResMut, World};
+use bevy_ecs::prelude::{Commands, In, Query, Res, ResMut, World};
+use imperialism_model::MilitaryRecruitOrderTable;
 
 fn english_ordinal(value: i16) -> String {
     let value = i32::from(value);
@@ -85,7 +88,7 @@ pub fn produce_civilian_recruits(
         .expect("civilian recruit production requires a home town tile");
 
     let metric = &mut world
-        .city_mut::<OutputCounts>(nation)
+        .nation_mut::<OutputCounts>(nation)
         .into_inner()
         .civilian_recruit_count_by_kind[unit_kind];
     *metric += pending_delta;
@@ -116,14 +119,13 @@ pub fn produce_civilian_recruits(
                 ProducedUnit::CivilianRecruit(unit_kind),
                 pending_delta,
                 &turn,
-                &nations,
-                &autos,
+                nations.get(nation, &autos).is_some(),
                 &mut pending,
             )
         },
     );
     if unit_kind == CivilianUnitKind::Miner {
-        world.city_mut::<CityPhase>(nation).serialized_state += 1;
+        world.nation_mut::<CityPhase>(nation).serialized_state += 1;
     }
 }
 
@@ -198,7 +200,7 @@ pub fn grant_opening_civilians_for_nation(nation: MajorNationId, world: &mut Wor
     spawn_opening_civilian(nation, CivilianUnitKind::Prospector, false, world);
     spawn_opening_civilian(nation, CivilianUnitKind::Engineer, true, world);
     world
-        .city_mut::<OutputCounts>(nation)
+        .nation_mut::<OutputCounts>(nation)
         .ship_order_count_by_type[ShipType::Trader] += 2;
     if world.access(
         |turn: Res<TurnState>,
@@ -208,7 +210,7 @@ pub fn grant_opening_civilians_for_nation(nation: MajorNationId, world: &mut Wor
         },
     ) {
         world
-            .city_mut::<OutputCounts>(nation)
+            .nation_mut::<OutputCounts>(nation)
             .ship_order_count_by_type[ShipType::Trader] += 6;
         spawn_opening_civilian(nation, CivilianUnitKind::Prospector, false, world);
         spawn_opening_civilian(nation, CivilianUnitKind::Miner, false, world);
@@ -474,10 +476,12 @@ fn assign_land_unit_names(
             nations.read(nation, unit_names).unit_name_counter,
         )
     };
-    for (_, owner, &kind, mut number, mut name) in units.iter_mut().sort::<&Seniority>() {
-        if owner.0 != nation || number.0 != 0 {
-            continue;
-        }
+    let mut unnamed: Vec<_> = units
+        .iter_mut()
+        .filter(|(_, owner, _, number, _)| owner.0 == nation && number.0 == 0)
+        .collect();
+    unnamed.sort_unstable_by_key(|(seniority, ..)| **seniority);
+    for (_, _, &kind, mut number, mut name) in unnamed {
         name.0 = if let Some(type_name) = kind.roster_name() {
             let ordinal = ordinals[kind];
             ordinals[kind] = ordinal + 1;
@@ -498,86 +502,78 @@ fn assign_land_unit_names(
     (ordinals, counter)
 }
 
-pub fn produce_military_recruits(
-    nation: MajorNationId,
-    unit_kind: MilitaryUnitKind,
-    pending_delta: i16,
-    world: &mut World,
+pub(crate) type Recruits = MilitaryRecruitOrderTable<(MilitaryUnitKind, i16)>;
+
+/// Army growth checks happen after *each* recruit. Keep the first crossing
+/// even if this batch eventually passes another threshold.
+pub(crate) fn muster_regiments(
+    In(orders): In<Recruits>,
+    mut slot: ResMut<CitySlot>,
+    turn: Res<TurnState>,
+    map: Res<MapMgr>,
+    mut cities: Query<(&HomeTile, &mut PendingActions, &mut CityPhase)>,
+    mut pending: ResMut<PendingWorkState>,
+    mut ids: ResMut<UnitIdAllocator>,
+    mut commands: Commands,
 ) {
-    let nation_id = nation.nation();
-    if pending_delta == 0 {
-        return;
-    }
-
-    let military_start = if pending_delta > 0 {
-        let home_tile = world
-            .nation::<HomeTile>(nation)
-            .0
-            .expect("military recruit production requires a home town tile");
-        let province = world.resource::<MapMgr>()[home_tile]
-            .province
-            .expect("military recruit production requires the home town's province");
-        let action_6 = world.nation::<PendingActions>(nation).0
-            [PendingActionKind::ConqueredCapitalArmoryUpgrade]
-            .status();
-        Some((
-            province,
-            action_6.has_reached(imperialism_model::PendingActionStatus::HANDLED),
-        ))
-    } else {
-        None
-    };
-
-    if let Some((home_province, experienced)) = military_start {
-        for _ in 0..pending_delta {
-            let id = world.resource_mut::<UnitIdAllocator>().next_military();
+    let (home, mut actions, mut phase) = cities.get_mut(slot.entity).unwrap();
+    let experienced = actions.0[PendingActionKind::ConqueredCapitalArmoryUpgrade]
+        .status()
+        .has_reached(imperialism_model::PendingActionStatus::HANDLED);
+    for (_, (kind, quantity)) in orders {
+        if quantity == 0 {
+            continue;
+        }
+        for _ in 0..quantity {
+            let home = home.0.expect("military production requires a home");
+            let province = map[home].province.expect("the home has a province");
             let mut unit = MilitaryUnitRecord::spawn(
-                nation_id,
-                unit_kind,
-                Some(home_province),
+                slot.nation.nation(),
+                kind,
+                Some(province),
                 MilitaryOrderCode::Idle,
             );
             if experienced {
                 unit.experience = 100;
             }
-            raise_unit(id, unit, world);
-            world.access(
-                |nations: Res<NationEntities>,
-                 mut pending_actions: Query<&mut PendingActions>,
-                 units: FightingUnits| {
-                    let action = &mut nations.write(nation, &mut pending_actions).into_inner().0
-                        [PendingActionKind::ArmyGrowthReward];
-                    if let Some(current_level) = action.growth_reward_level()
-                        && let Some(payload) = pending_military_action_payload(
-                            army_unit_power(nation_id, &units),
-                            i32::from(current_level),
-                        )
-                    {
-                        action.queue_with_payload(payload);
-                    }
-                },
-            );
+            slot.raise(unit, &mut ids, &mut commands);
+            slot.army_arms += kind.arms_required();
+            let action = &mut actions.0[PendingActionKind::ArmyGrowthReward];
+            if let Some(level) = action.growth_reward_level()
+                && let Some(payload) =
+                    pending_military_action_payload(slot.army_arms, i32::from(level))
+            {
+                action.queue_with_payload(payload);
+            }
+        }
+        announce_later(
+            slot.nation,
+            ProducedUnit::MilitaryRecruit(kind),
+            quantity,
+            &turn,
+            slot.auto,
+            &mut pending,
+        );
+        if kind == MilitaryUnitKind::Minutemen {
+            phase.serialized_state += 1;
         }
     }
-    world.access(
-        |turn: Res<TurnState>,
-         nations: Res<NationEntities>,
-         autos: Query<&AutoGreatPowerState>,
-         mut pending_state: ResMut<PendingWorkState>| {
-            announce_later(
-                nation,
-                ProducedUnit::MilitaryRecruit(unit_kind),
-                pending_delta,
-                &turn,
-                &nations,
-                &autos,
-                &mut pending_state,
-            );
-        },
-    );
-    if unit_kind == MilitaryUnitKind::Minutemen {
-        world.city_mut::<CityPhase>(nation).serialized_state += 1;
-    }
+}
+
+#[cfg(any(test, feature = "oracle"))]
+pub fn produce_military_recruits(
+    nation: MajorNationId,
+    kind: MilitaryUnitKind,
+    quantity: i16,
+    world: &mut World,
+) {
+    use bevy_ecs::prelude::IntoSystem;
+    let row = move || {
+        let mut orders = Recruits::from_fn(|_| (kind, 0));
+        orders.as_mut_slice()[0].1 = quantity;
+        orders
+    };
+    crate::city_transport_phase::run_city_step(nation, world, row.pipe(muster_regiments));
 }
 
 fn pending_military_action_payload(military_power: i32, current_level: i32) -> Option<i16> {
@@ -726,7 +722,7 @@ mod tests {
         assert_eq!(world.resource::<UnitIdAllocator>().current(), 41);
         assert_eq!(
             world
-                .city::<OutputCounts>(MajorNationId::new(0))
+                .nation::<OutputCounts>(MajorNationId::new(0))
                 .civilian_recruit_count_by_kind[CivilianUnitKind::Forester],
             2
         );
@@ -789,13 +785,13 @@ mod tests {
         assert!(civilian_records(world).is_empty());
         assert_eq!(
             world
-                .city::<OutputCounts>(MajorNationId::new(0))
+                .nation::<OutputCounts>(MajorNationId::new(0))
                 .civilian_recruit_count_by_kind[CivilianUnitKind::Miner],
             -2
         );
         assert_eq!(
             world
-                .city::<CityPhase>(MajorNationId::new(0))
+                .nation::<CityPhase>(MajorNationId::new(0))
                 .serialized_state,
             1
         );
@@ -913,7 +909,7 @@ mod tests {
         assert!(unit_records(world).is_empty());
         assert_eq!(
             world
-                .city::<CityPhase>(MajorNationId::new(0))
+                .nation::<CityPhase>(MajorNationId::new(0))
                 .serialized_state,
             1
         );

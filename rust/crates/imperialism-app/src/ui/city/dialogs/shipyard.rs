@@ -59,11 +59,11 @@ pub(in crate::ui::city) fn bind_shipyard(
     let scene = scenes.of(root);
     let labels = [scene.titl, scene.fix0, scene.fix1];
     bind_recruitment_labels(&mut commands, &assets, labels, 0x2736, 0xe);
-    let nation = turn.active_major_nation();
+    let orders = nations.read(turn.active_major_nation(), &city_orders);
 
     let queue_icons = assets.indexed_picture(PictureId::new(9807));
     for (slot, row) in shipyard_rows(scene) {
-        let ship_type = nations.city(nation, &city_orders).ships[slot].ship_type;
+        let ship_type = orders.ships[slot].ship_type;
         let available = ship_type != ShipType::NoShip;
         bind_recruitment_order_row(
             &mut commands,
@@ -134,22 +134,21 @@ pub(in crate::ui::city) fn render_shipyard(
     dialog: Single<(&generated::Shipyard9207, Ref<ShipyardUi>)>,
     turn: Res<TurnState>,
     nations: Res<NationEntities>,
-    city_orders: Query<&CityOrders>,
-    stockpiles: Query<&Stockpile>,
+    cities: Query<CityEconomyReadOnly>,
     mut assets: RetailUiAssets,
     mut ui: CityUi,
 ) {
     let (scene, view) = dialog.into_inner();
-    let nation = turn.active_major_nation();
+    let city = nations.read(turn.active_major_nation(), &cities);
     for (slot, row) in shipyard_rows(scene) {
         row.render(
             &mut ui,
             slot == view.selected,
-            city_order_quantity(nation, CityOrderId::Ship(slot), &nations, &city_orders),
+            city.quantity(CityOrderId::Ship(slot)),
         );
     }
 
-    let ship_type = nations.city(nation, &city_orders).ships[view.selected].ship_type;
+    let ship_type = city.orders.ships[view.selected].ship_type;
     if ship_type == ShipType::NoShip {
         return;
     }
@@ -166,7 +165,7 @@ pub(in crate::ui::city) fn render_shipyard(
         }
         let Some(resource) = resource else { continue };
         let required = costs[resource];
-        let available = nations.city(nation, &stockpiles)[resource];
+        let available = city.stockpile[resource];
         if view.is_changed() {
             ui.text(required_label, required.to_string());
         }

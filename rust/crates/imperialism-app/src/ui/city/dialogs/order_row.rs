@@ -30,42 +30,16 @@ pub(in crate::ui::city) fn bind_order_bar(
     commands: &mut Commands,
     row: generated::OrderRow,
     order: CityOrderId,
-    turn: &TurnState,
-    nations: &NationEntities,
-    treasuries: &Query<&Treasury>,
-    eligible: &Query<&DiplomacyEligible>,
-    credits: &Query<&Credit>,
-    city_orders: &Query<&CityOrders>,
-    production: &Query<&Production>,
-    stockpiles: &Query<&Stockpile>,
-    workforces: &Query<&Workforce>,
+    city: &CityEconomyReadOnlyItem<'_, '_>,
 ) {
     // TRailAmtBar::DoPostCreate captures auxValueA when the dialog opens.
     // UpdateMax moves the limit marker without rescaling clicks or the fill.
-    let nation = turn.active_major_nation();
-
     let range = match order {
-        CityOrderId::Item(item) => {
-            nations.city(nation, production).production_orders[item.facility()]
-        }
+        CityOrderId::Item(item) => city.production.production_orders[item.facility()],
         CityOrderId::FoodProcessing | CityOrderId::TransportCapacity => {
-            nations.city(nation, workforces).available_labor() / 2
+            city.workforce.available_labor() / 2
         }
-        _ => {
-            city_order_limit(
-                nation,
-                order,
-                nations,
-                treasuries,
-                eligible,
-                credits,
-                city_orders,
-                production,
-                stockpiles,
-                workforces,
-            )
-            .maximum
-        }
+        _ => city.limit(order).maximum,
     };
     let bar = OrderBar {
         order,
@@ -92,13 +66,12 @@ fn on_order_bar_click(
     bars: Query<&OrderBar>,
     turn: Res<TurnState>,
     nations: Res<NationEntities>,
-    city_orders: Query<&CityOrders>,
+    cities: Query<CityEconomyReadOnly>,
     mut commands: Commands,
 ) {
     let bar = bars.get(click.entity).expect("bound city order bar");
-    let nation = turn.active_major_nation();
-
-    let previous = city_order_quantity(nation, bar.order, &nations, &city_orders);
+    let city = nations.read(turn.active_major_nation(), &cities);
+    let previous = city.quantity(bar.order);
     let geometry = bar.geometry;
     let x = amount_bar_x_from_normalized(geometry, click.x);
     let value = amount_bar_click_value(geometry, x, previous);
@@ -112,34 +85,15 @@ fn on_order_bar_click(
 pub(in crate::ui::city) fn render_order_bars(
     turn: Res<TurnState>,
     nations: Res<NationEntities>,
-    treasuries: Query<&Treasury>,
-    eligible: Query<&DiplomacyEligible>,
-    credits: Query<&Credit>,
-    city_orders: Query<&CityOrders>,
-    production: Query<&Production>,
-    stockpiles: Query<&Stockpile>,
-    workforces: Query<&Workforce>,
+    cities: Query<CityEconomyReadOnly>,
     bars: Query<(&OrderBar, &AmountBarParts, &Node)>,
     mut children: Query<&mut Node, Without<AmountBarParts>>,
     mut texts: Query<&mut Text>,
 ) {
-    let nation = turn.active_major_nation();
-
+    let city = nations.read(turn.active_major_nation(), &cities);
     for (bar, parts, node) in &bars {
-        let value = city_order_quantity(nation, bar.order, &nations, &city_orders);
-        let maximum = city_order_limit(
-            nation,
-            bar.order,
-            &nations,
-            &treasuries,
-            &eligible,
-            &credits,
-            &city_orders,
-            &production,
-            &stockpiles,
-            &workforces,
-        )
-        .maximum;
+        let value = city.quantity(bar.order);
+        let maximum = city.limit(bar.order).maximum;
         let geometry = bar.geometry;
         children
             .get_mut(parts.fill)
@@ -356,26 +310,12 @@ mod tests {
             move |mut commands: Commands,
                   turn: Res<TurnState>,
                   nations: Res<NationEntities>,
-                  treasuries: Query<&Treasury>,
-                  eligible: Query<&DiplomacyEligible>,
-                  credits: Query<&Credit>,
-                  city_orders: Query<&CityOrders>,
-                  production: Query<&Production>,
-                  stockpiles: Query<&Stockpile>,
-                  workforces: Query<&Workforce>| {
+                  cities: Query<CityEconomyReadOnly>| {
                 bind_order_bar(
                     &mut commands,
                     controls,
                     ORDER,
-                    &turn,
-                    &nations,
-                    &treasuries,
-                    &eligible,
-                    &credits,
-                    &city_orders,
-                    &production,
-                    &stockpiles,
-                    &workforces,
+                    &nations.read(turn.active_major_nation(), &cities),
                 );
             },
         );

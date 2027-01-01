@@ -1,24 +1,80 @@
 //! Resource-yield reconstruction from currently linked city territory.
 
+use crate::city_transport_phase::CitySlot;
 use crate::map_geometry::civilian_sea_scan_neighbor;
 use crate::*;
-use bevy_ecs::prelude::Query;
+use bevy_ecs::prelude::{Local, Query, Res};
+use bevy_ecs::relationship::RelationshipTarget;
 use imperialism_model::*;
 
-struct TransportNetwork {
+/// Keep the map and rail traversal storage across cities and turns.
+#[derive(Default)]
+pub(crate) struct TransportNetwork {
     routes: Vec<u8>,
-    sea_ports: Vec<TileId>,
+    sea_ports: Vec<(TileId, bool)>,
+    pending: Vec<TileId>,
 }
 
-impl TransportNetwork {
-    fn links(&self, tile: TileId, town: &TownState) -> bool {
-        // An inactive port can receive goods by sea but cannot extend the rail network.
-        if town.active {
-            self.routes[usize::from(tile.get())] != 0
-        } else {
-            self.sea_ports.contains(&tile)
-        }
+/// Yields see the old counters. New villages and towns pay from next turn.
+pub(crate) fn count_resource_yields(
+    slot: Res<CitySlot>,
+    turn: Res<TurnState>,
+    map: Res<MapMgr>,
+    provinces: Res<ProvinceEntities>,
+    development: Query<&Development>,
+    diplomacy: Res<DiplomacyState>,
+    patrols: SeaPatrols,
+    mut powers: Query<(
+        &HomeTile,
+        &Towns,
+        &mut NationCapacities,
+        &mut TransportNeeds,
+    )>,
+    mut markers: Query<(&TownTile, &mut TownState)>,
+    mut network: Local<TransportNetwork>,
+) {
+    let (home, towns, mut capacities, mut needs) = powers
+        .get_mut(slot.entity)
+        .expect("a city has a transport network");
+    network
+        .trace(
+            slot.nation,
+            home.0,
+            &map,
+            markers
+                .iter_many(towns.iter())
+                .map(|town| town.expect("a town has a tile and state")),
+            |tile| {
+                has_reachable_sea_outside_beginning_turn_mask(
+                    tile, &turn, &map, &diplomacy, &patrols,
+                )
+            },
+        )
+        .expect("resource-yield rebuild requires the nation's home town marker");
+
+    let mut links = markers.iter_many_mut(towns.iter());
+    while let Some(marker) = links.fetch_next() {
+        let (tile, mut town) = marker.expect("a town has a tile and state");
+        town.transport_linked = network.links(tile.0, &town);
     }
+    fill_resource_coverage(
+        slot.nation,
+        &mut network.routes,
+        &map,
+        markers
+            .iter_many(towns.iter())
+            .map(|town| town.expect("a town has a tile and state"))
+            .filter(|(_, town)| town.transport_linked),
+    );
+    update_yields(
+        &network.routes,
+        &map,
+        &provinces,
+        &development,
+        slot.auto,
+        &mut capacities,
+        &mut needs,
+    );
 }
 
 /// Rebuilds one major nation's transportable resource supply from its
@@ -58,19 +114,37 @@ pub fn rebuild_nation_resource_yields(
         patrols,
     )
     .expect("resource-yield rebuild requires the nation's home town marker");
-    // A reachable rail tile can lie outside every town's production radius.
-    influence.fill(0);
     fill_resource_coverage(
         nation,
         &mut influence,
-        |_, town| town.transport_linked,
         map,
-        nations,
-        towns,
-        town_tiles,
-        &town_states.as_readonly(),
+        markers(
+            nations.read(nation, towns),
+            town_tiles,
+            &town_states.as_readonly(),
+        )
+        .filter(|(_, town)| town.transport_linked),
     );
+    update_yields(
+        &influence,
+        map,
+        provinces,
+        development,
+        nations.get(nation, autos).is_some(),
+        &mut nations.write(nation, capacities),
+        &mut nations.write(nation, needs),
+    );
+}
 
+fn update_yields(
+    influence: &[u8],
+    map: &MapMgr,
+    provinces: &ProvinceEntities,
+    development: &Query<&Development>,
+    auto: bool,
+    capacities: &mut NationCapacities,
+    needs: &mut TransportNeeds,
+) {
     let mut current = ResourceTable::<i16>::default();
     for (index, &level) in influence.iter().enumerate() {
         if level == 0 {
@@ -91,22 +165,16 @@ pub fn rebuild_nation_resource_yields(
         }
     }
 
-    nations.write(nation, needs).need_current_by_type = current;
+    needs.need_current_by_type = current;
     for resource in all_resources() {
-        if nations.read(nation, needs).need_current_by_type[resource]
-            < nations.read(nation, needs).need_target_by_type[resource]
-        {
-            let mut needs = nations.write(nation, needs);
-            let current = needs.need_current_by_type[resource];
-            needs.update_need_target(resource, current, &mut nations.write(nation, capacities));
+        if current[resource] < needs.need_target_by_type[resource] {
+            needs.update_need_target(resource, current[resource], capacities);
         }
     }
-    if nations.get(nation, autos).is_some() {
-        let fish = nations.read(nation, needs).need_current_by_type[ResourceKind::Fish];
-        nations.write(nation, needs).need_current_by_type[ResourceKind::Fish] = 0;
-        nations.write(nation, needs).need_current_by_type[ResourceKind::Livestock] =
-            nations.write(nation, needs).need_current_by_type[ResourceKind::Livestock]
-                .wrapping_add(fish);
+    if auto {
+        let supply = &mut needs.need_current_by_type;
+        let fish = std::mem::take(&mut supply[ResourceKind::Fish]);
+        supply[ResourceKind::Livestock] = supply[ResourceKind::Livestock].wrapping_add(fish);
     }
 }
 
@@ -123,49 +191,49 @@ pub(crate) fn resource_connection_map(
     homes: &Query<&HomeTile>,
     patrols: &SeaPatrols,
 ) -> Option<Vec<u8>> {
-    let network = transport_network(
+    let towns = nations.get(nation, towns)?;
+    let mut network = TransportNetwork::default();
+    network.trace(
         nation,
-        turn,
+        nations.read(nation, homes).0,
         map,
-        diplomacy,
-        nations,
-        towns,
-        town_tiles,
-        town_states,
-        homes,
-        patrols,
+        markers(towns, town_tiles, town_states),
+        |tile| has_reachable_sea_outside_beginning_turn_mask(tile, turn, map, diplomacy, patrols),
     )?;
     let mut coverage = vec![0; STRATEGIC_TILE_COUNT];
     fill_resource_coverage(
         nation,
         &mut coverage,
-        |tile, town| network.links(tile, town),
         map,
-        nations,
-        towns,
-        town_tiles,
-        town_states,
+        markers(towns, town_tiles, town_states).filter(|(tile, town)| network.links(tile.0, town)),
     );
     Some(coverage)
 }
 
+fn markers<'a>(
+    towns: &'a Towns,
+    tiles: &'a Query<&TownTile>,
+    states: &'a Query<&TownState>,
+) -> impl Iterator<Item = (&'a TownTile, &'a TownState)> {
+    towns.iter().map(move |town| {
+        (
+            tiles.get(town).expect("a town stands on a tile"),
+            states.get(town).expect("a town has its state"),
+        )
+    })
+}
+
 /// TGreatPower::MakeConnectionMap includes the neighboring catchment of each linked town.
-fn fill_resource_coverage(
+fn fill_resource_coverage<'a>(
     nation: MajorNationId,
     influence: &mut [u8],
-    linked: impl Fn(TileId, &TownState) -> bool,
     map: &MapMgr,
-    nations: &NationEntities,
-    towns: &Query<&Towns>,
-    town_tiles: &Query<&TownTile>,
-    town_states: &Query<&TownState>,
+    linked: impl Iterator<Item = (&'a TownTile, &'a TownState)>,
 ) {
+    // A reachable rail tile can lie outside every town's production radius.
+    influence.fill(0);
     let owner = Some(TileOwnerTag::from_nation(nation.nation()));
-    for (town_tile, town) in towns_of(nation, nations, towns, town_tiles) {
-        let town = town_states.get(town).expect("a town has its state");
-        if !linked(town_tile, town) {
-            continue;
-        }
+    for (&TownTile(town_tile), town) in linked {
         let level = u8::from(town.enabled != 0) + 1;
         influence[usize::from(town_tile.get())] = level;
         for neighbor in map.geometry().neighbors(town_tile).into_iter().flatten() {
@@ -194,9 +262,9 @@ pub(crate) fn collect_land_resources(
     if let Some(province) = tile.province
         && map.provinces[province].city_tile == Some(tile_id)
     {
+        let production = &provinces.read(province, development).by_resource;
         for resource in ResourceKind::CITY_PRODUCTION {
-            current[resource] = current[resource]
-                .wrapping_add(provinces.read(province, development).by_resource[resource]);
+            current[resource] = current[resource].wrapping_add(production[resource]);
         }
     }
 }
@@ -223,87 +291,81 @@ pub(crate) fn apply_town_transport_links(
     homes: &Query<&HomeTile>,
     patrols: &SeaPatrols,
 ) -> Option<Vec<u8>> {
-    let network = transport_network(
+    let towns = nations.get(nation, towns)?;
+    let mut network = TransportNetwork::default();
+    network.trace(
         nation,
-        turn,
+        nations.read(nation, homes).0,
         map,
-        diplomacy,
-        nations,
-        towns,
-        town_tiles,
-        &town_states.as_readonly(),
-        homes,
-        patrols,
+        markers(towns, town_tiles, &town_states.as_readonly()),
+        |tile| has_reachable_sea_outside_beginning_turn_mask(tile, turn, map, diplomacy, patrols),
     )?;
-    for (tile, town) in towns_of(nation, nations, towns, town_tiles) {
+    for town in towns.iter() {
+        let tile = town_tiles.get(town).expect("a town stands on a tile").0;
         let mut town = town_states.get_mut(town).expect("a town has its state");
         town.transport_linked = network.links(tile, &town);
     }
     Some(network.routes)
 }
 
-/// Retail `TGreatPower::BuildTransportLinkedInfluenceMap` over the ordered town markers.
-fn transport_network(
-    nation: MajorNationId,
-    turn: &TurnState,
-    map: &MapMgr,
-    diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-    towns: &Query<&Towns>,
-    town_tiles: &Query<&TownTile>,
-    town_states: &Query<&TownState>,
-    homes: &Query<&HomeTile>,
-    patrols: &SeaPatrols,
-) -> Option<TransportNetwork> {
-    let home_tile = nations.read(nation, homes).0?;
-    let markers: Vec<_> = towns_of(nation, nations, towns, town_tiles)
-        .into_iter()
-        .map(|(tile, town)| (tile, town_states.get(town).expect("a town has its state")))
-        .collect();
-    if !markers.iter().any(|&(tile, _)| tile == home_tile) {
-        return None;
-    }
-    let mut unblocked_ports: Vec<_> = markers
-        .iter()
-        .filter_map(|&(tile, town)| {
-            (town.enabled != 0
-                && has_reachable_sea_outside_beginning_turn_mask(
-                    tile, turn, map, diplomacy, patrols,
-                ))
-            .then_some(tile)
-        })
-        .collect();
-    let mut influence = vec![0_u8; STRATEGIC_TILE_COUNT];
-
-    let mut sea_access = unblocked_ports.contains(&home_tile);
-    if !sea_access {
-        mark_transport_component(nation, home_tile, &mut influence, map);
-        sea_access = unblocked_ports
-            .iter()
-            .any(|tile| influence[usize::from(tile.get())] != 0);
-    }
-
-    if sea_access {
-        for &(tile, town) in &markers {
-            if unblocked_ports.contains(&tile)
-                && town.active
-                && influence[usize::from(tile.get())] == 0
+impl TransportNetwork {
+    /// Retail TGreatPower::BuildTransportLinkedInfluenceMap over the ordered town markers.
+    fn trace<'a>(
+        &mut self,
+        nation: MajorNationId,
+        home: Option<TileId>,
+        map: &MapMgr,
+        markers: impl Iterator<Item = (&'a TownTile, &'a TownState)>,
+        unblocked: impl Fn(TileId) -> bool,
+    ) -> Option<()> {
+        let home = home?;
+        let mut found_home = false;
+        self.sea_ports.clear();
+        for (&TownTile(tile), town) in markers {
+            found_home |= tile == home;
+            if town.enabled != 0 {
+                self.sea_ports.push((tile, town.active));
+            }
+        }
+        if !found_home {
+            return None;
+        }
+        self.sea_ports.retain(|&(tile, _)| unblocked(tile));
+        self.routes.clear();
+        self.routes.resize(STRATEGIC_TILE_COUNT, 0);
+        if !self.sea_ports.iter().any(|&(tile, _)| tile == home) {
+            mark_transport_component(nation, home, &mut self.routes, map, &mut self.pending);
+            if !self
+                .sea_ports
+                .iter()
+                .any(|&(tile, _)| self.routes[usize::from(tile.get())] != 0)
             {
-                mark_transport_component(nation, tile, &mut influence, map);
+                self.sea_ports.clear();
+                return Some(());
+            }
+        }
+
+        for &(tile, active) in &self.sea_ports {
+            if active && self.routes[usize::from(tile.get())] == 0 {
+                mark_transport_component(nation, tile, &mut self.routes, map, &mut self.pending);
             }
         }
         // Mark inactive ports only after exploring all rail paths. Marking
         // them earlier could truncate a route passing through a port.
-        for tile in &unblocked_ports {
-            influence[usize::from(tile.get())] = 1;
+        for &(tile, _) in &self.sea_ports {
+            self.routes[usize::from(tile.get())] = 1;
         }
-    } else {
-        unblocked_ports.clear();
+        Some(())
     }
-    Some(TransportNetwork {
-        routes: influence,
-        sea_ports: unblocked_ports,
-    })
+
+    fn links(&self, tile: TileId, town: &TownState) -> bool {
+        // An inactive port can receive goods by sea but cannot extend the rail network.
+        if town.active {
+            self.routes[usize::from(tile.get())] != 0
+        } else {
+            self.sea_ports.iter().any(|&(port, _)| port == tile)
+        }
+    }
 }
 
 fn mark_transport_component(
@@ -311,10 +373,11 @@ fn mark_transport_component(
     start: TileId,
     influence: &mut [u8],
     map: &MapMgr,
+    pending: &mut Vec<TileId>,
 ) {
     let owner = Some(TileOwnerTag::from_nation(nation.nation()));
     let geometry = map.geometry();
-    let mut pending = vec![start];
+    pending.push(start);
     while let Some(tile) = pending.pop() {
         let index = usize::from(tile.get());
         if influence[index] != 0 {
@@ -408,7 +471,21 @@ fn sea_zone_allows_port_access(
 mod tests {
     use super::*;
     use crate::test_support::{nation_records, town};
-    use bevy_ecs::prelude::{Res, World};
+    use bevy_ecs::prelude::World;
+
+    fn count_yields(nation: MajorNationId, world: &mut World) {
+        let entity = world.resource::<NationEntities>().nation(nation).unwrap();
+        world.insert_resource(CitySlot {
+            entity,
+            nation,
+            auto: world.get::<AutoGreatPowerState>(entity).is_some(),
+            army_arms: 0,
+            naval_arms: 0,
+            next_seniority: 0,
+        });
+        world.run_system_cached(count_resource_yields).unwrap();
+        world.remove_resource::<CitySlot>();
+    }
 
     #[test]
     fn transport_rebuild_updates_every_town_in_retail_list_order() {
@@ -528,40 +605,7 @@ mod tests {
             .collect();
 
         let world = &mut game.start();
-        world.access(
-            |turn: Res<TurnState>,
-             map: Res<MapMgr>,
-             provinces: Res<ProvinceEntities>,
-             development: Query<&Development>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<NationEntities>,
-             homes: Query<&HomeTile>,
-             mut capacities: Query<&mut NationCapacities>,
-             mut needs: Query<&mut TransportNeeds>,
-             autos: Query<&AutoGreatPowerState>,
-             towns: Query<&Towns>,
-             town_tiles: Query<&TownTile>,
-             mut town_states: Query<&mut TownState>,
-             patrols: SeaPatrols| {
-                rebuild_nation_resource_yields(
-                    nation,
-                    &turn,
-                    &map,
-                    &provinces,
-                    &development,
-                    &diplomacy,
-                    &nations,
-                    &homes,
-                    &mut capacities,
-                    &mut needs,
-                    &autos,
-                    &towns,
-                    &town_tiles,
-                    &mut town_states,
-                    &patrols,
-                )
-            },
-        );
+        count_yields(nation, world);
 
         let linked = |tile, world: &World| {
             let town = town(nation, tile, world).unwrap();
@@ -619,40 +663,7 @@ mod tests {
         assert_ne!(coverage[usize::from(home.get())], 0);
         assert_eq!(GameSnapshot::capture(world), before);
 
-        world.access(
-            |turn: Res<TurnState>,
-             map: Res<MapMgr>,
-             provinces: Res<ProvinceEntities>,
-             development: Query<&Development>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<NationEntities>,
-             homes: Query<&HomeTile>,
-             mut capacities: Query<&mut NationCapacities>,
-             mut needs: Query<&mut TransportNeeds>,
-             autos: Query<&AutoGreatPowerState>,
-             towns: Query<&Towns>,
-             town_tiles: Query<&TownTile>,
-             mut town_states: Query<&mut TownState>,
-             patrols: SeaPatrols| {
-                rebuild_nation_resource_yields(
-                    nation,
-                    &turn,
-                    &map,
-                    &provinces,
-                    &development,
-                    &diplomacy,
-                    &nations,
-                    &homes,
-                    &mut capacities,
-                    &mut needs,
-                    &autos,
-                    &towns,
-                    &town_tiles,
-                    &mut town_states,
-                    &patrols,
-                )
-            },
-        );
+        count_yields(nation, world);
 
         assert!(linked(home, world));
         assert!(!linked(depot, world));

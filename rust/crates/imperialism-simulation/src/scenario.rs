@@ -60,7 +60,7 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
                  mut town_states: Query<&mut TownState>,
                  mut workforces: Query<&mut Workforce>,
                  patrols: SeaPatrols| {
-                    nations.city_mut(*nation, &mut workforces).set_population(
+                    nations.write(*nation, &mut workforces).set_population(
                         *unskilled,
                         *skilled,
                         *professionals,
@@ -94,17 +94,17 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
                 .expect("scenario production-capacity slot");
 
             let delta =
-                value.wrapping_sub(world.city::<Production>(*nation).production_orders[slot]);
-            world.city_mut::<Production>(*nation).production_accum[slot] =
-                world.city_mut::<Production>(*nation).production_accum[slot].wrapping_add(delta);
-            world.city_mut::<Production>(*nation).production_orders[slot] = *value;
+                value.wrapping_sub(world.nation::<Production>(*nation).production_orders[slot]);
+            world.nation_mut::<Production>(*nation).production_accum[slot] =
+                world.nation_mut::<Production>(*nation).production_accum[slot].wrapping_add(delta);
+            world.nation_mut::<Production>(*nation).production_orders[slot] = *value;
         }
         ScenarioInstruction::SetStockpile {
             nation,
             resource,
             value,
         } => {
-            let stockpile = world.city_mut::<Stockpile>(*nation).into_inner();
+            let stockpile = world.nation_mut::<Stockpile>(*nation).into_inner();
             stockpile[*resource] = *value;
             stockpile.verify_stocks();
         }
@@ -141,9 +141,9 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
             count,
         } => {
             world
-                .city_mut::<OutputCounts>(*nation)
+                .nation_mut::<OutputCounts>(*nation)
                 .ship_order_count_by_type[*kind] = world
-                .city_mut::<OutputCounts>(*nation)
+                .nation_mut::<OutputCounts>(*nation)
                 .ship_order_count_by_type[*kind]
                 .wrapping_add(*count as i16);
             for _ in 0..*count {

@@ -128,84 +128,39 @@ fn adjust_order(
     command: On<AdjustCityOrder>,
     turn: Res<TurnState>,
     nations: Res<NationEntities>,
-    mut treasuries: Query<&mut Treasury>,
-    eligible: Query<&DiplomacyEligible>,
-    credits: Query<&Credit>,
-    mut city_orders: Query<&mut CityOrders>,
-    mut production: Query<&mut Production>,
-    mut stockpiles: Query<&mut Stockpile>,
-    mut workforces: Query<&mut Workforce>,
+    mut cities: Query<CityEconomy>,
 ) {
-    let nation = turn.active_major_nation();
-    let _ = adjust_city_order(
-        nation,
-        command.order,
-        command.change,
-        &nations,
-        &mut treasuries,
-        &eligible,
-        &credits,
-        &mut city_orders,
-        &mut production,
-        &mut stockpiles,
-        &mut workforces,
-    );
+    let entity = nations
+        .nation(turn.active_major_nation())
+        .expect("player nation");
+    let mut city = cities.get_mut(entity).expect("player city");
+    let _ = city.adjust(command.order, command.change);
 }
 
 fn set_order(
     command: On<SetCityOrder>,
     turn: Res<TurnState>,
     nations: Res<NationEntities>,
-    mut treasuries: Query<&mut Treasury>,
-    eligible: Query<&DiplomacyEligible>,
-    credits: Query<&Credit>,
-    mut city_orders: Query<&mut CityOrders>,
-    mut production: Query<&mut Production>,
-    mut stockpiles: Query<&mut Stockpile>,
-    mut workforces: Query<&mut Workforce>,
+    mut cities: Query<CityEconomy>,
 ) {
-    let nation = turn.active_major_nation();
-    let _ = set_city_order_quantity(
-        nation,
-        command.order,
-        command.quantity,
-        &nations,
-        &mut treasuries,
-        &eligible,
-        &credits,
-        &mut city_orders,
-        &mut production,
-        &mut stockpiles,
-        &mut workforces,
-    );
+    let entity = nations
+        .nation(turn.active_major_nation())
+        .expect("player nation");
+    let mut city = cities.get_mut(entity).expect("player city");
+    let _ = city.set_quantity(command.order, command.quantity);
 }
 
 fn expand_facility(
     command: On<ExpandFacility>,
     turn: Res<TurnState>,
     nations: Res<NationEntities>,
-    mut treasuries: Query<&mut Treasury>,
-    eligible: Query<&DiplomacyEligible>,
-    credits: Query<&Credit>,
-    mut city_orders: Query<&mut CityOrders>,
-    mut production: Query<&mut Production>,
-    mut stockpiles: Query<&mut Stockpile>,
-    mut workforces: Query<&mut Workforce>,
+    mut cities: Query<CityEconomy>,
 ) {
-    let nation = turn.active_major_nation();
-    let _ = set_facility_expansion(
-        nation,
-        command.facility,
-        command.expand,
-        &nations,
-        &mut treasuries,
-        &eligible,
-        &credits,
-        &mut city_orders,
-        &mut production,
-        &mut stockpiles,
-        &mut workforces,
-    );
+    let entity = nations
+        .nation(turn.active_major_nation())
+        .expect("player nation");
+    let mut city = cities.get_mut(entity).expect("player city");
+    let _ = set_facility_expansion(command.facility, command.expand, &mut city);
 }
 
 fn upgrade_power_plant(

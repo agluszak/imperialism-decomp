@@ -9,16 +9,16 @@ use bevy::input_focus::FocusedInput;
 use bevy::prelude::{App, Children, Entity, Or, Query, Res, Resource, With, World};
 use imperialism_formats::{LegacySaveV62, RetailAssets};
 use imperialism_model::{
-    BattleReports, CityOrders, CityPhase, CivilianUnitId, Credit, DiplomacyEligible,
-    DiplomacyState, FleetRoster, GameSnapshot, Holdings, MajorNationId, MapMgr, MilitaryUnitId,
-    MissionObjective, MissionRoster, NationCapacities, NationEntities, NationId, Ocean, OrderLimit,
-    Owner, PendingActions, PendingWorkState, Production, ProvinceOwner, RetailCrtRng, RetailLcg,
-    ShipId, SimulationRng, Stockpile, TaskForceId, TechnologyState, TileId, TradeCommodity,
-    TradeLedger, TradeMarket, TransportAllocation, TransportNeeds, Treasury, TurnContinuation,
-    TurnState, Workforce,
+    BattleReports, CityOrders, CityPhase, CivilianUnitId, Credit, DiplomacyState, FleetRoster,
+    GameSnapshot, Holdings, MajorNationId, MapMgr, MilitaryUnitId, MissionObjective, MissionRoster,
+    NationCapacities, NationEntities, NationId, Ocean, OrderLimit, Owner, PendingActions,
+    PendingWorkState, Production, ProvinceOwner, RetailCrtRng, RetailLcg, ShipId, SimulationRng,
+    Stockpile, TaskForceId, TechnologyState, TileId, TradeCommodity, TradeLedger, TradeMarket,
+    TransportAllocation, TransportNeeds, Treasury, TurnContinuation, TurnState, Workforce,
 };
 use imperialism_simulation::{
-    CityOrderId, PlayerTradeOrder, SimulationPlugin, TransportRowStatus, TurnOptions, WorldAccess,
+    CityEconomyReadOnly, CityOrderId, PlayerTradeOrder, SimulationPlugin, TransportRowStatus,
+    TurnOptions, WorldAccess,
 };
 use std::sync::LazyLock;
 
@@ -393,11 +393,12 @@ pub fn player_trade_order(
 
 /// How much the city makes or trains.
 pub fn city_order_quantity(nation: MajorNationId, order: CityOrderId, world: &mut World) -> i16 {
-    world.access(
-        |nations: Res<NationEntities>, city_orders: Query<&CityOrders>| {
-            imperialism_simulation::city_order_quantity(nation, order, &nations, &city_orders)
-        },
-    )
+    let entity = world.resource::<NationEntities>().nation(nation).unwrap();
+    world
+        .query::<CityEconomyReadOnly>()
+        .get(world, entity)
+        .unwrap()
+        .quantity(order)
 }
 
 pub fn transport_row_status(
@@ -463,27 +464,10 @@ pub fn city_order_limit(
     order: CityOrderId,
     world: &mut World,
 ) -> OrderLimit {
-    world.access(
-        |nations: Res<NationEntities>,
-         treasuries: Query<&Treasury>,
-         eligible: Query<&DiplomacyEligible>,
-         credits: Query<&Credit>,
-         city_orders: Query<&CityOrders>,
-         production: Query<&Production>,
-         stockpiles: Query<&Stockpile>,
-         workforces: Query<&Workforce>| {
-            imperialism_simulation::city_order_limit(
-                nation,
-                order,
-                &nations,
-                &treasuries,
-                &eligible,
-                &credits,
-                &city_orders,
-                &production,
-                &stockpiles,
-                &workforces,
-            )
-        },
-    )
+    let entity = world.resource::<NationEntities>().nation(nation).unwrap();
+    world
+        .query::<CityEconomyReadOnly>()
+        .get(world, entity)
+        .unwrap()
+        .limit(order)
 }

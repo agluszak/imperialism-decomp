@@ -1,8 +1,7 @@
 #![cfg(test)]
 
 use super::*;
-use crate::city::production::api::adjust_city_order;
-use crate::city::production::pipeline::end_city_phase;
+use crate::city::production::pipeline::end_city_cycle;
 use crate::test_support::nation_records;
 use crate::*;
 use bevy_ecs::prelude::{Query, Res, World};
@@ -10,34 +9,18 @@ use imperialism_model::*;
 
 fn city_order_limit(nation: MajorNationId, order: CityOrderId, world: &mut World) -> OrderLimit {
     world.access(
-        |nations: Res<NationEntities>,
-         treasuries: Query<&Treasury>,
-         eligible: Query<&DiplomacyEligible>,
-         credits: Query<&Credit>,
-         city_orders: Query<&CityOrders>,
-         production: Query<&Production>,
-         stockpiles: Query<&Stockpile>,
-         workforces: Query<&Workforce>| {
-            crate::city::production::api::city_order_limit(
-                nation,
-                order,
-                &nations,
-                &treasuries,
-                &eligible,
-                &credits,
-                &city_orders,
-                &production,
-                &stockpiles,
-                &workforces,
-            )
+        |nations: Res<NationEntities>, cities: Query<CityEconomyReadOnly>| {
+            let city = nations.read(nation, &cities);
+            city.limit(order)
         },
     )
 }
 
 fn city_order_quantity(nation: MajorNationId, order: CityOrderId, world: &mut World) -> i16 {
     world.access(
-        |nations: Res<NationEntities>, city_orders: Query<&CityOrders>| {
-            crate::city::production::api::city_order_quantity(nation, order, &nations, &city_orders)
+        |nations: Res<NationEntities>, cities: Query<CityEconomyReadOnly>| {
+            let city = nations.read(nation, &cities);
+            city.quantity(order)
         },
     )
 }
@@ -49,27 +32,9 @@ fn set_city_order_quantity(
     world: &mut World,
 ) -> Result<(), OrderLimit> {
     world.access(
-        |nations: Res<NationEntities>,
-         mut treasuries: Query<&mut Treasury>,
-         eligible: Query<&DiplomacyEligible>,
-         credits: Query<&Credit>,
-         mut city_orders: Query<&mut CityOrders>,
-         mut production: Query<&mut Production>,
-         mut stockpiles: Query<&mut Stockpile>,
-         mut workforces: Query<&mut Workforce>| {
-            crate::city::production::api::set_city_order_quantity(
-                nation,
-                order,
-                quantity,
-                &nations,
-                &mut treasuries,
-                &eligible,
-                &credits,
-                &mut city_orders,
-                &mut production,
-                &mut stockpiles,
-                &mut workforces,
-            )
+        |nations: Res<NationEntities>, mut cities: Query<CityEconomy>| {
+            let mut city = cities.get_mut(nations.nation(nation).unwrap()).unwrap();
+            city.set_quantity(order, quantity)
         },
     )
 }
@@ -165,12 +130,12 @@ fn food_processing_rounds_odd_orders_up_and_spends_livestock_before_fish() {
     );
 
     {
-        let mut stockpile = world.city_mut::<Stockpile>(nation);
+        let mut stockpile = world.nation_mut::<Stockpile>(nation);
         stockpile[ResourceKind::Grain] = 10;
         stockpile[ResourceKind::Fruit] = 5;
         stockpile[ResourceKind::Fish] = 3;
         stockpile[ResourceKind::Livestock] = 1;
-        world.city_mut::<Workforce>(nation).strength = 10;
+        world.nation_mut::<Workforce>(nation).strength = 10;
     }
 
     assert_eq!(
@@ -251,53 +216,39 @@ fn transport_reserves_like_an_item_but_completes_only_once() {
         set_city_order_quantity(nation, transport, 3, game),
         Err(limit)
     );
-    let rejected = &game.city::<CityOrders>(nation).transport_capacity;
+    let rejected = &game.nation::<CityOrders>(nation).transport_capacity;
     assert_eq!(rejected.progress.limiting_constraint, limit.constraint);
     assert_eq!(rejected.requested_quantity, 0);
     assert_eq!(set_city_order_quantity(nation, transport, 2, game), Ok(()));
     assert_eq!(city_order_limit(nation, transport, game), limit);
     assert_eq!(
         game.access(
-            |nations: Res<NationEntities>,
-             mut treasuries: Query<&mut Treasury>,
-             eligible: Query<&DiplomacyEligible>,
-             credits: Query<&Credit>,
-             mut city_orders: Query<&mut CityOrders>,
-             mut production: Query<&mut Production>,
-             mut stockpiles: Query<&mut Stockpile>,
-             mut workforces: Query<&mut Workforce>| adjust_city_order(
-                nation,
-                transport,
-                -1,
-                &nations,
-                &mut treasuries,
-                &eligible,
-                &credits,
-                &mut city_orders,
-                &mut production,
-                &mut stockpiles,
-                &mut workforces
-            )
+            |nations: Res<NationEntities>, mut cities: Query<CityEconomy>| {
+                cities
+                    .get_mut(nations.nation(nation).unwrap())
+                    .unwrap()
+                    .adjust(transport, -1)
+            }
         ),
         Ok(())
     );
 
-    assert_eq!(game.city::<Workforce>(nation).strength, 2);
-    assert_eq!(game.city::<Production>(nation).production_accum[slot], 1);
+    assert_eq!(game.nation::<Workforce>(nation).strength, 2);
+    assert_eq!(game.nation::<Production>(nation).production_accum[slot], 1);
     let tracked = &game
-        .city::<CityOrders>(nation)
+        .nation::<CityOrders>(nation)
         .transport_capacity
         .tracking_by_resource;
     for input in [ResourceKind::Lumber, ResourceKind::Steel] {
-        assert_eq!(game.city::<Stockpile>(nation)[input], 1);
+        assert_eq!(game.nation::<Stockpile>(nation)[input], 1);
         assert_eq!(tracked[input], 1);
     }
 
-    end_city_phase(nation, game);
+    crate::city_transport_phase::run_city_step(nation, game, end_city_cycle());
 
     assert_eq!(game.nation::<NationCapacities>(nation).transport, 1);
-    assert_eq!(game.city::<Production>(nation).production_accum[slot], 2);
-    let completed = &game.city::<CityOrders>(nation).transport_capacity;
+    assert_eq!(game.nation::<Production>(nation).production_accum[slot], 2);
+    let completed = &game.nation::<CityOrders>(nation).transport_capacity;
     assert_eq!(completed.progress.quantity, 0);
     assert_eq!(completed.requested_quantity, 0);
     assert_eq!(completed.tracking_by_resource, ResourceTable::default());

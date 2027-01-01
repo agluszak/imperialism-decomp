@@ -38,34 +38,25 @@ pub fn settle_transported_items(
 ) {
     nations
         .write(nation, ledgers)
-        .settle_transported_items(&mut nations.city_mut(nation, stockpiles));
+        .settle_transported_items(&mut nations.write(nation, stockpiles));
 }
 
 /// Mirrors `TGreatPower::AddCreatedItems` at the city-and-transport phase
 /// boundary. Commodity targets remain available for the rest of the phase;
 /// only the city's settled stock changes here.
 pub fn add_created_items(
-    nation: MajorNationId,
-    nations: &NationEntities,
-    treasuries: &mut Query<&mut Treasury>,
-    needs: &Query<&TransportNeeds>,
-    stockpiles: &mut Query<&mut Stockpile>,
+    treasury: &mut Treasury,
+    needs: &TransportNeeds,
+    stockpile: &mut Stockpile,
 ) {
     // AddCreatedItems settles gems first and verifies stocks after each credit.
     for (resource, value) in ResourceKind::PRECIOUS_METALS.into_iter().rev() {
-        nations.write(nation, treasuries).0 +=
-            i32::from(nations.read(nation, needs).need_target_by_type[resource]) * value;
-        nations.city_mut(nation, stockpiles)[resource] = 0;
-        nations.city_mut(nation, stockpiles).verify_stocks();
+        treasury.0 += i32::from(needs.need_target_by_type[resource]) * value;
+        stockpile[resource] = 0;
+        stockpile.verify_stocks();
     }
-
     for resource in all_resources() {
-        nations
-            .city_mut(nation, stockpiles)
-            .wrapping_add_and_verify(
-                resource,
-                nations.read(nation, needs).need_target_by_type[resource],
-            );
+        stockpile.wrapping_add_and_verify(resource, needs.need_target_by_type[resource]);
     }
 }
 
@@ -85,7 +76,7 @@ pub fn direct_transport(
         requested,
         &mut nations.write(nation, capacities),
         &mut nations.write(nation, needs),
-        &mut nations.city_mut(nation, stockpiles),
+        &mut nations.write(nation, stockpiles),
     )
 }
 
@@ -182,7 +173,7 @@ pub fn transport_row_status(
     TransportRowStatus {
         allocated: allocation.total(&nations.read(nation, needs).need_target_by_type),
         available: allocation.total(&nations.read(nation, needs).need_current_by_type),
-        stock: allocation.total(nations.city(nation, stockpiles)),
+        stock: allocation.total(nations.read(nation, stockpiles)),
         requirement: transport_requirement(
             nation,
             allocation,
@@ -207,7 +198,7 @@ pub fn increase_rolling_stock(
     stockpiles: &mut Query<&mut Stockpile>,
 ) -> bool {
     nations
-        .city_mut(nation, stockpiles)
+        .write(nation, stockpiles)
         .increase_rolling_stock(&mut nations.write(nation, capacities))
 }
 
@@ -238,17 +229,17 @@ pub(crate) fn transport_requirement(
     city_phases: &Query<&CityPhase>,
 ) -> Option<i16> {
     let building = |slot| {
-        nations.city(nation, production).building_type(
+        nations.read(nation, production).building_type(
             slot,
             nations.read(nation, pending_actions),
             nations.read(nation, holdings).0.len(),
         )
     };
     let food = |resource| {
-        nations.city(nation, workforces).unreserved_need(
+        nations.read(nation, workforces).unreserved_need(
             resource,
-            nations.city(nation, city_orders),
-            nations.city(nation, city_phases),
+            nations.read(nation, city_orders),
+            nations.read(nation, city_phases),
         )
     };
     Some(match allocation {
@@ -428,7 +419,7 @@ mod tests {
             world.nation::<NationCapacities>(nation).reserved_transport,
             3
         );
-        assert_eq!(*world.city::<Stockpile>(nation), city_before);
+        assert_eq!(*world.nation::<Stockpile>(nation), city_before);
 
         world
             .nation_mut::<TransportNeeds>(nation)
@@ -480,33 +471,37 @@ mod tests {
              mut treasuries: Query<&mut Treasury>,
              needs: Query<&TransportNeeds>,
              mut stockpiles: Query<&mut Stockpile>| {
-                add_created_items(nation, &nations, &mut treasuries, &needs, &mut stockpiles)
+                add_created_items(
+                    &mut nations.write(nation, &mut treasuries),
+                    nations.read(nation, &needs),
+                    &mut nations.write(nation, &mut stockpiles),
+                )
             },
         );
 
         assert_eq!(world.nation::<Treasury>(nation).0, 3_300);
         assert_eq!(
-            world.city::<Stockpile>(MajorNationId::new(6))[ResourceKind::Cotton],
+            world.nation::<Stockpile>(MajorNationId::new(6))[ResourceKind::Cotton],
             2
         );
         assert_eq!(
-            world.city::<Stockpile>(MajorNationId::new(6))[ResourceKind::Food],
+            world.nation::<Stockpile>(MajorNationId::new(6))[ResourceKind::Food],
             10
         );
         assert_eq!(
-            world.city::<Stockpile>(MajorNationId::new(6))[ResourceKind::Fabric],
+            world.nation::<Stockpile>(MajorNationId::new(6))[ResourceKind::Fabric],
             6
         );
         assert_eq!(
-            world.city::<Stockpile>(MajorNationId::new(6))[ResourceKind::Steel],
+            world.nation::<Stockpile>(MajorNationId::new(6))[ResourceKind::Steel],
             0
         );
         assert_eq!(
-            world.city::<Stockpile>(MajorNationId::new(6))[ResourceKind::Gems],
+            world.nation::<Stockpile>(MajorNationId::new(6))[ResourceKind::Gems],
             3
         );
         assert_eq!(
-            world.city::<Stockpile>(MajorNationId::new(6))[ResourceKind::Gold],
+            world.nation::<Stockpile>(MajorNationId::new(6))[ResourceKind::Gold],
             4
         );
         assert_eq!(

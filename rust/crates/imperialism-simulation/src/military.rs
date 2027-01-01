@@ -39,18 +39,18 @@ pub(crate) fn military_power(
     workforces: &Query<&Workforce>,
     units: &FightingUnits,
 ) -> f32 {
-    let army = army_unit_power(nation.nation(), units) as f32;
+    let army = army_unit_power(nation.nation(), units);
 
     let reinforcement = {
-        let labor = i32::from(nations.city(nation, workforces).baseline_labor.low);
-        let budget = i32::from(nations.city(nation, workforces).strength).min(labor);
-        let arms = i32::from(nations.city(nation, stockpiles)[ResourceKind::Arms]);
-        budget
-            .min(arms)
-            .min((army_unit_power(nation.nation(), units) / 2).max(0)) as f32
+        let workforce = nations.read(nation, workforces);
+        let labor = i32::from(workforce.baseline_labor.low);
+        let budget = i32::from(workforce.strength).min(labor);
+        let arms = i32::from(nations.read(nation, stockpiles)[ResourceKind::Arms]);
+        budget.min(arms).min((army / 2).max(0)) as f32
     };
     let metalworks =
-        i32::from(nations.city(nation, production).production_orders[CityFacilitySlot::Metalworks]);
+        i32::from(nations.read(nation, production).production_orders[CityFacilitySlot::Metalworks]);
+    let army = army as f32;
     let production = metalworks.min((army * 0.25) as i32);
     army + reinforcement + production as f32
 }
@@ -64,9 +64,10 @@ pub(crate) fn naval_force(
     units: &FightingUnits,
     navy_state: &FightingShips,
 ) -> f32 {
+    let orders = &nations.read(nation, production).production_orders;
     let ship_production = technology.naval_production_capacity(
-        i32::from(nations.city(nation, production).production_orders[CityFacilitySlot::LumberMill]),
-        i32::from(nations.city(nation, production).production_orders[CityFacilitySlot::SteelMill]),
+        i32::from(orders[CityFacilitySlot::LumberMill]),
+        i32::from(orders[CityFacilitySlot::SteelMill]),
     );
     let navy = navy_arms(nation.nation(), navy_state) as f32;
     let production = ship_production.min(navy as i32) as f32;

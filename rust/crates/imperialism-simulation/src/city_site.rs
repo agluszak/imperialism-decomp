@@ -272,7 +272,9 @@ mod tests {
         };
         let kinds: Vec<_> = units.iter().map(|unit| unit.unit_type).collect();
         assert_eq!(kinds, expected_kinds);
-        let trader = world.city::<OutputCounts>(nation).ship_order_count_by_type[ShipType::Trader];
+        let trader = world
+            .nation::<OutputCounts>(nation)
+            .ship_order_count_by_type[ShipType::Trader];
         assert_eq!(trader, if count == 5 { 8 } else { 2 });
     }
 

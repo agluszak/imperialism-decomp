@@ -41,7 +41,7 @@ pub(crate) fn dispatch_pending_status_prompts(
     let university = match payload(UniversityExpansion) {
         Some(level @ (2 | 3)) => {
             nations
-                .city_mut(id, stockpiles)
+                .write(id, stockpiles)
                 .wrapping_add_and_verify(ResourceKind::Paper, 10);
             Some(TurnReward::UniversityExpansion { second: level == 3 })
         }
@@ -290,8 +290,8 @@ mod tests {
                 world.resource::<NewsState>().rewards,
                 [TurnReward::UniversityExpansion { second: level == 3 }]
             );
-            assert_eq!(world.city::<Stockpile>(player)[ResourceKind::Paper], 14);
-            assert_eq!(world.city::<Stockpile>(other)[ResourceKind::Paper], 4);
+            assert_eq!(world.nation::<Stockpile>(player)[ResourceKind::Paper], 14);
+            assert_eq!(world.nation::<Stockpile>(other)[ResourceKind::Paper], 4);
             for nation in [player, other] {
                 assert_eq!(
                     world.nation::<PendingActions>(nation).0[university],
@@ -300,7 +300,7 @@ mod tests {
             }
             dispatch_pending_status_prompts(world);
             assert!(world.resource::<NewsState>().rewards.is_empty());
-            assert_eq!(world.city::<Stockpile>(player)[ResourceKind::Paper], 14);
+            assert_eq!(world.nation::<Stockpile>(player)[ResourceKind::Paper], 14);
         }
     }
 
@@ -318,7 +318,7 @@ mod tests {
         assert_eq!(world.resource::<TurnState>().turn_cooldown_defer_counter, 1);
         assert!(world.resource::<NewsState>().rewards.is_empty());
         assert_eq!(
-            world.city::<Stockpile>(player)[ResourceKind::Paper],
+            world.nation::<Stockpile>(player)[ResourceKind::Paper],
             i16::MAX
         );
 
@@ -330,13 +330,13 @@ mod tests {
         assert_eq!(world.resource::<TurnState>().turn_cooldown_defer_counter, 0);
         assert!(world.resource::<NewsState>().rewards.is_empty());
         assert_eq!(
-            world.city::<Stockpile>(player)[ResourceKind::Paper],
+            world.nation::<Stockpile>(player)[ResourceKind::Paper],
             i16::MAX
         );
 
         world.nation_mut::<PendingActions>(player).0[university].queue_with_payload(3);
         dispatch_pending_status_prompts(world);
-        assert_eq!(world.city::<Stockpile>(player)[ResourceKind::Paper], 0);
+        assert_eq!(world.nation::<Stockpile>(player)[ResourceKind::Paper], 0);
         assert_eq!(*world.resource::<SimulationRng>(), rng);
     }
 

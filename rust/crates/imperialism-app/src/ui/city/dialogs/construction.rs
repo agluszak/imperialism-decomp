@@ -91,13 +91,7 @@ fn bind_construction_dialog(
     mut assets: RetailUiAssets,
     turn: Res<TurnState>,
     nations: Res<NationEntities>,
-    treasuries: Query<&Treasury>,
-    eligible: Query<&DiplomacyEligible>,
-    credits: Query<&Credit>,
-    city_orders: Query<&CityOrders>,
-    production: Query<&Production>,
-    stockpiles: Query<&Stockpile>,
-    workforces: Query<&Workforce>,
+    cities: Query<CityEconomyReadOnly>,
 ) {
     let scene = scenes.of(root);
     let controls = BuildingChangeControls {
@@ -116,15 +110,7 @@ fn bind_construction_dialog(
         root,
         dialog,
         controls,
-        &turn,
-        &nations,
-        &treasuries,
-        &eligible,
-        &credits,
-        &city_orders,
-        &production,
-        &stockpiles,
-        &workforces,
+        &nations.read(turn.active_major_nation(), &cities),
     );
 }
 
@@ -135,13 +121,7 @@ fn bind_expansion_dialog(
     mut assets: RetailUiAssets,
     turn: Res<TurnState>,
     nations: Res<NationEntities>,
-    treasuries: Query<&Treasury>,
-    eligible: Query<&DiplomacyEligible>,
-    credits: Query<&Credit>,
-    city_orders: Query<&CityOrders>,
-    production: Query<&Production>,
-    stockpiles: Query<&Stockpile>,
-    workforces: Query<&Workforce>,
+    cities: Query<CityEconomyReadOnly>,
 ) {
     let scene = scenes.of(root);
     let controls = BuildingChangeControls {
@@ -159,15 +139,7 @@ fn bind_expansion_dialog(
         root,
         dialog,
         controls,
-        &turn,
-        &nations,
-        &treasuries,
-        &eligible,
-        &credits,
-        &city_orders,
-        &production,
-        &stockpiles,
-        &workforces,
+        &nations.read(turn.active_major_nation(), &cities),
     );
 }
 
@@ -177,38 +149,18 @@ fn bind_building_change(
     root: Entity,
     dialog: BuildingChangeDialog,
     controls: BuildingChangeControls,
-    turn: &TurnState,
-    nations: &NationEntities,
-    treasuries: &Query<&Treasury>,
-    eligible: &Query<&DiplomacyEligible>,
-    credits: &Query<&Credit>,
-    city_orders: &Query<&CityOrders>,
-    production: &Query<&Production>,
-    stockpiles: &Query<&Stockpile>,
-    workforces: &Query<&Workforce>,
+    city: &CityEconomyReadOnlyItem<'_, '_>,
 ) {
-    let nation = MajorNationId::from_nation(turn.active_nation).expect("major nation");
     let slot = dialog.slot();
     let (level, capacity, can_reserve) = match dialog {
         BuildingChangeDialog::PowerPlant => (
             0,
             city_text(assets, 0x15),
-            can_afford_power_plant_upgrade(nation, nations, treasuries, credits),
+            can_afford_power_plant_upgrade(city.treasury, city.credit),
         ),
         BuildingChangeDialog::Construction(facility)
         | BuildingChangeDialog::Expansion(facility) => {
-            let expansion = facility_expansion(
-                nation,
-                facility,
-                nations,
-                treasuries,
-                eligible,
-                credits,
-                city_orders,
-                production,
-                stockpiles,
-                workforces,
-            );
+            let expansion = facility_expansion(facility, city);
             let expanding = matches!(dialog, BuildingChangeDialog::Expansion(_));
             (
                 if expanding { expansion.next_level } else { 0 },
@@ -330,7 +282,7 @@ mod tests {
     fn upgrading(app: &App) -> bool {
         let nation = app.world().resource::<TurnState>().active_major_nation();
         app.world()
-            .city::<Production>(nation)
+            .nation::<Production>(nation)
             .power_plant_upgrade_queued
     }
 
@@ -466,11 +418,11 @@ mod tests {
             app.world_mut().flush();
             assert!(app.world().get_entity(okay).is_err());
             let nation = app.world().resource::<TurnState>().active_major_nation();
-            let orders = app.world().city::<CityOrders>(nation);
+            let orders = app.world().nation::<CityOrders>(nation);
             assert_eq!(orders.expansions[facility].progress.quantity, reserved);
             for resource in [ResourceKind::Lumber, ResourceKind::Steel] {
                 assert_eq!(
-                    app.world().city::<Stockpile>(nation)[resource],
+                    app.world().nation::<Stockpile>(nation)[resource],
                     4 - reserved
                 );
             }

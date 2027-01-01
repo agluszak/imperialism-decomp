@@ -87,8 +87,8 @@ pub fn status_chart(
                 .read(id, ledgers)
                 .special_resource_trade_balance
                 .wrapping_mul(4),
-            Industry => nations.city(id, production).rolling_item_production_score,
-            Labor => i32::from(nations.city(id, workforces).available_labor()) * 4,
+            Industry => nations.read(id, production).rolling_item_production_score,
+            Labor => i32::from(nations.read(id, workforces).available_labor()) * 4,
             OverseasProfits => nations.read(id, aid).aid_allocation_total / 10,
             InternalTransport => i32::from(nations.read(id, capacities).transport) * 2,
         };

@@ -113,11 +113,10 @@ pub(crate) fn announce_later(
     unit: ProducedUnit,
     count: i16,
     turn: &TurnState,
-    nations: &NationEntities,
-    autos: &Query<&AutoGreatPowerState>,
+    auto: bool,
     pending: &mut PendingWorkState,
 ) {
-    if nations.get(nation, autos).is_some() {
+    if auto {
         return;
     }
     let entry = TurnSummary {

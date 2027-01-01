@@ -849,27 +849,22 @@ fn update_naval_capability(ship_type: ShipType, nation: MajorNationId, world: &m
         |mut technology: ResMut<TechnologyState>,
          nations: Res<NationEntities>,
          mut city_orders: Query<&mut CityOrders>| {
+            let orders = &mut nations.write(nation, &mut city_orders).into_inner().ships;
             if slot >= 6 {
                 let advanced = ShipOrderSlot::from_usize(slot);
-                let advanced_type = nations.city(nation, &city_orders).ships[advanced].ship_type;
+                let advanced_type = orders[advanced].ship_type;
                 if advanced_type != ShipType::NoShip {
                     let carried = ShipOrderSlot::from_usize(slot - 2);
-                    let displaced = nations.city(nation, &city_orders).ships[carried].ship_type;
+                    let displaced = orders[carried].ship_type;
                     technology.selected_ship_types_by_nation[nation][displaced] = false;
-                    nations.city_mut(nation, &mut city_orders).ships[carried].ship_type =
-                        advanced_type;
+                    orders[carried].ship_type = advanced_type;
                 }
             } else if ship_type == ShipType::Freighter {
-                let orders = &mut nations
-                    .city_mut(nation, &mut city_orders)
-                    .into_inner()
-                    .ships;
                 orders[ShipOrderSlot::MerchantEarlyPrimary].ship_type = ShipType::Paddlewheeler;
                 orders[ShipOrderSlot::MerchantEarlySecondary].ship_type = ShipType::Clipper;
                 orders[ShipOrderSlot::MerchantAdvancedSecondary].ship_type = ShipType::NoShip;
             }
-            nations.city_mut(nation, &mut city_orders).ships[ShipOrderSlot::from_usize(slot)]
-                .ship_type = ship_type;
+            orders[ShipOrderSlot::from_usize(slot)].ship_type = ship_type;
         },
     );
 
@@ -1000,11 +995,12 @@ fn activate_military_ability(
     let group = kind.tactical_category();
     technology.selected_capability_slots[nation][group] = kind;
     if let Some(category) = military_recruitment_category(group) {
-        let previous = nations.city(nation, city_orders).military_recruitment[category].unit_kind;
+        let mut orders = nations.write(nation, city_orders);
+        let previous = orders.military_recruitment[category].unit_kind;
         if previous != kind {
             technology.military_unit_ability_active_by_nation[nation][previous] = false;
         }
-        nations.city_mut(nation, city_orders).military_recruitment[category].unit_kind = kind;
+        orders.military_recruitment[category].unit_kind = kind;
     } else if nation_is_eligible_for_optional_phase(nation.nation(), nations, statuses) {
         upgrade_matching_category_units(
             nation, group, technology, nations, treasuries, eligible, credits, stockpiles, units,
@@ -1038,7 +1034,13 @@ fn upgrade_matching_category_units(
     for (_, _, owner, mut kind) in units.iter_mut().sort::<&Seniority>() {
         if owner.0 == nation.nation() && kind.tactical_category() == group {
             upgrade_military_unit(
-                nation, &mut kind, technology, nations, treasuries, eligible, credits, stockpiles,
+                nation,
+                &mut kind,
+                technology,
+                &mut nations.write(nation, treasuries),
+                nations.read(nation, eligible),
+                nations.read(nation, credits),
+                &mut nations.write(nation, stockpiles),
             );
         }
     }
@@ -1047,43 +1049,28 @@ fn upgrade_matching_category_units(
 /// Pay for the next kind of unit, unless the nation cannot afford it.
 pub(crate) fn upgrade_military_unit(
     nation: MajorNationId,
-    kind: &mut Mut<MilitaryUnitKind>,
+    kind: &mut MilitaryUnitKind,
     technology: &TechnologyState,
-    nations: &NationEntities,
-    treasuries: &mut Query<&mut Treasury>,
-    eligible: &Query<&DiplomacyEligible>,
-    credits: &Query<&Credit>,
-    stockpiles: &mut Query<&mut Stockpile>,
+    treasury: &mut Treasury,
+    eligible: &DiplomacyEligible,
+    credit: &Credit,
+    stockpile: &mut Stockpile,
 ) -> bool {
-    let Some(candidate) = upgrade_type(nation, **kind, technology) else {
+    let Some(candidate) = upgrade_type(nation, *kind, technology) else {
         return false;
     };
     let (arms_cost, cash_cost, fuel_cost) = upgrade_resource_costs(candidate);
 
-    if arms_cost > nations.city(nation, stockpiles)[ResourceKind::Arms] {
-        return false;
-    }
-    if fuel_cost > nations.city(nation, stockpiles)[ResourceKind::Fuel] {
-        return false;
-    }
-    let diplomacy_eligible = nations.read(nation, eligible).0;
-    let treasury = nations.read(nation, treasuries).0;
-    if diplomacy_eligible
-        && i32::from(cash_cost)
-            > nations
-                .read(nation, credits)
-                .available_diplomacy_budget(treasury)
+    if arms_cost > stockpile[ResourceKind::Arms]
+        || fuel_cost > stockpile[ResourceKind::Fuel]
+        || eligible.0 && i32::from(cash_cost) > credit.available_diplomacy_budget(treasury.0)
     {
         return false;
     }
-    nations
-        .city_mut(nation, stockpiles)
-        .wrapping_add_and_verify(ResourceKind::Arms, -arms_cost);
-    nations
-        .city_mut(nation, stockpiles)
-        .wrapping_add_and_verify(ResourceKind::Fuel, -fuel_cost);
-    nations.write(nation, treasuries).0 -= i32::from(cash_cost);
-    **kind = candidate;
+    stockpile.wrapping_add_and_verify(ResourceKind::Arms, -arms_cost);
+    stockpile.wrapping_add_and_verify(ResourceKind::Fuel, -fuel_cost);
+    treasury.0 -= i32::from(cash_cost);
+    *kind = candidate;
     true
 }
 
@@ -1111,7 +1098,7 @@ fn add_era_arms(
         return;
     }
     nations
-        .city_mut(nation, stockpiles)
+        .write(nation, stockpiles)
         .wrapping_add_and_verify(ResourceKind::Arms, era_offset * scale);
 }
 
@@ -1540,7 +1527,7 @@ mod tests {
                 "unexpected final selection for {ship_type:?}"
             );
         }
-        let orders = &world.city::<CityOrders>(nation).ships;
+        let orders = &world.nation::<CityOrders>(nation).ships;
         assert_eq!(
             orders[ShipOrderSlot::MerchantEarlyPrimary].ship_type,
             ShipType::Paddlewheeler
@@ -1632,7 +1619,7 @@ mod tests {
             },
         );
         assert_eq!(
-            world.city::<CityOrders>(nation).military_recruitment
+            world.nation::<CityOrders>(nation).military_recruitment
                 [MilitaryRecruitmentCategory::LightInfantry]
                 .unit_kind,
             MilitaryUnitKind::Sharpshooters

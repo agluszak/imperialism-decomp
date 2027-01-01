@@ -183,15 +183,11 @@ fn try_merchant_interception(
              output_counts: Query<&OutputCounts>,
              forces: Query<&FleetMembers>,
              ships: Query<(&ShipType, &JoinsOrder)>| {
-                let hold = nations
-                    .city(major, &output_counts)
-                    .average_allocation_weight_times_ten() as i16;
+                let counts = nations.read(major, &output_counts);
+                let hold = counts.average_allocation_weight_times_ten() as i16;
                 let cargo = if hold > 0 { amount / hold } else { hold };
                 let speed = deci_speed(forces.get(id).expect("the raider has ships"), &ships);
-                (base + count + active + speed
-                    - nations
-                        .city(major, &output_counts)
-                        .average_descriptor_weight_times_ten()
+                (base + count + active + speed - counts.average_descriptor_weight_times_ten()
                     + i32::from(cargo)
                     - 10) as i16
             },
@@ -299,7 +295,7 @@ fn intercept_deal(
              nations: Res<NationEntities>,
              mut output_counts: Query<&mut OutputCounts>| {
                 nations
-                    .city_mut(major, &mut output_counts)
+                    .write(major, &mut output_counts)
                     .allocate_random_resource_counts(deal.amount, &mut victims, &mut rng)
             },
         ) as i16
@@ -330,7 +326,7 @@ fn intercept_deal(
         }
         if captured && let Some(nation) = MajorNationId::from_nation(attacker) {
             let held = &mut world
-                .city_mut::<OutputCounts>(nation)
+                .nation_mut::<OutputCounts>(nation)
                 .into_inner()
                 .ship_order_count_by_type[ship];
             *held = held.wrapping_add(count);

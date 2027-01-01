@@ -30,30 +30,14 @@ struct CityItemOrderResult {
 
 fn set_item_order(world: &mut World, case: CityItemOrderCase) -> CityItemOrderResult {
     let result = world.access(
-        |nations: Res<NationEntities>,
-         mut treasuries: Query<&mut Treasury>,
-         eligible: Query<&DiplomacyEligible>,
-         credits: Query<&Credit>,
-         mut city_orders: Query<&mut CityOrders>,
-         mut production: Query<&mut Production>,
-         mut stockpiles: Query<&mut Stockpile>,
-         mut workforces: Query<&mut Workforce>| {
-            set_city_order_quantity(
-                case.nation,
-                CityOrderId::Item(case.output),
-                case.quantity,
-                &nations,
-                &mut treasuries,
-                &eligible,
-                &credits,
-                &mut city_orders,
-                &mut production,
-                &mut stockpiles,
-                &mut workforces,
-            )
+        |nations: Res<NationEntities>, mut cities: Query<CityEconomy>| {
+            cities
+                .get_mut(nations.nation(case.nation).unwrap())
+                .unwrap()
+                .set_quantity(CityOrderId::Item(case.output), case.quantity)
         },
     );
-    let order = &world.city::<CityOrders>(case.nation).items[case.output];
+    let order = &world.nation::<CityOrders>(case.nation).items[case.output];
     CityItemOrderResult {
         applied: u8::from(result.is_ok()),
         quantity: order.progress.quantity,
@@ -86,16 +70,11 @@ native!(power_plant_upgrade, |world, case: PowerPlantUpgradeCase| {
 native!(created_items_phase, |world, case: NationCase| {
     world.access(
         |nations: Res<NationEntities>,
-         mut treasuries: Query<&mut Treasury>,
-         needs: Query<&TransportNeeds>,
-         mut stockpiles: Query<&mut Stockpile>| {
-            add_created_items(
-                case.nation,
-                &nations,
-                &mut treasuries,
-                &needs,
-                &mut stockpiles,
-            )
+         mut cities: Query<(&mut Treasury, &TransportNeeds, &mut Stockpile)>| {
+            let (mut treasury, needs, mut stockpile) = cities
+                .get_mut(nations.nation(case.nation).unwrap())
+                .unwrap();
+            add_created_items(&mut treasury, needs, &mut stockpile);
         },
     );
 });

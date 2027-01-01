@@ -62,6 +62,37 @@ pub struct CityTasks {
     pub transport_requests: Vec<CityTransportRequest>,
 }
 
+impl CityTasks {
+    /// Retail `TTaskList::ProcessTasks` visits the live tail, including work
+    /// appended by a task that just finished. Return true to retire a task.
+    pub fn process(
+        &mut self,
+        mut execute: impl FnMut(
+            &mut CityTaskState,
+            &mut dyn FnMut(CityTaskState),
+            &mut Vec<CityTransportRequest>,
+        ) -> bool,
+    ) {
+        // Compact survivors behind the cursor so none are retried this pass.
+        let mut next = 0;
+        let mut kept = 0;
+        while next < self.tasks.len() {
+            let mut task = self.tasks[next];
+            next += 1;
+            let complete = execute(
+                &mut task,
+                &mut |child| self.tasks.push(child),
+                &mut self.transport_requests,
+            );
+            if !complete {
+                self.tasks[kept] = task;
+                kept += 1;
+            }
+        }
+        self.tasks.truncate(kept);
+    }
+}
+
 /// The industry of a city.
 #[derive(Clone, Component, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Production {
@@ -131,7 +162,7 @@ pub struct CityState {
     pub phase: CityPhase,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct CityTaskState {
     pub order_slot: i16,
     pub remaining_attempts: i16,
@@ -140,7 +171,7 @@ pub struct CityTaskState {
     pub operation: CityTaskOperation,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum CityTaskOperation {
     ProductionOrder,
     ShipConstruction {

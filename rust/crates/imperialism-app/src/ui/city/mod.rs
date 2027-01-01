@@ -112,25 +112,9 @@ impl Plugin for CityPlugin {
                 // A counter that appears or disappears changes its caption.
                 (
                     render_city_summary.run_if(city_summary_changed()),
-                    render_city_summary_help.run_if(
-                        resource_exists_and_changed::<TurnState>.or_eager(
-                            any_match_filter::<
-                                Or<(
-                                    Changed<Holdings>,
-                                    Changed<NationCapacities>,
-                                    Changed<TransportNeeds>,
-                                    Changed<PendingActions>,
-                                    Changed<CityOrders>,
-                                    Changed<Production>,
-                                    Changed<Stockpile>,
-                                    Changed<Workforce>,
-                                    Changed<CityPhase>,
-                                    Changed<CityCondition>,
-                                    Added<CitySummaryUi>,
-                                )>,
-                            >,
-                        ),
-                    ),
+                    render_city_summary_help.run_if(city_summary_changed().or_eager(
+                        any_match_filter::<Or<(Changed<TransportNeeds>, Changed<CityPhase>)>>,
+                    )),
                 )
                     .chain(),
                 render_city_hover.run_if(
@@ -249,6 +233,7 @@ impl Plugin for CityPlugin {
                     any_match_filter::<
                         Or<(
                             Changed<Treasury>,
+                            Changed<DiplomacyEligible>,
                             Changed<Credit>,
                             Changed<CityOrders>,
                             Changed<Production>,

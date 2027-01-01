@@ -1,571 +1,219 @@
 //! Resumption of retail `TCityTask` and `TShipBuildingTask` records.
 
-use crate::city::production::api::{
-    city_order_limit, city_order_quantity, set_city_order_quantity,
-};
-use crate::transport::direct_transport;
-use crate::*;
-use bevy_ecs::prelude::Query;
+use crate::city_economy::transport_directly;
+use crate::{CityEconomy, CityEconomyItem, CityOrderId, ship_order_costs};
+use bevy_ecs::prelude::{Entity, In, Query};
 use enum_map::Enum;
 use imperialism_model::*;
 
-/// Retail `TTaskList::ProcessTasks`, preserving list order and processing tasks
-/// appended by an incomplete parent during the same pass.
-pub(crate) fn process_city_tasks(
-    nation: MajorNationId,
-    nations: &NationEntities,
-    treasuries: &mut Query<&mut Treasury>,
-    eligible: &Query<&DiplomacyEligible>,
-    foreign_trade: &mut Query<&mut ForeignTradeState>,
-    capacities: &mut Query<&mut NationCapacities>,
-    needs: &mut Query<&mut TransportNeeds>,
-    credits: &Query<&Credit>,
-    city_orders: &mut Query<&mut CityOrders>,
-    city_tasks: &mut Query<&mut CityTasks>,
-    production: &mut Query<&mut Production>,
-    stockpiles: &mut Query<&mut Stockpile>,
-    workforces: &mut Query<&mut Workforce>,
+pub(crate) fn resume_city_tasks(
+    In(entity): In<Entity>,
+    mut cities: Query<(
+        CityEconomy,
+        &mut CityTasks,
+        &mut NationCapacities,
+        &mut TransportNeeds,
+        &mut ForeignTradeState,
+    )>,
 ) {
-    let mut tasks = std::mem::take(&mut nations.city_mut(nation, city_tasks).tasks);
-    let mut ordinal = 0;
-    while ordinal < tasks.len() {
-        let complete = match tasks[ordinal].operation {
-            CityTaskOperation::ProductionOrder => execute_city_production_task(
-                nation,
-                &mut tasks,
-                ordinal,
-                nations,
-                treasuries,
-                eligible,
-                foreign_trade,
-                capacities,
-                needs,
-                credits,
-                city_orders,
-                city_tasks,
-                production,
-                stockpiles,
-                workforces,
-            ),
-            CityTaskOperation::ShipConstruction { .. } => execute_ship_building_task(
-                nation,
-                &mut tasks,
-                ordinal,
-                nations,
-                &treasuries.as_readonly(),
-                eligible,
-                credits,
-                city_orders,
-                &production.as_readonly(),
-                stockpiles,
-                &workforces.as_readonly(),
-            ),
-        };
-        if complete {
-            tasks.remove(ordinal);
-        } else {
-            ordinal += 1;
-        }
-    }
-    nations.city_mut(nation, city_tasks).tasks = tasks;
-}
-
-fn execute_city_production_task(
-    nation: MajorNationId,
-    tasks: &mut Vec<CityTaskState>,
-    ordinal: usize,
-    nations: &NationEntities,
-    treasuries: &mut Query<&mut Treasury>,
-    eligible: &Query<&DiplomacyEligible>,
-    foreign_trade: &mut Query<&mut ForeignTradeState>,
-    capacities: &mut Query<&mut NationCapacities>,
-    needs: &mut Query<&mut TransportNeeds>,
-    credits: &Query<&Credit>,
-    city_orders: &mut Query<&mut CityOrders>,
-    city_tasks: &mut Query<&mut CityTasks>,
-    production: &mut Query<&mut Production>,
-    stockpiles: &mut Query<&mut Stockpile>,
-    workforces: &mut Query<&mut Workforce>,
-) -> bool {
-    let slot = tasks[ordinal].order_slot;
-    if (0..=6).contains(&slot) {
-        let resource = ResourceKind::from_index(slot as u8).expect("basic resource slot");
-        let transported = direct_transport(
-            nation,
-            resource,
-            tasks[ordinal].requested_amount,
-            nations,
-            capacities,
-            needs,
-            stockpiles,
-        );
-        tasks[ordinal].requested_amount -= transported;
-        tasks[ordinal].remaining_attempts -= 1;
-        return tasks[ordinal].requested_amount <= 0 || tasks[ordinal].remaining_attempts == 0;
-    }
-
-    let Some(order) = city_order_for_retail_slot(slot) else {
-        return true;
-    };
-    let requested = tasks[ordinal].requested_amount;
-    let mut limit = city_order_limit(
-        nation,
-        order,
-        nations,
-        &treasuries.as_readonly(),
-        eligible,
-        credits,
-        &city_orders.as_readonly(),
-        &production.as_readonly(),
-        &stockpiles.as_readonly(),
-        &workforces.as_readonly(),
-    );
-    let mut headroom =
-        limit.maximum - city_order_quantity(nation, order, nations, &city_orders.as_readonly());
-    if headroom < requested && limit.constraint == ProductionConstraint::Resources {
-        for (resource, amount) in city_order_sheet(
-            nation,
-            order,
-            requested,
-            nations,
-            &city_orders.as_readonly(),
-        ) {
-            direct_transport(
-                nation, resource, amount, nations, capacities, needs, stockpiles,
-            );
-        }
-        limit = city_order_limit(
-            nation,
-            order,
-            nations,
-            &treasuries.as_readonly(),
-            eligible,
-            credits,
-            &city_orders.as_readonly(),
-            &production.as_readonly(),
-            &stockpiles.as_readonly(),
-            &workforces.as_readonly(),
-        );
-        headroom =
-            limit.maximum - city_order_quantity(nation, order, nations, &city_orders.as_readonly());
-    }
-
-    if headroom >= requested {
-        let quantity =
-            city_order_quantity(nation, order, nations, &city_orders.as_readonly()) + requested;
-        assert_eq!(
-            set_city_order_quantity(
-                nation,
-                order,
-                quantity,
-                nations,
-                treasuries,
-                eligible,
-                credits,
-                city_orders,
-                production,
-                stockpiles,
-                workforces
-            ),
-            Ok(())
-        );
-        return true;
-    }
-
-    assert_eq!(
-        set_city_order_quantity(
-            nation,
-            order,
-            limit.maximum,
-            nations,
-            treasuries,
-            eligible,
-            credits,
-            city_orders,
-            production,
-            stockpiles,
-            workforces
-        ),
-        Ok(())
-    );
-    tasks[ordinal].requested_amount -= headroom;
-    match slot {
-        8..=12 => incomplete_material_task(
-            nation,
-            order,
-            tasks[ordinal].requested_amount,
-            nations,
-            foreign_trade,
-            &city_orders.as_readonly(),
-            city_tasks,
-        ),
-        13..=16 => incomplete_goods_task(
-            nation,
-            tasks,
-            ordinal,
-            order,
-            nations,
-            &treasuries.as_readonly(),
-            eligible,
-            credits,
-            &city_orders.as_readonly(),
-            &production.as_readonly(),
-            &stockpiles.as_readonly(),
-            &workforces.as_readonly(),
-        ),
-        23..=24 => incomplete_training_task(
-            nation,
-            tasks,
-            ordinal,
-            order,
-            nations,
-            &treasuries.as_readonly(),
-            eligible,
-            foreign_trade,
-            credits,
-            &city_orders.as_readonly(),
-            &production.as_readonly(),
-            &stockpiles.as_readonly(),
-            &workforces.as_readonly(),
-        ),
-        25..=28 | 34..=38 => queue_missing_materials(
-            nation,
-            tasks,
-            ordinal,
-            order,
-            nations,
-            &treasuries.as_readonly(),
-            eligible,
-            credits,
-            &city_orders.as_readonly(),
-            &production.as_readonly(),
-            &stockpiles.as_readonly(),
-            &workforces.as_readonly(),
-        ),
-        51 | 53..=59 => {
-            queue_missing_materials(
-                nation,
-                tasks,
-                ordinal,
-                order,
-                nations,
-                &treasuries.as_readonly(),
-                eligible,
-                credits,
-                &city_orders.as_readonly(),
-                &production.as_readonly(),
-                &stockpiles.as_readonly(),
-                &workforces.as_readonly(),
-            );
-            // Construction waits for materials without spending a retry.
-            return tasks[ordinal].remaining_attempts == 0;
-        }
-        _ => {}
-    }
-    tasks[ordinal].remaining_attempts -= 1;
-    tasks[ordinal].remaining_attempts == 0
-}
-
-fn incomplete_training_task(
-    nation: MajorNationId,
-    tasks: &mut Vec<CityTaskState>,
-    ordinal: usize,
-    order: CityOrderId,
-    nations: &NationEntities,
-    treasuries: &Query<&Treasury>,
-    eligible: &Query<&DiplomacyEligible>,
-    foreign_trade: &mut Query<&mut ForeignTradeState>,
-    credits: &Query<&Credit>,
-    city_orders: &Query<&CityOrders>,
-    production: &Query<&Production>,
-    stockpiles: &Query<&Stockpile>,
-    workforces: &Query<&Workforce>,
-) {
-    let limit = city_order_limit(
-        nation,
-        order,
-        nations,
-        treasuries,
-        eligible,
-        credits,
-        city_orders,
-        production,
-        stockpiles,
-        workforces,
-    );
-    if limit.constraint == ProductionConstraint::Resources {
-        let amount = if tasks[ordinal].order_slot == 23 {
-            tasks[ordinal].requested_amount
-        } else {
-            tasks[ordinal].requested_amount << 1
-        };
-        tasks.push(city_resource_task(ResourceKind::Paper, amount, 1));
-        tasks[ordinal].already_queued = true;
-    }
-    if limit.constraint == ProductionConstraint::Treasury {
-        nations.write(nation, foreign_trade).capability_flag_14 = 1;
-    }
-}
-
-fn queue_missing_materials(
-    nation: MajorNationId,
-    tasks: &mut Vec<CityTaskState>,
-    ordinal: usize,
-    order: CityOrderId,
-    nations: &NationEntities,
-    treasuries: &Query<&Treasury>,
-    eligible: &Query<&DiplomacyEligible>,
-    credits: &Query<&Credit>,
-    city_orders: &Query<&CityOrders>,
-    production: &Query<&Production>,
-    stockpiles: &Query<&Stockpile>,
-    workforces: &Query<&Workforce>,
-) {
-    let limit = city_order_limit(
-        nation,
-        order,
-        nations,
-        treasuries,
-        eligible,
-        credits,
-        city_orders,
-        production,
-        stockpiles,
-        workforces,
-    );
-    if limit.constraint != ProductionConstraint::Resources || tasks[ordinal].already_queued {
+    let (mut city, mut tasks, mut capacities, mut needs, mut trade) = cities
+        .get_mut(entity)
+        .expect("a great power has a capital economy");
+    if tasks.tasks.is_empty() {
         return;
     }
-    let requested = tasks[ordinal].requested_amount;
-    let mut queued = false;
-    for (resource, amount) in city_order_sheet(nation, order, requested, nations, city_orders) {
-        let deficit = amount - nations.city(nation, stockpiles)[resource];
+    tasks.process(|task, append, requests| {
+        if let CityTaskOperation::ShipConstruction {
+            ship_type,
+            waiting_for_order_advance,
+        } = task.operation
+        {
+            return build_ship(
+                &mut city,
+                task,
+                ship_type,
+                waiting_for_order_advance,
+                append,
+            );
+        }
+
+        let mut deliver = |resource, amount, stock: &mut Stockpile| {
+            transport_directly(resource, amount, &mut capacities, &mut needs, stock)
+        };
+        let slot = task.order_slot;
+        let requested = task.requested_amount;
+        if (0..=6).contains(&slot) {
+            let resource = ResourceKind::from_index(slot as u8).expect("basic resource slot");
+            task.requested_amount -= deliver(resource, requested, &mut city.stockpile);
+            task.remaining_attempts -= 1;
+            return task.requested_amount <= 0 || task.remaining_attempts == 0;
+        }
+
+        let Some(order) = city_order_for_retail_slot(slot) else {
+            return true;
+        };
+        let current = city.quantity(order);
+        let mut limit = city.limit(order);
+        if limit.maximum - current < requested
+            && limit.constraint == ProductionConstraint::Resources
+        {
+            for (resource, amount) in city_order_sheet(order, requested, &city.orders) {
+                deliver(resource, amount, &mut city.stockpile);
+            }
+            limit = city.limit(order);
+        }
+
+        let filled = requested.min(limit.maximum - current);
+        city.set_quantity(order, current + filled)
+            .expect("order within the current limit");
+        task.requested_amount -= filled;
+        if task.requested_amount == 0 {
+            return true;
+        }
+
+        // Reserving the partial order can change the limiting constraint.
+        match order {
+            CityOrderId::Item(_) if slot <= 12 => {
+                for (resource, amount) in
+                    city_order_sheet(order, task.requested_amount, &city.orders)
+                {
+                    if let Some(commodity) = TradeCommodity::from_resource(resource) {
+                        trade.purchase_priority[commodity] += amount;
+                    }
+                    requests.push(CityTransportRequest {
+                        resource,
+                        requested_amount: amount,
+                    });
+                }
+            }
+            CityOrderId::Training(level) => match city.limit(order).constraint {
+                // Training requests paper again even if an earlier attempt queued it.
+                ProductionConstraint::Resources => {
+                    let paper = task.requested_amount.wrapping_mul(level.paper_cost());
+                    append(CityTaskState {
+                        remaining_attempts: 1,
+                        ..resource_task(ResourceKind::Paper, paper)
+                    });
+                    task.already_queued = true;
+                }
+                ProductionConstraint::Treasury => trade.capability_flag_14 = 1,
+                _ => {}
+            },
+            CityOrderId::Expansion(_) | CityOrderId::TransportCapacity => {
+                queue_materials(&city, task, order, append);
+                // Construction waits for materials without spending a retry.
+                return task.remaining_attempts == 0;
+            }
+            _ if matches!(slot, 13..=16 | 25..=28 | 34..=38) => {
+                queue_materials(&city, task, order, append);
+            }
+            _ => {}
+        }
+        task.remaining_attempts -= 1;
+        task.remaining_attempts == 0
+    });
+}
+
+fn queue_materials(
+    city: &CityEconomyItem<'_, '_>,
+    task: &mut CityTaskState,
+    order: CityOrderId,
+    append: &mut dyn FnMut(CityTaskState),
+) {
+    if task.already_queued || city.limit(order).constraint != ProductionConstraint::Resources {
+        return;
+    }
+    for (resource, required) in city_order_sheet(order, task.requested_amount, &city.orders) {
+        // Finished goods request the full input. Recruits and construction
+        // take account of materials already in stock.
+        let deficit = match order {
+            CityOrderId::Item(_) => required,
+            _ => required - city.stockpile[resource],
+        };
         if deficit > 0 {
-            tasks.push(city_resource_task(
-                resource,
-                deficit,
-                if resource == ResourceKind::Horses {
-                    3
-                } else {
-                    4
-                },
-            ));
-            queued = true;
+            append(resource_task(resource, deficit));
+            task.already_queued = true;
         }
-    }
-    tasks[ordinal].already_queued = queued;
-}
-
-fn incomplete_material_task(
-    nation: MajorNationId,
-    order: CityOrderId,
-    requested: i16,
-    nations: &NationEntities,
-    foreign_trade: &mut Query<&mut ForeignTradeState>,
-    city_orders: &Query<&CityOrders>,
-    city_tasks: &mut Query<&mut CityTasks>,
-) {
-    for (resource, amount) in city_order_sheet(nation, order, requested, nations, city_orders) {
-        if let Some(commodity) = TradeCommodity::from_resource(resource) {
-            nations.write(nation, foreign_trade).purchase_priority[commodity] += amount;
-        }
-        nations
-            .city_mut(nation, city_tasks)
-            .transport_requests
-            .push(CityTransportRequest {
-                resource,
-                requested_amount: amount,
-            });
     }
 }
 
-fn incomplete_goods_task(
-    nation: MajorNationId,
-    tasks: &mut Vec<CityTaskState>,
-    ordinal: usize,
-    order: CityOrderId,
-    nations: &NationEntities,
-    treasuries: &Query<&Treasury>,
-    eligible: &Query<&DiplomacyEligible>,
-    credits: &Query<&Credit>,
-    city_orders: &Query<&CityOrders>,
-    production: &Query<&Production>,
-    stockpiles: &Query<&Stockpile>,
-    workforces: &Query<&Workforce>,
+fn build_ship(
+    city: &mut CityEconomyItem<'_, '_>,
+    task: &mut CityTaskState,
+    ship_type: ShipType,
+    waiting_for_order_advance: bool,
+    append: &mut dyn FnMut(CityTaskState),
+) -> bool {
+    let slot = ShipOrderSlot::MerchantEarlyPrimary;
+    let order = CityOrderId::Ship(slot);
+    if waiting_for_order_advance {
+        if city.orders.ships[slot].ship_type != ship_type {
+            return true;
+        }
+    } else if city.limit(order).maximum > city.quantity(order) {
+        if task.remaining_attempts < 0 {
+            task.remaining_attempts = 1;
+        }
+        task.operation = CityTaskOperation::ShipConstruction {
+            ship_type,
+            waiting_for_order_advance: true,
+        };
+    } else {
+        for (resource, required) in ship_order_costs(ship_type).iter() {
+            let mut deficit = required - city.orders.ships[slot].materials[resource];
+            if deficit > 0 {
+                let available = city.stockpile[resource].min(deficit);
+                if available > 0 {
+                    city.stockpile.wrapping_add_and_verify(resource, -available);
+                    city.orders.ships[slot].materials[resource] += available;
+                    deficit -= available;
+                }
+            }
+            if deficit > 0 && !task.already_queued {
+                append(resource_task(resource, deficit));
+            }
+        }
+        task.already_queued = true;
+    }
+    task.remaining_attempts += 1;
+    false
+}
+
+pub(crate) fn fulfill_transport_requests(
+    In(entity): In<Entity>,
+    mut cities: Query<(
+        &mut CityTasks,
+        &mut NationCapacities,
+        &mut TransportNeeds,
+        &mut Stockpile,
+    )>,
 ) {
-    let limit = city_order_limit(
-        nation,
-        order,
-        nations,
-        treasuries,
-        eligible,
-        credits,
-        city_orders,
-        production,
-        stockpiles,
-        workforces,
-    );
-    if limit.constraint != ProductionConstraint::Resources || tasks[ordinal].already_queued {
+    let (mut tasks, mut capacities, mut needs, mut stockpile) = cities
+        .get_mut(entity)
+        .expect("a great power has transport accounts");
+    if tasks.transport_requests.is_empty() {
         return;
     }
-    let (resource, amount) = city_order_sheet(
-        nation,
-        order,
-        tasks[ordinal].requested_amount,
-        nations,
-        city_orders,
-    )[0];
-    tasks.push(city_resource_task(
-        resource,
-        amount,
-        if resource == ResourceKind::Horses {
+    tasks.transport_requests.retain_mut(|request| {
+        request.requested_amount -= transport_directly(
+            request.resource,
+            request.requested_amount,
+            &mut capacities,
+            &mut needs,
+            &mut stockpile,
+        );
+        request.requested_amount > 0 && capacities.transport > capacities.reserved_transport
+    });
+}
+
+fn resource_task(resource: ResourceKind, amount: i16) -> CityTaskState {
+    CityTaskState {
+        order_slot: i16::from(resource.retail()),
+        remaining_attempts: if resource == ResourceKind::Horses {
             3
         } else {
             4
         },
-    ));
-    tasks[ordinal].already_queued = true;
-}
-
-fn execute_ship_building_task(
-    nation: MajorNationId,
-    tasks: &mut Vec<CityTaskState>,
-    ordinal: usize,
-    nations: &NationEntities,
-    treasuries: &Query<&Treasury>,
-    eligible: &Query<&DiplomacyEligible>,
-    credits: &Query<&Credit>,
-    city_orders: &mut Query<&mut CityOrders>,
-    production: &Query<&Production>,
-    stockpiles: &mut Query<&mut Stockpile>,
-    workforces: &Query<&Workforce>,
-) -> bool {
-    let CityTaskOperation::ShipConstruction {
-        ship_type,
-        waiting_for_order_advance,
-    } = tasks[ordinal].operation
-    else {
-        unreachable!()
-    };
-    let slot = ShipOrderSlot::MerchantEarlyPrimary;
-    let current_type = nations.city(nation, city_orders).ships[slot].ship_type;
-    if waiting_for_order_advance {
-        if current_type != ship_type {
-            return true;
-        }
-        tasks[ordinal].remaining_attempts += 1;
-        return false;
-    }
-
-    let can_make = city_order_limit(
-        nation,
-        CityOrderId::Ship(slot),
-        nations,
-        treasuries,
-        eligible,
-        credits,
-        &city_orders.as_readonly(),
-        production,
-        &stockpiles.as_readonly(),
-        workforces,
-    )
-    .maximum
-        > city_order_quantity(
-            nation,
-            CityOrderId::Ship(slot),
-            nations,
-            &city_orders.as_readonly(),
-        );
-    if can_make {
-        if tasks[ordinal].remaining_attempts < 0 {
-            tasks[ordinal].remaining_attempts = 1;
-        }
-        tasks[ordinal].remaining_attempts += 1;
-        tasks[ordinal].operation = CityTaskOperation::ShipConstruction {
-            ship_type,
-            waiting_for_order_advance: true,
-        };
-        return false;
-    }
-
-    let costs = ship_order_costs(ship_type);
-    let materials = nations.city(nation, city_orders).ships[slot].materials;
-    let mut deficits = Vec::new();
-    for (resource, required) in costs.iter() {
-        let mut deficit = required - materials[resource];
-        if deficit > 0 {
-            let available = nations.city(nation, stockpiles)[resource].min(deficit);
-            if available > 0 {
-                nations
-                    .city_mut(nation, stockpiles)
-                    .wrapping_add_and_verify(resource, -available);
-                nations.city_mut(nation, city_orders).ships[slot].materials[resource] += available;
-                deficit -= available;
-            }
-        }
-        if deficit > 0 {
-            deficits.push((resource, deficit));
-        }
-    }
-    if !tasks[ordinal].already_queued {
-        for (resource, deficit) in deficits {
-            tasks.push(city_resource_task(
-                resource,
-                deficit,
-                if resource == ResourceKind::Horses {
-                    3
-                } else {
-                    4
-                },
-            ));
-        }
-        tasks[ordinal].remaining_attempts += 1;
-        tasks[ordinal].already_queued = true;
-        return false;
-    }
-    tasks[ordinal].remaining_attempts += 1;
-    false
-}
-
-pub(crate) fn process_city_transport_requests(
-    nation: MajorNationId,
-    nations: &NationEntities,
-    capacities: &mut Query<&mut NationCapacities>,
-    needs: &mut Query<&mut TransportNeeds>,
-    city_tasks: &mut Query<&mut CityTasks>,
-    stockpiles: &mut Query<&mut Stockpile>,
-) {
-    let requests = std::mem::take(&mut nations.city_mut(nation, city_tasks).transport_requests);
-    let mut remaining = Vec::new();
-    for mut request in requests {
-        let transported = direct_transport(
-            nation,
-            request.resource,
-            request.requested_amount,
-            nations,
-            capacities,
-            needs,
-            stockpiles,
-        );
-        request.requested_amount -= transported;
-        if request.requested_amount > 0
-            && nations.read(nation, capacities).transport
-                > nations.read(nation, capacities).reserved_transport
-        {
-            remaining.push(request);
-        }
-    }
-    nations.city_mut(nation, city_tasks).transport_requests = remaining;
-}
-
-fn city_resource_task(
-    resource: ResourceKind,
-    amount: i16,
-    remaining_attempts: i16,
-) -> CityTaskState {
-    CityTaskState {
-        order_slot: i16::from(resource.retail()),
-        remaining_attempts,
         requested_amount: amount,
         already_queued: false,
         operation: CityTaskOperation::ProductionOrder,
@@ -593,78 +241,43 @@ fn city_order_for_retail_slot(slot: i16) -> Option<CityOrderId> {
 }
 
 fn city_order_sheet(
-    nation: MajorNationId,
     order: CityOrderId,
     quantity: i16,
-    nations: &NationEntities,
-    city_orders: &Query<&CityOrders>,
-) -> Vec<(ResourceKind, i16)> {
-    match order {
+    orders: &CityOrders,
+) -> impl Iterator<Item = (ResourceKind, i16)> + use<> {
+    let recruitment = |spec: RecruitmentOrderSpec| {
+        [Some(spec.primary), spec.secondary]
+            .map(|cost| cost.map(|cost| (cost.resource, cost.per_unit() * quantity)))
+    };
+    let inputs = match order {
         CityOrderId::Item(item) => item.inputs().sheet(quantity),
-        CityOrderId::Training(TrainingLevel::Medium) => vec![(ResourceKind::Paper, quantity)],
-        CityOrderId::Training(TrainingLevel::High) => vec![(ResourceKind::Paper, quantity * 2)],
-        CityOrderId::CivilianRecruit(kind) => {
-            recruitment_sheet(civilian_recruitment_spec(kind), quantity)
-        }
+        CityOrderId::Training(level) => [
+            Some((ResourceKind::Paper, quantity * level.paper_cost())),
+            None,
+        ],
+        CityOrderId::CivilianRecruit(kind) => recruitment(civilian_recruitment_spec(kind)),
         CityOrderId::MilitaryRecruit(category) => {
-            let kind = nations.city(nation, city_orders).military_recruitment[category].unit_kind;
-            recruitment_sheet(
-                military_recruitment_spec(kind).expect("recruitable military task"),
-                quantity,
-            )
+            let kind = orders.military_recruitment[category].unit_kind;
+            recruitment(military_recruitment_spec(kind).expect("recruitable military task"))
         }
         CityOrderId::Expansion(_) | CityOrderId::TransportCapacity => {
             ItemInputs::CONSTRUCTION.sheet(quantity)
         }
-        _ => Vec::new(),
-    }
-}
-
-fn recruitment_sheet(spec: RecruitmentOrderSpec, quantity: i16) -> Vec<(ResourceKind, i16)> {
-    let mut sheet = vec![(spec.primary.resource, spec.primary.per_unit() * quantity)];
-    if let Some(secondary) = spec.secondary {
-        sheet.push((secondary.resource, secondary.per_unit() * quantity));
-    }
-    sheet
+        _ => [None, None],
+    };
+    inputs.into_iter().flatten()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::game_state;
-    use bevy_ecs::prelude::{Res, World};
+    use crate::{StartGame, test_support::game_state};
+    use bevy_ecs::prelude::World;
 
-    fn process_city_tasks(nation: MajorNationId, world: &mut World) {
-        world.access(
-            |nations: Res<NationEntities>,
-             mut treasuries: Query<&mut Treasury>,
-             eligible: Query<&DiplomacyEligible>,
-             mut foreign_trade: Query<&mut ForeignTradeState>,
-             mut capacities: Query<&mut NationCapacities>,
-             mut needs: Query<&mut TransportNeeds>,
-             credits: Query<&Credit>,
-             mut city_orders: Query<&mut CityOrders>,
-             mut city_tasks: Query<&mut CityTasks>,
-             mut production: Query<&mut Production>,
-             mut stockpiles: Query<&mut Stockpile>,
-             mut workforces: Query<&mut Workforce>| {
-                super::process_city_tasks(
-                    nation,
-                    &nations,
-                    &mut treasuries,
-                    &eligible,
-                    &mut foreign_trade,
-                    &mut capacities,
-                    &mut needs,
-                    &credits,
-                    &mut city_orders,
-                    &mut city_tasks,
-                    &mut production,
-                    &mut stockpiles,
-                    &mut workforces,
-                )
-            },
-        )
+    fn start(game: GameSnapshot, nation: MajorNationId) -> (World, Entity) {
+        let world = game.start();
+        let entity = world.resource::<NationEntities>().nation(nation).unwrap();
+        (world, entity)
     }
 
     #[test]
@@ -679,21 +292,29 @@ mod tests {
             .city
             .tasks
             .tasks
-            .push(city_resource_task(ResourceKind::Iron, 4, 4));
+            .push(resource_task(ResourceKind::Iron, 4));
 
-        let world = &mut game.start();
-        process_city_tasks(nation, world);
-        assert_eq!(world.city::<Stockpile>(nation)[ResourceKind::Iron], 2);
-        assert_eq!(world.city::<CityTasks>(nation).tasks[0].requested_amount, 2);
+        let (mut world, entity) = start(game, nation);
+        world
+            .run_system_cached_with(resume_city_tasks, entity)
+            .unwrap();
         assert_eq!(
-            world.city::<CityTasks>(nation).tasks[0].remaining_attempts,
-            3
+            world.get::<Stockpile>(entity).unwrap()[ResourceKind::Iron],
+            2
         );
+        let task = world.get::<CityTasks>(entity).unwrap().tasks[0];
+        assert_eq!(task.requested_amount, 2);
+        assert_eq!(task.remaining_attempts, 3);
 
-        world.nation_mut::<NationCapacities>(nation).transport = 4;
-        process_city_tasks(nation, world);
-        assert!(world.city::<CityTasks>(nation).tasks.is_empty());
-        assert_eq!(world.city::<Stockpile>(nation)[ResourceKind::Iron], 4);
+        world.get_mut::<NationCapacities>(entity).unwrap().transport = 4;
+        world
+            .run_system_cached_with(resume_city_tasks, entity)
+            .unwrap();
+        assert!(world.get::<CityTasks>(entity).unwrap().tasks.is_empty());
+        assert_eq!(
+            world.get::<Stockpile>(entity).unwrap()[ResourceKind::Iron],
+            4
+        );
     }
 
     #[test]
@@ -718,20 +339,20 @@ mod tests {
                 operation: CityTaskOperation::ProductionOrder,
             });
 
-        let world = &mut game.start();
-        process_city_tasks(nation, world);
+        let (mut world, entity) = start(game, nation);
+        world
+            .run_system_cached_with(resume_city_tasks, entity)
+            .unwrap();
 
-        assert_eq!(world.city::<CityTasks>(nation).tasks.len(), 2);
-        assert!(world.city::<CityTasks>(nation).tasks[0].already_queued);
+        let tasks = &world.get::<CityTasks>(entity).unwrap().tasks;
+        assert_eq!(tasks.len(), 2);
+        assert!(tasks[0].already_queued);
         assert_eq!(
-            world.city::<CityTasks>(nation).tasks[1].order_slot,
+            tasks[1].order_slot,
             i16::from(ResourceKind::Fabric.retail())
         );
-        assert_eq!(world.city::<CityTasks>(nation).tasks[1].requested_amount, 2);
-        assert_eq!(
-            world.city::<CityTasks>(nation).tasks[1].remaining_attempts,
-            3
-        );
+        assert_eq!(tasks[1].requested_amount, 2);
+        assert_eq!(tasks[1].remaining_attempts, 3);
     }
 
     #[test]
@@ -749,17 +370,25 @@ mod tests {
             operation: CityTaskOperation::ProductionOrder,
         });
 
-        let world = &mut game.start();
-        process_city_tasks(nation, world);
+        let (mut world, entity) = start(game, nation);
+        world
+            .run_system_cached_with(resume_city_tasks, entity)
+            .unwrap();
 
-        let tasks = &world.city::<CityTasks>(nation).tasks;
+        let tasks = &world.get::<CityTasks>(entity).unwrap().tasks;
         assert_eq!(tasks[0].remaining_attempts, 1);
         assert!(tasks[0].already_queued);
         assert_eq!(
             &tasks[1..],
             &[
-                city_resource_task(ResourceKind::Lumber, 1, 3),
-                city_resource_task(ResourceKind::Steel, 2, 3),
+                CityTaskState {
+                    remaining_attempts: 3,
+                    ..resource_task(ResourceKind::Lumber, 1)
+                },
+                CityTaskState {
+                    remaining_attempts: 3,
+                    ..resource_task(ResourceKind::Steel, 2)
+                },
             ]
         );
     }
@@ -776,30 +405,92 @@ mod tests {
             requested_amount: 3,
         }];
 
-        let world = &mut game.start();
-        world.access(
-            |nations: Res<NationEntities>,
-             mut capacities: Query<&mut NationCapacities>,
-             mut needs: Query<&mut TransportNeeds>,
-             mut city_tasks: Query<&mut CityTasks>,
-             mut stockpiles: Query<&mut Stockpile>| {
-                process_city_transport_requests(
-                    nation,
-                    &nations,
-                    &mut capacities,
-                    &mut needs,
-                    &mut city_tasks,
-                    &mut stockpiles,
-                )
-            },
-        );
+        let (mut world, entity) = start(game, nation);
+        world
+            .run_system_cached_with(fulfill_transport_requests, entity)
+            .unwrap();
 
-        assert_eq!(world.city::<Stockpile>(nation)[ResourceKind::Coal], 1);
+        assert_eq!(
+            world.get::<Stockpile>(entity).unwrap()[ResourceKind::Coal],
+            1
+        );
         assert!(
             world
-                .city::<CityTasks>(nation)
+                .get::<CityTasks>(entity)
+                .unwrap()
                 .transport_requests
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn expired_parent_leaves_its_child_behind_older_survivors() {
+        let mut game = game_state();
+        let nation = MajorNationId::new(0);
+        let city = &mut game.nations.major_mut(nation).city;
+        city.production.production_accum[CityFacilitySlot::ClothingFactory] = 3;
+        let last_attempt = |resource| CityTaskState {
+            remaining_attempts: 1,
+            ..resource_task(resource, 1)
+        };
+        city.tasks.tasks = vec![
+            last_attempt(ResourceKind::Clothing),
+            resource_task(ResourceKind::Iron, 2),
+            last_attempt(ResourceKind::Oil),
+            resource_task(ResourceKind::Coal, 3),
+        ];
+        let (mut world, entity) = start(game, nation);
+        world
+            .run_system_cached_with(resume_city_tasks, entity)
+            .unwrap();
+
+        let tasks = &world.get::<CityTasks>(entity).unwrap().tasks;
+        let retried = |resource, amount| CityTaskState {
+            remaining_attempts: 3,
+            ..resource_task(resource, amount)
+        };
+        assert_eq!(
+            tasks.as_slice(),
+            &[
+                retried(ResourceKind::Iron, 2),
+                retried(ResourceKind::Coal, 3),
+                retried(ResourceKind::Fabric, 2),
+            ]
+        );
+    }
+
+    #[test]
+    fn earlier_unfilled_request_survives_when_later_request_exhausts_capacity() {
+        let mut game = game_state();
+        let nation = MajorNationId::new(0);
+        let power = game.nations.major_mut(nation);
+        power.economy.capacities.transport = 3;
+        power.economy.needs.need_current_by_type[ResourceKind::Iron] = 1;
+        power.economy.needs.need_current_by_type[ResourceKind::Coal] = 2;
+        power.city.tasks.transport_requests = vec![
+            CityTransportRequest {
+                resource: ResourceKind::Iron,
+                requested_amount: 3,
+            },
+            CityTransportRequest {
+                resource: ResourceKind::Coal,
+                requested_amount: 3,
+            },
+        ];
+
+        let (mut world, entity) = start(game, nation);
+        world
+            .run_system_cached_with(fulfill_transport_requests, entity)
+            .unwrap();
+        let stock = world.get::<Stockpile>(entity).unwrap();
+        assert_eq!(stock[ResourceKind::Iron], 1);
+        assert_eq!(stock[ResourceKind::Coal], 2);
+        assert_eq!(
+            world.get::<CityTasks>(entity).unwrap().transport_requests,
+            [CityTransportRequest {
+                resource: ResourceKind::Iron,
+                requested_amount: 2,
+            }]
         );
     }
 }

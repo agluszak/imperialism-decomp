@@ -63,7 +63,7 @@ pub fn trade_advice(
             workforces,
             city_phases,
         ),
-        warehouse: offer.commodity.supply(nations.city(buyer, stockpiles)),
+        warehouse: offer.commodity.supply(nations.read(buyer, stockpiles)),
         transport: offer
             .commodity
             .supply(&nations.read(buyer, needs).need_target_by_type),
@@ -112,7 +112,7 @@ pub fn trade_shortage(
         .map(|kind| i32::from(planned[kind]))
         .sum()
     } else {
-        i32::from(commodity.supply(nations.city(nation, stockpiles)))
+        i32::from(commodity.supply(nations.read(nation, stockpiles)))
             + i32::from(commodity.supply(planned))
     };
     supply < need
@@ -147,6 +147,10 @@ fn industrial_need(
         Food => {
             // Fish reservations satisfy livestock demand, but this trade
             // calculation excludes fish already in the warehouse.
+            let orders = nations.read(buyer, city_orders);
+            let phase = nations.read(buyer, city_phases);
+            let workforce = nations.read(buyer, workforces);
+            let stockpile = nations.read(buyer, stockpiles);
             let mut need = 0_i16;
             for kind in [
                 ResourceKind::Grain,
@@ -154,16 +158,10 @@ fn industrial_need(
                 ResourceKind::Livestock,
             ] {
                 need = need
-                    .wrapping_add(nations.city(buyer, workforces).unreserved_need(
-                        kind,
-                        nations.city(buyer, city_orders),
-                        nations.city(buyer, city_phases),
-                    ))
-                    .wrapping_sub(nations.city(buyer, stockpiles)[kind]);
+                    .wrapping_add(workforce.unreserved_need(kind, orders, phase))
+                    .wrapping_sub(stockpile[kind]);
             }
-            return need
-                .wrapping_sub(nations.city(buyer, stockpiles)[ResourceKind::Food])
-                .max(0);
+            return need.wrapping_sub(stockpile[ResourceKind::Food]).max(0);
         }
     };
     transport_requirement(
@@ -293,11 +291,11 @@ mod tests {
         assert_eq!(industrial_need(buyer, TradeCommodity::Food, world), 3);
         assert_eq!(
             world
-                .city::<Workforce>(buyer)
+                .nation::<Workforce>(buyer)
                 .predicted_need(ResourceKind::Grain),
             99
         );
-        world.city_mut::<Stockpile>(buyer)[ResourceKind::Grain] = 4;
+        world.nation_mut::<Stockpile>(buyer)[ResourceKind::Grain] = 4;
         assert_eq!(industrial_need(buyer, TradeCommodity::Food, world), 0);
     }
 
@@ -382,7 +380,7 @@ mod tests {
             (3, 5, 7)
         );
         assert!(!advice.needs_goods());
-        world.city_mut::<Production>(buyer).production_orders[CityFacilitySlot::TextileMill] = 8;
+        world.nation_mut::<Production>(buyer).production_orders[CityFacilitySlot::TextileMill] = 8;
         assert!(trade_advice(wool, world).needs_goods());
         world
             .nation_mut::<TradeLedger>(buyer)

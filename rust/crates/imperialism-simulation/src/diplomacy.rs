@@ -788,6 +788,7 @@ fn diplomacy_industry_score(
     nations: &NationEntities,
     production: &Query<&Production>,
 ) -> i32 {
+    let orders = &nations.read(nation, production).production_orders;
     4 + [
         CityFacilitySlot::TextileMill,
         CityFacilitySlot::ClothingFactory,
@@ -798,7 +799,7 @@ fn diplomacy_industry_score(
         CityFacilitySlot::OilRefinery,
     ]
     .into_iter()
-    .map(|slot| i32::from(nations.city(nation, production).production_orders[slot]))
+    .map(|slot| i32::from(orders[slot]))
     .sum::<i32>()
 }
 

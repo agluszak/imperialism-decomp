@@ -21,8 +21,10 @@ pub fn generate_game_score(
     units: &FightingUnits,
     navy_state: &FightingShips,
 ) -> GameScore {
-    let labor = i32::from(nations.city(nation, workforces).baseline_labor.strength());
-    let transport = i32::from(nations.read(nation, capacities).transport);
+    let labor = i32::from(nations.read(nation, workforces).baseline_labor.strength());
+    let capacities = nations.read(nation, capacities);
+    let transport = i32::from(capacities.transport);
+    let orders = &nations.read(nation, production).production_orders;
     let industry = [
         CityFacilitySlot::TextileMill,
         CityFacilitySlot::ClothingFactory,
@@ -32,7 +34,7 @@ pub fn generate_game_score(
         CityFacilitySlot::FurnitureFactory,
     ]
     .iter()
-    .map(|&slot| i32::from(nations.city(nation, production).production_orders[slot]))
+    .map(|&slot| i32::from(orders[slot]))
     .sum();
     let mut provinces = nations.read(nation, holdings).0.len() as i32;
     for minor in MinorNationId::all() {
@@ -60,7 +62,7 @@ pub fn generate_game_score(
     } else {
         relation_sum / relation_count
     };
-    let merchant_marine = i32::from(nations.read(nation, capacities).trade_offer);
+    let merchant_marine = i32::from(capacities.trade_offer);
     let year = (100 - turn.economic_turn / 4) * 10;
     let subtotal = labor
         + transport

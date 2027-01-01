@@ -57,7 +57,7 @@ pub fn city_advice(
         _ => return None,
     };
     let score = |id: MajorNationId| {
-        let orders = &nations.city(id, production).production_orders;
+        let orders = &nations.read(id, production).production_orders;
         i32::from(match gap {
             Transport => nations.read(id, capacities).transport,
             Army => return army_unit_power(id.nation(), units),
@@ -65,7 +65,7 @@ pub fn city_advice(
             MerchantFleet => nations.read(id, capacities).trade_offer,
             Navy => return navy_arms(id.nation(), navy),
             Steel => orders[CityFacilitySlot::SteelMill],
-            Labor => nations.city(id, workforces).available_labor(),
+            Labor => nations.read(id, workforces).available_labor(),
             Lumber => orders[CityFacilitySlot::LumberMill],
             Refining | MissingRefinery | OilDrilling => orders[CityFacilitySlot::OilRefinery],
         })
@@ -213,9 +213,8 @@ fn check_other_turn_start_warnings(
         navy,
     );
 
-    if nations.city(player, conditions).food_substitution_count != 0
-        && nations.city(player, conditions).starvation_population_loss == 0
-    {
+    let condition = nations.read(player, conditions);
+    if condition.food_substitution_count != 0 && condition.starvation_population_loss == 0 {
         messages.push(TurnAdvice::FoodSubstitution);
         count += 1;
     }

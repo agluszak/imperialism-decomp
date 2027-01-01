@@ -382,12 +382,13 @@ fn council_comparative_power(
             }
         }
         rows[nation].relations = relation_sum / relation_count.max(1);
+        let orders = nations.read(nation, city_orders);
         rows[nation].commodity = ManufacturedItem::ALL[4..]
             .iter()
-            .map(|&item| nations.city(nation, city_orders).items[item].accumulated_value)
+            .map(|&item| orders.items[item].accumulated_value)
             .sum();
         territory[nation] = nations.read(nation, holdings).0.len() as i32;
-        technology[nation] = i32::from(nations.city(nation, workforces).count);
+        technology[nation] = i32::from(nations.read(nation, workforces).count);
         maxima.military = maxima.military.max(rows[nation].military);
         maxima.relations = maxima.relations.max(rows[nation].relations);
         maxima.territory = maxima.territory.max(territory[nation]);

@@ -127,14 +127,20 @@ fn plan_railheads(
     provinces: Res<ProvinceEntities>,
     development: Query<&Development>,
     nations: Res<NationEntities>,
-    mut ministers: Query<(&mut InteriorCivilianState, &TransportNeeds)>,
-    mut cities: Query<(&CityOrders, &CityPhase, &mut Workforce)>,
+    mut powers: Query<(
+        &mut InteriorCivilianState,
+        &TransportNeeds,
+        &CityOrders,
+        &CityPhase,
+        &mut Workforce,
+    )>,
     rosters: Res<CivilianRosters>,
     mut civilians: CivilianPlaces,
     mut work: CivilianWork,
 ) -> Option<(MajorNationId, Entity)> {
     let nation = routes.nation;
-    let (mut minister, needs) = ministers.get_mut(nations.nation(nation).unwrap()).unwrap();
+    let (mut minister, needs, orders, phase, mut workforce) =
+        powers.get_mut(nations.nation(nation).unwrap()).unwrap();
     seek_resources(
         nation,
         &routes.owned_tiles,
@@ -146,7 +152,6 @@ fn plan_railheads(
     if minister.railhead_target.is_none() {
         minister.railhead_target = routes.lost_town;
     }
-    let (orders, phase, mut workforce) = cities.get_mut(nations.capital(nation).unwrap()).unwrap();
     while let Some(resource) = minister.next_railhead_resource() {
         let mut best = -1;
         for &tile in &routes.owned_tiles {
@@ -1174,11 +1179,17 @@ mod tests {
                           provinces: Res<ProvinceEntities>,
                           development: Query<&Development>,
                           nations: Res<NationEntities>,
-                          powers: Query<(&InteriorCivilianState, &TransportNeeds)>,
-                          mut cities: Query<(&CityOrders, &CityPhase, &mut Workforce)>| {
-                        let (yields, adjacent) = projected_town_yield(nation, tile, &map, &provinces, &development);
-                        let (minister, needs) = nations.read(nation, &powers);
-                        let (orders, phase, mut workforce) = cities.get_mut(nations.capital(nation).unwrap()).unwrap();
+                          mut powers: Query<(
+                        &InteriorCivilianState,
+                        &TransportNeeds,
+                        &CityOrders,
+                        &CityPhase,
+                        &mut Workforce,
+                    )>| {
+                        let (yields, adjacent) =
+                            projected_town_yield(nation, tile, &map, &provinces, &development);
+                        let (minister, needs, orders, phase, mut workforce) =
+                            powers.get_mut(nations.nation(nation).unwrap()).unwrap();
                         evaluate_resources(
                             &yields,
                             adjacent,

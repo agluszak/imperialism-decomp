@@ -166,41 +166,46 @@ fn city_building_click_action(
     Some(CityBuildingClick::Production)
 }
 
-pub(in crate::ui::city) fn city_building_click(
-    nation: MajorNationId,
-    slot: CityFacilitySlot,
-    technology: &TechnologyState,
-    nations: &NationEntities,
-    holdings: &Query<&Holdings>,
-    production: &Query<&Production>,
-    pending_actions: &Query<&PendingActions>,
-) -> Option<CityBuildingClick> {
-    city_building_click_action(
-        slot,
-        nations.city(nation, production).building_type(
-            slot,
-            nations.read(nation, pending_actions),
-            nations.read(nation, holdings).0.len(),
-        ),
-        technology.researched(nation, Technology::OilDrilling),
-    )
+#[derive(bevy::ecs::query::QueryData)]
+pub(super) struct CityBuildings {
+    holdings: &'static Holdings,
+    production: &'static Production,
+    pending_actions: &'static PendingActions,
+    orders: &'static CityOrders,
 }
 
-pub(in crate::ui::city) fn city_building_level(
-    nation: MajorNationId,
-    slot: CityFacilitySlot,
-    technology: &TechnologyState,
-    nations: &NationEntities,
-    holdings: &Query<&Holdings>,
-    production: &Query<&Production>,
-    pending_actions: &Query<&PendingActions>,
-) -> i16 {
-    nations.city(nation, production).next_building_type(
-        slot,
-        nations.read(nation, pending_actions),
-        nations.read(nation, holdings).0.len(),
-        technology.researched(nation, Technology::AdvancedIronWorking),
-    )
+impl CityBuildingsItem<'_, '_> {
+    fn capacity(&self, slot: CityFacilitySlot) -> i16 {
+        self.production
+            .building_type(slot, self.pending_actions, self.holdings.0.len())
+    }
+
+    pub(super) fn click(
+        &self,
+        nation: MajorNationId,
+        slot: CityFacilitySlot,
+        technology: &TechnologyState,
+    ) -> Option<CityBuildingClick> {
+        city_building_click_action(
+            slot,
+            self.capacity(slot),
+            technology.researched(nation, Technology::OilDrilling),
+        )
+    }
+
+    fn level(
+        &self,
+        nation: MajorNationId,
+        slot: CityFacilitySlot,
+        technology: &TechnologyState,
+    ) -> i16 {
+        self.production.next_building_type(
+            slot,
+            self.pending_actions,
+            self.holdings.0.len(),
+            technology.researched(nation, Technology::AdvancedIronWorking),
+        )
+    }
 }
 
 pub(in crate::ui::city) fn city_is_expanding(orders: &CityOrders, slot: CityFacilitySlot) -> bool {
@@ -246,10 +251,7 @@ fn bind_city_screen(
     turn: Res<TurnState>,
     technology: Res<TechnologyState>,
     nations: Res<NationEntities>,
-    _statuses: Query<&CountryStatus>,
-    holdings: Query<&Holdings>,
-    production: Query<&Production>,
-    pending_actions: Query<&PendingActions>,
+    cities: Query<CityBuildings>,
 ) {
     let scene = scenes.of(root);
     bind_management_nav(
@@ -282,10 +284,7 @@ fn bind_city_screen(
         nation,
         &mut assets,
         &technology,
-        &nations,
-        &holdings,
-        &production,
-        &pending_actions,
+        &nations.read(nation, &cities),
     );
     commands.entity(main).insert((
         CityCanvas {
@@ -333,15 +332,7 @@ fn bind_city_summary_values(
 pub(super) fn render_city_summary_help(
     turn: Res<TurnState>,
     nations: Res<NationEntities>,
-    holdings: Query<&Holdings>,
-    capacities: Query<&NationCapacities>,
-    needs: Query<&TransportNeeds>,
-    pending_actions: Query<&PendingActions>,
-    city_orders: Query<&CityOrders>,
-    production: Query<&Production>,
-    stockpiles: Query<&Stockpile>,
-    workforces: Query<&Workforce>,
-    city_phases: Query<&CityPhase>,
+    cities: Query<(&TransportNeeds, &CityOrders, &Workforce, &CityPhase)>,
     summary: Single<Ref<CitySummaryUi>>,
     assets: Res<RetailAssetsResource>,
     mut sources: Query<(Ref<Visibility>, &mut HoverHelpText)>,
@@ -371,7 +362,7 @@ pub(super) fn render_city_summary_help(
         }
     }
 
-    let nation = turn.active_major_nation();
+    let (needs, orders, workforce, phase) = nations.read(turn.active_major_nation(), &cities);
     let template = assets.get_string(0x2734, 0x1e);
     for &(resource, placard) in &summary.needs {
         let allocation = match resource {
@@ -380,29 +371,16 @@ pub(super) fn render_city_summary_help(
             ResourceKind::Livestock => TransportAllocation::FishAndLivestock,
             _ => continue,
         };
-        let status = transport_row_status(
-            nation,
-            allocation,
-            &nations,
-            &holdings,
-            &capacities,
-            &needs,
-            &pending_actions,
-            &city_orders,
-            &production,
-            &stockpiles,
-            &workforces,
-            &city_phases,
-        );
+        let allocated = allocation.total(&needs.need_target_by_type);
+        let needed = workforce.unreserved_need(resource, orders, phase);
         let name = if resource == ResourceKind::Livestock {
             assets.get_string(0x2734, 0x1f)
         } else {
             assets.string(resource.name_string())
         };
-        let needed = status.requirement.expect("food transport requirement");
         let text = assets.fill_brackets(
             &template,
-            &[&name, &needed.to_string(), &status.allocated.to_string()],
+            &[&name, &needed.to_string(), &allocated.to_string()],
         );
         let (_, mut help) = sources.get_mut(placard).expect("bound food placard");
         help.set_if_neq(HoverHelpText(text));
@@ -415,25 +393,14 @@ fn spawn_city_buildings(
     nation: MajorNationId,
     assets: &mut RetailUiAssets,
     technology: &TechnologyState,
-    nations: &NationEntities,
-    holdings: &Query<&Holdings>,
-    production: &Query<&Production>,
-    pending_actions: &Query<&PendingActions>,
+    city: &CityBuildingsItem<'_, '_>,
 ) -> Vec<Building> {
     // Capacity changes are committed at turn resolution. Only the construction
     // and activity indicators can change while this screen is open.
     let mut buildings = Vec::with_capacity(CITY_BUILDINGS.len());
     let mut levels = ProductionTable::default();
     for (draw_order, visual) in CITY_BUILDINGS.iter().enumerate() {
-        let level = city_building_level(
-            nation,
-            visual.slot,
-            technology,
-            nations,
-            holdings,
-            production,
-            pending_actions,
-        );
+        let level = city.level(nation, visual.slot, technology);
         levels[visual.slot] = level;
         let mask_picture = visual.slot.city_hit_mask_picture(level);
         let indexed = assets.indexed_picture(mask_picture);
@@ -638,10 +605,7 @@ pub(super) fn city_summary_changed() -> impl SystemCondition<()> {
 pub(super) fn render_city_summary(
     turn: Res<TurnState>,
     nations: Res<NationEntities>,
-    city_orders: Query<&CityOrders>,
-    production: Query<&Production>,
-    workforces: Query<&Workforce>,
-    conditions: Query<&CityCondition>,
+    cities: Query<(&CityOrders, &Production, &Workforce, &CityCondition)>,
     summary: Single<&CitySummaryUi>,
     mut placards: Query<(&Node, &mut Visibility, &PlacardParts)>,
     mut labels: Query<(&mut Node, &mut Text), Without<PlacardParts>>,
@@ -665,48 +629,20 @@ pub(super) fn render_city_summary(
         }
     };
 
-    let labor = nations
-        .city(turn.active_major_nation(), &workforces)
-        .baseline_labor();
+    let (orders, production, workforce, condition) =
+        nations.read(turn.active_major_nation(), &cities);
+    let labor = workforce.baseline_labor();
     show(summary.labor[0], labor.low);
     show(summary.labor[1], labor.medium);
     show(summary.labor[2], labor.high);
-    show(
-        summary.population,
-        nations
-            .city(turn.active_major_nation(), &workforces)
-            .strength(),
-    );
-    show(
-        summary.power,
-        nations
-            .city(turn.active_major_nation(), &production)
-            .power_available,
-    );
-    show(
-        summary.sick,
-        nations
-            .city(turn.active_major_nation(), &conditions)
-            .food_substitution_count,
-    );
-    show(
-        summary.dead,
-        nations
-            .city(turn.active_major_nation(), &conditions)
-            .starvation_population_loss,
-    );
+    show(summary.population, workforce.strength());
+    show(summary.power, production.power_available);
+    show(summary.sick, condition.food_substitution_count);
+    show(summary.dead, condition.starvation_population_loss);
     for &(resource, placard) in &summary.needs {
         show(
             placard,
-            nations
-                .city(turn.active_major_nation(), &workforces)
-                .predicted_need_after_refresh(
-                    resource,
-                    nations
-                        .city(turn.active_major_nation(), &city_orders)
-                        .population_growth
-                        .quantity,
-                ),
+            workforce.predicted_need_after_refresh(resource, orders.population_growth.quantity),
         );
     }
 }
@@ -716,11 +652,7 @@ fn city_building_help(
     nation: MajorNationId,
     slot: CityFacilitySlot,
     technology: &TechnologyState,
-    nations: &NationEntities,
-    holdings: &Query<&Holdings>,
-    city_orders: &Query<&CityOrders>,
-    production: &Query<&Production>,
-    pending_actions: &Query<&PendingActions>,
+    city: &CityBuildingsItem<'_, '_>,
 ) -> String {
     let name = assets.string(slot.name_string());
     if !slot.is_capacity_center() {
@@ -728,40 +660,23 @@ fn city_building_help(
     }
 
     let expanding = if slot == CityFacilitySlot::PowerPlant {
-        nations.city(nation, production).power_plant_upgrade_queued
+        city.production.power_plant_upgrade_queued
     } else {
-        city_is_expanding(nations.city(nation, city_orders), slot)
+        city_is_expanding(city.orders, slot)
     };
-    if city_building_level(
-        nation,
-        slot,
-        technology,
-        nations,
-        holdings,
-        production,
-        pending_actions,
-    ) == 0
-    {
+    if city.level(nation, slot, technology) == 0 {
         let template = assets.get_string(0x2734, if expanding { 0x19 } else { 0x1a });
         return assets.fill_brackets(&template, &[&name]);
     }
     if slot == CityFacilitySlot::PowerPlant {
-        let production = nations
-            .city(nation, city_orders)
-            .power_plant
-            .progress
-            .quantity;
+        let production = city.orders.power_plant.progress.quantity;
         return assets.fill_brackets(
             &assets.get_string(0x2734, 0x1d),
             &[&name, &production.to_string()],
         );
     }
-    let capacity = nations.city(nation, production).building_type(
-        slot,
-        nations.read(nation, pending_actions),
-        nations.read(nation, holdings).0.len(),
-    );
-    let production = capacity - nations.city(nation, production).production_accum[slot];
+    let capacity = city.capacity(slot);
+    let production = capacity - city.production.production_accum[slot];
     let template = assets.get_string(0x2734, if expanding { 0x1c } else { 0x1b });
     assets.fill_brackets(
         &template,
@@ -773,10 +688,7 @@ pub(super) fn render_city_hover(
     turn: Res<TurnState>,
     technology: Res<TechnologyState>,
     nations: Res<NationEntities>,
-    holdings: Query<&Holdings>,
-    city_orders: Query<&CityOrders>,
-    production: Query<&Production>,
-    pending_actions: Query<&PendingActions>,
+    cities: Query<CityBuildings>,
     canvas: Single<(
         &RelativeCursorPosition,
         &CityCanvas,
@@ -800,11 +712,7 @@ pub(super) fn render_city_hover(
                 nation,
                 slot,
                 &technology,
-                &nations,
-                &holdings,
-                &city_orders,
-                &production,
-                &pending_actions,
+                &nations.read(nation, &cities),
             )
         })
         .unwrap_or_default();
@@ -826,35 +734,22 @@ pub(super) fn render_city_buildings(
     turn: Res<TurnState>,
     technology: Res<TechnologyState>,
     nations: Res<NationEntities>,
-    holdings: Query<&Holdings>,
-    city_orders: Query<&CityOrders>,
-    production: Query<&Production>,
-    pending_actions: Query<&PendingActions>,
+    cities: Query<CityBuildings>,
     canvas: Single<&CityCanvas>,
     mut assets: RetailUiAssets,
     mut pictures: Query<(&mut ImageNode, &mut Visibility), Without<CityAction>>,
     mut actions: Query<(&CityAction, &mut Visibility)>,
 ) {
     let nation = turn.active_major_nation();
-    let orders = nations.city(nation, &city_orders);
+    let city = nations.read(nation, &cities);
 
     for building in &canvas.buildings {
         let slot = building.layout.slot;
         let (image, mut visibility) = pictures
             .get_mut(building.node)
             .expect("bound city building");
-        let level = city_building_level(
-            nation,
-            slot,
-            &technology,
-            &nations,
-            &holdings,
-            &production,
-            &pending_actions,
-        );
-        if let Some(picture) =
-            city_building_picture(orders, nations.city(nation, &production), slot, level)
-        {
+        let level = city.level(nation, slot, &technology);
+        if let Some(picture) = city_building_picture(city.orders, city.production, slot, level) {
             image
                 .map_unchanged(|node| &mut node.image)
                 .set_if_neq(assets.bottom_left_keyed_picture(picture));
@@ -865,11 +760,7 @@ pub(super) fn render_city_buildings(
     }
     for (action, mut visibility) in &mut actions {
         visibility.set_if_neq(
-            if city_building_action_enabled(
-                orders,
-                nations.city(nation, &production),
-                action.0.slot,
-            ) {
+            if city_building_action_enabled(city.orders, city.production, action.0.slot) {
                 Visibility::Inherited
             } else {
                 Visibility::Hidden
@@ -961,26 +852,10 @@ mod tests {
         slot: CityFacilitySlot,
         world: &mut World,
     ) -> String {
-        world.access(
-            |technology: Res<TechnologyState>,
-             nations: Res<NationEntities>,
-             holdings: Query<&Holdings>,
-             city_orders: Query<&CityOrders>,
-             production: Query<&Production>,
-             pending_actions: Query<&PendingActions>| {
-                super::city_building_help(
-                    assets,
-                    nation,
-                    slot,
-                    &technology,
-                    &nations,
-                    &holdings,
-                    &city_orders,
-                    &production,
-                    &pending_actions,
-                )
-            },
-        )
+        let entity = world.resource::<NationEntities>().nation(nation).unwrap();
+        let mut cities = world.query::<CityBuildings>();
+        let city = cities.get(world, entity).unwrap();
+        super::city_building_help(assets, nation, slot, world.resource(), &city)
     }
 
     #[test]
@@ -1292,23 +1167,10 @@ mod tests {
         slot: CityFacilitySlot,
         world: &mut World,
     ) -> Option<CityBuildingClick> {
-        world.access(
-            |technology: Res<TechnologyState>,
-             nations: Res<NationEntities>,
-             holdings: Query<&Holdings>,
-             production: Query<&Production>,
-             pending_actions: Query<&PendingActions>| {
-                super::city_building_click(
-                    nation,
-                    slot,
-                    &technology,
-                    &nations,
-                    &holdings,
-                    &production,
-                    &pending_actions,
-                )
-            },
-        )
+        let entity = world.resource::<NationEntities>().nation(nation).unwrap();
+        let mut cities = world.query::<CityBuildings>();
+        let city = cities.get(world, entity).unwrap();
+        city.click(nation, slot, world.resource())
     }
 
     #[test]

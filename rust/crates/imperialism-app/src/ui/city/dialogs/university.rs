@@ -89,10 +89,7 @@ pub(in crate::ui::city) fn render_university(
     turn: Res<TurnState>,
     technology: Res<TechnologyState>,
     nations: Res<NationEntities>,
-    treasuries: Query<&Treasury>,
-    city_orders: Query<&CityOrders>,
-    stockpiles: Query<&Stockpile>,
-    workforces: Query<&Workforce>,
+    cities: Query<CityEconomyReadOnly>,
     mut assets: RetailUiAssets,
     mut ui: CityUi,
 ) {
@@ -100,28 +97,22 @@ pub(in crate::ui::city) fn render_university(
     let normal_color = assets.palette_color(0xd2);
     let warning_color = assets.palette_color(0xcb);
     let nation = turn.active_major_nation();
+    let city = nations.read(nation, &cities);
     for (kind, row) in university_rows(scene) {
         row.render(
             &mut ui,
             kind == view.selected,
-            city_order_quantity(
-                nation,
-                CityOrderId::CivilianRecruit(kind),
-                &nations,
-                &city_orders,
-            ),
+            city.quantity(CityOrderId::CivilianRecruit(kind)),
         );
     }
     let kind = view.selected;
 
     let spec = civilian_recruitment_spec(kind);
-    let workforce_available = nations
-        .city(nation, &workforces)
-        .available_workers(spec.workforce);
+    let workforce_available = city.workforce.available_workers(spec.workforce);
     let available = [
         workforce_available.to_string(),
-        nations.city(nation, &stockpiles)[spec.primary.resource].to_string(),
-        format_currency(nations.read(nation, &treasuries).0),
+        city.stockpile[spec.primary.resource].to_string(),
+        format_currency(city.treasury.0),
     ];
     let available_labels = [scene.aexp, scene.apap, scene.trea];
     for (entity, value) in available_labels.into_iter().zip(available) {
@@ -129,8 +120,8 @@ pub(in crate::ui::city) fn render_university(
     }
     let insufficiencies = [
         workforce_available < 1,
-        nations.city(nation, &stockpiles)[spec.primary.resource] < spec.primary.per_unit(),
-        nations.read(nation, &treasuries).0 < i32::from(spec.cash_per_unit),
+        city.stockpile[spec.primary.resource] < spec.primary.per_unit(),
+        city.treasury.0 < i32::from(spec.cash_per_unit),
     ];
     for (entity, insufficient) in available_labels.iter().zip(&insufficiencies) {
         ui.color(

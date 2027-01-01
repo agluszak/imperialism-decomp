@@ -396,7 +396,7 @@ fn city_stock(
     nations: &NationEntities,
     stockpiles: &Query<&Stockpile>,
 ) -> i16 {
-    nations.city(nation, stockpiles)[resource]
+    nations.read(nation, stockpiles)[resource]
 }
 
 fn trade_offer_cap(

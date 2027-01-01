@@ -170,10 +170,7 @@ pub use city::buildings::{
     set_facility_expansion, set_power_plant_upgrade,
 };
 pub use city::production::api::{
-    adjust_city_order, city_order_limit, city_order_quantity, set_city_order_quantity,
-};
-pub use city_transport_phase::{
-    advance_owned_region_development_counters_and_handle_events, do_city_and_transport,
+    CityEconomy, CityEconomyItem, CityEconomyReadOnly, CityEconomyReadOnlyItem,
 };
 pub use civilian_phase::{can_build_port_at_tile, rebuild_nation_resource_yields};
 pub use diplomacy_phase::council::status::status_chart;
@@ -192,9 +189,10 @@ pub use navy_orders::player::{
     cancel_task_force, demand_task_force_for_zone, navy_toolbar_class_ship_type,
     navy_toolbar_counts, next_navy_order_zone, submit_navy_order, zone_for_sea_tile,
 };
+#[cfg(any(test, feature = "oracle"))]
+pub use recruitment::produce_military_recruits;
 pub use recruitment::{
     finalize_home_city_setup, grant_opening_civilians_for_nation, produce_civilian_recruits,
-    produce_military_recruits,
 };
 pub use rng::hash_retail_scenario_tag;
 pub use strategic_map::{

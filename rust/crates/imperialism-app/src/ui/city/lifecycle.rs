@@ -48,9 +48,7 @@ fn open_building(
     turn: Res<TurnState>,
     technology: Res<TechnologyState>,
     nations: Res<NationEntities>,
-    holdings: Query<&Holdings>,
-    production: Query<&Production>,
-    pending_actions: Query<&PendingActions>,
+    cities: Query<CityBuildings>,
     mut commands: Commands,
 ) {
     let slot = request.slot;
@@ -58,15 +56,10 @@ fn open_building(
     if dialogs.iter().any(|dialog| dialog.slot == slot) {
         return;
     }
-    match city_building_click(
-        nation,
-        slot,
-        &technology,
-        &nations,
-        &holdings,
-        &production,
-        &pending_actions,
-    ) {
+    match nations
+        .read(nation, &cities)
+        .click(nation, slot, &technology)
+    {
         Some(CityBuildingClick::Construction) => {
             open_city_construction_dialog(&mut commands, slot);
         }

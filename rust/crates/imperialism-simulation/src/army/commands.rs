@@ -114,10 +114,7 @@ fn upgrade_unit(
     technology: Res<TechnologyState>,
     nations: Res<NationEntities>,
     statuses: Query<&CountryStatus>,
-    mut treasuries: Query<&mut Treasury>,
-    eligible: Query<&DiplomacyEligible>,
-    credits: Query<&Credit>,
-    mut stockpiles: Query<&mut Stockpile>,
+    mut budgets: Query<(&mut Treasury, &DiplomacyEligible, &Credit, &mut Stockpile)>,
     mut units: Query<(&Owner, &StationedIn, &mut MilitaryUnitKind)>,
 ) {
     if let Some(nation) = MajorNationId::from_nation(turn.active_nation)
@@ -127,15 +124,16 @@ fn upgrade_unit(
         && normalized_province_owner(province, &provinces, &province_owners, &nations, &statuses)
             == Some(nation.nation())
     {
+        let (mut treasury, eligible, credit, mut stockpile) =
+            budgets.get_mut(nations.nation(nation).unwrap()).unwrap();
         upgrade_military_unit(
             nation,
             &mut kind,
             &technology,
-            &nations,
-            &mut treasuries,
-            &eligible,
-            &credits,
-            &mut stockpiles,
+            &mut treasury,
+            eligible,
+            credit,
+            &mut stockpile,
         );
     }
 }

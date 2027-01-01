@@ -35,13 +35,11 @@ pub(crate) fn town_at(
         .find_map(|(other, town)| (other == tile).then_some(town))
 }
 
-/// Takes a great power, its city and its towns out of the game.
+/// Despawning a great power also removes its linked towns.
 pub(crate) fn remove_major(nation: MajorNationId, world: &mut World) {
     let mut nations = world.resource_mut::<NationEntities>();
     let country = nations.nations[nation.nation()].take();
-    let city = nations.cities[nation].take();
     world.despawn(country.expect("removed major must exist"));
-    world.despawn(city.expect("a great power has a city"));
 }
 
 /// Direct access to one fact about a nation or its city, for operations that
@@ -52,9 +50,6 @@ pub trait NationAccess {
         &mut self,
         nation: impl Into<NationId>,
     ) -> Mut<'_, C>;
-    fn city<C: Component>(&self, nation: MajorNationId) -> &C;
-    fn city_mut<C: Component<Mutability = Mutable>>(&mut self, nation: MajorNationId)
-    -> Mut<'_, C>;
 }
 
 impl NationAccess for World {
@@ -72,19 +67,54 @@ impl NationAccess for World {
         self.get_mut(nation.expect("the nation is in the game"))
             .expect("the nation has the component")
     }
+}
 
-    fn city<C: Component>(&self, nation: MajorNationId) -> &C {
-        let city = self.resource::<NationEntities>().capital(nation);
-        self.get(city.expect("the nation is in the game"))
-            .expect("the city has the component")
-    }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::game_state;
 
-    fn city_mut<C: Component<Mutability = Mutable>>(
-        &mut self,
-        nation: MajorNationId,
-    ) -> Mut<'_, C> {
-        let city = self.resource::<NationEntities>().capital(nation);
-        self.get_mut(city.expect("the nation is in the game"))
-            .expect("the city has the component")
+    #[test]
+    fn capital_economies_round_trip_on_their_own_powers_and_despawn_with_them() {
+        let mut records = game_state().nations;
+        let ai = MajorNationId::new(1);
+        let subject = MajorNationId::new(2);
+        let minor = MinorNationId::new(7);
+        records.major_mut(ai).auto = Some(AutoGreatPowerState::default());
+        records.major_mut(ai).city.stockpile[ResourceKind::Iron] = 17;
+        records.major_mut(subject).common.status = CountryStatus::ProtectorateOf(ai.nation());
+        records.major_mut(subject).city = CityState::inactive();
+        let common = records.major(ai).common.clone();
+        records.minors.insert(
+            minor,
+            MinorNation {
+                common,
+                consortium_members: Consortium([minor; 4]),
+                trade: MinorTradeState::default(),
+            },
+        );
+
+        let mut world = World::new();
+        records.clone().install(&mut world);
+        assert_eq!(NationRecords::capture(&world), records);
+        let capital = world.resource::<NationEntities>().nation(ai).unwrap();
+        let town = world.get::<Towns>(capital).unwrap().iter().next().unwrap();
+        let mut economies = world.query::<(&NationId, &Treasury, &Stockpile, &Workforce)>();
+        assert_eq!(economies.iter(&world).count(), records.majors.len());
+        let (&id, _, stocks, _) = economies.get(&world, capital).unwrap();
+        assert_eq!(id, ai.nation());
+        assert_eq!(stocks[ResourceKind::Iron], 17);
+        let minor = world.resource::<NationEntities>().nation(minor).unwrap();
+        assert!(world.get::<Stockpile>(minor).is_none());
+
+        remove_major(ai, &mut world);
+        assert!(world.get_entity(capital).is_err());
+        assert!(world.get_entity(town).is_err());
+        assert_eq!(economies.iter(&world).count(), records.majors.len() - 1);
+        records.install(&mut world);
+        assert!(world.get_entity(minor).is_err());
+        NationRecords::remove(&mut world);
+        assert_eq!(world.query::<&Stockpile>().iter(&world).count(), 0);
+        assert_eq!(world.query::<&TownTile>().iter(&world).count(), 0);
     }
 }

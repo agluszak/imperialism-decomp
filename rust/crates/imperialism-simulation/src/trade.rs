@@ -51,7 +51,7 @@ pub fn trade_row_status(
 ) -> TradeRowStatus {
     TradeRowStatus {
         unlocked: trade_commodity_unlocked(commodity, technology),
-        stock: nations.city(nation, stockpiles)[commodity.resource()],
+        stock: nations.read(nation, stockpiles)[commodity.resource()],
         price: market.rows[commodity].price,
         order: player_trade_order(nation, commodity, nations, ledgers),
     }
@@ -179,7 +179,7 @@ pub fn maximum_trade_offer(
     capacities: &Query<&NationCapacities>,
     stockpiles: &Query<&Stockpile>,
 ) -> i16 {
-    nations.city(nation, stockpiles)[commodity.resource()]
+    nations.read(nation, stockpiles)[commodity.resource()]
         .min(nations.read(nation, capacities).trade_offer)
 }
 
@@ -311,7 +311,7 @@ pub fn commit_purchased_items(
 ) {
     nations
         .write(nation, ledgers)
-        .settle_purchased_items(&mut nations.city_mut(nation, stockpiles));
+        .settle_purchased_items(&mut nations.write(nation, stockpiles));
 }
 
 /// Spends three lumber and one fabric to add one merchant-capacity unit.
@@ -323,7 +323,7 @@ pub fn increase_merchant_marine(
     stockpiles: &mut Query<&mut Stockpile>,
 ) -> bool {
     nations
-        .city_mut(nation, stockpiles)
+        .write(nation, stockpiles)
         .increase_merchant_marine(&mut nations.write(nation, capacities))
 }
 
@@ -335,10 +335,16 @@ pub fn refresh_merchant_capacity(
     capacities: &mut Query<&mut NationCapacities>,
     output_counts: &Query<&OutputCounts>,
 ) {
-    let capacity = nations.city(nation, output_counts).merchant_capacity();
+    set_merchant_capacity(
+        &mut nations.write(nation, capacities),
+        nations.read(nation, output_counts),
+    );
+}
 
-    nations.write(nation, capacities).trade_offer = capacity;
-    nations.write(nation, capacities).available_merchant = capacity;
+pub(crate) fn set_merchant_capacity(capacities: &mut NationCapacities, counts: &OutputCounts) {
+    let capacity = counts.merchant_capacity();
+    capacities.trade_offer = capacity;
+    capacities.available_merchant = capacity;
 }
 
 /// Restores the remembered trade bids, constrained by current city stock,
@@ -361,7 +367,7 @@ pub fn recall_trade_bids(
                 .wrapping_add(1);
         }
         nations.write(nation, ledgers).item_potentials[resource] =
-            bid.min(nations.city(nation, stockpiles)[resource]);
+            bid.min(nations.read(nation, stockpiles)[resource]);
     }
     nations.write(nation, aid).aid_allocation_by_minor_nation = Default::default();
 }
@@ -752,7 +758,7 @@ mod tests {
         );
         assert!(step_player_trade_offer(nation, fabric, -1, world).is_err());
 
-        world.city_mut::<Stockpile>(nation)[ResourceKind::Fabric] = 10;
+        world.nation_mut::<Stockpile>(nation)[ResourceKind::Fabric] = 10;
         world
             .nation_mut::<TradeLedger>(nation)
             .remembered_trade_offers_by_resource[ResourceKind::Fabric] = 10;

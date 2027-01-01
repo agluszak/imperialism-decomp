@@ -777,12 +777,12 @@ mod tests {
         assert!(price.arms > 0 && price.fuel > 0 && price.cash > 0);
 
         world.nation_mut::<Treasury>(nation).0 = 5000;
-        world.city_mut::<Stockpile>(nation)[ResourceKind::Arms] = price.arms;
-        world.city_mut::<Stockpile>(nation)[ResourceKind::Fuel] = price.fuel - 1;
+        world.nation_mut::<Stockpile>(nation)[ResourceKind::Arms] = price.arms;
+        world.nation_mut::<Stockpile>(nation)[ResourceKind::Fuel] = price.fuel - 1;
         let before = GameSnapshot::capture(world);
         upgrade(world, id);
         assert_eq!(GameSnapshot::capture(world), before);
-        world.city_mut::<Stockpile>(nation)[ResourceKind::Fuel] = price.fuel;
+        world.nation_mut::<Stockpile>(nation)[ResourceKind::Fuel] = price.fuel;
         upgrade(world, id);
         let units = unit_records(world);
         let unit = units.get(&id).unwrap();
@@ -793,8 +793,8 @@ mod tests {
             world.nation::<Treasury>(nation).0,
             5000 - i32::from(price.cash)
         );
-        assert_eq!(world.city::<Stockpile>(nation)[ResourceKind::Arms], 0);
-        assert_eq!(world.city::<Stockpile>(nation)[ResourceKind::Fuel], 0);
+        assert_eq!(world.nation::<Stockpile>(nation)[ResourceKind::Arms], 0);
+        assert_eq!(world.nation::<Stockpile>(nation)[ResourceKind::Fuel], 0);
         let upgraded = GameSnapshot::capture(world);
         upgrade(world, id);
         assert_eq!(GameSnapshot::capture(world), upgraded);
@@ -823,8 +823,8 @@ mod tests {
         let cost = roster(game).units[0].upgrade.unwrap();
 
         game.nation_mut::<Treasury>(nation).0 = 5000;
-        game.city_mut::<Stockpile>(nation)[ResourceKind::Arms] = cost.arms;
-        game.city_mut::<Stockpile>(nation)[ResourceKind::Fuel] = cost.fuel;
+        game.nation_mut::<Stockpile>(nation)[ResourceKind::Arms] = cost.arms;
+        game.nation_mut::<Stockpile>(nation)[ResourceKind::Fuel] = cost.fuel;
         upgrade(game, id);
         let units = unit_records(game);
         let upgraded = units.get(&id).unwrap();

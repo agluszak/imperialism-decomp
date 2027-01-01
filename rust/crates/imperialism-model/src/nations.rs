@@ -1,5 +1,5 @@
-//! Nations, their cities and their towns. Each one is an entity, and every
-//! component holds the facts that a rule or a screen uses together.
+//! A great power's capital economy lives on its nation. Its towns are separate
+//! entities because they can change hands with a province.
 
 use crate::game::GamePart;
 use crate::*;
@@ -9,12 +9,10 @@ use bevy_ecs::query::{QueryData, QueryFilter, ROQueryItem};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
-/// The entities of the nations that are left in the game, and of the cities of
-/// its great powers. Going through them follows retail's country slots.
+/// Nations still in the game, indexed by retail's country slots.
 #[derive(Debug, Resource)]
 pub struct NationEntities {
     pub nations: NationTable<Option<Entity>>,
-    pub cities: MajorNationTable<Option<Entity>>,
 }
 
 impl NationEntities {
@@ -39,10 +37,6 @@ impl NationEntities {
 
     pub fn nation(&self, nation: impl Into<NationId>) -> Option<Entity> {
         self.nations[nation.into()]
-    }
-
-    pub fn capital(&self, nation: MajorNationId) -> Option<Entity> {
-        self.cities[nation]
     }
 
     /// Facts about a nation, unless it is gone or has none of the kind.
@@ -79,25 +73,6 @@ impl NationEntities {
     ) -> Mut<'a, C> {
         self.get_mut(nation, facts)
             .expect("the nation is in the game and has all its components")
-    }
-
-    /// Facts about the city of a great power that is in the game.
-    pub fn city<'a, 's, D: QueryData, F: QueryFilter>(
-        &self,
-        nation: MajorNationId,
-        facts: &'a Query<'_, 's, D, F>,
-    ) -> ROQueryItem<'a, 's, D> {
-        let city = self.capital(nation).expect("the nation is in the game");
-        facts.get(city).expect("a city has all its components")
-    }
-
-    pub fn city_mut<'a, C: Component<Mutability = Mutable>>(
-        &self,
-        nation: MajorNationId,
-        facts: &'a mut Query<&mut C>,
-    ) -> Mut<'a, C> {
-        let city = self.capital(nation).expect("the nation is in the game");
-        facts.get_mut(city).expect("a city has all its components")
     }
 }
 
@@ -317,10 +292,9 @@ impl GamePart for NationRecords {
         Self::remove(world);
         let mut entities = NationEntities {
             nations: NationTable::default(),
-            cities: MajorNationTable::default(),
         };
         for (id, record) in self.majors {
-            let mut nation = world.spawn((id.nation(), record.common, record.economy));
+            let mut nation = world.spawn((id.nation(), record.common, record.economy, record.city));
             if let Some(auto) = record.auto {
                 nation.insert(auto);
             }
@@ -329,7 +303,6 @@ impl GamePart for NationRecords {
                 world.spawn((TownOf(nation), TownTile(tile), town));
             }
             entities.nations[id.nation()] = Some(nation);
-            entities.cities[id] = Some(world.spawn(record.city).id());
         }
         for (id, record) in self.minors {
             let nation = world.spawn((
@@ -351,12 +324,11 @@ impl GamePart for NationRecords {
                 .majors()
                 .map(|id| {
                     let nation = entity(id.nation());
-                    let city = nations.capital(id).expect("a great power has a city");
                     let record = MajorNation {
                         auto: world.get(nation).cloned(),
                         common: NationCommonState::capture(nation, world),
                         economy: GreatPowerState::capture(nation, world),
-                        city: CityState::capture(city, world),
+                        city: CityState::capture(nation, world),
                         towns: world
                             .get::<Towns>(nation)
                             .into_iter()
@@ -384,8 +356,7 @@ impl GamePart for NationRecords {
 
     fn remove(world: &mut World) {
         if let Some(entities) = world.remove_resource::<NationEntities>() {
-            let nations = NationId::all().map(|nation| &entities.nations[nation]);
-            for &entity in nations.chain(entities.cities.iter()).flatten() {
+            for &entity in entities.nations.as_array().iter().flatten() {
                 world.despawn(entity);
             }
         }
@@ -395,7 +366,7 @@ impl GamePart for NationRecords {
 fn copy<C: Clone + Component>(entity: Entity, world: &World) -> C {
     world
         .get::<C>(entity)
-        .expect("a nation, city or town has all its components")
+        .expect("a nation or town has all its components")
         .clone()
 }
 
@@ -441,16 +412,16 @@ impl GreatPowerState {
 }
 
 impl CityState {
-    fn capture(city: Entity, world: &World) -> Self {
+    fn capture(nation: Entity, world: &World) -> Self {
         Self {
-            orders: copy(city, world),
-            tasks: copy(city, world),
-            stockpile: copy(city, world),
-            production: copy(city, world),
-            population: copy(city, world),
-            output_counts: copy(city, world),
-            condition: copy(city, world),
-            phase: copy(city, world),
+            orders: copy(nation, world),
+            tasks: copy(nation, world),
+            stockpile: copy(nation, world),
+            production: copy(nation, world),
+            population: copy(nation, world),
+            output_counts: copy(nation, world),
+            condition: copy(nation, world),
+            phase: copy(nation, world),
         }
     }
 }

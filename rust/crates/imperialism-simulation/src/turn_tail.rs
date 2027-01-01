@@ -7,7 +7,6 @@
 
 use crate::army::disband;
 use crate::battle_report::battle_reports_pending;
-use crate::city::production::api::{city_order_limit, city_order_quantity};
 use crate::city_transport_phase::liquidate_stock_to_cover_deficit;
 use crate::civilians::{civilians_of, dismiss_civilian};
 use crate::diplomacy_phase::relationships::set_nation_pair_relationship;
@@ -123,12 +122,10 @@ pub fn update_great_power_pressure(
             } else if *pressure >= LIQUIDATION_PRESSURE {
                 notices.push_back(DebtNotice::ForcedSale);
                 notices.extend(liquidate_stock_to_cover_deficit(
-                    nation,
                     market,
-                    nations,
-                    treasuries,
-                    &credits.as_readonly(),
-                    stockpiles,
+                    &mut nations.write(nation, treasuries),
+                    nations.read(nation, credits),
+                    &mut nations.write(nation, stockpiles),
                 ));
             } else if *pressure == LIQUIDATION_PRESSURE - 1 {
                 notices.push_back(DebtNotice::LiquidationWarning);
@@ -421,14 +418,10 @@ pub fn show_turn_alerts(turn_alerts_enabled: bool, world: &mut World) -> Vec<Tur
          diplomacy: Res<DiplomacyState>,
          nations: Res<NationEntities>,
          treasuries: Query<&Treasury>,
-         eligible: Query<&DiplomacyEligible>,
          capacities: Query<&NationCapacities>,
          needs: Query<&TransportNeeds>,
-         credits: Query<&Credit>,
-         city_orders: Query<&CityOrders>,
-         production: Query<&Production>,
-         stockpiles: Query<&Stockpile>,
-         workforces: Query<&Workforce>| {
+         cities: Query<CityEconomyReadOnly>| {
+            let city = nations.read(nation, &cities);
             if !turn.visited(ManagementScreen::Diplomacy) {
                 let prompt_code =
                     treasury_status_prompt_code(nation, &turn, &diplomacy, &nations, &treasuries);
@@ -436,19 +429,7 @@ pub fn show_turn_alerts(turn_alerts_enabled: bool, world: &mut World) -> Vec<Tur
                     alerts.push(TurnAlert::Treasury { prompt_code });
                 }
             }
-            if !turn.visited(ManagementScreen::City)
-                && commodity_record_below_step(
-                    nation,
-                    &nations,
-                    &treasuries,
-                    &eligible,
-                    &credits,
-                    &city_orders,
-                    &production,
-                    &stockpiles,
-                    &workforces,
-                )
-            {
+            if !turn.visited(ManagementScreen::City) && commodity_record_below_step(&city) {
                 alerts.push(TurnAlert::CommodityShortage);
             }
             if !turn.visited(ManagementScreen::Transport)
@@ -456,19 +437,11 @@ pub fn show_turn_alerts(turn_alerts_enabled: bool, world: &mut World) -> Vec<Tur
             {
                 alerts.push(TurnAlert::TransportShortage);
             }
-        },
-    );
-
-    world.access(
-        |nations: Res<NationEntities>,
-         needs: Query<&TransportNeeds>,
-         stockpiles: Query<&Stockpile>,
-         workforces: Query<&Workforce>| {
-            if nations
-                .city(nation, &workforces)
+            if city
+                .workforce
                 .forecast_food_from(
                     &nations.read(nation, &needs).need_target_by_type,
-                    nations.city(nation, &stockpiles),
+                    city.stockpile,
                 )
                 .starvation_count
                 != 0
@@ -500,36 +473,12 @@ fn treasury_status_prompt_code(
     0
 }
 
-fn commodity_record_below_step(
-    nation: MajorNationId,
-    nations: &NationEntities,
-    treasuries: &Query<&Treasury>,
-    eligible: &Query<&DiplomacyEligible>,
-    credits: &Query<&Credit>,
-    city_orders: &Query<&CityOrders>,
-    production: &Query<&Production>,
-    stockpiles: &Query<&Stockpile>,
-    workforces: &Query<&Workforce>,
-) -> bool {
-    if nations.city(nation, workforces).strength <= 1 {
-        return false;
-    }
-    COMMODITY_ALERT_ITEMS.into_iter().any(|item| {
-        city_order_limit(
-            nation,
-            CityOrderId::Item(item),
-            nations,
-            treasuries,
-            eligible,
-            credits,
-            city_orders,
-            production,
-            stockpiles,
-            workforces,
-        )
-        .maximum
-            > city_order_quantity(nation, CityOrderId::Item(item), nations, city_orders)
-    })
+fn commodity_record_below_step(city: &CityEconomyReadOnlyItem<'_, '_>) -> bool {
+    city.workforce.strength > 1
+        && COMMODITY_ALERT_ITEMS.into_iter().any(|item| {
+            let order = CityOrderId::Item(item);
+            city.limit(order).maximum > city.quantity(order)
+        })
 }
 
 fn need_current_exceeds_target(
@@ -878,15 +827,21 @@ mod tests {
             assert_eq!(update_great_power_pressure(nation, world), expected);
 
             assert_eq!(world.nation::<Credit>(nation).pressure_counter, pressure);
-            assert_eq!(world.city::<Stockpile>(nation)[ResourceKind::Clothing], 5);
+            assert_eq!(world.nation::<Stockpile>(nation)[ResourceKind::Clothing], 5);
             if pressure == 5 {
                 // Each sale is rounded down independently, crediting 75 + 26.
                 assert_eq!(world.nation::<Treasury>(nation).0, 1);
-                assert_eq!(world.city::<Stockpile>(nation)[ResourceKind::Hardware], 0);
-                assert_eq!(world.city::<Stockpile>(nation)[ResourceKind::Furniture], 0);
+                assert_eq!(world.nation::<Stockpile>(nation)[ResourceKind::Hardware], 0);
+                assert_eq!(
+                    world.nation::<Stockpile>(nation)[ResourceKind::Furniture],
+                    0
+                );
             } else {
-                assert_eq!(world.city::<Stockpile>(nation)[ResourceKind::Hardware], 3);
-                assert_eq!(world.city::<Stockpile>(nation)[ResourceKind::Furniture], 1);
+                assert_eq!(world.nation::<Stockpile>(nation)[ResourceKind::Hardware], 3);
+                assert_eq!(
+                    world.nation::<Stockpile>(nation)[ResourceKind::Furniture],
+                    1
+                );
             }
         }
     }
@@ -907,7 +862,7 @@ mod tests {
             [DebtNotice::ForcedSale]
         );
 
-        assert_eq!(world.city::<Stockpile>(nation)[ResourceKind::Hardware], 0);
+        assert_eq!(world.nation::<Stockpile>(nation)[ResourceKind::Hardware], 0);
         assert!(world.nation::<Treasury>(nation).0 < -100);
     }
 
@@ -1300,9 +1255,9 @@ mod tests {
                 .resource::<NationEntities>()
                 .contains(MajorNationId::new(0))
         );
-        assert_eq!(state.city::<CityPhase>(player).phase_counter, 1);
-        assert_eq!(state.city::<CityPhase>(protectorate).phase_counter, 0);
-        assert_eq!(state.city::<CityPhase>(rival).phase_counter, 1);
+        assert_eq!(state.nation::<CityPhase>(player).phase_counter, 1);
+        assert_eq!(state.nation::<CityPhase>(protectorate).phase_counter, 0);
+        assert_eq!(state.nation::<CityPhase>(rival).phase_counter, 1);
 
         for id in [protectorate, rival] {
             state.nation_mut::<DiplomacyEligible>(id).0 = false;

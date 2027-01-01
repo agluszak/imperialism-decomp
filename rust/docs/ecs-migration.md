@@ -13,7 +13,8 @@ result that the C++ parity tests compare stay the same after each stage.
 | State | Representation |
 | --- | --- |
 | Military units, civilians, ships, admirals, task forces, missions | entities |
-| Nations, cities, provinces, towns | entities |
+| Nations, provinces, towns | entities |
+| Capital production, orders, stock, workforce and transport | components on the great power |
 | Turn, random streams, catalog, market, diplomacy, technology, news, pending turn decision | resources |
 | Terrain tiles, sea zones and other dense grids | arrays inside a resource |
 
@@ -137,11 +138,50 @@ Each minister indexes occupied work sites from the live orders and reserves
 new development immediately. Only membership matters for these indexes.
 Tile and roster order still determine every choice and draw.
 
+### City economy
+
+A great power [creates and owns its city](../../decomp/src/game/nation/TGreatPower_lifecycle.cpp).
+[Becoming a protectorate](../../decomp/src/game/nation/TGreatPower.cpp) frees the
+city while the country survives. The save format already represents that case
+with an inactive city and omits it on export. Each major therefore carries
+the capital components directly, and protectorates skip the phase. Towns can
+change hands with territory and retain their own entities and relationships.
+The player dialogs, command observers, task queue and minister use the same
+[order limits and reservations](../crates/imperialism-simulation/src/city/production/api.rs)
+on a single borrowed economy.
+
+[`TSimMgr::DoCityAndTransport`](../../decomp/src/game/ui_screens/TSimMgr.cpp)
+finishes each eligible local power in descending slot order after posting the
+pressure phase. The [city schedule](../crates/imperialism-simulation/src/city_transport_phase.rs)
+runs once per occupied slot. This keeps unit IDs, name draws and minister
+decisions interleaved and reuses the same systems and transport buffers.
+
+1. The [interior minister](../../decomp/src/game/city_ui/TCityInteriorMinister.cpp)
+   supplies the previous orders, ends production, then replaces those orders.
+   Planning reserves resources immediately and shares the CRT random stream.
+2. [`TTaskList::ProcessTasks`](../../decomp/src/game/tactical_ui/TTaskList.cpp)
+   reads the growing queue length. Visit appended work after pending siblings
+   and compact survivors in place. The retail call site for this method is
+   unconfirmed. Keep the port's saved-task and transport-request replay
+   between minister orders and the potential summary.
+3. [`TCity::ProduceUnits`](../../decomp/src/game/city/TCity.cpp) announces ships
+   before recruitment and launches them afterwards. Count armies and fleets
+   once up front. Each minister upgrade changes its own army total. Check
+   growth after each recruit and each completed ship order so the first
+   threshold reached wins. Apply army, navy, developer and merchant rewards
+   in that order, then name unnumbered regiments in seniority order.
+4. Count supply before advancing region development. The
+   [AI override](../../decomp/src/game/nation/TAutoGreatPower.cpp) stops here.
+   [Human powers](../../decomp/src/game/nation/TGreatPower.cpp) add deliveries,
+   sell stock to cover debt, then end production. Queue notices in slot order
+   and pause before pressure. Refresh merchant capacity across eligible powers
+   after the last slot because later cities never read another power's trade
+   capacity.
+
 ### Remaining work
 
 | Process | Design decision to verify against retail |
 | --- | --- |
-| City economy | Check whether a capital ever outlives or changes its owner. Co-locate shared state or model the relationship. Keep task insertion and same-pass execution inside the ordered queue. |
 | Trade | Separate pricing and replies from settlement and accounting. Verify what a later offer observes and resume a pending player decision exactly once. |
 | Military missions | Query objectives and assignments through creation, review, orders and retirement. Preserve the case where an order ends a later mission. |
 | Turn execution | Make the schedule express dependencies between operations. Test each suspension and resumption against uninterrupted play. |

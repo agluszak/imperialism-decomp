@@ -1854,7 +1854,7 @@ mod tests {
                 province_records(expected)[province].city_score
             );
         }
-        assert_eq!(world.city::<Stockpile>(eligible)[ResourceKind::Food], 6);
+        assert_eq!(world.nation::<Stockpile>(eligible)[ResourceKind::Food], 6);
         assert_eq!(
             world
                 .nation::<TradeLedger>(eligible)
@@ -1862,7 +1862,7 @@ mod tests {
             0
         );
         assert_eq!(
-            world.city::<Stockpile>(ineligible)[ResourceKind::Food],
+            world.nation::<Stockpile>(ineligible)[ResourceKind::Food],
             2,
             "protectorates skip purchase commit"
         );

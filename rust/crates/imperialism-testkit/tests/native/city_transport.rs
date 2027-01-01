@@ -2,6 +2,7 @@
 
 use super::{EmptyCase, NationCase};
 use bevy_ecs::prelude::{Query, Res, ResMut};
+use bevy_ecs::system::RunSystemOnce;
 use imperialism_model::*;
 use imperialism_simulation::*;
 use serde::{Deserialize, Serialize};
@@ -26,32 +27,13 @@ oracle!(owned_region_development, |name| {
     let native = imperialism_testkit::run_native::<NationCase, RegionDevelopmentResult>(name)?;
     let id = native.result.provinces.province;
     native.compare(|world, case| {
-        world.access(
-            |turn: Res<TurnState>,
-             mut map: ResMut<MapMgr>,
-             provinces: Res<ProvinceEntities>,
-             mut development: Query<&mut Development>,
-             technology: Res<TechnologyState>,
-             nations: Res<NationEntities>,
-             holdings: Query<&Holdings>,
-             homes: Query<&HomeTile>,
-             mut pending_actions: Query<&mut PendingActions>,
-             production: Query<&Production>| {
-                imperialism_simulation::advance_owned_region_development_counters_and_handle_events(
-                    case.nation,
-                    &turn,
-                    &mut map,
-                    &provinces,
-                    &mut development,
-                    &technology,
-                    &nations,
-                    &holdings,
-                    &homes,
-                    &mut pending_actions,
-                    &production,
-                )
-            },
-        );
+        let entity = world
+            .resource::<NationEntities>()
+            .nation(case.nation)
+            .unwrap();
+        world
+            .run_system_once_with(differential::advance_owned_regions, entity)
+            .unwrap();
         let province = &GameSnapshot::capture(world).provinces[id];
         RegionDevelopmentResult {
             provinces: ProvinceDevelopment {
@@ -69,7 +51,7 @@ oracle!(owned_region_development, |name| {
 native!(
     [city_and_transport_phase, navy_growth_pending],
     |world, _: EmptyCase| {
-        do_city_and_transport(world);
+        differential::run_city_phase(world);
     }
 );
 
@@ -101,5 +83,5 @@ native!(army_growth_selected_general, |world, _: EmptyCase| {
             )
         },
     );
-    do_city_and_transport(world);
+    differential::run_city_phase(world);
 });

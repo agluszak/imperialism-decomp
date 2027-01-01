@@ -1065,7 +1065,7 @@ pub(crate) fn remove_disbanded_civilian(
     } else {
         let nation = MajorNationId::from_nation(owner.0)
             .expect("civilian specialists belong to a major nation");
-        nations.city_mut(nation, workforces).add_expert(1);
+        nations.write(nation, workforces).add_expert(1);
     }
     Ok(())
 }
@@ -3711,7 +3711,7 @@ mod tests {
         let tile = interior().0;
         let nation = NationId::new(0);
         let major = MajorNationId::new(0);
-        let before = world.city::<Workforce>(major).clone();
+        let before = world.nation::<Workforce>(major).clone();
         let unit = civilian_on(
             world,
             2,
@@ -3724,7 +3724,7 @@ mod tests {
         assert!(disband(unit, world).is_ok());
         assert!(world.get_entity(unit).is_err());
         assert_eq!(front(tile, world), None);
-        let after = world.city::<Workforce>(major);
+        let after = world.nation::<Workforce>(major);
         assert_eq!(after.count(), before.count() + 1);
         assert_eq!(after.strength(), before.strength() + 4);
         assert_eq!(
