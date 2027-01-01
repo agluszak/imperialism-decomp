@@ -8,9 +8,7 @@ use crate::military::{
     PROVINCE_UNIT_ORDER_WEIGHT, accumulate_unit_priority, charge_maintenance, military_arms,
 };
 use crate::missions::AiPowers;
-use crate::navy_orders::execution::{
-    OrderNavy, execute_navy_orders, prepare_to_carry_out_navy_orders,
-};
+use crate::navy_orders::execution::{OrderNavy, naval_execution, prepare_to_carry_out_navy_orders};
 use crate::*;
 use bevy_ecs::prelude::*;
 use bevy_ecs::schedule::ScheduleConfigs;
@@ -26,16 +24,22 @@ const HEATMAP_NEIGHBOR_DIFFUSION: f32 = 0.2;
 /// can follow militia growth together. AI decisions still share RNG and diplomacy.
 pub(crate) fn military_phase() -> ScheduleConfigs<ScheduleSystem> {
     (
-        recompute_tile_strategic_score_heatmap,
-        grow_militia
-            .run_if(|turn: Res<TurnState>| is_recruit_quarter_tick_gate(turn.economic_turn)),
-        military_arms.pipe(charge_military_maintenance),
-        set_player_movement_budgets,
-        relative_forces,
-        give_orders,
-        clean_up_army_stacks,
-        prepare_to_carry_out_navy_orders(),
-        execute_navy_orders,
+        (
+            recompute_tile_strategic_score_heatmap,
+            grow_militia
+                .run_if(|turn: Res<TurnState>| is_recruit_quarter_tick_gate(turn.economic_turn)),
+            military_arms.pipe(charge_military_maintenance),
+            set_player_movement_budgets,
+            relative_forces,
+            give_orders,
+            clean_up_army_stacks,
+            prepare_to_carry_out_navy_orders(),
+        )
+            .chain()
+            .run_if(not(resource_exists::<
+                crate::navy_orders::execution::InteractiveNavy,
+            >)),
+        naval_execution(),
     )
         .chain()
 }

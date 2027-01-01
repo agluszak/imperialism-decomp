@@ -44,11 +44,11 @@ pub struct RenameShip {
     pub name: String,
 }
 
-pub(crate) fn observe(world: &mut World) {
-    world.add_observer(set_aggression);
-    world.add_observer(toggle_ship);
-    world.add_observer(select_toolbar_class);
-    world.add_observer(rename_ship);
+pub(crate) fn register(app: &mut bevy_app::App) {
+    app.add_observer(set_aggression);
+    app.add_observer(toggle_ship);
+    app.add_observer(select_toolbar_class);
+    app.add_observer(rename_ship);
 }
 
 fn set_aggression(

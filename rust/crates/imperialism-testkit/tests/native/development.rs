@@ -83,36 +83,26 @@ fn worker(id: CivilianUnitId, world: &mut World) -> Entity {
 }
 
 fn build(engineer: CivilianUnitId, choice: EngineerConstructionChoice, world: &mut World) -> bool {
-    {
-        let engineer = worker(engineer, world);
-        world
-            .access(
-                |map: Res<MapMgr>,
-                 provinces: Res<ProvinceEntities>,
-                 forts: Query<&Fortification>,
-                 technology: Res<TechnologyState>,
-                 nations: Res<NationEntities>,
-                 mut treasuries: Query<&mut Treasury>,
-                 credits: Query<&Credit>,
-                 civilians: StandingCivilians,
-                 mut work: CivilianWork| {
-                    queue_engineer_construction(
-                        engineer,
-                        choice,
-                        &map,
-                        &provinces,
-                        &forts,
-                        &technology,
-                        &nations,
-                        &mut treasuries,
-                        &credits,
-                        &civilians,
-                        &mut work,
-                    )
-                },
-            )
-            .is_ok()
-    }
+    let unit = worker(engineer, world);
+    world.trigger(OrderEngineerConstruction {
+        from: StrategicSelection::Civilian(Some(unit)),
+        unit,
+        choice,
+    });
+    world.flush();
+    matches!(
+        (choice, world.get::<CivilianWorkOrder>(unit)),
+        (
+            EngineerConstructionChoice::Depot,
+            Some(CivilianWorkOrder::BuildDepot { .. })
+        ) | (
+            EngineerConstructionChoice::Port,
+            Some(CivilianWorkOrder::BuildPort { .. })
+        ) | (
+            EngineerConstructionChoice::Fort,
+            Some(CivilianWorkOrder::BuildFort { .. })
+        )
+    )
 }
 
 native!(
@@ -161,25 +151,12 @@ native!(issued_rail_section, |world, case: IssuedRailSectionCase| {
     {
         let engineer = worker(case.civilian, world);
         world.access(
-            |mut map: ResMut<MapMgr>,
-             technology: Res<TechnologyState>,
-             nations: Res<NationEntities>,
-             mut treasuries: Query<&mut Treasury>,
-             credits: Query<&Credit>,
-             mut civilians: CivilianPlaces,
-             mut work: CivilianWork| {
-                order_rail_construction(
-                    engineer,
-                    case.destination,
-                    &mut map,
-                    &technology,
-                    &nations,
-                    &mut treasuries,
-                    &credits,
-                    &mut civilians,
-                    &mut work,
-                )
-                .unwrap();
+            |mut workers: CivilianOrders,
+             mut map: ResMut<MapMgr>,
+             technology: Res<TechnologyState>| {
+                workers
+                    .lay_rail(engineer, case.destination, &mut map, &technology)
+                    .unwrap();
             },
         );
     };

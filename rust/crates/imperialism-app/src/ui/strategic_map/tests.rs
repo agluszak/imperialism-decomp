@@ -19,6 +19,7 @@ use crate::ui::test_support::{
     beginning_map_view_origin, beginning_of_game_parts_with, civilian,
     strategic_map_beginning_context,
 };
+use bevy::ecs::system::RunSystemOnce;
 use bevy::picking::pointer::PointerButton;
 use imperialism_model::{
     GameSnapshot, MapMgr, MapTopology, NationId, STRATEGIC_TILE_COUNT, TerrainKind, TileId,
@@ -38,22 +39,13 @@ pub(super) fn render_terrain(
         selected: None,
         show_cities,
     };
-    world.access(
-        |turn: Res<TurnState>,
-         map: Res<MapMgr>,
-         links: Query<(&TownTile, &TownState)>,
-         provinces: Res<ProvinceEntities>,
-         towns: Query<(&Development, &Fortification)>| {
-            view.paint(
-                art,
-                &mut picture.0,
-                &turn,
-                &map,
-                &provinces,
-                &towns,
-                &unlinked_towns(&map, &links),
-            );
-        },
+    let improvements = world.run_system_once(terrain_improvements).unwrap();
+    view.paint(
+        art,
+        &mut picture.0,
+        world.resource(),
+        world.resource(),
+        &improvements,
     );
     picture.0
 }
@@ -200,24 +192,15 @@ fn fixture_state() -> GameSnapshot {
 }
 
 fn compose_tile(world: &mut World, tile: TileId, art: &StrategicTerrainArt) -> IndexedPicture {
-    world.access(
-        |turn: Res<TurnState>,
-         map: Res<MapMgr>,
-         links: Query<(&TownTile, &TownState)>,
-         provinces: Res<ProvinceEntities>,
-         towns: Query<(&Development, &Fortification)>| {
-            compose_strategic_tile(
-                tile,
-                tile,
-                None,
-                art,
-                &turn,
-                &map,
-                &provinces,
-                &towns,
-                &unlinked_towns(&map, &links),
-            )
-        },
+    let improvements = world.run_system_once(terrain_improvements).unwrap();
+    compose_strategic_tile(
+        tile,
+        tile,
+        None,
+        art,
+        world.resource(),
+        world.resource(),
+        &improvements,
     )
 }
 
@@ -258,37 +241,10 @@ fn engineer_same_tile_hover_frames_the_tile_and_construction_neighbors() {
     let map = parts.map.clone();
     let world = &mut parts.with_loaded_stacks().start();
     let engineer = civilian(engineer, world);
-    let action = world.access(
-        |map: Res<MapMgr>,
-         provinces: Res<ProvinceEntities>,
-         forts: Query<&Fortification>,
-         technology: Res<TechnologyState>,
-         diplomacy: Res<DiplomacyState>,
-         nations: Res<NationEntities>,
-         statuses: Query<&CountryStatus>,
-         towns: Query<&Towns>,
-         town_tiles: Query<&TownTile>,
-         town_states: Query<&TownState>,
-         (mut civilians, work): (CivilianPlaces, CurrentWork)| {
-            activate_civilian_selection(engineer, &mut civilians);
-            civilian_tile_action(
-                engineer,
-                hovered,
-                &map,
-                &provinces,
-                &forts,
-                &technology,
-                &diplomacy,
-                &nations,
-                &statuses,
-                &towns,
-                &town_tiles,
-                &town_states,
-                &civilians.as_readonly(),
-                &work,
-            )
-        },
-    );
+    world.access(|mut cycle: CivilianCycle| cycle.activate(engineer));
+    let action = world.access(|cursor: CivilianCursor, targets: CivilianTargets| {
+        cursor.action(engineer, hovered, &targets)
+    });
     assert_eq!(action, CivilianTileAction::EngineerSameTile);
 
     let mut surface = indexed_picture(VIEWPORT_WIDTH as i32, VIEWPORT_HEIGHT as i32, 0xff);
@@ -560,11 +516,11 @@ fn nation_borders_use_the_owner_palette() {
 fn beginning_of_game_viewport_paints_settlements_borders_and_resources() {
     let world = &mut fixture_state().start();
     let focus = world
-        .access(
-            |turn: Res<TurnState>, civilians: StandingCivilians, work: CurrentWork| {
-                first_idle_civilian_tile(turn.active_nation, &civilians, &work)
-            },
-        )
+        .access(|turn: Res<TurnState>, civilians: CivilianCycle| {
+            civilians
+                .first_idle(turn.active_nation)
+                .map(|(_, tile)| tile)
+        })
         .expect("opening save has an idle civilian");
     let view_origin = world
         .resource::<MapMgr>()
@@ -597,11 +553,11 @@ fn beginning_of_game_viewport_paints_settlements_borders_and_resources() {
 fn city_site_mode_suppresses_city_art_but_keeps_fortifications() {
     let world = &mut fixture_state().start();
     let focus = world
-        .access(
-            |turn: Res<TurnState>, civilians: StandingCivilians, work: CurrentWork| {
-                first_idle_civilian_tile(turn.active_nation, &civilians, &work)
-            },
-        )
+        .access(|turn: Res<TurnState>, civilians: CivilianCycle| {
+            civilians
+                .first_idle(turn.active_nation)
+                .map(|(_, tile)| tile)
+        })
         .expect("opening save has an idle civilian");
     let view_origin = world
         .resource::<MapMgr>()
@@ -732,25 +688,19 @@ fn selected_survey_feedback_precedes_the_order_marker() {
         ..art
     };
 
-    let surface = parts.clone().with_loaded_stacks().start().access(
-        |turn: Res<TurnState>,
-         map: Res<MapMgr>,
-         links: Query<(&TownTile, &TownState)>,
-         provinces: Res<ProvinceEntities>,
-         towns: Query<(&Development, &Fortification)>| {
-            compose_strategic_tile(
-                view_origin,
-                tile,
-                Some(CivilianUnitKind::Prospector),
-                &art,
-                &turn,
-                &map,
-                &provinces,
-                &towns,
-                &unlinked_towns(&map, &links),
-            )
-        },
-    );
+    let survey = |mut world: World| {
+        let improvements = world.run_system_once(terrain_improvements).unwrap();
+        compose_strategic_tile(
+            view_origin,
+            tile,
+            Some(CivilianUnitKind::Prospector),
+            &art,
+            world.resource(),
+            world.resource(),
+            &improvements,
+        )
+    };
+    let surface = survey(parts.clone().with_loaded_stacks().start());
     let feedback = SURVEY_FEEDBACK_DESTINATION;
     assert_eq!(
         surface.pixels[(feedback.y * TILE_SIZE + feedback.x) as usize],
@@ -758,25 +708,7 @@ fn selected_survey_feedback_precedes_the_order_marker() {
     );
 
     parts.map[tile].per_tile_visited = 2;
-    let surface = parts.with_loaded_stacks().start().access(
-        |turn: Res<TurnState>,
-         map: Res<MapMgr>,
-         links: Query<(&TownTile, &TownState)>,
-         provinces: Res<ProvinceEntities>,
-         towns: Query<(&Development, &Fortification)>| {
-            compose_strategic_tile(
-                view_origin,
-                tile,
-                Some(CivilianUnitKind::Prospector),
-                &art,
-                &turn,
-                &map,
-                &provinces,
-                &towns,
-                &unlinked_towns(&map, &links),
-            )
-        },
-    );
+    let surface = survey(parts.with_loaded_stacks().start());
     assert_eq!(
         surface.pixels[(feedback.y * TILE_SIZE + feedback.x) as usize],
         0xc1,

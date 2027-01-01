@@ -1,5 +1,5 @@
 use super::*;
-use crate::order_cycle::enter_terrain_map;
+use crate::order_cycle::EnterTerrainMap;
 use crate::recruitment::produce_military_recruits;
 use crate::test_support::{WITHOUT_MUSIC, game_state};
 use crate::turn_tail::{advance_season_phase, show_turn_alerts};
@@ -45,11 +45,13 @@ fn visits_accumulate_once_and_suppress_only_their_own_warnings() {
         vec![TurnAlert::Starvation]
     );
     advance_season_phase(&mut world.resource_mut());
-    enter_terrain_map(world);
+    world.trigger(EnterTerrainMap);
+    world.flush();
     assert_eq!(world.resource::<TurnState>().turn_flow_status_flags, 0);
     *world.nation_mut::<CountryStatus>(PLAYER.nation()) =
         CountryStatus::ProtectorateOf(RIVAL.nation());
-    enter_terrain_map(world);
+    world.trigger(EnterTerrainMap);
+    world.flush();
     assert_eq!(
         world.resource::<TurnState>().turn_flow_status_flags,
         u32::MAX

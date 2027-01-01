@@ -254,7 +254,7 @@ impl NavalStrength<'_, '_> {
                         map,
                         ocean,
                         &self.diplomacy,
-                        &self.ships,
+                        self.ships.iter(),
                     );
                 }
                 AssembleAtPort

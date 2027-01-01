@@ -1,7 +1,7 @@
 #![allow(clippy::needless_range_loop)]
 
 use super::*;
-use crate::components::{Experience, Owner, Strength};
+use crate::components::{Experience, Strength};
 use crate::tactical_battle::hex_distance as navy_hit_distance;
 use crate::tactical_movement::MoveMap;
 use serde::{Deserialize, Serialize};
@@ -47,6 +47,7 @@ pub enum NavyBattleStage {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NavalBattleAction {
+    Start,
     Click(i32),
     Done,
     Auto,
@@ -161,21 +162,18 @@ pub struct NavyBattle {
 }
 
 impl NavyBattle {
-    pub fn new(
-        roster: &FleetRoster,
-        forces: &Query<(&Owner, Option<&FleetMembers>)>,
-        ships: &Query<(&ShipId, &ShipType, &Strength, &Experience)>,
-        met: [TaskForceId; 2],
+    pub fn new<'a>(
+        forces: [(
+            NationId,
+            impl Iterator<Item = (&'a ShipId, &'a ShipType, &'a Strength, &'a Experience)>,
+        ); 2],
         player: Option<NationId>,
         rng: &mut RetailCrtRng,
     ) -> Self {
-        let forces = EnumMap::from_array(met.map(|force| {
-            let force = roster.task_force(force).expect("the fleets met");
-            forces.get(force).expect("the fleets met")
-        }));
+        let forces = EnumMap::from_array(forces);
         let mut units = Vec::new();
         let mut sides = EnumMap::<BattleSide, _>::from_fn(|side| {
-            let nation = forces[side].0.0;
+            let nation = forces[side].0;
             NavySide {
                 ready: false,
                 auto_play: player != Some(nation),
@@ -187,8 +185,7 @@ impl NavyBattle {
             }
         });
         for (side, (_, members)) in forces {
-            let members = members.into_iter().flat_map(FleetMembers::iter);
-            for (&ship, &ship_type, strength, experience) in ships.iter_many(members).flatten() {
+            for (&ship, &ship_type, strength, experience) in members {
                 let unit_type = UNIT_TYPE_BY_SHIP_TYPE[usize::from(ship_type.retail())];
                 if unit_type < 0 {
                     continue;
@@ -477,6 +474,7 @@ impl NavyBattle {
         let side = self.current_side();
         let deploying = self.stage() == NavyBattleStage::Deploying;
         match action {
+            NavalBattleAction::Start => return Ok(()),
             NavalBattleAction::Auto => {
                 for side in self.sides.values_mut() {
                     side.auto_play = true;
@@ -804,22 +802,8 @@ impl NavyUnit {
 }
 
 impl NavyOrdersContinuation {
-    pub fn start_battle(
-        &mut self,
-        roster: &FleetRoster,
-        forces: &Query<(&Owner, Option<&FleetMembers>)>,
-        ships: &Query<(&ShipId, &ShipType, &Strength, &Experience)>,
-        player: Option<NationId>,
-        rng: &mut RetailCrtRng,
-    ) -> &mut NavyBattle {
-        let mut battle = Box::new(NavyBattle::new(
-            roster,
-            forces,
-            ships,
-            [self.battle.attacker, self.battle.defender],
-            player,
-            rng,
-        ));
+    pub fn start_battle(&mut self, battle: NavyBattle) -> &mut NavyBattle {
+        let mut battle = Box::new(battle);
         battle.select_deployment(BattleSide::Defender);
         if battle.sides[BattleSide::Defender].auto_play {
             battle.auto_deploy();

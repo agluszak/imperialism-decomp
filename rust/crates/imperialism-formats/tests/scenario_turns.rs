@@ -1,20 +1,18 @@
-use bevy_ecs::prelude::{Entity, Query, Res, With, World};
+use bevy_ecs::prelude::{Entity, World};
+use bevy_ecs::system::RunSystemOnce;
 use imperialism_formats::RetailAssets;
 use imperialism_model::{
-    ArmyUnitCategory, BattleReports, CouncilStage, CountryName, Difficulty, DiplomacyState,
-    GameSnapshot, Holdings, JoinsOrder, MajorNationId, MapMgr, MapTopology, NationEntities,
-    NationId, NavalBattleAction, Ocean, PhaseCode, ProvinceEntities, ProvinceId, ProvinceName,
-    ProvinceOwner, RandomGameNames, RetailCrtRng, ScenarioMapId, ShipType, TaskForceId,
-    TechnologyState, TurnState, TurnStop, ZoneKind,
+    ArmyUnitCategory, BattleReports, CouncilStage, CountryName, Difficulty, GameSnapshot, Holdings,
+    MajorNationId, MapMgr, MapTopology, NationEntities, NationId, NavalBattleAction, Ocean,
+    PhaseCode, ProvinceEntities, ProvinceId, ProvinceName, ProvinceOwner, RandomGameNames,
+    RetailCrtRng, ScenarioMapId, TurnState, TurnStop, ZoneKind,
 };
 use imperialism_simulation::StartGame;
 use imperialism_simulation::{
-    ArmyOrders, CouncilDecision, FocusedFleet, NationAccess, ProvinceOwners, StandingOrders,
-    TurnAnswer, TurnOptions, WorldAccess, advance_turn, answer, apply_army_province_selection,
-    apply_navy_action, army_action_at, army_toolbar_counts, begin_campaign, change_province_owner,
-    click_strategic_map, council_stage, create_random_game, create_scenario_game,
-    generate_random_setup_preview_with_clock_seed, navy_map_action, pending_land_battle,
-    synchronize_army_battle,
+    ArmyToolbar, CouncilDecision, NationAccess, SelectArmy, TurnAnswer, TurnOptions, advance_turn,
+    answer, apply_navy_action, army_action_at, begin_campaign, change_province_owner,
+    council_stage, create_random_game, create_scenario_game,
+    generate_random_setup_preview_with_clock_seed, pending_land_battle, synchronize_army_battle,
 };
 use std::sync::LazyLock;
 
@@ -166,30 +164,8 @@ fn military_tutorial_starts_with_defense_missions_and_visible_fleets() -> anyhow
 
     // All seven nations start with traders in the same port. Opening the
     // map shows our fleet and one intelligence flag per foreign nation.
-    let mut action = |tile| {
-        world.access(
-            |turn: Res<TurnState>,
-             map: Res<MapMgr>,
-             provinces: Res<ProvinceEntities>,
-             owners: ProvinceOwners,
-             ocean: Res<Ocean>,
-             diplomacy: Res<DiplomacyState>,
-             forces: Query<FocusedFleet, With<TaskForceId>>,
-             ships: Query<(&ShipType, &JoinsOrder)>| {
-                navy_map_action(
-                    TileId::new(tile),
-                    None,
-                    &turn,
-                    &map,
-                    &provinces,
-                    &owners,
-                    &ocean,
-                    &diplomacy,
-                    &forces,
-                    &ships,
-                )
-            },
-        )
+    let action = |tile| {
+        NavyMapAction::marker(TileId::new(tile), None, world.resource(), world.resource()).unwrap()
     };
     assert_eq!(
         action(2340),
@@ -208,10 +184,11 @@ fn military_tutorial_starts_with_defense_missions_and_visible_fleets() -> anyhow
 #[ignore = "requires IMPERIALISM_RETAIL_DIR with the military tutorial"]
 fn military_tutorial_resumes_campaign_after_manual_battle() -> anyhow::Result<()> {
     use imperialism_model::{
-        ArmyAction, BattleReportKind, BattleReportSideSlot, LandBattleOutcome, TacticalHex, TileId,
+        ArmyAction, BattleReportKind, BattleReportSideSlot, LandBattleOutcome, MilitaryOrder,
+        MilitaryUnitKind, StationedIn, TacticalHex, TileId,
     };
     use imperialism_simulation::{
-        AdjustAvailability, ArmyAvailabilityChange, StrategicMapClick, StrategicSelection,
+        AdjustAvailability, ArmyAvailabilityChange, MapPointer, StrategicSelection,
     };
 
     let (mut world, player) = military_tutorial()?;
@@ -228,7 +205,10 @@ fn military_tutorial_resumes_campaign_after_manual_battle() -> anyhow::Result<()
     let target = ProvinceId::new(27);
     let toolbar = {
         let province = world.resource::<ProvinceEntities>()[origin];
-        world.access(|mut units: ArmyOrders| apply_army_province_selection(province, &mut units));
+        world.trigger(SelectArmy {
+            from: StrategicSelection::None,
+            province: origin,
+        });
         std::array::from_fn(|_| {
             world.trigger(AdjustAvailability {
                 province,
@@ -239,10 +219,23 @@ fn military_tutorial_resumes_campaign_after_manual_battle() -> anyhow::Result<()
         })
     };
     assert_eq!(toolbar, [1, 2]);
-    assert_eq!(
-        click_strategic_map(StrategicSelection::Army(origin), TileId::new(2132), world).click,
-        StrategicMapClick::OrdersIssued,
-    );
+    world.trigger(MapPointer::press(
+        StrategicSelection::Army(origin),
+        TileId::new(2132),
+    ));
+    world.flush();
+    let provinces = world.resource::<ProvinceEntities>();
+    let (source, destination) = (provinces[origin], provinces[target]);
+    let marching = world
+        .query::<(&StationedIn, &MilitaryUnitKind, &MilitaryOrder)>()
+        .iter(world)
+        .filter(|(at, kind, order)| {
+            at.0 == source
+                && **kind == MilitaryUnitKind::Regulars
+                && **order == MilitaryOrder::march(destination)
+        })
+        .count();
+    assert_eq!(marching, 2);
     let mut stop = answer(TurnAnswer::EndOrders, watched, world).unwrap();
     for _ in 0..2 {
         assert_eq!(stop, TurnStop::DiplomacyOffer);
@@ -334,9 +327,11 @@ fn campaign_continues_for_forty_years_after_a_major_power_is_eliminated() -> any
 
 /// Idle line infantry that the toolbar offers in a province.
 fn available(province: Entity, world: &mut World) -> i32 {
-    world.access(|technology: Res<TechnologyState>, units: StandingOrders| {
-        army_toolbar_counts(province, &technology, &units).available[ArmyUnitCategory::LineInfantry]
-    })
+    world
+        .run_system_once(move |toolbar: ArmyToolbar| {
+            toolbar.counts(province).available[ArmyUnitCategory::LineInfantry]
+        })
+        .unwrap()
 }
 
 fn advance_seasons(world: &mut World, nation: MajorNationId, count: i32) {

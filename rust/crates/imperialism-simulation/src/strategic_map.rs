@@ -1,12 +1,10 @@
 //! Strategic map input. The open map owns the selection. Hover and a normal
 //! press resolve against the same selection and the current simulation.
 
-use crate::army_orders::{apply_army_map_action, army_map_cursor_state};
-use crate::civilian_work::{
-    activate_civilian_selection, apply_civilian_order, civilian_tile_action,
-    unselected_civilian_action,
-};
-use crate::navy_orders::map_action::{apply_navy_map_action, navy_map_action};
+use crate::army_orders::{ArmyCursor, ArmyMapOrder};
+use crate::civilian_work::{CivilianCursor, CivilianMapOrder};
+use crate::navy_orders::map_action::{NavyMapOrder, navy_cursor};
+use crate::order_cycle::{CycleSelection, FleetSelection};
 use crate::*;
 use bevy_ecs::prelude::*;
 use imperialism_model::*;
@@ -39,249 +37,151 @@ pub enum StrategicMapClick {
     OrdersIssued,
 }
 
+/// Hover and press both inspect the current game. Never use a previous
+/// frame's hover to decide what a press should do.
+#[derive(Event, Clone, Copy)]
+pub struct MapPointer {
+    pub(crate) from: StrategicSelection,
+    pub(crate) tile: TileId,
+    pub(crate) press: bool,
+    pub(crate) action: Option<StrategicMapAction>,
+}
+
+impl MapPointer {
+    pub fn hover(from: StrategicSelection, tile: TileId) -> Self {
+        Self {
+            from,
+            tile,
+            press: false,
+            action: None,
+        }
+    }
+
+    pub fn press(from: StrategicSelection, tile: TileId) -> Self {
+        Self {
+            press: true,
+            ..Self::hover(from, tile)
+        }
+    }
+}
+
+#[derive(Event, Clone, Copy)]
+pub struct MapHovered {
+    pub from: StrategicSelection,
+    pub tile: TileId,
+    pub action: StrategicMapAction,
+}
+
+#[derive(Event, Clone, Copy)]
+pub(crate) struct MapClickResolved {
+    pub from: StrategicSelection,
+    pub tile: TileId,
+    pub click: StrategicMapClick,
+}
+
 /// What one press did, and the selection that follows it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Event, Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StrategicMapOutcome {
+    pub from: StrategicSelection,
+    pub tile: TileId,
     pub click: StrategicMapClick,
     pub selection: StrategicSelection,
     pub completion: Option<CivilianCompletion>,
 }
 
+pub(super) fn register(app: &mut bevy_app::App) {
+    app.add_observer(overlays.pipe(navy_cursor).pipe(selected_tool))
+        .add_observer(resolve_click);
+}
+
 /// `TWorldView::NormalClick` (0x005964b0) gives the army overlay first
 /// refusal. A civilian can preempt a fleet marker only outside its own tool.
-pub fn strategic_map_action(
-    selection: StrategicSelection,
-    tile: TileId,
-    turn: &TurnState,
-    map: &MapMgr,
-    provinces: &ProvinceEntities,
-    owners: &ProvinceOwners,
-    forts: &Query<&Fortification>,
-    explored: &Query<&ExploredBy>,
-    ocean: &Ocean,
-    technology: &TechnologyState,
-    diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
-    towns: &Query<&Towns>,
-    town_tiles: &Query<&TownTile>,
-    town_states: &Query<&TownState>,
-    units: &StandingOrders,
-    civilians: &StandingCivilians,
-    work: &CurrentWork,
-    forces: &Query<FocusedFleet, With<TaskForceId>>,
-    ships: &Query<(&ShipType, &JoinsOrder)>,
-) -> StrategicMapAction {
-    use StrategicMapAction as Action;
+fn overlays(
+    pointer: On<MapPointer>,
+    turn: Res<TurnState>,
+    map: Res<MapMgr>,
+    armies: ArmyCursor,
+    civilians: CivilianCursor,
+) -> MapPointer {
+    let mut pointer = *pointer;
+    let MapPointer { from, tile, .. } = pointer;
     let nation = turn.active_nation;
-    let army = army_map_cursor_state(
-        nation,
-        None,
-        tile,
-        0,
-        selection.has_target(),
-        map,
-        provinces,
-        owners,
-        explored,
-        diplomacy,
-        nations,
-        statuses,
-        units,
-        civilians,
-    );
+    let army = armies.overlay(nation, tile, from.has_target() || civilians.present(tile));
     if army != ArmyMapCursorState::None {
-        return Action::Army(army);
-    }
-
-    if !matches!(selection, StrategicSelection::Civilian(_)) {
-        let civilian = unselected_civilian_action(tile, turn, map, civilians, work);
-        if civilian != CivilianTileAction::None {
-            return Action::Civilian(civilian);
+        pointer.action = Some(StrategicMapAction::Army(army));
+    } else if !matches!(from, StrategicSelection::Civilian(_)) {
+        let action = civilians.unselected(nation, tile, &map);
+        if action != CivilianTileAction::None {
+            pointer.action = Some(StrategicMapAction::Civilian(action));
         }
     }
+    pointer
+}
 
-    let navy = navy_map_action(
-        tile,
-        selection.navy(),
-        turn,
-        map,
-        provinces,
-        owners,
-        ocean,
-        diplomacy,
-        forces,
-        ships,
-    );
-    if navy != NavyMapAction::None {
-        return Action::Navy(navy);
-    }
-    match selection {
-        StrategicSelection::Civilian(Some(unit)) => Action::Civilian(civilian_tile_action(
-            unit,
-            tile,
-            map,
-            provinces,
-            forts,
-            technology,
-            diplomacy,
-            nations,
-            statuses,
-            towns,
-            town_tiles,
-            town_states,
-            civilians,
-            work,
-        )),
+fn selected_tool(
+    In(pointer): In<MapPointer>,
+    turn: Res<TurnState>,
+    armies: ArmyCursor,
+    civilians: CivilianCursor,
+    targets: CivilianTargets,
+    mut commands: Commands,
+) {
+    use StrategicMapAction as Action;
+    let MapPointer { from, tile, .. } = pointer;
+    let action = pointer.action.unwrap_or_else(|| match from {
+        StrategicSelection::Civilian(Some(unit)) => {
+            Action::Civilian(civilians.action(unit, tile, &targets))
+        }
         StrategicSelection::Civilian(None) => {
-            Action::Civilian(unselected_civilian_action(tile, turn, map, civilians, work))
+            Action::Civilian(civilians.unselected(turn.active_nation, tile, &targets.map))
         }
-        StrategicSelection::Army(source) => Action::Army(army_map_cursor_state(
-            nation,
-            Some(source),
-            tile,
-            0,
-            true,
-            map,
-            provinces,
-            owners,
-            explored,
-            diplomacy,
-            nations,
-            statuses,
-            units,
-            civilians,
-        )),
-        StrategicSelection::Navy(_) | StrategicSelection::None => Action::Navy(navy),
+        StrategicSelection::Army(source) => Action::Army(armies.target(source, tile)),
+        StrategicSelection::Navy(_) | StrategicSelection::None => Action::Navy(NavyMapAction::None),
+    });
+    if !pointer.press {
+        commands.trigger(MapHovered { from, tile, action });
+        return;
+    }
+    match action {
+        Action::Army(action) => commands.trigger(ArmyMapOrder { from, tile, action }),
+        Action::Navy(action) => commands.trigger(NavyMapOrder { from, tile, action }),
+        Action::Civilian(action) => commands.trigger(CivilianMapOrder { from, tile, action }),
     }
 }
 
-/// Re-evaluate the live tile on press, without trusting a previous frame's hover.
-pub(crate) fn resolve_strategic_click(
-    selection: StrategicSelection,
-    tile: TileId,
-    world: &mut World,
-) -> StrategicMapClick {
-    use StrategicMapAction as Action;
+fn resolve_click(event: On<MapClickResolved>, fleet: FleetSelection, mut commands: Commands) {
     use StrategicMapClick as Click;
-    match world.access(
-        |turn: Res<TurnState>,
-         map: Res<MapMgr>,
-         provinces: Res<ProvinceEntities>,
-         owners: ProvinceOwners,
-         forts: Query<&Fortification>,
-         explored: Query<&ExploredBy>,
-         ocean: Res<Ocean>,
-         technology: Res<TechnologyState>,
-         diplomacy: Res<DiplomacyState>,
-         nations: Res<NationEntities>,
-         (statuses, towns, town_tiles, town_states): (
-            Query<&CountryStatus>,
-            Query<&Towns>,
-            Query<&TownTile>,
-            Query<&TownState>,
-        ),
-         units: StandingOrders,
-         (civilians, work): (StandingCivilians, CurrentWork),
-         forces: Query<FocusedFleet, With<TaskForceId>>,
-         ships: Query<(&ShipType, &JoinsOrder)>| {
-            strategic_map_action(
-                selection,
-                tile,
-                &turn,
-                &map,
-                &provinces,
-                &owners,
-                &forts,
-                &explored,
-                &ocean,
-                &technology,
-                &diplomacy,
-                &nations,
-                &statuses,
-                &towns,
-                &town_tiles,
-                &town_states,
-                &units,
-                &civilians,
-                &work,
-                &forces,
-                &ships,
-            )
-        },
-    ) {
-        Action::Army(action) => world.access(
-            |turn: Res<TurnState>,
-             mut map: ResMut<MapMgr>,
-             provinces: Res<ProvinceEntities>,
-             province_ids: Query<&ProvinceId>,
-             owners: ProvinceOwners,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<NationEntities>,
-             mut military_budgets: Query<&mut MilitaryBudget>,
-             mut units: ArmyOrders,
-             landings: Landings,
-             patrols: SeaPatrols| {
-                apply_army_map_action(
-                    selection.army(),
-                    tile,
-                    action,
-                    &turn,
-                    &mut map,
-                    &provinces,
-                    &province_ids,
-                    &owners,
-                    &diplomacy,
-                    &nations,
-                    &mut military_budgets,
-                    &mut units,
-                    &landings,
-                    &patrols,
-                )
-            },
-        ),
-        Action::Navy(action) => apply_navy_map_action(tile, selection.navy(), action, world),
-        Action::Civilian(CivilianTileAction::SelectUnit(unit)) => {
-            world.access(|mut civilians: CivilianPlaces| {
-                activate_civilian_selection(unit, &mut civilians)
+    let MapClickResolved { from, tile, click } = *event;
+    let selection = match click {
+        Click::SelectProvince(province) => StrategicSelection::Army(province),
+        Click::SelectCivilian(unit) => StrategicSelection::Civilian(unit),
+        Click::SelectZone(focus) => StrategicSelection::Navy(Some(focus)),
+        Click::CivilianOrderIssued(_) | Click::OrdersIssued => {
+            commands.trigger(CycleSelection {
+                from,
+                click: Some(*event),
             });
-            Click::SelectCivilian(Some(unit))
+            return;
         }
-        Action::Civilian(CivilianTileAction::ShowOrderReport(unit)) => Click::CivilianReport(unit),
-        Action::Civilian(action) => {
-            let Some(unit) = selection.civilian() else {
-                return Click::Ignored;
-            };
-            if world.get_entity(unit).is_err() {
-                return Click::SelectCivilian(None);
-            }
-            world.access(
-                |mut map: ResMut<MapMgr>,
-                 technology: Res<TechnologyState>,
-                 nations: Res<NationEntities>,
-                 mut treasuries: Query<&mut Treasury>,
-                 credits: Query<&Credit>,
-                 mut civilians: CivilianPlaces,
-                 mut work: CivilianWork,
-                 mut finished: Query<&mut FinishedWork>| {
-                    match apply_civilian_order(
-                        unit,
-                        tile,
-                        action,
-                        &mut map,
-                        &technology,
-                        &nations,
-                        &mut treasuries,
-                        &credits,
-                        &mut civilians,
-                        &mut work,
-                        &mut finished,
-                    ) {
-                        Ok(()) => Click::CivilianOrderIssued(action),
-                        Err(reason) => Click::CivilianOrderRejected(unit, reason),
-                    }
-                },
-            )
-        }
-    }
+        _ => from,
+    };
+    fleet.leave(from, selection, &mut commands);
+    commands.trigger(StrategicMapOutcome {
+        from,
+        tile,
+        click,
+        selection,
+        completion: None,
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn resolve_strategic_click(
+    world: &mut World,
+    from: StrategicSelection,
+    tile: TileId,
+) -> StrategicMapClick {
+    crate::strategic_orders::response::<StrategicMapOutcome>(world, MapPointer::press(from, tile))
+        .unwrap()
+        .click
 }

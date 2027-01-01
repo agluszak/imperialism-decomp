@@ -1,4 +1,4 @@
-use bevy::prelude::{IRect, IVec2, Query};
+use bevy::prelude::{IRect, IVec2, Query, Res};
 use imperialism_formats::*;
 use imperialism_model::*;
 
@@ -73,11 +73,13 @@ pub(super) fn compose_strategic_improvements(
     surface: &mut IndexedPicture,
     turn: &TurnState,
     map: &MapMgr,
-    stage: ProvinceDevelopmentStage,
-    fort_level: FortLevel,
-    unlinked_towns: &[TileId],
+    improvements: &Improvements,
 ) {
     let tile_state = map[tile];
+    let (stage, fort_level) = tile_state
+        .province
+        .map(|id| improvements.provinces[id])
+        .unwrap_or_default();
     let flags = tile_state.flags.bits();
     let city_or_town = flags & 3 != 0 && tile_state.gate != 0;
 
@@ -90,7 +92,7 @@ pub(super) fn compose_strategic_improvements(
 
     if flags & 0x14 != 0
         && flags & 1 == 0
-        && let Some(offset) = transport_marker_offset(flags, !unlinked_towns.contains(&tile))
+        && let Some(offset) = transport_marker_offset(flags, !improvements.unlinked.contains(&tile))
     {
         blit_improvement_sprite(&sprites.improvements, offset, surface);
     }
@@ -248,17 +250,32 @@ fn fort_marker_offset(fort_level: FortLevel) -> Option<u16> {
     Some(picture << 6)
 }
 
-/// TMapMgr::GetTown returns no town for a missing owner. GetTownOffset
-/// uses the linked sprite whenever there is no corresponding town marker.
-pub(super) fn unlinked_towns(map: &MapMgr, towns: &Query<(&TownTile, &TownState)>) -> Vec<TileId> {
-    towns
-        .iter()
-        .filter(|(tile, town)| {
-            !town.transport_linked
-                && map[tile.0].owner_nation == Some(TileOwnerTag::from_nation(town.owner_nation))
-        })
-        .map(|(tile, _)| tile.0)
-        .collect()
+/// Shared by the map and terrain help. A province can contribute to
+/// several visible tiles.
+#[derive(Default)]
+pub(super) struct Improvements {
+    provinces: ProvinceTable<(ProvinceDevelopmentStage, FortLevel)>,
+    unlinked: std::collections::HashSet<TileId>,
+}
+
+pub(super) fn terrain_improvements(
+    map: Res<MapMgr>,
+    provinces: Query<(&ProvinceId, &Development, &Fortification)>,
+    towns: Query<(&TownTile, &TownState)>,
+) -> Improvements {
+    let mut improvements = Improvements::default();
+    for (&id, development, fort) in &provinces {
+        improvements.provinces[id] = (development.stage, fort.0);
+    }
+    // TMapMgr::GetTown uses the linked sprite for an absent owner.
+    for (tile, town) in &towns {
+        if !town.transport_linked
+            && map[tile.0].owner_nation == Some(TileOwnerTag::from_nation(town.owner_nation))
+        {
+            improvements.unlinked.insert(tile.0);
+        }
+    }
+    improvements
 }
 
 fn blit_improvement_sprite(pictures: &[IndexedPicture], offset: u16, surface: &mut IndexedPicture) {
@@ -405,8 +422,8 @@ fn blit_resource_overlay(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::prelude::{Res, World};
-    use imperialism_simulation::WorldAccess;
+    use bevy::ecs::system::RunSystemOnce;
+    use imperialism_simulation::StartGame;
 
     #[test]
     fn transport_marker_uses_the_no_town_fallback_after_owner_elimination() {
@@ -424,11 +441,11 @@ mod tests {
             indexmap::IndexMap::new(),
         );
         let game = parts.with_loaded_stacks();
-        let world = &mut World::new();
-        game.install(world);
-        let unlinked = world.access(|map: Res<MapMgr>, towns: Query<(&TownTile, &TownState)>| {
-            unlinked_towns(&map, &towns)
-        });
+        let unlinked = game
+            .start()
+            .run_system_once(terrain_improvements)
+            .unwrap()
+            .unlinked;
         assert!(unlinked.contains(&disconnected));
         assert!(!unlinked.contains(&stale));
     }

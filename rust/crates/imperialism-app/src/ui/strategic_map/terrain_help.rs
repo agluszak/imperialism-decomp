@@ -35,6 +35,7 @@ pub(super) struct InspectTile(pub TileId);
 #[derive(Component)]
 struct TerrainHelp {
     tile: TileId,
+    title: String,
     topics: Vec<u16>,
 }
 
@@ -45,7 +46,13 @@ pub(super) fn register(app: &mut App) {
     app.add_observer(inspect_tile.run_if(screen_accepts_input()))
         .add_systems(
             Update,
-            (bind_terrain, render_terrain, highlight_topic)
+            (
+                bind_terrain,
+                super::terrain_improvements
+                    .pipe(render_terrain)
+                    .run_if(any_match_filter::<Changed<TerrainHelp>>),
+                highlight_topic,
+            )
                 .chain()
                 .run_if(in_state(AppState::StrategicMap)),
         );
@@ -58,6 +65,11 @@ fn inspect_tile(
     mut commands: Commands,
     map: Res<MapMgr>,
     civilians: Query<(&CivilianUnitKind, &CivilianLocation)>,
+    assets: Res<crate::RetailAssetsResource>,
+    ocean: Res<Ocean>,
+    provinces: Res<ProvinceEntities>,
+    titles: Query<(&ProvinceName, &ProvinceOwner)>,
+    countries: Query<(&NationId, &CountryName)>,
     windows: Query<Entity, With<TerrainHelp>>,
 ) {
     let tile = event.0;
@@ -77,13 +89,57 @@ fn inspect_tile(
         .filter(|(_, location)| location.tile() == Some(tile))
         .map(|(&kind, _)| kind);
     let topics = terrain_topics(map[tile], civilians);
+    let title = if map[tile].terrain == TerrainKind::Water {
+        zone_for_sea_tile(tile, &map, &ocean)
+            .map(|id| {
+                ocean.zones[usize::from(id.get())]
+                    .zone()
+                    .display_name
+                    .clone()
+            })
+            .unwrap_or_default()
+    } else if let Some(province) = map[tile].province {
+        let (name, owner) = titles.get(provinces[province]).expect("province title");
+        if let Some(owner) = owner.0 {
+            let country = |id| {
+                countries
+                    .iter()
+                    .find_map(|(&nation, name)| (nation == id).then_some(name.0.as_str()))
+            };
+            let template = if MajorNationId::from_nation(owner).is_some() {
+                0x1d
+            } else {
+                0x1e
+            };
+            let mut title = assets.fill_brackets(
+                &assets.get_string(0x2755, template),
+                &[&name.0, country(owner).unwrap_or_default()],
+            );
+            if let Some(former) = map.provinces[province].former_owner
+                && former != owner
+                && let Some(name) = country(former)
+            {
+                title.push('\n');
+                title.push_str(&assets.fill_brackets(&assets.get_string(0x2755, 0x1f), &[name]));
+            }
+            title
+        } else {
+            name.0.clone()
+        }
+    } else {
+        String::new()
+    };
     let root = windows.single().unwrap_or_else(|_| {
         commands
             .spawn_scene(generated::linger_3005())
             .insert(DespawnOnExit(AppState::StrategicMap))
             .id()
     });
-    commands.entity(root).insert(TerrainHelp { tile, topics });
+    commands.entity(root).insert(TerrainHelp {
+        tile,
+        title,
+        topics,
+    });
 }
 
 fn bind_info(
@@ -163,61 +219,6 @@ fn terrain_topics(
     ids
 }
 
-fn location_title(
-    tile: TileId,
-    assets: &crate::RetailAssetsResource,
-    map: &MapMgr,
-    provinces: &ProvinceEntities,
-    titles: &Query<(&ProvinceName, &ProvinceOwner)>,
-    ocean: &Ocean,
-    nations: &NationEntities,
-    names: &Query<&CountryName>,
-) -> String {
-    let record = map[tile];
-    if record.terrain == TerrainKind::Water {
-        return zone_for_sea_tile(tile, map, ocean)
-            .map(|id| {
-                ocean.zones[usize::from(id.get())]
-                    .zone()
-                    .display_name
-                    .clone()
-            })
-            .unwrap_or_default();
-    }
-    let Some(province) = record.province else {
-        return String::new();
-    };
-    let (name, owner) = titles
-        .get(provinces[province])
-        .expect("a province has all its components");
-    let Some(owner) = owner.0 else {
-        return name.0.clone();
-    };
-    let template = if MajorNationId::from_nation(owner).is_some() {
-        0x1d
-    } else {
-        0x1e
-    };
-    let mut title = assets.fill_brackets(
-        &assets.get_string(0x2755, template),
-        &[
-            &name.0,
-            nations
-                .get(owner, names)
-                .map(|name| name.0.as_str())
-                .unwrap_or_default(),
-        ],
-    );
-    if let Some(former) = map.provinces[province].former_owner
-        && former != owner
-        && let Some(name) = nations.get(former, names).map(|name| name.0.as_str())
-    {
-        title.push('\n');
-        title.push_str(&assets.fill_brackets(&assets.get_string(0x2755, 0x1f), &[name]));
-    }
-    title
-}
-
 fn bind_terrain(
     window: Single<(Entity, &CaptionedWindowParts, &mut Node), Added<TerrainHelp>>,
     scenes: SceneParts<generated::Linger3005>,
@@ -272,21 +273,13 @@ fn bind_terrain(
 }
 
 fn render_terrain(
+    In(improvements): In<super::Improvements>,
     window: Single<(Entity, &TerrainHelp, &mut SelectedTopic), Changed<TerrainHelp>>,
     scenes: SceneParts<generated::Linger3005>,
     art: Res<StrategicTerrainArt>,
     turn: Res<TurnState>,
     map: Res<MapMgr>,
-    provinces: Res<ProvinceEntities>,
-    towns: Query<(&Development, &Fortification)>,
-    town_links: Query<(&TownTile, &TownState)>,
-    ocean: Res<Ocean>,
-    nations: Res<NationEntities>,
-    (titles, names, kinds): (
-        Query<(&ProvinceName, &ProvinceOwner)>,
-        Query<&CountryName>,
-        Query<&CivilianUnitKind>,
-    ),
+    kinds: Query<&CivilianUnitKind>,
     camera: Res<StrategicView>,
     selection: Single<&MapSelection>,
     mut assets: RetailUiAssets,
@@ -306,9 +299,9 @@ fn render_terrain(
                 .insert(Text::new(assets.ui_string(0x2755, id)));
         }
     }
-    commands.entity(scene.titl).insert(Text::new(location_title(
-        help.tile, &assets, &map, &provinces, &titles, &ocean, &nations, &names,
-    )));
+    commands
+        .entity(scene.titl)
+        .insert(Text::new(help.title.clone()));
 
     // TLonelyTileView::Draw (0x00505b60). Only the first preview in
     // detailed mode uses the composed map tile instead of the raw sprite.
@@ -327,9 +320,7 @@ fn render_terrain(
                 &art,
                 &turn,
                 &map,
-                &provinces,
-                &towns,
-                &super::unlinked_towns(&map, &town_links),
+                &improvements,
             );
             let image = picture.to_image(assets.default_dib_palette());
             assets.add_image(image)

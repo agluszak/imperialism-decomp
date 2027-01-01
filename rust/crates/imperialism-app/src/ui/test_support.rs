@@ -6,19 +6,18 @@ use bevy::ecs::world::{EntityMut, EntityRef};
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyCode, KeyboardInput};
 use bevy::input_focus::FocusedInput;
-use bevy::prelude::{App, Children, Entity, Or, Query, Res, Resource, With, World};
+use bevy::prelude::{App, Children, Entity, Or, Resource, With, World};
 use imperialism_formats::{LegacySaveV62, RetailAssets};
 use imperialism_model::{
-    BattleReports, CivilianUnitId, Credit, DiplomacyState, FleetRoster, GameSnapshot,
-    MajorNationId, MapMgr, MilitaryUnitId, MissionObjective, MissionRoster, NationCapacities,
-    NationEntities, NationId, Ocean, OrderLimit, Owner, PendingWorkState, ProvinceOwner,
-    RetailCrtRng, RetailLcg, ShipId, SimulationRng, TaskForceId, TechnologyState, TileId,
-    TradeCommodity, TradeLedger, TradeMarket, TransportAllocation, TransportNeeds, Treasury,
-    TurnContinuation, TurnState,
+    BattleReports, CivilianUnitId, DiplomacyState, FleetRoster, GameSnapshot, MajorNationId,
+    MapMgr, MilitaryUnitId, MissionObjective, MissionRoster, NationCapacities, NationEntities,
+    NationId, Ocean, OrderLimit, Owner, PendingWorkState, ProvinceOwner, RetailCrtRng, RetailLcg,
+    ShipId, SimulationRng, TaskForceId, TechnologyState, TileId, TradeCommodity, TradeLedger,
+    TradeMarket, TransportAllocation, TransportNeeds, TurnContinuation, TurnState,
 };
 use imperialism_simulation::{
     CityDemand, CityEconomyReadOnly, CityOrderId, PlayerTradeOrder, SimulationPlugin,
-    TransportRowStatus, TurnOptions, WorldAccess,
+    TransportRowStatus, TurnOptions,
 };
 use std::sync::LazyLock;
 
@@ -409,27 +408,19 @@ pub fn transport_row_status(
     imperialism_simulation::transport_row_status(allocation, &city, capacities, needs)
 }
 
-pub fn can_afford_developer_tile_purchase(
-    tile: TileId,
-    buyer: NationId,
-    world: &mut World,
-) -> bool {
-    world.access(
-        |map: Res<MapMgr>,
-         market: Res<TradeMarket>,
-         nations: Res<NationEntities>,
-         treasuries: Query<&Treasury>,
-         credits: Query<&Credit>| {
-            imperialism_simulation::can_afford_developer_tile_purchase(
-                tile,
-                &map,
-                &market,
-                &nations,
-                &treasuries,
-                &credits,
-                buyer,
-            )
-        },
+pub fn can_afford_developer_tile_purchase(tile: TileId, buyer: NationId, world: &World) -> bool {
+    let cost = imperialism_simulation::developer_tile_purchase_cost(
+        tile,
+        world.resource(),
+        world.resource(),
+    );
+    let Some(entity) = world.resource::<NationEntities>().nation(buyer) else {
+        return false;
+    };
+    imperialism_simulation::can_afford_developer_tile_purchase(
+        cost,
+        world.get(entity).unwrap(),
+        world.get(entity).unwrap(),
     )
 }
 

@@ -1,16 +1,14 @@
 //! Merchant convoys are checked after fleet combat, while escorts still exist.
 
+use super::combat::Fleet;
 use super::*;
-use crate::military_phase::nation_is_eligible_for_optional_phase;
+use crate::military_phase::eligible_great_power;
+use bevy_ecs::query::QueryData;
 use imperialism_model::{
     BATTLE_REPORT_ITEM_IDENTITY, BATTLE_REPORT_MERC_IDENTITY, BATTLE_REPORT_RUPT_IDENTITY,
-    BattleReport, BattleReportKind, BattleReportSide, BattleReportSideSlot, BattleReportSideTable,
-    BattleReportUnit, BattleReportUnitKind, BattleReports, BudgetPool, CountryStatus, DealBook,
-    DealBookEntryKind, Defeated, DiplomacyState, Experience, FleetMembers, FleetRoster, JoinsOrder,
-    MajorNationId, MapMgr, NationCapacities, NationEntities, NationId, NavalAggression, Ocean,
-    OceanZoneId, OutputCounts, Owner, ResourceKind, SeaZone, ShipType, ShipTypeTable,
-    SimulationRng, Strength, TaskForceOrder, TaskForceTarget, TileOwnerTag, TradeCommodity,
-    TradeDealBookEntry, TradeLedger, Treasury, TurnState, ZoneKind, all_trade_commodities,
+    BudgetPool, CountryStatus, DealBook, DealBookEntryKind, NationCapacities, NationTable,
+    OutputCounts, ResourceKind, ShipTypeTable, TradeCommodity, TradeDealBookEntry, TradeLedger,
+    Treasury, ZoneKind, all_trade_commodities,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -26,427 +24,398 @@ enum Interception {
     Capture,
 }
 
-/// TNavyMgr::ResolveNavalInteractions. The second pass reads the mutated
-/// deal books: an interruption can have cancelled both sides' entries.
-pub(super) fn resolve_naval_interactions(world: &mut World) {
-    let queue: Vec<_> = world
-        .resource::<FleetRoster>()
-        .task_forces()
-        .rev()
-        .collect();
-    if queue.is_empty() {
-        return;
-    }
-    let ports = world
-        .resource::<Ocean>()
-        .first_ports_by_nation(world.resource());
-    for port in [TradePort::Home, TradePort::Counterparty] {
-        for major in MajorNationId::all() {
-            if world.access(
-                |nations: Res<NationEntities>, statuses: Query<&CountryStatus>| {
-                    !nation_is_eligible_for_optional_phase(
-                        major.nation(),
-                        nations.get(major.nation(), &statuses),
-                    )
-                },
-            ) {
-                continue;
-            }
-            for commodity in all_trade_commodities() {
-                let count = world.nation::<DealBook>(major).0[commodity].len();
-                for i in 0..count {
-                    let deal = world.nation::<DealBook>(major).0[commodity][i];
-                    if deal.amount == 0 {
-                        continue;
-                    }
-                    let owner = match port {
-                        TradePort::Home => major.nation(),
-                        TradePort::Counterparty => deal.nation,
-                    };
-                    let Some(zone) = ports[owner] else {
-                        continue;
-                    };
-                    if let Some((force, outcome)) =
-                        try_merchant_interception(&queue, major, zone, deal.amount, world)
-                    {
-                        intercept_deal(major, commodity, deal, port, force, outcome, world);
-                    }
-                }
-            }
-        }
+#[derive(QueryData)]
+#[query_data(mutable)]
+struct Shipping {
+    capacities: &'static NationCapacities,
+    output: &'static mut OutputCounts,
+    ledger: &'static mut TradeLedger,
+    budget: &'static mut BudgetPool,
+    deals: &'static mut DealBook,
+}
+
+#[derive(QueryData)]
+#[query_data(mutable)]
+pub(super) struct Trader {
+    nation: &'static NationId,
+    status: &'static CountryStatus,
+    treasury: &'static mut Treasury,
+    shipping: Option<Shipping>,
+}
+
+impl ShippingItem<'_, '_> {
+    fn adjust_cargo(&mut self, resource: ResourceKind, amount: i16) {
+        let cargo = &mut self.ledger.purchased_items_by_resource[resource];
+        *cargo = cargo.wrapping_add(amount);
     }
 }
 
-/// TNavyMgr::TryMerchantInterception rerolls each healthy escort even when
-/// no hostile force ultimately qualifies to intercept this convoy.
-fn try_merchant_interception(
-    queue: &[Entity],
-    major: MajorNationId,
-    zone: OceanZoneId,
-    amount: i16,
-    world: &mut World,
-) -> Option<(Entity, Interception)> {
-    let nation = major.nation();
-    let ZoneKind::PortZone(port) = &world.resource::<Ocean>().zones[usize::from(zone.get())] else {
-        return None;
-    };
-    let owner = world.resource::<MapMgr>()[port.port_tile]
-        .owner_nation
-        .and_then(TileOwnerTag::nation);
-    let sea = port.zone.primary_neighbors.first().copied();
-    let escort = queue.iter().copied().find(|&force| {
-        world.get::<Owner>(force) == Some(&Owner(nation))
-            && world.get::<TaskForceOrder>(force) == Some(&TaskForceOrder::Escort)
-    });
-    world.access(
-        |mut rng: ResMut<SimulationRng>,
-         nations: Res<NationEntities>,
-         capacities: Query<&NationCapacities>,
-         forces: Query<&FleetMembers>,
-         mut ships: Query<(&ShipType, &Strength, &mut JoinsOrder)>| {
-            if let Some(escort) = escort {
-                let capacity = nations.read(major, &capacities);
-                let used = capacity
-                    .trade_offer
-                    .wrapping_sub(capacity.available_merchant);
-                let chance = (i32::from(amount) * 100)
-                    .checked_div(i32::from(used))
-                    .unwrap_or(0) as i16;
-                for ship in forces.get(escort).into_iter().flat_map(FleetMembers::iter) {
-                    let (&ship_type, strength, mut joins) =
-                        ships.get_mut(ship).expect("a member is a ship");
-                    let sails = strength.0 >= ship_stock_cap(ship_type)
-                        && rng.next_crt_rand() % 100 < i32::from(chance);
-                    joins.set_if_neq(JoinsOrder(sails));
-                }
-            }
-        },
-    );
-
-    for &id in queue {
-        let Some((base, attacker, order, aggression, count)) = world.access(
-            |forces: Query<(
-                &Owner,
-                &SeaZone,
-                &TaskForceOrder,
-                &TaskForceTarget,
-                &NavalAggression,
-                &Defeated,
-                &FleetMembers,
-            )>| {
-                let (owner, location, &order, &target, &aggression, defeated, members) =
-                    forces.get(id).ok()?;
-                if defeated.0 {
-                    return None;
-                }
-                let base = match order {
-                    TaskForceOrder::Blockade if target == TaskForceTarget::Zone(zone) => 50,
-                    TaskForceOrder::Patrol if Some(location.0) == sea => 20,
-                    _ => return None,
-                };
-                Some((base, owner.0, order, aggression, members.len() as i32))
-            },
-        ) else {
-            continue;
-        };
-        let at_war = world.access(
-            |turn: Res<TurnState>, diplomacy: Res<DiplomacyState>, nations: Res<NationEntities>| {
-                attacker != nation
-                    && nation_pair_war_stamp_out_of_date(
-                        attacker,
-                        Some(nation),
-                        &turn,
-                        &diplomacy,
-                        &nations,
-                    )
-            },
-        );
-        let blockaded_minor = world.access(
-            |turn: Res<TurnState>, diplomacy: Res<DiplomacyState>, nations: Res<NationEntities>| {
-                order == TaskForceOrder::Blockade
-                    && owner.is_some_and(|id| MajorNationId::from_nation(id).is_none())
-                    && nation_pair_war_stamp_out_of_date(
-                        attacker, owner, &turn, &diplomacy, &nations,
-                    )
-            },
-        );
-        if !at_war && !blockaded_minor {
-            continue;
-        }
-        // Earlier raiders can have sunk part or all of this escort.
-        let active = world.access(|forces: Query<&FleetMembers>, ships: Query<&JoinsOrder>| {
-            let members = escort.and_then(|escort| forces.get(escort).ok());
-            ships
-                .iter_many(members.into_iter().flat_map(FleetMembers::iter))
-                .flatten()
-                .filter(|joins| joins.0)
-                .count() as i32
-        });
-        let threshold = world.access(
-            |nations: Res<NationEntities>,
-             output_counts: Query<&OutputCounts>,
-             forces: Query<&FleetMembers>,
-             ships: Query<(&ShipType, &JoinsOrder)>| {
-                let counts = nations.read(major, &output_counts);
-                let hold = counts.average_allocation_weight_times_ten() as i16;
-                let cargo = if hold > 0 { amount / hold } else { hold };
-                let speed = deci_speed(forces.get(id).expect("the raider has ships"), &ships);
-                (base + count + active + speed - counts.average_descriptor_weight_times_ten()
-                    + i32::from(cargo)
-                    - 10) as i16
-            },
-        );
-        if world.resource_mut::<SimulationRng>().next_crt_rand() % 100 >= i32::from(threshold) {
-            continue;
-        }
-        let hostile = world.access(
-            |turn: Res<TurnState>, diplomacy: Res<DiplomacyState>, nations: Res<NationEntities>| {
-                nation_pair_war_stamp_out_of_date(
-                    nation,
-                    Some(attacker),
-                    &turn,
-                    &diplomacy,
-                    &nations,
-                )
-            },
-        );
-        if let Some(escort) = escort.filter(|_| active > 0) {
-            let [guard, raider] = world.access(
-                |forces: Query<&FleetMembers>,
-                 ships: Query<(&ShipType, &Strength, &Experience)>| {
-                    [escort, id].map(|force| {
-                        battle_strength(forces.get(force).expect("the force has ships"), &ships)
-                    })
-                },
-            );
-            if hostile {
-                let priority = NavalAggressionTable::from_array([200, 100, 50])[aggression];
-                if i32::from(raider as i16) * 100 < priority * i32::from(guard as i16) {
-                    let sides = [id, escort].map(|force| report_side(force, world));
-                    let location = world.get::<SeaZone>(id).expect("the raider exists").0;
-                    world.resource_mut::<BattleReports>().push(BattleReport {
-                        participant: Some(BattleReportSideSlot::Right),
-                        displayed_side: BattleReportSideSlot::Left,
-                        kind: BattleReportKind::SeaBattle(location),
-                        sides: BattleReportSideTable::from_array(sides),
-                    });
-                } else {
-                    resolve_strategic_naval_battle(id, escort, world);
-                }
-                // In the single-player strategic path, fighting the escorts
-                // consumes this force's chance at the convoy, even on victory.
-                continue;
-            }
-            if guard * 3 >= raider {
-                continue;
-            }
-        }
-        let outcome = if hostile {
-            let roll = world.resource_mut::<SimulationRng>().next_crt_rand() % 100;
-            let bias = count + 10;
-            if roll < bias {
-                Interception::Capture
-            } else if roll < 2 * bias {
-                Interception::Sink
-            } else {
-                Interception::TurnBack
-            }
-        } else {
-            Interception::TurnBack
-        };
-        return Some((id, outcome));
-    }
-    None
-}
-
-fn report_side(force: Entity, world: &mut World) -> BattleReportSide {
-    world.access(
-        |forces: Query<(&Owner, &TaskForceOrder, &FleetMembers)>, ships: Query<ReportedShip>| {
-            let (owner, &order, members) = forces.get(force).expect("the force has ships");
-            naval_report_side(owner.0, &members.iter().collect::<Vec<_>>(), order, &ships)
-        },
-    )
-}
-
-fn intercept_deal(
-    major: MajorNationId,
+struct Convoy {
+    nation: NationId,
     commodity: TradeCommodity,
     deal: TradeDealBookEntry,
     port: TradePort,
-    force: Entity,
-    outcome: Interception,
-    world: &mut World,
+}
+
+struct PortDefense {
+    owner: Option<NationId>,
+    raiders: Vec<(usize, i32)>,
+}
+
+/// TNavyMgr::ResolveNavalInteractions. Only port positions and orders are
+/// fixed. Check live deals and surviving ships on both passes.
+pub(super) fn resolve_naval_interactions(
+    roster: Res<FleetRoster>,
+    mut fleets: BattleFleets,
+    mut traders: Query<Trader>,
+    ocean: Res<Ocean>,
+    map: Res<MapMgr>,
+    turn: Res<TurnState>,
+    diplomacy: Res<DiplomacyState>,
+    nations: Res<NationEntities>,
+    mut rng: ResMut<SimulationRng>,
+    mut reports: ResMut<BattleReports>,
+    mut commands: Commands,
 ) {
-    let (buyer, seller) = match deal.kind {
-        DealBookEntryKind::Offer => (major.nation(), deal.nation),
-        DealBookEntryKind::Accept => (deal.nation, major.nation()),
-    };
-    let outbound = match port {
-        TradePort::Home => deal.kind == DealBookEntryKind::Offer,
-        TradePort::Counterparty => deal.kind == DealBookEntryKind::Accept,
-    };
-    if port == TradePort::Counterparty && outbound && outcome == Interception::TurnBack {
+    let mut line = fleets.ordered(roster.task_forces().rev().enumerate());
+    if line.is_empty() {
         return;
     }
-
-    let attacker = world.get::<Owner>(force).expect("the raider exists").0;
-    let mut victims = ShipTypeTable::default();
-    let lost = if outcome == Interception::TurnBack {
-        0
-    } else {
-        world.access(
-            |mut rng: ResMut<SimulationRng>,
-             nations: Res<NationEntities>,
-             mut output_counts: Query<&mut OutputCounts>| {
-                nations
-                    .write(major, &mut output_counts)
-                    .allocate_random_resource_counts(deal.amount, &mut victims, &mut rng)
-            },
-        ) as i16
-    };
-    let cargo_lost = !outbound && lost != 0;
-    let resource = commodity.resource();
-    let mut details = vec![BattleReportUnit {
-        kind: BattleReportUnitKind::Resource(resource),
-        stock_or_required: deal.amount,
-        strength_bucket: i16::from(deal.nation.get()),
-        name: String::new(),
-        detail_identity: BATTLE_REPORT_RUPT_IDENTITY,
-    }];
-    let captured = outcome == Interception::Capture;
-
-    for (ship, count) in victims {
-        if count == 0 {
+    let mut escorts = NationTable::<Option<usize>>::default();
+    for (i, fleet) in line.iter().enumerate() {
+        if fleet.order == TaskForceOrder::Escort {
+            escorts[fleet.nation].get_or_insert(i);
+        }
+    }
+    let zones = ocean.first_ports_by_nation(&map);
+    let ports = NationTable::from_fn(|nation| {
+        let zone = zones[nation]?;
+        let ZoneKind::PortZone(port) = &ocean.zones[usize::from(zone.get())] else {
+            return None;
+        };
+        let sea = port.zone.primary_neighbors.first().copied();
+        let raiders = line
+            .iter()
+            .enumerate()
+            .filter_map(|(i, fleet)| match fleet.order {
+                TaskForceOrder::Blockade if fleet.target == TaskForceTarget::Zone(zone) => {
+                    Some((i, 50))
+                }
+                TaskForceOrder::Patrol if Some(fleet.zone) == sea => Some((i, 20)),
+                _ => None,
+            })
+            .collect();
+        Some(PortDefense {
+            owner: map[port.port_tile]
+                .owner_nation
+                .and_then(TileOwnerTag::nation),
+            raiders,
+        })
+    });
+    let mut accounts = NationTable::from_fn(|_| None);
+    for trader in &mut traders {
+        let nation = *trader.nation;
+        accounts[nation] = Some(trader);
+    }
+    // A settlement can zero an entry, but never inserts or reorders one.
+    // Keep only the indices in retail order so both passes see live amounts.
+    let mut routes = Vec::new();
+    for nation in MajorNationId::all().map(MajorNationId::nation) {
+        let Some(TraderItem {
+            status,
+            shipping: Some(shipping),
+            ..
+        }) = &accounts[nation]
+        else {
+            continue;
+        };
+        if !eligible_great_power(status) {
             continue;
         }
-        for _ in 0..count {
-            details.push(BattleReportUnit {
-                kind: BattleReportUnitKind::Ship(ship),
-                stock_or_required: i16::from(captured),
-                strength_bucket: 0,
-                name: String::new(),
-                detail_identity: BATTLE_REPORT_MERC_IDENTITY,
-            });
-        }
-        if captured && let Some(nation) = MajorNationId::from_nation(attacker) {
-            let held = &mut world
-                .nation_mut::<OutputCounts>(nation)
-                .into_inner()
-                .ship_order_count_by_type[ship];
-            *held = held.wrapping_add(count);
-        }
-    }
-
-    if cargo_lost {
-        world.access(
-            |nations: Res<NationEntities>, mut ledgers: Query<&mut TradeLedger>| {
-                adjust_convoy_cargo(buyer, resource, -lost, &nations, &mut ledgers)
-            },
-        );
-        if captured {
-            world.access(
-                |nations: Res<NationEntities>, mut ledgers: Query<&mut TradeLedger>| {
-                    adjust_convoy_cargo(attacker, resource, lost, &nations, &mut ledgers)
-                },
-            );
-            details.push(BattleReportUnit {
-                kind: BattleReportUnitKind::Resource(resource),
-                stock_or_required: lost,
-                strength_bucket: 0,
-                name: String::new(),
-                detail_identity: BATTLE_REPORT_ITEM_IDENTITY,
-            });
-        }
-    }
-
-    world
-        .run_system_cached_with(
-            crate::navy::award_experience,
-            (force, i32::from(deal.amount) + 3 * i32::from(lost)),
-        )
-        .expect("the world runs a game");
-    let raider = report_side(force, world);
-    let location = world.get::<SeaZone>(force).expect("the raider exists").0;
-    world.resource_mut::<BattleReports>().push(BattleReport {
-        participant: Some(BattleReportSideSlot::Left),
-        displayed_side: BattleReportSideSlot::Left,
-        kind: BattleReportKind::MerchantInterception(location),
-        sides: BattleReportSideTable::from_array([
-            raider,
-            BattleReportSide {
-                nation: major.nation(),
-                children: details,
-                caption: None,
-                task_force_order: None,
-            },
-        ]),
-    });
-
-    // An outbound ship stopped at the buyer's port never completed the
-    // purchase. A loaded ship turned back intact unwinds it the same way.
-    let cancelled = !cargo_lost && (!outbound || port == TradePort::Home);
-    if port == TradePort::Home || cancelled {
-        let refund = i32::from(deal.amount).wrapping_mul(deal.unit_price);
-        world.access(
-            |nations: Res<NationEntities>,
-             mut treasuries: Query<&mut Treasury>,
-             mut budgets: Query<&mut BudgetPool>| {
-                for (nation, delta) in [(seller, refund.wrapping_neg()), (buyer, refund)] {
-                    if let Some(mut treasury) = nations.get_mut(nation, &mut treasuries) {
-                        treasury.0 = treasury.0.wrapping_add(delta);
-                    }
-                    if let Some(mut budget) = nations.get_mut(nation, &mut budgets) {
-                        let pool = if nation == buyer {
-                            &mut budget.budget_pool_delta
-                        } else {
-                            &mut budget.budget_pool_base
-                        };
-                        *pool = pool.wrapping_sub(refund);
-                    }
+        for commodity in all_trade_commodities() {
+            for (index, deal) in shipping.deals.0[commodity].iter().enumerate() {
+                if deal.amount != 0 {
+                    routes.push((nation, commodity, index));
                 }
-            },
-        );
+            }
+        }
     }
-    if cancelled {
-        world.access(
-            |nations: Res<NationEntities>, mut ledgers: Query<&mut TradeLedger>| {
-                adjust_convoy_cargo(seller, resource, deal.amount, &nations, &mut ledgers)
-            },
-        );
-    }
-    if cargo_lost || cancelled {
-        world.access(
-            |nations: Res<NationEntities>, mut deal_books: Query<&mut DealBook>| {
-                for (nation, partner, status) in
-                    [(seller, buyer, -123_457), (buyer, seller, -123_459)]
-                {
-                    if let Some(mut deals) = nations.get_mut(nation, &mut deal_books)
-                        && let Some(entry) =
-                            deals.0[commodity].iter_mut().find(|e| e.nation == partner)
-                    {
-                        entry.amount = 0;
-                        entry.unit_price = if cargo_lost { -123_456 } else { status };
-                    }
-                }
-            },
-        );
+
+    let at_war = |a, b| nation_pair_war_stamp_out_of_date(a, Some(b), &turn, &diplomacy, &nations);
+    for port in [TradePort::Home, TradePort::Counterparty] {
+        for &(nation, commodity, index) in &routes {
+            let trader = accounts[nation].as_mut().expect("a convoy has a trader");
+            let shipping = trader.shipping.as_mut().expect("a great power ships goods");
+            let deal = shipping.deals.0[commodity][index];
+            if deal.amount == 0 {
+                continue;
+            }
+            let destination = match port {
+                TradePort::Home => nation,
+                TradePort::Counterparty => deal.nation,
+            };
+            let Some(defense) = &ports[destination] else {
+                continue;
+            };
+            let convoy = Convoy {
+                nation,
+                commodity,
+                deal,
+                port,
+            };
+            if let Some((force, outcome)) = convoy.intercept(
+                shipping,
+                defense,
+                escorts[nation],
+                &mut line,
+                at_war,
+                &mut rng,
+                &mut reports,
+                &mut commands,
+            ) {
+                reports.push(convoy.settle(&mut accounts, &mut line[force], outcome, &mut rng));
+            }
+        }
     }
 }
 
-fn adjust_convoy_cargo(
-    nation: NationId,
-    resource: ResourceKind,
-    amount: i16,
-    nations: &NationEntities,
-    ledgers: &mut Query<&mut TradeLedger>,
-) {
-    if let Some(power) = MajorNationId::from_nation(nation)
-        && nations.contains(power)
-    {
-        let cargo = &mut nations
-            .write(power, ledgers)
-            .into_inner()
-            .purchased_items_by_resource[resource];
-        *cargo = cargo.wrapping_add(amount);
+impl Convoy {
+    fn intercept(
+        &self,
+        shipping: &ShippingItem,
+        defense: &PortDefense,
+        escort: Option<usize>,
+        line: &mut [Fleet],
+        at_war: impl Fn(NationId, NationId) -> bool,
+        rng: &mut SimulationRng,
+        reports: &mut BattleReports,
+        commands: &mut Commands,
+    ) -> Option<(usize, Interception)> {
+        let amount = self.deal.amount;
+        // Retail rerolls each healthy escort even when no raider qualifies.
+        if let Some(escort) = escort {
+            let capacity = shipping.capacities;
+            let used = capacity
+                .trade_offer
+                .wrapping_sub(capacity.available_merchant);
+            let chance = (i32::from(amount) * 100)
+                .checked_div(i32::from(used))
+                .unwrap_or(0) as i16;
+            line[escort].assign_escorts(chance, rng);
+        }
+        let counts = &shipping.output;
+        let hold = counts.average_allocation_weight_times_ten() as i16;
+        let cargo = if hold > 0 { amount / hold } else { hold };
+        for &(i, base) in &defense.raiders {
+            let raider = &line[i];
+            let attacker = raider.nation;
+            if raider.defeated.0 || raider.count() == 0 {
+                continue;
+            }
+            let blockaded_minor = raider.order == TaskForceOrder::Blockade
+                && defense.owner.is_some_and(|id| {
+                    MajorNationId::from_nation(id).is_none() && at_war(attacker, id)
+                });
+            if !blockaded_minor && (attacker == self.nation || !at_war(attacker, self.nation)) {
+                continue;
+            }
+            let count = raider.count();
+            let active = escort.map_or(0, |j| line[j].active());
+            let threshold = (base + count + active + raider.deci_speed()
+                - counts.average_descriptor_weight_times_ten()
+                + i32::from(cargo)
+                - 10) as i16;
+            if rng.next_crt_rand() % 100 >= i32::from(threshold) {
+                continue;
+            }
+            let hostile = at_war(self.nation, attacker);
+            if let Some(j) = escort.filter(|_| active > 0) {
+                let [raider, guard] = line.get_disjoint_mut([i, j]).expect("distinct orders");
+                if hostile {
+                    reports.push(if raider.avoids(guard) {
+                        BattleReport {
+                            participant: Some(BattleReportSideSlot::Right),
+                            displayed_side: BattleReportSideSlot::Left,
+                            kind: BattleReportKind::SeaBattle(raider.zone),
+                            sides: BattleReportSideTable::from_array([
+                                raider.report(),
+                                guard.report(),
+                            ]),
+                        }
+                    } else {
+                        fight([raider, guard], rng, commands)
+                    });
+                    // Fighting the escort consumes this raider's chance even on victory.
+                    continue;
+                }
+                if guard.strength() * 3 >= raider.strength() {
+                    continue;
+                }
+            }
+            let outcome = if hostile {
+                let roll = rng.next_crt_rand() % 100;
+                let bias = count + 10;
+                if roll < bias {
+                    Interception::Capture
+                } else if roll < 2 * bias {
+                    Interception::Sink
+                } else {
+                    Interception::TurnBack
+                }
+            } else {
+                Interception::TurnBack
+            };
+            if self.port == TradePort::Counterparty
+                && self.deal.kind == DealBookEntryKind::Accept
+                && outcome == Interception::TurnBack
+            {
+                return None;
+            }
+            return Some((i, outcome));
+        }
+        None
+    }
+
+    fn settle(
+        self,
+        accounts: &mut NationTable<Option<TraderItem>>,
+        force: &mut Fleet,
+        outcome: Interception,
+        rng: &mut SimulationRng,
+    ) -> BattleReport {
+        let Self {
+            nation,
+            commodity,
+            deal,
+            port,
+        } = self;
+        let (buyer, seller) = match deal.kind {
+            DealBookEntryKind::Offer => (nation, deal.nation),
+            DealBookEntryKind::Accept => (deal.nation, nation),
+        };
+        let outbound = match port {
+            TradePort::Home => deal.kind == DealBookEntryKind::Offer,
+            TradePort::Counterparty => deal.kind == DealBookEntryKind::Accept,
+        };
+        let attacker = force.nation;
+        let mut victims = ShipTypeTable::default();
+        let lost = if outcome == Interception::TurnBack {
+            0
+        } else {
+            let trader = accounts[nation].as_mut().expect("a convoy has a trader");
+            let shipping = trader.shipping.as_mut().expect("a great power ships goods");
+            shipping
+                .output
+                .allocate_random_resource_counts(deal.amount, &mut victims, rng) as i16
+        };
+
+        let cargo_lost = !outbound && lost != 0;
+        let resource = commodity.resource();
+        let mut details = vec![BattleReportUnit {
+            kind: BattleReportUnitKind::Resource(resource),
+            stock_or_required: deal.amount,
+            strength_bucket: i16::from(deal.nation.get()),
+            name: String::new(),
+            detail_identity: BATTLE_REPORT_RUPT_IDENTITY,
+        }];
+        let captured = outcome == Interception::Capture;
+
+        for (ship, count) in victims {
+            if count == 0 {
+                continue;
+            }
+            for _ in 0..count {
+                details.push(BattleReportUnit {
+                    kind: BattleReportUnitKind::Ship(ship),
+                    stock_or_required: i16::from(captured),
+                    strength_bucket: 0,
+                    name: String::new(),
+                    detail_identity: BATTLE_REPORT_MERC_IDENTITY,
+                });
+            }
+            if captured
+                && let Some(shipping) = accounts[attacker]
+                    .as_mut()
+                    .and_then(|a| a.shipping.as_mut())
+            {
+                let held = &mut shipping.output.ship_order_count_by_type[ship];
+                *held = held.wrapping_add(count);
+            }
+        }
+        if cargo_lost {
+            if let Some(shipping) = accounts[buyer].as_mut().and_then(|a| a.shipping.as_mut()) {
+                shipping.adjust_cargo(resource, -lost);
+            }
+            if captured {
+                if let Some(shipping) = accounts[attacker]
+                    .as_mut()
+                    .and_then(|a| a.shipping.as_mut())
+                {
+                    shipping.adjust_cargo(resource, lost);
+                }
+                details.push(BattleReportUnit {
+                    kind: BattleReportUnitKind::Resource(resource),
+                    stock_or_required: lost,
+                    strength_bucket: 0,
+                    name: String::new(),
+                    detail_identity: BATTLE_REPORT_ITEM_IDENTITY,
+                });
+            }
+        }
+
+        // A turn-back can cancel both orders. A loss at home still refunds
+        // the purchase even when the cargo cannot be returned to the seller.
+        let cancelled = !cargo_lost && (!outbound || port == TradePort::Home);
+        let refund = i32::from(deal.amount).wrapping_mul(deal.unit_price);
+        for (id, partner, status) in [(seller, buyer, -123_457), (buyer, seller, -123_459)] {
+            let Some(account) = &mut accounts[id] else {
+                continue;
+            };
+            if port == TradePort::Home || cancelled {
+                let delta = if id == buyer {
+                    refund
+                } else {
+                    refund.wrapping_neg()
+                };
+                account.treasury.0 = account.treasury.0.wrapping_add(delta);
+                if let Some(shipping) = &mut account.shipping {
+                    let pool = if id == buyer {
+                        &mut shipping.budget.budget_pool_delta
+                    } else {
+                        &mut shipping.budget.budget_pool_base
+                    };
+                    *pool = pool.wrapping_sub(refund);
+                }
+            }
+            let Some(shipping) = &mut account.shipping else {
+                continue;
+            };
+            if cancelled && id == seller {
+                shipping.adjust_cargo(resource, deal.amount);
+            }
+            if (cargo_lost || cancelled)
+                && let Some(entry) = shipping.deals.0[commodity]
+                    .iter_mut()
+                    .find(|e| e.nation == partner)
+            {
+                entry.amount = 0;
+                entry.unit_price = if cargo_lost { -123_456 } else { status };
+            }
+        }
+        force.award(i32::from(deal.amount) + 3 * i32::from(lost));
+        BattleReport {
+            participant: Some(BattleReportSideSlot::Left),
+            displayed_side: BattleReportSideSlot::Left,
+            kind: BattleReportKind::MerchantInterception(force.zone),
+            sides: BattleReportSideTable::from_array([
+                force.report(),
+                BattleReportSide {
+                    nation,
+                    children: details,
+                    caption: None,
+                    task_force_order: None,
+                },
+            ]),
+        }
     }
 }

@@ -1,3 +1,6 @@
+mod combat;
+use combat::{BattleFleets, fight};
+use std::collections::HashMap;
 mod interception;
 use super::*;
 use crate::combat_moves::nation_pair_war_stamp_out_of_date;
@@ -8,8 +11,7 @@ use crate::navy::{AssignShips, NewTaskForces};
 use crate::navy_orders::execution::interception::resolve_naval_interactions;
 use crate::navy_orders::naval_battle::commit_outcome;
 use crate::navy_orders::player::refresh_zone_focus;
-use crate::turn_flow::advance_turn;
-use bevy_ecs::schedule::{ScheduleConfigs, ScheduleLabel, SingleThreadedExecutor};
+use bevy_ecs::schedule::ScheduleConfigs;
 use bevy_ecs::system::ScheduleSystem;
 use imperialism_model::{
     AdmiralId, BATTLE_REPORT_NAVY_IDENTITY, BattleReport, BattleReportKind, BattleReportSide,
@@ -30,28 +32,6 @@ pub fn pending_naval_battle(continuation_state: &TurnContinuation) -> Option<&Pe
         }
         _ => None,
     }
-}
-
-/// Commit the completed encounter once, then resume the retained orders scan.
-pub(super) fn resume_after_naval_battle(
-    options: crate::TurnOptions,
-    world: &mut World,
-) -> imperialism_model::TurnStop {
-    let imperialism_model::TurnContinuation::NavalBattle(continuation) =
-        std::mem::take(&mut *world.resource_mut::<TurnContinuation>())
-    else {
-        panic!("naval-battle resume requires a navy-orders continuation");
-    };
-    let battle = continuation
-        .navy_battle
-        .as_ref()
-        .expect("completed naval battle");
-    commit_outcome(battle, &continuation.battle, world);
-    if let Some(continuation) = resume_navy_orders(continuation, world) {
-        *world.resource_mut::<TurnContinuation>() =
-            imperialism_model::TurnContinuation::NavalBattle(continuation);
-    }
-    advance_turn(options, world)
 }
 
 #[derive(EntityEvent)]
@@ -85,11 +65,17 @@ pub(crate) fn order_navy(
         && assignment.resolved_port_zone.is_none()
         && let Some(target) = assignment.target_zone
     {
-        assignment.resolved_port_zone = if objective == MissionObjective::ControlSeaZone {
-            control_sea_port_zone(target, nation, &map, &ocean, &diplomacy, &navy)
+        // ControlSeaZone reuses the nation's first port for its primary approach.
+        let home = if objective == MissionObjective::ControlSeaZone {
+            let Some(port) = ocean.first_port_for_nation(&map, nation) else {
+                return;
+            };
+            (base_zone(port, &ocean).primary_neighbors.first() == Some(&target)).then_some(port)
         } else {
-            safest_nearby_zone(target, nation, &map, &ocean, &diplomacy, &navy)
+            None
         };
+        assignment.resolved_port_zone = home
+            .or_else(|| safest_nearby_zone(target, nation, &map, &ocean, &diplomacy, navy.iter()));
     }
     let Some(destination) = assignment.destination() else {
         return;
@@ -160,7 +146,10 @@ pub(crate) fn order_navy(
                 .insert((NavalAggression::Cautious, TaskForceOrder::Patrol));
         }
         (ExecuteAtTarget, MissionObjective::ControlSeaZone) => {
-            let present = zone_nation_key_mask(destination, &navy);
+            let present = navy
+                .iter()
+                .filter(|(_, location, ..)| location.0 == destination)
+                .fold(0_u32, |mask, (owner, ..)| mask | (1 << owner.0.get()));
             let mut force = fleets.commands.entity(entity);
             force.insert(NavalAggression::Balanced);
             if let Some(port) = control_sea_blockade_port(
@@ -200,24 +189,6 @@ pub(crate) fn order_navy(
             }
         }
         _ => {}
-    }
-}
-
-/// `TControlSeaZoneMission::RefreshMissionPortZoneContextForNation` reuses the
-/// nation's first port when its cached primary context is this target.
-fn control_sea_port_zone(
-    target: OceanZoneId,
-    nation: NationId,
-    map: &MapMgr,
-    ocean: &Ocean,
-    diplomacy: &DiplomacyState,
-    navy: &FightingShips,
-) -> Option<OceanZoneId> {
-    let home = ocean.first_port_for_nation(map, nation)?;
-    if base_zone(home, ocean).primary_neighbors.first().copied() == Some(target) {
-        Some(home)
-    } else {
-        safest_nearby_zone(target, nation, map, ocean, diplomacy, navy)
     }
 }
 
@@ -343,266 +314,225 @@ fn order_loose_ships(
     }
 }
 
-#[cfg(test)]
-pub(super) fn carry_out_navy_orders(world: &mut World) -> Option<NavyOrdersContinuation> {
-    carry_out_navy_orders_with_tactical_battles(true, world)
-}
+/// Only a resumed tactical encounter (or the interactive retail entry in
+/// tests) can interrupt fleet execution. Normal turns are always strategic.
+#[derive(Resource, Default)]
+pub(crate) struct InteractiveNavy(pub Option<NavyOrdersContinuation>);
 
-/// Windows clears preference slot 1 on startup. The turn path always
-/// resolves fleet encounters strategically.
-pub(crate) fn execute_navy_orders(world: &mut World) {
-    let pending = carry_out_navy_orders_with_tactical_battles(false, world);
-    debug_assert!(pending.is_none());
-}
-
-fn carry_out_navy_orders_with_tactical_battles(
-    allow_tactical_battles: bool,
-    world: &mut World,
-) -> Option<NavyOrdersContinuation> {
-    let forces = world.resource::<FleetRoster>().task_force_ids().collect();
-    carry_out_navy_orders_from(
-        NavyPass::PatrolAgainstBlockade,
-        forces,
-        0,
-        0,
-        allow_tactical_battles,
-        world,
-    )
-}
-
-fn resume_navy_orders(
-    continuation: NavyOrdersContinuation,
-    world: &mut World,
-) -> Option<NavyOrdersContinuation> {
-    carry_out_navy_orders_from(
-        continuation.pass,
-        continuation.forces,
-        continuation.outer,
-        continuation.inner,
-        true,
-        world,
-    )
-}
-
-fn carry_out_navy_orders_from(
-    mut pass: NavyPass,
-    mut forces: Vec<TaskForceId>,
-    mut outer: usize,
-    mut inner: usize,
-    allow_tactical_battles: bool,
-    world: &mut World,
-) -> Option<NavyOrdersContinuation> {
-    let player = allow_tactical_battles.then(|| Owner(world.resource::<TurnState>().active_nation));
-    loop {
-        if pass.is_action() {
-            world.access(
-                |provinces: Res<ProvinceEntities>,
-                 mut explored: Query<&mut ExploredBy>,
-                 mut forces: Query<(
-                    &Owner,
-                    &TaskForceOrder,
-                    &TaskForceTarget,
-                    &mut Defeated,
-                    Option<&FleetMembers>,
-                )>,
-                 mut ships: Query<
-                    (&ShipType, &mut SeaZone, &mut Strength),
-                    Without<TaskForceId>,
-                >| {
-                    execute_navy_order_pass(
-                        pass,
-                        &provinces,
-                        &mut explored,
-                        &mut forces,
-                        &mut ships,
-                    )
-                },
-            );
-        } else {
-            while outer < forces.len() {
-                while inner < forces.len() {
-                    let pair = [forces[outer], forces[inner]];
-                    inner += 1;
-                    let roster = world.resource::<FleetRoster>();
-                    let [Some(attacker), Some(defender)] = pair.map(|id| roster.task_force(id))
-                    else {
-                        continue;
-                    };
-                    let encounter = world
-                        .run_system_cached_with(navy_encounter, (pass, attacker, defender))
-                        .expect("the world runs a game");
-                    if !encounter {
-                        continue;
-                    }
-                    if let Some(player) = player
-                        && [attacker, defender]
-                            .into_iter()
-                            .any(|force| world.get::<Owner>(force) == Some(&player))
-                    {
-                        let [attacker, defender] = pair;
-                        return Some(NavyOrdersContinuation {
-                            pass,
-                            forces,
-                            outer,
-                            inner,
-                            battle: PendingNavalBattle { attacker, defender },
-                            navy_battle: None,
-                        });
-                    }
-                    resolve_strategic_naval_battle(attacker, defender, world);
-                }
-                outer += 1;
-                inner = 0;
-            }
-        }
-
-        let Some(next) = pass.next() else {
-            world.run_schedule(FinishNavyOrders);
-            return None;
-        };
-        pass = next;
-        forces = world.resource::<FleetRoster>().task_force_ids().collect();
-        outer = 0;
-        inner = 0;
+fn due(
+    pass: NavyPass,
+) -> impl Fn(Res<TurnContinuation>, Option<Res<InteractiveNavy>>) -> bool + Clone {
+    move |pending, interactive| {
+        matches!(*pending, TurnContinuation::None)
+            && interactive
+                .as_ref()
+                .and_then(|i| i.0.as_ref())
+                .is_none_or(|saved| saved.pass <= pass)
     }
 }
 
-/// Whether two forces meet in this pass, and neither gets away.
-fn navy_encounter(
-    In((pass, outer, inner)): In<(NavyPass, Entity, Entity)>,
+/// TNavyMgr::CarryOutOrders. The same six passes run after tactical combat,
+/// skipping everything that preceded the saved encounter.
+pub(crate) fn naval_execution() -> ScheduleConfigs<ScheduleSystem> {
+    use NavyPass::*;
+    (
+        commit_outcome.run_if(resource_exists::<InteractiveNavy>),
+        encounters
+            .with_input(PatrolAgainstBlockade)
+            .run_if(due(PatrolAgainstBlockade)),
+        encounters
+            .with_input(BlockadeAgainstSail)
+            .run_if(due(BlockadeAgainstSail)),
+        sail.run_if(due(Sail)),
+        encounters.with_input(SharedZone).run_if(due(SharedZone)),
+        encounters
+            .with_input(SailAgainstMarines)
+            .run_if(due(SailAgainstMarines)),
+        (
+            land_marines_and_repair,
+            resolve_naval_interactions,
+            clear_all_transient_navy_orders(),
+            update_naval_occupants,
+        )
+            .chain()
+            .run_if(due(MarinesAndRepair)),
+        (|mut commands: Commands| commands.remove_resource::<InteractiveNavy>())
+            .run_if(resource_exists::<InteractiveNavy>),
+    )
+        .chain()
+}
+
+/// Index defenders in roster order. A sailing force leaving and arriving
+/// at the same port is a single contact for the blockading fleet.
+fn encounters(
+    InMut(pass): InMut<NavyPass>,
     turn: Res<TurnState>,
     diplomacy: Res<DiplomacyState>,
     nations: Res<NationEntities>,
+    roster: Res<FleetRoster>,
+    interactive: Option<Res<InteractiveNavy>>,
+    mut pending: ResMut<TurnContinuation>,
+    mut fleets: BattleFleets,
+    mut reports: ResMut<BattleReports>,
     mut rng: ResMut<SimulationRng>,
-    orders: Query<(&Owner, &SeaZone, &TaskForceOrder, &TaskForceTarget)>,
-    members: Query<&FleetMembers>,
-    ships: Query<(&ShipType, &Strength, &Experience)>,
-    joining: Query<(&ShipType, &JoinsOrder)>,
-    mut readiness: Query<(&NavalAggression, &mut Defeated)>,
-) -> bool {
-    let entry = orders.get(outer).expect("the roster lists task forces");
-    let other = orders.get(inner).expect("the roster lists task forces");
-    let (_, defeated) = readiness.get(outer).expect("the roster lists task forces");
-    if defeated.0
-        || !navy_outer_matches(pass, *entry.2)
-        || !navy_pair_matches(pass, entry, other, &turn, &diplomacy, &nations)
-    {
-        return false;
-    }
-    let (Ok(outer_ships), Ok(inner_ships)) = (members.get(outer), members.get(inner)) else {
-        return false;
-    };
-    let outer_speed = deci_speed(outer_ships, &joining);
-    let inner_speed = deci_speed(inner_ships, &joining);
-    // Retail always attempts the pass against marines.
-    if pass != NavyPass::SailAgainstMarines
-        && *entry.2 != TaskForceOrder::Blockade
-        && !matches!(other.2, TaskForceOrder::Blockade | TaskForceOrder::Marines)
-    {
-        let threshold = outer_speed - inner_speed
-            + 50
-            + (outer_ships.len() + inner_ships.len()).saturating_sub(10) as i32;
-        if rng.next_crt_rand() % 100 >= threshold {
-            return false;
-        }
-    }
-
-    let weight = NavalAggressionTable::from_array([200, 100, 50]);
-    let this = i32::from(battle_strength(outer_ships, &ships) as i16);
-    let that = i32::from(battle_strength(inner_ships, &ships) as i16);
-    let avoids = |force, own: i32, enemy: i32| {
-        let (&aggression, _) = readiness.get(force).expect("the force exists");
-        own * 100 < weight[aggression] * enemy
-    };
-    // The weaker force breaks off if it can outrun the other.
-    let (fleeing, runners, pursuit) = if avoids(outer, this, that) {
-        let (_, defeated) = readiness.get(inner).expect("the force exists");
-        if avoids(inner, that, this) || defeated.0 {
-            return false;
-        }
-        (outer, outer_ships, inner_speed)
-    } else if avoids(inner, that, this) {
-        (inner, inner_ships, outer_speed)
+    mut commands: Commands,
+) {
+    use NavyPass::*;
+    use TaskForceOrder::{Blockade, Marines, Patrol, Transit};
+    let pass = *pass;
+    let saved = interactive
+        .as_ref()
+        .and_then(|i| i.0.as_ref())
+        .filter(|s| s.pass == pass);
+    let mut line = if let Some(saved) = saved {
+        fleets.ordered(
+            saved
+                .forces
+                .iter()
+                .enumerate()
+                .filter_map(|(slot, &id)| Some((slot, roster.task_force(id)?))),
+        )
     } else {
-        return true;
+        fleets.ordered(roster.task_forces().enumerate())
     };
-    let worst = slowest_selected_speed(runners, &joining).unwrap_or(0);
-    if rng.next_crt_rand() % 100 < (worst + 5) * 10 - pursuit {
-        let (_, mut defeated) = readiness.get_mut(fleeing).expect("the force exists");
-        defeated.0 = true;
-        return false;
+
+    let mut targets = HashMap::<TaskForceTarget, Vec<usize>>::new();
+    for (i, fleet) in line.iter().enumerate() {
+        let eligible = match pass {
+            PatrolAgainstBlockade => fleet.order == Blockade,
+            BlockadeAgainstSail => fleet.order == TaskForceOrder::Sail,
+            SharedZone => fleet.order != Blockade,
+            SailAgainstMarines => fleet.order == Marines,
+            _ => unreachable!(),
+        };
+        if eligible {
+            let origin = TaskForceTarget::Zone(fleet.zone);
+            targets.entry(origin).or_default().push(i);
+            if pass == BlockadeAgainstSail && fleet.target != origin {
+                targets.entry(fleet.target).or_default().push(i);
+            }
+        }
     }
-    true
+    let start = saved.map_or((0, 0), |s| (s.outer, s.inner));
+    for outer in 0..line.len() {
+        let fleet = &line[outer];
+        if fleet.slot < start.0 || fleet.defeated.0 {
+            continue;
+        }
+        let zone = TaskForceTarget::Zone(fleet.zone);
+        let key = match (pass, fleet.order) {
+            (PatrolAgainstBlockade | SharedZone, Patrol | Transit) => zone,
+            (BlockadeAgainstSail, Blockade) => fleet.target,
+            (SailAgainstMarines, TaskForceOrder::Sail) => zone,
+            _ => continue,
+        };
+        let mut contacts = targets.get(&key).map_or(&[][..], Vec::as_slice);
+        // An older save can have a blockade without a zone target. Its
+        // origin also counts, but a destination there alone does not.
+        let fallback;
+        if !matches!(key, TaskForceTarget::Zone(_)) {
+            fallback = line
+                .iter()
+                .enumerate()
+                .filter_map(|(i, other)| {
+                    (other.order == TaskForceOrder::Sail
+                        && (other.zone == fleet.zone || other.target == key))
+                        .then_some(i)
+                })
+                .collect::<Vec<_>>();
+            contacts = &fallback;
+        }
+        for &inner in contacts {
+            if line[outer].defeated.0 {
+                break;
+            }
+            if outer == inner || (line[outer].slot, line[inner].slot) < start {
+                continue;
+            }
+            let [attacker, defender] = line.get_disjoint_mut([outer, inner]).unwrap();
+            if !nation_pair_war_stamp_out_of_date(
+                defender.nation,
+                Some(attacker.nation),
+                &turn,
+                &diplomacy,
+                &nations,
+            ) || !attacker.engage(defender, &mut rng)
+            {
+                continue;
+            }
+            if interactive.is_some()
+                && [attacker.nation, defender.nation].contains(&turn.active_nation)
+            {
+                let forces: Vec<_> =
+                    saved.map_or_else(|| roster.task_force_ids().collect(), |s| s.forces.clone());
+                let battle = PendingNavalBattle {
+                    attacker: forces[attacker.slot],
+                    defender: forces[defender.slot],
+                };
+                *pending = TurnContinuation::NavalBattle(NavyOrdersContinuation {
+                    pass,
+                    forces,
+                    outer: attacker.slot,
+                    inner: defender.slot + 1,
+                    battle,
+                    navy_battle: None,
+                });
+                return;
+            }
+            reports.push(fight([attacker, defender], &mut rng, &mut commands));
+        }
+    }
 }
 
-fn execute_navy_order_pass(
-    pass: NavyPass,
-    provinces: &ProvinceEntities,
-    explored: &mut Query<&mut ExploredBy>,
-    forces: &mut Query<(
+fn sail(
+    forces: Query<(&TaskForceOrder, &TaskForceTarget, &Defeated)>,
+    mut ships: Query<(&MemberOf, &mut SeaZone)>,
+) {
+    for (member, mut zone) in &mut ships {
+        if let Ok((TaskForceOrder::Sail, TaskForceTarget::Zone(destination), Defeated(false))) =
+            forces.get(member.get())
+        {
+            zone.set_if_neq(SeaZone(*destination));
+        }
+    }
+}
+
+fn land_marines_and_repair(
+    provinces: Res<ProvinceEntities>,
+    mut explored: Query<&mut ExploredBy>,
+    mut forces: Query<(
         &Owner,
         &TaskForceOrder,
         &TaskForceTarget,
         &mut Defeated,
         Option<&FleetMembers>,
     )>,
-    ships: &mut Query<(&ShipType, &mut SeaZone, &mut Strength), Without<TaskForceId>>,
+    mut ships: Query<(&ShipType, &mut Strength)>,
 ) {
-    // Every force acts on its own ships, so the order of forces does not matter.
-    for (owner, &order, &target, mut defeated, members) in forces {
+    for (owner, order, target, mut defeated, members) in &mut forces {
         if defeated.0 {
             continue;
         }
-        let members = members.into_iter().flat_map(FleetMembers::iter);
-        match (pass, order) {
-            (NavyPass::Sail, TaskForceOrder::Sail) => {
-                if let TaskForceTarget::Zone(destination) = target {
-                    for ship in members {
-                        let (_, mut zone, _) = ships.get_mut(ship).expect("a member is a ship");
-                        zone.set_if_neq(SeaZone(destination));
-                    }
-                }
-            }
-            (NavyPass::MarinesAndRepair, TaskForceOrder::Marines) => {
-                if let TaskForceTarget::Province(province) = target
+        match order {
+            TaskForceOrder::Marines => {
+                if let TaskForceTarget::Province(province) = *target
                     && let Some(major) = MajorNationId::from_nation(owner.0)
                 {
-                    provinces.write(province, explored).0[major] = true;
+                    explored.get_mut(provinces[province]).unwrap().0[major] = true;
                 }
-                defeated.0 = true;
             }
-            (NavyPass::MarinesAndRepair, TaskForceOrder::Repair) => {
-                for ship in members {
-                    let (&ship_type, _, mut strength) =
-                        ships.get_mut(ship).expect("a member is a ship");
-                    let cap = ship_stock_cap(ship_type);
+            TaskForceOrder::Repair => {
+                for ship in members.into_iter().flat_map(FleetMembers::iter) {
+                    let (&kind, mut strength) = ships.get_mut(ship).unwrap();
+                    let cap = ship_stock_cap(kind);
                     let repaired = (strength.0 + cap / 4).min(cap);
                     strength.set_if_neq(Strength(repaired));
                 }
-                defeated.0 = true;
             }
-            _ => {}
+            _ => continue,
         }
+        defeated.0 = true;
     }
-}
-
-/// A resumed naval battle reaches the same end of the scan as an
-/// uninterrupted military turn. Neither runs these systems while paused.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, ScheduleLabel)]
-struct FinishNavyOrders;
-
-pub(crate) fn finish_navy_orders_schedule() -> Schedule {
-    let mut schedule = Schedule::new(FinishNavyOrders);
-    schedule.set_executor(SingleThreadedExecutor::new());
-    schedule.add_systems(
-        (
-            resolve_naval_interactions,
-            clear_all_transient_navy_orders(),
-            update_naval_occupants,
-        )
-            .chain(),
-    );
-    schedule
 }
 
 /// `TZone::OccupyBy` handles a newly created ship before the next fleet rebuild.
@@ -613,31 +543,36 @@ pub(crate) fn occupy_new_ship_zone(
     provinces: Res<ProvinceEntities>,
     owners: ProvinceOwners,
     ocean: Res<Ocean>,
-    ships: Query<(Entity, &Owner, &SeaZone), With<ShipId>>,
-    loose: LooseShips,
+    ships: Query<(Entity, &Owner, &SeaZone, Has<MemberOf>), With<ShipId>>,
 ) {
     let ship = launch.entity;
-    let (_, &Owner(nation), &SeaZone(zone)) = ships.get(ship).expect("the ship was launched");
+    let (_, &Owner(nation), &SeaZone(zone), _) = ships.get(ship).expect("the ship was launched");
     let player = turn.active_nation;
-    refresh_zone_focus(zone, player, &mut map, &ocean, &loose);
+    let mut occupants = 0u32;
+    let mut loose = false;
+    for (other, owner, location, assigned) in &ships {
+        if location.0 == zone {
+            loose |= owner.0 == player && !assigned;
+            if other != ship {
+                occupants |= 1 << owner.0.get();
+            }
+        }
+    }
+    refresh_zone_focus(zone, &mut map, &ocean, loose);
     let Some(area) = ocean.zones.get(usize::from(zone.get())) else {
         return;
     };
     let Some(center) = area.zone().target_tile else {
         return;
     };
-    let mut occupants = 0u32;
-    for (other, owner, location) in &ships {
-        if other != ship && location.0 == zone {
-            occupants |= 1 << owner.0.get();
-        }
-    }
     if occupants & (1 << nation.get()) != 0 {
         return;
     }
     if nation == player {
         mark_foreign_fleets(center, occupants, &turn, &mut map);
-    } else if player_sees_zone(zone, occupants, &turn, &provinces, &owners, &ocean) {
+    } else if player_sees_zone(zone, occupants, player, &ocean, |id| {
+        owners.get(provinces[id]).unwrap().0 == Some(player)
+    }) {
         // The arrival path uses the player's slot, even for an incoming foreign fleet.
         place_fleet_marker(center, player.get(), &mut map);
     }
@@ -646,17 +581,16 @@ pub(crate) fn occupy_new_ship_zone(
 fn player_sees_zone(
     zone: OceanZoneId,
     occupants: u32,
-    turn: &TurnState,
-    provinces: &ProvinceEntities,
-    owners: &ProvinceOwners,
+    player: NationId,
     ocean: &Ocean,
+    owns: impl Fn(ProvinceId) -> bool,
 ) -> bool {
-    let player = turn.active_nation;
     occupants & (1 << player.get()) != 0
         || base_zone(zone, ocean)
             .secondary_neighbors
             .iter()
-            .any(|&province| provinces.read(province, owners).0 == Some(player))
+            .copied()
+            .any(owns)
 }
 
 fn mark_foreign_fleets(center: TileId, occupants: u32, turn: &TurnState, map: &mut MapMgr) {
@@ -682,14 +616,14 @@ pub(crate) fn update_naval_occupants(
     provinces: Res<ProvinceEntities>,
     owners: ProvinceOwners,
     ocean: Res<Ocean>,
-    ships: Query<(&Owner, &SeaZone), With<ShipId>>,
-    loose: LooseShips,
+    ships: Query<(&Owner, &SeaZone, Has<MemberOf>), With<ShipId>>,
 ) {
     let player = turn.active_nation;
-    let mut occupants = vec![0_u32; ocean.zones.len()];
-    for (owner, zone) in &ships {
-        if let Some(mask) = occupants.get_mut(usize::from(zone.0.get())) {
+    let mut occupants = vec![(0_u32, false); ocean.zones.len()];
+    for (owner, zone, assigned) in &ships {
+        if let Some((mask, loose)) = occupants.get_mut(usize::from(zone.0.get())) {
             *mask |= 1 << owner.0.get();
+            *loose |= owner.0 == player && !assigned;
         }
     }
     for tile in &mut map.tiles[..] {
@@ -700,10 +634,12 @@ pub(crate) fn update_naval_occupants(
             _ => {}
         }
     }
-    for (index, mask) in occupants.into_iter().enumerate().rev() {
+    for (index, (mask, loose)) in occupants.into_iter().enumerate().rev() {
         let zone = OceanZoneId::new(index as u16);
-        if player_sees_zone(zone, mask, &turn, &provinces, &owners, &ocean) {
-            refresh_zone_focus(zone, player, &mut map, &ocean, &loose);
+        if player_sees_zone(zone, mask, player, &ocean, |id| {
+            owners.get(provinces[id]).unwrap().0 == Some(player)
+        }) {
+            refresh_zone_focus(zone, &mut map, &ocean, loose);
             if let Some(center) = base_zone(zone, &ocean).target_tile {
                 mark_foreign_fleets(center, mask, &turn, &mut map);
             }
@@ -731,390 +667,6 @@ fn fleet_marker_tile(center: TileId, map: &MapMgr) -> Option<TileId> {
         })
 }
 
-fn navy_outer_matches(pass: NavyPass, order: TaskForceOrder) -> bool {
-    match pass {
-        NavyPass::PatrolAgainstBlockade | NavyPass::SharedZone => {
-            matches!(order, TaskForceOrder::Patrol | TaskForceOrder::Transit)
-        }
-        NavyPass::BlockadeAgainstSail => order == TaskForceOrder::Blockade,
-        NavyPass::SailAgainstMarines => order == TaskForceOrder::Sail,
-        _ => false,
-    }
-}
-
-fn navy_pair_matches(
-    pass: NavyPass,
-    (owner, zone, _, target): (&Owner, &SeaZone, &TaskForceOrder, &TaskForceTarget),
-    (other_owner, other_zone, &other_order, other_target): (
-        &Owner,
-        &SeaZone,
-        &TaskForceOrder,
-        &TaskForceTarget,
-    ),
-    turn: &TurnState,
-    diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-) -> bool {
-    if !nation_pair_war_stamp_out_of_date(other_owner.0, Some(owner.0), turn, diplomacy, nations) {
-        return false;
-    }
-    match pass {
-        NavyPass::PatrolAgainstBlockade => {
-            other_zone == zone && other_order == TaskForceOrder::Blockade
-        }
-        NavyPass::BlockadeAgainstSail => {
-            other_order == TaskForceOrder::Sail
-                && (other_zone.0
-                    == match *target {
-                        TaskForceTarget::Zone(zone) => zone,
-                        _ => zone.0,
-                    }
-                    || other_target == target)
-        }
-        NavyPass::SharedZone => other_zone == zone && other_order != TaskForceOrder::Blockade,
-        NavyPass::SailAgainstMarines => {
-            other_zone == zone && other_order == TaskForceOrder::Marines
-        }
-        _ => false,
-    }
-}
-
-/// Ten times the average speed of the ships that join the order.
-fn deci_speed(members: &FleetMembers, ships: &Query<(&ShipType, &JoinsOrder)>) -> i32 {
-    let (sum, count) = ships
-        .iter_many(members.iter())
-        .flatten()
-        .filter(|(_, joins)| joins.0)
-        .fold((0, 0), |(sum, count), (&ship_type, _)| {
-            (sum + descriptor_weight(ship_type), count + 1)
-        });
-    if count == 0 { 0 } else { sum * 10 / count }
-}
-
-fn battle_strength(
-    members: &FleetMembers,
-    ships: &Query<(&ShipType, &Strength, &Experience)>,
-) -> i32 {
-    ships
-        .iter_many(members.iter())
-        .flatten()
-        .map(|(&ship_type, strength, experience)| {
-            let descriptor = NAVY_DESCRIPTORS[ship_type];
-            let quality = i32::from(experience.0 / 100);
-            let priority = (quality + descriptor.navy_priority_weight * 10 + 5) / 10;
-            let resolve = (quality + descriptor.resolve_weight * 10 + 5) / 10;
-            ((priority + descriptor.calculate_weight) * 100 + resolve + i32::from(strength.0))
-                / descriptor.task_force_weight
-        })
-        .sum()
-}
-
-/// Retail `TNavyMgr::ResolveStrategicBattle` resolves AI and unattended player battles.
-fn resolve_strategic_naval_battle(left: Entity, right: Entity, world: &mut World) {
-    let sides = [left, right];
-    // Capture orders before the battle loop mutates either force.
-    let Some((report_ships, thresholds, max_tier, mut report)) = world.access(
-        |forces: Query<(
-            &Owner,
-            &SeaZone,
-            &TaskForceOrder,
-            &NavalAggression,
-            Option<&FleetMembers>,
-        )>,
-         ships: Query<ReportedShip>| {
-            let forces = [forces.get(left).ok()?, forces.get(right).ok()?];
-            let members = forces.map(|(.., members)| {
-                members
-                    .into_iter()
-                    .flat_map(FleetMembers::iter)
-                    .collect::<Vec<_>>()
-            });
-            let max_tier = ships
-                .iter_many(members.iter().flatten())
-                .flatten()
-                .map(|(&ship_type, ..)| NAVY_DESCRIPTORS[ship_type].priority_tier)
-                .max()
-                .unwrap_or(1)
-                .max(1);
-            let report = BattleReport {
-                participant: None,
-                displayed_side: BattleReportSideSlot::Left,
-                kind: BattleReportKind::SeaBattle(forces[0].1.0),
-                sides: BattleReportSideTable::from_array([0, 1].map(|side| {
-                    let (owner, _, &order, ..) = forces[side];
-                    naval_report_side(owner.0, &members[side], order, &ships)
-                })),
-            };
-            let thresholds = NavalAggressionTable::from_array([1.1_f32, 0.95, 0.8]);
-            let thresholds = forces.map(|(.., &aggression, _)| thresholds[aggression]);
-            Some((members, thresholds, max_tier, report))
-        },
-    ) else {
-        return;
-    };
-    let mut tier = max_tier;
-    let lost = loop {
-        let withdrawn = world
-            .run_system_cached_with(
-                fight_naval_round,
-                NavalRound {
-                    sides,
-                    thresholds,
-                    max_tier,
-                    tier,
-                },
-            )
-            .expect("the world runs a game");
-        match withdrawn {
-            Ok(next) => tier = next,
-            // Retail's DoMilitary caller enters the first round with both
-            // elimination flags clear. With both fleets afloat, only the
-            // withdrawal thresholds decide the report (0x55b136).
-            Err(withdraws) => break withdraws,
-        }
-        let empty = sides.map(|force| {
-            prune_sunk_force_ships(force, world);
-            // Empty forces are defeated even when both sink in a draw.
-            let empty = world.get::<FleetMembers>(force).is_none();
-            if empty {
-                world.entity_mut(force).insert(Defeated(true));
-            }
-            empty
-        });
-        if empty[0] || empty[1] {
-            break empty;
-        }
-    };
-
-    report.participant = match lost {
-        [true, false] => Some(BattleReportSideSlot::Right),
-        [false, true] => Some(BattleReportSideSlot::Left),
-        _ => None,
-    };
-    if let Some(winning_side) = report.participant {
-        let loser = usize::from(winning_side == BattleReportSideSlot::Left);
-        let started = report_ships[loser].len();
-        let remaining = world
-            .get::<FleetMembers>(sides[loser])
-            .map_or(0, |members| members.len());
-        let bump = ((started - remaining) * 5 + remaining) as i16;
-        world
-            .run_system_cached_with(
-                crate::navy::award_experience,
-                (sides[1 - loser], i32::from(bump)),
-            )
-            .expect("the world runs a game");
-        world.entity_mut(sides[loser]).insert(Defeated(true));
-    }
-    world.access(
-        |ships: Query<(&MemberOf, &Strength, &Experience)>,
-         mut battle_reports: ResMut<BattleReports>| {
-            for (side, slot) in [BattleReportSideSlot::Left, BattleReportSideSlot::Right]
-                .into_iter()
-                .enumerate()
-            {
-                refresh_naval_report_side(
-                    &mut report.sides[slot],
-                    sides[side],
-                    &report_ships[side],
-                    &ships,
-                );
-            }
-            battle_reports.push(report);
-        },
-    );
-}
-
-struct NavalRound {
-    sides: [Entity; 2],
-    thresholds: [f32; 2],
-    max_tier: i32,
-    tier: i32,
-}
-
-/// Move the fleets closer or apart, then exchange one volley. Returns the tier
-/// they fought at, or which sides withdrew once they are out of range.
-fn fight_naval_round(
-    In(round): In<NavalRound>,
-    mut rng: ResMut<SimulationRng>,
-    forces: Query<(&FleetMembers, &Flagship)>,
-    leaders: Query<&LedBy>,
-    admirals: Query<&Experience, With<AdmiralId>>,
-    joining: Query<(&ShipType, &JoinsOrder)>,
-    mut ships: Query<(&ShipType, &mut Strength, &Experience), Without<AdmiralId>>,
-) -> Result<i32, [bool; 2]> {
-    let members = round
-        .sides
-        .map(|force| forces.get(force).expect("both fleets are afloat"));
-    let buckets = members.map(|(_, flagship)| {
-        flagship
-            .0
-            .and_then(|ship| leaders.get(ship).ok())
-            .and_then(|admirals| admirals.iter().next())
-            .and_then(|admiral| admirals.get(admiral).ok())
-            .map_or(0, |experience| i32::from(experience.0 / 100))
-    });
-    let power = |side: usize, tier: i32| {
-        let power = ships
-            .iter_many(members[side].0.iter())
-            .flatten()
-            .map(|(&ship_type, _, experience)| (NAVY_DESCRIPTORS[ship_type], experience.0))
-            .filter(|(descriptor, _)| descriptor.priority_tier >= tier)
-            .map(|(descriptor, experience)| {
-                (i32::from(experience / 100) + descriptor.resolve_weight * 10 + 5) / 10
-            })
-            .sum::<i32>();
-        power as f32 * (1.0 + buckets[side] as f32 * 0.1)
-    };
-    let best = [0, 1].map(|side| {
-        let mut best = (0, 0.0_f32);
-        for tier in 1..=round.max_tier {
-            let ratio = power(side, tier) / power(1 - side, tier);
-            if ratio > best.1 {
-                best = (tier, ratio);
-            }
-        }
-        best
-    });
-    let withdraws = [0, 1].map(|side| best[side].1 < round.thresholds[side]);
-    let weights = [0, 1].map(|side| (buckets[side] + 10) * deci_speed(members[side].0, &joining));
-    let total = weights[0] + weights[1];
-    let mut tier = round.tier;
-    for side in [0, 1] {
-        let adjust = tier_adjust(best[side].0, round.tier, withdraws[side]);
-        if rng.next_crt_rand() % total < weights[side] {
-            tier += adjust;
-        }
-    }
-    let tier = tier.max(1);
-    if tier > round.max_tier {
-        return Err(withdraws);
-    }
-
-    // Both volleys use the opposing firepower at the chosen tier before losses.
-    let volleys = [0, 1].map(|side| {
-        let eligible = ships
-            .iter_many(members[1 - side].0.iter())
-            .flatten()
-            .filter(|&(&ship_type, ..)| NAVY_DESCRIPTORS[ship_type].priority_tier >= tier)
-            .count();
-        (power(1 - side, tier), eligible.min(members[side].0.len()))
-    });
-    for (side, (power, target)) in volleys.into_iter().enumerate() {
-        apply_naval_attrition(members[side].0, power, target, &mut rng, &mut ships);
-    }
-    Ok(tier)
-}
-
-/// What a battle report shows about a ship.
-type ReportedShip = (
-    &'static ShipType,
-    &'static UnitName,
-    &'static Strength,
-    &'static Experience,
-);
-
-fn naval_report_side(
-    nation: NationId,
-    members: &[Entity],
-    order: TaskForceOrder,
-    ships: &Query<ReportedShip>,
-) -> BattleReportSide {
-    BattleReportSide {
-        nation,
-        children: ships
-            .iter_many(members)
-            .flatten()
-            .map(
-                |(&ship_type, name, strength, experience)| BattleReportUnit {
-                    kind: BattleReportUnitKind::Ship(ship_type),
-                    stock_or_required: strength.0,
-                    name: name.0.clone(),
-                    strength_bucket: experience.0 / 100,
-                    detail_identity: BATTLE_REPORT_NAVY_IDENTITY,
-                },
-            )
-            .collect(),
-        task_force_order: Some(order),
-        caption: None,
-    }
-}
-
-fn refresh_naval_report_side(
-    side: &mut BattleReportSide,
-    force: Entity,
-    reported: &[Entity],
-    ships: &Query<(&MemberOf, &Strength, &Experience)>,
-) {
-    for (row, &ship) in side.children.iter_mut().zip(reported) {
-        // A sunk ship is gone.
-        if let Ok((member, strength, experience)) = ships.get(ship)
-            && member.get() == force
-        {
-            row.stock_or_required = strength.0;
-            row.strength_bucket = experience.0 / 100;
-        } else {
-            row.stock_or_required = 0;
-        }
-        row.detail_identity = BATTLE_REPORT_NAVY_IDENTITY;
-    }
-}
-
-fn apply_naval_attrition(
-    members: &FleetMembers,
-    incoming_power: f32,
-    target: usize,
-    rng: &mut SimulationRng,
-    ships: &mut Query<(&ShipType, &mut Strength, &Experience), Without<AdmiralId>>,
-) {
-    if target == 0 {
-        return;
-    }
-    let current_count = members.len();
-    let power_per_ship = incoming_power / target as f32;
-    let mut selected = 0;
-    while selected < target {
-        for child in members.iter() {
-            if selected == target {
-                break;
-            }
-            if current_count == target
-                || rng.next_crt_rand() % (current_count as i32) < target as i32
-            {
-                selected += 1;
-                let roll = rng.next_crt_rand() % 100 + rng.next_crt_rand() % 100 + 100;
-                let (&ship_type, mut strength, _) =
-                    ships.get_mut(child).expect("a member is a ship");
-                let armor = NAVY_DESCRIPTORS[ship_type].task_force_weight;
-                let damage = (0.5
-                    + f64::from(armor)
-                        * (f64::from(roll) * 0.005)
-                        * f64::from(power_per_ship)
-                        * 0.01) as i16;
-                strength.0 -= damage;
-            }
-        }
-    }
-}
-
-pub(super) fn prune_sunk_force_ships(force: Entity, world: &mut World) {
-    let sunk = world.access(
-        |forces: Query<&FleetMembers>, ships: Query<(Entity, &Strength)>| {
-            let members = forces.get(force).into_iter().flat_map(FleetMembers::iter);
-            ships
-                .iter_many(members)
-                .flatten()
-                .filter(|(_, strength)| strength.0 < 1)
-                .map(|(ship, _)| ship)
-                .collect::<Vec<_>>()
-        },
-    );
-    for ship in sunk {
-        crate::navy::remove_ship(ship, world);
-    }
-    world.trigger(crate::navy::ElectFlagship { entity: force });
-}
-
 fn control_sea_blockade_port(
     nation: NationId,
     location: OceanZoneId,
@@ -1122,9 +674,9 @@ fn control_sea_blockade_port(
     map: &MapMgr,
     ocean: &Ocean,
     diplomacy: &DiplomacyState,
-    present_mask: u16,
+    present_mask: u32,
 ) -> Option<OceanZoneId> {
-    let mut war_mask = 0_u16;
+    let mut war_mask = 0_u32;
     let mut first_match = None;
     for other in MajorNationId::all() {
         if !war_stamp_stale(other.nation(), nation, turn, diplomacy) {
@@ -1177,8 +729,7 @@ mod tests {
     use crate::StartGame;
     use crate::military::launch_ship;
     use crate::military_phase::IssueOrders;
-    use crate::navy_orders::map_action::navy_map_action;
-    use crate::navy_orders::naval_battle::{ensure_navy_battle, navy_battle};
+    use crate::navy_orders::naval_battle::navy_battle;
     use crate::navy_orders::roster::create_task_force;
     use crate::test_support::{
         OPTIONS, add_ship, entity, force, game_state, mission_records, navy_record, ship,
@@ -1252,7 +803,7 @@ mod tests {
         assert_eq!(expected.next_crt_rand() % 100, 41);
         assert_eq!(expected.next_crt_rand() % 100, 67);
         let world = &mut state.start();
-        execute_navy_orders(world);
+        world.run_schedule(crate::RetailStep::FleetExecution);
         assert_eq!(*world.resource::<SimulationRng>(), expected);
 
         assert_eq!(
@@ -1297,7 +848,7 @@ mod tests {
                 expected.next_crt_rand();
             }
             let world = &mut state.start();
-            execute_navy_orders(world);
+            world.run_schedule(crate::RetailStep::FleetExecution);
             assert_eq!(*world.resource::<SimulationRng>(), expected);
 
             assert_eq!(
@@ -1358,7 +909,7 @@ mod tests {
             expected.next_crt_rand();
         }
         let world = &mut state.start();
-        execute_navy_orders(world);
+        world.run_schedule(crate::RetailStep::FleetExecution);
         assert_eq!(*world.resource::<SimulationRng>(), expected);
         assert!(!navy_record(world).task_forces().any(|(id, _)| id == escort));
         assert_eq!(world.nation::<DealBook>(BUYER).0[GOODS][0].amount, 4);
@@ -1391,7 +942,7 @@ mod tests {
             expected.next_crt_rand();
         }
         let world = &mut state.start();
-        execute_navy_orders(world);
+        world.run_schedule(crate::RetailStep::FleetExecution);
         assert_eq!(*world.resource::<SimulationRng>(), expected);
         assert_eq!(navy_record(world)[raider].strength, 158);
         let [report] = &world.resource::<BattleReports>()[..] else {
@@ -1452,7 +1003,7 @@ mod tests {
         for _ in 0..8 {
             expected.next_crt_rand();
         }
-        resolve_naval_interactions(world);
+        world.run_system_cached(resolve_naval_interactions).unwrap();
         assert_eq!(*world.resource::<SimulationRng>(), expected);
         assert_eq!(
             navy_record(world)[escort].ships().collect::<Vec<_>>(),
@@ -1472,11 +1023,11 @@ mod tests {
             Some(state.turn.economic_turn as i16);
         let before = state.rng;
         let world = &mut state.start();
-        execute_navy_orders(world);
+        world.run_schedule(crate::RetailStep::FleetExecution);
         assert_eq!(*world.resource::<SimulationRng>(), before);
         assert!(world.resource::<BattleReports>().is_empty());
         world.resource_mut::<TurnState>().economic_turn += 1;
-        execute_navy_orders(world);
+        world.run_schedule(crate::RetailStep::FleetExecution);
         assert_eq!(world.resource::<BattleReports>().len(), 1);
     }
 
@@ -1511,7 +1062,7 @@ mod tests {
             TileAction::try_from_retail(10)
         );
         assert_eq!(world.resource::<MapMgr>()[nearby].action, None);
-        world.run_schedule(FinishNavyOrders);
+        world.run_schedule(crate::RetailStep::FleetExecution);
         assert_eq!(
             world.resource::<MapMgr>()[center].action,
             TileAction::try_from_retail(9)
@@ -1542,30 +1093,18 @@ mod tests {
         encounter_force(&mut state, foreign, sea, TaskForceOrder::Blockade);
 
         let world = &mut state.start();
-        world.run_schedule(FinishNavyOrders);
+        world.run_schedule(crate::RetailStep::FleetExecution);
         assert_eq!(
             world.resource::<MapMgr>()[center].action,
             TileAction::try_from_retail(5)
         );
         assert_eq!(
-            world.access(
-                |turn: Res<TurnState>,
-                 map: Res<MapMgr>,
-                 provinces: Res<ProvinceEntities>,
-                 owners: ProvinceOwners,
-                 ocean: Res<Ocean>,
-                 diplomacy: Res<DiplomacyState>,
-                 forces: Query<FocusedFleet, With<TaskForceId>>,
-                 ships: Query<(&ShipType, &JoinsOrder)>| navy_map_action(
-                    nearby, None, &turn, &map, &provinces, &owners, &ocean, &diplomacy, &forces,
-                    &ships
-                )
-            ),
-            NavyMapAction::Intelligence(foreign)
+            NavyMapAction::marker(nearby, None, world.resource(), world.resource()),
+            Some(NavyMapAction::Intelligence(foreign))
         );
 
         crate::navy::remove_ship(crate::test_support::ship(ship, world), world);
-        world.run_schedule(FinishNavyOrders);
+        world.run_schedule(crate::RetailStep::FleetExecution);
         assert_eq!(world.resource::<MapMgr>()[center].action, None);
         assert_eq!(world.resource::<MapMgr>()[nearby].action, None);
         assert_eq!(
@@ -1762,23 +1301,31 @@ mod tests {
     }
 
     #[test]
-    fn naval_encounters_resume_from_the_retained_pair_cursor() {
-        let mut state = game_state();
-        let attacker = NationId::new(0);
-        let defender = NationId::new(1);
-        state.diplomacy.relationships[defender][attacker] = DiplomaticRelationship::War;
-        let [(_, first_attacker), (_, first_defender)] =
-            opposing_forces(&mut state, attacker, defender, OceanZoneId::new(0));
-        let [(_, second_attacker), (_, second_defender)] =
-            opposing_forces(&mut state, attacker, defender, OceanZoneId::new(1));
+    fn blockades_stop_departures_and_arrivals_before_sailing_in_roster_order() {
+        let port = OceanZoneId::new(0);
+        let sea = OceanZoneId::new(1);
+        let other = OceanZoneId::new(2);
+        for (start, end) in [(port, sea), (sea, port), (port, port)] {
+            let mut state = game_state();
+            let player = state.turn.active_nation;
+            let enemy = NationId::new(1);
+            state.diplomacy.relationships[enemy][player] = DiplomaticRelationship::War;
+            let (_, blockade) = encounter_force(&mut state, player, sea, TaskForceOrder::Blockade);
+            state.navy[blockade].target = TaskForceTarget::Zone(port);
+            let (_, passing) = encounter_force(&mut state, enemy, sea, TaskForceOrder::Sail);
+            state.navy[passing].target = TaskForceTarget::Zone(other);
+            let (ship, first) = encounter_force(&mut state, enemy, start, TaskForceOrder::Sail);
+            state.navy[first].target = TaskForceTarget::Zone(end);
+            encounter_force(&mut state, enemy, port, TaskForceOrder::Sail);
 
-        let world = &mut state.start();
-        let first = carry_out_navy_orders(world).expect("first encounter");
-        assert_eq!(first.battle.attacker, first_attacker);
-        assert_eq!(first.battle.defender, first_defender);
-        let second = resume_navy_orders(first, world).expect("second encounter");
-        assert_eq!(second.battle.attacker, second_attacker);
-        assert_eq!(second.battle.defender, second_defender);
+            let mut world = state.start();
+            world.insert_resource(InteractiveNavy::default());
+            world.run_schedule(crate::RetailStep::FleetExecution);
+            let pending = pending_naval_battle(world.resource()).expect("blocked passage");
+            assert_eq!(pending.attacker, blockade);
+            assert_eq!(pending.defender, first);
+            assert_eq!(navy_record(&world)[ship].location, start);
+        }
     }
 
     #[test]
@@ -1793,17 +1340,17 @@ mod tests {
             (defender_ship, defender_force),
         ] = opposing_forces(&mut state, attacker, defender, OceanZoneId::new(0));
         let world = &mut state.start();
-        let continuation = carry_out_navy_orders(world).expect("player encounter");
-        assert_eq!(continuation.battle.attacker, attacker_force);
-        assert_eq!(continuation.battle.defender, defender_force);
-        *world.resource_mut::<TurnContinuation>() =
-            imperialism_model::TurnContinuation::NavalBattle(continuation);
+        world.insert_resource(InteractiveNavy::default());
+        world.run_schedule(crate::RetailStep::FleetExecution);
+        let pending = pending_naval_battle(world.resource()).expect("player encounter");
+        assert_eq!(pending.attacker, attacker_force);
+        assert_eq!(pending.defender, defender_force);
 
         let mut expected_rng = *world.resource::<SimulationRng>();
         expected_rng.next_crt_rand();
         expected_rng.next_crt_rand();
         let rotation = (expected_rng.next_crt_rand() % 6) as usize;
-        ensure_navy_battle(OPTIONS, world);
+        apply_navy_action(NavalBattleAction::Start, OPTIONS, world).unwrap();
         let battle = navy_battle(world.resource()).unwrap();
         assert_eq!(
             battle.units().map(|unit| unit.ship).collect::<Vec<_>>(),
@@ -1837,7 +1384,7 @@ mod tests {
             );
         }
         assert_eq!(*world.resource::<SimulationRng>(), expected_rng);
-        ensure_navy_battle(OPTIONS, world);
+        apply_navy_action(NavalBattleAction::Start, OPTIONS, world).unwrap();
         assert_eq!(
             *world.resource::<SimulationRng>(),
             expected_rng,
@@ -1865,10 +1412,11 @@ mod tests {
             opposing_forces(&mut state, attacker, defender, OceanZoneId::new(1));
 
         let world = &mut state.start();
-        let first = carry_out_navy_orders(world).expect("first encounter");
-        let encoded = serde_json::to_string(&first).expect("serialize continuation");
-        let first: NavyOrdersContinuation =
-            serde_json::from_str(&encoded).expect("deserialize continuation");
+        world.insert_resource(InteractiveNavy::default());
+        world.run_schedule(crate::RetailStep::FleetExecution);
+        let encoded = serde_json::to_vec(&GameSnapshot::capture(world)).unwrap();
+        let restored: GameSnapshot = serde_json::from_slice(&encoded).unwrap();
+        let world = &mut restored.start();
 
         let loose_ship = insert_ship(
             frigate(attacker, OceanZoneId::new(9), NavalAggression::Balanced),
@@ -1881,23 +1429,10 @@ mod tests {
             Some(inserted)
         );
 
-        let second = resume_navy_orders(first, world).expect("second encounter");
-        assert_eq!(second.battle.attacker, expected_attacker);
-        assert_eq!(second.battle.defender, expected_defender);
-    }
-
-    #[test]
-    fn invalid_navy_pass_cannot_deserialize_as_completed_execution() {
-        let mut state = game_state();
-        let attacker = NationId::new(0);
-        let defender = NationId::new(1);
-        state.diplomacy.relationships[defender][attacker] = DiplomaticRelationship::War;
-        opposing_forces(&mut state, attacker, defender, OceanZoneId::new(0));
-        let world = &mut state.start();
-        let continuation = carry_out_navy_orders(world).expect("encounter");
-        let mut value = serde_json::to_value(continuation).expect("serialize continuation");
-        value["pass"] = serde_json::Value::String("invalid".into());
-        assert!(serde_json::from_value::<NavyOrdersContinuation>(value).is_err());
+        apply_navy_action(NavalBattleAction::Auto, OPTIONS, world).unwrap();
+        let second = pending_naval_battle(world.resource()).expect("second encounter");
+        assert_eq!(second.attacker, expected_attacker);
+        assert_eq!(second.defender, expected_defender);
     }
 
     #[test]
@@ -1951,11 +1486,8 @@ mod tests {
         missions.install(world);
         for id in [ships[1], ships[3]] {
             let ship = ship(id, world);
-            world.entity_mut(ship).insert(Strength(0));
+            world.despawn(ship);
         }
-
-        prune_sunk_force_ships(crate::test_support::force(force, world), world);
-
         assert_eq!(
             navy_record(world)
                 .ships()
@@ -2058,16 +1590,15 @@ mod tests {
             state.navy[ship].strength = 1;
             state.navy[force].aggression = NavalAggression::Aggressive;
         }
+        state.diplomacy.relationships[NationId::new(1)][NationId::new(0)] =
+            DiplomaticRelationship::War;
         let world = &mut state.start();
-        {
-            let [left, right] = forces.map(|(_, id)| force(id, world));
-            resolve_strategic_naval_battle(left, right, world)
-        };
+        world.run_schedule(crate::RetailStep::FleetExecution);
         let report = &world.resource::<BattleReports>()[0];
         assert_eq!(report.participant, None);
         for ((ship, force), side) in forces.into_iter().zip(report.sides.values()) {
             assert!(!navy_record(world).ships().any(|(id, _)| id == ship));
-            assert!(navy_record(world)[force].defeated);
+            assert!(world.resource::<FleetRoster>().task_force(force).is_none());
             assert_eq!(side.children[0].stock_or_required, 0);
         }
     }
@@ -2082,7 +1613,9 @@ mod tests {
         let rng_before = state.rng;
 
         let world = &mut state.start();
-        assert_eq!(carry_out_navy_orders(world), None);
+        world.insert_resource(InteractiveNavy::default());
+        world.run_schedule(crate::RetailStep::FleetExecution);
+        assert!(pending_naval_battle(world.resource()).is_none());
         assert_ne!(*world.resource::<SimulationRng>(), rng_before);
     }
 
@@ -2188,7 +1721,7 @@ mod tests {
             .task_force_of_ship(ShipId::new(0))
             .expect("assigned ship has a task force");
         assert_eq!(navy_record(world)[force].order, TaskForceOrder::Sail);
-        let _ = carry_out_navy_orders(world);
+        world.run_schedule(crate::RetailStep::FleetExecution);
         assert_eq!(
             navy_record(world)[ShipId::new(0)].location,
             OceanZoneId::new(3)
@@ -2200,7 +1733,7 @@ mod tests {
 
         world.trigger(IssueOrders(nation));
         world.flush();
-        let _ = carry_out_navy_orders(world);
+        world.run_schedule(crate::RetailStep::FleetExecution);
         assert_eq!(
             navy_record(world)[ShipId::new(0)].location,
             OceanZoneId::new(4)

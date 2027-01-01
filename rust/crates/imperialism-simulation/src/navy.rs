@@ -6,7 +6,6 @@
 //! here change who belongs where, and keep every flagship a member of its force.
 
 mod commands;
-use crate::WorldAccess;
 use bevy_ecs::prelude::*;
 use bevy_ecs::relationship::RelationshipTarget;
 use bevy_ecs::system::SystemParam;
@@ -18,17 +17,23 @@ use imperialism_model::{
     TaskForceId, TaskForceOrder, TaskForceTarget, finest,
 };
 
-pub(crate) fn observe_commands(world: &mut World) {
-    commands::observe(world);
-    world.add_observer(assign_ships);
-    world.add_observer(elect_flagship);
-    world.add_observer(forget_ship);
-    world.add_observer(retire_ship);
-    world.add_observer(reassign_admiral);
-    world.add_observer(crate::navy_orders::roster::assemble_task_force);
-    world.add_observer(crate::navy_orders::roster::retire_task_force);
-    world.add_observer(crate::navy_orders::player::remove_task_force_marker);
-    world.add_observer(crate::navy_orders::player::show_zone_focus);
+pub(crate) fn register(app: &mut bevy_app::App) {
+    use crate::navy_orders::{map_action, player, roster};
+    commands::register(app);
+    app.add_observer(assign_ships)
+        .add_observer(elect_flagship)
+        .add_observer(forget_ship)
+        .add_observer(retire_ship)
+        .add_observer(reassign_admiral)
+        .add_observer(roster::retire_task_force)
+        .add_observer(roster::select_roster_ship)
+        .add_observer(map_action::navy_map_order)
+        .add_observer(player::order_fleet)
+        .add_observer(player::finish_fleet)
+        .add_observer(player::recall_fleet)
+        .add_observer(player::free_player_ships)
+        .add_observer(player::remove_task_force_marker)
+        .add_observer(player::show_zone_focus);
 }
 
 /// What a ship counts for in a fight, and where.
@@ -141,34 +146,6 @@ fn elect_flagship(
     flagship.set_if_neq(Flagship(elected));
 }
 
-/// The flagship's admiral takes the full award. The ships share theirs.
-pub(crate) fn award_experience(
-    In((force, points)): In<(Entity, i32)>,
-    forces: Query<(&FleetMembers, &Flagship)>,
-    leaders: Query<&LedBy>,
-    mut experience: Query<&mut Experience>,
-) {
-    let Ok((members, flagship)) = forces.get(force) else {
-        return;
-    };
-    let mut award = |entity: Entity, points: i16| {
-        if let Ok(mut experience) = experience.get_mut(entity) {
-            experience.0 = experience.0.wrapping_add(points).min(499);
-        }
-    };
-    let leader = flagship
-        .0
-        .and_then(|ship| leaders.get(ship).ok())
-        .and_then(|admirals| admirals.iter().next());
-    if let Some(leader) = leader {
-        award(leader, points as i16);
-    }
-    let gain = (points * 3 / members.len() as i32) as i16;
-    for ship in members.iter() {
-        award(ship, gain);
-    }
-}
-
 /// Both battle losses and obsolete hulls leave the roster and their mission.
 /// Relationships detach the admiral and remove the ship from its task force.
 fn forget_ship(
@@ -197,6 +174,7 @@ fn forget_ship(
     }
 }
 
+#[cfg(test)]
 pub(crate) fn remove_ship(ship: Entity, world: &mut World) {
     world.despawn(ship);
     world.flush();
@@ -285,14 +263,6 @@ impl NewTaskForces<'_, '_> {
     }
 }
 
-/// Release the ships but keep the force, ready to assemble in another zone.
-pub(crate) fn empty_task_force_into(force: Entity, zone: OceanZoneId, world: &mut World) {
-    world
-        .entity_mut(force)
-        .detach_all_related::<MemberOf>()
-        .insert((SeaZone(zone), Flagship(None)));
-}
-
 #[derive(EntityEvent)]
 pub(crate) struct AssignShips {
     pub entity: Entity,
@@ -367,22 +337,6 @@ pub(crate) fn detach_ship(ship: Entity, world: &mut World) {
     if world.get::<Flagship>(force) == Some(&Flagship(Some(ship))) {
         world.trigger(ElectFlagship { entity: force });
     }
-}
-
-/// `TTaskForce::FreeAvailables`.
-pub(crate) fn detach_unselected_ships(force: Entity, world: &mut World) {
-    let leaving = world.access(|forces: Query<&FleetMembers>, ships: Query<&JoinsOrder>| {
-        forces
-            .get(force)
-            .into_iter()
-            .flat_map(FleetMembers::iter)
-            .filter(|&ship| ships.get(ship) == Ok(&JoinsOrder(false)))
-            .collect::<Vec<_>>()
-    });
-    for ship in leaving {
-        world.entity_mut(ship).remove::<MemberOf>();
-    }
-    world.trigger(ElectFlagship { entity: force });
 }
 
 #[cfg(test)]
@@ -615,21 +569,30 @@ mod tests {
             world
                 .entity_mut(ship_entity(flagship, world))
                 .insert(JoinsOrder(false));
-            detach_unselected_ships(force_entity(FIRST, world), world);
+            world.trigger(crate::OrderFleet::new(
+                force_entity(FIRST, world),
+                crate::NavyOrder::Evade,
+            ));
+            world.flush();
             assert_eq!(NavyRecord::capture(world)[FIRST].ships().len(), 1);
             assert_eq!(force_of(flagship, world), None);
         });
         run(&|world| {
-            empty_task_force_into(force_entity(FIRST, world), ZONE, world);
+            let force = force_entity(FIRST, world);
+            world.trigger(crate::RecallFleet {
+                from: crate::StrategicSelection::None,
+                force,
+            });
+            world.flush();
+            assert!(world.get_entity(force).is_err());
             assert_eq!(force_of(FRIGATE, world), None);
+            assert_eq!(force_of(SPARE, world), None);
         });
         run(&|world| {
-            assign_ship(
-                ship_entity(FRIGATE, world),
-                force_entity(FIRST, world),
-                world,
-            );
-            world.despawn(force_entity(FIRST, world));
+            let force = force_entity(SECOND, world);
+            assign_ship(ship_entity(FRIGATE, world), force, world);
+            assert_eq!(flagship(SECOND, world), Some(FRIGATE));
+            world.despawn(force);
             assert_eq!(force_of(FRIGATE, world), None);
         });
         run(&|world| {

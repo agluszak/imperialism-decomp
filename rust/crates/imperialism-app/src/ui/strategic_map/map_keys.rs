@@ -1,11 +1,11 @@
 //! Confirmed `TWorldView::DoKeyEvent` bindings for the strategic map.
 
 use super::MapInteraction;
-use super::map_modals::{spawn_army_roster, spawn_civilian_roster, spawn_navy_roster};
+use super::map_interaction::CenterSelection;
+use super::map_modals::{OpenArmyRoster, OpenNavyRoster, spawn_civilian_roster};
 use super::map_search::MapSearch;
 use crate::AppState;
 use crate::ui::input::screen_accepts_input;
-use crate::ui::strategic_map::map_interaction::{order_from_map, show_next, show_next_cycle};
 use bevy::input::{
     ButtonState,
     keyboard::{Key, KeyboardInput},
@@ -13,11 +13,8 @@ use bevy::input::{
 use bevy::input_focus::FocusedInput;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use imperialism_model::{
-    CivilianLocation, HomeTile, MapMgr, NationEntities, Ocean, SeaZone, TaskForceId, TileId,
-    TurnState,
-};
-use imperialism_simulation::NavyRosterKind;
+use imperialism_model::{HomeTile, MapMgr, NationEntities, TileId, TurnState};
+use imperialism_simulation::{FreePlayerShips, NavyRosterKind, WakeArmies, WakeCivilians};
 
 pub(super) fn register(app: &mut App) {
     app.add_observer(
@@ -80,36 +77,19 @@ fn apply_shortcut(
     mut commands: Commands,
     turn: Res<TurnState>,
     map_state: Res<MapMgr>,
-    ocean: Res<Ocean>,
     nations: Res<NationEntities>,
     homes: Query<&HomeTile>,
-    civilians: Query<&CivilianLocation>,
-    zones: Query<&SeaZone, With<TaskForceId>>,
     mut map: MapInteraction,
 ) {
     match *shortcut {
         MapShortcut::Search(search) => search.open(&mut commands),
         MapShortcut::CivilianRoster => spawn_civilian_roster(&mut commands),
-        MapShortcut::ArmyRoster => spawn_army_roster(&mut commands),
-        MapShortcut::NavyRoster => spawn_navy_roster(&mut commands, NavyRosterKind::Nation),
-        MapShortcut::WakeArmies => {
-            order_from_map(
-                &mut commands,
-                imperialism_simulation::wake_armies,
-                show_next_cycle,
-            );
-        }
-        MapShortcut::WakeCivilians => {
-            order_from_map(
-                &mut commands,
-                imperialism_simulation::wake_civilians,
-                show_next_cycle,
-            );
-        }
+        MapShortcut::ArmyRoster => commands.trigger(OpenArmyRoster),
+        MapShortcut::NavyRoster => commands.trigger(OpenNavyRoster(NavyRosterKind::Nation)),
+        MapShortcut::WakeArmies => commands.trigger(WakeArmies(map.selection.0)),
+        MapShortcut::WakeCivilians => commands.trigger(WakeCivilians(map.selection.0)),
         MapShortcut::CenterTile(tile) => map.center_on(tile, &map_state),
-        MapShortcut::CenterSelection => map.center_selection(
-            &turn, &map_state, &ocean, &nations, &homes, &civilians, &zones,
-        ),
+        MapShortcut::CenterSelection => commands.trigger(CenterSelection),
         MapShortcut::CenterHome => {
             if let Some(tile) = map_state.representative_tile_index_for_nation(
                 turn.active_nation,
@@ -121,13 +101,7 @@ fn apply_shortcut(
                 map.center_on(tile, &map_state);
             }
         }
-        MapShortcut::FreeShips => {
-            order_from_map(
-                &mut commands,
-                |from, world| Some(imperialism_simulation::free_player_ships(from, world)),
-                show_next,
-            );
-        }
+        MapShortcut::FreeShips => commands.trigger(FreePlayerShips(map.selection.0)),
         MapShortcut::ToggleZoom => map.view.toggle_zoom(&map_state),
     }
 }
@@ -151,6 +125,7 @@ mod tests {
         ui::insert_game_session_world(app.world_mut(), test_support::beginning_of_game());
         app.world_mut().spawn(MapSelection::default());
         register(&mut app);
+        super::super::map_interaction::register(&mut app);
         super::super::map_modals::register(&mut app);
         let window = app
             .world_mut()

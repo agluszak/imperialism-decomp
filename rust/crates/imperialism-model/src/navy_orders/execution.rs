@@ -8,7 +8,7 @@ pub struct PendingNavalBattle {
     pub defender: TaskForceId,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NavyPass {
     PatrolAgainstBlockade,
@@ -17,23 +17,6 @@ pub enum NavyPass {
     SharedZone,
     SailAgainstMarines,
     MarinesAndRepair,
-}
-
-impl NavyPass {
-    pub const fn next(self) -> Option<Self> {
-        match self {
-            Self::PatrolAgainstBlockade => Some(Self::BlockadeAgainstSail),
-            Self::BlockadeAgainstSail => Some(Self::Sail),
-            Self::Sail => Some(Self::SharedZone),
-            Self::SharedZone => Some(Self::SailAgainstMarines),
-            Self::SailAgainstMarines => Some(Self::MarinesAndRepair),
-            Self::MarinesAndRepair => None,
-        }
-    }
-
-    pub const fn is_action(self) -> bool {
-        matches!(self, Self::Sail | Self::MarinesAndRepair)
-    }
 }
 
 /// Exact `TNavyMgr::CarryOutOrders` semantic scan state following a modal encounter.

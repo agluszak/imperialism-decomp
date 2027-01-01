@@ -21,19 +21,21 @@ pub(super) enum MapSearch {
 }
 
 impl MapSearch {
-    fn target(
+    fn target<'a>(
         self,
         name: &str,
         map: &MapMgr,
-        provinces: &ProvinceEntities,
-        names: &Query<&ProvinceName>,
+        provinces: impl Iterator<Item = (&'a ProvinceId, &'a ProvinceName)>,
         ocean: &Ocean,
     ) -> Option<TileId> {
         // CString::Compare is exact. Even an empty query is looked up first.
         let tile = match self {
             Self::Province => {
-                let province = ProvinceId::all()
-                    .find(|&province| provinces.read(province, names).0 == name)?;
+                // The first retail slot wins, regardless of archetype order.
+                let province = provinces
+                    .filter(|(_, label)| label.0 == name)
+                    .map(|(&id, _)| id)
+                    .min()?;
                 map.provinces[province].city_tile
             }
             // The TZone linked-list head is the most recently created zone.
@@ -101,8 +103,7 @@ fn bind_search(
         move |_: On<DialogChoice>,
               fields: Query<&EditableText>,
               map_state: Res<MapMgr>,
-              provinces: Res<ProvinceEntities>,
-              names: Query<&ProvinceName>,
+              provinces: Query<(&ProvinceId, &ProvinceName)>,
               ocean: Res<Ocean>,
               mut map: ResMut<StrategicView>,
               mut commands: Commands| {
@@ -111,7 +112,7 @@ fn bind_search(
                 .expect("bound map search field")
                 .value()
                 .to_string();
-            if let Some(tile) = kind.target(&name, &map_state, &provinces, &names, &ocean) {
+            if let Some(tile) = kind.target(&name, &map_state, provinces.iter(), &ocean) {
                 map.center_on(tile, &map_state);
             } else if !name.is_empty() {
                 open_linger_dialog(
@@ -154,16 +155,14 @@ mod tests {
     use crate::ui::strategic_map::StrategicView;
     use crate::ui::test_support::beginning_of_game_parts;
     use imperialism_simulation::StartGame;
-    use imperialism_simulation::WorldAccess;
 
     fn find(search: MapSearch, name: &str, world: &mut World) -> Option<TileId> {
-        world.access(
-            |map: Res<MapMgr>,
-             ocean: Res<Ocean>,
-             provinces: Res<ProvinceEntities>,
-             names: Query<&ProvinceName>| {
-                search.target(name, &map, &provinces, &names, &ocean)
-            },
+        let mut provinces = world.query::<(&ProvinceId, &ProvinceName)>();
+        search.target(
+            name,
+            world.resource(),
+            provinces.iter(world),
+            world.resource(),
         )
     }
 

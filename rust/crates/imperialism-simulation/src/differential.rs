@@ -10,13 +10,13 @@ use crate::navy_orders::player::coastal_tile_score;
 use crate::navy_orders::zone_hop_distances_from;
 use crate::tactical_battle::army_battle_differential_snapshot;
 use crate::{NationAccess, WorldAccess, national_borders};
-use bevy_ecs::prelude::{IntoSystem, Query, Res, ResMut, World};
+use bevy_ecs::prelude::{IntoSystem, Res, ResMut, World};
+use bevy_ecs::relationship::RelationshipTarget;
 use bevy_ecs::system::RunSystemOnce;
 use imperialism_model::{
-    ArmyAction, ArmyActionRejection, CombatMovesContinuation, Experience, FleetMembers,
-    FleetRoster, JoinsOrder, MajorNationId, MilitaryUnitId, NationEntities, OceanZoneId, Owner,
-    PhaseCode, ProvinceId, SeaZone, ShipId, ShipType, SimulationRng, Strength, TacticalHex,
-    TaskForceId, TurnContinuation, TurnState,
+    ArmyAction, ArmyActionRejection, CombatMovesContinuation, FleetMembers, FleetRoster,
+    MajorNationId, MilitaryUnitId, NationEntities, OceanZoneId, PhaseCode, ProvinceId, SeaZone,
+    SimulationRng, TacticalHex, TaskForceId, TurnContinuation, TurnState,
 };
 use serde::{Deserialize, Serialize};
 
@@ -158,28 +158,29 @@ pub struct NavyTacticalInitSnapshot {
 }
 
 /// Where the force can go with the ships that join its next order.
-fn sailing_range(world: &mut World, force: TaskForceId) -> (OceanZoneId, Option<i32>) {
-    world.access(
-        |roster: Res<FleetRoster>,
-         forces: Query<(&SeaZone, &FleetMembers)>,
-         ships: Query<(&ShipType, &JoinsOrder)>| {
-            let force = roster.task_force(force).expect("the force exists");
-            let (zone, members) = forces.get(force).expect("the force has ships");
-            (
-                zone.0,
-                crate::navy_orders::slowest_selected_speed(members, &ships),
-            )
-        },
-    )
+fn sailing_range(world: &World, force: TaskForceId) -> (OceanZoneId, Option<i32>) {
+    let force = world
+        .resource::<FleetRoster>()
+        .task_force(force)
+        .expect("the force exists");
+    let members = world
+        .get::<FleetMembers>(force)
+        .expect("the force has ships");
+    let speed = crate::navy_orders::slowest_selected_speed(
+        members
+            .iter()
+            .map(|ship| (world.get(ship).unwrap(), world.get(ship).unwrap())),
+    );
+    (world.get::<SeaZone>(force).unwrap().0, speed)
 }
 
-pub fn navy_zone_is_valid_target(world: &mut World, force: TaskForceId, zone: OceanZoneId) -> bool {
+pub fn navy_zone_is_valid_target(world: &World, force: TaskForceId, zone: OceanZoneId) -> bool {
     let (from, range) = sailing_range(world, force);
     crate::navy_orders::player::navy_zone_is_valid_target(from, range, zone, world.resource())
 }
 
 pub fn navy_province_is_valid_target(
-    world: &mut World,
+    world: &World,
     force: TaskForceId,
     province: ProvinceId,
 ) -> bool {
@@ -192,17 +193,12 @@ pub fn navy_tactical_init_snapshot(
     our: TaskForceId,
     enemy: TaskForceId,
 ) -> NavyTacticalInitSnapshot {
-    world.access(
-        |turn: Res<TurnState>,
-         mut rng: ResMut<SimulationRng>,
-         roster: Res<FleetRoster>,
-         forces: Query<(&Owner, Option<&FleetMembers>)>,
-         ships: Query<(&ShipId, &ShipType, &Strength, &Experience)>| {
-            crate::navy_orders::naval_battle::navy_tactical_init_snapshot(
-                our, enemy, &turn, &mut rng, &roster, &forces, &ships,
-            )
-        },
-    )
+    world
+        .run_system_once_with(
+            crate::navy_orders::naval_battle::navy_tactical_init_snapshot,
+            [our, enemy],
+        )
+        .unwrap()
 }
 
 /// IEEE-754 bits of `RecomputeNationOrderPriorityMetrics` for native comparison.

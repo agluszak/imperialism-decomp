@@ -101,27 +101,31 @@ impl Plugin for NavalBattlePlugin {
         app.add_systems(
             OnEnter(AppState::NavalBattle),
             (spawn_naval_battle, bind_naval_battle).chain(),
-        )
-        .add_systems(
-            Update,
-            (
-                synchronize_interactive_navy_battle,
-                scroll_naval_battle.run_if(screen_accepts_input()),
-                project_naval_battle.run_if(
-                    resource_exists_and_changed::<TurnContinuation>
-                        .or_eager(any_match_filter::<Added<NavalBattlefield>>),
-                ),
-                project_naval_portraits.run_if(
-                    resource_exists_and_changed::<TurnContinuation>
-                        .or_eager(any_match_filter::<NavalPortraitInput>),
-                ),
-                animate_naval_battle,
-                position_naval_battle,
-            )
-                .chain()
-                .run_if(in_state(AppState::NavalBattle).and_then(resource_exists::<TurnState>)),
         );
+        register_battle_controls(app);
     }
+}
+
+fn register_battle_controls(app: &mut App) {
+    app.add_observer(show_naval_battle_order).add_systems(
+        Update,
+        (
+            synchronize_interactive_navy_battle,
+            scroll_naval_battle.run_if(screen_accepts_input()),
+            project_naval_battle.run_if(
+                resource_exists_and_changed::<TurnContinuation>
+                    .or_eager(any_match_filter::<Added<NavalBattlefield>>),
+            ),
+            project_naval_portraits.run_if(
+                resource_exists_and_changed::<TurnContinuation>
+                    .or_eager(any_match_filter::<NavalPortraitInput>),
+            ),
+            animate_naval_battle,
+            position_naval_battle,
+        )
+            .chain()
+            .run_if(in_state(AppState::NavalBattle).and_then(resource_exists::<TurnState>)),
+    );
 }
 
 fn synchronize_interactive_navy_battle(
@@ -142,13 +146,15 @@ fn synchronize_interactive_navy_battle(
     };
     commands.entity(field.surface).despawn_children();
     field.viewport.origin = IVec2::ZERO;
-    captions.get_mut(field.caption).expect("caption").0 =
-        navy_battle_caption(pending, &nations, &names, &roster, &owners);
-    commands.queue(|world: &mut World| {
-        let options = world.resource::<GamePreferences>().turn_options();
-        let completion = imperialism_simulation::synchronize_navy_battle(options, world);
-        show_naval_battle_order(world, None, completion);
+    let [attacker, defender] = [pending.attacker, pending.defender].map(|id| {
+        roster
+            .task_force(id)
+            .and_then(|force| owners.get(force).ok())
+            .and_then(|owner| nations.get(owner.0, &names).map(|name| name.0.as_str()))
+            .unwrap_or("")
     });
+    captions.get_mut(field.caption).expect("caption").0 = format!("{attacker} engages {defender}");
+    commands.queue(order_naval_battle(NavalBattleAction::Start));
 }
 
 fn spawn_naval_battle(mut commands: Commands, mut assets: RetailUiAssets) {
@@ -165,70 +171,54 @@ fn spawn_naval_battle(mut commands: Commands, mut assets: RetailUiAssets) {
     ));
 }
 
-/// Leaves a finished battle, or follows its newly selected ship.
-fn show_naval_battle_order(
-    world: &mut World,
+#[derive(Event)]
+struct NavalBattleUpdated {
     previous: Option<i32>,
-    completion: Option<TacticalResult>,
-) {
-    let shown = match completion {
-        Some(result) => world
-            .run_system_cached_with(finish_naval_battle, result)
-            .is_ok(),
-        None => world
-            .run_system_cached_with(follow_naval_selection, previous)
-            .is_ok(),
-    };
-    assert!(shown, "the battlefield is open");
+    progress: NavyBattleProgress,
 }
 
-fn follow_naval_selection(
-    In(previous): In<Option<i32>>,
+/// Run through the same turn boundary as headless commands. A second click
+/// before Update must not start the next encounter.
+fn order_naval_battle(action: NavalBattleAction) -> impl Command {
+    move |world: &mut World| {
+        let continuation = world.resource::<TurnContinuation>();
+        if action != NavalBattleAction::Start
+            && (!matches!(
+                world.resource::<NextState<AppState>>(),
+                NextState::Unchanged
+            ) || navy_battle(continuation).is_none())
+        {
+            return;
+        }
+        let previous = if action == NavalBattleAction::Start {
+            None
+        } else {
+            selected_tile(continuation)
+        };
+        let options = world.resource::<GamePreferences>().turn_options();
+        if let Ok(progress) = apply_navy_action(action, options, world) {
+            world.trigger(NavalBattleUpdated { previous, progress });
+        }
+    }
+}
+
+fn show_naval_battle_order(
+    update: On<NavalBattleUpdated>,
     continuation: Res<TurnContinuation>,
     mut field: Single<&mut NavalBattlefield>,
-) {
-    field.follow_selection(previous, &continuation);
-}
-
-fn finish_naval_battle(
-    In(result): In<TacticalResult>,
     turn: Res<TurnState>,
     mut navigation: TurnNavigation,
     mut music: ResMut<MusicDirector>,
-) {
-    music.cue_tactical_result(turn.active_nation, result.winner);
-    navigation.present(result.stop);
-}
-
-fn order_naval_battle(In(action): In<NavalBattleAction>, world: &mut World) {
-    // Auto can initialize an encounter itself. A second activation before
-    // the next Update must neither replay a result nor skip the next fight.
-    let transition_pending = !matches!(
-        world.resource::<NextState<AppState>>(),
-        NextState::Unchanged
-    );
-    let continuation = world.resource::<TurnContinuation>();
-    if transition_pending || imperialism_simulation::navy_battle(continuation).is_none() {
-        return;
-    }
-    let previous = selected_tile(continuation);
-    let options = world.resource::<GamePreferences>().turn_options();
-    let Ok(progress) = imperialism_simulation::apply_navy_action(action, options, world) else {
-        return;
-    };
-    show_naval_battle_order(world, previous, progress.completion);
-    world
-        .run_system_cached_with(show_ship_damage, progress.damaged_tiles)
-        .expect("the battlefield is open");
-}
-
-fn show_ship_damage(
-    In(tiles): In<Vec<i32>>,
     mut commands: Commands,
-    field: Single<&NavalBattlefield>,
     time: Res<Time>,
 ) {
-    for tile in tiles {
+    if let Some(result) = &update.progress.completion {
+        music.cue_tactical_result(turn.active_nation, result.winner);
+        navigation.present(result.stop.clone());
+        return;
+    }
+    field.follow_selection(update.previous, &continuation);
+    for &tile in &update.progress.damaged_tiles {
         let (x, y, width, height) = navy_unit_xywh(&TacticalViewport::navy(IVec2::ZERO), tile);
         commands.spawn((
             NavalImpact {
@@ -267,7 +257,7 @@ fn bind_naval_battle(
             entity,
             || screen_accepts_input().and_then(resource_exists::<TurnState>),
             move |_: On<ScreenAction>, mut commands: Commands| {
-                commands.run_system_cached_with(order_naval_battle, action);
+                commands.queue(order_naval_battle(action));
             },
         );
     }
@@ -311,10 +301,6 @@ fn bind_naval_battle(
         ))
         .observe(
             on_battlefield_click
-                .run_if(screen_accepts_input().and_then(resource_exists::<TurnState>)),
-        )
-        .observe(
-            apply_naval_battle_target
                 .run_if(screen_accepts_input().and_then(resource_exists::<TurnState>)),
         );
     commands
@@ -525,23 +511,6 @@ fn scroll_naval_battle(
     }
 }
 
-fn navy_battle_caption(
-    battle: &PendingNavalBattle,
-    nations: &NationEntities,
-    names: &Query<&CountryName>,
-    roster: &FleetRoster,
-    owners: &Query<&Owner, With<TaskForceId>>,
-) -> String {
-    let [attacker, defender] = [battle.attacker, battle.defender].map(|force| {
-        roster
-            .task_force(force)
-            .and_then(|force| owners.get(force).ok())
-            .and_then(|owner| nations.get(owner.0, names).map(|name| name.0.as_str()))
-            .unwrap_or("")
-    });
-    format!("{attacker} engages {defender}")
-}
-
 fn on_battlefield_click(
     click: On<PointerClick>,
     mut commands: Commands,
@@ -554,21 +523,8 @@ fn on_battlefield_click(
         && let Some(tile) =
             navy_tile_at_pixel(&TacticalViewport::navy(IVec2::new(0, -top as i32)), point)
     {
-        commands.trigger(NavalBattleTarget {
-            entity: click.entity,
-            tile,
-        });
+        commands.queue(order_naval_battle(NavalBattleAction::Click(tile)));
     }
-}
-
-#[derive(EntityEvent)]
-struct NavalBattleTarget {
-    entity: Entity,
-    tile: i32,
-}
-
-fn apply_naval_battle_target(click: On<NavalBattleTarget>, mut commands: Commands) {
-    commands.run_system_cached_with(order_naval_battle, NavalBattleAction::Click(click.tile));
 }
 
 #[cfg(test)]
@@ -694,20 +650,8 @@ mod tests {
                     bind_naval_battle,
                 )
                     .chain(),
-            )
-            .add_systems(
-                Update,
-                (
-                    synchronize_interactive_navy_battle,
-                    scroll_naval_battle.run_if(screen_accepts_input()),
-                    project_naval_battle,
-                    project_naval_portraits,
-                    animate_naval_battle,
-                    position_naval_battle,
-                )
-                    .chain()
-                    .run_if(in_state(AppState::NavalBattle).and_then(resource_exists::<TurnState>)),
             );
+        register_battle_controls(&mut app);
         crate::ui::test_support::enable_visibility(&mut app);
         app
     }
@@ -824,7 +768,7 @@ mod tests {
     fn naval_battle_projects_units_onto_stride_six_anchors() {
         let state = player_naval_battle_state();
         let probe = &mut state.clone().start();
-        ensure_navy_battle(OPTIONS, probe);
+        apply_navy_action(NavalBattleAction::Start, OPTIONS, probe).unwrap();
         let expected: Vec<_> = navy_battle(probe.resource())
             .expect("interactive battle starts on enter")
             .units()
@@ -850,7 +794,7 @@ mod tests {
             "retail DeployTacticalUnitToTile accepts defender rows tile/29 in 5..=6"
         );
 
-        let mut app = test_app(state);
+        let mut app = test_app(state.clone());
         app.update();
         app.update();
 
@@ -865,15 +809,20 @@ mod tests {
         let mut expected = expected;
         expected.sort();
         assert_eq!(projected, expected);
-        let expected_caption = app.world_mut().access(
-            |continuation: Res<TurnContinuation>,
-             nations: Res<NationEntities>,
-             names: Query<&CountryName>,
-             roster: Res<FleetRoster>,
-             owners: Query<&Owner, With<TaskForceId>>| {
-                let pending = pending_naval_battle(&continuation).expect("pending encounter");
-                navy_battle_caption(pending, &nations, &names, &roster, &owners)
-            },
+        let expected_caption = format!(
+            "{} engages {}",
+            state
+                .nations
+                .major(MajorNationId::new(1))
+                .common
+                .display_name
+                .0,
+            state
+                .nations
+                .major(MajorNationId::from_nation(state.turn.active_nation).unwrap())
+                .common
+                .display_name
+                .0,
         );
         assert_eq!(caption(&mut app), expected_caption);
     }
@@ -1128,9 +1077,13 @@ mod tests {
                 .unwrap()
                 .tile()
                 .unwrap();
-        app.world_mut()
-            .run_system_cached_with(show_ship_damage, vec![tile])
-            .unwrap();
+        app.world_mut().trigger(NavalBattleUpdated {
+            previous: Some(tile),
+            progress: NavyBattleProgress {
+                completion: None,
+                damaged_tiles: vec![tile],
+            },
+        });
         app.update();
         app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
             32,

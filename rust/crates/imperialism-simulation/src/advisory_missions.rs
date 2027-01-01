@@ -762,16 +762,6 @@ fn zone_rival(
     best
 }
 
-pub(crate) fn zone_nation_key_mask(zone: OceanZoneId, navy: &FightingShips) -> u16 {
-    let mut mask = 0u16;
-    for (owner, location, ..) in navy {
-        if location.0 == zone {
-            mask |= 1 << owner.0.get();
-        }
-    }
-    mask
-}
-
 pub(crate) fn zone_has_secondary_neighbor_owner(
     zone: OceanZoneId,
     nation: NationId,

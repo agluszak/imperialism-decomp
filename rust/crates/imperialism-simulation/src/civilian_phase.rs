@@ -5,6 +5,7 @@ use crate::*;
 use bevy_ecs::prelude::{Entity, Event, Has, In, IntoSystem, Local, On, Query, Res, World};
 use bevy_ecs::query::QueryData;
 use bevy_ecs::relationship::RelationshipTarget;
+use bevy_ecs::system::SystemParam;
 use imperialism_model::*;
 
 /// Keep the map and rail traversal storage across cities and turns.
@@ -102,7 +103,9 @@ pub(crate) fn count_resource_yields(
             continue;
         }
 
-        collect_land_resources(tile_id, &mut current, &map, &provinces, &development);
+        collect_land_resources(tile_id, &mut current, &map, |id| {
+            development.get(provinces[id]).expect("city production")
+        });
         if tile.river().is_some() && level == 2 {
             current[ResourceKind::Fish] = current[ResourceKind::Fish].wrapping_add(1);
         }
@@ -124,48 +127,41 @@ pub(crate) fn count_resource_yields(
 }
 
 /// Engineer previews need fresh routes without committing any town links.
-pub(crate) fn resource_connection_map(
-    nation: MajorNationId,
-    turn: &TurnState,
-    map: &MapMgr,
-    diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-    towns: &Query<&Towns>,
-    town_tiles: &Query<&TownTile>,
-    town_states: &Query<&TownState>,
-    homes: &Query<&HomeTile>,
-    patrols: &SeaPatrols,
-) -> Option<Vec<u8>> {
-    let towns = nations.get(nation, towns)?;
-    let mut network = TransportNetwork::default();
-    network.trace(
-        nation,
-        nations.read(nation, homes).0,
-        map,
-        markers(towns, town_tiles, town_states),
-        |tile| has_reachable_sea_outside_beginning_turn_mask(tile, turn, map, diplomacy, patrols),
-    )?;
-    let mut coverage = vec![0; STRATEGIC_TILE_COUNT];
-    fill_resource_coverage(
-        nation,
-        &mut coverage,
-        map,
-        markers(towns, town_tiles, town_states).filter(|(tile, town)| network.links(tile.0, town)),
-    );
-    Some(coverage)
+#[derive(SystemParam)]
+pub struct TransportPreview<'w, 's> {
+    nations: Res<'w, NationEntities>,
+    powers: Query<'w, 's, (&'static HomeTile, &'static Towns)>,
+    markers: Query<'w, 's, (&'static TownTile, &'static TownState)>,
+    patrols: SeaPatrols<'w, 's>,
 }
 
-fn markers<'a>(
-    towns: &'a Towns,
-    tiles: &'a Query<&TownTile>,
-    states: &'a Query<&TownState>,
-) -> impl Iterator<Item = (&'a TownTile, &'a TownState)> {
-    towns.iter().map(move |town| {
-        (
-            tiles.get(town).expect("a town stands on a tile"),
-            states.get(town).expect("a town has its state"),
-        )
-    })
+impl TransportPreview<'_, '_> {
+    pub(crate) fn coverage(
+        &self,
+        nation: MajorNationId,
+        turn: &TurnState,
+        map: &MapMgr,
+        diplomacy: &DiplomacyState,
+    ) -> Option<Vec<u8>> {
+        let (home, towns) = self.powers.get(self.nations.nation(nation)?).ok()?;
+        let markers = || {
+            self.markers
+                .iter_many(towns.iter())
+                .map(|town| town.expect("a town has a tile and state"))
+        };
+        let mut network = TransportNetwork::default();
+        network.trace(nation, home.0, map, markers(), |tile| {
+            has_reachable_sea_outside_beginning_turn_mask(tile, turn, map, diplomacy, &self.patrols)
+        })?;
+        let mut coverage = vec![0; STRATEGIC_TILE_COUNT];
+        fill_resource_coverage(
+            nation,
+            &mut coverage,
+            map,
+            markers().filter(|(tile, town)| network.links(tile.0, town)),
+        );
+        Some(coverage)
+    }
 }
 
 /// TGreatPower::MakeConnectionMap includes the neighboring catchment of each linked town.
@@ -191,12 +187,11 @@ fn fill_resource_coverage<'a>(
     }
 }
 
-pub(crate) fn collect_land_resources(
+pub(crate) fn collect_land_resources<'a>(
     tile_id: TileId,
     current: &mut ResourceTable<i16>,
     map: &MapMgr,
-    provinces: &ProvinceEntities,
-    development: &Query<&Development>,
+    city: impl FnOnce(ProvinceId) -> &'a Development,
 ) {
     let tile = &map[tile_id];
     for resource in tile.edge_resources.into_iter().flatten() {
@@ -207,7 +202,7 @@ pub(crate) fn collect_land_resources(
     if let Some(province) = tile.province
         && map.provinces[province].city_tile == Some(tile_id)
     {
-        let production = &provinces.read(province, development).by_resource;
+        let production = &city(province).by_resource;
         for resource in ResourceKind::CITY_PRODUCTION {
             current[resource] = current[resource].wrapping_add(production[resource]);
         }
@@ -242,7 +237,12 @@ pub(crate) fn apply_town_transport_links(
         nation,
         nations.read(nation, homes).0,
         map,
-        markers(towns, town_tiles, &town_states.as_readonly()),
+        towns.iter().map(|id| {
+            (
+                town_tiles.get(id).expect("a town stands on a tile"),
+                town_states.get(id).expect("a town has its state"),
+            )
+        }),
         |tile| has_reachable_sea_outside_beginning_turn_mask(tile, turn, map, diplomacy, patrols),
     )?;
     for town in towns.iter() {
@@ -535,24 +535,8 @@ mod tests {
                 |turn: Res<TurnState>,
                  map: Res<MapMgr>,
                  diplomacy: Res<DiplomacyState>,
-                 nations: Res<NationEntities>,
-                 homes: Query<&HomeTile>,
-                 towns: Query<&Towns>,
-                 town_tiles: Query<&TownTile>,
-                 town_states: Query<&TownState>,
-                 patrols: SeaPatrols| {
-                    resource_connection_map(
-                        nation,
-                        &turn,
-                        &map,
-                        &diplomacy,
-                        &nations,
-                        &towns,
-                        &town_tiles,
-                        &town_states,
-                        &homes,
-                        &patrols,
-                    )
+                 preview: TransportPreview| {
+                    preview.coverage(nation, &turn, &map, &diplomacy)
                 },
             )
             .unwrap();

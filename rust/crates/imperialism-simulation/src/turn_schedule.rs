@@ -116,11 +116,16 @@ pub(crate) fn advance_turn_schedule() -> Schedule {
             .chain()
             .in_set(Civilians),
         (
-            phase(
-                PhaseCode::MILITARY,
-                PhaseCode::COMBAT_MOVES,
+            (
+                (|mut turn: ResMut<TurnState>| turn.phase = PhaseCode::COMBAT_MOVES)
+                    .run_if(is_due(PhaseCode::MILITARY)),
                 military_phase(),
-            ),
+            )
+                .chain()
+                .run_if(
+                    is_due(PhaseCode::MILITARY)
+                        .or_else(resource_exists::<crate::navy_orders::execution::InteractiveNavy>),
+                ),
             combat_phase(),
             phase(
                 PhaseCode::MILITARY_CLEANUP,

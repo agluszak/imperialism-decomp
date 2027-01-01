@@ -1,6 +1,6 @@
 //! Combat-movement phase (`TArmyMgr::DoCombatMoves`) without tactical battle UI.
 
-use crate::army::{disband, release_from_army_missions, units_by_id};
+use crate::army::{ArmyLosses, units_by_id};
 use crate::battle_report::{ReportedUnits, append_land_battle_report};
 use crate::military_phase::strategic_combat_class;
 use crate::territory::ChangeProvinceOwner;
@@ -157,7 +157,10 @@ fn form_stacks(
         garrisons,
         remaining: stacks.into(),
         owners: ProvinceTable::from_fn(|province| {
-            normalized_province_owner(province, &provinces, &owners, &nations, &statuses)
+            provinces
+                .read(province, &owners)
+                .0
+                .map(|owner| crate::army::controller(owner, nations.get(owner, &statuses)))
         }),
     }
 }
@@ -324,20 +327,6 @@ fn march(
     destination
 }
 
-pub(crate) fn normalized_province_owner(
-    province: ProvinceId,
-    provinces: &ProvinceEntities,
-    owners: &ProvinceOwners,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
-) -> Option<NationId> {
-    let owner = provinces.read(province, owners).0?;
-    Some(match nations.get(owner, statuses).copied() {
-        Some(CountryStatus::ColonyOf(master)) => master,
-        _ => owner,
-    })
-}
-
 pub(crate) fn nation_pair_war_stamp_out_of_date(
     source: NationId,
     target: Option<NationId>,
@@ -362,7 +351,6 @@ fn finish_army_moves(
     nations: Res<NationEntities>,
     statuses: Query<&CountryStatus>,
     mut units: Query<(Entity, &Strength, Has<StationedIn>, &mut MilitaryOrder)>,
-    mut missions: Query<&mut ArmyAssignment>,
     mut commands: Commands,
 ) {
     for tile in &mut map.tiles[..] {
@@ -379,7 +367,7 @@ fn finish_army_moves(
             order.code = MilitaryOrderCode::Idle;
         }
     }
-    disband(&lost, &mut missions, &mut commands);
+    commands.trigger(ArmyLosses::disband(lost));
     for province in ProvinceId::all() {
         let Some(current) = provinces.read(province, &owners).0 else {
             continue;
@@ -421,7 +409,6 @@ pub(crate) fn resolve_land_battle(
         &mut MilitaryOrder,
         Option<&mut RetailUnitFields>,
     )>,
-    mut missions: Query<&mut ArmyAssignment>,
     mut commands: Commands,
 ) {
     let TurnContinuation::LandBattle(saved) = &mut *continuation else {
@@ -446,6 +433,7 @@ pub(crate) fn resolve_land_battle(
         &mut reports,
     );
 
+    let mut losses = ArmyLosses::disband(destroyed);
     let (winners, losers, movement) = if attacker_won {
         if let Some(&head) = defenders.first() {
             let (&Owner(owner), ..) = units.get(head).expect("a defender is a unit");
@@ -481,7 +469,7 @@ pub(crate) fn resolve_land_battle(
                     if let Some(mut retail) = retail {
                         retail.clear_paths();
                     }
-                    release_from_army_missions(&[unit], &mut missions);
+                    losses.detached.push(unit);
                 }
             }
         }
@@ -506,7 +494,7 @@ pub(crate) fn resolve_land_battle(
             }
         }
     }
-    disband(&destroyed, &mut missions, &mut commands);
+    commands.trigger(losses);
 }
 
 fn sort_stacks_descending(stacks: &mut [ArmyStack], rng: &mut SimulationRng) {

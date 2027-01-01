@@ -41,8 +41,8 @@ use map_projection::DetailedMapProjection;
 use minimap::{MiniMap, bind_minimap, sync_minimap};
 use ocean_view::bind_ocean_view;
 use overlays::{
-    IMPROVEMENT_PICTURE_IDS, compose_strategic_improvements, compose_strategic_railways,
-    unlinked_towns,
+    IMPROVEMENT_PICTURE_IDS, Improvements, compose_strategic_improvements,
+    compose_strategic_railways, terrain_improvements,
 };
 pub(crate) use shell::StrategicMapPlugin;
 use terrain::uses_bounded_seam_frame;
@@ -177,23 +177,25 @@ pub(super) fn bind_map_layers(
 
 pub(super) fn project_map_layers() -> ScheduleConfigs<ScheduleSystem> {
     (
-        sync_strategic_base_terrain.run_if(
-            resource_exists_and_changed::<StrategicView>
-                .or_eager(resource_exists_and_changed::<TurnState>)
-                .or_eager(resource_exists_and_changed::<MapMgr>)
-                .or_eager(
-                    any_match_filter::<
-                        Or<(
-                            Changed<Development>,
-                            Changed<Fortification>,
-                            Changed<TownState>,
-                            Changed<MapSelection>,
-                            Added<StrategicBaseTerrainCanvas>,
-                        )>,
-                    >,
-                ),
-        ),
-        sync_strategic_units.run_if(
+        terrain_improvements
+            .pipe(sync_strategic_base_terrain)
+            .run_if(
+                resource_exists_and_changed::<StrategicView>
+                    .or_eager(resource_exists_and_changed::<TurnState>)
+                    .or_eager(resource_exists_and_changed::<MapMgr>)
+                    .or_eager(
+                        any_match_filter::<
+                            Or<(
+                                Changed<Development>,
+                                Changed<Fortification>,
+                                Changed<TownState>,
+                                Changed<MapSelection>,
+                                Added<StrategicBaseTerrainCanvas>,
+                            )>,
+                        >,
+                    ),
+            ),
+        units::project_units.pipe(sync_strategic_units).run_if(
             resource_exists_and_changed::<StrategicView>
                 .or_eager(resource_exists_and_changed::<TurnState>)
                 .or_eager(resource_exists_and_changed::<MapMgr>)
@@ -271,12 +273,10 @@ struct TerrainView {
 }
 
 fn sync_strategic_base_terrain(
+    In(improvements): In<Improvements>,
     mut commands: Commands,
     turn: Res<TurnState>,
     map: Res<MapMgr>,
-    provinces: Res<ProvinceEntities>,
-    towns: Query<(&Development, &Fortification)>,
-    town_links: Query<(&TownTile, &TownState)>,
     kinds: Query<&CivilianUnitKind>,
     camera: Res<StrategicView>,
     selection: Option<Single<&MapSelection>>,
@@ -298,16 +298,7 @@ fn sync_strategic_base_terrain(
             .and_then(|selection| selection.civilian())
             .and_then(|unit| kinds.get(unit).ok().copied()),
     };
-    let unlinked = unlinked_towns(&map, &town_links);
-    view.paint(
-        &art,
-        &mut scratch.0,
-        &turn,
-        &map,
-        &provinces,
-        &towns,
-        &unlinked,
-    );
+    view.paint(&art, &mut scratch.0, &turn, &map, &improvements);
     if !canvas.shown.replace(&scratch.0) {
         return;
     }
@@ -408,9 +399,7 @@ impl TerrainView {
         picture: &mut IndexedPicture,
         turn: &TurnState,
         map: &MapMgr,
-        provinces: &ProvinceEntities,
-        towns: &Query<(&Development, &Fortification)>,
-        unlinked_towns: &[TileId],
+        improvements: &Improvements,
     ) {
         picture.pixels.fill(0);
         let projection = DetailedMapProjection::new(map.geometry(), self.origin);
@@ -420,16 +409,7 @@ impl TerrainView {
             if projected.origin.y >= VIEWPORT_HEIGHT as i32 {
                 continue;
             }
-            self.paint_tile(
-                projected.tile,
-                art,
-                &mut tile,
-                turn,
-                map,
-                provinces,
-                towns,
-                unlinked_towns,
-            );
+            self.paint_tile(projected.tile, art, &mut tile, turn, map, improvements);
             picture.copy_at(&tile, projected.origin);
         }
     }
@@ -441,9 +421,7 @@ impl TerrainView {
         picture: &mut IndexedPicture,
         turn: &TurnState,
         map: &MapMgr,
-        provinces: &ProvinceEntities,
-        towns: &Query<(&Development, &Fortification)>,
-        unlinked_towns: &[TileId],
+        improvements: &Improvements,
     ) {
         let seam = uses_bounded_seam_frame(self.origin, tile, map);
         terrain::paint_base(map[tile], seam, art, picture);
@@ -451,12 +429,6 @@ impl TerrainView {
             compose_strategic_borders(tile, picture, map);
         }
         compose_strategic_railways(&map[tile], &art.river_masks, picture);
-        let (stage, fort_level) = map[tile]
-            .province
-            .and_then(|province| towns.get(provinces[province]).ok())
-            .map_or_else(Default::default, |(development, fort)| {
-                (development.stage, fort.0)
-            });
         compose_strategic_improvements(
             tile,
             self.show_cities,
@@ -464,9 +436,7 @@ impl TerrainView {
             picture,
             turn,
             map,
-            stage,
-            fort_level,
-            unlinked_towns,
+            improvements,
         );
         overlays::compose_strategic_survey_feedback(
             tile,
@@ -488,9 +458,7 @@ fn compose_strategic_tile(
     art: &StrategicTerrainArt,
     turn: &TurnState,
     map: &MapMgr,
-    provinces: &ProvinceEntities,
-    towns: &Query<(&Development, &Fortification)>,
-    unlinked_towns: &[TileId],
+    improvements: &Improvements,
 ) -> IndexedPicture {
     let mut surface = indexed_picture(TILE_SIZE, TILE_SIZE, 0);
     TerrainView {
@@ -498,16 +466,7 @@ fn compose_strategic_tile(
         selected,
         show_cities: true,
     }
-    .paint_tile(
-        tile,
-        art,
-        &mut surface,
-        turn,
-        map,
-        provinces,
-        towns,
-        unlinked_towns,
-    );
+    .paint_tile(tile, art, &mut surface, turn, map, improvements);
     surface
 }
 

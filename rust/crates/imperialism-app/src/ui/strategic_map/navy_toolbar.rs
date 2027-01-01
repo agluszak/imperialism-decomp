@@ -1,12 +1,11 @@
 //! Right-hand navy command page (`unav` / `TNavyToolbarCluster`).
 
 use super::MapSelection;
-use super::map_modals::spawn_navy_roster;
+use super::map_modals::OpenNavyRoster;
 use super::toolbar::{ToolbarWidgets, UnitRow, UnitRowParts};
 use crate::ui::generated::NavyToolbarCluster;
 use crate::ui::input::{ScreenAction, bind_screen_action};
 use crate::ui::retail::resources::ShipTypeRetailResources;
-use crate::ui::strategic_map::map_interaction::{order_from_map, show_next_cycle};
 use bevy::prelude::*;
 use bevy::ui::Checked;
 use enum_map::EnumMap;
@@ -15,10 +14,11 @@ use imperialism_model::{
     TechnologyState,
 };
 use imperialism_simulation::{
-    NavyRosterKind, SelectToolbarClass, SetAggression, StrategicSelection,
-    navy_toolbar_class_ship_type, navy_toolbar_counts,
+    FinishFleet, NavyRosterKind, NavyToolbarCounts, SelectToolbarClass, SetAggression,
+    StrategicSelection, navy_toolbar_class_ship_type,
 };
 
+#[derive(Component)]
 pub(super) struct NavyToolbarView {
     pub(super) page: Entity,
     classes: EnumMap<NavyToolbarClass, UnitRow>,
@@ -85,15 +85,11 @@ pub(super) fn bind_navy_toolbar(
         bind_screen_action(
             commands,
             control,
-            move |_: On<ScreenAction>, mut commands: Commands| {
-                // Cycling can retire this page before another activation is applied.
-                order_from_map(
-                    &mut commands,
-                    move |from, world| {
-                        imperialism_simulation::finish_fleet(from, reserve_extra, world).ok()
-                    },
-                    show_next_cycle,
-                );
+            move |_: On<ScreenAction>, mut commands: Commands, selection: Single<&MapSelection>| {
+                commands.trigger(FinishFleet {
+                    from: selection.0,
+                    reserve_extra,
+                });
             },
         );
     }
@@ -111,7 +107,7 @@ pub(super) fn bind_navy_toolbar(
             } else {
                 return;
             };
-            spawn_navy_roster(&mut commands, roster);
+            commands.trigger(OpenNavyRoster(roster));
         },
     );
     NavyToolbarView {
@@ -121,34 +117,37 @@ pub(super) fn bind_navy_toolbar(
     }
 }
 
-impl NavyToolbarView {
-    pub(super) fn render(
-        &self,
-        commands: &mut Commands,
-        widgets: &mut ToolbarWidgets,
-        force: Option<Entity>,
-        technology: &TechnologyState,
-        forces: &Query<&FleetMembers>,
-        ships: &Query<(&ShipType, &JoinsOrder)>,
-        aggression: &Query<&NavalAggression, With<TaskForceId>>,
-    ) {
-        let counts = navy_toolbar_counts(force, forces, ships);
-        for (class, row) in &self.classes {
-            let available = counts.available[class];
-            let visible = available > 0;
-            if visible && let Some(kind) = navy_toolbar_class_ship_type(class, technology) {
-                widgets.set_picture(row.placard, kind.navy_toolbar_picture());
-            }
-            widgets.set_visible(row.placard, visible);
-            widgets.set_count(row.total, visible.then_some(i32::from(available)));
-            widgets.set_arrow(
-                row,
-                visible.then_some(i32::from(counts.selected[class].max(0))),
-            );
-        }
-        let aggression = force.and_then(|force| aggression.get(force).ok());
-        sync_navy_aggression(commands, &self.aggression, aggression.copied());
+pub(super) fn sync_navy_toolbar(
+    mut commands: Commands,
+    toolbar: Single<(&MapSelection, &NavyToolbarView)>,
+    technology: Res<TechnologyState>,
+    forces: Query<(&NavalAggression, Option<&FleetMembers>), With<TaskForceId>>,
+    ships: Query<(&ShipType, &JoinsOrder)>,
+    mut widgets: ToolbarWidgets,
+) {
+    let (selection, view) = toolbar.into_inner();
+    if !matches!(selection.0, StrategicSelection::Navy(_)) {
+        return;
     }
+    let fleet = selection.navy_force().and_then(|id| forces.get(id).ok());
+    let counts = NavyToolbarCounts::for_fleet(fleet.and_then(|(_, members)| members), |id| {
+        ships.get(id).ok()
+    });
+    for (class, row) in &view.classes {
+        let available = counts.available[class];
+        let visible = available > 0;
+        if visible && let Some(kind) = navy_toolbar_class_ship_type(class, &technology) {
+            widgets.set_picture(row.placard, kind.navy_toolbar_picture());
+        }
+        widgets.set_visible(row.placard, visible);
+        widgets.set_count(row.total, visible.then_some(i32::from(available)));
+        widgets.set_arrow(
+            row,
+            visible.then_some(i32::from(counts.selected[class].max(0))),
+        );
+    }
+    let aggression = fleet.map(|(&level, _)| level);
+    sync_navy_aggression(&mut commands, &view.aggression, aggression);
 }
 
 fn sync_navy_aggression(
@@ -261,6 +260,7 @@ mod tests {
             ))))
             .id();
         super::super::map_keys::register(&mut app);
+        super::super::map_interaction::register(&mut app);
         let world = app.world_mut();
         let window = world.spawn((PrimaryWindow, Window::default())).id();
         let free_ships = || crate::ui::test_support::key_event(window, KeyCode::KeyA, "A");

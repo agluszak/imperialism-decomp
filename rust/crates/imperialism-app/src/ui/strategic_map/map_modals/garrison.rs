@@ -59,23 +59,15 @@ pub(super) fn register(app: &mut App) {
     );
 }
 
-pub(super) fn bind_garrison(In((root, province)): In<(Entity, ProvinceId)>, world: &mut World) {
-    let model = world
-        .run_system_cached_with(garrison_model, province)
-        .expect("a game is running");
-    world
-        .run_system_cached_with(show_garrison, (root, province, model))
-        .expect("the garrison scene is bound");
-}
-
-fn show_garrison(
-    In((root, province, model)): In<(Entity, ProvinceId, GarrisonModel)>,
+pub(super) fn bind_garrison(
+    In((root, model)): In<(Entity, GarrisonModel)>,
     mut commands: Commands,
     scenes: SceneParts<generated::Mapview3500>,
     mut assets: RetailUiAssets,
 ) {
     let scene = scenes.of(root);
     let mut roster = RosterBuilder::new(scene, GARRISON_LAYOUT);
+    let province = model.province;
     for row in model.units {
         let parent = roster.spawn_row_container(&mut commands);
         bind_unit(&mut commands, root, parent, &mut assets, row);
@@ -88,7 +80,7 @@ fn show_garrison(
               provinces: Res<ProvinceEntities>,
               units: Query<(&Owner, &StationedIn, &MilitaryOrder, &UnitName)>,
               prefs: Res<GamePreferences>| {
-            if garrison_dismissals(provinces[province], &turn, &units)
+            if garrison_dismissals(provinces[province], &turn, units.iter())
                 .next()
                 .is_none()
             {
@@ -124,7 +116,8 @@ fn dismiss_units(
     let player = turn.active_nation;
     if nations.get(player, &names).map(|name| name.0.as_str()) == Some("Frog")
         && capitol_province(player, &map, &nations, &homes) == Some(province)
-        && garrison_dismissals(provinces[province], &turn, &units).any(|name| name == "Snidely")
+        && garrison_dismissals(provinces[province], &turn, units.iter())
+            .any(|name| name == "Snidely")
     {
         commands.insert_resource(crate::ui::linger::AlternateInteriorMinister);
     }
@@ -472,7 +465,7 @@ mod tests {
     }
 
     fn open_garrison(app: &mut App, province: ProvinceId) {
-        spawn_garrison(&mut app.world_mut().commands(), province);
+        app.world_mut().trigger(OpenGarrison(province));
         app.world_mut().flush();
         app.update();
     }

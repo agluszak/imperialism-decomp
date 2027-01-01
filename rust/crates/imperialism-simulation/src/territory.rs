@@ -1,5 +1,5 @@
 use crate::advisory_missions::defend_acquired_province;
-use crate::army::disband;
+use crate::army::ArmyLosses;
 use crate::civilians::{
     civilian_roster, civilians_of, dismiss_civilian, move_civilian_to, tile_of,
 };
@@ -131,7 +131,6 @@ fn great_power_loses_province(
     map: Res<MapMgr>,
     mut civilians: CivilianPlaces,
     units: Query<(Entity, &Owner), DetachedUnit>,
-    mut missions: Query<&mut ArmyAssignment>,
     mut commands: Commands,
 ) {
     let GreatPowerLostProvince { nation, province } = *loss;
@@ -157,7 +156,7 @@ fn great_power_loses_province(
         .filter(|(_, owner)| owner.0 == nation.nation())
         .map(|(unit, _)| unit)
         .collect();
-    disband(&detached, &mut missions, &mut commands);
+    commands.trigger(ArmyLosses::disband(detached));
 }
 
 /// TGreatPower::AddProvince checks the reward after appending the holding.

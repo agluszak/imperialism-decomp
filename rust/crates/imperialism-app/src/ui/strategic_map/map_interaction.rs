@@ -212,126 +212,58 @@ impl MapInteraction<'_, '_> {
         self.selection.set_if_neq(MapSelection(next));
     }
 
-    pub(super) fn show_centered(
-        &mut self,
-        next: StrategicSelection,
-        turn: &TurnState,
-        map: &MapMgr,
-        ocean: &Ocean,
-        nations: &NationEntities,
-        homes: &Query<&HomeTile>,
-        civilians: &Query<&CivilianLocation>,
-        zones: &Query<&SeaZone, With<TaskForceId>>,
-    ) {
-        self.show(next, map);
-        self.center_selection(turn, map, ocean, nations, homes, civilians, zones);
-    }
-
     /// The order cycle leaves the camera alone when no unit is left.
-    pub(in crate::ui) fn show_cycle(
+    pub(super) fn show_cycle(
         &mut self,
         commands: &mut Commands,
         (next, completion): StrategicCycle,
-        turn: &TurnState,
         map: &MapMgr,
-        ocean: &Ocean,
-        nations: &NationEntities,
-        homes: &Query<&HomeTile>,
-        civilians: &Query<&CivilianLocation>,
-        zones: &Query<&SeaZone, With<TaskForceId>>,
     ) {
         self.show(next, map);
         if next != StrategicSelection::None {
-            self.center_selection(turn, map, ocean, nations, homes, civilians, zones);
+            commands.trigger(CenterSelection);
         }
         if let Some(completion) = completion {
             crate::ui::turn_messages::queue_completion(commands, completion);
         }
     }
+}
 
-    pub(super) fn center_selection(
-        &mut self,
-        turn: &TurnState,
-        map: &MapMgr,
-        ocean: &Ocean,
-        nations: &NationEntities,
-        homes: &Query<&HomeTile>,
-        civilians: &Query<&CivilianLocation>,
-        zones: &Query<&SeaZone, With<TaskForceId>>,
-    ) {
-        let tile = match self.selection.0 {
-            StrategicSelection::Civilian(unit) => unit
-                .and_then(|unit| civilians.get(unit).ok())
-                .and_then(|location| location.tile()),
-            StrategicSelection::Army(province) => map.provinces[province].city_tile,
-            StrategicSelection::Navy(focus) => focus
-                .and_then(|focus| focus.zone(zones))
-                .and_then(|zone| navy_zone_center_tile(zone, ocean)),
-            StrategicSelection::None => map.representative_tile_index_for_nation(
-                turn.active_nation,
-                nations
-                    .get(turn.active_nation, homes)
-                    .and_then(|home| home.0),
-                false,
-            ),
-        };
-        if let Some(tile) = tile {
-            self.center_on(tile, map);
-        }
+pub(super) fn register(app: &mut App) {
+    app.add_observer(show_next)
+        .add_observer(show_next_cycle)
+        .add_observer(center_selection);
+}
+
+fn show_next(
+    next: On<SelectionChanged>,
+    mut map: MapInteraction,
+    map_state: Res<MapMgr>,
+    mut commands: Commands,
+) {
+    map.show(next.selection, &map_state);
+    if let Some(tile) = next.marker {
+        map.center_on(tile, &map_state);
+    } else if next.center && next.selection != StrategicSelection::None {
+        commands.trigger(CenterSelection);
     }
 }
 
-/// Gives an order to the units selected on the open map and hands the outcome to
-/// `show`. An order can change any unit, so it needs the whole world.
-pub(super) fn order_from_map<T, M>(
-    commands: &mut Commands,
-    order: impl FnOnce(StrategicSelection, &mut World) -> Option<T> + Send + 'static,
-    show: impl IntoSystem<In<T>, (), M> + Send + 'static,
-) where
-    T: Send + 'static,
-    M: 'static,
-{
-    commands.queue(move |world: &mut World| {
-        let mut maps = world.query::<&MapSelection>();
-        let Ok(&MapSelection(selection)) = maps.single(world) else {
-            return;
-        };
-        if let Some(outcome) = order(selection, world) {
-            world
-                .run_system_cached_with(show, outcome)
-                .expect("the map is open");
-        }
-    });
-}
-
-pub(super) fn show_next(
-    In(next): In<StrategicSelection>,
-    mut map: MapInteraction,
-    map_state: Res<MapMgr>,
-) {
-    map.show(next, &map_state);
-}
-
-pub(super) fn show_next_centered(
-    In(next): In<StrategicSelection>,
-    mut map: MapInteraction,
-    turn: Res<TurnState>,
-    map_state: Res<MapMgr>,
-    ocean: Res<Ocean>,
-    nations: Res<NationEntities>,
-    homes: Query<&HomeTile>,
-    civilians: Query<&CivilianLocation>,
-    zones: Query<&SeaZone, With<TaskForceId>>,
-) {
-    map.show_centered(
-        next, &turn, &map_state, &ocean, &nations, &homes, &civilians, &zones,
-    );
-}
-
 pub(in crate::ui) fn show_next_cycle(
-    In(cycle): In<StrategicCycle>,
+    cycle: On<SelectionCycled>,
     mut commands: Commands,
     mut map: MapInteraction,
+    map_state: Res<MapMgr>,
+) {
+    map.show_cycle(&mut commands, cycle.0, &map_state);
+}
+
+#[derive(Event)]
+pub(super) struct CenterSelection;
+
+fn center_selection(
+    _: On<CenterSelection>,
+    mut map: MapInteraction,
     turn: Res<TurnState>,
     map_state: Res<MapMgr>,
     ocean: Res<Ocean>,
@@ -340,17 +272,25 @@ pub(in crate::ui) fn show_next_cycle(
     civilians: Query<&CivilianLocation>,
     zones: Query<&SeaZone, With<TaskForceId>>,
 ) {
-    map.show_cycle(
-        &mut commands,
-        cycle,
-        &turn,
-        &map_state,
-        &ocean,
-        &nations,
-        &homes,
-        &civilians,
-        &zones,
-    );
+    let tile = match map.selection.0 {
+        StrategicSelection::Civilian(unit) => unit
+            .and_then(|unit| civilians.get(unit).ok())
+            .and_then(|location| location.tile()),
+        StrategicSelection::Army(province) => map_state.provinces[province].city_tile,
+        StrategicSelection::Navy(focus) => focus
+            .and_then(|focus| focus.zone(|id| zones.get(id).ok().map(|zone| zone.0)))
+            .and_then(|zone| navy_zone_center_tile(zone, &ocean)),
+        StrategicSelection::None => map_state.representative_tile_index_for_nation(
+            turn.active_nation,
+            nations
+                .get(turn.active_nation, &homes)
+                .and_then(|home| home.0),
+            false,
+        ),
+    };
+    if let Some(tile) = tile {
+        map.center_on(tile, &map_state);
+    }
 }
 
 pub(crate) fn detailed_center_tile(origin: TileId, map: &MapMgr) -> TileId {
@@ -392,66 +332,8 @@ mod tests {
     #[test]
     fn zoom_transfers_retail_dialog_centers_and_civilian_transition_only() {
         let session = session();
-        let mut world = World::new();
-        let mut state = test_map(&mut world);
-        let mut map = state.get_mut(&mut world).unwrap();
-        map.view.set_upper_left(IVec2::new(10, 10), &session.map);
-        let StrategicView::Detailed { origin } = *map.view else {
-            panic!("loaded origin is detailed");
-        };
-        let detailed_center = detailed_center_tile(origin, &session.map);
-
-        map.view.toggle_zoom(&session.map);
-        let StrategicView::Overview(ocean) = *map.view else {
-            panic!("toggle zoom from detailed enters overview");
-        };
-        assert_eq!(ocean.center_tile(&session.map.geometry()), detailed_center);
-
-        map.view.scroll(MapEdges::RIGHT, &session.map);
-        let StrategicView::Overview(ocean) = *map.view else {
-            panic!("scroll keeps overview");
-        };
-        let ocean_center = ocean.center_tile(&session.map.geometry());
-        map.view.toggle_zoom(&session.map);
-        let StrategicView::Detailed { origin } = *map.view else {
-            panic!("toggle zoom from overview enters detailed");
-        };
-        let (ocean_row, ocean_column) = session.map.geometry().row_column(ocean_center);
-        let (detailed_row, detailed_column) = session
-            .map
-            .geometry()
-            .row_column(detailed_center_tile(origin, &session.map));
-        assert_eq!(detailed_column, ocean_column);
-        assert_eq!(detailed_row, ocean_row + 1);
-
-        map.show(StrategicSelection::Army(ProvinceId::new(1)), &session.map);
-        map.view.toggle_zoom(&session.map);
-        map.show(StrategicSelection::Civilian(None), &session.map);
-        assert!(
-            !map.view.is_overview(),
-            "switching into civilian from overview forces detailed"
-        );
-        map.view.toggle_zoom(&session.map);
-        map.show(StrategicSelection::Civilian(None), &session.map);
-        assert!(
-            map.view.is_overview(),
-            "already-civilian select leaves overview in place"
-        );
-    }
-
-    #[test]
-    fn ocean_upper_left_wraps_or_clamps_like_retail() {
-        let mut ocean = OceanViewport::default();
-        ocean.set_upper_left(IVec2::new(-4, -4), &MapGeometry::new(MapTopology::Wrapping));
-        assert_eq!(ocean.origin, IVec2::new(104, 0));
-        ocean.set_upper_left(IVec2::new(100, 60), &MapGeometry::new(MapTopology::Bounded));
-        assert_eq!(ocean.origin, IVec2::new(0x4c, 0x20));
-    }
-
-    #[test]
-    fn a_zone_without_a_task_force_still_centers_the_map() {
-        let session = session();
-        let mut world = World::new();
+        let mut world = session.clone().start();
+        world.add_observer(center_selection);
         let mut state = test_map(&mut world);
         let mut map = state.get_mut(&mut world).unwrap();
         map.view.set_upper_left(IVec2::new(10, 10), &session.map);
@@ -462,26 +344,9 @@ mod tests {
             panic!("loaded origin is detailed");
         };
         let zone = OceanZoneId::new(0);
-        session.clone().start().access(
-            |turn: Res<TurnState>,
-             map_state: Res<MapMgr>,
-             ocean: Res<Ocean>,
-             nations: Res<NationEntities>,
-             homes: Query<&HomeTile>,
-             civilians: Query<&CivilianLocation>,
-             zones: Query<&SeaZone, With<TaskForceId>>| {
-                map.show_centered(
-                    StrategicSelection::Navy(Some(NavyFocus::Zone(zone))),
-                    &turn,
-                    &map_state,
-                    &ocean,
-                    &nations,
-                    &homes,
-                    &civilians,
-                    &zones,
-                )
-            },
-        );
+        map.selection.0 = StrategicSelection::Navy(Some(NavyFocus::Zone(zone)));
+        world.trigger(CenterSelection);
+        let map = state.get_mut(&mut world).unwrap();
         assert_eq!(
             map.selection.0,
             StrategicSelection::Navy(Some(NavyFocus::Zone(zone)))

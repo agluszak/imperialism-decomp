@@ -4,10 +4,9 @@ mod civilians;
 mod garrison;
 mod roster;
 
-use crate::ui::strategic_map::map_interaction::{order_from_map, show_next, show_next_cycle};
 use roster::{StrengthBar, spawn_strength_bar};
 
-use super::MapInteraction;
+use super::{MapInteraction, MapSelection};
 use crate::AppState;
 use crate::media::RetailAudioAssets;
 use crate::ui::input::{ScreenAction, bind_control_action};
@@ -77,7 +76,53 @@ const MINI_ROSTER_LAYOUT: RosterLayout = RosterLayout {
     height: 18.0,
 };
 
+#[derive(Event)]
+pub(super) struct OpenEngineering(pub Entity);
+#[derive(Event)]
+pub(super) struct OpenArmyRoster;
+#[derive(Event)]
+pub(super) struct OpenNavyRoster(pub NavyRosterKind);
+#[derive(Event)]
+pub(super) struct OpenGarrison(pub ProvinceId);
+#[derive(Event)]
+pub(super) struct OpenArmyReport(pub ProvinceId);
+#[derive(Event)]
+pub(super) struct OpenFleetReport(pub FleetReportKind);
+
 pub(super) fn register(app: &mut App) {
+    app.add_observer(
+        (|request: On<OpenGarrison>| request.0)
+            .pipe(garrison_model)
+            .pipe(show_garrison),
+    )
+    .add_observer(
+        (|request: On<OpenArmyReport>| request.0)
+            .pipe(army_report_model)
+            .pipe(show_army_report),
+    )
+    .add_observer(
+        (|request: On<OpenFleetReport>| request.0)
+            .pipe(fleet_report_model)
+            .pipe(show_fleet_report),
+    )
+    .add_observer(
+        (|request: On<OpenNavyRoster>| request.0)
+            .pipe(navy_roster_model)
+            .pipe(show_navy_roster),
+    )
+    .add_observer(
+        (|_: On<OpenArmyRoster>, turn: Res<TurnState>| turn.active_nation)
+            .pipe(army_roster_model)
+            .pipe(show_army_roster),
+    );
+    app.add_observer(
+        (|request: On<OpenEngineering>| request.0)
+            .pipe(engineer_construction_previews)
+            .pipe(show_engineering),
+    );
+    app.add_observer(show_engineer_order)
+        .add_observer(show_purchase)
+        .add_observer(civilians::civilian_selected);
     // Only the two interactive roster views require ongoing projection.
     garrison::register(app);
     roster::register(app);
@@ -99,61 +144,64 @@ fn roster_changed<Line: Component, M: 'static>(
 }
 
 // Each binder consumes the opening parameters and leaves only live controls.
-pub(crate) fn spawn_garrison(commands: &mut Commands, province: ProvinceId) {
+fn show_garrison(In(model): In<GarrisonModel>, mut commands: Commands) {
     open_dialog(
-        commands,
+        &mut commands,
         AppState::StrategicMap,
         generated::mapview_3500(),
         garrison::bind_garrison,
-        |root| (root, province),
+        |root| (root, model),
     );
 }
 
-pub(crate) fn spawn_army_report(commands: &mut Commands, province: ProvinceId) {
+fn show_army_report(In(report): In<ArmyReportModel>, mut commands: Commands) {
     open_dialog(
-        commands,
+        &mut commands,
         AppState::StrategicMap,
         generated::mapview_3100(),
         bind_army_report,
-        |root| (root, province),
+        |root| (root, report),
     );
 }
 
-pub(crate) fn spawn_fleet_report(commands: &mut Commands, kind: FleetReportKind) {
+fn show_fleet_report(In(report): In<Option<FleetReportModel>>, mut commands: Commands) {
     let screen = AppState::StrategicMap;
-    match kind {
-        FleetReportKind::Friendly(_) => {
-            let scene = generated::mapview_9474();
-            open_dialog(commands, screen, scene, bind_fleet_report, |root| {
-                (root, kind)
-            })
-        }
-        FleetReportKind::Intelligence { .. } | FleetReportKind::Invasion { .. } => {
-            let scene = generated::mapview_9475();
-            open_dialog(commands, screen, scene, bind_fleet_report, |root| {
-                (root, kind)
-            })
-        }
+    let Some(report) = report else { return };
+    match report {
+        FleetReportModel::Friendly(report) => open_dialog(
+            &mut commands,
+            screen,
+            generated::mapview_9474(),
+            bind_friendly_fleet_report,
+            |root| (root, report),
+        ),
+        FleetReportModel::Intelligence(report) => open_dialog(
+            &mut commands,
+            screen,
+            generated::mapview_9475(),
+            bind_enemy_fleet_report,
+            |root| (root, report),
+        ),
     };
 }
 
-pub(crate) fn spawn_navy_roster(commands: &mut Commands, kind: NavyRosterKind) {
+fn show_navy_roster(In(model): In<NavyRosterModel>, mut commands: Commands) {
     open_dialog(
-        commands,
+        &mut commands,
         AppState::StrategicMap,
         generated::mapview_9478(),
         roster::bind_navy_roster,
-        |root| (root, kind),
+        |root| (root, model),
     );
 }
 
-pub(crate) fn spawn_army_roster(commands: &mut Commands) {
+fn show_army_roster(In(model): In<ArmyRosterModel>, mut commands: Commands) {
     open_dialog(
-        commands,
+        &mut commands,
         AppState::StrategicMap,
         generated::mapview_3500(),
         roster::bind_army_roster,
-        |root| root,
+        |root| (root, model),
     );
 }
 
@@ -167,13 +215,14 @@ pub(crate) fn spawn_civilian_roster(commands: &mut Commands) {
     );
 }
 
-pub(crate) fn spawn_engineer_construction(commands: &mut Commands, unit: Entity) {
+fn show_engineering(In(preview): In<Option<EngineeringPreview>>, mut commands: Commands) {
+    let Some(preview) = preview else { return };
     open_dialog(
-        commands,
+        &mut commands,
         AppState::StrategicMap,
         generated::mapview_7200(),
         bind_engineer_dialog,
-        |root| (root, unit),
+        |root| (root, preview),
     );
 }
 
@@ -228,67 +277,26 @@ fn bind_disband_dialog(
     let body = assets.string(kind.disband_confirmation_string());
     linger.set_title(&mut commands, &assets, title);
     linger.set_confirmation_body(&mut commands, &assets, body);
-    commands
-        .entity(linger.okay)
-        .observe(move |_: On<DialogChoice>, mut commands: Commands| {
-            order_from_map(
-                &mut commands,
-                move |from, world| imperialism_simulation::disband_civilian(from, unit, world).ok(),
-                show_next_cycle,
-            );
-        });
+    commands.entity(linger.okay).observe(
+        move |_: On<DialogChoice>, selection: Single<&MapSelection>, mut commands: Commands| {
+            commands.trigger(DisbandCivilian {
+                from: selection.0,
+                unit,
+            });
+        },
+    );
 }
 
 fn show_engineer_order(
-    In((unit, choice, order)): In<(
-        Entity,
-        EngineerConstructionChoice,
-        Result<StrategicCycle, CivilianOrderRejection>,
-    )>,
-    mut map: MapInteraction,
-    turn: Res<TurnState>,
-    map_state: Res<MapMgr>,
-    provinces: Res<ProvinceEntities>,
-    forts: Query<&Fortification>,
-    ocean: Res<Ocean>,
-    technology: Res<TechnologyState>,
-    nations: Res<NationEntities>,
-    homes: Query<&HomeTile>,
-    (places, standing, work): (Query<&CivilianLocation>, StandingCivilians, CurrentWork),
-    zones: Query<&SeaZone, With<TaskForceId>>,
+    order: On<EngineerOrdered>,
     mut commands: Commands,
     assets: Res<crate::RetailAssetsResource>,
     mut audio: RetailAudioAssets,
 ) {
-    match order {
-        Ok(cycle) => {
-            audio.play(&mut commands, choice.confirm_sound());
-            map.show_cycle(
-                &mut commands,
-                cycle,
-                &turn,
-                &map_state,
-                &ocean,
-                &nations,
-                &homes,
-                &places,
-                &zones,
-            );
-        }
+    match order.result {
+        Ok(()) => audio.play(&mut commands, order.choice.confirm_sound()),
         Err(CivilianOrderRejection::InsufficientFunds) => {
-            let cost = engineer_construction_options(
-                unit,
-                &map_state,
-                &provinces,
-                &forts,
-                &technology,
-                &standing,
-                &work,
-            )
-            .into_iter()
-            .find(|entry| entry.choice == choice)
-            .map(|entry| entry.cost)
-            .unwrap_or(0);
+            let cost = order.cost;
             let body =
                 assets.fill_brackets(&assets.get_string(0x2745, 8), &[&format_currency(cost)]);
             spawn_text_notice(&mut commands, AppState::StrategicMap, Some(""), body);
@@ -298,22 +306,17 @@ fn show_engineer_order(
 }
 
 fn bind_engineer_dialog(
-    In((root, unit)): In<(Entity, Entity)>,
+    In((
+        root,
+        EngineeringPreview {
+            unit,
+            fort_level,
+            options,
+        },
+    )): In<(Entity, EngineeringPreview)>,
     mut commands: Commands,
     scenes: SceneParts<generated::Mapview7200>,
     mut assets: RetailUiAssets,
-    turn: Res<TurnState>,
-    map: Res<MapMgr>,
-    provinces: Res<ProvinceEntities>,
-    forts: Query<&Fortification>,
-    development: Query<&Development>,
-    technology: Res<TechnologyState>,
-    diplomacy: Res<DiplomacyState>,
-    nations: Res<NationEntities>,
-    homes: Query<&HomeTile>,
-    (towns, town_tiles, town_states): (Query<&Towns>, Query<&TownTile>, Query<&TownState>),
-    (places, standing, work): (Query<&CivilianLocation>, StandingCivilians, CurrentWork),
-    patrols: SeaPatrols,
 ) {
     let scene = scenes.of(root);
 
@@ -328,33 +331,6 @@ fn bind_engineer_dialog(
         height,
         color,
     ));
-    let options = engineer_construction_previews(
-        unit,
-        &turn,
-        &map,
-        &provinces,
-        &forts,
-        &development,
-        &technology,
-        &diplomacy,
-        &nations,
-        &homes,
-        &towns,
-        &town_tiles,
-        &town_states,
-        &standing,
-        &work,
-        &patrols,
-    );
-    let tile = places
-        .get(unit)
-        .ok()
-        .and_then(|location| location.tile())
-        .expect("engineer dialog retains its map unit");
-    let fort_level = map[tile]
-        .province
-        .map(|province| provinces.read(province, &forts).0)
-        .unwrap_or(FortLevel::None);
     let mut y = 40;
     for (option, yields) in options {
         let option_button = commands
@@ -364,19 +340,17 @@ fn bind_engineer_dialog(
                 ImageNode::new(assets.picture(option.choice.picture())),
                 ChildOf(dialog),
             ))
-            .observe(move |_: On<DialogChoice>, mut commands: Commands| {
-                let choice = option.choice;
-                order_from_map(
-                    &mut commands,
-                    move |from, world| {
-                        let order = imperialism_simulation::order_engineer_construction(
-                            from, unit, choice, world,
-                        );
-                        Some((unit, choice, order))
-                    },
-                    show_engineer_order,
-                );
-            })
+            .observe(
+                move |_: On<DialogChoice>,
+                      selection: Single<&MapSelection>,
+                      mut commands: Commands| {
+                    commands.trigger(OrderEngineerConstruction {
+                        from: selection.0,
+                        unit,
+                        choice: option.choice,
+                    });
+                },
+            )
             .id();
         bind_dialog_choice(&mut commands, option_button, root);
         let (font, layout, height, _) = assets.text_style(RetailTextStylePreset::built(10, -2));
@@ -520,7 +494,8 @@ fn engineer_dialog_stacks_commodity_rows_and_overlaps_large_yields() -> anyhow::
     let mut app = test_support::retail_app(AppState::StrategicMap)?;
     insert_game_session_world(app.world_mut(), parts.with_loaded_stacks());
     let id = test_support::civilian(id, app.world_mut());
-    spawn_engineer_construction(&mut app.world_mut().commands(), id);
+    register(&mut app);
+    app.world_mut().trigger(OpenEngineering(id));
     app.world_mut().flush();
     app.update();
     let world = app.world_mut();
@@ -585,30 +560,13 @@ fn spawn_engineer_background(
 }
 
 fn show_purchase(
-    In(cycle): In<StrategicCycle>,
-    mut map: MapInteraction,
-    turn: Res<TurnState>,
-    map_state: Res<MapMgr>,
-    ocean: Res<Ocean>,
-    nations: Res<NationEntities>,
-    homes: Query<&HomeTile>,
-    civilians: Query<&CivilianLocation>,
-    zones: Query<&SeaZone, With<TaskForceId>>,
+    order: On<DeveloperOrdered>,
     mut commands: Commands,
     mut audio: RetailAudioAssets,
 ) {
-    audio.play(&mut commands, SoundId::new(0x2335));
-    map.show_cycle(
-        &mut commands,
-        cycle,
-        &turn,
-        &map_state,
-        &ocean,
-        &nations,
-        &homes,
-        &civilians,
-        &zones,
-    );
+    if order.0.is_ok() {
+        audio.play(&mut commands, SoundId::new(0x2335));
+    }
 }
 
 fn bind_purchase_dialog(
@@ -621,44 +579,42 @@ fn bind_purchase_dialog(
     names: Query<&ProvinceName>,
     market: Res<TradeMarket>,
     nations: Res<NationEntities>,
-    treasuries: Query<&Treasury>,
-    credits: Query<&Credit>,
+    accounts: Query<(&Treasury, &Credit)>,
     owners: Query<&Owner>,
 ) {
     let linger = bind_linger_dialog(&mut commands, root, scenes.of(root));
     let title = assets.get_string(0x274d, 0);
-    let city = city_name(tile, &map, &provinces, &names);
-    let cost = format_currency(developer_tile_purchase_cost(tile, &map, &market));
-    let affordable = owners.get(unit).is_ok_and(|owner| {
-        can_afford_developer_tile_purchase(
-            tile,
-            &map,
-            &market,
-            &nations,
-            &treasuries,
-            &credits,
-            owner.0,
-        )
-    });
+    let city = map[tile]
+        .province
+        .map(|id| names.get(provinces[id]).expect("province name").0.as_str())
+        .unwrap_or_default();
+    let amount = developer_tile_purchase_cost(tile, &map, &market);
+    let cost = format_currency(amount);
+    let affordable = owners
+        .get(unit)
+        .ok()
+        .and_then(|owner| MajorNationId::from_nation(owner.0))
+        .and_then(|nation| nations.nation(nation))
+        .and_then(|id| accounts.get(id).ok())
+        .is_some_and(|(treasury, credit)| {
+            can_afford_developer_tile_purchase(amount, treasury, credit)
+        });
     let body = assets.fill_brackets(
         &assets.get_string(0x274d, if affordable { 1 } else { 2 }),
-        &[&city, &cost],
+        &[city, &cost],
     );
     linger.set_title(&mut commands, &assets, title);
     if affordable {
         linger.set_confirmation_body(&mut commands, &assets, body);
-        commands
-            .entity(linger.okay)
-            .observe(move |_: On<DialogChoice>, mut commands: Commands| {
-                order_from_map(
-                    &mut commands,
-                    move |from, world| {
-                        imperialism_simulation::order_developer_purchase(from, unit, tile, world)
-                            .ok()
-                    },
-                    show_purchase,
-                );
-            });
+        commands.entity(linger.okay).observe(
+            move |_: On<DialogChoice>, selection: Single<&MapSelection>, mut commands: Commands| {
+                commands.trigger(OrderDeveloperPurchase {
+                    from: selection.0,
+                    unit,
+                    tile,
+                });
+            },
+        );
     } else {
         linger.set_notice_body(&mut commands, &assets, body);
     }
@@ -700,38 +656,10 @@ fn escape_declines_an_affordable_developer_purchase() -> anyhow::Result<()> {
     );
     let game = parts.with_loaded_stacks();
     let world = &mut game.clone().start();
-    let engineer = test_support::civilian(developer, world);
+    let unit = test_support::civilian(developer, world);
     assert_eq!(
-        world.access(
-            |map: Res<MapMgr>,
-             provinces: Res<ProvinceEntities>,
-             forts: Query<&Fortification>,
-             technology: Res<TechnologyState>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<NationEntities>,
-             statuses: Query<&CountryStatus>,
-             towns: Query<&Towns>,
-             town_tiles: Query<&TownTile>,
-             town_states: Query<&TownState>,
-             (civilians, work): (StandingCivilians, CurrentWork)| {
-                civilian_tile_action(
-                    engineer,
-                    target,
-                    &map,
-                    &provinces,
-                    &forts,
-                    &technology,
-                    &diplomacy,
-                    &nations,
-                    &statuses,
-                    &towns,
-                    &town_tiles,
-                    &town_states,
-                    &civilians,
-                    &work,
-                )
-            }
-        ),
+        world.access(|cursor: CivilianCursor, targets: CivilianTargets| cursor
+            .action(unit, target, &targets)),
         CivilianTileAction::PurchaseLand
     );
     assert!(test_support::can_afford_developer_tile_purchase(
@@ -766,35 +694,13 @@ fn escape_declines_an_affordable_developer_purchase() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn city_name(
-    tile: TileId,
-    map: &MapMgr,
-    provinces: &ProvinceEntities,
-    names: &Query<&ProvinceName>,
-) -> String {
-    map[tile]
-        .province
-        .map(|province| provinces.read(province, names).0.clone())
-        .unwrap_or_default()
-}
-
 fn bind_army_report(
-    In((root, province)): In<(Entity, ProvinceId)>,
+    In((root, report)): In<(Entity, ArmyReportModel)>,
     mut commands: Commands,
     scenes: SceneParts<generated::Mapview3100>,
     assets: RetailTextAssets,
-    turn: Res<TurnState>,
-    provinces: Res<ProvinceEntities>,
-    owners: ProvinceOwners,
-    names: Query<&ProvinceName>,
-    nations: Res<NationEntities>,
-    statuses: Query<&CountryStatus>,
-    units: Query<(&MilitaryUnitKind, &StationedIn)>,
 ) {
     let scene = scenes.of(root);
-    let report = army_report_model(
-        province, &turn, &provinces, &owners, &names, &nations, &statuses, &units,
-    );
     let composition = army_composition_text(&assets, &report.composition);
     let order_template = assets.get_string(0x2744, if report.owned_by_viewer { 0xa } else { 0xe });
     let orders = assets.fill_brackets(&order_template, &[&report.city_name]);
@@ -811,50 +717,19 @@ fn bind_army_report(
     bind_close_buttons(&mut commands, root, scene.okay, Some(scene.canc));
 }
 
-fn bind_fleet_report(In((root, kind)): In<(Entity, FleetReportKind)>, world: &mut World) {
-    let report = world
-        .run_system_cached_with(fleet_report_model, kind)
-        .expect("a game is running");
-    world
-        .run_system_cached_with(show_fleet_report, (root, report))
-        .expect("the report scene is bound");
-}
-
-fn show_fleet_report(
-    In((root, report)): In<(Entity, Option<FleetReportModel>)>,
+fn bind_friendly_fleet_report(
+    In((root, report)): In<(Entity, FriendlyFleetReport)>,
     mut commands: Commands,
-    friendly: SceneParts<generated::Mapview9474>,
-    enemy: SceneParts<generated::Mapview9475>,
+    scenes: SceneParts<generated::Mapview9474>,
     assets: RetailTextAssets,
 ) {
-    let Some(model) = report else {
-        commands.entity(root).try_despawn();
-        return;
-    };
-    match model {
-        FleetReportModel::Friendly(report) => {
-            let scene = friendly.of(root);
-            bind_friendly_fleet_report(&mut commands, root, scene, &assets, report);
-        }
-        FleetReportModel::Intelligence(report) => {
-            bind_enemy_fleet_report(&mut commands, root, enemy.of(root), &assets, report);
-        }
-    }
-}
-
-fn bind_friendly_fleet_report(
-    commands: &mut Commands,
-    root: Entity,
-    scene: &generated::Mapview9474,
-    assets: &RetailTextAssets,
-    report: FriendlyFleetReport,
-) {
-    let composition = ship_composition_text(assets, &report.composition);
-    let orders = friendly_orders_text(assets, &report);
+    let scene = scenes.of(root);
+    let composition = ship_composition_text(&assets, &report.composition);
+    let orders = friendly_orders_text(&assets, &report);
     let agro = assets.get_string(0x2762, report.aggression.retail() as u16 + 4);
     let authority = assets.fill_brackets(
         &assets.get_string(0x2762, 0),
-        &[&fleet_authority_text(assets, &report.authority)],
+        &[&fleet_authority_text(&assets, &report.authority)],
     );
     for (control, text, size, alignment) in [
         (scene.titl, assets.get_string(0x2762, 7), 14, 1),
@@ -867,39 +742,38 @@ fn bind_friendly_fleet_report(
         (scene.agro, agro, 10, 0),
         (scene.adam, authority, 10, 3),
     ] {
-        insert_styled_text(commands, assets, control, text, size, alignment);
+        insert_styled_text(&mut commands, &assets, control, text, size, alignment);
     }
     let cancel = scene.canc;
     let force = report.force;
-    commands
-        .entity(cancel)
-        .observe(move |_: On<DialogChoice>, mut commands: Commands| {
-            order_from_map(
-                &mut commands,
-                move |from, world| Some(imperialism_simulation::recall_fleet(from, force, world)),
-                show_next,
-            );
-        });
-    bind_close_buttons(commands, root, scene.okay, Some(cancel));
+    commands.entity(cancel).observe(
+        move |_: On<DialogChoice>, selection: Single<&MapSelection>, mut commands: Commands| {
+            commands.trigger(RecallFleet {
+                from: selection.0,
+                force,
+            });
+        },
+    );
+    bind_close_buttons(&mut commands, root, scene.okay, Some(cancel));
 }
 
 fn bind_enemy_fleet_report(
-    commands: &mut Commands,
-    root: Entity,
-    scene: &generated::Mapview9475,
-    assets: &RetailTextAssets,
-    report: EnemyFleetReport,
+    In((root, report)): In<(Entity, EnemyFleetReport)>,
+    mut commands: Commands,
+    scenes: SceneParts<generated::Mapview9475>,
+    assets: RetailTextAssets,
 ) {
+    let scene = scenes.of(root);
     let (first, source) = match &report.source {
         EnemyFleetSource::Observation(authority) => {
-            (0x29, intelligence_source_text(assets, authority))
+            (0x29, intelligence_source_text(&assets, authority))
         }
         EnemyFleetSource::Invasion { target_city } => (
             0x2e,
             assets.fill_brackets(&assets.ui_string(0x2762, 0x34), &[target_city]),
         ),
     };
-    let composition = ship_composition_text(assets, &report.composition);
+    let composition = ship_composition_text(&assets, &report.composition);
     for (control, text, size, alignment) in [
         (scene.titl, assets.get_string(0x2762, first), 14, 1),
         (scene.lab1, assets.get_string(0x2762, first + 1), 10, 3),
@@ -911,9 +785,9 @@ fn bind_enemy_fleet_report(
         (scene.ship, composition, 10, 3),
         (scene.adam, source, 10, 3),
     ] {
-        insert_styled_text(commands, assets, control, text, size, alignment);
+        insert_styled_text(&mut commands, &assets, control, text, size, alignment);
     }
-    bind_close_buttons(commands, root, scene.okay, None);
+    bind_close_buttons(&mut commands, root, scene.okay, None);
 }
 
 /// A row always occupies the same slot on its two-column page. Build it once,
@@ -1300,10 +1174,9 @@ fn invasion_marker_uses_the_beachhead_report_and_target_city() -> anyhow::Result
     let mut app = test_support::retail_app(AppState::StrategicMap)?;
     insert_game_session_world(app.world_mut(), parts.with_loaded_stacks());
     let force = test_support::task_force(force, app.world());
-    spawn_fleet_report(
-        &mut app.world_mut().commands(),
-        FleetReportKind::Invasion { zone, force },
-    );
+    register(&mut app);
+    app.world_mut()
+        .trigger(OpenFleetReport(FleetReportKind::Invasion { zone, force }));
     // The complete report is available before the next Update.
     app.world_mut().flush();
     let scene = test_support::scene::<generated::Mapview9475>(app.world_mut());

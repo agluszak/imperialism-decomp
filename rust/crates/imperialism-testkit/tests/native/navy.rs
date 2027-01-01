@@ -102,11 +102,24 @@ fn first_task_force(world: &World) -> TaskForceId {
 
 native!(navy_submit_order, |world, case: NavyZoneCase| {
     let nation = world.resource::<TurnState>().active_nation;
-    assert!({
-        let force = demand_task_force_for_zone(case.zone, nation, world)
-            .expect("loose ships must create a task force");
-        submit_navy_order(force, NavyOrder::Evade, world)
+    let ship = world
+        .resource::<FleetRoster>()
+        .ships()
+        .find(|&ship| {
+            world.get::<MemberOf>(ship).is_none()
+                && world.get::<Owner>(ship) == Some(&Owner(nation))
+                && world.get::<SeaZone>(ship) == Some(&SeaZone(case.zone))
+        })
+        .expect("loose ship in this zone");
+    world.trigger(SelectRosterShip {
+        from: StrategicSelection::None,
+        ship,
     });
+    world.flush();
+    let force = world.get::<MemberOf>(ship).unwrap().get();
+    world.trigger(OrderFleet::new(force, NavyOrder::Evade));
+    world.flush();
+    assert_eq!(world.get(force), Some(&TaskForceOrder::Evade));
 });
 
 fn toolbar(counts: NavyToolbarCounts) -> NavyToolbarResult {
@@ -117,14 +130,10 @@ fn toolbar(counts: NavyToolbarCounts) -> NavyToolbarResult {
 }
 
 native!(navy_toolbar_counts, |world, _: NavyZoneCase| {
-    toolbar({
-        let force = first_entity(world);
-        world.access(
-            |forces: Query<&FleetMembers>, ships: Query<(&ShipType, &JoinsOrder)>| {
-                imperialism_simulation::navy_toolbar_counts(Some(force), &forces, &ships)
-            },
-        )
-    })
+    toolbar(NavyToolbarCounts::for_fleet(
+        world.get(first_entity(world)),
+        |id| Some((world.get(id)?, world.get(id)?)),
+    ))
 });
 
 native!(navy_select_ship, |world, case: NavySelectCase| {
@@ -145,7 +154,11 @@ native!(navy_set_aggression, |world, case: NavyAggressionCase| {
 });
 
 native!(navy_cancel_order, |world, _: NavyZoneCase| {
-    cancel_task_force(first_entity(world), world);
+    world.trigger(RecallFleet {
+        from: StrategicSelection::None,
+        force: first_entity(world),
+    });
+    world.flush();
 });
 
 native!(navy_zone_target, |world, case: NavyZoneTargetCase| {
@@ -183,10 +196,8 @@ native!(
 
 native!(navy_selection_cycling, |world, case: NavyZoneCase| {
     let nation = world.resource::<TurnState>().active_nation;
-    world
-        .access(|ocean: Res<Ocean>, loose: LooseShips| {
-            next_navy_order_zone(nation, Some(case.zone), &ocean, &loose)
-        })
+    let mut loose = world.query_filtered::<(Entity, &Owner, &SeaZone, &ShipSelection), (With<ShipId>, Without<MemberOf>)>();
+    next_navy_order_zone(nation, Some(case.zone), world.resource(), loose.iter(world))
         .map_or(-1, |zone| i32::from(zone.get()))
 });
 

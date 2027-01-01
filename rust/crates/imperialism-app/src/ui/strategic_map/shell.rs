@@ -10,7 +10,6 @@ use crate::ui::hover_help::HoverHelpText;
 use crate::ui::input::{ScreenAction, bind_screen_action, screen_accepts_input};
 use crate::ui::linger::spawn_text_notice;
 use crate::ui::session::TurnResponse;
-use crate::ui::strategic_map::map_interaction::show_next_cycle;
 use crate::ui::widgets::RetailPictureSwap;
 use crate::ui::{RetailUiAssets, generated};
 use bevy::prelude::*;
@@ -19,11 +18,7 @@ use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Activate;
 use bevy::window::PrimaryWindow;
 use imperialism_formats::PictureId;
-use imperialism_model::{
-    CountryName, CountryStatus, DiplomacyState, FleetMembers, Fortification, Holdings, JoinsOrder,
-    ManagementScreen, MapMgr, NationEntities, NavalAggression, Ocean, OverlayAnchor,
-    TechnologyState, TownState, TurnState,
-};
+use imperialism_model::{ManagementScreen, MapMgr, Ocean, TechnologyState, TurnState};
 use imperialism_simulation::TurnAnswer;
 
 pub(crate) struct StrategicMapPlugin;
@@ -31,6 +26,9 @@ pub(crate) struct StrategicMapPlugin;
 impl Plugin for StrategicMapPlugin {
     fn build(&self, app: &mut App) {
         super::terrain_help::register(app);
+        super::map_interaction::register(app);
+        app.add_observer(super::map_click::show_click)
+            .add_observer(super::map_click::show_hover);
         register_map_keys(app);
         register_map_modals(app);
         app.add_systems(
@@ -40,6 +38,7 @@ impl Plugin for StrategicMapPlugin {
                 enter_strategic_map_view,
                 imperialism_simulation::remember_overlay_anchors,
                 bind_strategic_map,
+                bind_ocean_view,
             )
                 .chain(),
         )
@@ -53,31 +52,15 @@ impl Plugin for StrategicMapPlugin {
                         .before(super::ocean_view::sync_ocean_view_frames)
                         .run_if(screen_accepts_input()),
                     project_map_layers(),
-                    super::ocean_view::sync_ocean_view_frames.run_if(
-                        resource_exists_and_changed::<StrategicView>
-                            .or_eager(any_match_filter::<Added<MapSelection>>),
-                    ),
-                    sync_toolbars.run_if(
-                        resource_exists_and_changed::<TurnState>
-                            .or_eager(resource_exists_and_changed::<MapMgr>)
-                            .or_eager(resource_exists_and_changed::<TechnologyState>)
-                            .or_eager(resource_exists_and_changed::<DiplomacyState>)
-                            .or_eager(
-                                any_match_filter::<
-                                    Or<(
-                                        Changed<Holdings>,
-                                        Changed<Fortification>,
-                                        Changed<TownState>,
-                                        Changed<MapSelection>,
-                                        Changed<FleetMembers>,
-                                        Changed<JoinsOrder>,
-                                        Changed<NavalAggression>,
-                                    )>,
-                                >,
-                            )
-                            .or_eager(armies_changed())
-                            .or_eager(civilians_changed()),
-                    ),
+                    (
+                        super::ocean_view::sync_ocean_view_frames,
+                        super::ocean_view::sync_ocean_labels,
+                    )
+                        .run_if(
+                            resource_exists_and_changed::<StrategicView>
+                                .or_eager(any_match_filter::<Added<MapSelection>>),
+                        ),
+                    sync_toolbars(),
                 ),
                 // The hover projections consume the current cursor. Animations
                 // see all unit spawns/removals from this frame's projection.
@@ -167,17 +150,14 @@ fn spawn_strategic_map(mut commands: Commands) {
     ));
 }
 
-fn enter_strategic_map_view(world: &mut World) {
-    let origin = world
-        .resource::<StrategicView>()
-        .detailed_origin(world.resource::<MapMgr>());
-    let cycle = imperialism_simulation::enter_terrain_map(world);
-    world
-        .resource_mut::<StrategicView>()
-        .set_if_neq(StrategicView::Detailed { origin });
-    world
-        .run_system_cached_with(show_next_cycle, cycle)
-        .expect("the map is open");
+fn enter_strategic_map_view(
+    mut commands: Commands,
+    map: Res<MapMgr>,
+    mut view: ResMut<StrategicView>,
+) {
+    let origin = view.detailed_origin(&map);
+    view.set_if_neq(StrategicView::Detailed { origin });
+    commands.trigger(imperialism_simulation::EnterTerrainMap);
 }
 
 fn bind_strategic_map(
@@ -185,11 +165,6 @@ fn bind_strategic_map(
     scene: Single<(Entity, &generated::Mapview2013), Added<generated::Mapview2013>>,
     mut assets: RetailUiAssets,
     turn: Res<TurnState>,
-    ocean: Res<Ocean>,
-    nations: Res<NationEntities>,
-    _statuses: Query<&CountryStatus>,
-    names: Query<&CountryName>,
-    anchors: Query<&OverlayAnchor>,
     unit_rows: UnitRowParts,
 ) {
     let (root, scene) = *scene;
@@ -205,15 +180,6 @@ fn bind_strategic_map(
     bind_screen_action(&mut commands, end, on_end_turn);
     commands.entity(scene.send).insert(Visibility::Hidden);
     bind_map_layers(&mut commands, scene.dlog, scene.tool, ZIndex(3));
-    bind_ocean_view(
-        &mut commands,
-        &assets,
-        scene.doog,
-        &ocean,
-        &nations,
-        &names,
-        &anchors,
-    );
     for canvas in [scene.dlog, scene.doog] {
         commands
             .entity(canvas)
@@ -344,8 +310,11 @@ mod tests {
         let game = parts.with_loaded_stacks();
         let city = game.map.provinces[province].city_tile.unwrap();
         let origin = game.map.viewport_origin_centered_on(city);
-        let mut world = World::new();
-        insert_game_session_world(&mut world, game);
+        let mut app = App::new();
+        app.add_plugins(imperialism_simulation::SimulationPlugin);
+        super::super::map_interaction::register(&mut app);
+        let world = app.world_mut();
+        insert_game_session_world(world, game);
         let root = world.spawn(MapSelection::default()).id();
         world.run_system_once(enter_strategic_map_view).unwrap();
         assert_eq!(
@@ -354,27 +323,9 @@ mod tests {
         );
         let map = world.resource::<StrategicView>();
         assert_eq!(map.detailed_origin(world.resource()), origin);
-        assert_eq!(
-            world.access(
-                |turn: Res<TurnState>,
-                 provinces: Res<ProvinceEntities>,
-                 owners: ProvinceOwners,
-                 nations: Res<NationEntities>,
-                 statuses: Query<&CountryStatus>,
-                 units: StandingOrders| {
-                    find_next_selectable_army_province(
-                        turn.active_nation,
-                        None,
-                        &provinces,
-                        &owners,
-                        &nations,
-                        &statuses,
-                        &units,
-                    )
-                }
-            ),
-            Some(province)
-        );
+        let mut orders = world.query::<(&MilitaryUnitId, &MilitaryOrder)>();
+        let (_, order) = orders.iter(world).find(|&(&unit, _)| unit == id).unwrap();
+        assert_eq!(*order, MilitaryOrder::default());
     }
 
     #[test]

@@ -1,15 +1,14 @@
-use crate::CivilianPlaces;
 use crate::city_site::{keep_home_city, place_capital};
-use crate::civilian_work::{NameTown, activate_civilian_selection};
+use crate::civilian_work::NameTown;
 use crate::diplomacy_phase::DiplomacyAnswer;
-use crate::order_cycle::first_idle_civilian;
+use crate::order_cycle::CivilianCycle;
 use crate::trade_phase::reply_to_trade_offer;
 use crate::turn_schedule::AdvanceTurn;
 use crate::turn_tail::show_turn_alerts;
 use bevy_ecs::prelude::*;
 use imperialism_model::{
-    CouncilKind, CouncilStage, CurrentWork, DebtNotice, DiplomacyState, MajorNationId, PhaseCode,
-    SimulationRng, Technology, TownNaming, TurnContinuation, TurnState, TurnStop,
+    CouncilKind, CouncilStage, DebtNotice, DiplomacyState, MajorNationId, PhaseCode, SimulationRng,
+    Technology, TownNaming, TurnContinuation, TurnState, TurnStop,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -322,12 +321,9 @@ pub fn advance_turn(options: TurnOptions, world: &mut World) -> TurnStop {
 pub(crate) fn enter_strategic_map(
     turn: Res<TurnState>,
     mut rng: ResMut<SimulationRng>,
-    mut civilians: CivilianPlaces,
-    work: CurrentWork,
+    mut civilians: CivilianCycle,
 ) {
-    if let Some(unit) = first_idle_civilian(turn.active_nation, &civilians.as_readonly(), &work) {
-        activate_civilian_selection(unit, &mut civilians);
-    }
+    civilians.next(turn.active_nation, false);
     select_turn_music_track(&turn, &mut rng);
 }
 

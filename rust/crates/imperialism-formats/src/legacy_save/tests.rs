@@ -1911,10 +1911,8 @@ fn reload_preserves_each_nations_unit_order_and_first_idle_civilian() {
         assert_eq!(military(&game), military(&reloaded));
         let first_idle = |world: &mut World| {
             world.access(
-                |civilians: StandingCivilians,
-                 work: CurrentWork,
-                 ids: bevy_ecs::prelude::Query<&CivilianUnitId>| {
-                    let civilian = first_idle_civilian(nation, &civilians, &work)?;
+                |civilians: CivilianCycle, ids: bevy_ecs::prelude::Query<&CivilianUnitId>| {
+                    let (civilian, _) = civilians.first_idle(nation)?;
                     ids.get(civilian).ok().copied()
                 },
             )

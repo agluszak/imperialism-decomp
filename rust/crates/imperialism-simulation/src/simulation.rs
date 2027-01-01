@@ -18,7 +18,6 @@ impl Plugin for SimulationPlugin {
             .init_resource::<crate::trade_phase::TradeStep>()
             .add_schedule(crate::trade_phase::resolve_trade_schedule())
             .add_schedule(crate::city_transport_phase::city_turn_schedule())
-            .add_schedule(crate::navy_orders::execution::finish_navy_orders_schedule())
             .add_schedule(crate::turn_schedule::advance_turn_schedule());
         #[cfg(any(test, feature = "oracle"))]
         register_retail_steps(app);
@@ -39,8 +38,10 @@ impl Plugin for SimulationPlugin {
         crate::civilian_phase::observe_commands(app.world_mut());
         crate::recruitment::observe_commands(app.world_mut());
         crate::military::observe_commands(app.world_mut());
-        crate::army::observe_commands(app.world_mut());
-        crate::navy::observe_commands(app.world_mut());
+        crate::army::observe_commands(app);
+        crate::navy::register(app);
+        crate::strategic_orders::register(app);
+        app.add_observer(crate::navy_orders::naval_battle::play_naval_battle);
         crate::player::observe_commands(app.world_mut());
     }
 }
@@ -65,6 +66,8 @@ pub enum RetailStep {
     HomeFleets,
     #[cfg(test)]
     FleetPreparation,
+    #[cfg(test)]
+    FleetExecution,
 }
 
 #[cfg(any(test, feature = "oracle"))]
@@ -97,6 +100,12 @@ fn register_retail_steps(app: &mut App) {
     app.add_systems(
         FleetPreparation,
         crate::navy_orders::execution::prepare_to_carry_out_navy_orders(),
+    );
+
+    #[cfg(test)]
+    app.add_systems(
+        FleetExecution,
+        crate::navy_orders::execution::naval_execution(),
     );
 
     // Retail also exposes the ministers' two calls independently.

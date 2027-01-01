@@ -2,13 +2,12 @@
 //! `TSuperArmyRoster`, `InspectTaskForceDialog` / `NavalIntelligenceDialog`,
 //! `TNavyRoster` / `TSuperNavyRoster`).
 
-use crate::army::garrison_chain;
-use crate::combat_moves::normalized_province_owner;
+use crate::army::controller;
 use crate::navy::Finest;
 use crate::technology::upgrade_type;
-use crate::*;
 use bevy_ecs::prelude::*;
 use imperialism_model::*;
+use std::cmp::Reverse;
 
 /// `TArmyInfoView::StuffValues` for a province's stationed units.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -120,6 +119,11 @@ pub enum NavyRosterKind {
     TaskForce(Entity),
 }
 
+pub struct NavyRosterModel {
+    pub kind: NavyRosterKind,
+    pub ships: Vec<NavyRosterRow>,
+}
+
 /// One `TMiniShipLine` / `TShipLine`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NavyRosterRow {
@@ -135,18 +139,19 @@ pub struct NavyRosterRow {
 
 /// Stationed-unit category counts for MapView 3100.
 pub fn army_report_model(
-    province: ProvinceId,
-    turn: &TurnState,
-    provinces: &ProvinceEntities,
-    owners: &ProvinceOwners,
-    names: &Query<&ProvinceName>,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
-    units: &Query<(&MilitaryUnitKind, &StationedIn)>,
+    In(province): In<ProvinceId>,
+    turn: Res<TurnState>,
+    provinces: Res<ProvinceEntities>,
+    cities: Query<(&ProvinceName, &ProvinceOwner)>,
+    nations: Res<NationEntities>,
+    statuses: Query<&CountryStatus>,
+    units: Query<(&MilitaryUnitKind, &StationedIn)>,
 ) -> ArmyReportModel {
+    let city = provinces[province];
+    let (name, owner) = cities.get(city).unwrap();
     let mut counts = ArmyCategoryTable::<i32>::default();
-    for (kind, station) in units {
-        if station.0 == provinces[province] {
+    for (kind, station) in &units {
+        if station.0 == city {
             counts[kind.tactical_category()] += 1;
         }
     }
@@ -158,9 +163,10 @@ pub fn army_report_model(
         .collect();
     ArmyReportModel {
         province,
-        city_name: province_display_name(province, provinces, names),
-        owned_by_viewer: normalized_province_owner(province, provinces, owners, nations, statuses)
-            == Some(turn.active_nation),
+        city_name: name.0.clone(),
+        owned_by_viewer: owner
+            .0
+            .is_some_and(|id| controller(id, nations.get(id, &statuses)) == turn.active_nation),
         composition,
     }
 }
@@ -176,14 +182,28 @@ fn army_upgrade_cost(
     Some(GarrisonUpgrade { arms, cash, fuel })
 }
 
-type ListedUnit = (
-    &'static Owner,
-    &'static MilitaryUnitKind,
-    &'static UnitName,
-    &'static Strength,
-    &'static Experience,
-    &'static MilitaryOrder,
-);
+#[derive(bevy_ecs::query::QueryData)]
+pub struct ListedUnit {
+    unit: Entity,
+    owner: &'static Owner,
+    kind: &'static MilitaryUnitKind,
+    name: &'static UnitName,
+    strength: &'static Strength,
+    experience: &'static Experience,
+    order: &'static MilitaryOrder,
+    station: &'static StationedIn,
+    seniority: &'static Seniority,
+}
+
+impl ListedUnitItem<'_, '_> {
+    fn rank(&self) -> (ArmyUnitCategory, Reverse<Seniority>, Entity) {
+        (
+            self.kind.tactical_category(),
+            Reverse(*self.seniority),
+            self.unit,
+        )
+    }
+}
 
 /// Stationed units excluding those already on a redeploy order.
 pub fn garrison_model(
@@ -191,64 +211,62 @@ pub fn garrison_model(
     provinces: Res<ProvinceEntities>,
     names: Query<&ProvinceName>,
     technology: Res<TechnologyState>,
-    stationed: StationedUnits,
-    units: Query<(Entity, ListedUnit)>,
+    stationed: Query<ListedUnit>,
 ) -> GarrisonModel {
-    let units = units
-        .iter_many(garrison_chain(provinces[province], &stationed))
-        .flatten()
-        .filter(|(_, (.., order))| order.code != MilitaryOrderCode::Redeploy)
-        .map(
-            |(unit, (&owner, &kind, _, strength, experience, _))| GarrisonRow {
-                unit,
-                kind,
-                militia: kind.tactical_category() == ArmyUnitCategory::Garrison,
-                strength: strength.0,
-                experience: experience.0,
-                upgrade: army_upgrade_cost(owner, kind, &technology),
-            },
-        )
+    let city = provinces[province];
+    let mut rows: Vec<_> = stationed
+        .iter()
+        .filter(|row| row.station.0 == city && row.order.code != MilitaryOrderCode::Redeploy)
+        .collect();
+    rows.sort_unstable_by_key(ListedUnitItem::rank);
+    let units = rows
+        .into_iter()
+        .map(|row| GarrisonRow {
+            unit: row.unit,
+            kind: *row.kind,
+            militia: row.kind.tactical_category() == ArmyUnitCategory::Garrison,
+            strength: row.strength.0,
+            experience: row.experience.0,
+            upgrade: army_upgrade_cost(*row.owner, *row.kind, &technology),
+        })
         .collect();
     GarrisonModel {
         province,
-        city_name: province_display_name(province, &provinces, &names),
+        city_name: names.get(city).unwrap().0.clone(),
         units,
     }
 }
 
-/// Every unit stationed in a province owned by the active nation.
+/// Walk stationed troops once. A national roster uses province order, then
+/// the same category and seniority order as the local garrison.
 pub fn army_roster_model(
-    turn: Res<TurnState>,
-    provinces: Res<ProvinceEntities>,
-    owners: ProvinceOwners,
-    names: Query<&ProvinceName>,
+    In(nation): In<NationId>,
+    cities: Query<(&ProvinceId, &ProvinceOwner, &ProvinceName)>,
     technology: Res<TechnologyState>,
     nations: Res<NationEntities>,
     statuses: Query<&CountryStatus>,
-    stationed: StationedUnits,
-    units: Query<(Entity, ListedUnit)>,
+    stationed: Query<ListedUnit>,
 ) -> ArmyRosterModel {
-    let held = ProvinceId::all().filter(|&province| {
-        normalized_province_owner(province, &provinces, &owners, &nations, &statuses)
-            == Some(turn.active_nation)
-    });
-    let units = held
-        .flat_map(|province| {
-            garrison_chain(provinces[province], &stationed)
-                .into_iter()
-                .map(move |unit| (province, unit))
+    let mut rows: Vec<_> = stationed
+        .iter()
+        .filter_map(|row| {
+            let (&province, owner, name) = cities.get(row.station.0).ok()?;
+            let owner = owner.0?;
+            (controller(owner, nations.get(owner, &statuses)) == nation)
+                .then_some((province, name, row))
         })
-        .filter_map(|(province, unit)| Some((province, units.get(unit).ok()?)))
-        .map(
-            |(province, (unit, (&owner, &kind, name, strength, ..)))| ArmyRosterRow {
-                unit,
-                name: name.0.clone(),
-                province,
-                city_name: province_display_name(province, &provinces, &names),
-                strength: strength.0,
-                upgrade: army_upgrade_cost(owner, kind, &technology),
-            },
-        )
+        .collect();
+    rows.sort_unstable_by_key(|(province, _, row)| (*province, row.rank()));
+    let units = rows
+        .into_iter()
+        .map(|(province, city, row)| ArmyRosterRow {
+            unit: row.unit,
+            name: row.name.0.clone(),
+            province,
+            city_name: city.0.clone(),
+            strength: row.strength.0,
+            upgrade: army_upgrade_cost(*row.owner, *row.kind, &technology),
+        })
         .collect();
     ArmyRosterModel { units }
 }
@@ -338,7 +356,7 @@ pub fn fleet_report_model(
                 ) => Some(zone_display_name(target, &ocean).to_owned()),
                 (TaskForceOrder::Patrol, _) => Some(zone_display_name(zone.0, &ocean).to_owned()),
                 (TaskForceOrder::Marines, TaskForceTarget::Province(province)) => {
-                    Some(province_display_name(province, &provinces, &province_names))
+                    Some(province_names.get(provinces[province]).unwrap().0.clone())
                 }
                 _ => None,
             };
@@ -372,7 +390,7 @@ pub fn fleet_report_model(
                 return None;
             };
             let source = EnemyFleetSource::Invasion {
-                target_city: province_display_name(target, &provinces, &province_names),
+                target_city: province_names.get(provinces[target]).unwrap().0.clone(),
             };
             Some(intelligence(zone, owner.0, source, members(ships)))
         }
@@ -392,7 +410,7 @@ type ListedShip = (
 );
 
 /// Nation-wide navy book or the selected task force's ship list.
-pub fn navy_roster_rows(
+pub fn navy_roster_model(
     In(kind): In<NavyRosterKind>,
     turn: Res<TurnState>,
     ocean: Res<Ocean>,
@@ -400,7 +418,7 @@ pub fn navy_roster_rows(
     forces: Query<(&TaskForceOrder, Option<&FleetMembers>)>,
     ships: Query<ListedShip>,
     admirals: Query<&UnitName, With<AdmiralId>>,
-) -> Vec<NavyRosterRow> {
+) -> NavyRosterModel {
     let listed: Vec<Entity> = match kind {
         NavyRosterKind::Nation => {
             let mut listed: Vec<_> = ships
@@ -420,7 +438,7 @@ pub fn navy_roster_rows(
             .flat_map(FleetMembers::iter)
             .collect(),
     };
-    ships
+    let ships = ships
         .iter_many(listed)
         .flatten()
         .map(
@@ -440,31 +458,23 @@ pub fn navy_roster_rows(
                     .map(|name| name.0.clone()),
             },
         )
-        .collect()
+        .collect();
+    NavyRosterModel { kind, ships }
 }
 
 /// The names of the units that leave when the player closes the garrison.
 pub fn garrison_dismissals<'a>(
     province: Entity,
     turn: &'a TurnState,
-    units: &'a Query<(&Owner, &StationedIn, &MilitaryOrder, &UnitName)>,
+    units: impl Iterator<Item = (&'a Owner, &'a StationedIn, &'a MilitaryOrder, &'a UnitName)>,
 ) -> impl Iterator<Item = &'a str> {
     units
-        .iter()
         .filter(move |(owner, station, order, _)| {
             owner.0 == turn.active_nation
                 && station.0 == province
                 && order.code == MilitaryOrderCode::Dismiss
         })
         .map(|(.., name)| name.0.as_str())
-}
-
-fn province_display_name(
-    province: ProvinceId,
-    provinces: &ProvinceEntities,
-    names: &Query<&ProvinceName>,
-) -> String {
-    provinces.read(province, names).0.clone()
 }
 
 fn zone_display_name(zone: OceanZoneId, ocean: &Ocean) -> &str {
@@ -479,6 +489,7 @@ fn zone_display_name(zone: OceanZoneId, ocean: &Ocean) -> &str {
 mod tests {
     use super::*;
     use crate::test_support::{entity, game_state, unit_records};
+    use crate::*;
     use imperialism_model::MilitaryOrderRecord;
     use indexmap::IndexMap;
 
@@ -575,7 +586,10 @@ mod tests {
     }
 
     fn roster(world: &mut World) -> ArmyRosterModel {
-        world.run_system_cached(army_roster_model).unwrap()
+        let player = world.resource::<TurnState>().active_nation;
+        world
+            .run_system_cached_with(army_roster_model, player)
+            .unwrap()
     }
 
     fn toggle(world: &mut World, id: MilitaryUnitId, dismiss: bool) {
@@ -593,7 +607,7 @@ mod tests {
             |provinces: Res<ProvinceEntities>,
              turn: Res<TurnState>,
              units: Query<(&Owner, &StationedIn, &MilitaryOrder, &UnitName)>| {
-                garrison_dismissals(provinces[province], &turn, &units).count()
+                garrison_dismissals(provinces[province], &turn, units.iter()).count()
             },
         )
     }
@@ -625,19 +639,9 @@ mod tests {
             "2nd",
         );
         let world = &mut state.start();
-        let report = world.access(
-            |turn: Res<TurnState>,
-             provinces: Res<ProvinceEntities>,
-             owners: ProvinceOwners,
-             names: Query<&ProvinceName>,
-             nations: Res<NationEntities>,
-             statuses: Query<&CountryStatus>,
-             units: Query<(&MilitaryUnitKind, &StationedIn)>| {
-                army_report_model(
-                    province, &turn, &provinces, &owners, &names, &nations, &statuses, &units,
-                )
-            },
-        );
+        let report = world
+            .run_system_cached_with(army_report_model, province)
+            .unwrap();
         assert_eq!(report.city_name, "City3");
         assert!(report.owned_by_viewer);
         assert_eq!(
@@ -1013,8 +1017,9 @@ mod tests {
         );
         let world = &mut state.start();
         let roster = world
-            .run_system_cached_with(navy_roster_rows, NavyRosterKind::Nation)
-            .unwrap();
+            .run_system_cached_with(navy_roster_model, NavyRosterKind::Nation)
+            .unwrap()
+            .ships;
         assert_eq!(
             roster.iter().map(|row| &row.name[..]).collect::<Vec<_>>(),
             ["New", "Nearer", "Old"]
@@ -1052,8 +1057,9 @@ mod tests {
         let roster = {
             let force = crate::test_support::force(force, world);
             world
-                .run_system_cached_with(navy_roster_rows, NavyRosterKind::TaskForce(force))
+                .run_system_cached_with(navy_roster_model, NavyRosterKind::TaskForce(force))
                 .unwrap()
+                .ships
         };
         assert_eq!(
             roster

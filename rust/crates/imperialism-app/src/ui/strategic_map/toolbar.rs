@@ -1,29 +1,24 @@
 //! The generated map has three overlapping command pages. Bind all three once
 //! and project only the page for the current selection.
 
-use super::MapSelection;
-use super::army_toolbar::{ArmyToolbarView, bind_army_toolbar};
-use super::civilian_toolbar::{CivilianToolbarView, bind_civilian_toolbar};
-use super::navy_toolbar::{NavyToolbarView, bind_navy_toolbar};
+use super::army_toolbar::{ArmyToolbarView, bind_army_toolbar, sync_army_toolbar};
+use super::civilian_toolbar::{CivilianToolbarView, bind_civilian_toolbar, sync_civilian_toolbar};
+use super::navy_toolbar::{NavyToolbarView, bind_navy_toolbar, sync_navy_toolbar};
+use super::{MapSelection, armies_changed, civilians_changed};
 use crate::ui::generated;
 use crate::ui::retail::RetailUiAssets;
 use crate::ui::widgets::{NumberedArrowParts, PlacardParts};
-use bevy::ecs::system::SystemParam;
+use bevy::ecs::{
+    schedule::ScheduleConfigs,
+    system::{ScheduleSystem, SystemParam},
+};
 use bevy::prelude::*;
 use imperialism_formats::PictureId;
 use imperialism_model::{
-    CurrentWork, DiplomacyState, FleetMembers, Fortification, Holdings, JoinsOrder, MapMgr,
-    NationEntities, NavalAggression, ProvinceEntities, ShipType, StandingCivilians, TaskForceId,
-    TechnologyState, TownState, TownTile, Towns, TurnState,
+    DiplomacyState, FleetMembers, Fortification, Holdings, JoinsOrder, MapMgr, NavalAggression,
+    TechnologyState, TownState, TurnState,
 };
-use imperialism_simulation::{StandingOrders, StrategicSelection};
-
-#[derive(Component)]
-pub(super) struct MapToolbars {
-    civilian: CivilianToolbarView,
-    army: ArmyToolbarView,
-    navy: NavyToolbarView,
-}
+use imperialism_simulation::StrategicSelection;
 
 pub(super) fn bind_toolbars(
     commands: &mut Commands,
@@ -35,82 +30,68 @@ pub(super) fn bind_toolbars(
     let civilian = bind_civilian_toolbar(commands, assets, &scene.uciv);
     let army = bind_army_toolbar(commands, &scene.uarm, parts);
     let navy = bind_navy_toolbar(commands, &scene.unav, parts);
-    commands.entity(root).insert(MapToolbars {
-        civilian,
-        army,
-        navy,
-    });
+    commands.entity(root).insert((civilian, army, navy));
 }
 
-pub(super) fn sync_toolbars(
-    mut commands: Commands,
-    turn: Res<TurnState>,
-    map: Res<MapMgr>,
-    technology: Res<TechnologyState>,
-    diplomacy: Res<DiplomacyState>,
-    nations: Res<NationEntities>,
-    (forts, holdings, towns): (Query<&Fortification>, Query<&Holdings>, Query<&Towns>),
-    (town_tiles, town_states): (Query<&TownTile>, Query<&TownState>),
-    provinces: Res<ProvinceEntities>,
-    units: StandingOrders,
-    (civilians, work): (StandingCivilians, CurrentWork),
-    (forces, aggression): (
-        Query<&FleetMembers>,
-        Query<&NavalAggression, With<TaskForceId>>,
-    ),
-    ships: Query<(&ShipType, &JoinsOrder)>,
-    toolbar: Single<(&MapSelection, &mut MapToolbars)>,
+pub(super) fn sync_toolbars() -> ScheduleConfigs<ScheduleSystem> {
+    (
+        show_selected_page.run_if(any_match_filter::<Changed<MapSelection>>),
+        sync_civilian_toolbar.run_if(
+            resource_exists_and_changed::<MapMgr>
+                .or_eager(resource_exists_and_changed::<DiplomacyState>)
+                .or_eager(
+                    any_match_filter::<
+                        Or<(
+                            Changed<Holdings>,
+                            Changed<Fortification>,
+                            Changed<TownState>,
+                        )>,
+                    >,
+                )
+                .or_eager(civilians_changed())
+                .or_eager(any_match_filter::<Changed<MapSelection>>)
+                .or_eager(resource_exists_and_changed::<TechnologyState>)
+                .or_eager(resource_exists_and_changed::<TurnState>),
+        ),
+        sync_army_toolbar.run_if(
+            armies_changed()
+                .or_eager(any_match_filter::<Changed<MapSelection>>)
+                .or_eager(resource_exists_and_changed::<TechnologyState>)
+                .or_eager(resource_exists_and_changed::<TurnState>),
+        ),
+        sync_navy_toolbar.run_if(
+            any_match_filter::<
+                Or<(
+                    Changed<FleetMembers>,
+                    Changed<JoinsOrder>,
+                    Changed<NavalAggression>,
+                    Changed<MapSelection>,
+                )>,
+            >
+                .or_eager(resource_exists_and_changed::<TechnologyState>)
+                .or_eager(resource_exists_and_changed::<TurnState>),
+        ),
+    )
+        .into_configs()
+}
+
+fn show_selected_page(
+    toolbar: Single<(
+        &MapSelection,
+        &CivilianToolbarView,
+        &ArmyToolbarView,
+        &NavyToolbarView,
+    )>,
     mut pages: Query<&mut Node>,
-    mut widgets: ToolbarWidgets,
 ) {
-    let (selection, mut views) = toolbar.into_inner();
+    let (selection, civilian, army, navy) = toolbar.into_inner();
     let active = match selection.0 {
-        StrategicSelection::Civilian(unit) => {
-            views.civilian.render(
-                &mut commands,
-                &mut widgets,
-                unit,
-                &turn,
-                &map,
-                &provinces,
-                &forts,
-                &technology,
-                &diplomacy,
-                &nations,
-                &holdings,
-                &towns,
-                &town_tiles,
-                &town_states,
-                &civilians,
-                &work,
-            );
-            Some(views.civilian.page)
-        }
-        StrategicSelection::Army(province) => {
-            views.army.render(
-                &mut widgets,
-                provinces[province],
-                &turn,
-                &technology,
-                &units,
-            );
-            Some(views.army.page)
-        }
-        StrategicSelection::Navy(_) => {
-            views.navy.render(
-                &mut commands,
-                &mut widgets,
-                selection.navy_force(),
-                &technology,
-                &forces,
-                &ships,
-                &aggression,
-            );
-            Some(views.navy.page)
-        }
+        StrategicSelection::Civilian(_) => Some(civilian.page),
+        StrategicSelection::Army(_) => Some(army.page),
+        StrategicSelection::Navy(_) => Some(navy.page),
         StrategicSelection::None => None,
     };
-    for page in [views.civilian.page, views.army.page, views.navy.page] {
+    for page in [civilian.page, army.page, navy.page] {
         let mut node = pages.get_mut(page).expect("bound command page");
         // Retail locates the active page at x=0, preserving its generated y.
         let display = if active == Some(page) {

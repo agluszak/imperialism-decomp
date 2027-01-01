@@ -1,6 +1,5 @@
 //! Navy mission `GiveOrders`, hop-limited sail, and `CarryOutOrders` type 1/5/8.
 
-use crate::advisory_missions::zone_nation_key_mask;
 use crate::*;
 use bevy_ecs::prelude::*;
 use enum_map::{Enum, EnumMap};
@@ -126,19 +125,15 @@ pub(crate) mod map_action;
 pub(crate) mod naval_battle;
 pub(crate) mod player;
 pub(crate) mod roster;
-pub(crate) use map_action::NavyRosterTarget;
 pub use map_action::{NavyFocus, NavyMapAction};
 pub use naval_battle::NavyBattleProgress;
 pub use player::{NavyOrder, NavyToolbarCounts};
 
 /// The slowest selected ship sets the range for map orders, movement and escape.
-pub(crate) fn slowest_selected_speed(
-    members: &FleetMembers,
-    ships: &Query<(&ShipType, &JoinsOrder)>,
+pub(crate) fn slowest_selected_speed<'a>(
+    ships: impl Iterator<Item = (&'a ShipType, &'a JoinsOrder)>,
 ) -> Option<i32> {
     ships
-        .iter_many(members.iter())
-        .flatten()
         .filter(|(_, joins)| joins.0)
         .map(|(&ship_type, _)| descriptor_weight(ship_type))
         .min()
@@ -169,32 +164,37 @@ pub(crate) fn zone_hop_distances_from(origin: OceanZoneId, ocean: &Ocean) -> Vec
     distances
 }
 
-fn safest_nearby_zone(
+/// Retail compares distinct enemy powers, not the number of ships. A tie
+/// keeps the first primary neighbor. Foreign ports are never candidates.
+fn safest_nearby_zone<'a>(
     zone: OceanZoneId,
     nation: NationId,
     map: &MapMgr,
     ocean: &Ocean,
     diplomacy: &DiplomacyState,
-    navy: &FightingShips,
+    ships: impl Iterator<Item = FightingShip<'a>>,
 ) -> Option<OceanZoneId> {
-    let mut best = None;
-    let mut best_wars = -1_i32;
-    for &neighbor in &base_zone(zone, ocean).primary_neighbors {
-        if is_port_zone(neighbor, ocean) && !port_owned_by(neighbor, nation, map, ocean) {
-            continue;
-        }
-        let mask = zone_nation_key_mask(neighbor, navy);
-        let wars = MajorNationId::all()
-            .filter(|other| {
-                mask & (1 << other.get()) != 0 && at_war(nation, other.nation(), diplomacy)
-            })
-            .count() as i32;
-        if wars > best_wars {
-            best_wars = wars;
-            best = Some(neighbor);
+    let enemies = MajorNationId::all()
+        .filter(|other| at_war(nation, other.nation(), diplomacy))
+        .fold(0_u32, |mask, other| mask | (1 << other.get()));
+    let mut present = vec![0_u32; ocean.zones.len()];
+    for (owner, location, ..) in ships {
+        if let Some(mask) = present.get_mut(usize::from(location.0.get())) {
+            *mask |= 1 << owner.0.get();
         }
     }
-    best
+    base_zone(zone, ocean)
+        .primary_neighbors
+        .iter()
+        .rev()
+        .copied()
+        .filter(|id| match &ocean.zones[usize::from(id.get())] {
+            ZoneKind::PortZone(port) => {
+                map[port.port_tile].owner_nation == Some(TileOwnerTag::from_nation(nation))
+            }
+            ZoneKind::Zone(_) => true,
+        })
+        .max_by_key(|id| (present[usize::from(id.get())] & enemies).count_ones())
 }
 
 fn is_port_zone(zone: OceanZoneId, ocean: &Ocean) -> bool {
@@ -202,13 +202,6 @@ fn is_port_zone(zone: OceanZoneId, ocean: &Ocean) -> bool {
         ocean.zones.get(usize::from(zone.get())),
         Some(ZoneKind::PortZone(_))
     )
-}
-
-fn port_owned_by(zone: OceanZoneId, nation: NationId, map: &MapMgr, ocean: &Ocean) -> bool {
-    let Some(ZoneKind::PortZone(port)) = ocean.zones.get(usize::from(zone.get())) else {
-        return false;
-    };
-    map[port.port_tile].owner_nation == Some(TileOwnerTag::from_nation(nation))
 }
 
 fn base_zone(zone: OceanZoneId, ocean: &Ocean) -> &Zone {

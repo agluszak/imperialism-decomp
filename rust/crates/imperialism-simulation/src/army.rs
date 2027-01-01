@@ -6,38 +6,11 @@ pub use commands::{
     AdjustAvailability, ArmyAvailabilityChange, DismissMarked, RenameUnit, ToggleReady, UpgradeUnit,
 };
 use imperialism_model::{
-    ArmyAssignment, CycleOrder, Experience, MilitaryOrder, MilitaryUnitId, MilitaryUnitKind,
-    MilitaryUnitRecord, Owner, Seniority, ShipType, StationedIn, Strength, TaskForceOrder,
-    insert_unit,
+    ArmyAssignment, CountryStatus, CycleOrder, Experience, MilitaryUnitId, MilitaryUnitKind,
+    MilitaryUnitRecord, NationId, Owner, Seniority, ShipType, StationedIn, Strength,
+    TaskForceOrder, insert_unit,
 };
-use std::cmp::Reverse;
 use std::collections::HashMap;
-
-/// The units in the provinces and what they were told to do.
-pub type ArmyOrders<'w, 's> = Query<
-    'w,
-    's,
-    (
-        &'static Seniority,
-        &'static Owner,
-        &'static MilitaryUnitKind,
-        &'static StationedIn,
-        &'static mut MilitaryOrder,
-    ),
->;
-
-/// The same facts for rules that give no orders.
-pub type StandingOrders<'w, 's> = Query<
-    'w,
-    's,
-    (
-        &'static Seniority,
-        &'static Owner,
-        &'static MilitaryUnitKind,
-        &'static StationedIn,
-        &'static MilitaryOrder,
-    ),
->;
 
 /// What a unit counts for in a fight, and where.
 pub type FightingUnit<'a> = (
@@ -103,15 +76,12 @@ pub type StationedUnits<'w, 's> = Query<
     ),
 >;
 
-/// The units of a province as retail links them: by category, newest first.
-pub(crate) fn garrison_chain(province: Entity, units: &StationedUnits) -> Vec<Entity> {
-    let mut chain: Vec<_> = units
-        .iter()
-        .filter(|(.., stationed)| stationed.0 == province)
-        .map(|(unit, &seniority, kind, _)| (kind.tactical_category(), Reverse(seniority), unit))
-        .collect();
-    chain.sort_unstable();
-    chain.into_iter().map(|(.., unit)| unit).collect()
+/// A colony's armies answer to its master. Protectorates keep command.
+pub(crate) fn controller(owner: NationId, status: Option<&CountryStatus>) -> NationId {
+    match status {
+        Some(CountryStatus::ColonyOf(master)) => *master,
+        _ => owner,
+    }
 }
 
 /// The entities of units that a save or a paused battle names.
@@ -121,26 +91,43 @@ pub(crate) fn units_by_id(
     units.iter().map(|(unit, &id)| (id, unit)).collect()
 }
 
-/// Take units off the assignments they are on, keeping the order of the others.
-pub(crate) fn release_from_army_missions(
-    units: &[Entity],
-    missions: &mut Query<&mut ArmyAssignment>,
-) {
-    for mut army in missions {
-        if units.iter().any(|unit| army.units.contains(unit)) {
-            army.units.retain(|unit| !units.contains(unit));
+/// Casualties and detached troops leave their assignments together. Detached
+/// units remain available to battle reports until FinishArmyMoves.
+#[derive(Event, Default)]
+pub(crate) struct ArmyLosses {
+    pub disbanded: Vec<Entity>,
+    pub detached: Vec<Entity>,
+}
+
+impl ArmyLosses {
+    pub(crate) fn disband(units: Vec<Entity>) -> Self {
+        Self {
+            disbanded: units,
+            ..Self::default()
         }
     }
 }
 
-/// Casualties, detached troops and eliminated armies leave their missions too.
-pub(crate) fn disband(
-    units: &[Entity],
-    missions: &mut Query<&mut ArmyAssignment>,
-    commands: &mut Commands,
+fn apply_losses(
+    losses: On<ArmyLosses>,
+    mut missions: Query<&mut ArmyAssignment>,
+    mut commands: Commands,
 ) {
-    release_from_army_missions(units, missions);
-    for &unit in units {
+    if losses.disbanded.is_empty() && losses.detached.is_empty() {
+        return;
+    }
+    let lost: bevy_ecs::entity::EntityHashSet = losses
+        .disbanded
+        .iter()
+        .chain(&losses.detached)
+        .copied()
+        .collect();
+    for mut army in &mut missions {
+        if army.units.iter().any(|unit| lost.contains(unit)) {
+            army.units.retain(|unit| !lost.contains(unit));
+        }
+    }
+    for &unit in &losses.disbanded {
         commands.entity(unit).despawn();
     }
 }

@@ -5,7 +5,6 @@ use crate::ui::generated;
 use crate::ui::hover_help::HoverHelpText;
 use crate::ui::retail::SceneParts;
 use crate::ui::retail::resources::SHIP_ROSTER_ATLAS;
-use crate::ui::strategic_map::map_interaction::{order_from_map, show_next_centered};
 use bevy::text::FontSource;
 use imperialism_formats::resolve_retail_text_style;
 
@@ -127,16 +126,7 @@ fn label(assets: &RetailTextAssets, text: String, style: RetailTextStylePreset) 
 const ARMY_NAME: RetailTextStylePreset = RetailTextStylePreset::explicit(0, 0, 12, -2);
 const SHIP_NAME: RetailTextStylePreset = RetailTextStylePreset::explicit(2, 0, 12, -2);
 
-pub(super) fn bind_army_roster(In(root): In<Entity>, world: &mut World) {
-    let model = world
-        .run_system_cached(army_roster_model)
-        .expect("a game is running");
-    world
-        .run_system_cached_with(show_army_roster, (root, model))
-        .expect("the roster scene is bound");
-}
-
-fn show_army_roster(
+pub(super) fn bind_army_roster(
     In((root, model)): In<(Entity, ArmyRosterModel)>,
     mut commands: Commands,
     scenes: SceneParts<generated::Mapview3500>,
@@ -151,14 +141,11 @@ fn show_army_roster(
         let province = row.province;
         let parent = roster.spawn_row_container(&mut commands);
         commands.entity(parent).insert(Button).observe(
-            move |_: On<DialogChoice>, mut commands: Commands| {
-                order_from_map(
-                    &mut commands,
-                    move |from, world| {
-                        Some(imperialism_simulation::select_army(from, province, world))
-                    },
-                    show_next_centered,
-                );
+            move |_: On<DialogChoice>, selection: Single<&MapSelection>, mut commands: Commands| {
+                commands.trigger(SelectArmy {
+                    from: selection.0,
+                    province,
+                });
             },
         );
         bind_dialog_choice(&mut commands, parent, root);
@@ -191,17 +178,8 @@ fn show_army_roster(
     roster.bind(&mut commands, root, scene, &assets);
 }
 
-pub(super) fn bind_navy_roster(In((root, kind)): In<(Entity, NavyRosterKind)>, world: &mut World) {
-    let rows = world
-        .run_system_cached_with(navy_roster_rows, kind)
-        .expect("a game is running");
-    world
-        .run_system_cached_with(show_navy_roster, (root, kind, rows))
-        .expect("the roster scene is bound");
-}
-
-fn show_navy_roster(
-    In((root, kind, rows)): In<(Entity, NavyRosterKind, Vec<NavyRosterRow>)>,
+pub(super) fn bind_navy_roster(
+    In((root, model)): In<(Entity, NavyRosterModel)>,
     mut commands: Commands,
     scenes: SceneParts<generated::Mapview3500>,
     mut assets: RetailUiAssets,
@@ -211,6 +189,7 @@ fn show_navy_roster(
 ) {
     let scene = scenes.of(root);
 
+    let NavyRosterModel { kind, ships } = model;
     let layout = match kind {
         NavyRosterKind::Nation => MINI_ROSTER_LAYOUT,
         NavyRosterKind::TaskForce(_) => GARRISON_LAYOUT,
@@ -220,7 +199,7 @@ fn show_navy_roster(
         spawn_roster_title(&mut commands, scene.dlog, &assets, 0x2746, 0xc);
     }
     let width = widths(&assets, &fonts, SHIP_NAME);
-    for row in rows {
+    for row in ships {
         let parent = roster.spawn_row_container(&mut commands);
         let max = ship_capabilities(row.ship_type).stock_capacity;
         let strength = row.strength;
@@ -248,29 +227,6 @@ fn show_navy_roster(
     roster.bind(&mut commands, root, scene, &assets);
 }
 
-fn show_roster_ship(
-    In((next, marker)): In<(StrategicSelection, Option<TileId>)>,
-    mut map: MapInteraction,
-    turn: Res<TurnState>,
-    map_state: Res<MapMgr>,
-    ocean: Res<Ocean>,
-    nations: Res<NationEntities>,
-    homes: Query<&HomeTile>,
-    civilians: Query<&CivilianLocation>,
-    zones: Query<&SeaZone, With<TaskForceId>>,
-) {
-    if next == StrategicSelection::None {
-        map.show(next, &map_state);
-        if let Some(tile) = marker {
-            map.center_on(tile, &map_state);
-        }
-    } else {
-        map.show_centered(
-            next, &turn, &map_state, &ocean, &nations, &homes, &civilians, &zones,
-        );
-    }
-}
-
 fn bind_mini_ship(
     commands: &mut Commands,
     root: Entity,
@@ -283,16 +239,13 @@ fn bind_mini_ship(
 ) {
     let ship = row.ship;
     commands.entity(parent).insert(Button).observe(
-        move |_: On<DialogChoice>, mut commands: Commands| {
+        move |_: On<DialogChoice>, selection: Single<&MapSelection>, mut commands: Commands| {
             // The order badge is a snapshot. A ship can leave its force while
             // this book is open, so resolve its current orders on activation.
-            order_from_map(
-                &mut commands,
-                move |from, world| {
-                    imperialism_simulation::select_roster_ship(from, ship, world).ok()
-                },
-                show_roster_ship,
-            );
+            commands.trigger(SelectRosterShip {
+                from: selection.0,
+                ship,
+            });
         },
     );
     bind_dialog_choice(commands, parent, root);
@@ -434,6 +387,13 @@ mod tests {
 
     use bevy::text::EditableText;
 
+    fn roster_app() -> anyhow::Result<App> {
+        let mut app = test_support::retail_app(AppState::StrategicMap)?;
+        super::super::register(&mut app);
+        crate::ui::strategic_map::map_interaction::register(&mut app);
+        Ok(app)
+    }
+
     fn activate(app: &mut App, entity: Entity) {
         app.world_mut().trigger(Activate { entity });
         app.world_mut().flush();
@@ -495,12 +455,14 @@ mod tests {
         let ship = test_support::ship(ship, app.world());
         let index = app
             .world_mut()
-            .run_system_cached_with(navy_roster_rows, NavyRosterKind::Nation)
+            .run_system_cached_with(navy_roster_model, NavyRosterKind::Nation)
             .unwrap()
+            .ships
             .iter()
             .position(|row| row.ship == ship)
             .unwrap();
-        spawn_navy_roster(&mut app.world_mut().commands(), NavyRosterKind::Nation);
+        app.world_mut()
+            .trigger(OpenNavyRoster(NavyRosterKind::Nation));
         app.world_mut().flush();
         app.update();
         let world = app.world_mut();
@@ -514,14 +476,18 @@ mod tests {
         let (parts, force, ship) = fleet();
         let game = parts.with_loaded_stacks();
         let zone = game.navy[ship].location;
-        let mut app = test_support::retail_app(AppState::StrategicMap)?;
+        let mut app = roster_app()?;
         insert_game_session_world(app.world_mut(), game);
         let map_root = app.world_mut().spawn(MapSelection::default()).id();
         for cancel_before_activation in [false, true] {
             let entity = open_national_book_at(&mut app, ship);
             if cancel_before_activation {
                 let force = test_support::task_force(force, app.world());
-                cancel_task_force(force, app.world_mut());
+                app.world_mut().trigger(RecallFleet {
+                    from: StrategicSelection::None,
+                    force,
+                });
+                app.world_mut().flush();
             }
             activate(&mut app, entity);
             let selection = app.world().get::<MapSelection>(map_root).unwrap().0;
@@ -564,12 +530,11 @@ mod tests {
         let mut frigate = parts.navy[ship].clone();
         frigate.name = "Loose ship".into();
         parts.navy.insert_ship(loose, frigate);
-        let mut app = test_support::retail_app(AppState::StrategicMap)?;
+        let mut app = roster_app()?;
         let game = parts.with_loaded_stacks();
         let queued = game.navy[force].clone();
         insert_game_session_world(app.world_mut(), game);
         let map_root = app.world_mut().spawn(MapSelection::default()).id();
-        super::super::register(&mut app);
         app.update();
 
         // Selecting another ship in the same zone must leave the patrol intact.
@@ -612,15 +577,12 @@ mod tests {
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn navy_roster_toggles_the_live_ship_without_resetting_the_second_page() -> anyhow::Result<()> {
         let (parts, force, ship) = fleet();
-        let mut app = test_support::retail_app(AppState::StrategicMap)?;
+        let mut app = roster_app()?;
         insert_game_session_world(app.world_mut(), parts.with_loaded_stacks());
-        super::super::register(&mut app);
         app.update();
         let force_entity = test_support::task_force(force, app.world());
-        spawn_navy_roster(
-            &mut app.world_mut().commands(),
-            NavyRosterKind::TaskForce(force_entity),
-        );
+        app.world_mut()
+            .trigger(OpenNavyRoster(NavyRosterKind::TaskForce(force_entity)));
         app.world_mut().flush();
         app.update();
         let [root, panel, next] = roster_controls(app.world_mut());
@@ -781,11 +743,10 @@ mod tests {
         parts.unit_ids = UnitIdAllocator::from_retail(next + 35);
         parts.technology.military_unit_ability_active_by_nation[major]
             [MilitaryUnitKind::MechanizedInfantry] = true;
-        let mut app = test_support::retail_app(AppState::StrategicMap)?;
+        let mut app = roster_app()?;
         insert_game_session_world(app.world_mut(), parts.with_loaded_stacks());
-        super::super::register(&mut app);
         app.update();
-        spawn_army_roster(&mut app.world_mut().commands());
+        app.world_mut().trigger(OpenArmyRoster);
         app.world_mut().flush();
         app.update();
         let world = app.world_mut();

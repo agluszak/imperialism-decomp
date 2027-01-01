@@ -366,6 +366,56 @@ answer and skips planning, payments and the opening music request.
    use the same normalized population totals for the ballot, the newspaper
    and the status charts. Only the ballot draws for thresholds and ties.
 
+### Naval execution
+
+[CarryOutOrders](../../decomp/src/game/navy/TNavyMgr.cpp#L616) interleaves
+four encounter passes with two kinds of movement. The turn schedule runs
+patrols against blockades, blockades against sailing ships, sailing, shared
+zone contacts, sailing ships against marines, then landings and repairs.
+Only then can merchant traffic use the surviving escorts. Clear transient
+orders and rebuild fleet markers last.
+
+- Index defenders by zone in force order. A sailing force can meet a
+  blockade at either end of its route, once if both ends coincide. Test
+  established war from the defender's side. Stop a defeated attacker
+  immediately. A suspended encounter keeps its original force IDs and
+  the next pair of indices until that pass finishes.
+- [Strategic combat](../../decomp/src/game/navy/TNavyMgr.cpp#L1622)
+  computes both volleys before inflicting either loss. Borrow each fleet's
+  members in toolbar order and update the surviving ships and flagship
+  after each exchange. Despawning casualties at the pass boundary also
+  clears their mission links and releases their admirals.
+- [Convoys](../../decomp/src/game/navy/TNavyMgr.cpp#L995) visit home ports
+  before foreign ports in nation, commodity and deal order. A refund or
+  loss can cancel the other entry before its turn. Read its amount again.
+  [Roll for every healthy escort](../../decomp/src/game/navy/TNavyMgr.cpp#L815)
+  before testing the raiders in reverse fleet order. A raider that fights
+  the escort has used its chance at that convoy.
+
+### Strategic map and player orders
+
+[NormalClick](../../decomp/src/game/ui_widgets/TWorldView.cpp#L507) gives
+the army overlay first refusal, then civilians outside their own tool,
+then the fleet markers. Hover and press use the same classification.
+A press checks the current entities again before issuing an order.
+The map owns the selection and observes the outcome.
+
+- [CycleSelection](../../decomp/src/game/map/TMapUberPicture.cpp#L355)
+  walks civilians, armies and fleets in order. Reset deferred orders
+  on re-entry. [Civilian selection](../../decomp/src/game/city_ui/TCivMgr.cpp#L48)
+  consumes the selected worker's completion once.
+- [March orders](../../decomp/src/game/military/TArmyMgr.cpp#L1279)
+  check the entire garrison and transport budget before moving anyone.
+  [Cancelling a march](../../decomp/src/game/military/TArmyMgr.cpp#L1372)
+  refunds distant domestic moves, redraws the remaining arrows in roster
+  order and reactivates the pending garrison.
+- [Fleet selection](../../decomp/src/game/navy/TOcean.cpp#L759) reuses the
+  temporary force. [MaxOut and DropShips](../../decomp/src/game/navy/TTaskForce.cpp#L549)
+  preserve toolbar ties and activate only available ships. Release
+  unselected ships and elect a flagship before committing the force.
+  [Recall](../../decomp/src/game/navy/TNavyMgr.cpp#L358) frees the newest
+  matching forces first and then clears reservations.
+
 ### Remaining work
 
 | Process | Design decision to verify against retail |

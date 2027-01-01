@@ -212,38 +212,28 @@ pub(super) fn bind_strategic_units(commands: &mut Commands, map: Entity) {
 }
 
 pub(super) fn sync_strategic_units(
+    In(projection): In<Option<UnitProjection>>,
     mut commands: Commands,
     turn: Res<TurnState>,
-    map: Res<MapMgr>,
-    ocean: Res<Ocean>,
     technology: Res<TechnologyState>,
-    provinces: Res<ProvinceEntities>,
-    forts: Query<&Fortification>,
-    armies: Query<(&MilitaryUnitKind, &StationedIn)>,
-    civilians: MapCivilians,
-    zones: Query<&SeaZone, With<TaskForceId>>,
-    camera: Res<StrategicView>,
-    selection: Option<Single<&MapSelection>>,
     mut assets: RetailUiAssets,
     mut sprites: ResMut<StrategicUnitSprites>,
     layers: Query<(Entity, Option<&Children>), With<StrategicUnitLayer>>,
     mut units: Query<(&ProjectedUnit, &mut Node)>,
 ) {
-    let selection = selection.map_or(StrategicSelection::None, |selection| selection.0);
     let atlas = fleet_atlas_picture_id(&turn, &technology);
     let fleet_changed = sprites.fleet_atlas_id != atlas;
     if fleet_changed {
         sprites.replace_fleet(&assets, atlas);
     }
     for (layer, children) in &layers {
-        let StrategicView::Detailed { origin } = *camera else {
+        let Some(projection) = &projection else {
             // CommitModeChange frees all animations, including their future RNG draws.
             if children.is_some() {
                 commands.entity(layer).despawn_children();
             }
             continue;
         };
-        let projection = UnitProjection::new(origin, selection, &turn, &map, &civilians);
         // Keep surviving children in TAnimator registration order. Identical
         // army badges can occupy multiple tiles, so match them FIFO as well.
         let mut existing = HashMap::<ProjectedUnit, Vec<Entity>>::with_capacity(
@@ -263,9 +253,7 @@ pub(super) fn sync_strategic_units(
         }
         // Only new sprites are appended, always in tile order. A hash table's
         // iteration order must never determine civilian animation RNG draws.
-        for (unit, position) in
-            projection.visible(&turn, &map, &provinces, &forts, &ocean, &armies, &zones)
-        {
+        for &(unit, position) in &projection.visible {
             if let Some(child) = existing.get_mut(&unit).and_then(Vec::pop) {
                 let (_, mut node) = units.get_mut(child).expect("live map sprite");
                 node.set_if_neq(unit.node(position));
@@ -282,9 +270,7 @@ pub(super) fn sync_strategic_units(
         }
         for (unit, children) in existing {
             for child in children {
-                if let Some(position) =
-                    projection.retained_animation_position(unit, &turn, &map, &civilians)
-                {
+                if let Some(&position) = projection.workers.get(&unit) {
                     let (_, mut node) = units.get_mut(child).expect("live worker");
                     node.set_if_neq(unit.node(position));
                 } else {
@@ -665,139 +651,135 @@ type MapCivilians<'w, 's> = Query<
     ),
 >;
 
-/// A short-lived view of a single map update. Resolve each stack once,
-/// including the one-tile margin where an existing worker can keep animating.
-struct UnitProjection {
-    map: DetailedMapProjection,
-    selection: StrategicSelection,
-    /// The civilian at the front of each tile, and whether it hides the stack.
-    civilians: HashMap<TileId, (ProjectedUnit, bool)>,
+/// New sprites must enter TAnimator in tile order. A worker just outside
+/// the viewport can keep its existing animation, but cannot start a new one.
+#[derive(Default)]
+pub(super) struct UnitProjection {
+    visible: Vec<(ProjectedUnit, IVec2)>,
+    workers: HashMap<ProjectedUnit, IVec2>,
 }
 
-impl UnitProjection {
-    fn new(
-        origin: TileId,
-        selection: StrategicSelection,
-        turn: &TurnState,
-        map_state: &MapMgr,
-        civilians: &MapCivilians,
-    ) -> Self {
-        let map = DetailedMapProjection::new(map_state.geometry(), origin);
-        let active = turn.active_nation;
-        let mut fronts = HashMap::new();
-        for (unit, owner, location, depth, &kind, order, registered) in civilians {
-            let Some(tile) = location.tile() else {
-                continue;
-            };
-            if map.animation_origin(tile).is_none() {
-                continue;
-            }
-            let priority = (owner.0 != active, depth);
-            let selected = selection.civilian() == Some(unit);
-            let projected = ProjectedUnit {
-                identity: StrategicUnitIdentity::Civilian(unit),
-                sprite: civilian_sprite(kind, order, owner.0, active, selected),
-            };
-            let front = (priority, (projected, registered.0));
-            fronts
-                .entry(tile)
-                .and_modify(|shown: &mut (_, _)| {
-                    if priority < shown.0 {
-                        *shown = front;
-                    }
-                })
-                .or_insert(front);
-        }
-        let civilians = fronts
-            .into_iter()
-            .map(|(tile, (_, front))| (tile, front))
-            .collect();
-        Self {
-            map,
-            selection,
-            civilians,
-        }
-    }
+pub(super) fn project_units(
+    camera: Res<StrategicView>,
+    selection: Option<Single<&MapSelection>>,
+    turn: Res<TurnState>,
+    map: Res<MapMgr>,
+    ocean: Res<Ocean>,
+    zones: Query<&SeaZone, With<TaskForceId>>,
+    civilians: MapCivilians,
+    provinces: Res<ProvinceEntities>,
+    forts: Query<&Fortification>,
+    armies: Query<(&MilitaryUnitKind, &StationedIn)>,
+) -> Option<UnitProjection> {
+    let StrategicView::Detailed { origin } = *camera else {
+        return None;
+    };
+    let view = DetailedMapProjection::new(map.geometry(), origin);
+    let selection = selection.map_or(StrategicSelection::None, |selection| selection.0);
+    let navy_tile = selection.navy().and_then(|focus| {
+        let zone = focus.zone(|id| zones.get(id).ok().map(|zone| zone.0))?;
+        ocean.zones.get(usize::from(zone.get()))?.zone().active_tile
+    });
 
-    fn visible<'s>(
-        &'s self,
-        turn: &'s TurnState,
-        map: &'s MapMgr,
-        provinces: &'s ProvinceEntities,
-        forts: &'s Query<&Fortification>,
-        ocean: &'s Ocean,
-        armies: &'s Query<(&MilitaryUnitKind, &StationedIn)>,
-        zones: &'s Query<&SeaZone, With<TaskForceId>>,
-    ) -> impl Iterator<Item = (ProjectedUnit, IVec2)> + 's {
-        let selected_navy_tile = self.selection.navy().and_then(|focus| {
-            let zone = focus.zone(zones)?;
-            ocean.zones.get(usize::from(zone.get()))?.zone().active_tile
-        });
-        let mut badges = None;
-        self.map.visible_tiles().flat_map(move |projected| {
-            let tile = projected.tile;
-            [
-                army_badge_on_tile(
-                    tile,
-                    self.selection.army(),
-                    &mut badges,
-                    map,
-                    provinces,
-                    forts,
-                    armies,
-                ),
-                naval_marker_on_tile(tile, selected_navy_tile, map),
-                self.civilian_on_tile(tile, turn, map),
-            ]
-            .into_iter()
-            .flatten()
-            .map(move |unit| (unit, projected.origin))
-        })
-    }
-
-    fn civilian_on_tile(
-        &self,
-        tile: TileId,
-        turn: &TurnState,
-        map: &MapMgr,
-    ) -> Option<ProjectedUnit> {
-        let &(unit, registered) = self.civilians.get(&tile)?;
-        let terrain = &map[tile];
-        // A registered unit at the front hides the rest of the stack.
-        if registered
-            || terrain.terrain == TerrainKind::Water
-            || !civilian_tile_is_visible(terrain.owner_nation, turn.active_nation)
-        {
-            return None;
-        }
-        Some(unit)
-    }
-
-    fn retained_animation_position(
-        &self,
-        unit: ProjectedUnit,
-        turn: &TurnState,
-        map: &MapMgr,
-        civilians: &MapCivilians,
-    ) -> Option<IVec2> {
-        let StrategicUnitIdentity::Civilian(id) = unit.identity else {
-            return None;
+    let active = turn.active_nation;
+    let mut fronts = HashMap::new();
+    for worker in &civilians {
+        let (_, owner, location, depth, ..) = worker;
+        let Some(tile) = location.tile() else {
+            continue;
         };
-        if !matches!(
-            unit.sprite,
+        let Some(position) = view.animation_origin(tile) else {
+            continue;
+        };
+        if map[tile].terrain == TerrainKind::Water
+            || !civilian_tile_is_visible(map[tile].owner_nation, active)
+        {
+            continue;
+        }
+        let priority = (owner.0 != active, depth.0);
+        let front = (priority, worker, position);
+        fronts
+            .entry(tile)
+            .and_modify(|shown: &mut (_, _, _)| {
+                if priority < shown.0 {
+                    *shown = front;
+                }
+            })
+            .or_insert(front);
+    }
+    let mut projection = UnitProjection::default();
+    let mut workers = HashMap::new();
+    for (tile, (_, worker, position)) in fronts {
+        let (unit, owner, _, _, &kind, order, registered) = worker;
+        // A registered civilian at the front hides the rest of the stack.
+        if registered.0 {
+            continue;
+        }
+        let sprite = civilian_sprite(
+            kind,
+            order,
+            owner.0,
+            active,
+            selection.civilian() == Some(unit),
+        );
+        let projected = ProjectedUnit {
+            identity: StrategicUnitIdentity::Civilian(unit),
+            sprite,
+        };
+        workers.insert(tile, projected);
+        if matches!(
+            sprite,
             StrategicUnitSprite::Civilian {
                 pose: CivilianPose::Animated,
                 ..
             }
         ) {
-            return None;
+            projection.workers.insert(projected, position);
         }
-        let tile = civilians.get(id).ok()?.2.tile()?;
-        if self.civilian_on_tile(tile, turn, map)? != unit {
-            return None;
-        }
-        self.map.animation_origin(tile)
     }
+
+    // Only count armies when a badge is visible. Garrison fillers produce
+    // a zero badge, distinct from an empty province with no badge at all.
+    let mut counts = None;
+    for projected in view.visible_tiles() {
+        let tile = projected.tile;
+        let terrain = map[tile];
+        if terrain.gate != 0
+            && terrain
+                .flags
+                .intersects(TileFlags::BASE_TRANSPORT | TileFlags::RECRUITMENT_RESERVED)
+            && let Some(province) = terrain.province
+        {
+            let counts = counts.get_or_insert_with(|| {
+                let mut counts = HashMap::<Entity, u16>::new();
+                for (&kind, station) in &armies {
+                    *counts.entry(station.0).or_default() += u16::from(!garrison_filler(kind));
+                }
+                counts
+            });
+            let id = provinces[province];
+            if let Some(&displayed) = counts.get(&id) {
+                let unit = ProjectedUnit {
+                    identity: StrategicUnitIdentity::Army(province),
+                    sprite: StrategicUnitSprite::Army {
+                        bucket: army_count_bucket(displayed),
+                        owner_slot: owner_flag_slot(terrain.owner_nation),
+                        fort_level: forts.get(id).unwrap().0.retail() as u8,
+                        order_marker: u8::try_from(terrain.per_tile_visited).unwrap_or(0),
+                        selected: selection.army() == Some(province),
+                    },
+                };
+                projection.visible.push((unit, projected.origin));
+            }
+        }
+        if let Some(marker) = naval_marker_on_tile(tile, navy_tile, &map) {
+            projection.visible.push((marker, projected.origin));
+        }
+        if let Some(&civilian) = workers.get(&tile) {
+            projection.visible.push((civilian, projected.origin));
+        }
+    }
+    Some(projection)
 }
 
 #[derive(Component, Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -818,46 +800,6 @@ impl ProjectedUnit {
         let size = TILE_SIZE + 2 * margin;
         absolute_node(position.x - margin, position.y - margin, size, size)
     }
-}
-
-fn army_badge_on_tile(
-    tile: TileId,
-    selected: Option<ProvinceId>,
-    badges: &mut Option<HashMap<Entity, u16>>,
-    map: &MapMgr,
-    provinces: &ProvinceEntities,
-    forts: &Query<&Fortification>,
-    armies: &Query<(&MilitaryUnitKind, &StationedIn)>,
-) -> Option<ProjectedUnit> {
-    let tile_state = map[tile];
-    if tile_state.gate == 0
-        || !tile_state
-            .flags
-            .intersects(TileFlags::BASE_TRANSPORT | TileFlags::RECRUITMENT_RESERVED)
-    {
-        return None;
-    }
-    let province = tile_state.province?;
-    // A sea-only viewport never needs army counts. Distinguish an empty
-    // province from one containing only garrison fillers (badge zero).
-    let badges = badges.get_or_insert_with(|| {
-        let mut counts = HashMap::new();
-        for (&kind, station) in armies {
-            *counts.entry(station.0).or_default() += u16::from(!garrison_filler(kind));
-        }
-        counts
-    });
-    let &displayed = badges.get(&provinces[province])?;
-    Some(ProjectedUnit {
-        identity: StrategicUnitIdentity::Army(province),
-        sprite: StrategicUnitSprite::Army {
-            bucket: army_count_bucket(displayed),
-            owner_slot: owner_flag_slot(tile_state.owner_nation),
-            fort_level: provinces.read(province, forts).0.retail() as u8,
-            order_marker: u8::try_from(tile_state.per_tile_visited).unwrap_or(0),
-            selected: selected == Some(province),
-        },
-    })
 }
 
 impl StrategicUnitSprite {
@@ -983,6 +925,7 @@ mod tests {
         beginning_map_view_origin, beginning_of_game_parts_with, beginning_of_game_with,
         strategic_map_beginning_context,
     };
+    use bevy::ecs::system::RunSystemOnce;
 
     fn fixture_state() -> GameSnapshot {
         beginning_of_game_with(strategic_map_beginning_context())
@@ -1005,43 +948,41 @@ mod tests {
         (id, state)
     }
 
+    fn project(origin: TileId, selection: StrategicSelection, world: &mut World) -> UnitProjection {
+        world.insert_resource(StrategicView::Detailed { origin });
+        let root = world.spawn(MapSelection(selection)).id();
+        let projection = world.run_system_once(project_units).unwrap().unwrap();
+        world.despawn(root);
+        projection
+    }
+
     fn visible_units(
         origin: TileId,
         selection: StrategicSelection,
         world: &mut World,
     ) -> Vec<(ProjectedUnit, IVec2)> {
-        world.access(
-            |turn: Res<TurnState>,
-             map: Res<MapMgr>,
-             ocean: Res<Ocean>,
-             provinces: Res<ProvinceEntities>,
-             forts: Query<&Fortification>,
-             armies: Query<(&MilitaryUnitKind, &StationedIn)>,
-             civilians: MapCivilians,
-             zones: Query<&SeaZone, With<TaskForceId>>| {
-                UnitProjection::new(origin, selection, &turn, &map, &civilians)
-                    .visible(&turn, &map, &provinces, &forts, &ocean, &armies, &zones)
-                    .collect()
-            },
-        )
+        project(origin, selection, world).visible
     }
 
     fn shown_civilian(origin: TileId, tile: TileId, world: &mut World) -> Option<ProjectedUnit> {
-        world.access(
-            |turn: Res<TurnState>, map: Res<MapMgr>, civilians: MapCivilians| {
-                UnitProjection::new(origin, StrategicSelection::None, &turn, &map, &civilians)
-                    .civilian_on_tile(tile, &turn, &map)
-            },
-        )
+        let view = DetailedMapProjection::new(world.resource::<MapMgr>().geometry(), origin);
+        let position = view.animation_origin(tile)?;
+        let units = project(origin, StrategicSelection::None, world);
+        units
+            .visible
+            .into_iter()
+            .chain(units.workers)
+            .find_map(|(unit, at)| {
+                (position == at && matches!(unit.identity, StrategicUnitIdentity::Civilian(_)))
+                    .then_some(unit)
+            })
     }
 
     fn retained(origin: TileId, unit: ProjectedUnit, world: &mut World) -> Option<IVec2> {
-        world.access(
-            |turn: Res<TurnState>, map: Res<MapMgr>, civilians: MapCivilians| {
-                UnitProjection::new(origin, StrategicSelection::None, &turn, &map, &civilians)
-                    .retained_animation_position(unit, &turn, &map, &civilians)
-            },
-        )
+        project(origin, StrategicSelection::None, world)
+            .workers
+            .get(&unit)
+            .copied()
     }
 
     #[test]
@@ -1639,9 +1580,9 @@ mod tests {
         assert_eq!(retained(outside, worker, world), None);
 
         // A same-tile move changes the stack independently of roster order.
-        world.access(|mut civilians: CivilianPlaces| {
-            activate_civilian_selection(back, &mut civilians)
-        });
+        world
+            .run_system_once(move |mut civilians: CivilianCycle| civilians.activate(back))
+            .unwrap();
         assert_eq!(retained(fringe, worker, world), None);
         assert_eq!(
             shown_civilian(fringe, tile, world).unwrap().identity,
@@ -1678,7 +1619,7 @@ mod tests {
         ui::insert_game_session_world(app.world_mut(), parts.with_loaded_stacks());
         app.init_resource::<StrategicUnitSprites>()
             .insert_resource(StrategicView::Detailed { origin })
-            .add_systems(Update, sync_strategic_units);
+            .add_systems(Update, project_units.pipe(sync_strategic_units));
         let layer = app.world_mut().spawn(StrategicUnitLayer).id();
         app.update();
         let badges = |world: &World| {
@@ -1773,8 +1714,7 @@ mod tests {
         let world = &mut parts.with_loaded_stacks().start();
         let [active_unit, foreign_head] =
             [active_unit.0, foreign_head.0].map(|unit| ui::test_support::civilian(unit, world));
-        let front = world.access(|civilians: StandingCivilians| front_civilian(tile, &civilians));
-        assert_eq!(front, Some(foreign_head));
+        assert_eq!(world.get::<StackDepth>(foreign_head).unwrap().0, 0);
         let selected = shown_civilian(tile, tile, world).unwrap();
         assert_eq!(
             selected.identity,
@@ -2198,11 +2138,12 @@ mod tests {
         let state = fixture_state();
         let world = &mut state.clone().start();
         let civilian_tile = world
-            .access(
-                |turn: Res<TurnState>, civilians: StandingCivilians, work: CurrentWork| {
-                    first_idle_civilian_tile(turn.active_nation, &civilians, &work)
-                },
-            )
+            .run_system_once(|turn: Res<TurnState>, civilians: CivilianCycle| {
+                civilians
+                    .first_idle(turn.active_nation)
+                    .map(|(_, tile)| tile)
+            })
+            .unwrap()
             .expect("opening save has an idle civilian");
         let civilian_origin = state.map.viewport_origin_centered_on(civilian_tile);
         assert!(

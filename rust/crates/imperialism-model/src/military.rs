@@ -279,7 +279,7 @@ impl NavalAggression {
 }
 
 #[derive(
-    bevy_ecs::prelude::Component, Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize,
+    bevy_ecs::prelude::Component, Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize,
 )]
 #[serde(tag = "kind", content = "target", rename_all = "snake_case")]
 pub enum TaskForceTarget {

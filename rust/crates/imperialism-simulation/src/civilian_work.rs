@@ -1,15 +1,16 @@
 use crate::ai_civilian::plan_civilian_orders;
 use crate::civilian_phase::{
-    apply_town_transport_links, can_build_port_at_tile, collect_land_resources,
-    resource_connection_map,
+    TransportPreview, apply_town_transport_links, can_build_port_at_tile, collect_land_resources,
 };
-use crate::civilians::{civilians_on_tile, dismiss_civilian, move_civilian_to, tile_of};
+use crate::civilians::dismiss_civilian;
 use crate::military_phase::eligible_great_power;
 use crate::ocean::ensure_port_zone_for_tile;
+use crate::order_cycle::{CycleSelection, MapCivilianReadOnly, MapCivilianReadOnlyItem};
+use crate::strategic_map::MapClickResolved;
 use crate::*;
 use bevy_ecs::prelude::*;
 use bevy_ecs::schedule::ScheduleConfigs;
-use bevy_ecs::system::ScheduleSystem;
+use bevy_ecs::system::{ScheduleSystem, SystemParam};
 use imperialism_model::*;
 
 /// What decides which of the developers on a tile may buy it.
@@ -103,147 +104,300 @@ pub(crate) const fn fort_cost(level: FortLevel) -> i32 {
     }
 }
 
-/// `TCivMgr::SetActiveCivilianSelection`: move the selected entry to the
-/// front of its tile stack without changing the order used to cycle units.
-pub fn activate_civilian_selection(civilian: Entity, civilians: &mut CivilianPlaces) {
-    if let Some(tile) = tile_of(civilian, &civilians.as_readonly()) {
-        move_civilian_to(civilian, tile, civilians);
-    }
+/// Shared between the map pointer, the work legend and purchase confirmation.
+#[derive(SystemParam)]
+pub struct CivilianTargets<'w, 's> {
+    pub map: Res<'w, MapMgr>,
+    technology: Res<'w, TechnologyState>,
+    diplomacy: Res<'w, DiplomacyState>,
+    provinces: Res<'w, ProvinceEntities>,
+    forts: Query<'w, 's, &'static Fortification>,
+    nations: Res<'w, NationEntities>,
+    statuses: Query<'w, 's, &'static CountryStatus>,
+    towns: Query<'w, 's, (&'static TownOf, &'static TownTile, &'static TownState)>,
 }
 
-/// Consume feedback only on an automatic cycle. Manual activation leaves
-/// the marker intact, as does a cycle while the unit is still working.
-pub(crate) fn take_civilian_completion(
-    civilian: Entity,
-    turn: &TurnState,
-    civilians: &mut Query<(&Owner, &CivilianWorkOrder, &mut FinishedWork)>,
-) -> Option<CivilianCompletion> {
-    let (owner, order, mut finished) = civilians.get_mut(civilian).ok()?;
-    if owner.0 != turn.active_nation || *order != CivilianWorkOrder::Idle {
-        return None;
-    }
-    finished.0?;
-    finished.0.take()
-}
-
-/// Without a selected civilian, TCivMgr uses CanBeOrdered. With a selection
-/// a different unit on the clicked tile must actually be idle.
-pub fn unselected_civilian_action(
-    tile: TileId,
-    turn: &TurnState,
-    map: &MapMgr,
-    civilians: &StandingCivilians,
-    work: &CurrentWork,
-) -> CivilianTileAction {
-    let Some(civilian) = front_civilian_of(turn.active_nation, tile, civilians) else {
-        return CivilianTileAction::None;
-    };
-    if !is_selectable(civilian, work) {
-        CivilianTileAction::ShowOrderReport(civilian)
-    } else if map[tile].flags.contains(TileFlags::CITY_MARKER) {
-        CivilianTileAction::None
-    } else {
-        CivilianTileAction::SelectUnit(civilian)
-    }
-}
-
-/// Whether a civilian waits for the player's orders.
-pub(crate) fn is_selectable(civilian: Entity, work: &CurrentWork) -> bool {
-    work.get(civilian)
-        .is_ok_and(|(_, order)| order.is_selectable())
-}
-
-/// `TCivMgr::ResolveCivilianTileOrderActionCode` for a selected civilian.
-pub fn civilian_tile_action(
-    unit: Entity,
-    tile: TileId,
-    map: &MapMgr,
-    provinces: &ProvinceEntities,
-    forts: &Query<&Fortification>,
-    technology: &TechnologyState,
-    diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
-    towns: &Query<&Towns>,
-    town_tiles: &Query<&TownTile>,
-    town_states: &Query<&TownState>,
-    civilians: &StandingCivilians,
-    work: &CurrentWork,
-) -> CivilianTileAction {
-    let (Ok((_, _, owner, &location, _)), Ok((&kind, _))) = (civilians.get(unit), work.get(unit))
-    else {
-        return CivilianTileAction::Blocked;
-    };
-    let Some(origin) = location.tile() else {
-        return CivilianTileAction::Blocked;
-    };
-    if bounded_seam_tile(map, tile) {
-        return CivilianTileAction::Blocked;
-    }
-    let occupant = front_civilian_of(owner.0, tile, civilians);
-    if let Some(clicked) = occupant
-        && clicked != unit
-    {
-        return if matches!(work.get(clicked), Ok((_, CivilianWorkOrder::Idle))) {
-            CivilianTileAction::SelectUnit(clicked)
-        } else {
-            CivilianTileAction::ShowOrderReport(clicked)
+impl CivilianTargets<'_, '_> {
+    /// Whether a civilian on `location` could do its kind of work on `tile`.
+    pub fn eligible(
+        &self,
+        owner: NationId,
+        kind: CivilianUnitKind,
+        location: CivilianLocation,
+        tile: TileId,
+    ) -> bool {
+        let (map, technology, diplomacy) = (&*self.map, &*self.technology, &*self.diplomacy);
+        let Some(nation) = MajorNationId::from_nation(owner) else {
+            return false;
         };
+        let state = &map[tile];
+        match kind {
+            CivilianUnitKind::Engineer => location.tile().is_some_and(|origin| {
+                if tile == origin {
+                    let access = technology.primary_civilian_distance_terrain(nation);
+                    return access.allows(state.terrain)
+                        && (state.region.is_none()
+                            || state.province.is_some_and(|province| {
+                                self.forts
+                                    .get(self.provinces[province])
+                                    .expect("province has fortifications")
+                                    .0
+                                    < FortLevel::Three
+                            }));
+                }
+                rail_construction_target(origin, nation, tile, map, technology).is_ok()
+            }),
+            CivilianUnitKind::Prospector => {
+                state.terrain != TerrainKind::Water
+                    && civilian_order_compatible(nation, tile, map, diplomacy)
+                    && (matches!(state.gate, 8 | 9)
+                        || (technology.researched(nation, Technology::OilDrilling)
+                            && matches!(state.gate, 10..=12)))
+                    && !state.development.resource_visible_to_majors[nation]
+            }
+            CivilianUnitKind::Developer => {
+                state.terrain != TerrainKind::Water
+                    && state
+                        .owner_nation
+                        .is_some_and(|owner| owner.get() >= MajorNationId::COUNT)
+                    && civilian_order_compatible(nation, tile, map, diplomacy)
+                    && state.secondary_owner_nation.is_none()
+                    && civilian_gate_qualifies(state.gate)
+                    && state.edge_resources.into_iter().flatten().any(|resource| {
+                        matches!(
+                            resource,
+                            ResourceKind::Cotton | ResourceKind::Wool | ResourceKind::Timber
+                        ) || (state.development.resource_visible_to_majors[nation]
+                            && matches!(
+                                resource,
+                                ResourceKind::Coal
+                                    | ResourceKind::Iron
+                                    | ResourceKind::Gems
+                                    | ResourceKind::Gold
+                            ))
+                            || (resource == ResourceKind::Oil
+                                && technology.researched(nation, Technology::OilDrilling)
+                                && state.development.resource_visible_to_majors[nation])
+                    })
+            }
+            CivilianUnitKind::Miner | CivilianUnitKind::Driller => {
+                civilian_owned_by(nation, tile, map)
+                    && state
+                        .development
+                        .resource_visible_to_majors
+                        .iter()
+                        .any(|&visible| visible)
+                    && max_resource_capability_for_order(tile, kind, nation, map, technology)
+                        > i16::from(state.development.extractive.get())
+            }
+            CivilianUnitKind::Fisherman => self.fishing_target_eligible(nation, tile),
+            CivilianUnitKind::Farmer | CivilianUnitKind::Forester | CivilianUnitKind::Rancher => {
+                civilian_owned_by(nation, tile, map)
+                    && civilian_gate_qualifies(state.gate)
+                    && state.edge_resources.into_iter().flatten().any(|resource| {
+                        surface_specialist(resource) == Some(kind)
+                            && (civilian_resource_always_qualifies(resource)
+                                || map[tile].owner_nation
+                                    == Some(TileOwnerTag::from_nation(nation.nation())))
+                    })
+                    && max_resource_capability_for_order(tile, kind, nation, map, technology)
+                        > i16::from(state.development.surface.get())
+            }
+        }
     }
-    if !is_civilian_target_eligible(
-        owner.0,
-        kind,
-        location,
-        tile,
-        map,
-        provinces,
-        forts,
-        technology,
-        diplomacy,
-        nations,
-        towns,
-        town_tiles,
-        town_states,
-    ) {
-        if let Some(clicked) = occupant {
-            return if is_selectable(clicked, work) {
+
+    fn fishing_target_eligible(&self, nation: MajorNationId, tile: TileId) -> bool {
+        let (map, technology) = (&*self.map, &*self.technology);
+        map[tile].terrain == TerrainKind::Water
+            && self.towns.iter().any(|(owner, &TownTile(town), state)| {
+                Some(owner.0) == self.nations.nation(nation)
+                    && state.enabled != 0
+                    && map[tile].region == map[town].region
+                    && map.geometry().neighbors(town).contains(&Some(tile))
+            })
+            && i16::from(
+                technology.university_by_nation[nation].requirement_levels[ResourceKind::Fish]
+                    .retail(),
+            ) > i16::from(map[tile].development.extractive.get()) * 16
+                + i16::from(map[tile].development.surface.get())
+    }
+
+    fn can_assign(
+        &self,
+        nation: NationId,
+        kind: CivilianUnitKind,
+        location: CivilianLocation,
+        tile: TileId,
+    ) -> bool {
+        let map = &self.map;
+        if location.tile() == Some(tile)
+            || map[tile].gate == 0
+            || (map[tile].flags.contains(TileFlags::BASE_TRANSPORT)
+                && kind != CivilianUnitKind::Engineer)
+        {
+            return false;
+        }
+        let Some(owner) = map[tile].owner_nation.and_then(TileOwnerTag::nation) else {
+            return false;
+        };
+        if MajorNationId::from_nation(owner).is_some() {
+            return owner == nation;
+        }
+        kind != CivilianUnitKind::Engineer
+            && (self.diplomacy.mission_levels[nation][owner] == DiplomaticMissionLevel::Embassy
+                || self.nations.get(owner, &self.statuses).copied()
+                    == Some(CountryStatus::ColonyOf(nation)))
+    }
+}
+
+impl MapCivilianReadOnlyItem<'_, '_> {
+    fn engineer(&self) -> Option<(TileId, MajorNationId)> {
+        if *self.kind != CivilianUnitKind::Engineer || !self.work.is_selectable() {
+            return None;
+        }
+        Some((
+            self.location.tile()?,
+            MajorNationId::from_nation(self.owner.0)?,
+        ))
+    }
+}
+
+#[derive(SystemParam)]
+pub struct CivilianCursor<'w, 's> {
+    units: Query<'w, 's, MapCivilianReadOnly>,
+}
+
+impl CivilianCursor<'_, '_> {
+    /// DimByEngineering tests the bounded hex area, even on a wrapping map.
+    pub fn rail_destinations(
+        &self,
+        unit: Entity,
+        targets: &CivilianTargets,
+    ) -> [Option<TileId>; 6] {
+        let Some((origin, nation)) = self
+            .units
+            .get(unit)
+            .ok()
+            .and_then(|worker| worker.engineer())
+        else {
+            return [None; 6];
+        };
+        MapGeometry::new(MapTopology::Bounded)
+            .neighbors(origin)
+            .map(|neighbor| {
+                neighbor.filter(|&tile| {
+                    rail_construction_target(
+                        origin,
+                        nation,
+                        tile,
+                        &targets.map,
+                        &targets.technology,
+                    )
+                    .is_ok()
+                })
+            })
+    }
+
+    pub(crate) fn present(&self, tile: TileId) -> bool {
+        self.units
+            .iter()
+            .any(|unit| unit.location.tile() == Some(tile))
+    }
+
+    fn front(&self, nation: NationId, tile: TileId) -> Option<(Entity, &CivilianWorkOrder)> {
+        self.units
+            .iter()
+            .filter(|unit| unit.owner.0 == nation && unit.location.tile() == Some(tile))
+            .min_by_key(|unit| *unit.depth)
+            .map(|unit| (unit.id, unit.work))
+    }
+
+    /// Without a selection CanBeOrdered suffices. With one the other unit
+    /// on the clicked tile must actually be idle.
+    pub(crate) fn unselected(
+        &self,
+        nation: NationId,
+        tile: TileId,
+        map: &MapMgr,
+    ) -> CivilianTileAction {
+        let Some((unit, work)) = self.front(nation, tile) else {
+            return CivilianTileAction::None;
+        };
+        if !work.is_selectable() {
+            CivilianTileAction::ShowOrderReport(unit)
+        } else if map[tile].flags.contains(TileFlags::CITY_MARKER) {
+            CivilianTileAction::None
+        } else {
+            CivilianTileAction::SelectUnit(unit)
+        }
+    }
+
+    /// `TCivMgr::ResolveCivilianTileOrderActionCode` for a selected civilian.
+    pub fn action(
+        &self,
+        unit: Entity,
+        tile: TileId,
+        targets: &CivilianTargets,
+    ) -> CivilianTileAction {
+        let Ok(worker) = self.units.get(unit) else {
+            return CivilianTileAction::Blocked;
+        };
+        let (owner, location, kind) = (worker.owner, *worker.location, *worker.kind);
+        let Some(origin) = location.tile() else {
+            return CivilianTileAction::Blocked;
+        };
+        if bounded_seam_tile(&targets.map, tile) {
+            return CivilianTileAction::Blocked;
+        }
+        let occupant = self.front(owner.0, tile);
+        if let Some((clicked, order)) = occupant
+            && clicked != unit
+        {
+            return if *order == CivilianWorkOrder::Idle {
                 CivilianTileAction::SelectUnit(clicked)
             } else {
                 CivilianTileAction::ShowOrderReport(clicked)
             };
         }
-        return if can_assign_civilian_to_tile(
-            owner.0, kind, location, tile, map, diplomacy, nations, statuses,
-        ) {
-            CivilianTileAction::MoveUnit
-        } else {
-            CivilianTileAction::Blocked
-        };
-    }
-    match kind {
-        CivilianUnitKind::Engineer if tile == origin => CivilianTileAction::EngineerSameTile,
-        CivilianUnitKind::Engineer => {
-            match MapGeometry::new(MapTopology::Bounded).direction_to(origin, tile) {
-                Some(HexDirection::East | HexDirection::West) => {
-                    CivilianTileAction::EngineerDirection14
-                }
-                Some(HexDirection::NorthEast | HexDirection::SouthWest) => {
-                    CivilianTileAction::EngineerDirection03
-                }
-                Some(HexDirection::SouthEast | HexDirection::NorthWest) => {
-                    CivilianTileAction::EngineerDirection25
-                }
-                None => CivilianTileAction::Blocked,
+        if !targets.eligible(owner.0, kind, location, tile) {
+            if let Some((clicked, order)) = occupant {
+                return if order.is_selectable() {
+                    CivilianTileAction::SelectUnit(clicked)
+                } else {
+                    CivilianTileAction::ShowOrderReport(clicked)
+                };
             }
+            return if targets.can_assign(owner.0, kind, location, tile) {
+                CivilianTileAction::MoveUnit
+            } else {
+                CivilianTileAction::Blocked
+            };
         }
-        CivilianUnitKind::Prospector => CivilianTileAction::Prospect,
-        CivilianUnitKind::Developer => CivilianTileAction::PurchaseLand,
-        CivilianUnitKind::Miner
-        | CivilianUnitKind::Farmer
-        | CivilianUnitKind::Forester
-        | CivilianUnitKind::Rancher
-        | CivilianUnitKind::Fisherman
-        | CivilianUnitKind::Driller => CivilianTileAction::DevelopResource(kind),
+        match kind {
+            CivilianUnitKind::Engineer if tile == origin => CivilianTileAction::EngineerSameTile,
+            CivilianUnitKind::Engineer => {
+                match MapGeometry::new(MapTopology::Bounded).direction_to(origin, tile) {
+                    Some(HexDirection::East | HexDirection::West) => {
+                        CivilianTileAction::EngineerDirection14
+                    }
+                    Some(HexDirection::NorthEast | HexDirection::SouthWest) => {
+                        CivilianTileAction::EngineerDirection03
+                    }
+                    Some(HexDirection::SouthEast | HexDirection::NorthWest) => {
+                        CivilianTileAction::EngineerDirection25
+                    }
+                    None => CivilianTileAction::Blocked,
+                }
+            }
+            CivilianUnitKind::Prospector => CivilianTileAction::Prospect,
+            CivilianUnitKind::Developer => CivilianTileAction::PurchaseLand,
+            CivilianUnitKind::Miner
+            | CivilianUnitKind::Farmer
+            | CivilianUnitKind::Forester
+            | CivilianUnitKind::Rancher
+            | CivilianUnitKind::Fisherman
+            | CivilianUnitKind::Driller => CivilianTileAction::DevelopResource(kind),
+        }
     }
 }
 
@@ -256,110 +410,212 @@ pub(crate) fn order_of<'a>(
     order
 }
 
-/// Apply a previously classified order before the unit moves off the source tile.
-pub(crate) fn apply_civilian_order(
-    unit: Entity,
-    tile: TileId,
-    action: CivilianTileAction,
-    map: &mut MapMgr,
-    technology: &TechnologyState,
-    nations: &NationEntities,
-    treasuries: &mut Query<&mut Treasury>,
-    credits: &Query<&Credit>,
-    civilians: &mut CivilianPlaces,
-    work: &mut CivilianWork,
-    finished: &mut Query<&mut FinishedWork>,
-) -> Result<(), CivilianOrderRejection> {
-    let refused = CivilianOrderRejection::Blocked;
-    let (_, _, &owner, location, _) = civilians.get(unit).map_err(|_| refused)?;
-    let source = location.tile().ok_or(refused)?;
-    match action {
-        CivilianTileAction::Blocked
-        | CivilianTileAction::None
-        | CivilianTileAction::SelectUnit(_)
-        | CivilianTileAction::ShowOrderReport(_) => Err(CivilianOrderRejection::Blocked),
-        CivilianTileAction::MoveUnit => {
-            *order_of(unit, work) = CivilianWorkOrder::Redeploy { source, turns: 0 };
-            move_civilian_to(unit, tile, civilians);
-            Ok(())
-        }
-        CivilianTileAction::EngineerSameTile => {
-            Err(CivilianOrderRejection::ConstructionRequiresChoice)
-        }
-        CivilianTileAction::EngineerDirection14
-        | CivilianTileAction::EngineerDirection03
-        | CivilianTileAction::EngineerDirection25 => order_rail_construction(
-            unit, tile, map, technology, nations, treasuries, credits, civilians, work,
-        )
-        .map_err(|error| match error {
-            RailOrderRejection::InsufficientFunds => CivilianOrderRejection::InsufficientFunds,
-            RailOrderRejection::IneligibleUnit | RailOrderRejection::InvalidTarget => {
-                CivilianOrderRejection::Blocked
-            }
-        }),
-        CivilianTileAction::Prospect => {
-            move_civilian_to(unit, tile, civilians);
-            *order_of(unit, work) = CivilianWorkOrder::Prospect { source, turns: 1 };
-            Ok(())
-        }
-        CivilianTileAction::DevelopResource(kind) => {
-            let nation = MajorNationId::from_nation(owner.0)
-                .expect("civilian orders belong to major nations");
-            let extractive = matches!(kind, CivilianUnitKind::Miner | CivilianUnitKind::Driller);
-            let class = if extractive {
-                map[tile].development.extractive.get()
-            } else {
-                map[tile].development.surface.get()
-            };
-            let cost = match class {
-                0 => 100,
-                1 => 1_000,
-                _ => 5_000,
-            };
+pub(crate) fn register_orders(app: &mut bevy_app::App) {
+    app.add_observer(apply_civilian_order)
+        .add_observer(order_engineer_construction)
+        .add_observer(check_purchase.pipe(order_developer_purchase))
+        .add_observer(recall_civilian)
+        .add_observer(disband_civilian);
+}
 
-            let available = (nations.read(nation, treasuries).0
-                + nations.read(nation, credits).diplomacy_budget_base / 10)
-                .max(0);
-            if available < cost {
-                return Err(CivilianOrderRejection::InsufficientFunds);
-            }
-            nations.write(nation, treasuries).0 -= cost;
-            move_civilian_to(unit, tile, civilians);
-            *order_of(unit, work) = CivilianWorkOrder::DevelopResource { source, turns: 3 };
-            // Development sets the marker on issue, unlike construction.
-            if let Ok(mut finished) = finished.get_mut(unit) {
-                finished.0 = Some(CivilianCompletion::Development(kind));
-            }
-            Ok(())
+#[derive(Event)]
+pub(crate) struct CivilianMapOrder {
+    pub from: StrategicSelection,
+    pub tile: TileId,
+    pub action: CivilianTileAction,
+}
+
+fn apply_civilian_order(
+    order: On<CivilianMapOrder>,
+    mut workers: CivilianOrders,
+    mut map: ResMut<MapMgr>,
+    technology: Res<TechnologyState>,
+    mut commands: Commands,
+) {
+    use StrategicMapClick as Click;
+    let CivilianMapOrder { from, tile, action } = *order;
+    let click = match action {
+        CivilianTileAction::SelectUnit(unit) => {
+            workers.civilians.activate(unit);
+            Click::SelectCivilian(Some(unit))
         }
-        CivilianTileAction::PurchaseLand => {
-            Err(CivilianOrderRejection::PurchaseLandRequiresConfirmation)
+        CivilianTileAction::ShowOrderReport(unit) => Click::CivilianReport(unit),
+        _ => match from.civilian() {
+            None => Click::Ignored,
+            Some(unit) if !workers.civilians.units.contains(unit) => Click::SelectCivilian(None),
+            Some(unit) => match workers.issue(unit, tile, action, &mut map, &technology) {
+                Ok(()) => Click::CivilianOrderIssued(action),
+                Err(reason) => Click::CivilianOrderRejected(unit, reason),
+            },
+        },
+    };
+    commands.trigger(MapClickResolved { from, tile, click });
+}
+
+/// Issuing work changes the unit's location, its orders and its owner's cash.
+#[derive(SystemParam)]
+pub struct CivilianOrders<'w, 's> {
+    civilians: CivilianCycle<'w, 's>,
+    nations: Res<'w, NationEntities>,
+    accounts: Query<'w, 's, (&'static mut Treasury, &'static Credit)>,
+}
+
+impl CivilianOrders<'_, '_> {
+    fn engineer(&self, unit: Entity) -> Option<(TileId, MajorNationId)> {
+        self.civilians.units.get(unit).ok()?.engineer()
+    }
+
+    fn assign(&mut self, unit: Entity, tile: TileId, order: CivilianWorkOrder) {
+        self.civilians.move_to(unit, tile);
+        let mut worker = self
+            .civilians
+            .units
+            .get_mut(unit)
+            .expect("a civilian in service");
+        // Development sets the marker on issue, unlike construction.
+        if matches!(order, CivilianWorkOrder::DevelopResource { .. }) {
+            worker.finished.0 = Some(CivilianCompletion::Development(*worker.kind));
         }
+        *worker.work = order;
+    }
+
+    fn charge(
+        &mut self,
+        nation: MajorNationId,
+        cost: i32,
+        credit_divisor: i32,
+    ) -> Result<(), CivilianOrderRejection> {
+        let (mut treasury, credit) = self
+            .accounts
+            .get_mut(self.nations.nation(nation).expect("active nation"))
+            .expect("civilian orders belong to a major nation");
+        if (treasury.0 + credit.diplomacy_budget_base / credit_divisor).max(0) < cost {
+            return Err(CivilianOrderRejection::InsufficientFunds);
+        }
+        treasury.0 -= cost;
+        Ok(())
+    }
+
+    fn issue(
+        &mut self,
+        unit: Entity,
+        tile: TileId,
+        action: CivilianTileAction,
+        map: &mut MapMgr,
+        technology: &TechnologyState,
+    ) -> Result<(), CivilianOrderRejection> {
+        use CivilianOrderRejection as Reject;
+        use CivilianTileAction as Action;
+        let worker = self
+            .civilians
+            .units
+            .get(unit)
+            .map_err(|_| Reject::Blocked)?;
+        let owner = worker.owner;
+        let source = worker.location.tile().ok_or(Reject::Blocked)?;
+        let work = match action {
+            Action::Blocked | Action::None | Action::SelectUnit(_) | Action::ShowOrderReport(_) => {
+                return Err(Reject::Blocked);
+            }
+            Action::EngineerSameTile => return Err(Reject::ConstructionRequiresChoice),
+            Action::PurchaseLand => return Err(Reject::PurchaseLandRequiresConfirmation),
+            Action::EngineerDirection14
+            | Action::EngineerDirection03
+            | Action::EngineerDirection25 => {
+                return self
+                    .lay_rail(unit, tile, map, technology)
+                    .map_err(|error| match error {
+                        RailOrderRejection::InsufficientFunds => Reject::InsufficientFunds,
+                        RailOrderRejection::IneligibleUnit | RailOrderRejection::InvalidTarget => {
+                            Reject::Blocked
+                        }
+                    });
+            }
+            Action::MoveUnit => CivilianWorkOrder::Redeploy { source, turns: 0 },
+            Action::Prospect => CivilianWorkOrder::Prospect { source, turns: 1 },
+            Action::DevelopResource(kind) => {
+                let nation = MajorNationId::from_nation(owner.0)
+                    .expect("specialists belong to major nations");
+                self.charge(nation, development_cost(kind, &map[tile]), 10)?;
+                CivilianWorkOrder::DevelopResource { source, turns: 3 }
+            }
+        };
+        self.assign(unit, tile, work);
+        Ok(())
+    }
+
+    /// Issues one player rail-construction order.
+    ///
+    /// Retail `HandleEngineerConstructionAction` for an adjacent click: charge
+    /// the destination terrain cost, write both pending-rail endpoints, queue
+    /// `LayRail` for one turn, and move the engineer onto the destination.
+    pub fn lay_rail(
+        &mut self,
+        unit: Entity,
+        destination: TileId,
+        map: &mut MapMgr,
+        technology: &TechnologyState,
+    ) -> Result<(), RailOrderRejection> {
+        let (origin, nation) = self
+            .engineer(unit)
+            .ok_or(RailOrderRejection::IneligibleUnit)?;
+        let segment = rail_construction_target(origin, nation, destination, map, technology)?;
+        let cost = rail_cost(map[segment.destination()].terrain);
+
+        let (mut treasury, credit) = self
+            .accounts
+            .get_mut(self.nations.nation(nation).expect("active nation"))
+            .expect("engineers belong to major nations");
+        if credit.available_diplomacy_budget(treasury.0) < cost {
+            return Err(RailOrderRejection::InsufficientFunds);
+        }
+        treasury.0 -= cost;
+        map[segment.origin()]
+            .pending_rail_links
+            .insert_direction(segment.direction());
+        map[segment.destination()]
+            .pending_rail_links
+            .insert_direction(segment.direction().opposite());
+        self.assign(
+            unit,
+            destination,
+            CivilianWorkOrder::LayRail { segment, turns: 1 },
+        );
+        Ok(())
+    }
+}
+
+fn development_cost(kind: CivilianUnitKind, tile: &TileState) -> i32 {
+    let class = if matches!(kind, CivilianUnitKind::Miner | CivilianUnitKind::Driller) {
+        tile.development.extractive.get()
+    } else {
+        tile.development.surface.get()
+    };
+    match class {
+        0 => 100,
+        1 => 1_000,
+        _ => 5_000,
     }
 }
 
 /// Retail `TEngineerDialog::BuildCityViewProductionControls` choices for a
 /// same-tile engineer click.
-pub fn engineer_construction_options(
-    unit: Entity,
+fn engineer_construction_options(
+    tile: TileId,
+    nation: MajorNationId,
     map: &MapMgr,
-    provinces: &ProvinceEntities,
-    forts: &Query<&Fortification>,
     technology: &TechnologyState,
-    civilians: &StandingCivilians,
-    work: &CurrentWork,
+    fort: Option<FortLevel>,
 ) -> Vec<EngineerConstructionOption> {
-    let Some((tile, nation)) = construction_engineer(unit, civilians, work) else {
-        return Vec::new();
-    };
     let mut options = Vec::new();
     if let Some(province) = map[tile].province
         && map.provinces[province].city_tile == Some(tile)
-        && provinces.read(province, forts).0 < technology.fort_level_cap(nation)
+        && let Some(level) = fort
+        && level < technology.fort_level_cap(nation)
     {
         options.push(EngineerConstructionOption {
             choice: EngineerConstructionChoice::Fort,
-            cost: fort_cost(provinces.read(province, forts).0),
+            cost: fort_cost(level),
         });
     }
 
@@ -394,45 +650,32 @@ pub fn engineer_construction_options(
     options
 }
 
+pub struct EngineeringPreview {
+    pub unit: Entity,
+    pub fort_level: FortLevel,
+    pub options: Vec<(EngineerConstructionOption, ResourceTable<i16>)>,
+}
+
 /// TEngineerDialog::StuffValues lists the additional output each project
 /// would collect outside existing linked towns, in commodity order.
 pub fn engineer_construction_previews(
-    unit: Entity,
-    turn: &TurnState,
-    map_state: &MapMgr,
-    provinces: &ProvinceEntities,
-    forts: &Query<&Fortification>,
-    development: &Query<&Development>,
-    technology: &TechnologyState,
-    diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-    homes: &Query<&HomeTile>,
-    towns: &Query<&Towns>,
-    town_tiles: &Query<&TownTile>,
-    town_states: &Query<&TownState>,
-    civilians: &StandingCivilians,
-    work: &CurrentWork,
-    patrols: &SeaPatrols,
-) -> Vec<(EngineerConstructionOption, ResourceTable<i16>)> {
-    let Some((origin, nation)) = construction_engineer(unit, civilians, work) else {
-        return Vec::new();
-    };
+    In(unit): In<Entity>,
+    turn: Res<TurnState>,
+    map: Res<MapMgr>,
+    provinces: Res<ProvinceEntities>,
+    forts: Query<&Fortification>,
+    development: Query<&Development>,
+    technology: Res<TechnologyState>,
+    diplomacy: Res<DiplomacyState>,
+    cursor: CivilianCursor,
+    routes: TransportPreview,
+) -> Option<EngineeringPreview> {
+    let (origin, nation) = cursor.units.get(unit).ok()?.engineer()?;
     let owner = Some(TileOwnerTag::from_nation(nation.nation()));
-    let connected = resource_connection_map(
-        nation,
-        turn,
-        map_state,
-        diplomacy,
-        nations,
-        towns,
-        town_tiles,
-        town_states,
-        homes,
-        patrols,
-    );
+    let connected = routes.coverage(nation, &turn, &map, &diplomacy);
     let mut depot = ResourceTable::<i16>::default();
     let mut port = ResourceTable::<i16>::default();
-    for id in map_state
+    for id in map
         .geometry()
         .neighbors(origin)
         .into_iter()
@@ -445,73 +688,97 @@ pub fn engineer_construction_previews(
         {
             continue;
         }
-        let tile = &map_state[id];
+        let tile = &map[id];
         if tile.gate != 0 && tile.owner_nation == owner {
             // At 0x4d0b3b the two pushed arguments shift ESP by eight
             // bytes. Resource amounts index the table directly.
-            collect_land_resources(id, &mut depot, map_state, provinces, development);
+            collect_land_resources(id, &mut depot, &map, |id| {
+                development.get(provinces[id]).expect("city production")
+            });
         }
         if tile.gate == 0 || (tile.owner_nation == owner && tile.river().is_some()) {
             port[ResourceKind::Fish] += 1;
         }
     }
-    engineer_construction_options(
-        unit, map_state, provinces, forts, technology, civilians, work,
-    )
-    .into_iter()
-    .map(|option| {
-        let yields = match option.choice {
-            EngineerConstructionChoice::Fort => ResourceTable::default(),
-            EngineerConstructionChoice::Depot => depot,
-            EngineerConstructionChoice::Port => port,
-        };
-        (option, yields)
+    let fort = map[origin]
+        .province
+        .map(|province| forts.get(provinces[province]).expect("fortification").0);
+    let options = engineer_construction_options(origin, nation, &map, &technology, fort)
+        .into_iter()
+        .map(|option| {
+            let yields = match option.choice {
+                EngineerConstructionChoice::Fort => ResourceTable::default(),
+                EngineerConstructionChoice::Depot => depot,
+                EngineerConstructionChoice::Port => port,
+            };
+            (option, yields)
+        })
+        .collect();
+    Some(EngineeringPreview {
+        unit,
+        fort_level: fort.unwrap_or(FortLevel::None),
+        options,
     })
-    .collect()
 }
 
-/// Executes one choice returned by [`engineer_construction_options`].
-pub fn queue_engineer_construction(
-    unit: Entity,
-    choice: EngineerConstructionChoice,
-    map: &MapMgr,
-    provinces: &ProvinceEntities,
-    forts: &Query<&Fortification>,
-    technology: &TechnologyState,
-    nations: &NationEntities,
-    treasuries: &mut Query<&mut Treasury>,
-    credits: &Query<&Credit>,
-    civilians: &StandingCivilians,
-    work: &mut CivilianWork,
-) -> Result<(), CivilianOrderRejection> {
-    let (source, nation) = construction_engineer(unit, civilians, &work.as_readonly())
-        .ok_or(CivilianOrderRejection::Blocked)?;
-    let option = engineer_construction_options(
-        unit,
-        map,
-        provinces,
-        forts,
-        technology,
-        civilians,
-        &work.as_readonly(),
-    )
-    .into_iter()
-    .find(|option| option.choice == choice)
-    .ok_or(CivilianOrderRejection::Blocked)?;
-    if civilian_construction_available_cash(nation, nations, &treasuries.as_readonly(), credits)
-        < option.cost
-    {
-        return Err(CivilianOrderRejection::InsufficientFunds);
-    }
-    nations.write(nation, treasuries).0 -= option.cost;
-    // TCivMgr::EngineerClick in the executable sends order 6 for the
-    // 'rail' (depot) button at 0x4d3c14 and order 12 for 'fort' at 0x4d3f33.
-    *order_of(unit, work) = match choice {
-        EngineerConstructionChoice::Fort => CivilianWorkOrder::BuildFort { source, turns: 4 },
-        EngineerConstructionChoice::Depot => CivilianWorkOrder::BuildDepot { source, turns: 3 },
-        EngineerConstructionChoice::Port => CivilianWorkOrder::BuildPort { source, turns: 3 },
+/// Confirm a project offered by the engineering dialog.
+#[derive(Event)]
+pub struct OrderEngineerConstruction {
+    pub from: StrategicSelection,
+    pub unit: Entity,
+    pub choice: EngineerConstructionChoice,
+}
+
+#[derive(Event, Clone, Copy)]
+pub struct EngineerOrdered {
+    pub choice: EngineerConstructionChoice,
+    pub cost: i32,
+    pub result: Result<(), CivilianOrderRejection>,
+}
+
+fn order_engineer_construction(
+    order: On<OrderEngineerConstruction>,
+    mut workers: CivilianOrders,
+    map: Res<MapMgr>,
+    technology: Res<TechnologyState>,
+    provinces: Res<ProvinceEntities>,
+    forts: Query<&Fortification>,
+    mut commands: Commands,
+) {
+    let OrderEngineerConstruction { from, unit, choice } = *order;
+    let Some((source, nation)) = workers.engineer(unit) else {
+        return;
     };
-    Ok(())
+    let fort = map[source]
+        .province
+        .map(|province| forts.get(provinces[province]).expect("fortification").0);
+    let Some(option) = engineer_construction_options(source, nation, &map, &technology, fort)
+        .into_iter()
+        .find(|entry| entry.choice == choice)
+    else {
+        return;
+    };
+    let result = workers.charge(nation, option.cost, 100);
+    commands.trigger(EngineerOrdered {
+        choice,
+        cost: option.cost,
+        result,
+    });
+    if result.is_ok() {
+        // TCivMgr::EngineerClick sends order 6 for depot (0x4d3c14)
+        // and order 12 for fort (0x4d3f33).
+        *workers
+            .civilians
+            .units
+            .get_mut(unit)
+            .expect("engineer in service")
+            .work = match choice {
+            EngineerConstructionChoice::Fort => CivilianWorkOrder::BuildFort { source, turns: 4 },
+            EngineerConstructionChoice::Depot => CivilianWorkOrder::BuildDepot { source, turns: 3 },
+            EngineerConstructionChoice::Port => CivilianWorkOrder::BuildPort { source, turns: 3 },
+        };
+        commands.trigger(CycleSelection::new(from));
+    }
 }
 
 pub fn developer_tile_purchase_cost(tile: TileId, map: &MapMgr, market: &TradeMarket) -> i32 {
@@ -533,101 +800,101 @@ pub fn developer_tile_purchase_cost(tile: TileId, map: &MapMgr, market: &TradeMa
         .sum()
 }
 
-pub fn can_afford_developer_tile_purchase(
-    tile: TileId,
-    map: &MapMgr,
-    market: &TradeMarket,
-    nations: &NationEntities,
-    treasuries: &Query<&Treasury>,
-    credits: &Query<&Credit>,
-    buyer: NationId,
-) -> bool {
-    let Some(nation) = MajorNationId::from_nation(buyer) else {
-        return false;
-    };
-    civilian_construction_available_cash(nation, nations, treasuries, credits)
-        >= developer_tile_purchase_cost(tile, map, market)
+pub fn can_afford_developer_tile_purchase(cost: i32, treasury: &Treasury, credit: &Credit) -> bool {
+    (treasury.0 + credit.diplomacy_budget_base / 100).max(0) >= cost
 }
 
-pub(crate) fn confirm_developer_tile_purchase(
-    unit: Entity,
-    tile: TileId,
-    map: &MapMgr,
-    provinces: &ProvinceEntities,
-    forts: &Query<&Fortification>,
-    market: &TradeMarket,
-    technology: &TechnologyState,
-    diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
-    treasuries: &mut Query<&mut Treasury>,
-    credits: &Query<&Credit>,
-    towns: &Query<&Towns>,
-    town_tiles: &Query<&TownTile>,
-    town_states: &Query<&TownState>,
-    civilians: &mut CivilianPlaces,
-    work: &mut CivilianWork,
-) -> Result<(), CivilianOrderRejection> {
-    if civilian_tile_action(
-        unit,
-        tile,
-        map,
-        provinces,
-        forts,
-        technology,
-        diplomacy,
-        nations,
-        statuses,
-        towns,
-        town_tiles,
-        town_states,
-        &civilians.as_readonly(),
-        &work.as_readonly(),
-    ) != CivilianTileAction::PurchaseLand
-    {
-        return Err(CivilianOrderRejection::Blocked);
-    }
-    let (_, _, owner, location, _) = civilians.get(unit).expect("the developer is in service");
-    let source = location
+#[derive(Event, Clone, Copy)]
+pub struct OrderDeveloperPurchase {
+    pub from: StrategicSelection,
+    pub unit: Entity,
+    pub tile: TileId,
+}
+
+#[derive(Event, Clone, Copy)]
+pub struct DeveloperOrdered(pub Result<(), CivilianOrderRejection>);
+
+/// Recheck the live unit and destination after the confirmation dialog.
+fn check_purchase(
+    order: On<OrderDeveloperPurchase>,
+    cursor: CivilianCursor,
+    targets: CivilianTargets,
+) -> Option<OrderDeveloperPurchase> {
+    (cursor.action(order.unit, order.tile, &targets) == CivilianTileAction::PurchaseLand)
+        .then_some(*order)
+}
+
+fn order_developer_purchase(
+    In(order): In<Option<OrderDeveloperPurchase>>,
+    mut workers: CivilianOrders,
+    map: Res<MapMgr>,
+    market: Res<TradeMarket>,
+    mut commands: Commands,
+) {
+    let Some(OrderDeveloperPurchase { from, unit, tile }) = order else {
+        commands.trigger(DeveloperOrdered(Err(CivilianOrderRejection::Blocked)));
+        return;
+    };
+    let worker = workers
+        .civilians
+        .units
+        .get(unit)
+        .expect("developer in service");
+    let source = worker
+        .location
         .tile()
-        .expect("selected developer is on the strategic map");
-    let nation = MajorNationId::from_nation(owner.0).expect("developers belong to major nations");
-    let cost = developer_tile_purchase_cost(tile, map, market);
-    if civilian_construction_available_cash(nation, nations, &treasuries.as_readonly(), credits)
-        < cost
-    {
-        return Err(CivilianOrderRejection::InsufficientFunds);
+        .expect("selected developer on the map");
+    let nation =
+        MajorNationId::from_nation(worker.owner.0).expect("developers belong to major nations");
+    let result = workers.charge(
+        nation,
+        developer_tile_purchase_cost(tile, &map, &market),
+        100,
+    );
+    commands.trigger(DeveloperOrdered(result));
+    if result.is_ok() {
+        workers.assign(
+            unit,
+            tile,
+            CivilianWorkOrder::PurchaseLand { source, turns: 1 },
+        );
+        commands.trigger(CycleSelection::new(from));
     }
-    nations.write(nation, treasuries).0 -= cost;
-    move_civilian_to(unit, tile, civilians);
-    *order_of(unit, work) = CivilianWorkOrder::PurchaseLand { source, turns: 1 };
-    Ok(())
+}
+
+#[derive(Event)]
+pub struct RecallCivilian {
+    pub from: StrategicSelection,
+    pub unit: Entity,
 }
 
 /// Retail `TCivMgr::HandleCivilianReportDecision` cancel branch.
-pub(crate) fn cancel_civilian_work_order(
-    unit: Entity,
-    map: &mut MapMgr,
-    provinces: &ProvinceEntities,
-    forts: &Query<&Fortification>,
-    market: &TradeMarket,
-    nations: &NationEntities,
-    treasuries: &mut Query<&mut Treasury>,
-    civilians: &mut CivilianPlaces,
-    work: &mut CivilianWork,
-) -> Result<(), CivilianOrderRejection> {
-    let refused = CivilianOrderRejection::Blocked;
-    let (_, _, owner, location, _) = civilians.get(unit).map_err(|_| refused)?;
-    let nation =
-        MajorNationId::from_nation(owner.0).expect("civilian work orders belong to major nations");
-    let tile = location.tile().ok_or(refused)?;
-    let (&kind, mut order) = work.get_mut(unit).map_err(|_| refused)?;
-    let (source, refund) = match *order {
+fn recall_civilian(
+    request: On<RecallCivilian>,
+    mut map: ResMut<MapMgr>,
+    provinces: Res<ProvinceEntities>,
+    forts: Query<&Fortification>,
+    market: Res<TradeMarket>,
+    nations: Res<NationEntities>,
+    mut treasuries: Query<&mut Treasury>,
+    mut civilians: CivilianCycle,
+    mut commands: Commands,
+) {
+    let unit = request.unit;
+    let Ok(worker) = civilians.units.get(unit) else {
+        return;
+    };
+    let nation = MajorNationId::from_nation(worker.owner.0)
+        .expect("civilian orders belong to major nations");
+    let Some(tile) = worker.location.tile() else {
+        return;
+    };
+    let (source, refund) = match *worker.work {
         CivilianWorkOrder::Idle
         | CivilianWorkOrder::Sleep
         | CivilianWorkOrder::Later
         | CivilianWorkOrder::Done => {
-            return Err(CivilianOrderRejection::Blocked);
+            return;
         }
         CivilianWorkOrder::Redeploy { source, .. } => (source, 0),
         CivilianWorkOrder::LayRail { segment, .. } => {
@@ -643,220 +910,35 @@ pub(crate) fn cancel_civilian_work_order(
         CivilianWorkOrder::BuildPort { source, .. } => (source, 3_000),
         CivilianWorkOrder::Prospect { source, .. } => (source, 0),
         CivilianWorkOrder::DevelopResource { source, .. } => {
-            let extractive = matches!(kind, CivilianUnitKind::Miner | CivilianUnitKind::Driller);
-            let class = if extractive {
-                map[tile].development.extractive.get()
-            } else {
-                map[tile].development.surface.get()
-            };
-            let refund = match class {
-                0 => 100,
-                1 => 1_000,
-                _ => 5_000,
-            };
-            (source, refund)
+            (source, development_cost(*worker.kind, &map[tile]))
         }
         CivilianWorkOrder::BuildFort { source, .. } => {
             let refund = map[tile]
                 .province
-                .map(|province| fort_cost(provinces.read(province, forts).0))
+                .map(|province| fort_cost(forts.get(provinces[province]).expect("fortification").0))
                 .unwrap_or(0);
             (source, refund)
         }
         CivilianWorkOrder::PurchaseLand { source, .. } => {
-            (source, developer_tile_purchase_cost(tile, map, market))
+            (source, developer_tile_purchase_cost(tile, &map, &market))
         }
     };
-    nations.write(nation, treasuries).0 += refund;
-    *order = CivilianWorkOrder::Idle;
-    move_civilian_to(unit, source, civilians);
-    Ok(())
-}
-
-fn civilian_construction_available_cash(
-    nation: MajorNationId,
-    nations: &NationEntities,
-    treasuries: &Query<&Treasury>,
-    credits: &Query<&Credit>,
-) -> i32 {
-    (nations.read(nation, treasuries).0 + nations.read(nation, credits).diplomacy_budget_base / 100)
-        .max(0)
-}
-
-/// Whether a civilian on `location` could do its kind of work on `tile`.
-pub fn is_civilian_target_eligible(
-    owner: NationId,
-    kind: CivilianUnitKind,
-    location: CivilianLocation,
-    tile: TileId,
-    map: &MapMgr,
-    provinces: &ProvinceEntities,
-    forts: &Query<&Fortification>,
-    technology: &TechnologyState,
-    diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-    towns: &Query<&Towns>,
-    town_tiles: &Query<&TownTile>,
-    town_states: &Query<&TownState>,
-) -> bool {
-    let Some(nation) = MajorNationId::from_nation(owner) else {
-        return false;
-    };
-    let state = &map[tile];
-    match kind {
-        CivilianUnitKind::Engineer => location.tile().is_some_and(|origin| {
-            if tile == origin {
-                let access = technology.primary_civilian_distance_terrain(nation);
-                return access.allows(state.terrain)
-                    && (state.region.is_none()
-                        || state.province.is_some_and(|province| {
-                            provinces.read(province, forts).0 < FortLevel::Three
-                        }));
-            }
-            rail_construction_target(origin, nation, tile, map, technology).is_ok()
-        }),
-        CivilianUnitKind::Prospector => {
-            state.terrain != TerrainKind::Water
-                && civilian_order_compatible(nation, tile, map, diplomacy)
-                && (matches!(state.gate, 8 | 9)
-                    || (technology.researched(nation, Technology::OilDrilling)
-                        && matches!(state.gate, 10..=12)))
-                && !state.development.resource_visible_to_majors[nation]
-        }
-        CivilianUnitKind::Developer => {
-            state.terrain != TerrainKind::Water
-                && state
-                    .owner_nation
-                    .is_some_and(|owner| owner.get() >= MajorNationId::COUNT)
-                && civilian_order_compatible(nation, tile, map, diplomacy)
-                && state.secondary_owner_nation.is_none()
-                && civilian_gate_qualifies(state.gate)
-                && state.edge_resources.into_iter().flatten().any(|resource| {
-                    matches!(
-                        resource,
-                        ResourceKind::Cotton | ResourceKind::Wool | ResourceKind::Timber
-                    ) || (state.development.resource_visible_to_majors[nation]
-                        && matches!(
-                            resource,
-                            ResourceKind::Coal
-                                | ResourceKind::Iron
-                                | ResourceKind::Gems
-                                | ResourceKind::Gold
-                        ))
-                        || (resource == ResourceKind::Oil
-                            && technology.researched(nation, Technology::OilDrilling)
-                            && state.development.resource_visible_to_majors[nation])
-                })
-        }
-        CivilianUnitKind::Miner | CivilianUnitKind::Driller => {
-            civilian_owned_by(nation, tile, map)
-                && state
-                    .development
-                    .resource_visible_to_majors
-                    .iter()
-                    .any(|&visible| visible)
-                && max_resource_capability_for_order(tile, kind, nation, map, technology)
-                    > i16::from(state.development.extractive.get())
-        }
-        CivilianUnitKind::Fisherman => fishing_target_eligible(
-            nation,
-            tile,
-            map,
-            technology,
-            nations,
-            towns,
-            town_tiles,
-            town_states,
-        ),
-        CivilianUnitKind::Farmer | CivilianUnitKind::Forester | CivilianUnitKind::Rancher => {
-            civilian_owned_by(nation, tile, map)
-                && civilian_gate_qualifies(state.gate)
-                && state.edge_resources.into_iter().flatten().any(|resource| {
-                    surface_specialist(resource) == Some(kind)
-                        && (civilian_resource_always_qualifies(resource)
-                            || map[tile].owner_nation
-                                == Some(TileOwnerTag::from_nation(nation.nation())))
-                })
-                && max_resource_capability_for_order(tile, kind, nation, map, technology)
-                    > i16::from(state.development.surface.get())
-        }
-    }
-}
-
-/// Issues one player rail-construction order.
-///
-/// Retail `HandleEngineerConstructionAction` for an adjacent click: charge
-/// the destination terrain cost, write both pending-rail endpoints, queue
-/// `LayRail` for one turn, and move the engineer onto the destination.
-pub fn order_rail_construction(
-    unit: Entity,
-    destination: TileId,
-    map: &mut MapMgr,
-    technology: &TechnologyState,
-    nations: &NationEntities,
-    treasuries: &mut Query<&mut Treasury>,
-    credits: &Query<&Credit>,
-    civilians: &mut CivilianPlaces,
-    work: &mut CivilianWork,
-) -> Result<(), RailOrderRejection> {
-    let (origin, nation) =
-        construction_engineer(unit, &civilians.as_readonly(), &work.as_readonly())
-            .ok_or(RailOrderRejection::IneligibleUnit)?;
-    let segment = rail_construction_target(origin, nation, destination, map, technology)?;
-    let cost = rail_cost(map[segment.destination()].terrain);
-
-    if nations
-        .read(nation, credits)
-        .available_diplomacy_budget(nations.read(nation, treasuries).0)
-        < cost
-    {
-        return Err(RailOrderRejection::InsufficientFunds);
-    }
-    nations.write(nation, treasuries).0 -= cost;
-    map[segment.origin()]
-        .pending_rail_links
-        .insert_direction(segment.direction());
-    map[segment.destination()]
-        .pending_rail_links
-        .insert_direction(segment.direction().opposite());
-    *order_of(unit, work) = CivilianWorkOrder::LayRail { segment, turns: 1 };
-    move_civilian_to(unit, segment.destination(), civilians);
-    Ok(())
-}
-
-/// Neighbor tiles `DimByEngineering` would leave undimmed for a rail click.
-pub fn rail_construction_destinations(
-    unit: Entity,
-    map: &MapMgr,
-    technology: &TechnologyState,
-    civilians: &StandingCivilians,
-    work: &CurrentWork,
-) -> [Option<TileId>; 6] {
-    let Some((origin, nation)) = construction_engineer(unit, civilians, work) else {
-        return [None; 6];
-    };
-    // DimByEngineering walks BuildHexAreaTileIndexList, which does not wrap.
-    MapGeometry::new(MapTopology::Bounded)
-        .neighbors(origin)
-        .map(|neighbor| {
-            neighbor.filter(|&tile| {
-                rail_construction_target(origin, nation, tile, map, technology).is_ok()
-            })
-        })
-}
-
-fn construction_engineer(
-    unit: Entity,
-    civilians: &StandingCivilians,
-    work: &CurrentWork,
-) -> Option<(TileId, MajorNationId)> {
-    let (&kind, order) = work.get(unit).ok()?;
-    if kind != CivilianUnitKind::Engineer || !order.is_selectable() {
-        return None;
-    }
-    let (_, _, owner, location, _) = civilians.get(unit).ok()?;
-    let nation = MajorNationId::from_nation(owner.0).expect("engineers belong to a major nation");
-    Some((location.tile()?, nation))
+    treasuries
+        .get_mut(nations.nation(nation).expect("active nation"))
+        .expect("major treasury")
+        .0 += refund;
+    *civilians
+        .units
+        .get_mut(unit)
+        .expect("a civilian in service")
+        .work = CivilianWorkOrder::Idle;
+    civilians.move_to(unit, source);
+    commands.trigger(SelectionChanged {
+        from: request.from,
+        selection: StrategicSelection::Civilian(Some(unit)),
+        marker: None,
+        center: false,
+    });
 }
 
 fn rail_construction_target(
@@ -888,34 +970,6 @@ fn civilian_owned_by(nation: MajorNationId, tile: TileId, map: &MapMgr) -> bool 
     let state = &map[tile];
     state.owner_nation == Some(TileOwnerTag::from_nation(nation.nation()))
         || state.secondary_owner_nation == Some(nation)
-}
-
-fn can_assign_civilian_to_tile(
-    nation: NationId,
-    kind: CivilianUnitKind,
-    location: CivilianLocation,
-    tile: TileId,
-    map: &MapMgr,
-    diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
-) -> bool {
-    if location.tile() == Some(tile)
-        || map[tile].gate == 0
-        || (map[tile].flags.contains(TileFlags::BASE_TRANSPORT)
-            && kind != CivilianUnitKind::Engineer)
-    {
-        return false;
-    }
-    let Some(owner) = map[tile].owner_nation.and_then(TileOwnerTag::nation) else {
-        return false;
-    };
-    if MajorNationId::from_nation(owner).is_some() {
-        return owner == nation;
-    }
-    kind != CivilianUnitKind::Engineer
-        && (diplomacy.mission_levels[nation][owner] == DiplomaticMissionLevel::Embassy
-            || nations.get(owner, statuses).copied() == Some(CountryStatus::ColonyOf(nation)))
 }
 
 fn civilian_order_compatible(
@@ -951,110 +1005,30 @@ fn max_resource_capability_for_order(
         .unwrap_or(0)
 }
 
-fn fishing_target_eligible(
-    nation: MajorNationId,
-    tile: TileId,
-    map: &MapMgr,
-    technology: &TechnologyState,
-    nations: &NationEntities,
-    towns: &Query<&Towns>,
-    town_tiles: &Query<&TownTile>,
-    town_states: &Query<&TownState>,
-) -> bool {
-    map[tile].terrain == TerrainKind::Water
-        && towns_of(nation, nations, towns, town_tiles)
-            .into_iter()
-            .any(|(town, state)| {
-                town_states.get(state).is_ok_and(|state| state.enabled != 0)
-                    && map
-                        .geometry()
-                        .neighbors(town)
-                        .into_iter()
-                        .flatten()
-                        .any(|neighbor| {
-                            neighbor == tile && map[neighbor].region == map[town].region
-                        })
-            })
-        && i16::from(
-            technology.university_by_nation[nation].requirement_levels[ResourceKind::Fish].retail(),
-        ) > i16::from(map[tile].development.extractive.get()) * 16
-            + i16::from(map[tile].development.surface.get())
-}
-
-/// The idle-selectable civilian of `nation` standing on `tile`, if any.
-pub fn selectable_civilian_on_tile(
-    tile: TileId,
-    nation: NationId,
-    civilians: &StandingCivilians,
-    work: &CurrentWork,
-) -> Option<Entity> {
-    civilians_on_tile(tile, civilians)
-        .filter(|&(civilian, owner, _)| owner.0 == nation && is_selectable(civilian, work))
-        .min_by_key(|&(_, _, depth)| depth)
-        .map(|(civilian, ..)| civilian)
-}
-
-/// `TCivMgr::ResetCycle` only brings back units deferred with Later.
-pub fn reset_civilian_cycle(
-    nation: NationId,
-    civilians: &mut Query<(&Owner, &mut CivilianWorkOrder)>,
-) {
-    for (owner, mut order) in civilians {
-        if owner.0 == nation && *order == CivilianWorkOrder::Later {
-            *order = CivilianWorkOrder::Idle;
-        }
-    }
-}
-
-/// `TCivMgr::ClearNationCivilianActionModesAndCycleSelection` unit walk.
-pub(crate) fn clear_nation_civilian_action_modes(
-    nation: NationId,
-    civilians: &mut Query<(&Owner, &mut CivilianWorkOrder)>,
-) {
-    for (owner, mut order) in civilians {
-        if owner.0 == nation
-            && matches!(
-                *order,
-                CivilianWorkOrder::Sleep | CivilianWorkOrder::Later | CivilianWorkOrder::Done
-            )
-        {
-            *order = CivilianWorkOrder::Idle;
-        }
-    }
-}
-
-/// `TCivMgr::OrderAndCycle` world-state mutation; selection cycling is app-side.
-pub(crate) fn set_civilian_idle_order(
-    civilian: Entity,
-    mode: CivilianIdleOrderMode,
-    orders: &mut Query<&mut CivilianWorkOrder>,
-) -> Result<(), OrderRefused> {
-    let mut order = orders.get_mut(civilian).map_err(|_| OrderRefused)?;
-    if !order.is_selectable() {
-        return Err(OrderRefused);
-    }
-    order.set_if_neq(match mode {
-        CivilianIdleOrderMode::Sleep => CivilianWorkOrder::Sleep,
-        CivilianIdleOrderMode::Later => CivilianWorkOrder::Later,
-        CivilianIdleOrderMode::Done => CivilianWorkOrder::Done,
-    });
-    Ok(())
+#[derive(Event)]
+pub struct DisbandCivilian {
+    pub from: StrategicSelection,
+    pub unit: Entity,
 }
 
 /// `TCivUnit::ResetCivWorkOrderAndRefreshCounters` used by confirmed disband.
-pub(crate) fn remove_disbanded_civilian(
-    civilian: Entity,
-    turn: &TurnState,
-    nations: &NationEntities,
-    workforces: &mut Query<&mut Workforce>,
-    civilians: &mut CivilianPlaces,
-    kinds: &Query<&CivilianUnitKind>,
-    commands: &mut Commands,
-    pending: &mut PendingWorkState,
-) -> Result<(), OrderRefused> {
-    let &kind = kinds.get(civilian).map_err(|_| OrderRefused)?;
-    let (_, _, &owner, ..) = civilians.get(civilian).map_err(|_| OrderRefused)?;
-    dismiss_civilian(civilian, civilians, commands);
+fn disband_civilian(
+    order: On<DisbandCivilian>,
+    turn: Res<TurnState>,
+    nations: Res<NationEntities>,
+    mut workforces: Query<&mut Workforce>,
+    mut civilians: CivilianPlaces,
+    kinds: Query<&CivilianUnitKind>,
+    mut commands: Commands,
+    mut pending: ResMut<PendingWorkState>,
+) {
+    let Ok(&kind) = kinds.get(order.unit) else {
+        return;
+    };
+    let Ok((_, _, &owner, ..)) = civilians.get(order.unit) else {
+        return;
+    };
+    dismiss_civilian(order.unit, &mut civilians, &mut commands);
     if kind == CivilianUnitKind::Developer {
         let audience = MajorNationId::from_nation(turn.active_nation);
         pending.queue_newspaper_event(PendingNewspaperEvent::Miscellaneous {
@@ -1064,9 +1038,12 @@ pub(crate) fn remove_disbanded_civilian(
     } else {
         let nation = MajorNationId::from_nation(owner.0)
             .expect("civilian specialists belong to a major nation");
-        nations.write(nation, workforces).add_expert(1);
+        workforces
+            .get_mut(nations.nation(nation).expect("active nation"))
+            .expect("major workforce")
+            .add_expert(1);
     }
-    Ok(())
+    commands.trigger(CycleSelection::new(order.from));
 }
 
 /// Only roster membership, kind and cycle order stay fixed while the AI moves
@@ -1788,9 +1765,9 @@ fn bounded_seam_tile(map: &MapMgr, tile: TileId) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::civilians::{civilian_roster, hire_civilian, place_civilian};
-    use crate::order_cycle::first_idle_civilian;
-    use crate::strategic_map::{resolve_strategic_click, strategic_map_action};
+    use crate::civilians::{civilian_roster, hire_civilian, move_civilian_to, place_civilian};
+    use crate::strategic_map::resolve_strategic_click;
+    use crate::strategic_orders::response;
     use crate::territory::set_country_status;
     use crate::test_support::{OPTIONS, entity, nation_records, town};
     use crate::turn_advice::pending_land_sales;
@@ -1821,56 +1798,20 @@ mod tests {
         world: &mut World,
     ) -> Result<(), RailOrderRejection> {
         world.access(
-            |mut map: ResMut<MapMgr>,
-             technology: Res<TechnologyState>,
-             nations: Res<NationEntities>,
-             mut treasuries: Query<&mut Treasury>,
-             credits: Query<&Credit>,
-             mut civilians: CivilianPlaces,
-             mut work: CivilianWork| {
-                order_rail_construction(
-                    unit,
-                    destination,
-                    &mut map,
-                    &technology,
-                    &nations,
-                    &mut treasuries,
-                    &credits,
-                    &mut civilians,
-                    &mut work,
-                )
+            |mut orders: CivilianOrders,
+             mut map: ResMut<MapMgr>,
+             technology: Res<TechnologyState>| {
+                orders.lay_rail(unit, destination, &mut map, &technology)
             },
         )
     }
 
     fn eligible(unit: Entity, tile: TileId, world: &mut World) -> bool {
         world.access(
-            |provinces: Res<ProvinceEntities>,
-             forts: Query<&Fortification>,
-             map: Res<MapMgr>,
-             technology: Res<TechnologyState>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<NationEntities>,
-             towns: Query<&Towns>,
-             town_tiles: Query<&TownTile>,
-             town_states: Query<&TownState>,
+            |targets: CivilianTargets,
              civilians: Query<(&Owner, &CivilianUnitKind, &CivilianLocation)>| {
                 let (owner, &kind, &location) = civilians.get(unit).unwrap();
-                is_civilian_target_eligible(
-                    owner.0,
-                    kind,
-                    location,
-                    tile,
-                    &map,
-                    &provinces,
-                    &forts,
-                    &technology,
-                    &diplomacy,
-                    &nations,
-                    &towns,
-                    &town_tiles,
-                    &town_states,
-                )
+                targets.eligible(owner.0, kind, location, tile)
             },
         )
     }
@@ -1880,43 +1821,16 @@ mod tests {
         tile: TileId,
         world: &mut World,
     ) -> Result<(), CivilianOrderRejection> {
-        world.access(
-            |provinces: Res<ProvinceEntities>,
-             forts: Query<&Fortification>,
-             map: Res<MapMgr>,
-             market: Res<TradeMarket>,
-             technology: Res<TechnologyState>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<NationEntities>,
-             statuses: Query<&CountryStatus>,
-             mut treasuries: Query<&mut Treasury>,
-             credits: Query<&Credit>,
-             towns: Query<&Towns>,
-             town_tiles: Query<&TownTile>,
-             town_states: Query<&TownState>,
-             mut civilians: CivilianPlaces,
-             mut work: CivilianWork| {
-                confirm_developer_tile_purchase(
-                    unit,
-                    tile,
-                    &map,
-                    &provinces,
-                    &forts,
-                    &market,
-                    &technology,
-                    &diplomacy,
-                    &nations,
-                    &statuses,
-                    &mut treasuries,
-                    &credits,
-                    &towns,
-                    &town_tiles,
-                    &town_states,
-                    &mut civilians,
-                    &mut work,
-                )
+        response::<DeveloperOrdered>(
+            world,
+            OrderDeveloperPurchase {
+                from: StrategicSelection::Civilian(Some(unit)),
+                unit,
+                tile,
             },
         )
+        .unwrap()
+        .0
     }
 
     fn depth(unit: Entity, world: &World) -> usize {
@@ -1935,69 +1849,27 @@ mod tests {
     }
 
     fn rail_targets(unit: Entity, world: &mut World) -> [Option<TileId>; 6] {
-        world.access(
-            |map: Res<MapMgr>,
-             technology: Res<TechnologyState>,
-             civilians: StandingCivilians,
-             work: CurrentWork| {
-                rail_construction_destinations(unit, &map, &technology, &civilians, &work)
-            },
-        )
+        world.access(|targets: CivilianTargets, cursor: CivilianCursor| {
+            cursor.rail_destinations(unit, &targets)
+        })
     }
 
     fn tile_action(unit: Entity, tile: TileId, world: &mut World) -> CivilianTileAction {
-        world.access(
-            |provinces: Res<ProvinceEntities>,
-             forts: Query<&Fortification>,
-             map: Res<MapMgr>,
-             technology: Res<TechnologyState>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<NationEntities>,
-             statuses: Query<&CountryStatus>,
-             towns: Query<&Towns>,
-             town_tiles: Query<&TownTile>,
-             town_states: Query<&TownState>,
-             civilians: StandingCivilians,
-             work: CurrentWork| {
-                civilian_tile_action(
-                    unit,
-                    tile,
-                    &map,
-                    &provinces,
-                    &forts,
-                    &technology,
-                    &diplomacy,
-                    &nations,
-                    &statuses,
-                    &towns,
-                    &town_tiles,
-                    &town_states,
-                    &civilians,
-                    &work,
-                )
-            },
-        )
+        world.access(|cursor: CivilianCursor, targets: CivilianTargets| {
+            cursor.action(unit, tile, &targets)
+        })
     }
 
     fn options(unit: Entity, world: &mut World) -> Vec<EngineerConstructionOption> {
-        world.access(
-            |provinces: Res<ProvinceEntities>,
-             forts: Query<&Fortification>,
-             map: Res<MapMgr>,
-             technology: Res<TechnologyState>,
-             civilians: StandingCivilians,
-             work: CurrentWork| {
-                engineer_construction_options(
-                    unit,
-                    &map,
-                    &provinces,
-                    &forts,
-                    &technology,
-                    &civilians,
-                    &work,
-                )
-            },
-        )
+        world.access(|workers: CivilianOrders, targets: CivilianTargets| {
+            let Some((tile, nation)) = workers.engineer(unit) else {
+                return Vec::new();
+            };
+            let fort = targets.map[tile]
+                .province
+                .map(|id| targets.forts.get(targets.provinces[id]).unwrap().0);
+            engineer_construction_options(tile, nation, &targets.map, &targets.technology, fort)
+        })
     }
 
     fn build(
@@ -2005,81 +1877,38 @@ mod tests {
         choice: EngineerConstructionChoice,
         world: &mut World,
     ) -> Result<(), CivilianOrderRejection> {
-        world.access(
-            |provinces: Res<ProvinceEntities>,
-             forts: Query<&Fortification>,
-             map: Res<MapMgr>,
-             technology: Res<TechnologyState>,
-             nations: Res<NationEntities>,
-             mut treasuries: Query<&mut Treasury>,
-             credits: Query<&Credit>,
-             civilians: StandingCivilians,
-             mut work: CivilianWork| {
-                queue_engineer_construction(
-                    unit,
-                    choice,
-                    &map,
-                    &provinces,
-                    &forts,
-                    &technology,
-                    &nations,
-                    &mut treasuries,
-                    &credits,
-                    &civilians,
-                    &mut work,
-                )
+        response::<EngineerOrdered>(
+            world,
+            OrderEngineerConstruction {
+                from: StrategicSelection::Civilian(Some(unit)),
+                unit,
+                choice,
             },
         )
+        .ok_or(CivilianOrderRejection::Blocked)?
+        .result
     }
 
     fn recall(unit: Entity, world: &mut World) -> Result<(), CivilianOrderRejection> {
-        world.access(
-            |provinces: Res<ProvinceEntities>,
-             forts: Query<&Fortification>,
-             mut map: ResMut<MapMgr>,
-             market: Res<TradeMarket>,
-             nations: Res<NationEntities>,
-             mut treasuries: Query<&mut Treasury>,
-             mut civilians: CivilianPlaces,
-             mut work: CivilianWork| {
-                cancel_civilian_work_order(
-                    unit,
-                    &mut map,
-                    &provinces,
-                    &forts,
-                    &market,
-                    &nations,
-                    &mut treasuries,
-                    &mut civilians,
-                    &mut work,
-                )
+        response::<SelectionChanged>(
+            world,
+            RecallCivilian {
+                from: StrategicSelection::None,
+                unit,
             },
         )
+        .map(|_| ())
+        .ok_or(CivilianOrderRejection::Blocked)
     }
 
     fn finished_work(unit: Entity, world: &mut World) -> Option<CivilianCompletion> {
-        world.access(
-            |turn: Res<TurnState>,
-             mut civilians: Query<(&Owner, &CivilianWorkOrder, &mut FinishedWork)>| {
-                take_civilian_completion(unit, &turn, &mut civilians)
-            },
-        )
+        world.access(|turn: Res<TurnState>, mut cycle: CivilianCycle| {
+            cycle.completion(turn.active_nation, unit)
+        })
     }
 
     fn select(unit: Entity, world: &mut World) {
-        world.access(|mut civilians: CivilianPlaces| {
-            activate_civilian_selection(unit, &mut civilians);
-        });
-    }
-
-    fn set_aside(
-        unit: Entity,
-        mode: CivilianIdleOrderMode,
-        world: &mut World,
-    ) -> Result<(), OrderRefused> {
-        world.access(|mut orders: Query<&mut CivilianWorkOrder>| {
-            set_civilian_idle_order(unit, mode, &mut orders)
-        })
+        world.access(|mut cycle: CivilianCycle| cycle.activate(unit))
     }
 
     fn front(tile: TileId, world: &mut World) -> Option<Entity> {
@@ -2087,30 +1916,15 @@ mod tests {
     }
 
     fn first_idle(nation: NationId, world: &mut World) -> Option<Entity> {
-        world.access(|civilians: StandingCivilians, work: CurrentWork| {
-            first_idle_civilian(nation, &civilians, &work)
-        })
+        world.access(|cycle: CivilianCycle| cycle.first_idle(nation).map(|(id, _)| id))
     }
 
-    fn disband(unit: Entity, world: &mut World) -> Result<(), OrderRefused> {
-        world.access(
-            |turn: Res<TurnState>,
-             nations: Res<NationEntities>,
-             mut workforces: Query<&mut Workforce>,
-             mut civilians: CivilianPlaces,
-             kinds: Query<&CivilianUnitKind>,
-             mut commands: Commands,
-             mut pending: ResMut<PendingWorkState>| {
-                remove_disbanded_civilian(
-                    unit,
-                    &turn,
-                    &nations,
-                    &mut workforces,
-                    &mut civilians,
-                    &kinds,
-                    &mut commands,
-                    &mut pending,
-                )
+    fn disband(unit: Entity, world: &mut World) -> Option<SelectionCycled> {
+        response(
+            world,
+            DisbandCivilian {
+                from: StrategicSelection::Civilian(Some(unit)),
+                unit,
             },
         )
     }
@@ -2173,12 +1987,12 @@ mod tests {
             CivilianTileAction::Blocked
         );
         assert_eq!(
-            resolve_strategic_click(stale, destination, world),
+            resolve_strategic_click(world, stale, destination),
             StrategicMapClick::CivilianOrderRejected(missing, CivilianOrderRejection::Blocked)
         );
         world.despawn(missing);
         assert_eq!(
-            resolve_strategic_click(stale, destination, world),
+            resolve_strategic_click(world, stale, destination),
             StrategicMapClick::SelectCivilian(None)
         );
     }
@@ -2188,51 +2002,9 @@ mod tests {
         selection: StrategicSelection,
         tile: TileId,
     ) -> StrategicMapAction {
-        world.access(
-            |turn: Res<TurnState>,
-             map: Res<MapMgr>,
-             provinces: Res<ProvinceEntities>,
-             owners: ProvinceOwners,
-             (forts, explored): (Query<&Fortification>, Query<&ExploredBy>),
-             ocean: Res<Ocean>,
-             technology: Res<TechnologyState>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<NationEntities>,
-             (statuses, towns, town_tiles, town_states): (
-                Query<&CountryStatus>,
-                Query<&Towns>,
-                Query<&TownTile>,
-                Query<&TownState>,
-            ),
-             units: StandingOrders,
-             (civilians, work): (StandingCivilians, CurrentWork),
-             forces: Query<FocusedFleet, With<TaskForceId>>,
-             ships: Query<(&ShipType, &JoinsOrder)>| {
-                strategic_map_action(
-                    selection,
-                    tile,
-                    &turn,
-                    &map,
-                    &provinces,
-                    &owners,
-                    &forts,
-                    &explored,
-                    &ocean,
-                    &technology,
-                    &diplomacy,
-                    &nations,
-                    &statuses,
-                    &towns,
-                    &town_tiles,
-                    &town_states,
-                    &units,
-                    &civilians,
-                    &work,
-                    &forces,
-                    &ships,
-                )
-            },
-        )
+        response::<MapHovered>(world, MapPointer::hover(selection, tile))
+            .unwrap()
+            .action
     }
 
     #[test]
@@ -2259,7 +2031,7 @@ mod tests {
             Action::Army(ArmyMapCursorState::MarchOverlay)
         );
         assert_eq!(
-            resolve_strategic_click(civilian, tile, world),
+            resolve_strategic_click(world, civilian, tile),
             Click::Marched
         );
 
@@ -2269,7 +2041,7 @@ mod tests {
             Action::Navy(NavyMapAction::InspectForce)
         );
         assert_eq!(
-            resolve_strategic_click(civilian, tile, world),
+            resolve_strategic_click(world, civilian, tile),
             Click::StaleMarker
         );
         assert_eq!(
@@ -2277,7 +2049,7 @@ mod tests {
             Action::Civilian(CivilianTileAction::SelectUnit(unit))
         );
         assert_eq!(
-            resolve_strategic_click(army, tile, world),
+            resolve_strategic_click(world, army, tile),
             Click::SelectCivilian(Some(unit))
         );
         assert_eq!(
@@ -2303,22 +2075,21 @@ mod tests {
         );
         assert_eq!(
             world.access(
-                |turn: Res<TurnState>,
-                 map: Res<MapMgr>,
-                 civilians: StandingCivilians,
-                 work: CurrentWork| unselected_civilian_action(
-                    tile, &turn, &map, &civilians, &work
+                |turn: Res<TurnState>, map: Res<MapMgr>, cursor: CivilianCursor| cursor.unselected(
+                    turn.active_nation,
+                    tile,
+                    &map
                 )
             ),
             CivilianTileAction::SelectUnit(other)
         );
         assert_eq!(
-            resolve_strategic_click(StrategicSelection::Civilian(Some(engineer)), tile, world),
+            resolve_strategic_click(world, StrategicSelection::Civilian(Some(engineer)), tile),
             StrategicMapClick::CivilianReport(other)
         );
         world.entity_mut(other).insert(CivilianWorkOrder::Idle);
         assert_eq!(
-            resolve_strategic_click(StrategicSelection::Civilian(Some(engineer)), tile, world),
+            resolve_strategic_click(world, StrategicSelection::Civilian(Some(engineer)), tile),
             StrategicMapClick::SelectCivilian(Some(other))
         );
         assert_eq!(
@@ -2338,7 +2109,7 @@ mod tests {
             .insert_direction(HexDirection::NorthEast);
 
         assert_eq!(
-            resolve_strategic_click(StrategicSelection::Civilian(Some(unit)), destination, world),
+            resolve_strategic_click(world, StrategicSelection::Civilian(Some(unit)), destination),
             StrategicMapClick::CivilianOrderIssued(CivilianTileAction::EngineerDirection14)
         );
 
@@ -2554,7 +2325,7 @@ mod tests {
             CivilianTileAction::EngineerSameTile
         );
         assert_eq!(
-            resolve_strategic_click(StrategicSelection::Civilian(Some(engineer)), origin, world),
+            resolve_strategic_click(world, StrategicSelection::Civilian(Some(engineer)), origin),
             StrategicMapClick::CivilianOrderRejected(
                 engineer,
                 CivilianOrderRejection::ConstructionRequiresChoice
@@ -2616,7 +2387,7 @@ mod tests {
             CivilianTileAction::MoveUnit
         );
         assert_eq!(
-            resolve_strategic_click(StrategicSelection::Civilian(Some(miner)), move_tile, world),
+            resolve_strategic_click(world, StrategicSelection::Civilian(Some(miner)), move_tile),
             StrategicMapClick::CivilianOrderIssued(CivilianTileAction::MoveUnit)
         );
         assert_eq!(
@@ -2668,7 +2439,7 @@ mod tests {
 
         world.nation_mut::<Treasury>(major).0 = 100;
         assert_eq!(
-            resolve_strategic_click(StrategicSelection::Civilian(Some(miner)), target, world),
+            resolve_strategic_click(world, StrategicSelection::Civilian(Some(miner)), target),
             StrategicMapClick::CivilianOrderIssued(CivilianTileAction::DevelopResource(
                 CivilianUnitKind::Miner
             ))
@@ -2835,41 +2606,12 @@ mod tests {
         );
 
         let unit = engineer_on(world, origin, east);
-        let previews = world.access(
-            |turn: Res<TurnState>,
-             map: Res<MapMgr>,
-             provinces: Res<ProvinceEntities>,
-             forts: Query<&Fortification>,
-             development: Query<&Development>,
-             technology: Res<TechnologyState>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<NationEntities>,
-             homes: Query<&HomeTile>,
-             towns: Query<&Towns>,
-             town_tiles: Query<&TownTile>,
-             town_states: Query<&TownState>,
-             (civilians, work): (StandingCivilians, CurrentWork),
-             patrols: SeaPatrols| {
-                engineer_construction_previews(
-                    unit,
-                    &turn,
-                    &map,
-                    &provinces,
-                    &forts,
-                    &development,
-                    &technology,
-                    &diplomacy,
-                    &nations,
-                    &homes,
-                    &towns,
-                    &town_tiles,
-                    &town_states,
-                    &civilians,
-                    &work,
-                    &patrols,
-                )
-            },
-        );
+        use bevy_ecs::system::RunSystemOnce;
+        let previews = world
+            .run_system_once_with(engineer_construction_previews, unit)
+            .unwrap()
+            .unwrap()
+            .options;
         let yields = |choice| {
             previews
                 .iter()
@@ -3058,22 +2800,10 @@ mod tests {
             ),
             10_000
         );
-        assert!(world.access(
-            |map: Res<MapMgr>,
-             market: Res<TradeMarket>,
-             nations: Res<NationEntities>,
-             treasuries: Query<&Treasury>,
-             credits: Query<&Credit>| {
-                can_afford_developer_tile_purchase(
-                    target,
-                    &map,
-                    &market,
-                    &nations,
-                    &treasuries,
-                    &credits,
-                    nation,
-                )
-            }
+        assert!(can_afford_developer_tile_purchase(
+            10_000,
+            world.nation::<Treasury>(major),
+            world.nation::<Credit>(major)
         ));
         purchase(developer, target, world).unwrap();
         assert_eq!(world.nation::<Treasury>(major).0, 0);
@@ -3597,14 +3327,12 @@ mod tests {
         assert_eq!(depth(miner, world), 0);
         assert_eq!(depth(foreign, world), 1);
         assert_eq!(depth(a, world), 2);
-        assert!(disband(miner, world).is_ok());
+        assert!(disband(miner, world).is_some());
         assert_eq!(front(tile, world), Some(foreign));
         assert_eq!(depth(foreign, world), 0);
         assert_eq!(depth(a, world), 1);
         assert_eq!(
-            world.access(|civilians: StandingCivilians, work: CurrentWork| {
-                selectable_civilian_on_tile(tile, nation, &civilians, &work)
-            }),
+            world.access(|cursor: CivilianCursor| cursor.front(nation, tile).map(|(id, _)| id)),
             Some(a)
         );
     }
@@ -3688,17 +3416,52 @@ mod tests {
             nation,
         );
 
-        assert!(set_aside(unit, CivilianIdleOrderMode::Later, world).is_ok());
+        let next = civilian_on(
+            world,
+            3,
+            CivilianUnitKind::Miner,
+            tile,
+            CivilianWorkOrder::Idle,
+            nation,
+        );
+        let from = StrategicSelection::Civilian(Some(unit));
+        let cycle = response::<SelectionCycled>(
+            world,
+            FinishCivilian {
+                from,
+                mode: CivilianIdleOrderMode::Later,
+            },
+        )
+        .unwrap();
+        assert_eq!(cycle.0.0, StrategicSelection::Civilian(Some(next)));
         assert_eq!(
             *world.get::<CivilianWorkOrder>(unit).unwrap(),
             CivilianWorkOrder::Later
         );
-        assert!(set_aside(unit, CivilianIdleOrderMode::Done, world).is_ok());
+        assert!(
+            response::<SelectionCycled>(
+                world,
+                FinishCivilian {
+                    from,
+                    mode: CivilianIdleOrderMode::Done
+                }
+            )
+            .is_some()
+        );
         assert_eq!(
             *world.get::<CivilianWorkOrder>(unit).unwrap(),
             CivilianWorkOrder::Done
         );
-        assert!(set_aside(unit, CivilianIdleOrderMode::Sleep, world).is_err());
+        assert!(
+            response::<SelectionCycled>(
+                world,
+                FinishCivilian {
+                    from,
+                    mode: CivilianIdleOrderMode::Sleep
+                }
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -3717,7 +3480,7 @@ mod tests {
             nation,
         );
 
-        assert!(disband(unit, world).is_ok());
+        assert!(disband(unit, world).is_some());
         assert!(world.get_entity(unit).is_err());
         assert_eq!(front(tile, world), None);
         let after = world.nation::<Workforce>(major);

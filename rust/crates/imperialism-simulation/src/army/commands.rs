@@ -1,15 +1,14 @@
 //! What the player tells an army to do. Each command is one event, and its
 //! observer checks the command before it changes anything.
 
-use super::disband;
-use crate::ProvinceOwners;
-use crate::combat_moves::normalized_province_owner;
+use super::{ArmyLosses, apply_losses};
+use crate::army_orders::{apply_army_order, cancel_march, move_army};
 use crate::technology::upgrade_military_unit;
 use bevy_ecs::prelude::*;
 use imperialism_model::{
-    ArmyAssignment, ArmyUnitCategory, CountryStatus, Credit, DiplomacyEligible, MajorNationId,
-    MilitaryOrder, MilitaryOrderCode, MilitaryUnitKind, NationEntities, Owner, ProvinceEntities,
-    ProvinceId, Seniority, StationedIn, Stockpile, TechnologyState, Treasury, TurnState, UnitName,
+    ArmyUnitCategory, CountryStatus, Credit, DiplomacyEligible, MajorNationId, MilitaryOrder,
+    MilitaryOrderCode, MilitaryUnitKind, NationEntities, Owner, ProvinceOwner, Seniority,
+    StationedIn, Stockpile, TechnologyState, Treasury, TurnState, UnitName,
 };
 
 /// `TArmyUnitView::DoEvent`. Ctrl marks a unit for dismissal. An ordinary click
@@ -60,12 +59,16 @@ pub struct AdjustAvailability {
     pub change: ArmyAvailabilityChange,
 }
 
-pub(crate) fn observe(world: &mut World) {
-    world.add_observer(toggle_ready);
-    world.add_observer(rename_unit);
-    world.add_observer(upgrade_unit);
-    world.add_observer(dismiss_marked);
-    world.add_observer(adjust_availability);
+pub(crate) fn observe(app: &mut bevy_app::App) {
+    app.add_observer(toggle_ready)
+        .add_observer(rename_unit)
+        .add_observer(upgrade_unit)
+        .add_observer(dismiss_marked)
+        .add_observer(apply_losses)
+        .add_observer(adjust_availability)
+        .add_observer(apply_army_order)
+        .add_observer(move_army)
+        .add_observer(cancel_march);
 }
 
 fn toggle_ready(
@@ -108,9 +111,7 @@ fn rename_unit(
 fn upgrade_unit(
     command: On<UpgradeUnit>,
     turn: Res<TurnState>,
-    provinces: Res<ProvinceEntities>,
-    province_ids: Query<&ProvinceId>,
-    province_owners: ProvinceOwners,
+    provinces: Query<&ProvinceOwner>,
     technology: Res<TechnologyState>,
     nations: Res<NationEntities>,
     statuses: Query<&CountryStatus>,
@@ -120,10 +121,15 @@ fn upgrade_unit(
     if let Some(nation) = MajorNationId::from_nation(turn.active_nation)
         && let Ok((owner, station, mut kind)) = units.get_mut(command.unit)
         && owner.0 == nation.nation()
-        && let Ok(&province) = province_ids.get(station.0)
-        && normalized_province_owner(province, &provinces, &province_owners, &nations, &statuses)
-            == Some(nation.nation())
+        && let Ok(&ProvinceOwner(Some(holder))) = provinces.get(station.0)
     {
+        let controller = match nations.nation(holder).and_then(|id| statuses.get(id).ok()) {
+            Some(CountryStatus::ColonyOf(master)) => *master,
+            _ => holder,
+        };
+        if controller != owner.0 {
+            return;
+        }
         let (mut treasury, eligible, credit, mut stockpile) =
             budgets.get_mut(nations.nation(nation).unwrap()).unwrap();
         upgrade_military_unit(
@@ -142,7 +148,6 @@ fn dismiss_marked(
     command: On<DismissMarked>,
     turn: Res<TurnState>,
     units: Query<(Entity, &Owner, &StationedIn, &MilitaryOrder)>,
-    mut missions: Query<&mut ArmyAssignment>,
     mut commands: Commands,
 ) {
     let marked: Vec<_> = units
@@ -154,7 +159,7 @@ fn dismiss_marked(
         })
         .map(|(unit, ..)| unit)
         .collect();
-    disband(&marked, &mut missions, &mut commands);
+    commands.trigger(ArmyLosses::disband(marked));
 }
 
 fn adjust_availability(

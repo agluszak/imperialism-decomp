@@ -73,14 +73,13 @@ mod units;
 
 pub use access::{Access, WorldAccess};
 pub use army::{
-    AdjustAvailability, Armies, ArmyAvailabilityChange, ArmyOrders, DismissMarked, FightingUnit,
-    FightingUnits, RenameUnit, StandingOrders, StationedUnits, ToggleReady, UpgradeUnit,
+    AdjustAvailability, Armies, ArmyAvailabilityChange, DismissMarked, FightingUnit, FightingUnits,
+    RenameUnit, StationedUnits, ToggleReady, UpgradeUnit,
 };
+#[cfg(feature = "oracle")]
+pub use army_orders::{ArmyCursor, ArmyCycle, MarchKind, MoveArmy};
 pub use army_orders::{
-    ArmyIdleOrderMode, ArmyMapCursorState, ArmyOrderIssue, ArmyToolbarCounts,
-    apply_army_province_selection, army_map_cursor_state, army_toolbar_counts,
-    find_next_selectable_army_province, issue_army_hostile_order, issue_army_redeploy,
-    set_idle_unit_orders_on_province,
+    ArmyIdleOrderMode, ArmyMapCursorState, ArmyOrderIssue, ArmyToolbar, ArmyToolbarCounts,
 };
 pub use battle_report::{
     BATTLE_REPORT_ARMY_IDENTITY, capture_battle_report_captions, has_battles_involving,
@@ -95,12 +94,12 @@ pub use city_site::{
     supports_city_site_terrain, validate_capital_site_selection,
 };
 pub use civilian_work::{
-    CivilianIdleOrderMode, CivilianOrderRejection, CivilianTileAction, EngineerConstructionChoice,
-    EngineerConstructionOption, RailOrderRejection, activate_civilian_selection,
-    can_afford_developer_tile_purchase, civilian_tile_action, developer_tile_purchase_cost,
-    engineer_construction_options, engineer_construction_previews, is_civilian_target_eligible,
-    order_rail_construction, queue_engineer_construction, rail_construction_destinations,
-    selectable_civilian_on_tile,
+    CivilianCursor, CivilianIdleOrderMode, CivilianOrderRejection, CivilianOrders, CivilianTargets,
+    CivilianTileAction, DeveloperOrdered, DisbandCivilian, EngineerConstructionChoice,
+    EngineerConstructionOption, EngineerOrdered, EngineeringPreview, OrderDeveloperPurchase,
+    OrderEngineerConstruction, RailOrderRejection, RecallCivilian,
+    can_afford_developer_tile_purchase, developer_tile_purchase_cost,
+    engineer_construction_previews,
 };
 pub use civilians::{
     CivilianPlaces, CivilianWork, civilians_of, front_civilian, front_civilian_of, tile_of,
@@ -127,8 +126,9 @@ pub use military::{Landings, capitol_province, military_arms};
 pub use military_reports::{
     ArmyReportModel, ArmyRosterModel, ArmyRosterRow, EnemyFleetReport, EnemyFleetSource,
     FleetAuthority, FleetReportKind, FleetReportModel, FriendlyFleetReport, GarrisonModel,
-    GarrisonRow, GarrisonUpgrade, NavyRosterKind, NavyRosterRow, army_report_model,
-    army_roster_model, fleet_report_model, garrison_dismissals, garrison_model, navy_roster_rows,
+    GarrisonRow, GarrisonUpgrade, NavyRosterKind, NavyRosterModel, NavyRosterRow,
+    army_report_model, army_roster_model, fleet_report_model, garrison_dismissals, garrison_model,
+    navy_roster_model,
 };
 #[cfg(test)]
 pub(crate) use nations::remove_major;
@@ -139,12 +139,10 @@ pub use navy::{
     ToggleShip,
 };
 pub use navy_orders::NavyBattleProgress;
-pub(crate) use navy_orders::NavyRosterTarget;
 pub use navy_orders::{NavyFocus, NavyMapAction, NavyOrder, NavyToolbarCounts};
 pub use news::{can_reopen_newspaper, construct_newspaper_pages};
 pub use order_cycle::{
-    StrategicCycle, StrategicSelection, enter_terrain_map, first_idle_civilian,
-    first_idle_civilian_tile,
+    CivilianCycle, EnterTerrainMap, SelectionCycled, StrategicCycle, StrategicSelection,
 };
 pub use pending::mark_all_pending_status_flags_handled;
 pub use player::{
@@ -181,14 +179,12 @@ pub use diplomacy_phase::council::{
 pub use mapped_flavor_text::generate_ethnic_name;
 pub use military_phase::nation_is_eligible_for_optional_phase;
 pub use navy_orders::execution::pending_naval_battle;
-pub use navy_orders::map_action::{FocusedFleet, navy_map_action};
-pub use navy_orders::naval_battle::{
-    apply_navy_action, ensure_navy_battle, navy_battle, set_navy_targeting, synchronize_navy_battle,
-};
+pub use navy_orders::naval_battle::{apply_navy_action, navy_battle, set_navy_targeting};
 pub use navy_orders::player::{
-    cancel_task_force, demand_task_force_for_zone, navy_toolbar_class_ship_type,
-    navy_toolbar_counts, next_navy_order_zone, submit_navy_order, zone_for_sea_tile,
+    FinishFleet, FreePlayerShips, OrderFleet, RecallFleet, navy_toolbar_class_ship_type,
+    zone_for_sea_tile,
 };
+pub use navy_orders::roster::{SelectRosterShip, next_navy_order_zone};
 #[cfg(any(test, feature = "oracle"))]
 pub use recruitment::produce_military_recruits;
 pub use recruitment::{GrantOpeningCivilians, produce_civilian_recruits};
@@ -196,13 +192,11 @@ pub use rng::hash_retail_scenario_tag;
 #[cfg(any(test, feature = "oracle"))]
 pub use simulation::RetailStep;
 pub use strategic_map::{
-    StrategicMapAction, StrategicMapClick, StrategicMapOutcome, strategic_map_action,
+    MapHovered, MapPointer, StrategicMapAction, StrategicMapClick, StrategicMapOutcome,
 };
 pub use strategic_orders::{
-    click_strategic_map, disband_civilian, finish_army, finish_civilian, finish_fleet,
-    free_player_ships, order_developer_purchase, order_engineer_construction, recall_civilian,
-    recall_fleet, select_army, select_civilian_on_tile, select_roster_ship, wake_armies,
-    wake_civilians,
+    FinishArmy, FinishCivilian, SelectArmy, SelectCivilian, SelectionChanged, WakeArmies,
+    WakeCivilians,
 };
 pub use tactical_battle::{
     ArmyBattleControl, apply_army_control, army_action_at, army_battle, auto_resolve_land_battle,

@@ -439,15 +439,13 @@ fn cycling_a_finished_engineer_waits_for_the_map_and_shows_the_third_rail_tip_on
     app.insert_resource(StrategicView::Detailed { origin: source })
         .add_plugins(TurnMessagesPlugin);
     app.world_mut().spawn(MapSelection::default());
+    app.add_observer(crate::ui::strategic_map::show_next_cycle);
     app.world_mut()
-        .run_system_once(|world: &mut World| {
-            let cycle = imperialism_simulation::enter_terrain_map(world);
-            world
-                .run_system_cached_with(crate::ui::strategic_map::show_next_cycle, cycle)
-                .unwrap();
-            assert_eq!(imperialism_simulation::enter_terrain_map(world).1, None);
-        })
-        .unwrap();
+        .trigger(imperialism_simulation::EnterTerrainMap);
+    app.world_mut().flush();
+    app.world_mut()
+        .trigger(imperialism_simulation::EnterTerrainMap);
+    app.world_mut().flush();
     let mut history = app.world_mut().resource_mut::<Briefings>();
     assert!(
         !history

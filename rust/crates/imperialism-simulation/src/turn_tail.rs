@@ -2,7 +2,7 @@
 //! diplomacy-offer gate, the quarter gate, season advance, return-to-map, and
 //! turn alerts.
 
-use crate::army::disband;
+use crate::army::ArmyLosses;
 use crate::battle_report::battle_reports_pending;
 use crate::city_transport_phase::liquidate_stock_to_cover_deficit;
 use crate::civilians::{civilians_of, dismiss_civilian};
@@ -406,7 +406,6 @@ pub(crate) fn remove_major_nation(
     mut roster: ResMut<MissionRoster>,
     units: Query<(Entity, &Owner), With<MilitaryUnitId>>,
     mut civilians: CivilianPlaces,
-    mut missions: Query<&mut ArmyAssignment>,
     mut pending: ResMut<PendingWorkState>,
     mut diplomacy: ResMut<DiplomacyState>,
     mut commands: Commands,
@@ -427,7 +426,7 @@ pub(crate) fn remove_major_nation(
         .filter(|(_, owner)| owner.0 == removed)
         .map(|(unit, _)| unit)
         .collect();
-    disband(&army, &mut missions, &mut commands);
+    commands.trigger(ArmyLosses::disband(army));
     let country = nations.nations[removed].take().unwrap();
     commands.entity(country).despawn();
     for other in NationId::all() {
