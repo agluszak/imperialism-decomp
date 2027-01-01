@@ -9,6 +9,7 @@ use crate::diplomacy_phase::scores::{
 use crate::military::is_capitol_threatened;
 use crate::ocean::first_port_zone_for_nation;
 use crate::territory::are_nations_border_linked;
+use bevy_ecs::prelude::Query;
 
 pub(super) fn queue_war(
     source: NationId,
@@ -20,7 +21,7 @@ pub(super) fn queue_war(
     rng: &mut RngState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut Armies,
     civilian_units: &mut CivilianUnits,
     pending: &mut PendingWorkState,
 ) {
@@ -58,7 +59,7 @@ pub(super) fn queue_war(
             rng,
             diplomacy,
             nations,
-            military_units,
+            units,
             civilian_units,
             pending,
         );
@@ -68,12 +69,14 @@ pub(super) fn queue_war(
 pub(super) fn process_one_queued_war(
     turn: &TurnState,
     map: &mut MapMgr,
+    provinces: &ProvinceEntities,
+    owners: &ProvinceOwners,
     ocean: &Ocean,
     rng: &mut RngState,
     technology: &TechnologyState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut Armies,
     civilian_units: &mut CivilianUnits,
     navy: &FightingShips,
     pending: &mut PendingWorkState,
@@ -110,7 +113,7 @@ pub(super) fn process_one_queued_war(
             rng,
             diplomacy,
             nations,
-            military_units,
+            units,
             civilian_units,
             pending,
         );
@@ -140,7 +143,7 @@ pub(super) fn process_one_queued_war(
             rng,
             diplomacy,
             nations,
-            military_units,
+            units,
             civilian_units,
             pending,
         );
@@ -151,12 +154,14 @@ pub(super) fn process_one_queued_war(
         0,
         turn,
         map,
+        provinces,
+        owners,
         ocean,
         rng,
         technology,
         diplomacy,
         nations,
-        military_units,
+        units,
         civilian_units,
         navy,
         pending,
@@ -169,12 +174,14 @@ pub(super) fn continue_war_reactions(
     start: u8,
     turn: &TurnState,
     map: &mut MapMgr,
+    provinces: &ProvinceEntities,
+    owners: &ProvinceOwners,
     ocean: &Ocean,
     rng: &mut RngState,
     technology: &TechnologyState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut Armies,
     civilian_units: &mut CivilianUnits,
     navy: &FightingShips,
     pending: &mut PendingWorkState,
@@ -204,12 +211,14 @@ pub(super) fn continue_war_reactions(
                 first,
                 turn,
                 map,
+                provinces,
+                owners,
                 ocean,
                 rng,
                 technology,
                 diplomacy,
                 nations,
-                military_units,
+                units,
                 civilian_units,
                 navy,
                 pending,
@@ -243,12 +252,14 @@ pub(super) fn continue_war_reactions(
             false,
             turn,
             map,
+            provinces,
+            owners,
             ocean,
             rng,
             technology,
             diplomacy,
             nations,
-            military_units,
+            units,
             civilian_units,
             navy,
             pending,
@@ -278,12 +289,14 @@ pub(super) fn continue_war_reactions(
             true,
             turn,
             map,
+            provinces,
+            owners,
             ocean,
             rng,
             technology,
             diplomacy,
             nations,
-            military_units,
+            units,
             civilian_units,
             navy,
             pending,
@@ -301,7 +314,7 @@ pub(super) fn apply_war_join_decision(
     rng: &mut RngState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut Armies,
     civilian_units: &mut CivilianUnits,
     pending: &mut PendingWorkState,
 ) {
@@ -318,7 +331,7 @@ pub(super) fn apply_war_join_decision(
                 rng,
                 diplomacy,
                 nations,
-                military_units,
+                units,
                 civilian_units,
                 pending,
             );
@@ -334,7 +347,7 @@ pub(super) fn apply_war_join_decision(
                     rng,
                     diplomacy,
                     nations,
-                    military_units,
+                    units,
                     civilian_units,
                     pending,
                 );
@@ -351,7 +364,7 @@ pub(super) fn apply_war_join_decision(
                 rng,
                 diplomacy,
                 nations,
-                military_units,
+                units,
                 civilian_units,
                 pending,
             );
@@ -367,7 +380,7 @@ pub(super) fn apply_war_join_decision(
                 rng,
                 diplomacy,
                 nations,
-                military_units,
+                units,
                 civilian_units,
                 pending,
             );
@@ -383,7 +396,7 @@ pub(super) fn apply_war_join_decision(
                 rng,
                 diplomacy,
                 nations,
-                military_units,
+                units,
                 civilian_units,
                 pending,
             );
@@ -399,7 +412,7 @@ pub(super) fn apply_war_join_decision(
                 rng,
                 diplomacy,
                 nations,
-                military_units,
+                units,
                 civilian_units,
                 pending,
             );
@@ -414,12 +427,14 @@ pub(super) fn ai_handle_minor_war(
     attacker: NationId,
     turn: &TurnState,
     map: &mut MapMgr,
+    provinces: &ProvinceEntities,
+    owners: &ProvinceOwners,
     ocean: &Ocean,
     rng: &mut RngState,
     technology: &TechnologyState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut Armies,
     civilian_units: &mut CivilianUnits,
     navy: &FightingShips,
     pending: &mut PendingWorkState,
@@ -438,51 +453,60 @@ pub(super) fn ai_handle_minor_war(
         {
             continue;
         }
-        let score = if are_nations_border_linked(minor, nation.nation(), map, nations) {
-            army_ratio_with_secondary(
-                nation,
-                attacker,
-                minor,
-                map,
-                technology,
-                diplomacy,
-                nations,
-                military_units,
-                navy,
-            ) + army_standing_pair(
-                nation,
-                attacker,
-                minor,
-                map,
-                technology,
-                diplomacy,
-                nations,
-                military_units,
-                navy,
-            )
-        } else {
-            navy_ratio_with_secondary(
-                nation,
-                attacker,
-                minor,
-                map,
-                technology,
-                diplomacy,
-                nations,
-                military_units,
-                navy,
-            ) + navy_standing_pair(
-                nation,
-                attacker,
-                minor,
-                map,
-                technology,
-                diplomacy,
-                nations,
-                military_units,
-                navy,
-            )
-        };
+        let score =
+            if are_nations_border_linked(minor, nation.nation(), map, provinces, owners, nations) {
+                army_ratio_with_secondary(
+                    nation,
+                    attacker,
+                    minor,
+                    map,
+                    provinces,
+                    owners,
+                    technology,
+                    diplomacy,
+                    nations,
+                    &units.as_readonly(),
+                    navy,
+                ) + army_standing_pair(
+                    nation,
+                    attacker,
+                    minor,
+                    map,
+                    provinces,
+                    owners,
+                    technology,
+                    diplomacy,
+                    nations,
+                    &units.as_readonly(),
+                    navy,
+                )
+            } else {
+                navy_ratio_with_secondary(
+                    nation,
+                    attacker,
+                    minor,
+                    map,
+                    provinces,
+                    owners,
+                    technology,
+                    diplomacy,
+                    nations,
+                    &units.as_readonly(),
+                    navy,
+                ) + navy_standing_pair(
+                    nation,
+                    attacker,
+                    minor,
+                    map,
+                    provinces,
+                    owners,
+                    technology,
+                    diplomacy,
+                    nations,
+                    &units.as_readonly(),
+                    navy,
+                )
+            };
         if war_number(nation, nations) > score {
             all_beatable = false;
         } else {
@@ -504,7 +528,7 @@ pub(super) fn ai_handle_minor_war(
                 rng,
                 diplomacy,
                 nations,
-                military_units,
+                units,
                 civilian_units,
                 pending,
             );
@@ -520,7 +544,7 @@ pub(super) fn ai_handle_minor_war(
             rng,
             diplomacy,
             nations,
-            military_units,
+            units,
             civilian_units,
             pending,
         );
@@ -534,12 +558,14 @@ pub(super) fn ai_handle_role_swap(
     swap: bool,
     turn: &TurnState,
     map: &mut MapMgr,
+    provinces: &ProvinceEntities,
+    owners: &ProvinceOwners,
     ocean: &Ocean,
     rng: &mut RngState,
     technology: &TechnologyState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut Armies,
     civilian_units: &mut CivilianUnits,
     navy: &FightingShips,
     pending: &mut PendingWorkState,
@@ -558,51 +584,52 @@ pub(super) fn ai_handle_role_swap(
     let Some(target_major) = MajorNationId::from_nation(target) else {
         return;
     };
-    let combined = if are_nations_border_linked(source, nation.nation(), map, nations) {
-        army_pair_ratio(
-            nation,
-            source_major,
-            target_major,
-            swap,
-            technology,
-            diplomacy,
-            nations,
-            military_units,
-            navy,
-        ) + army_pair_standing(
-            nation,
-            source_major,
-            target_major,
-            swap,
-            technology,
-            diplomacy,
-            nations,
-            military_units,
-            navy,
-        )
-    } else {
-        navy_pair_ratio(
-            nation,
-            source_major,
-            target_major,
-            swap,
-            technology,
-            diplomacy,
-            nations,
-            military_units,
-            navy,
-        ) + navy_pair_standing(
-            nation,
-            source_major,
-            target_major,
-            swap,
-            technology,
-            diplomacy,
-            nations,
-            military_units,
-            navy,
-        )
-    };
+    let combined =
+        if are_nations_border_linked(source, nation.nation(), map, provinces, owners, nations) {
+            army_pair_ratio(
+                nation,
+                source_major,
+                target_major,
+                swap,
+                technology,
+                diplomacy,
+                nations,
+                &units.as_readonly(),
+                navy,
+            ) + army_pair_standing(
+                nation,
+                source_major,
+                target_major,
+                swap,
+                technology,
+                diplomacy,
+                nations,
+                &units.as_readonly(),
+                navy,
+            )
+        } else {
+            navy_pair_ratio(
+                nation,
+                source_major,
+                target_major,
+                swap,
+                technology,
+                diplomacy,
+                nations,
+                &units.as_readonly(),
+                navy,
+            ) + navy_pair_standing(
+                nation,
+                source_major,
+                target_major,
+                swap,
+                technology,
+                diplomacy,
+                nations,
+                &units.as_readonly(),
+                navy,
+            )
+        };
     if war_number(nation, nations) <= combined {
         if swap {
             queue_war(
@@ -615,7 +642,7 @@ pub(super) fn ai_handle_role_swap(
                 rng,
                 diplomacy,
                 nations,
-                military_units,
+                units,
                 civilian_units,
                 pending,
             );
@@ -630,7 +657,7 @@ pub(super) fn ai_handle_role_swap(
                 rng,
                 diplomacy,
                 nations,
-                military_units,
+                units,
                 civilian_units,
                 pending,
             );
@@ -648,7 +675,7 @@ pub(super) fn ai_handle_role_swap(
             rng,
             diplomacy,
             nations,
-            military_units,
+            units,
             civilian_units,
             pending,
         );
@@ -663,7 +690,7 @@ pub(super) fn ai_handle_role_swap(
             rng,
             diplomacy,
             nations,
-            military_units,
+            units,
             civilian_units,
             pending,
         );
@@ -675,12 +702,15 @@ pub(super) fn evaluate_join_war(
     target: NationId,
     turn: &TurnState,
     map: &mut MapMgr,
+    provinces: &ProvinceEntities,
+    owners: &ProvinceOwners,
+    forts: &Query<&Fortification>,
     ocean: &Ocean,
     rng: &mut RngState,
     technology: &TechnologyState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut Armies,
     civilian_units: &mut CivilianUnits,
     navy: &FightingShips,
     landings: &Landings,
@@ -692,11 +722,14 @@ pub(super) fn evaluate_join_war(
     if is_capitol_threatened(
         target_major,
         map,
+        provinces,
+        owners,
+        forts,
         ocean,
         technology,
         diplomacy,
         nations,
-        military_units,
+        &units.as_readonly(),
         navy,
         landings,
     ) {
@@ -707,10 +740,12 @@ pub(super) fn evaluate_join_war(
             nation,
             target_major,
             map,
+            provinces,
+            owners,
             technology,
             diplomacy,
             nations,
-            military_units,
+            &units.as_readonly(),
             navy,
         )
     {
@@ -723,7 +758,7 @@ pub(super) fn evaluate_join_war(
             rng,
             diplomacy,
             nations,
-            military_units,
+            units,
             civilian_units,
             pending,
         );
@@ -747,7 +782,7 @@ pub(super) fn peace_allies_fighting(
     rng: &mut RngState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut Armies,
     civilian_units: &mut CivilianUnits,
     pending: &mut PendingWorkState,
 ) {
@@ -770,7 +805,7 @@ pub(super) fn peace_allies_fighting(
             rng,
             diplomacy,
             nations,
-            military_units,
+            units,
             civilian_units,
             pending,
         );
@@ -787,7 +822,7 @@ pub(super) fn queue_wars_against_enemies_of(
     rng: &mut RngState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut Armies,
     civilian_units: &mut CivilianUnits,
     pending: &mut PendingWorkState,
 ) {
@@ -809,7 +844,7 @@ pub(super) fn queue_wars_against_enemies_of(
             rng,
             diplomacy,
             nations,
-            military_units,
+            units,
             civilian_units,
             pending,
         );

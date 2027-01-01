@@ -330,25 +330,14 @@ fn base_zone(zone: OceanZoneId, ocean: &Ocean) -> &Zone {
     ocean.zones[usize::from(zone.get())].zone()
 }
 
-impl NavyMissionState {
-    pub(crate) fn destination(&self) -> Option<OceanZoneId> {
-        match self.state {
-            NavyMissionSelection::AssembleAtPort => self.resolved_port_zone,
-            NavyMissionSelection::EvadeAtTarget | NavyMissionSelection::ExecuteAtTarget => {
-                self.target_zone
-            }
-        }
-    }
-}
-
 const NAVY_CONTROL_PROFILE: NavyPriorityTable<i16> = NavyPriorityTable::from_array([40, 40, 20, 0]);
 const NAVY_ESCORT_PROFILE: NavyPriorityTable<i16> = NavyPriorityTable::from_array([40, 30, 30, 0]);
 
-fn navy_required_from_profile(profile: NavyPriorityTable<i16>, total: f32) -> [u32; 4] {
+fn navy_required_from_profile(profile: NavyPriorityTable<i16>, total: f32) -> [f32; 4] {
     profile.as_array().map(|weight| {
         // Retail multiplies the two float operands first, then promotes that product for
         // the final multiply by the double-precision 0.01 global.
-        ((f64::from(f32::from(weight) * total) * 0.01) as f32).to_bits()
+        (f64::from(f32::from(weight) * total) * 0.01) as f32
     })
 }
 

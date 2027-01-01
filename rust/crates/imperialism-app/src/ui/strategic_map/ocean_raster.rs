@@ -58,6 +58,8 @@ impl OceanRenderAssets {
 pub(super) struct OceanRaster {
     pixels: ViewportPixels,
     cells: Vec<OceanCell>,
+    /// The provinces shown with troops.
+    pub(super) garrisons: ProvinceTable<bool>,
 }
 
 impl OceanRaster {
@@ -69,7 +71,6 @@ impl OceanRaster {
         map: &MapMgr,
         ocean: &Ocean,
         technology: &TechnologyState,
-        military_units: &MilitaryUnits,
         civilian_units: &CivilianUnits,
     ) -> &IndexedPicture {
         self.cells.clear();
@@ -82,7 +83,7 @@ impl OceanRaster {
             projection,
             assets,
             map,
-            military_units,
+            &self.garrisons,
             civilian_units,
         );
         draw_routes(picture, projection, ocean);
@@ -246,7 +247,7 @@ fn draw_unit_overlays(
     projection: &OceanProjection,
     assets: &OceanRenderAssets,
     map: &MapMgr,
-    military_units: &MilitaryUnits,
+    garrisons: &ProvinceTable<bool>,
     civilian_units: &CivilianUnits,
 ) {
     for (_, civilian) in civilian_units.entries() {
@@ -263,16 +264,8 @@ fn draw_unit_overlays(
         blit_ocean_sprite(picture, &assets.base_a, 0xe0, origin);
     }
 
-    let mut drawn_provinces = ProvinceTable::<bool>::default();
-    for (_, unit) in military_units.entries() {
-        let Some(province) = unit.stationed_province() else {
-            continue;
-        };
-        if drawn_provinces[province] {
-            continue;
-        }
-        drawn_provinces[province] = true;
-        let Some(tile) = map.provinces[province].city_tile() else {
+    for province in ProvinceId::all().filter(|&province| garrisons[province]) {
+        let Some(tile) = map.provinces[province].city_tile else {
             continue;
         };
         let Some(origin) = projection.tile_origin(tile) else {

@@ -55,7 +55,7 @@ fn check_roster_order(expected: &GameSnapshot, actual: &GameSnapshot) -> Result<
     let rosters = |game: &GameSnapshot| {
         let mut rosters = NationTable::<(Vec<_>, Vec<_>)>::default();
         for (id, unit) in game.military_units.entries() {
-            rosters[unit.nation()].0.push(id);
+            rosters[unit.nation].0.push(id);
         }
         for (id, unit) in game.civilian_units.entries() {
             rosters[unit.nation()].1.push(id);
@@ -130,6 +130,7 @@ fn semantic_state(game: &GameSnapshot, peer: &GameSnapshot) -> Result<Value> {
     sections!(
         unit_ids,
         map,
+        provinces,
         ocean,
         market,
         technology,

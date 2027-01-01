@@ -128,7 +128,6 @@ pub struct FleetRoster {
 }
 
 impl FleetRoster {
-    /// Missions still name ships and forces by identifier.
     /// The ship that saves and captures call by this number.
     pub fn ship(&self, id: ShipId) -> Option<Entity> {
         self.ships.get(&id).copied()
@@ -140,10 +139,6 @@ impl FleetRoster {
 
     pub(crate) fn task_force_ids(&self) -> impl Iterator<Item = TaskForceId> + '_ {
         self.task_forces.keys().copied()
-    }
-
-    pub(crate) fn ships_by_id(&self) -> impl Iterator<Item = (ShipId, Entity)> + '_ {
-        self.ships.iter().map(|(&id, &ship)| (id, ship))
     }
 
     /// Ships in creation order. Retail visits the newest first.

@@ -1,7 +1,7 @@
 //! Native transition differentials for the non-military turn tail.
 
 use super::NationCase;
-use bevy_ecs::prelude::{Res, ResMut};
+use bevy_ecs::prelude::{Query, Res, ResMut};
 use imperialism_core::*;
 
 native!(great_power_pressure_human_debt, |state, (): ()| {
@@ -40,22 +40,28 @@ native!(turn_alerts_skip_first_economic_turn, |state, (): ()| {
         .access(
             |mut turn: ResMut<TurnState>,
              map: Res<MapMgr>,
+             provinces: Res<ProvinceEntities>,
+             owners: ProvinceOwners,
+             forts: Query<&Fortification>,
              ocean: Res<Ocean>,
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
-             military_units: Res<MilitaryUnits>,
+             units: FightingUnits,
              navy: FightingShips,
              landings: Landings| {
                 show_turn_alerts(
                     true,
                     &mut turn,
                     &map,
+                    &provinces,
+                    &owners,
+                    &forts,
                     &ocean,
                     &technology,
                     &diplomacy,
                     &nations,
-                    &military_units,
+                    &units,
                     &navy,
                     &landings,
                 )
@@ -69,22 +75,28 @@ native!(turn_alerts_later_turn, |state, (): ()| {
         .access(
             |mut turn: ResMut<TurnState>,
              map: Res<MapMgr>,
+             provinces: Res<ProvinceEntities>,
+             owners: ProvinceOwners,
+             forts: Query<&Fortification>,
              ocean: Res<Ocean>,
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
-             military_units: Res<MilitaryUnits>,
+             units: FightingUnits,
              navy: FightingShips,
              landings: Landings| {
                 show_turn_alerts(
                     true,
                     &mut turn,
                     &map,
+                    &provinces,
+                    &owners,
+                    &forts,
                     &ocean,
                     &technology,
                     &diplomacy,
                     &nations,
-                    &military_units,
+                    &units,
                     &navy,
                     &landings,
                 )

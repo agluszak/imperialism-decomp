@@ -415,20 +415,32 @@ fn only_the_first_foreground_choice_can_confirm_an_alliance() -> anyhow::Result<
     let mut game = parts.with_loaded_stacks();
     let policy = DiplomacyPolicy::Alliance;
     assert_eq!(
-        toggle_player_diplomacy_policy(
-            source,
-            target,
-            policy,
-            false,
-            &game.turn,
-            &mut game.map,
-            &game.ocean,
-            &mut game.rng,
-            &mut game.diplomacy,
-            &mut game.nations,
-            &mut game.military_units,
-            &mut game.civilian_units,
-            &mut game.pending
+        game.access(
+            |turn: Res<TurnState>,
+             mut map: ResMut<MapMgr>,
+             ocean: Res<Ocean>,
+             mut rng: ResMut<RngState>,
+             mut diplomacy: ResMut<DiplomacyState>,
+             mut nations: ResMut<Nations>,
+             mut units: Armies,
+             mut civilian_units: ResMut<CivilianUnits>,
+             mut pending: ResMut<PendingWorkState>| {
+                toggle_player_diplomacy_policy(
+                    source,
+                    target,
+                    policy,
+                    false,
+                    &turn,
+                    &mut map,
+                    &ocean,
+                    &mut rng,
+                    &mut diplomacy,
+                    &mut nations,
+                    &mut units,
+                    &mut civilian_units,
+                    &mut pending,
+                )
+            }
         ),
         Err(PlayerDiplomacyRefusal::NeedsEntanglementConfirmation)
     );
@@ -866,8 +878,7 @@ fn council_tab_reveals_previous_province_votes_only_while_open() -> anyhow::Resu
     let mut parts = fixture_parts();
     let province = ProvinceId::all()
         .find(|&id| {
-            let p = &parts.map.provinces[id];
-            p.owner().is_some() && p.city_tile().is_some()
+            parts.provinces[id].owner.is_some() && parts.map.provinces[id].city_tile.is_some()
         })
         .unwrap();
     parts.diplomacy.influence_sides = ProvinceTable::default();

@@ -259,7 +259,7 @@ impl MapInteraction<'_, '_> {
             StrategicSelection::Civilian(unit) => unit
                 .and_then(|id| civilian_units.get(&id))
                 .and_then(|unit| unit.location().tile()),
-            StrategicSelection::Army(province) => map.provinces[province].city_tile(),
+            StrategicSelection::Army(province) => map.provinces[province].city_tile,
             StrategicSelection::Navy(focus) => focus
                 .and_then(|focus| focus.zone(zones))
                 .and_then(|zone| navy_zone_center_tile(zone, ocean)),

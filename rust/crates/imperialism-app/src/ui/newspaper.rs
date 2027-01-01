@@ -11,9 +11,9 @@ use crate::media::RetailAudioAssets;
 use bevy::prelude::*;
 use bevy::ui_widgets::ScrollArea;
 use imperialism_core::{
-    DiplomacyState, FightingShips, MajorNationId, MapMgr, MilitaryUnits, Nations, NewsArgument,
-    NewsPage, NewsState, Ocean, PendingWorkState, TradeMarketState, TurnAnswer, TurnState,
-    newspaper_commodity_power, newspaper_military_power, pending_land_sales,
+    DiplomacyState, FightingShips, FightingUnits, MajorNationId, Nations, NewsArgument, NewsPage,
+    NewsState, Ocean, PendingWorkState, ProvinceEntities, ProvinceName, TradeMarketState,
+    TurnAnswer, TurnState, newspaper_commodity_power, newspaper_military_power, pending_land_sales,
 };
 use imperialism_formats::{RetailTextStylePreset, SoundId};
 use std::borrow::Cow;
@@ -42,12 +42,13 @@ fn bind_newspaper(
     assets: RetailTextAssets,
     mut audio: RetailAudioAssets,
     turn_state: Res<TurnState>,
-    map: Res<MapMgr>,
+    provinces: Res<ProvinceEntities>,
+    names: Query<&ProvinceName>,
     ocean: Res<Ocean>,
     market: Res<TradeMarketState>,
     diplomacy: Res<DiplomacyState>,
     nations: Res<Nations>,
-    military_units: Res<MilitaryUnits>,
+    units: FightingUnits,
     navy: FightingShips,
     news: Res<NewsState>,
 ) {
@@ -70,7 +71,7 @@ fn bind_newspaper(
                 &market,
                 &diplomacy,
                 &nations,
-                &military_units,
+                &units,
                 &navy,
             )
         })
@@ -82,7 +83,8 @@ fn bind_newspaper(
             &assets,
             scene.main,
             page,
-            &map,
+            &provinces,
+            &names,
             &ocean,
             &nations,
         );
@@ -98,7 +100,7 @@ fn seasonal_summary(
     market: &TradeMarketState,
     diplomacy: &DiplomacyState,
     nations: &Nations,
-    military_units: &MilitaryUnits,
+    units: &FightingUnits,
     navy: &FightingShips,
 ) -> String {
     let season = (turn.economic_turn % 4) as u16;
@@ -108,10 +110,8 @@ fn seasonal_summary(
             change if change > 0 => format!("+{change}"),
             change => change.to_string(),
         },
-        2 => {
-            newspaper_commodity_power(nation, diplomacy, nations, military_units, navy).to_string()
-        }
-        3 => newspaper_military_power(nation, diplomacy, nations, military_units, navy).to_string(),
+        2 => newspaper_commodity_power(nation, diplomacy, nations, units, navy).to_string(),
+        3 => newspaper_military_power(nation, diplomacy, nations, units, navy).to_string(),
         _ => unreachable!("economic turn modulo four is in range"),
     };
     assets.fill_brackets(&assets.get_string(0x275e, season), &[&value])
@@ -122,7 +122,8 @@ fn populate_stories(
     assets: &RetailTextAssets,
     main: Entity,
     page: &NewsPage,
-    map: &MapMgr,
+    provinces: &ProvinceEntities,
+    names: &Query<&ProvinceName>,
     ocean: &Ocean,
     nations: &Nations,
 ) {
@@ -149,10 +150,9 @@ fn populate_stories(
             ))
             .id();
         for story in stories.iter().flatten().filter(|story| story.story_id != 0) {
-            let tokens = story
-                .arguments
-                .each_ref()
-                .map(|arg| story_token(assets, arg, &conjunction, map, ocean, nations));
+            let tokens = story.arguments.each_ref().map(|arg| {
+                story_token(assets, arg, &conjunction, provinces, names, ocean, nations)
+            });
             let args = tokens.each_ref().map(AsRef::as_ref);
             let (headline, article) = newspaper.template(story.template_index);
             let heading = if story.feature { &feature } else { &event };
@@ -181,7 +181,8 @@ fn story_token<'a>(
     assets: &RetailTextAssets,
     argument: &NewsArgument,
     conjunction: &str,
-    map: &'a MapMgr,
+    provinces: &ProvinceEntities,
+    names: &'a Query<&ProvinceName>,
     ocean: &'a Ocean,
     nations_state: &'a Nations,
 ) -> Cow<'a, str> {
@@ -200,7 +201,7 @@ fn story_token<'a>(
                 .map(|resource| assets.get_string(0x2711, resource.retail().into()));
             join_names(names, " and ")
         }
-        NewsArgument::Province { province } => Cow::Borrowed(&map.provinces[*province].name),
+        NewsArgument::Province { province } => Cow::Borrowed(&provinces.read(*province, names).0),
         NewsArgument::Zone { ordinal } => {
             let index =
                 usize::try_from(*ordinal).expect("newspaper ocean-zone ordinal is nonnegative");
@@ -305,7 +306,7 @@ mod tests {
         let nation = parts.turn.active_nation;
         let player = MajorNationId::from_nation(nation).unwrap();
         let province = ProvinceId::new(21);
-        parts.map.provinces[province].name = "Ironbridge".into();
+        parts.provinces[province].name = "Ironbridge".into();
         let mut nations = NationTable::default();
         nations[nation] = true;
         let mut page = NewsPage::default();

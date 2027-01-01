@@ -18,8 +18,9 @@ use crate::media::RetailAudioAssets;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 use imperialism_core::{
-    CouncilDecision, CouncilStage, DiplomacyState, MajorNationId, MapMgr, Nations, TurnAnswer,
-    TurnContinuation, TurnState, council_stage, council_vote_counts,
+    CouncilDecision, CouncilStage, DiplomacyState, MajorNationId, MapMgr, Nations,
+    ProvinceEntities, ProvinceOwners, TurnAnswer, TurnContinuation, TurnState, council_stage,
+    council_vote_counts,
 };
 use imperialism_formats::{PictureId, RetailTextStylePreset, SoundId};
 
@@ -90,6 +91,8 @@ fn bind_council(
     scene: Single<(Entity, &generated::Diplo2016), Added<generated::Diplo2016>>,
     turn: Res<TurnState>,
     map: Res<MapMgr>,
+    provinces: Res<ProvinceEntities>,
+    owners: ProvinceOwners,
     diplomacy: Res<DiplomacyState>,
     nations: Res<Nations>,
     continuation: Res<TurnContinuation>,
@@ -143,6 +146,8 @@ fn bind_council(
         (!result).then_some(0),
         &turn,
         &map,
+        &provinces,
+        &owners,
         &diplomacy,
         &nations,
     );
@@ -150,7 +155,8 @@ fn bind_council(
         &mut commands,
         &mut assets,
         scene,
-        &map,
+        &provinces,
+        &owners,
         &diplomacy,
         &nations,
     );
@@ -182,11 +188,12 @@ fn bind_vote_counts(
     commands: &mut Commands,
     assets: &mut RetailUiAssets,
     scene: &generated::Diplo2016,
-    map: &MapMgr,
+    provinces: &ProvinceEntities,
+    owners: &ProvinceOwners,
     diplomacy: &DiplomacyState,
     nations: &Nations,
 ) {
-    let counts = council_vote_counts(map, diplomacy, nations);
+    let counts = council_vote_counts(provinces, owners, diplomacy, nations);
     let congress = diplomacy.congress;
     let candidates = [
         (
@@ -376,8 +383,7 @@ mod tests {
         let opponent = MajorNationId::all().find(|&id| id != player).unwrap();
         let province = ProvinceId::all()
             .find(|&id| {
-                let region = &parts.map.provinces[id];
-                region.owner().is_some() && region.city_tile().is_some()
+                parts.provinces[id].owner.is_some() && parts.map.provinces[id].city_tile.is_some()
             })
             .unwrap();
         parts.diplomacy.congress.chairman = Some(player);

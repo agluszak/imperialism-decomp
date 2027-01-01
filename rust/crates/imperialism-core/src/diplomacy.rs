@@ -673,7 +673,7 @@ pub fn toggle_player_diplomacy_policy(
     rng: &mut RngState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut Armies,
     civilian_units: &mut CivilianUnits,
     pending: &mut PendingWorkState,
 ) -> Result<(), PlayerDiplomacyRefusal> {
@@ -722,7 +722,7 @@ pub fn toggle_player_diplomacy_policy(
                 rng,
                 diplomacy,
                 nations,
-                military_units,
+                units,
                 civilian_units,
                 pending,
             );
@@ -1008,17 +1008,14 @@ pub fn diplomacy_exports(
 pub fn diplomacy_military_power_band(
     nation: MajorNationId,
     nations: &Nations,
-    military_units: &MilitaryUnits,
+    units: &FightingUnits,
     navy: &FightingShips,
 ) -> u8 {
     let scores = MajorNationId::all()
         .filter(|&candidate| nation_is_eligible_for_optional_phase(candidate.nation(), nations))
-        .map(|candidate| military_power_score(candidate, military_units, navy) as f32)
+        .map(|candidate| military_power_score(candidate, units, navy) as f32)
         .collect::<Vec<_>>();
-    classify_diplomacy_information_band(
-        military_power_score(nation, military_units, navy) as f32,
-        &scores,
-    )
+    classify_diplomacy_information_band(military_power_score(nation, units, navy) as f32, &scores)
 }
 
 /// Retail nation information panel industry classification.

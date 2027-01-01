@@ -15,7 +15,9 @@ pub(super) fn bootstrap_nations(
     let mut region_classes = NationTable::default();
     for province in ProvinceId::all() {
         let state = &world.provinces[province];
-        let Some(owner) = state.owner() else { continue };
+        let Some(owner) = state.former_owner else {
+            continue;
+        };
         owned_regions[owner].push(province);
         if state.region_class.is_some() {
             region_classes[owner] = state.region_class;

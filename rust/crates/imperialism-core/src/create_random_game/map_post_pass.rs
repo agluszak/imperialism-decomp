@@ -54,7 +54,7 @@ pub(super) fn apply_tile_post_passes(
     world.scenario_tag = preview.scenario_tag.clone();
     for (index, generated) in map.provinces().iter().enumerate() {
         let province = &mut world.provinces[ProvinceId::new(index as u16)];
-        province.set_generated_owner(generated.owner);
+        province.former_owner = Some(generated.owner);
         province.region_class = Some(generated.region_class);
     }
     index_province_tiles(&mut world);
@@ -136,30 +136,41 @@ pub(super) fn assign_province_fallback_capitals(world: &mut MapMgr, map_lcg: &mu
         let chosen = candidates[map_lcg.next_sample_15() as usize % candidates.len()];
         initialize_tile_neighbor_connection_mask_if_needed(world, chosen);
         world[chosen].flags = TileFlags::PROVINCE_ANCHOR_STATE;
-        world.provinces[province].replace_city_tile(chosen);
+        world.provinces[province].city_tile = Some(chosen);
     }
+}
+
+/// The records of the provinces when the game starts on a finished random map.
+pub(super) fn new_provinces(world: &MapMgr) -> ProvinceRecords {
+    ProvinceTable::from_fn(|province| {
+        let land = &world.provinces[province];
+        let active = land.former_owner.is_some()
+            && land.linked_tiles.iter().any(|&tile| {
+                world[tile].flags.contains(TileFlags::PROVINCE_ANCHOR_STATE)
+                    && world[tile].region.is_some()
+            });
+        let record = ProvinceRecord::default();
+        ProvinceRecord {
+            owner: land.former_owner,
+            last_turn_tick: if active { 0 } else { record.last_turn_tick },
+            ..record
+        }
+    })
 }
 
 /// Capital placement can move anchors and change neighboring terrain.
 pub(super) fn finish_province_links(world: &mut MapMgr) {
     for province in ProvinceId::all() {
         let record = &world.provinces[province];
-        if record.owner().is_none() {
+        if record.former_owner.is_none() {
             continue;
         }
         let capital = record
-            .city_tile()
+            .city_tile
             .expect("generated province has a fallback capital");
         let (primary, secondary) = world.province_neighbor_links(province, capital);
-        let active = record.linked_tiles.iter().any(|&tile| {
-            world[tile].flags.contains(TileFlags::PROVINCE_ANCHOR_STATE)
-                && world[tile].region.is_some()
-        });
         let record = &mut world.provinces[province];
         record.primary_neighbor_tile = Some(primary);
         record.secondary_neighbor_tile = Some(secondary);
-        if active {
-            record.last_turn_tick = 0;
-        }
     }
 }

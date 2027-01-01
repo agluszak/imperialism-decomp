@@ -157,6 +157,8 @@ fn captured_caption(side: &BattleReportSide) -> &BattleReportCaption {
 fn render_battle_report(
     mut commands: Commands,
     turn: Res<TurnState>,
+    provinces: Res<ProvinceEntities>,
+    titles: Query<(&ProvinceName, &ProvinceOwner)>,
     map: Res<MapMgr>,
     ocean: Res<Ocean>,
     nations: Res<Nations>,
@@ -189,7 +191,7 @@ fn render_battle_report(
     set_text(scene.resu, assets.get_string(group, index));
     set_text(
         scene.loca,
-        battle_report_location_text(&assets, report.kind, &map, &ocean, &nations),
+        battle_report_location_text(&assets, report.kind, &provinces, &titles, &ocean, &nations),
     );
     for (name, overlay, flag, slot) in [
         (scene.fadm, scene.fshp, scene.fflg, participant),
@@ -227,7 +229,8 @@ fn battle_report_zone_name(zone: OceanZoneId, ocean: &Ocean) -> &str {
 fn battle_report_location_text(
     assets: &RetailAssetsResource,
     kind: BattleReportKind,
-    map: &MapMgr,
+    provinces: &ProvinceEntities,
+    titles: &Query<(&ProvinceName, &ProvinceOwner)>,
     ocean: &Ocean,
     nations: &Nations,
 ) -> String {
@@ -236,15 +239,17 @@ fn battle_report_location_text(
             battle_report_zone_name(zone, ocean).to_owned()
         }
         BattleReportKind::Land(id, _) => {
-            let province = &map.provinces[id];
+            let (province, owner) = titles
+                .get(provinces[id])
+                .expect("a province has all its components");
             // TBattleReportView uses the current province owner. The retail
             // template has annotated fields such as "[1: provinceName]".
-            let owner = province
-                .owner()
+            let owner = owner
+                .0
                 .and_then(|nation| nations.display_name(nation))
                 .map(|name| assets.assets().language().plain_country_name(name))
                 .unwrap_or_default();
-            assets.fill_brackets(&assets.get_string(0x273d, 7), &[&province.name, owner]) + " "
+            assets.fill_brackets(&assets.get_string(0x273d, 7), &[&province.0, owner]) + " "
         }
     }
 }

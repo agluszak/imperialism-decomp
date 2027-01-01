@@ -39,10 +39,10 @@ pub(crate) trait GamePart: Sized {
     fn capture(world: &World) -> Self;
     fn remove(world: &mut World);
 
+    /// Moves this part out where possible. Call [`remove`](Self::remove) once every
+    /// part is taken, because game objects refer to each other.
     fn take(world: &mut World) -> Self {
-        let part = Self::capture(world);
-        Self::remove(world);
-        part
+        Self::capture(world)
     }
 }
 
@@ -92,9 +92,11 @@ macro_rules! game_snapshot {
 
             /// Ends the game that is running in `world` and returns it.
             pub(crate) fn take(world: &mut World) -> Self {
-                Self {
+                let game = Self {
                     $($field: <$ty>::take(world),)*
-                }
+                };
+                Self::remove(world);
+                game
             }
 
             /// Ends the game that is running in `world`.
@@ -109,17 +111,18 @@ game_snapshot! {
     turn: TurnState,
     unit_ids: UnitIdAllocator,
     map: MapMgr,
+    provinces: ProvinceRecords,
     ocean: Ocean,
     rng: RngState,
     market: TradeMarketState,
     technology: TechnologyState,
     diplomacy: DiplomacyState,
     nations: Nations,
-    military_units: MilitaryUnits,
+    military_units: MilitaryUnitRecords,
     civilian_units: CivilianUnits,
     object_ids: ObjectIdAllocator,
     navy: NavyRecord,
-    missions: Missions,
+    missions: MissionRecords,
     news: NewsState,
     pending: PendingWorkState,
     /// `TArmyMgr::mapContextActionRecordList04`. Marker fields are omitted from `.imp`.
@@ -180,7 +183,7 @@ impl GameSnapshot {
 macro_rules! object_table {
     ($(#[$meta:meta])* $name:ident: $id:ty => $state:ty) => {
         $(#[$meta])*
-        #[derive(Clone, Debug, Default, Deserialize, PartialEq, Resource, Serialize)]
+        #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
         #[serde(transparent)]
         pub struct $name(IndexMap<$id, $state>);
 
@@ -202,6 +205,15 @@ macro_rules! object_table {
         impl std::ops::DerefMut for $name {
             fn deref_mut(&mut self) -> &mut Self::Target {
                 &mut self.0
+            }
+        }
+
+        impl IntoIterator for $name {
+            type Item = ($id, $state);
+            type IntoIter = indexmap::map::IntoIter<$id, $state>;
+
+            fn into_iter(self) -> Self::IntoIter {
+                self.0.into_iter()
             }
         }
 
@@ -233,17 +245,18 @@ macro_rules! object_table {
 
 object_table! {
     /// Every military unit, in the order they were raised.
-    MilitaryUnits: MilitaryUnitId => MilitaryUnitState
+    MilitaryUnitRecords: MilitaryUnitId => MilitaryUnitRecord
 }
 
 object_table! {
+    #[derive(Resource)]
     /// Every civilian, in the order they were hired.
     CivilianUnits: CivilianUnitId => CivilianUnitState
 }
 
 object_table! {
     /// Every mission of the computer players, in the order they were planned.
-    Missions: MissionId => MissionState
+    MissionRecords: MissionId => MissionRecord
 }
 
 /// A player order that the game declines without a reason to show, such as one

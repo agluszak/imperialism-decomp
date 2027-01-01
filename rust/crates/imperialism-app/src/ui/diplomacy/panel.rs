@@ -327,7 +327,7 @@ pub(super) fn sync_diplomacy_panel_text(
     technology: Res<TechnologyState>,
     diplomacy: Res<DiplomacyState>,
     nations: Res<Nations>,
-    military_units: Res<MilitaryUnits>,
+    units: FightingUnits,
     navy: FightingShips,
     screen: Single<&DiplomacyScreen>,
     panels: Single<&DiplomacyPanelContent>,
@@ -350,7 +350,7 @@ pub(super) fn sync_diplomacy_panel_text(
                 &turn,
                 &diplomacy,
                 &nations,
-                &military_units,
+                &units,
                 &navy,
             );
             let exports = match screen.mode {

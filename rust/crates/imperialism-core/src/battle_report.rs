@@ -1,7 +1,8 @@
 //! Retail `MapContextActionRecord` / `BattleRecord` (`TArmyMgr.cpp` 0x004a13c0).
 
+use crate::components::{Experience, Strength, UnitName};
 use crate::*;
-use bevy_ecs::prelude::Resource;
+use bevy_ecs::prelude::*;
 use enum_map::{Enum, EnumMap};
 use serde::{Deserialize, Serialize};
 
@@ -167,6 +168,18 @@ pub fn has_battles_involving(nation: NationId, battle_reports: &BattleReports) -
         .any(|report| report.sides.values().any(|side| side.nation == nation))
 }
 
+/// What a land battle report shows of each unit.
+pub(crate) type ReportedUnits<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static MilitaryUnitKind,
+        &'static UnitName,
+        &'static Strength,
+        &'static Experience,
+    ),
+>;
+
 /// `BuildArmyContextActionRecordsAndDispatchLabel` (0x004a2900).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn append_land_battle_report(
@@ -174,14 +187,14 @@ pub(crate) fn append_land_battle_report(
     province: ProvinceId,
     attacker: NationId,
     defender: NationId,
-    attacker_units: &[MilitaryUnitId],
-    defender_units: &[MilitaryUnitId],
+    attackers: &[Entity],
+    defenders: &[Entity],
     attacker_won: bool,
-    military_units: &MilitaryUnits,
+    units: &ReportedUnits,
     battle_reports: &mut BattleReports,
 ) {
-    let attacker_side = land_report_side(attacker, attacker_units, military_units);
-    let defender_side = land_report_side(defender, defender_units, military_units);
+    let attacker_side = land_report_side(attacker, attackers, units);
+    let defender_side = land_report_side(defender, defenders, units);
     battle_reports.push(BattleReport {
         participant: Some(if attacker_won {
             BattleReportSideSlot::Left
@@ -194,28 +207,18 @@ pub(crate) fn append_land_battle_report(
     });
 }
 
-fn land_report_side(
-    nation: NationId,
-    units: &[MilitaryUnitId],
-    military_units: &MilitaryUnits,
-) -> BattleReportSide {
-    let mut children = Vec::new();
-    for &id in units {
-        let Some(unit) = military_units.get(&id) else {
-            continue;
-        };
-        let mut stock = unit.strength();
-        if stock == -86 {
-            stock = 0;
-        }
-        children.push(BattleReportUnit {
-            kind: BattleReportUnitKind::Military(unit.unit_type()),
-            stock_or_required: stock,
-            name: unit.name().to_string(),
-            strength_bucket: unit.experience() / 100,
+fn land_report_side(nation: NationId, stack: &[Entity], units: &ReportedUnits) -> BattleReportSide {
+    let children = units
+        .iter_many(stack)
+        .flatten()
+        .map(|(&kind, name, strength, experience)| BattleReportUnit {
+            kind: BattleReportUnitKind::Military(kind),
+            stock_or_required: if strength.0 == -86 { 0 } else { strength.0 },
+            name: name.0.clone(),
+            strength_bucket: experience.0 / 100,
             detail_identity: BATTLE_REPORT_ARMY_IDENTITY,
-        });
-    }
+        })
+        .collect();
     BattleReportSide {
         nation,
         children,
@@ -227,19 +230,25 @@ fn land_report_side(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::game_state;
+    use crate::MilitaryOrderRecord;
+    use crate::test_support::{entity, game_state};
 
     fn append_report(game: &mut GameSnapshot, province: ProvinceId) {
-        append_land_battle_report(
-            LandBattleOutcome::Fought,
-            province,
-            game.turn.active_nation,
-            NationId::new(1),
-            &[],
-            &[],
-            true,
-            &game.military_units,
-            &mut game.battle_reports,
+        let player = game.turn.active_nation;
+        game.access(
+            |units: ReportedUnits, mut battle_reports: ResMut<BattleReports>| {
+                append_land_battle_report(
+                    LandBattleOutcome::Fought,
+                    province,
+                    player,
+                    NationId::new(1),
+                    &[],
+                    &[],
+                    true,
+                    &units,
+                    &mut battle_reports,
+                );
+            },
         );
     }
 
@@ -314,32 +323,38 @@ mod tests {
         let id = MilitaryUnitId::new(1);
         state.military_units.insert(
             id,
-            MilitaryUnitState::new(
-                attacker,
-                MilitaryUnitKind::Regulars,
-                Some(province),
-                MilitaryOrder::default(),
-                attacker,
-                0,
-                true,
-                "1st Regulars".to_string(),
-                0x1f4,
-                MilitaryEra::First,
-                150,
-                0,
-            ),
+            MilitaryUnitRecord {
+                nation: attacker,
+                unit_type: MilitaryUnitKind::Regulars,
+                stationed_province: Some(province),
+                order: MilitaryOrderRecord::default(),
+                roster_id: 0,
+                registered: true,
+                name: "1st Regulars".to_string(),
+                strength: 0x1f4,
+                era: MilitaryEra::First,
+                experience: 150,
+                battle_flags: 0,
+            },
         );
-        append_land_battle_report(
-            LandBattleOutcome::Fought,
-            province,
-            attacker,
-            defender,
-            &[id],
-            &[],
-            true,
-            &state.military_units,
-            &mut state.battle_reports,
-        );
+        state.run(|world| {
+            let unit = entity(id, world);
+            world.access(
+                |units: ReportedUnits, mut battle_reports: ResMut<BattleReports>| {
+                    append_land_battle_report(
+                        LandBattleOutcome::Fought,
+                        province,
+                        attacker,
+                        defender,
+                        &[unit],
+                        &[],
+                        true,
+                        &units,
+                        &mut battle_reports,
+                    );
+                },
+            );
+        });
         assert!(battle_reports_pending(&state.battle_reports));
         let report = &state.battle_reports[0];
         assert_eq!(

@@ -239,7 +239,7 @@ pub(super) fn battle_report_tile(
     ocean: &Ocean,
 ) -> Option<TileId> {
     match kind {
-        BattleReportKind::Land(province, _) => map.provinces[province].city_tile(),
+        BattleReportKind::Land(province, _) => map.provinces[province].city_tile,
         // Retail places markers on `TZone::tileOrTerrainId0c`, projected to `target_tile`.
         BattleReportKind::SeaBattle(zone) | BattleReportKind::MerchantInterception(zone) => {
             ocean.zones.get(usize::from(zone.get()))?.zone().target_tile

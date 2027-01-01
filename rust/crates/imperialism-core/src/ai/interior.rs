@@ -3,6 +3,7 @@
 use crate::city::production::api::{
     city_order_limit, city_order_quantity, set_city_order_quantity,
 };
+use crate::technology::UpgradableUnits;
 use crate::technology::{upgrade_military_unit, upgrade_type};
 use crate::*;
 use enum_map::Enum;
@@ -257,7 +258,7 @@ pub(crate) fn process_ai_city_orders(
     turn: &TurnState,
     technology: &TechnologyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut UpgradableUnits,
 ) {
     let recruitment_allowed = nations.city(nation).population.count >= 7;
     if !recruitment_allowed {
@@ -309,13 +310,7 @@ pub(crate) fn process_ai_city_orders(
 
     // ProcessCityOrders drains one-shot development requests from year five.
     if turn.economic_turn / 4 > 3 {
-        process_ai_development_requests(
-            nation,
-            recruitment_allowed,
-            technology,
-            nations,
-            military_units,
-        );
+        process_ai_development_requests(nation, recruitment_allowed, technology, nations, units);
     }
 
     for slot in (0..enum_map::enum_len::<ShipOrderSlot>()).map(ShipOrderSlot::from_usize) {
@@ -363,7 +358,7 @@ fn process_ai_development_requests(
     recruitment_allowed: bool,
     technology: &TechnologyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut UpgradableUnits,
 ) {
     let requests = std::mem::take(
         &mut nations
@@ -375,7 +370,7 @@ fn process_ai_development_requests(
     for request in requests {
         match request {
             PendingDevelopmentAction::LandUnit { unit_type } => {
-                if attempt_ai_unit_upgrade(nation, unit_type, technology, nations, military_units)
+                if attempt_ai_unit_upgrade(nation, unit_type, technology, nations, units)
                     || !recruitment_allowed
                 {
                     continue;
@@ -427,35 +422,36 @@ fn attempt_ai_unit_upgrade(
     requested: MilitaryUnitKind,
     technology: &TechnologyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut UpgradableUnits,
 ) -> bool {
     use crate::tactical_tables::AI_CLASS;
     // g_cityActionCapabilityGroupBySlot uses the same five families as combat scoring.
     let mut fallback = None;
     let mut exact = None;
-    for (id, unit) in military_units.entries() {
-        if unit.nation() != nation.nation() {
+    for (unit, _, owner, &kind) in units.iter().sort::<&Seniority>() {
+        if owner.0 != nation.nation() {
             continue;
         }
-        let Some(upgrade) = upgrade_type(nation, unit.unit_type(), technology) else {
+        let Some(upgrade) = upgrade_type(nation, kind, technology) else {
             continue;
         };
         if upgrade == requested {
-            exact = Some((id, upgrade));
+            exact = Some((unit, upgrade));
             break;
         }
         if fallback.is_none()
             && AI_CLASS[requested] != TacticalCombatClass::Support
-            && !unit.unit_type().is_militia_category()
-            && AI_CLASS[unit.unit_type()] == AI_CLASS[requested]
+            && !kind.is_militia_category()
+            && AI_CLASS[kind] == AI_CLASS[requested]
         {
-            fallback = Some((id, upgrade));
+            fallback = Some((unit, upgrade));
         }
     }
-    let Some((id, candidate)) = exact.or(fallback) else {
+    let Some((unit, candidate)) = exact.or(fallback) else {
         return false;
     };
-    if upgrade_military_unit(nation, id, technology, nations, military_units) {
+    let (.., mut kind) = units.get_mut(unit).expect("the unit was just listed");
+    if upgrade_military_unit(nation, &mut kind, technology, nations) {
         return true;
     }
     let (arms, _, fuel) = crate::technology::upgrade_resource_costs(candidate);

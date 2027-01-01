@@ -13,7 +13,7 @@ use crate::civilian_work::{
 use crate::map_geometry::civilian_sea_scan_neighbor;
 use crate::military::cross_nation_support_score;
 use crate::*;
-use bevy_ecs::prelude::{Res, ResMut, World};
+use bevy_ecs::prelude::{Query, Res, ResMut, World};
 use enum_map::Enum;
 
 const WORK_ORDER_COST_BY_CLASS: [i32; 3] = [100, 1_000, 5_000];
@@ -79,12 +79,17 @@ pub(crate) fn process_ai_civilian_orders(nation: MajorNationId, world: &mut Worl
     world.access(
         |turn: Res<TurnState>,
          map: Res<MapMgr>,
+         provinces: Res<ProvinceEntities>,
+         owners: ProvinceOwners,
+         forts: Query<&Fortification>,
+         development: Query<&Development>,
+         scores: Query<&CityScore>,
          mut rng: ResMut<RngState>,
          market: Res<TradeMarketState>,
          technology: Res<TechnologyState>,
          diplomacy: Res<DiplomacyState>,
          mut nations: ResMut<Nations>,
-         military_units: Res<MilitaryUnits>,
+         units: FightingUnits,
          mut civilian_units: ResMut<CivilianUnits>,
          landings: Landings| {
             seek_resources(
@@ -117,6 +122,8 @@ pub(crate) fn process_ai_civilian_orders(nation: MajorNationId, world: &mut Worl
                     &primary,
                     &secondary,
                     &map,
+                    &provinces,
+                    &development,
                     &mut nations,
                 );
                 let interior = &mut nations.major_mut(nation).economy.interior_civilian;
@@ -133,10 +140,14 @@ pub(crate) fn process_ai_civilian_orders(nation: MajorNationId, world: &mut Worl
                 None => dispatch_builders(
                     nation,
                     &map,
+                    &provinces,
+                    &owners,
+                    &forts,
+                    &scores,
                     &technology,
                     &diplomacy,
                     &nations,
-                    &military_units,
+                    &units,
                     &mut civilian_units,
                     &landings,
                 ),
@@ -174,6 +185,8 @@ pub(crate) fn process_ai_civilian_orders(nation: MajorNationId, world: &mut Worl
                             &primary,
                             &secondary,
                             &map,
+                            &provinces,
+                            &development,
                             &mut nations,
                             &mut civilian_units,
                         );
@@ -361,6 +374,8 @@ fn start_railhead_project(
     primary: &[i8],
     secondary: &[i8],
     map: &MapMgr,
+    provinces: &ProvinceEntities,
+    development: &Query<&Development>,
     nations: &mut Nations,
 ) {
     let mut candidates = Vec::new();
@@ -379,7 +394,7 @@ fn start_railhead_project(
         if neighbor_has_depot(tile, map) {
             continue;
         }
-        let (yields, _) = projected_town_yield(nation, tile, map);
+        let (yields, _) = projected_town_yield(nation, tile, map, provinces, development);
         if yields[resource] != 0 {
             candidates.push(tile);
         }
@@ -387,7 +402,7 @@ fn start_railhead_project(
     let mut best_score = -1_i16;
     let mut best_tile = None;
     for tile in candidates {
-        let score = evaluate_resources(nation, tile, map, nations);
+        let score = evaluate_resources(nation, tile, map, provinces, development, nations);
         if score > best_score {
             best_score = score;
             best_tile = Some(tile);
@@ -405,9 +420,12 @@ fn evaluate_resources(
     nation: MajorNationId,
     tile: TileId,
     map: &MapMgr,
+    provinces: &ProvinceEntities,
+    development: &Query<&Development>,
     nations: &mut Nations,
 ) -> i16 {
-    let (yields, has_adjacent_city) = projected_town_yield(nation, tile, map);
+    let (yields, has_adjacent_city) =
+        projected_town_yield(nation, tile, map, provinces, development);
     let major = nations.major_mut(nation);
     let summary = major.city.refresh_unreserved_city_needs();
     let interior = &major.economy.interior_civilian;
@@ -454,6 +472,8 @@ fn projected_town_yield(
     nation: MajorNationId,
     tile: TileId,
     map: &MapMgr,
+    provinces: &ProvinceEntities,
+    development: &Query<&Development>,
 ) -> (ResourceTable<i16>, bool) {
     let town_region = map[tile].region;
     let mut yields = ResourceTable::<i16>::default();
@@ -478,12 +498,12 @@ fn projected_town_yield(
             yields[resource] = yields[resource].wrapping_add(development.developed_yield(resource));
         }
         if let Some(province) = record.province
-            && map.provinces[province].city_tile() == Some(harvest_tile)
+            && map.provinces[province].city_tile == Some(harvest_tile)
         {
             has_adjacent_city = true;
             for resource in ResourceKind::CITY_PRODUCTION {
                 yields[resource] = yields[resource]
-                    .wrapping_add(map.provinces[province].resource_development_by_type()[resource]);
+                    .wrapping_add(provinces.read(province, development).by_resource[resource]);
             }
         }
     }
@@ -496,6 +516,8 @@ fn continue_railhead_project(
     primary: &[i8],
     secondary: &[i8],
     map: &MapMgr,
+    provinces: &ProvinceEntities,
+    development: &Query<&Development>,
     nations: &mut Nations,
     civilian_units: &mut CivilianUnits,
 ) {
@@ -571,7 +593,7 @@ fn continue_railhead_project(
             civilian_units,
         );
     }
-    let (yields, _) = projected_town_yield(nation, target, map);
+    let (yields, _) = projected_town_yield(nation, target, map, provinces, development);
     let interior = nations.majors[&nation].economy.interior_civilian.as_mut();
     for resource in all_resources() {
         if is_map_resource(resource) && yields[resource] != 0 {
@@ -584,10 +606,14 @@ fn continue_railhead_project(
 fn dispatch_builders(
     nation: MajorNationId,
     map: &MapMgr,
+    provinces: &ProvinceEntities,
+    owners: &ProvinceOwners,
+    forts: &Query<&Fortification>,
+    scores: &Query<&CityScore>,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
     nations: &Nations,
-    military_units: &MilitaryUnits,
+    units: &FightingUnits,
     civilian_units: &mut CivilianUnits,
     landings: &Landings,
 ) {
@@ -600,24 +626,19 @@ fn dispatch_builders(
         return;
     };
     let Some(province) = best_fort_province(
-        nation,
-        map,
-        technology,
-        diplomacy,
-        nations,
-        military_units,
+        nation, map, provinces, owners, forts, scores, technology, diplomacy, nations, units,
         landings,
     ) else {
         return;
     };
-    let Some(city_tile) = map.provinces[province].city_tile() else {
+    let Some(city_tile) = map.provinces[province].city_tile else {
         return;
     };
     let occupant = civilian_chain_head_on_tile(city_tile, civilian_units);
     if occupant.is_some_and(|id| id != engineer) {
         return;
     }
-    let fort_level = map.provinces[province].fort_level();
+    let fort_level = provinces.read(province, forts).0;
     let cost = fort_cost(fort_level);
     if cost > nations.major(nation).common.treasury {
         return;
@@ -636,10 +657,14 @@ fn dispatch_builders(
 fn best_fort_province(
     nation: MajorNationId,
     map: &MapMgr,
+    provinces: &ProvinceEntities,
+    owners: &ProvinceOwners,
+    forts: &Query<&Fortification>,
+    scores: &Query<&CityScore>,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
     nations: &Nations,
-    military_units: &MilitaryUnits,
+    units: &FightingUnits,
     landings: &Landings,
 ) -> Option<ProvinceId> {
     if nations.major(nation).economy.diplomacy_eligible {
@@ -653,26 +678,26 @@ fn best_fort_province(
     let mut best_score = -1.0_f32;
     for &province in nations.major(nation).common.owned_regions() {
         let record = &map.provinces[province];
-        if record.fort_level() >= cap {
+        if provinces.read(province, forts).0 >= cap {
             continue;
         }
         let mut development_pressure = average;
-        if province_is_compatible(province, nation, map, nations) {
+        if province_is_compatible(province, nation, map, provinces, owners, nations) {
             development_pressure = expansion + average;
             if at_war {
-                development_pressure +=
-                    cross_nation_support_score(province, map, diplomacy, military_units, landings)
-                        * 0.8;
+                development_pressure += cross_nation_support_score(
+                    province, map, provinces, owners, forts, diplomacy, units, landings,
+                ) * 0.8;
             }
         }
-        let mut city_score = record.city_score() as f32;
-        if !record.adjacency().is_empty() {
+        let mut city_score = provinces.read(province, scores).0 as f32;
+        if !record.adjacency.is_empty() {
             let same_owner = record
-                .adjacency()
+                .adjacency
                 .iter()
-                .filter(|&&adjacent| map.provinces[adjacent].owner() == Some(nation.nation()))
+                .filter(|&&adjacent| provinces.read(adjacent, owners).0 == Some(nation.nation()))
                 .count();
-            city_score *= (same_owner as f32) / (record.adjacency().len() as f32) - -1.0;
+            city_score *= (same_owner as f32) / (record.adjacency.len() as f32) - -1.0;
         }
         let score = city_score / 5000.0 * development_pressure;
         if score > best_score || best_region.is_none() {
@@ -687,6 +712,8 @@ fn province_is_compatible(
     province: ProvinceId,
     nation: MajorNationId,
     map: &MapMgr,
+    provinces: &ProvinceEntities,
+    owners: &ProvinceOwners,
     nations: &Nations,
 ) -> bool {
     if let Some(home) = nations.major(nation).common.home_tile
@@ -694,9 +721,9 @@ fn province_is_compatible(
     {
         return true;
     }
-    let owner = map.provinces[province].owner();
-    map.provinces[province].adjacency().iter().any(|&adjacent| {
-        let neighbor_owner = map.provinces[adjacent].owner();
+    let owner = provinces.read(province, owners).0;
+    map.provinces[province].adjacency.iter().any(|&adjacent| {
+        let neighbor_owner = provinces.read(adjacent, owners).0;
         neighbor_owner.is_some_and(|candidate| {
             MajorNationId::from_nation(candidate).is_some() && neighbor_owner != owner
         })
@@ -1283,38 +1310,65 @@ mod tests {
         state.map[tile].owner_nation = Some(TileOwnerTag::from_nation(nation.nation()));
         state.map[tile].edge_resources = [Some(ResourceKind::Gems), None];
         assert_eq!(
-            evaluate_resources(nation, tile, &state.map, &mut state.nations),
+            state.access(
+                |provinces: Res<ProvinceEntities>,
+                 development: Query<&Development>,
+                 map: Res<MapMgr>,
+                 mut nations: ResMut<Nations>| evaluate_resources(
+                    nation,
+                    tile,
+                    &map,
+                    &provinces,
+                    &development,
+                    &mut nations
+                )
+            ),
             0
         );
         state.map[tile].edge_resources = [Some(ResourceKind::Fish), None];
         assert_eq!(
-            evaluate_resources(nation, tile, &state.map, &mut state.nations),
+            state.access(
+                |provinces: Res<ProvinceEntities>,
+                 development: Query<&Development>,
+                 map: Res<MapMgr>,
+                 mut nations: ResMut<Nations>| evaluate_resources(
+                    nation,
+                    tile,
+                    &map,
+                    &provinces,
+                    &development,
+                    &mut nations
+                )
+            ),
             2
         );
 
         state.map[tile].province = Some(province);
-        state.map.provinces[province] = ProvinceState::new(
-            Some(nation.nation()),
-            Some(nation.nation()),
-            ProvinceDevelopmentStage::None,
-            Vec::new(),
-            Vec::new(),
-            Some(0),
-            FortLevel::None,
-            Some(tile),
-            0,
-            None,
-            None,
-            Vec::new(),
-            ResourceTable::default(),
-            MajorNationTable::default(),
-            0,
-            false,
-            0,
-            String::new(),
-        );
+        state.map.provinces[province] = ProvinceLand {
+            former_owner: Some(nation.nation()),
+            region_class: Some(0),
+            city_tile: Some(tile),
+            ..ProvinceLand::default()
+        };
+        state.provinces[province] = ProvinceRecord {
+            owner: Some(nation.nation()),
+            last_turn_tick: 0,
+            ..ProvinceRecord::default()
+        };
         assert_eq!(
-            evaluate_resources(nation, tile, &state.map, &mut state.nations),
+            state.access(
+                |provinces: Res<ProvinceEntities>,
+                 development: Query<&Development>,
+                 map: Res<MapMgr>,
+                 mut nations: ResMut<Nations>| evaluate_resources(
+                    nation,
+                    tile,
+                    &map,
+                    &provinces,
+                    &development,
+                    &mut nations
+                )
+            ),
             3
         );
     }

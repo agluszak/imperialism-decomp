@@ -300,11 +300,11 @@ impl Plugin for DiplomacyPlugin {
                                 TechnologyState,
                                 DiplomacyState,
                                 Nations,
-                                MilitaryUnits,
                                 FleetRoster,
                             ),
                             Or<(
                                 Changed<DiplomacyScreen>,
+                                Changed<Owner>,
                                 Changed<Strength>,
                                 Changed<Experience>,
                             )>,
@@ -349,6 +349,8 @@ fn bind_diplomacy_screen(
     scene: Single<(Entity, &generated::Diplo2008), Added<generated::Diplo2008>>,
     mut assets: RetailUiAssets,
     map: Res<MapMgr>,
+    provinces: Res<ProvinceEntities>,
+    owners: ProvinceOwners,
     diplomacy: Res<DiplomacyState>,
     nations: Res<Nations>,
     pending: Res<PendingWorkState>,
@@ -362,6 +364,8 @@ fn bind_diplomacy_screen(
         scene,
         &mut assets,
         &map,
+        &provinces,
+        &owners,
         &diplomacy,
         &nations,
         &pending,
@@ -377,6 +381,8 @@ fn bind_diplomacy_controls(
     scene: &generated::Diplo2008,
     assets: &mut RetailUiAssets,
     map: &MapMgr,
+    provinces: &ProvinceEntities,
+    owners: &ProvinceOwners,
     diplomacy: &DiplomacyState,
     nations: &Nations,
     pending: &PendingWorkState,
@@ -445,7 +451,9 @@ fn bind_diplomacy_controls(
         }
     }
 
-    let vote_layer = bind_diplomacy_map(commands, main, assets, map, diplomacy, nations);
+    let vote_layer = bind_diplomacy_map(
+        commands, main, assets, map, provinces, owners, diplomacy, nations,
+    );
     let map_keys = enum_map! {
         DiplomacyInformationOverlay::Owner => assets.picture(PictureId::new(0x1393)),
         DiplomacyInformationOverlay::RelationshipType => assets.picture(PictureId::new(0x1395)),

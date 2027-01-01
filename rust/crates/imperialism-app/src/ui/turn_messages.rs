@@ -14,10 +14,11 @@ use crate::ui::generated;
 use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
 use imperialism_core::{
-    CityGap, CivilianCompletion, DebtNotice, Difficulty, FightingShips, LandSale, MapMgr,
-    MilitaryUnitKind, MilitaryUnits, Nations, NewsState, Ocean, PendingWorkState, ProducedUnit,
-    TechnologyState, TurnAdvice, TurnAlert, TurnAnswer, TurnContinuation, TurnState, TurnSummary,
-    city_advice, current_debt_notice, newspaper_advice, newspaper_messages_due,
+    CityGap, CivilianCompletion, DebtNotice, Difficulty, FightingShips, FightingUnits, LandSale,
+    MapMgr, MilitaryUnitKind, Nations, NewsState, Ocean, PendingWorkState, ProducedUnit,
+    ProvinceEntities, ProvinceName, TechnologyState, TurnAdvice, TurnAlert, TurnAnswer,
+    TurnContinuation, TurnState, TurnSummary, city_advice, current_debt_notice, newspaper_advice,
+    newspaper_messages_due,
 };
 use imperialism_formats::SoundId;
 use std::collections::VecDeque;
@@ -137,7 +138,7 @@ fn queue_city_advice(
     turn: Res<TurnState>,
     technology: Res<TechnologyState>,
     nations: Res<Nations>,
-    military_units: Res<MilitaryUnits>,
+    units: FightingUnits,
     navy: FightingShips,
     preferences: Res<GamePreferences>,
     mut last_shown: ResMut<LastCityAdvice>,
@@ -145,7 +146,7 @@ fn queue_city_advice(
     let tick = turn.economic_turn;
     if preferences.turn_alerts_enabled()
         && last_shown.0 < tick
-        && let Some(message) = city_advice(&turn, &technology, &nations, &military_units, &navy)
+        && let Some(message) = city_advice(&turn, &technology, &nations, &units, &navy)
     {
         last_shown.0 = tick;
         PendingTurnMessages {
@@ -257,6 +258,8 @@ fn bind_notice(
     mut commands: Commands,
     turn: Res<TurnState>,
     map: Res<MapMgr>,
+    provinces: Res<ProvinceEntities>,
+    names: Query<&ProvinceName>,
     ocean: Res<Ocean>,
     nations: Res<Nations>,
     continuation: Res<TurnContinuation>,
@@ -265,7 +268,15 @@ fn bind_notice(
 ) {
     let debt = matches!(notice, Notice::Debt);
     let linger = bind_linger_dialog(&mut commands, root, scenes.of(root));
-    let (minister, heading, body) = notice.text(&assets, &map, &ocean, &nations, &continuation);
+    let (minister, heading, body) = notice.text(
+        &assets,
+        &map,
+        &provinces,
+        &names,
+        &ocean,
+        &nations,
+        &continuation,
+    );
     linger.set_minister_heading(
         &mut commands,
         &mut assets,
@@ -286,6 +297,8 @@ impl Notice {
         self,
         assets: &RetailUiAssets,
         map: &MapMgr,
+        provinces: &ProvinceEntities,
+        province_names: &Query<&ProvinceName>,
         ocean: &Ocean,
         nations: &Nations,
         continuation: &TurnContinuation,
@@ -379,10 +392,15 @@ impl Notice {
                     }
                     report
                 }
-                TurnAdvice::DisconnectedTowns(provinces) => {
+                TurnAdvice::DisconnectedTowns(towns) => {
                     let mut report = pair(Military, Report, 0x42, &[]);
-                    for id in provinces {
-                        write!(report.2, "\n     {}", map.provinces[id].name).unwrap();
+                    for town in towns {
+                        write!(
+                            report.2,
+                            "\n     {}",
+                            provinces.read(town, province_names).0
+                        )
+                        .unwrap();
                     }
                     report
                 }

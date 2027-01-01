@@ -1,7 +1,8 @@
 //! Military maintenance and order-preparation (`TSimMgr::DoMilitary`).
 
 use crate::advisory_missions::select_and_queue_advisory_map_missions_for;
-use crate::army_orders::stationed_units;
+use crate::army::raise_unit;
+use crate::components::{Experience, Owner, Strength};
 use crate::diplomacy_phase::planner::post_policy;
 use crate::diplomacy_phase::{at_war, war_stamp_stale};
 use crate::military::{
@@ -12,7 +13,7 @@ use crate::navy_orders::execution::{
     prepare_to_carry_out_navy_orders,
 };
 use crate::*;
-use bevy_ecs::prelude::{Res, ResMut, World};
+use bevy_ecs::prelude::*;
 
 const ATTACK_MISSION_READINESS_THRESHOLD: f32 = 1.0;
 
@@ -46,10 +47,21 @@ fn clean_up_army_stacks(battle_reports: &mut BattleReports) {
 pub(crate) fn apply_military_orders(world: &mut World) {
     world.access(
         |mut map: ResMut<MapMgr>,
+         provinces: Res<ProvinceEntities>,
+         development: Query<&Development>,
+         mut scores: Query<&mut CityScore>,
          market: Res<TradeMarketState>,
          technology: Res<TechnologyState>,
          nations: Res<Nations>| {
-            recompute_tile_strategic_score_heatmap(&mut map, &market, &technology, &nations)
+            recompute_tile_strategic_score_heatmap(
+                &mut map,
+                &provinces,
+                &development,
+                &mut scores,
+                &market,
+                &technology,
+                &nations,
+            )
         },
     );
     for nation in NationId::all() {
@@ -67,10 +79,8 @@ pub(crate) fn apply_military_orders(world: &mut World) {
             continue;
         }
         world.access(
-            |mut nations: ResMut<Nations>,
-             military_units: Res<MilitaryUnits>,
-             navy: FightingShips| {
-                pay_for_military(nation, &mut nations, &military_units, &navy)
+            |mut nations: ResMut<Nations>, units: FightingUnits, navy: FightingShips| {
+                pay_for_military(nation, &mut nations, &units, &navy)
             },
         );
         if world.resource::<Nations>().major(nation).auto.is_none() {
@@ -92,191 +102,165 @@ pub(crate) fn do_army_movement(nation: MajorNationId, world: &mut World) {
 }
 
 fn give_auto_great_power_army_orders(nation: NationId, world: &mut World) {
-    let mission_ids: Vec<_> = world.resource::<Missions>().keys().copied().collect();
-    for mission_id in mission_ids {
-        let Some(mission) = world.resource::<Missions>().get(&mission_id) else {
+    let missions: Vec<_> = world.resource::<MissionRoster>().iter().collect();
+    for mission in missions {
+        // An order to one mission can end another.
+        let Ok(mission_ref) = world.get_entity(mission) else {
             continue;
         };
-        if mission.nation != nation {
+        if mission_ref.get::<Owner>() != Some(&Owner(nation)) {
             continue;
         }
-        match &mission.data {
-            MissionData::DefendProvince { province, army } => {
-                let province = *province;
-                let units: Vec<_> = army.units.iter().rev().copied().collect();
-                world.access(|mut military_units: ResMut<MilitaryUnits>| {
-                    redeploy_units_not_stationed_in(&units, province, &mut military_units)
-                });
-            }
-            MissionData::AttackProvince(attack) => {
-                let attack = attack.clone();
+        let objective = *mission_ref
+            .get::<MissionObjective>()
+            .expect("a mission has an objective");
+        match objective {
+            MissionObjective::DefendProvince(province) => {
                 world.access(
-                    |turn: Res<TurnState>,
-                     mut map: ResMut<MapMgr>,
-                     ocean: Res<Ocean>,
-                     mut rng: ResMut<RngState>,
-                     mut diplomacy: ResMut<DiplomacyState>,
-                     mut nations: ResMut<Nations>,
-                     mut military_units: ResMut<MilitaryUnits>,
-                     mut civilian_units: ResMut<CivilianUnits>,
-                     mut pending: ResMut<PendingWorkState>| {
-                        give_attack_province_orders(
-                            nation,
-                            &attack,
-                            &turn,
-                            &mut map,
-                            &ocean,
-                            &mut rng,
-                            &mut diplomacy,
-                            &mut nations,
-                            &mut military_units,
-                            &mut civilian_units,
-                            &mut pending,
-                        )
+                    |provinces: Res<ProvinceEntities>,
+                     missions: Query<&ArmyAssignment>,
+                     mut units: Query<(Option<&StationedIn>, &mut MilitaryOrder)>| {
+                        let army = missions.get(mission).expect("a defense has an army");
+                        gather(army, provinces[province], &mut units);
                     },
                 );
             }
-            MissionData::Invade { .. } => {
-                give_navy_mission_orders(mission_id, world);
-                let attack = match &world.resource::<Missions>()[&mission_id].data {
-                    MissionData::Invade { attack, .. } => attack.clone(),
-                    _ => continue,
-                };
-                let Some(major) = MajorNationId::from_nation(nation) else {
-                    continue;
-                };
-                world.access(
-                    |turn: Res<TurnState>,
-                     mut map: ResMut<MapMgr>,
-                     ocean: Res<Ocean>,
-                     mut rng: ResMut<RngState>,
-                     mut diplomacy: ResMut<DiplomacyState>,
-                     mut nations: ResMut<Nations>,
-                     mut military_units: ResMut<MilitaryUnits>,
-                     mut civilian_units: ResMut<CivilianUnits>,
-                     mut pending: ResMut<PendingWorkState>| {
-                        if map.provinces[attack.target_province].explored_by_majors()[major] {
-                            give_attack_province_orders(
-                                nation,
-                                &attack,
-                                &turn,
-                                &mut map,
-                                &ocean,
-                                &mut rng,
-                                &mut diplomacy,
-                                &mut nations,
-                                &mut military_units,
-                                &mut civilian_units,
-                                &mut pending,
-                            );
-                        }
-                    },
-                )
+            MissionObjective::AttackProvince(attack) => {
+                give_attack_province_orders(nation, mission, attack, world);
             }
-            MissionData::ControlSeaZone(_)
-            | MissionData::Escort(_)
-            | MissionData::ScatteredShips(_)
-            | MissionData::BlockadePort { .. }
-            | MissionData::Beachhead(_) => {
-                give_navy_mission_orders(mission_id, world);
+            MissionObjective::Invade(attack) => {
+                give_navy_mission_orders(mission, world);
+                let explored = MajorNationId::from_nation(nation).is_some_and(|major| {
+                    let target = world.resource::<ProvinceEntities>()[attack.target_province];
+                    world
+                        .get::<ExploredBy>(target)
+                        .is_some_and(|explored| explored.0[major])
+                });
+                if explored {
+                    give_attack_province_orders(nation, mission, attack, world);
+                }
             }
+            MissionObjective::ControlSeaZone
+            | MissionObjective::Escort
+            | MissionObjective::ScatteredShips
+            | MissionObjective::BlockadePort(_)
+            | MissionObjective::Beachhead => give_navy_mission_orders(mission, world),
         }
     }
 }
 
 fn give_attack_province_orders(
     nation: NationId,
-    attack: &AttackMissionState,
-    turn: &TurnState,
-    map: &mut MapMgr,
-    ocean: &Ocean,
-    rng: &mut RngState,
-    diplomacy: &mut DiplomacyState,
-    nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
-    civilian_units: &mut CivilianUnits,
-    pending: &mut PendingWorkState,
+    mission: Entity,
+    attack: Attack,
+    world: &mut World,
 ) {
     let Some(present) = attack.present_province else {
         return;
     };
+    let provinces = world.resource::<ProvinceEntities>();
+    let (present, target) = (provinces[present], provinces[attack.target_province]);
 
-    let mut projected = ActionClassScores::default();
-    for id in attack.army.units.iter().rev() {
-        let Some(unit) = military_units.get(id) else {
-            continue;
-        };
-        if unit.stationed_province() == Some(present) {
-            accumulate_unit_priority(unit, &mut projected, 1.0, PROVINCE_UNIT_ORDER_WEIGHT);
-        }
-    }
-    let required = attack.army.required_equipage_bits.map(f32::from_bits);
-    let projected = projected.components();
-    let mut weighted = 0.0;
-    let mut total = 0.0;
-    for index in 0..5 {
-        weighted += (required[index] * projected[index]).sqrt();
-        total += required[index];
-    }
-    if weighted / total > ATTACK_MISSION_READINESS_THRESHOLD
-        && let Some(owner) = map.provinces[attack.target_province].owner()
+    let readiness = world.access(
+        |missions: Query<&ArmyAssignment>,
+         units: Query<(&MilitaryUnitKind, &Strength, &Experience, &StationedIn)>| {
+            let army = missions.get(mission).expect("an attack has an army");
+            let mut projected = ActionClassScores::default();
+            for (&kind, &strength, &experience, station) in
+                units.iter_many(army.units.iter().rev()).flatten()
+            {
+                if station.0 == present {
+                    accumulate_unit_priority(
+                        (kind, strength, experience),
+                        &mut projected,
+                        1.0,
+                        PROVINCE_UNIT_ORDER_WEIGHT,
+                    );
+                }
+            }
+            let projected = projected.components();
+            let mut weighted = 0.0;
+            let mut total = 0.0;
+            for index in 0..5 {
+                weighted += (army.required[index] * projected[index]).sqrt();
+                total += army.required[index];
+            }
+            weighted / total
+        },
+    );
+    if readiness > ATTACK_MISSION_READINESS_THRESHOLD
+        && let Some(&ProvinceOwner(Some(owner))) = world.get(target)
     {
-        if war_stamp_stale(nation, owner, turn, diplomacy) {
-            let units: Vec<_> = attack.army.units.iter().rev().copied().collect();
-            redeploy_units_stationed_in(&units, present, attack.target_province, military_units);
-        } else if !at_war(nation, owner, diplomacy)
+        if war_stamp_stale(nation, owner, world.resource(), world.resource()) {
+            world.access(
+                |missions: Query<&ArmyAssignment>,
+                 mut units: Query<(&StationedIn, &mut MilitaryOrder)>| {
+                    let army = missions.get(mission).expect("an attack has an army");
+                    for &unit in &army.units {
+                        if let Ok((station, mut order)) = units.get_mut(unit)
+                            && station.0 == present
+                        {
+                            order.set_if_neq(MilitaryOrder::march(target));
+                        }
+                    }
+                },
+            );
+        } else if !at_war(nation, owner, world.resource())
             && let Some(major) = MajorNationId::from_nation(nation)
-            && nations.majors[&major].economy.diplomacy_policy_by_nation[owner]
+            && world.resource::<Nations>().majors[&major]
+                .economy
+                .diplomacy_policy_by_nation[owner]
                 != Some(DiplomacyPolicy::DeclareWar)
         {
-            post_policy(
-                major,
-                owner,
-                DiplomacyPolicy::DeclareWar,
-                turn,
-                map,
-                ocean,
-                rng,
-                diplomacy,
-                nations,
-                military_units,
-                civilian_units,
-                pending,
+            world.access(
+                |turn: Res<TurnState>,
+                 mut map: ResMut<MapMgr>,
+                 ocean: Res<Ocean>,
+                 mut rng: ResMut<RngState>,
+                 mut diplomacy: ResMut<DiplomacyState>,
+                 mut nations: ResMut<Nations>,
+                 mut units: Armies,
+                 mut civilian_units: ResMut<CivilianUnits>,
+                 mut pending: ResMut<PendingWorkState>| {
+                    post_policy(
+                        major,
+                        owner,
+                        DiplomacyPolicy::DeclareWar,
+                        &turn,
+                        &mut map,
+                        &ocean,
+                        &mut rng,
+                        &mut diplomacy,
+                        &mut nations,
+                        &mut units,
+                        &mut civilian_units,
+                        &mut pending,
+                    );
+                },
             );
         }
     }
 
-    let units: Vec<_> = attack.army.units.iter().rev().copied().collect();
-    redeploy_units_not_stationed_in(&units, present, military_units);
+    world.access(
+        |missions: Query<&ArmyAssignment>,
+         mut units: Query<(Option<&StationedIn>, &mut MilitaryOrder)>| {
+            let army = missions.get(mission).expect("an attack has an army");
+            gather(army, present, &mut units);
+        },
+    );
 }
 
-fn redeploy_units_not_stationed_in(
-    units: &[MilitaryUnitId],
-    province: ProvinceId,
-    military_units: &mut MilitaryUnits,
+/// Order every unit that stands elsewhere to the province.
+fn gather(
+    army: &ArmyAssignment,
+    province: Entity,
+    units: &mut Query<(Option<&StationedIn>, &mut MilitaryOrder)>,
 ) {
-    for id in units {
-        let Some(unit) = military_units.get_mut(id) else {
-            continue;
-        };
-        if unit.stationed_province() != Some(province) {
-            unit.order.set(MilitaryOrderCode::Redeploy, Some(province));
-        }
-    }
-}
-
-fn redeploy_units_stationed_in(
-    units: &[MilitaryUnitId],
-    present: ProvinceId,
-    target: ProvinceId,
-    military_units: &mut MilitaryUnits,
-) {
-    for id in units {
-        let Some(unit) = military_units.get_mut(id) else {
-            continue;
-        };
-        if unit.stationed_province() == Some(present) {
-            unit.order.set(MilitaryOrderCode::Redeploy, Some(target));
+    for &unit in &army.units {
+        if let Ok((station, mut order)) = units.get_mut(unit)
+            && station != Some(&StationedIn(province))
+        {
+            order.set_if_neq(MilitaryOrder::march(province));
         }
     }
 }
@@ -295,6 +279,9 @@ pub fn nation_is_eligible_for_optional_phase(nation: NationId, nations: &Nations
 
 pub(crate) fn recompute_tile_strategic_score_heatmap(
     map: &mut MapMgr,
+    provinces: &ProvinceEntities,
+    development: &Query<&Development>,
+    scores: &mut Query<&mut CityScore>,
     market: &TradeMarketState,
     technology: &TechnologyState,
     nations: &Nations,
@@ -327,7 +314,7 @@ pub(crate) fn recompute_tile_strategic_score_heatmap(
 
     for province in ProvinceId::all() {
         region_scores[province] +=
-            (i32::from(map.provinces[province].development_stage().retail()) + 3) * 1000;
+            (i32::from(provinces.read(province, development).stage.retail()) + 3) * 1000;
     }
 
     for nation in NationId::all() {
@@ -344,21 +331,19 @@ pub(crate) fn recompute_tile_strategic_score_heatmap(
         };
     }
 
+    let mut total = 0;
     for province in ProvinceId::all() {
         let mut city_score = region_scores[province];
-        for &adjacent in map.provinces[province].adjacency().iter().rev() {
+        for &adjacent in map.provinces[province].adjacency.iter().rev() {
             city_score = (region_scores[adjacent] as f32 * HEATMAP_NEIGHBOR_DIFFUSION
                 + city_score as f32) as i32;
         }
-        map.provinces[province].set_city_score(city_score);
+        total += city_score;
+        provinces
+            .write(province, scores)
+            .set_if_neq(CityScore(city_score));
     }
 
-    let total: i32 = map
-        .provinces
-        .as_array()
-        .iter()
-        .map(ProvinceState::city_score)
-        .sum();
     map.city_score_total = total / PROVINCE_COUNT as i32;
 }
 
@@ -378,11 +363,17 @@ fn grow_militia(nation: NationId, world: &mut World) {
         .owned_regions()
         .to_vec();
     for province in owned {
-        let garrison = world.access(|military_units: Res<MilitaryUnits>| {
-            stationed_units(province, &military_units)
-                .filter(|unit| unit.unit_type.tactical_category() == ArmyUnitCategory::Garrison)
-                .count()
-        });
+        let garrison = world.access(
+            |provinces: Res<ProvinceEntities>, units: Query<(&MilitaryUnitKind, &StationedIn)>| {
+                units
+                    .iter()
+                    .filter(|(kind, station)| {
+                        station.0 == provinces[province]
+                            && kind.tactical_category() == ArmyUnitCategory::Garrison
+                    })
+                    .count()
+            },
+        );
         if garrison < threshold {
             add_militia(nation, province, world);
         }
@@ -397,16 +388,14 @@ pub(crate) fn insert_land_unit(
     world: &mut World,
 ) {
     let id = world.resource_mut::<UnitIdAllocator>().next_military();
-    let mut unit = MilitaryUnitState::spawn(nation, unit_type, province, order_code);
-    world.access(
-        |mut rng: ResMut<RngState>, mut military_units: ResMut<MilitaryUnits>| {
-            if unit_type.tactical_category() == ArmyUnitCategory::Generals {
-                unit.name =
-                    crate::mapped_flavor_text::generate_ethnic_name(&mut rng.zone_status, nation);
-            }
-            military_units.insert(id, unit);
-        },
-    );
+    let mut unit = MilitaryUnitRecord::spawn(nation, unit_type, province, order_code);
+    if unit_type.tactical_category() == ArmyUnitCategory::Generals {
+        unit.name = crate::mapped_flavor_text::generate_ethnic_name(
+            &mut world.resource_mut::<RngState>().zone_status,
+            nation,
+        );
+    }
+    raise_unit(id, unit, world);
 }
 
 pub(crate) fn add_militia(nation: NationId, province: ProvinceId, world: &mut World) {
@@ -463,20 +452,34 @@ pub(crate) fn strategic_combat_class(kind: MilitaryUnitKind) -> StrategicCombatC
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::MilitaryOrderRecord;
     use crate::advisory_missions::queue_province_defense;
     use crate::test_support::game_state;
 
     #[test]
     fn heatmap_on_an_empty_map_is_the_undeveloped_mean() {
         let mut state = game_state();
-        recompute_tile_strategic_score_heatmap(
-            &mut state.map,
-            &state.market,
-            &state.technology,
-            &state.nations,
+        state.access(
+            |provinces: Res<ProvinceEntities>,
+             mut scores: Query<&mut CityScore>,
+             development: Query<&Development>,
+             mut map: ResMut<MapMgr>,
+             market: Res<TradeMarketState>,
+             technology: Res<TechnologyState>,
+             nations: Res<Nations>| {
+                recompute_tile_strategic_score_heatmap(
+                    &mut map,
+                    &provinces,
+                    &development,
+                    &mut scores,
+                    &market,
+                    &technology,
+                    &nations,
+                )
+            },
         );
-        for province in state.map.provinces.as_array() {
-            assert_eq!(province.city_score(), 3200);
+        for province in state.provinces.as_array() {
+            assert_eq!(province.city_score, 3200);
         }
         assert_eq!(state.map.city_score_total, 3200);
     }
@@ -525,7 +528,7 @@ mod tests {
         let id = state.unit_ids.next_military();
         state.military_units.insert(
             id,
-            MilitaryUnitState::spawn(
+            MilitaryUnitRecord::spawn(
                 nation.nation(),
                 MilitaryUnitKind::Minutemen,
                 Some(away),
@@ -535,7 +538,7 @@ mod tests {
         let mission = state.object_ids.mission();
         state.missions.insert(
             mission,
-            MissionState {
+            MissionRecord {
                 nation: nation.nation(),
                 data: MissionData::DefendProvince {
                     province: hold,
@@ -573,20 +576,19 @@ mod tests {
         let id = state.unit_ids.next_military();
         state.military_units.insert(
             id,
-            MilitaryUnitState::new(
+            MilitaryUnitRecord {
                 nation,
-                MilitaryUnitKind::Armor,
-                Some(province),
-                MilitaryOrder::at(MilitaryOrderCode::Idle, Some(province)),
-                nation,
-                0,
-                true,
-                String::new(),
-                500,
-                MilitaryEra::First,
-                0,
-                0,
-            ),
+                unit_type: MilitaryUnitKind::Armor,
+                stationed_province: Some(province),
+                order: MilitaryOrderRecord::at(MilitaryOrderCode::Idle, Some(province)),
+                roster_id: 0,
+                registered: true,
+                name: String::new(),
+                strength: 500,
+                era: MilitaryEra::First,
+                experience: 0,
+                battle_flags: 0,
+            },
         );
     }
 
@@ -636,7 +638,7 @@ mod tests {
         let nation = MajorNationId::new(0);
         let target = ProvinceId::new(0);
         set_owned_province(&mut state, 0, owner, adjacency);
-        state.map.provinces[target].set_city_score(100);
+        state.provinces[target].city_score = 100;
         state.map.city_score_total = 100;
         state.ocean.zones = vec![
             ZoneKind::Zone(Zone {

@@ -5,7 +5,7 @@
 //! full struct literals.
 
 use crate::*;
-use bevy_ecs::prelude::{Entity, World};
+use bevy_ecs::prelude::*;
 use indexmap::IndexMap;
 use std::sync::LazyLock;
 
@@ -213,6 +213,7 @@ pub(crate) fn game_state() -> GameSnapshot {
             crate::MapTopology::Bounded,
             vec![crate::TileState::default(); crate::STRATEGIC_TILE_COUNT],
         ),
+        provinces: Default::default(),
         ocean: Ocean::default(),
         rng: RngState {
             crt_rand: RetailCrtRng::from_state(1),
@@ -248,26 +249,18 @@ pub(crate) fn game_state() -> GameSnapshot {
 }
 
 pub(crate) fn seed_province(state: &mut GameSnapshot, province: u16, owner: u8, adjacency: &[u16]) {
-    state.map.provinces[ProvinceId::new(province)] = ProvinceState::new(
-        Some(NationId::new(owner)),
-        Some(NationId::new(owner)),
-        ProvinceDevelopmentStage::None,
-        adjacency.iter().copied().map(ProvinceId::new).collect(),
-        vec![TileId::new(0); adjacency.len()],
-        Some(0),
-        FortLevel::None,
-        None,
-        0,
-        None,
-        None,
-        Vec::new(),
-        ResourceTable::default(),
-        MajorNationTable::default(),
-        0,
-        false,
-        0,
-        String::new(),
-    );
+    state.map.provinces[ProvinceId::new(province)] = ProvinceLand {
+        former_owner: Some(NationId::new(owner)),
+        adjacency: adjacency.iter().copied().map(ProvinceId::new).collect(),
+        adjacency_anchor_tiles: vec![TileId::new(0); adjacency.len()],
+        region_class: Some(0),
+        ..ProvinceLand::default()
+    };
+    state.provinces[ProvinceId::new(province)] = ProvinceRecord {
+        owner: Some(NationId::new(owner)),
+        last_turn_tick: 0,
+        ..ProvinceRecord::default()
+    };
 }
 
 pub(crate) fn push_unit(
@@ -278,7 +271,7 @@ pub(crate) fn push_unit(
     dest: Option<u16>,
 ) -> MilitaryUnitId {
     let id = state.unit_ids.next_military();
-    let mut unit = MilitaryUnitState::spawn(
+    let mut unit = MilitaryUnitRecord::spawn(
         NationId::new(nation),
         kind,
         Some(ProvinceId::new(province)),
@@ -286,15 +279,15 @@ pub(crate) fn push_unit(
     );
     unit.strength = 400;
     if let Some(dest) = dest {
-        unit.order
-            .set(MilitaryOrderCode::Redeploy, Some(ProvinceId::new(dest)));
+        unit.order.code = MilitaryOrderCode::Redeploy;
+        unit.order.target = Some(ProvinceId::new(dest));
     }
     state.military_units.insert(id, unit);
     id
 }
 
-pub(crate) fn defend_mission(nation: NationId, province: ProvinceId) -> MissionState {
-    MissionState {
+pub(crate) fn defend_mission(nation: NationId, province: ProvinceId) -> MissionRecord {
+    MissionRecord {
         nation,
         data: MissionData::DefendProvince {
             province,
@@ -309,4 +302,104 @@ pub(crate) fn defend_mission(nation: NationId, province: ProvinceId) -> MissionS
         held: false,
         marker: 0,
     }
+}
+
+pub(crate) fn run_diplomacy(state: &mut GameSnapshot) {
+    state.access(
+        |mut turn: ResMut<TurnState>,
+         mut map: ResMut<MapMgr>,
+         (provinces, owners, forts): (
+            Res<ProvinceEntities>,
+            ProvinceOwners,
+            Query<&Fortification>,
+        ),
+         ocean: Res<Ocean>,
+         mut rng: ResMut<RngState>,
+         market: Res<TradeMarketState>,
+         technology: Res<TechnologyState>,
+         mut diplomacy: ResMut<DiplomacyState>,
+         mut nations: ResMut<Nations>,
+         mut units: Armies,
+         mut civilian_units: ResMut<CivilianUnits>,
+         navy: FightingShips,
+         landings: Landings,
+         mut pending: ResMut<PendingWorkState>,
+         mut continuation: ResMut<TurnContinuation>| {
+            crate::diplomacy_phase::do_diplomacy(
+                &mut turn,
+                &mut map,
+                &provinces,
+                &owners,
+                &forts,
+                &ocean,
+                &mut rng,
+                &market,
+                &technology,
+                &mut diplomacy,
+                &mut nations,
+                &mut units,
+                &mut civilian_units,
+                &navy,
+                &landings,
+                &mut pending,
+                &mut continuation,
+            );
+        },
+    );
+}
+
+pub(crate) fn answer_diplomacy(accept: bool, state: &mut GameSnapshot) {
+    state.access(
+        |mut turn: ResMut<TurnState>,
+         mut map: ResMut<MapMgr>,
+         (provinces, owners, forts): (
+            Res<ProvinceEntities>,
+            ProvinceOwners,
+            Query<&Fortification>,
+        ),
+         ocean: Res<Ocean>,
+         mut rng: ResMut<RngState>,
+         technology: Res<TechnologyState>,
+         mut diplomacy: ResMut<DiplomacyState>,
+         mut nations: ResMut<Nations>,
+         mut units: Armies,
+         mut civilian_units: ResMut<CivilianUnits>,
+         navy: FightingShips,
+         landings: Landings,
+         mut pending: ResMut<PendingWorkState>,
+         mut continuation: ResMut<TurnContinuation>| {
+            crate::diplomacy_phase::resolve_diplomacy_prompt(
+                accept,
+                &mut turn,
+                &mut map,
+                &provinces,
+                &owners,
+                &forts,
+                &ocean,
+                &mut rng,
+                &technology,
+                &mut diplomacy,
+                &mut nations,
+                &mut units,
+                &mut civilian_units,
+                &navy,
+                &landings,
+                &mut pending,
+                &mut continuation,
+            );
+        },
+    );
+}
+
+/// The entity of a unit, ship, mission or other object that a save identifies.
+pub(crate) fn entity<Id: Component + Copy + Eq + std::fmt::Debug>(
+    id: Id,
+    world: &mut World,
+) -> Entity {
+    world
+        .query::<(Entity, &Id)>()
+        .iter(world)
+        .find(|(_, other)| **other == id)
+        .unwrap_or_else(|| panic!("the game has no {id:?}"))
+        .0
 }

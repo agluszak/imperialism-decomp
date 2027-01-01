@@ -5,12 +5,12 @@ use bevy::ecs::world::EntityRef;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyCode, KeyboardInput};
 use bevy::input_focus::FocusedInput;
-use bevy::prelude::{App, Children, Entity, Resource, With, World};
+use bevy::prelude::{App, Children, Entity, Or, Resource, With, World};
 use imperialism_core::{
-    BattleReports, CivilianUnits, DiplomacyState, FleetRoster, GameSnapshot, MapMgr, MilitaryUnits,
-    Missions, Nations, Ocean, Owner, PendingWorkState, RetailCrtRng, RetailLcg, RngState, ShipId,
-    SimulationPlugin, TaskForceId, TechnologyState, TileId, TradeMarketState, TurnContinuation,
-    TurnOptions, TurnState,
+    BattleReports, CivilianUnits, DiplomacyState, FleetRoster, GameSnapshot, MapMgr,
+    MilitaryUnitId, MissionObjective, MissionRoster, Nations, Ocean, Owner, PendingWorkState,
+    ProvinceOwner, RetailCrtRng, RetailLcg, RngState, ShipId, SimulationPlugin, TaskForceId,
+    TechnologyState, TileId, TradeMarketState, TurnContinuation, TurnOptions, TurnState,
 };
 use imperialism_formats::{LegacySaveV62, RetailAssets};
 use std::sync::LazyLock;
@@ -221,6 +221,12 @@ pub(crate) fn task_force(id: TaskForceId, world: &World) -> Entity {
     roster.task_force(id).expect("the game has the force")
 }
 
+pub(crate) fn military_unit(id: MilitaryUnitId, world: &mut World) -> Entity {
+    let mut units = world.query::<(Entity, &MilitaryUnitId)>();
+    let found = units.iter(world).find(|&(_, &unit)| unit == id);
+    found.expect("the game has the unit").0
+}
+
 /// Run Bevy visibility propagation in a headless app without a renderer.
 pub fn enable_visibility(app: &mut App) {
     use bevy::camera::visibility::VisibilityPlugin;
@@ -299,9 +305,11 @@ pub fn touch_game(world: &mut World) {
     GameSnapshot::capture(world).install(world);
 }
 
+type GameObject = Or<(With<Owner>, With<ProvinceOwner>, With<MissionObjective>)>;
+
 /// When each part of the running game last changed, apart from the random
 /// streams, which the worker animations draw on.
-pub fn game_ticks(world: &mut World) -> ([Tick; 13], Vec<Tick>) {
+pub fn game_ticks(world: &mut World) -> ([Tick; 12], Vec<Tick>) {
     fn tick<T: Resource>(world: &World) -> Tick {
         world.resource_ref::<T>().last_changed()
     }
@@ -313,15 +321,14 @@ pub fn game_ticks(world: &mut World) -> ([Tick; 13], Vec<Tick>) {
         tick::<TechnologyState>(world),
         tick::<DiplomacyState>(world),
         tick::<Nations>(world),
-        tick::<MilitaryUnits>(world),
         tick::<CivilianUnits>(world),
-        tick::<Missions>(world),
+        tick::<MissionRoster>(world),
         tick::<PendingWorkState>(world),
         tick::<BattleReports>(world),
         tick::<TurnContinuation>(world),
     ];
     let objects = world
-        .query_filtered::<EntityRef, With<Owner>>()
+        .query_filtered::<EntityRef, GameObject>()
         .iter(world)
         .flat_map(|object| {
             let components = object.archetype().components();

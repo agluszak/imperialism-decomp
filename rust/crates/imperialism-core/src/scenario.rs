@@ -3,12 +3,12 @@ use crate::civilian_work::{queue_depot_construction, queue_port_construction};
 use crate::diplomacy_phase::relationships::{set_nation_pair_relationship, set_relationship};
 use crate::military::insert_named_ship;
 use crate::military_phase::insert_land_unit;
-use crate::recruitment::{insert_idle_civilian, name_land_units};
+use crate::recruitment::{UnnamedUnits, insert_idle_civilian, name_land_units};
 use crate::technology::apply_scenario_technology;
 use crate::territory::change_province_owner;
 use crate::trade::set_diplomacy_grant;
 use crate::*;
-use bevy_ecs::prelude::{Res, ResMut, World};
+use bevy_ecs::prelude::{Query, Res, ResMut, World};
 
 /// One semantic operation from a retail `Scenario/sN.scn` startup script.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -132,11 +132,9 @@ pub fn apply_scenario_script(instructions: &[ScenarioInstruction], world: &mut W
         apply_scenario_instruction(instruction, world);
     }
     world.access(
-        |mut rng: ResMut<RngState>,
-         mut nations: ResMut<Nations>,
-         mut military_units: ResMut<MilitaryUnits>| {
+        |mut rng: ResMut<RngState>, mut nations: ResMut<Nations>, mut units: UnnamedUnits| {
             for nation in MajorNationId::all() {
-                name_land_units(nation.nation(), &mut rng, &mut nations, &mut military_units);
+                name_land_units(nation.nation(), &mut rng, &mut nations, &mut units);
                 nations.major_mut(nation).economy.scenario_initialized = true;
             }
         },
@@ -154,6 +152,8 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
             world.access(
                 |turn: Res<TurnState>,
                  map: Res<MapMgr>,
+                 provinces: Res<ProvinceEntities>,
+                 development: Query<&Development>,
                  diplomacy: Res<DiplomacyState>,
                  mut nations: ResMut<Nations>,
                  patrols: SeaPatrols| {
@@ -166,6 +166,8 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
                         *nation,
                         &turn,
                         &map,
+                        &provinces,
+                        &development,
                         &diplomacy,
                         &mut nations,
                         &patrols,
@@ -201,8 +203,9 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
             kind,
             count,
         } => {
-            let owner = world.resource::<MapMgr>().provinces[*province]
-                .owner()
+            let owner = world
+                .get::<ProvinceOwner>(world.resource::<ProvinceEntities>()[*province])
+                .and_then(|owner| owner.0)
                 .expect("scenario army province has an owner");
             for _ in 0..*count {
                 insert_land_unit(
@@ -386,11 +389,12 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
             },
         ),
         ScenarioInstruction::SetProvinceName { tile, name } => {
-            world.access(|mut map: ResMut<MapMgr>| {
-                if let Some(province) = map[*tile].province {
-                    map.provinces[province].name.clone_from(name);
-                }
-            })
+            if let Some(province) = world.resource::<MapMgr>()[*tile].province {
+                let province = world.resource::<ProvinceEntities>()[province];
+                world
+                    .entity_mut(province)
+                    .insert(ProvinceName(name.clone()));
+            }
         }
         ScenarioInstruction::SetCash { nation, value } => {
             world
@@ -415,6 +419,8 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
         } => world.access(
             |turn: Res<TurnState>,
              map: Res<MapMgr>,
+             provinces: Res<ProvinceEntities>,
+             development: Query<&Development>,
              diplomacy: Res<DiplomacyState>,
              mut nations: ResMut<Nations>,
              patrols: SeaPatrols| {
@@ -424,6 +430,8 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
                     *value,
                     &turn,
                     &map,
+                    &provinces,
+                    &development,
                     &diplomacy,
                     &mut nations,
                     &patrols,
@@ -434,6 +442,8 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
             world.access(
                 |turn: Res<TurnState>,
                  map: Res<MapMgr>,
+                 provinces: Res<ProvinceEntities>,
+                 development: Query<&Development>,
                  diplomacy: Res<DiplomacyState>,
                  mut nations: ResMut<Nations>,
                  patrols: SeaPatrols| {
@@ -441,6 +451,8 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
                         *nation,
                         &turn,
                         &map,
+                        &provinces,
+                        &development,
                         &diplomacy,
                         &mut nations,
                         &patrols,
@@ -471,13 +483,24 @@ fn apply_scenario_need_target(
     mut value: i16,
     turn: &TurnState,
     map: &MapMgr,
+    provinces: &ProvinceEntities,
+    development: &Query<&Development>,
     diplomacy: &DiplomacyState,
     nations: &mut Nations,
     patrols: &SeaPatrols,
 ) {
     let current = nations.major(nation).economy.need_current_by_type[resource];
     if current < value {
-        rebuild_nation_resource_yields(nation, turn, map, diplomacy, nations, patrols);
+        rebuild_nation_resource_yields(
+            nation,
+            turn,
+            map,
+            provinces,
+            development,
+            diplomacy,
+            nations,
+            patrols,
+        );
     }
     if matches!(resource, ResourceKind::Cotton | ResourceKind::Livestock) {
         let mapped = if resource == ResourceKind::Cotton {

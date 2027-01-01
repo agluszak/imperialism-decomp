@@ -2,16 +2,18 @@
 
 use crate::advisory_missions::zone_nation_key_mask;
 use crate::combat_moves::normalized_province_owner;
+use crate::components::Owner;
 use crate::diplomacy_phase::council::rebuild_council_ballot;
 use crate::diplomacy_phase::{at_war, is_auto, status_of};
 use crate::military::{
     ActionClassScores, PROVINCE_UNIT_ORDER_WEIGHT, TACTICAL_COMPOSITION, accumulate_unit_priority,
     army_unit_power, capitol_province, cross_nation_support_score, navy_arms,
-    province_mission_importance_bits, remove_mission, stationed_unit_scores,
+    province_mission_importance, stationed_unit_scores,
 };
 use crate::military_phase::{
     militia_kind, nation_is_eligible_for_optional_phase, recompute_tile_strategic_score_heatmap,
 };
+use crate::missions::{ReviewedMissions, remove_mission};
 use crate::navy_orders::assessment::reassess_navy_mission;
 use crate::navy_orders::execution::{
     assign_unassigned_ships_to_navy_missions, clear_all_transient_navy_orders,
@@ -25,6 +27,7 @@ use crate::territory::do_nation_territories_share_region_class;
 use crate::trade::commit_purchased_items;
 use crate::*;
 use bevy_ecs::prelude::*;
+use std::collections::{HashMap, HashSet};
 
 const ATTACK_RESOURCE_SCALE: DifficultyTable<FortLevelTable<f32>> = DifficultyTable::from_array([
     FortLevelTable::from_array([1.9, 2.3, 2.5, 2.7]),
@@ -169,28 +172,43 @@ pub fn do_military_cleanup(world: &mut World) {
     clear_all_transient_navy_orders(world);
     world.access(
         |mut map: ResMut<MapMgr>,
+         provinces: Res<ProvinceEntities>,
+         development: Query<&Development>,
+         mut scores: Query<&mut CityScore>,
          market: Res<TradeMarketState>,
          technology: Res<TechnologyState>,
          nations: Res<Nations>| {
-            recompute_tile_strategic_score_heatmap(&mut map, &market, &technology, &nations)
+            recompute_tile_strategic_score_heatmap(
+                &mut map,
+                &provinces,
+                &development,
+                &mut scores,
+                &market,
+                &technology,
+                &nations,
+            )
         },
     );
     let metrics = world.access(
         |map: Res<MapMgr>,
+         provinces: Res<ProvinceEntities>,
+         owners: ProvinceOwners,
          ocean: Res<Ocean>,
          technology: Res<TechnologyState>,
          diplomacy: Res<DiplomacyState>,
          nations: Res<Nations>,
-         military_units: Res<MilitaryUnits>,
+         units: FightingUnits,
          navy: FightingShips,
-         missions: Res<Missions>| {
+         missions: Query<(&Owner, &MissionObjective)>| {
             recompute_nation_order_priority_metrics(
                 &map,
+                &provinces,
+                &owners,
                 &ocean,
                 &technology,
                 &diplomacy,
                 &nations,
-                &military_units,
+                &units,
                 &navy,
                 &missions,
             )
@@ -202,102 +220,90 @@ pub fn do_military_cleanup(world: &mut World) {
         }) {
             continue;
         }
-        if world.access(|nations: Res<Nations>| is_auto(nation, &nations)) {
-            world.access(
-                |turn: Res<TurnState>,
-                 map: Res<MapMgr>,
-                 ocean: Res<Ocean>,
-                 technology: Res<TechnologyState>,
-                 diplomacy: Res<DiplomacyState>,
-                 nations: Res<Nations>,
-                 military_units: Res<MilitaryUnits>,
-                 navy: FightingShips,
-                 roster: Res<FleetRoster>,
-                 landings: Landings,
-                 mut missions: ResMut<Missions>| {
-                    adopt_unassigned_militia_into_defend_missions(
-                        nation.nation(),
-                        &military_units,
-                        &mut missions,
-                    );
-                    reassess_missions_with_metrics(
-                        nation.nation(),
-                        Some(&metrics),
-                        &turn,
-                        &map,
-                        &ocean,
-                        &technology,
-                        &diplomacy,
-                        &nations,
-                        &military_units,
-                        &navy,
-                        &roster,
-                        &landings,
-                        &mut missions,
-                    );
-                },
-            );
-            prune_invalid_missions(nation.nation(), world);
-            world.access(
-                |turn: Res<TurnState>,
-                 map: Res<MapMgr>,
-                 ocean: Res<Ocean>,
-                 mut rng: ResMut<RngState>,
-                 market: Res<TradeMarketState>,
-                 technology: Res<TechnologyState>,
-                 diplomacy: Res<DiplomacyState>,
-                 mut nations: ResMut<Nations>,
-                 military_units: Res<MilitaryUnits>,
-                 navy: FightingShips,
-                 roster: Res<FleetRoster>,
-                 landings: Landings,
-                 owners: Query<&Owner, With<ShipId>>,
-                 mut missions: ResMut<Missions>| {
-                    update_mission_eligibility_for_ai_assignment(
-                        nation.nation(),
-                        &mut rng,
-                        &mut missions,
-                    );
-                    release_reassignable_mission_constituents(
-                        nation.nation(),
-                        &military_units,
-                        &mut missions,
-                    );
-                    assign_unassigned_ships_to_navy_missions(
-                        nation.nation(),
-                        &roster,
-                        &owners,
-                        &mut missions,
-                    );
-                    assign_unassigned_units_to_army_missions(
-                        nation.nation(),
-                        &metrics,
-                        &turn,
-                        &map,
-                        &ocean,
-                        &technology,
-                        &diplomacy,
-                        &nations,
-                        &military_units,
-                        &navy,
-                        &roster,
-                        &landings,
-                        &mut missions,
-                    );
-                    plan_ai_military_development(
-                        nation,
-                        &ocean,
-                        &market,
-                        &technology,
-                        &mut nations,
-                        &military_units,
-                        &navy,
-                        &roster,
-                        &missions,
-                    );
-                },
-            );
+        if world.access(|nations: Res<Nations>| !is_auto(nation, &nations)) {
+            continue;
         }
+        let owner = Owner(nation.nation());
+        world.access(
+            |units: EnlistedUnits,
+             recruits: Query<(&MilitaryUnitKind, &StationedIn)>,
+             provinces: Res<ProvinceEntities>,
+             mut missions: Query<(&Owner, &MissionObjective, &mut ArmyAssignment)>,
+             roster: Res<MissionRoster>| {
+                adopt_unassigned_militia_into_defend_missions(
+                    owner,
+                    &units,
+                    &recruits,
+                    &provinces,
+                    &roster,
+                    &mut missions,
+                );
+            },
+        );
+        world
+            .run_system_cached_with(reassess_missions, (owner, &metrics))
+            .expect("the world has a game in progress");
+        prune_invalid_missions(nation.nation(), world);
+        world.access(
+            |mut rng: ResMut<RngState>,
+             mut roster: ResMut<MissionRoster>,
+             mut missions: Query<RankedMission>| {
+                update_mission_eligibility_for_ai_assignment(
+                    owner,
+                    &mut rng,
+                    &mut roster,
+                    &mut missions,
+                );
+            },
+        );
+        world.access(
+            |kinds: Query<&MilitaryUnitKind>,
+             mut armies: Query<(&Owner, &mut ArmyAssignment)>,
+             mut navies: Query<(&Owner, &mut NavyAssignment)>| {
+                release_reassignable_mission_constituents(owner, &kinds, &mut armies, &mut navies);
+            },
+        );
+        world.access(
+            |fleet: Res<FleetRoster>,
+             ships: Query<&Owner, With<ShipId>>,
+             roster: Res<MissionRoster>,
+             mut missions: Query<(&Owner, &Held, &mut NavyAssignment)>| {
+                assign_unassigned_ships_to_navy_missions(
+                    owner,
+                    &fleet,
+                    &ships,
+                    &roster,
+                    &mut missions,
+                );
+            },
+        );
+        world
+            .run_system_cached_with(assign_unassigned_units_to_army_missions, (owner, &metrics))
+            .expect("the world has a game in progress");
+        world.access(
+            |provinces: Res<ProvinceEntities>,
+             ocean: Res<Ocean>,
+             market: Res<TradeMarketState>,
+             technology: Res<TechnologyState>,
+             mut nations: ResMut<Nations>,
+             units: FightingUnits,
+             navy: FightingShips,
+             roster: Res<MissionRoster>,
+             missions: Query<StaffedMission>| {
+                plan_ai_military_development(
+                    nation,
+                    &provinces,
+                    &ocean,
+                    &market,
+                    &technology,
+                    &mut nations,
+                    &units,
+                    &navy,
+                    &roster,
+                    &missions,
+                );
+            },
+        );
     }
     world.access(|mut nations: ResMut<Nations>| {
         for nation in MajorNationId::all() {
@@ -309,19 +315,23 @@ pub fn do_military_cleanup(world: &mut World) {
     world.access(
         |turn: Res<TurnState>,
          map: Res<MapMgr>,
+         provinces: Res<ProvinceEntities>,
+         owners: ProvinceOwners,
          mut rng: ResMut<RngState>,
          mut diplomacy: ResMut<DiplomacyState>,
          mut nations: ResMut<Nations>,
-         military_units: Res<MilitaryUnits>,
+         units: FightingUnits,
          navy: FightingShips| {
             if let Some(kind) = turn.council_this_turn() {
                 rebuild_council_ballot(
                     kind,
                     &map,
+                    &provinces,
+                    &owners,
                     &mut rng,
                     &mut diplomacy,
                     &mut nations,
-                    &military_units,
+                    &units,
                     &navy,
                 );
             }
@@ -333,13 +343,15 @@ pub fn do_military_cleanup(world: &mut World) {
 /// `RecomputeAiExpansionAndMissionPressureScores`.
 pub(crate) fn recompute_nation_order_priority_metrics(
     map: &MapMgr,
+    provinces: &ProvinceEntities,
+    owners: &ProvinceOwners,
     ocean: &Ocean,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
     nations: &Nations,
-    military_units: &MilitaryUnits,
+    units: &FightingUnits,
     navy: &FightingShips,
-    missions: &Missions,
+    missions: &Query<(&Owner, &MissionObjective)>,
 ) -> NationOrderPriorityMetrics {
     let mut metrics = NationOrderPriorityMetrics::default();
     let baselines = navy_category_baselines(&technology.industry_enabled_by_slot);
@@ -358,24 +370,24 @@ pub(crate) fn recompute_nation_order_priority_metrics(
         metrics.queue_divergence[slot] = queue_divergence(category);
 
         let mut unit_vector = ActionClassScores::default();
-        for unit in military_units.values() {
-            if unit.nation != nation.nation() || unit.unit_type.is_militia_category() {
-                continue;
-            }
+        let (militia, mobile): (Vec<_>, Vec<_>) = units
+            .iter()
+            .sort::<&Seniority>()
+            .filter(|(_, owner, ..)| owner.0 == nation.nation())
+            .map(|(_, _, &kind, &strength, &experience, _)| (kind, strength, experience))
+            .partition(|(kind, ..)| kind.is_militia_category());
+        for unit in mobile {
             accumulate_unit_priority(unit, &mut unit_vector, 1.0, UNIT_PRIORITY_WEIGHT);
         }
         metrics.mobile_score[slot] = unit_vector.similarity(TACTICAL_COMPOSITION.fort_siege);
         metrics.mobile_divergence[slot] = unit_vector.similarity(TACTICAL_COMPOSITION.baseline);
-        for unit in military_units.values() {
-            if unit.nation != nation.nation() || !unit.unit_type.is_militia_category() {
-                continue;
-            }
+        for unit in militia {
             accumulate_unit_priority(unit, &mut unit_vector, 1.0, UNIT_PRIORITY_WEIGHT);
         }
         metrics.combined_divergence[slot] = unit_vector.similarity(TACTICAL_COMPOSITION.baseline);
         metrics.weighted_military[slot] = weighted_mobile_score(
             metrics.mobile_score[slot],
-            army_unit_power(nation.nation(), military_units),
+            army_unit_power(nation.nation(), units),
             navy_arms(nation.nation(), navy),
         );
     }
@@ -389,6 +401,8 @@ pub(crate) fn recompute_nation_order_priority_metrics(
             nation,
             &mut metrics,
             map,
+            provinces,
+            owners,
             ocean,
             diplomacy,
             nations,
@@ -403,11 +417,13 @@ fn write_ai_pressure_scores(
     nation: MajorNationId,
     metrics: &mut NationOrderPriorityMetrics,
     map: &MapMgr,
+    provinces: &ProvinceEntities,
+    owners: &ProvinceOwners,
     ocean: &Ocean,
     diplomacy: &DiplomacyState,
     nations: &Nations,
     navy: &FightingShips,
-    missions: &Missions,
+    missions: &Query<(&Owner, &MissionObjective)>,
 ) {
     let slot = usize::from(nation.get());
     let mut total_regions = 0;
@@ -417,6 +433,8 @@ fn write_ai_pressure_scores(
         &mut total_regions,
         &mut compatible_regions,
         map,
+        provinces,
+        owners,
         ocean,
         nations,
         navy,
@@ -431,6 +449,8 @@ fn write_ai_pressure_scores(
                 &mut total_regions,
                 &mut compatible_regions,
                 map,
+                provinces,
+                owners,
                 ocean,
                 nations,
                 navy,
@@ -438,10 +458,9 @@ fn write_ai_pressure_scores(
         }
     }
     let active_missions = missions
-        .values()
-        .filter(|mission| {
-            mission.nation == nation.nation()
-                && matches!(mission.data, MissionData::ScatteredShips(_))
+        .iter()
+        .filter(|(owner, objective)| {
+            owner.0 == nation.nation() && **objective == MissionObjective::ScatteredShips
         })
         .count();
     let own_unit_divergence = metrics.combined_divergence[slot] - metrics.mobile_divergence[slot];
@@ -526,6 +545,8 @@ fn count_pressure_regions(
     total: &mut i32,
     compatible: &mut i32,
     map: &MapMgr,
+    provinces: &ProvinceEntities,
+    owners: &ProvinceOwners,
     ocean: &Ocean,
     nations: &Nations,
     navy: &FightingShips,
@@ -535,47 +556,9 @@ fn count_pressure_regions(
     };
     for &province in common.owned_regions() {
         *total += 1;
-        if province_is_mission_compatible(province, map, ocean, nations, navy) {
+        if province_is_mission_compatible(province, map, provinces, owners, ocean, nations, navy) {
             *compatible += 1;
         }
-    }
-}
-
-fn reassess_missions_with_metrics(
-    nation: NationId,
-    metrics: Option<&NationOrderPriorityMetrics>,
-    turn: &TurnState,
-    map: &MapMgr,
-    ocean: &Ocean,
-    technology: &TechnologyState,
-    diplomacy: &DiplomacyState,
-    nations: &Nations,
-    military_units: &MilitaryUnits,
-    navy: &FightingShips,
-    roster: &FleetRoster,
-    landings: &Landings,
-    missions_state: &mut Missions,
-) {
-    let missions: Vec<_> = missions_state
-        .iter()
-        .filter_map(|(&id, mission)| (mission.nation == nation).then_some(id))
-        .collect();
-    for mission in missions {
-        reassess_mission(
-            mission,
-            metrics,
-            turn,
-            map,
-            ocean,
-            technology,
-            diplomacy,
-            nations,
-            military_units,
-            navy,
-            roster,
-            landings,
-            missions_state,
-        );
     }
 }
 
@@ -585,215 +568,211 @@ fn reassess_missions_with_metrics(
 pub(crate) fn reassess_control_sea_missions(
     turn: &TurnState,
     map: &MapMgr,
+    provinces: &ProvinceEntities,
+    owners: &ProvinceOwners,
+    forts: &Query<&Fortification>,
+    scores: &Query<&CityScore>,
     ocean: &Ocean,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
     nations: &Nations,
-    military_units: &MilitaryUnits,
+    units: &FightingUnits,
     navy: &FightingShips,
-    roster: &FleetRoster,
-    missions_state: &mut Missions,
+    roster: &MissionRoster,
+    missions: &mut ReviewedMissions,
 ) {
     for nation in MajorNationId::all() {
-        if !nation_is_eligible_for_optional_phase(nation.nation(), nations) {
+        if !nation_is_eligible_for_optional_phase(nation.nation(), nations)
+            || !is_auto(nation, nations)
+        {
             continue;
         }
-        if !is_auto(nation, nations) {
-            continue;
-        }
-        let missions: Vec<_> = missions_state
-            .iter()
-            .filter_map(|(&id, mission)| {
-                (mission.nation == nation.nation()
+        for mission in roster.iter() {
+            if missions.get(mission).is_ok_and(|(owner, objective, ..)| {
+                owner.0 == nation.nation()
                     && matches!(
-                        mission.data,
-                        MissionData::ControlSeaZone(_)
-                            | MissionData::Escort(_)
-                            | MissionData::ScatteredShips(_)
-                    ))
-                .then_some(id)
-            })
-            .collect();
-        for mission in missions {
-            reassess_navy_mission(
+                        objective,
+                        MissionObjective::ControlSeaZone
+                            | MissionObjective::Escort
+                            | MissionObjective::ScatteredShips
+                    )
+            }) {
+                reassess_navy_mission(
+                    mission, turn, map, provinces, owners, forts, scores, ocean, technology,
+                    diplomacy, nations, units, navy, missions,
+                );
+            }
+        }
+    }
+}
+
+/// Review every mission of one nation in roster order.
+pub(crate) fn reassess_missions(
+    (In(nation), InRef(metrics)): (In<Owner>, InRef<NationOrderPriorityMetrics>),
+    turn: Res<TurnState>,
+    map: Res<MapMgr>,
+    provinces: Res<ProvinceEntities>,
+    owners: ProvinceOwners,
+    forts: Query<&Fortification>,
+    scores: Query<&CityScore>,
+    ocean: Res<Ocean>,
+    technology: Res<TechnologyState>,
+    diplomacy: Res<DiplomacyState>,
+    nations: Res<Nations>,
+    units: FightingUnits,
+    navy: FightingShips,
+    landings: Landings,
+    roster: Res<MissionRoster>,
+    mut missions: ReviewedMissions,
+) {
+    for mission in roster.iter() {
+        if missions
+            .get(mission)
+            .is_ok_and(|(&owner, ..)| owner == nation)
+        {
+            reassess_mission(
                 mission,
-                turn,
-                map,
-                ocean,
-                technology,
-                diplomacy,
-                nations,
-                military_units,
-                navy,
-                roster,
-                missions_state,
+                metrics,
+                &turn,
+                &map,
+                &provinces,
+                &owners,
+                &forts,
+                &scores,
+                &ocean,
+                &technology,
+                &diplomacy,
+                &nations,
+                &units,
+                &navy,
+                &landings,
+                &mut missions,
             );
         }
     }
 }
 
 fn reassess_mission(
-    mission: MissionId,
-    metrics: Option<&NationOrderPriorityMetrics>,
+    mission: Entity,
+    metrics: &NationOrderPriorityMetrics,
     turn: &TurnState,
     map: &MapMgr,
+    provinces: &ProvinceEntities,
+    owners: &ProvinceOwners,
+    forts: &Query<&Fortification>,
+    scores: &Query<&CityScore>,
     ocean: &Ocean,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
     nations: &Nations,
-    military_units: &MilitaryUnits,
+    units: &FightingUnits,
     navy: &FightingShips,
-    roster: &FleetRoster,
     landings: &Landings,
-    missions: &mut Missions,
+    missions: &mut ReviewedMissions,
 ) {
-    match &missions[&mission].data {
-        MissionData::DefendProvince { province, .. } => {
-            let province = *province;
-            reassess_defend_mission(
-                mission,
-                province,
-                metrics,
-                map,
-                ocean,
-                technology,
-                diplomacy,
-                nations,
-                military_units,
-                navy,
-                landings,
-                missions,
+    let (&Owner(nation), &objective, mut stage, mut importance, army, _) =
+        missions.get_mut(mission).expect("the mission is planned");
+    match objective {
+        MissionObjective::DefendProvince(province) => {
+            let capitol = capitol_province(nation, map, nations) == Some(province);
+            stage.set_if_neq(MissionStage(if capitol { 0 } else { 2 }));
+            importance.set_if_neq(Importance(province_mission_importance(
+                province, nation, map, provinces, owners, scores, nations,
+            )));
+            let required = defend_required_equipage(
+                nation, province, metrics, map, provinces, owners, forts, ocean, technology,
+                diplomacy, nations, units, navy, landings,
             );
+            army.expect("a defense has an army").required = required;
         }
-        MissionData::AttackProvince(attack) => reassess_attack_mission(
-            mission,
+        MissionObjective::AttackProvince(attack) => reassess_attack_mission(
+            nation,
             attack.target_province,
+            &mut stage,
+            &mut importance,
+            &mut army.expect("an attack has an army"),
             turn,
             map,
+            provinces,
+            owners,
+            forts,
+            scores,
             nations,
-            military_units,
-            missions,
+            units,
         ),
-        MissionData::ControlSeaZone(_)
-        | MissionData::Escort(_)
-        | MissionData::ScatteredShips(_)
-        | MissionData::BlockadePort { .. }
-        | MissionData::Beachhead(_)
-        | MissionData::Invade { .. } => {
-            reassess_navy_mission(
-                mission,
-                turn,
-                map,
-                ocean,
-                technology,
-                diplomacy,
-                nations,
-                military_units,
-                navy,
-                roster,
-                missions,
-            );
-        }
-    }
-}
-
-fn reassess_defend_mission(
-    mission: MissionId,
-    province: ProvinceId,
-    metrics: Option<&NationOrderPriorityMetrics>,
-    map: &MapMgr,
-    ocean: &Ocean,
-    technology: &TechnologyState,
-    diplomacy: &DiplomacyState,
-    nations: &Nations,
-    military_units: &MilitaryUnits,
-    navy: &FightingShips,
-    landings: &Landings,
-    missions: &mut Missions,
-) {
-    let nation = missions[&mission].nation;
-    missions[&mission].state = if capitol_province(nation, map, nations) == Some(province) {
-        0
-    } else {
-        2
-    };
-    missions[&mission].importance_bits =
-        province_mission_importance_bits(province, nation, map, nations);
-    let required = defend_required_equipage(
-        nation,
-        province,
-        metrics,
-        map,
-        ocean,
-        technology,
-        diplomacy,
-        nations,
-        military_units,
-        navy,
-        landings,
-    );
-    if let MissionData::DefendProvince { army, .. } = &mut missions[&mission].data {
-        army.required_equipage_bits = required;
+        MissionObjective::ControlSeaZone
+        | MissionObjective::Escort
+        | MissionObjective::ScatteredShips
+        | MissionObjective::BlockadePort(_)
+        | MissionObjective::Beachhead
+        | MissionObjective::Invade(_) => reassess_navy_mission(
+            mission, turn, map, provinces, owners, forts, scores, ocean, technology, diplomacy,
+            nations, units, navy, missions,
+        ),
     }
 }
 
 pub(crate) fn reassess_attack_mission(
-    mission: MissionId,
+    nation: NationId,
     target: ProvinceId,
+    stage: &mut Mut<MissionStage>,
+    importance: &mut Mut<Importance>,
+    army: &mut ArmyAssignment,
     turn: &TurnState,
     map: &MapMgr,
+    provinces: &ProvinceEntities,
+    owners: &ProvinceOwners,
+    forts: &Query<&Fortification>,
+    scores: &Query<&CityScore>,
     nations: &Nations,
-    military_units: &MilitaryUnits,
-    missions: &mut Missions,
+    units: &FightingUnits,
 ) {
-    let nation = missions[&mission].nation;
-    missions[&mission].state = 2;
-    missions[&mission].importance_bits =
-        province_mission_importance_bits(target, nation, map, nations);
-    let required = attack_required_equipage(target, turn, map, military_units);
-    let army = missions[&mission]
-        .data
-        .army_mut()
-        .expect("attack has an army");
-    army.required_equipage_bits = required;
+    stage.set_if_neq(MissionStage(2));
+    importance.set_if_neq(Importance(province_mission_importance(
+        target, nation, map, provinces, owners, scores, nations,
+    )));
+    army.required = attack_required_equipage(target, turn, provinces, forts, units);
 }
 
 fn defend_required_equipage(
     nation: NationId,
     province: ProvinceId,
-    metrics: Option<&NationOrderPriorityMetrics>,
+    metrics: &NationOrderPriorityMetrics,
     map: &MapMgr,
+    provinces: &ProvinceEntities,
+    owners: &ProvinceOwners,
+    forts: &Query<&Fortification>,
     ocean: &Ocean,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
     nations: &Nations,
-    military_units: &MilitaryUnits,
+    units: &FightingUnits,
     navy: &FightingShips,
     landings: &Landings,
-) -> [u32; 5] {
-    let compatible = province_is_mission_compatible(province, map, ocean, nations, navy);
+) -> [f32; 5] {
+    let compatible =
+        province_is_mission_compatible(province, map, provinces, owners, ocean, nations, navy);
     let pressure = defend_pressure_scale(nation, compatible, metrics);
     if !compatible {
         let kind = militia_kind(nation, technology);
         let costs = kind.class_weights().components();
         let sum: i32 = costs.iter().map(|&cost| i32::from(cost)).sum();
         if sum == 0 {
-            return [0; 5];
+            return [0.0; 5];
         }
         // VC5 evaluates the multiply/divide in x87 precision, then stores float.
-        return costs.map(|cost| {
-            ((f64::from(cost) * f64::from(pressure) / f64::from(sum)) as f32).to_bits()
-        });
+        return costs.map(|cost| (f64::from(cost) * f64::from(pressure) / f64::from(sum)) as f32);
     }
     let mut scale = pressure;
     if NationId::all().any(|other| at_war(nation, other, diplomacy)) {
-        let cross =
-            cross_nation_support_score(province, map, diplomacy, military_units, landings) * 0.8;
+        let cross = cross_nation_support_score(
+            province, map, provinces, owners, forts, diplomacy, units, landings,
+        ) * 0.8;
         if scale < cross {
             scale = cross;
         }
     }
-    let profile = if map.provinces[province].fort_level() == FortLevel::None {
+    let profile = if provinces.read(province, forts).0 == FortLevel::None {
         TACTICAL_COMPOSITION.baseline
     } else {
         TACTICAL_COMPOSITION.fort_garrison
@@ -801,17 +780,17 @@ fn defend_required_equipage(
     profile
         .components()
         .map(|weight| (f64::from(weight) * f64::from(scale) * 0.01) as f32)
-        .map(f32::to_bits)
 }
 
 fn attack_required_equipage(
     target: ProvinceId,
     turn: &TurnState,
-    map: &MapMgr,
-    military_units: &MilitaryUnits,
-) -> [u32; 5] {
-    let scores = stationed_unit_scores(target, military_units);
-    let fort_level = map.provinces[target].fort_level();
+    provinces: &ProvinceEntities,
+    forts: &Query<&Fortification>,
+    units: &FightingUnits,
+) -> [f32; 5] {
+    let scores = stationed_unit_scores(provinces[target], units);
+    let fort_level = provinces.read(target, forts).0;
     let fort = fort_level != FortLevel::None;
     let mut similarity = scores.similarity(if fort {
         TACTICAL_COMPOSITION.fort_garrison
@@ -829,22 +808,24 @@ fn attack_required_equipage(
     };
     profile
         .components()
-        .map(|weight| (f32::from(weight) * scale * 0.01).to_bits())
+        .map(|weight| f32::from(weight) * scale * 0.01)
 }
 
 fn province_is_mission_compatible(
     province: ProvinceId,
     map: &MapMgr,
+    provinces: &ProvinceEntities,
+    owners: &ProvinceOwners,
     ocean: &Ocean,
     nations: &Nations,
     navy: &FightingShips,
 ) -> bool {
-    let owner = map.provinces[province].owner();
+    let owner = provinces.read(province, owners).0;
     if owner.is_some_and(|owner| capitol_province(owner, map, nations) == Some(province)) {
         return true;
     }
-    if map.provinces[province].adjacency().iter().any(|&neighbor| {
-        let neighbor_owner = map.provinces[neighbor].owner();
+    if map.provinces[province].adjacency.iter().any(|&neighbor| {
+        let neighbor_owner = provinces.read(neighbor, owners).0;
         neighbor_owner.is_none_or(|nation| MajorNationId::from_nation(nation).is_some())
             && neighbor_owner != owner
     }) {
@@ -861,233 +842,308 @@ fn province_is_mission_compatible(
     })
 }
 
+type EnlistedUnits<'w, 's> =
+    Query<'w, 's, (Entity, &'static Seniority, &'static Owner), With<MilitaryUnitId>>;
+
 /// Roster order breaks ties when allocating reinforcements.
-fn unassigned_army_units(
-    nation: NationId,
-    military_units: &MilitaryUnits,
-    missions: &Missions,
-) -> Vec<MilitaryUnitId> {
-    let assigned: std::collections::HashSet<_> = missions
-        .values()
-        .filter_map(|mission| mission.data.army())
-        .flat_map(|army| army.units.iter().copied())
-        .collect();
-    military_units
+fn unassigned_army_units<'a>(
+    nation: Owner,
+    units: &EnlistedUnits,
+    armies: impl Iterator<Item = &'a ArmyAssignment>,
+) -> Vec<Entity> {
+    let assigned: HashSet<_> = armies.flat_map(|army| &army.units).collect();
+    units
         .iter()
-        .filter_map(|(&id, unit)| {
-            (unit.nation() == nation && !assigned.contains(&id)).then_some(id)
-        })
+        .sort::<&Seniority>()
+        .filter(|(unit, _, owner)| **owner == nation && !assigned.contains(unit))
+        .map(|(unit, ..)| unit)
         .collect()
 }
 
 /// `TAutoGreatPower::RefreshTrackedEntriesAndReplanAiDevelopment` militia adoption.
 fn adopt_unassigned_militia_into_defend_missions(
-    nation: NationId,
-    military_units: &MilitaryUnits,
-    missions: &mut Missions,
+    nation: Owner,
+    units: &EnlistedUnits,
+    recruits: &Query<(&MilitaryUnitKind, &StationedIn)>,
+    provinces: &ProvinceEntities,
+    roster: &MissionRoster,
+    missions: &mut Query<(&Owner, &MissionObjective, &mut ArmyAssignment)>,
 ) {
-    for id in unassigned_army_units(nation, military_units, missions) {
-        let unit = &military_units[&id];
-        if !unit.unit_type().is_militia_category() {
-            continue;
+    // The first defense of a province takes its militia.
+    let mut defenses = HashMap::new();
+    for mission in roster.iter() {
+        if let Ok((&owner, &MissionObjective::DefendProvince(province), _)) = missions.get(mission)
+            && owner == nation
+        {
+            defenses.entry(provinces[province]).or_insert(mission);
         }
-        for mission in missions.values_mut() {
-            if mission.nation == nation
-                && let MissionData::DefendProvince { province, army } = &mut mission.data
-                && unit.stationed_province() == Some(*province)
-            {
-                army.units.insert(id);
-                break;
-            }
+    }
+    let armies = missions.iter().map(|(.., army)| army);
+    for unit in unassigned_army_units(nation, units, armies) {
+        if let Ok((kind, station)) = recruits.get(unit)
+            && kind.is_militia_category()
+            && let Some(&defense) = defenses.get(&station.0)
+            && let Ok((.., mut army)) = missions.get_mut(defense)
+        {
+            army.units.insert(unit);
         }
     }
 }
 
 fn prune_invalid_missions(nation: NationId, world: &mut World) {
-    let mut remove = Vec::new();
-    world.access(
-        |map: Res<MapMgr>, ocean: Res<Ocean>, nations: Res<Nations>, missions: Res<Missions>| {
-            for (&id, mission) in &missions {
-                if mission.nation != nation {
-                    continue;
-                }
-                let valid = match &mission.data {
-                    MissionData::DefendProvince { province, .. } => {
-                        normalized_province_owner(*province, &map, &nations) == Some(nation)
-                    }
-                    MissionData::ControlSeaZone(navy) | MissionData::Beachhead(navy) => {
-                        navy.resolved_port_zone.is_some()
-                            && navy.target_zone.is_some_and(|zone| {
-                                ocean.zones[usize::from(zone.get())]
-                                    .zone()
-                                    .secondary_neighbors
-                                    .iter()
-                                    .any(|&province| {
-                                        map.provinces[province].owner().is_some_and(|owner| {
-                                            owner == nation
-                                                || status_of(owner, &nations).is_colony_of(nation)
-                                        })
-                                    })
-                            })
-                    }
-                    MissionData::BlockadePort { navy, .. } => navy.resolved_port_zone.is_some(),
-                    MissionData::AttackProvince(_)
-                    | MissionData::Invade { .. }
-                    | MissionData::Escort(_)
-                    | MissionData::ScatteredShips(_) => true,
-                };
-                if !valid {
-                    remove.push(id);
-                }
-            }
+    let invalid: Vec<_> = world.access(
+        |provinces: Res<ProvinceEntities>,
+         owners: ProvinceOwners,
+         ocean: Res<Ocean>,
+         nations: Res<Nations>,
+         roster: Res<MissionRoster>,
+         missions: Query<(Entity, &Owner, &MissionObjective, Option<&NavyAssignment>)>| {
+            let borders_empire = |zone: OceanZoneId| {
+                ocean.zones[usize::from(zone.get())]
+                    .zone()
+                    .secondary_neighbors
+                    .iter()
+                    .any(|&province| {
+                        provinces.read(province, &owners).0.is_some_and(|owner| {
+                            owner == nation || status_of(owner, &nations).is_colony_of(nation)
+                        })
+                    })
+            };
+            missions
+                .iter_many(roster.iter())
+                .flatten()
+                .filter(|(_, owner, objective, navy)| {
+                    let has_port = navy.is_some_and(|navy| navy.resolved_port_zone.is_some());
+                    let valid = match objective {
+                        &&MissionObjective::DefendProvince(province) => {
+                            normalized_province_owner(province, &provinces, &owners, &nations)
+                                == Some(nation)
+                        }
+                        MissionObjective::ControlSeaZone | MissionObjective::Beachhead => {
+                            has_port
+                                && navy
+                                    .and_then(|navy| navy.target_zone)
+                                    .is_some_and(borders_empire)
+                        }
+                        MissionObjective::BlockadePort(_) => has_port,
+                        MissionObjective::AttackProvince(_)
+                        | MissionObjective::Invade(_)
+                        | MissionObjective::Escort
+                        | MissionObjective::ScatteredShips => true,
+                    };
+                    owner.0 == nation && !valid
+                })
+                .map(|(mission, ..)| mission)
+                .collect()
         },
     );
-    for id in remove {
-        remove_mission(id, world);
+    for mission in invalid {
+        remove_mission(mission, world);
     }
 }
 
+type RankedMission = (
+    Entity,
+    &'static Owner,
+    &'static MissionObjective,
+    &'static MissionStage,
+    &'static Importance,
+    &'static MissionMarker,
+    &'static mut Held,
+    Option<&'static ArmyAssignment>,
+    Option<&'static NavyAssignment>,
+);
+
 fn update_mission_eligibility_for_ai_assignment(
-    nation: NationId,
+    nation: Owner,
     rng: &mut RngState,
-    missions: &mut Missions,
+    roster: &mut MissionRoster,
+    missions: &mut Query<RankedMission>,
 ) {
-    let mut sorted_ids: Vec<_> = missions
-        .iter()
-        .filter_map(|(&id, mission)| (mission.nation == nation).then_some(id))
-        .collect();
-    rng.crt_rand.sort_by(&mut sorted_ids, |a, b| {
-        let (left, right) = (&missions[&a], &missions[&b]);
-        left.state.cmp(&right.state).then_with(|| {
-            mission_efficiency(right)
-                .partial_cmp(&mission_efficiency(left))
+    struct Rank {
+        stage: u8,
+        marker: u8,
+        efficiency: f32,
+        has_army: bool,
+        held: bool,
+    }
+    let mut owners = HashMap::new();
+    let mut ranks = HashMap::new();
+    let mut ranking = Vec::new();
+    for facts in missions.iter_many(roster.iter()).flatten() {
+        let (mission, &owner, objective, stage, importance, marker, held, army, navy) = facts;
+        owners.insert(mission, owner.0);
+        if owner == nation {
+            let rank = Rank {
+                stage: stage.0,
+                marker: marker.0,
+                efficiency: mission_efficiency(objective, importance, army, navy),
+                has_army: army.is_some(),
+                held: held.0,
+            };
+            ranks.insert(mission, rank);
+            ranking.push(mission);
+        }
+    }
+    rng.crt_rand.sort_by(&mut ranking, |a, b| {
+        let (left, right) = (&ranks[&a], &ranks[&b]);
+        left.stage.cmp(&right.stage).then_with(|| {
+            right
+                .efficiency
+                .partial_cmp(&left.efficiency)
                 .unwrap_or(std::cmp::Ordering::Equal)
         })
     });
     // Group the nation queues stably, ranking only the nation being reassessed.
-    missions.sort_by_cached_key(|id, mission| {
+    roster.sort_by_cached_key(|mission| {
         (
-            mission.nation,
-            sorted_ids.iter().position(|other| other == id),
+            owners[mission],
+            ranking.iter().position(|other| other == mission),
         )
     });
 
     let mut next_by_class = [None; 4];
-    for &id in &sorted_ids {
-        let mission = &missions[&id];
-        if !mission.held && mission.marker != 0 {
-            next_by_class[usize::from(mission.marker)] = Some(id);
+    for &mission in &ranking {
+        let rank = &ranks[&mission];
+        if !rank.held && rank.marker != 0 {
+            next_by_class[usize::from(rank.marker)] = Some(mission);
         }
     }
 
     let mut available_class_mask = 3_u8;
-    for id in sorted_ids {
-        let marker = missions[&id].marker;
-        if next_by_class[usize::from(marker)] == Some(id) {
+    for mission in ranking {
+        let rank = &ranks[&mission];
+        let marker = rank.marker;
+        if next_by_class[usize::from(marker)] == Some(mission) {
             next_by_class[usize::from(marker)] = None;
         }
 
-        let mission = &missions[&id];
         let mut eligible =
-            marker == 0 || marker & available_class_mask == marker || mission.state == 0;
-        if eligible && marker & 1 != 0 && mission.data.army().is_none() {
+            marker == 0 || marker & available_class_mask == marker || rank.stage == 0;
+        if eligible && marker & 1 != 0 && !rank.has_army {
             eligible = false;
         }
         if eligible && marker != 0 {
-            if let Some(next_id) = next_by_class[usize::from(marker)]
-                && mission_efficiency(mission) < mission_efficiency(&missions[&next_id]) * 1.1
+            if let Some(next) = next_by_class[usize::from(marker)]
+                && rank.efficiency < ranks[&next].efficiency * 1.1
             {
                 eligible = false;
             } else {
                 available_class_mask &= !marker;
             }
         }
-        missions[&id].held = !eligible;
+        let (.., mut held, _, _) = missions.get_mut(mission).expect("the mission is planned");
+        held.set_if_neq(Held(!eligible));
     }
 }
 
 fn release_reassignable_mission_constituents(
-    nation: NationId,
-    military_units: &MilitaryUnits,
-    missions: &mut Missions,
+    nation: Owner,
+    kinds: &Query<&MilitaryUnitKind>,
+    armies: &mut Query<(&Owner, &mut ArmyAssignment)>,
+    navies: &mut Query<(&Owner, &mut NavyAssignment)>,
 ) {
-    for mission in missions
-        .values_mut()
-        .filter(|mission| mission.nation == nation)
-    {
-        if let Some(army) = mission.data.army_mut() {
+    for (&owner, mut army) in armies {
+        if owner == nation {
             army.units
-                .retain(|id| military_units[id].unit_type().is_militia_category());
+                .retain(|&unit| kinds.get(unit).is_ok_and(|kind| kind.is_militia_category()));
         }
-        if let Some(navy) = mission.data.navy_mut() {
+    }
+    for (&owner, mut navy) in navies {
+        if owner == nation {
             navy.ships.clear();
         }
     }
 }
 
 fn assign_unassigned_units_to_army_missions(
-    nation: NationId,
-    metrics: &NationOrderPriorityMetrics,
-    turn: &TurnState,
-    map: &MapMgr,
-    ocean: &Ocean,
-    technology: &TechnologyState,
-    diplomacy: &DiplomacyState,
-    nations: &Nations,
-    military_units: &MilitaryUnits,
-    navy: &FightingShips,
-    roster: &FleetRoster,
-    landings: &Landings,
-    missions: &mut Missions,
+    (In(nation), InRef(metrics)): (In<Owner>, InRef<NationOrderPriorityMetrics>),
+    turn: Res<TurnState>,
+    map: Res<MapMgr>,
+    provinces: Res<ProvinceEntities>,
+    owners: ProvinceOwners,
+    forts: Query<&Fortification>,
+    scores: Query<&CityScore>,
+    ocean: Res<Ocean>,
+    technology: Res<TechnologyState>,
+    diplomacy: Res<DiplomacyState>,
+    nations: Res<Nations>,
+    (units, enlisted): (FightingUnits, EnlistedUnits),
+    navy: FightingShips,
+    landings: Landings,
+    (roster, flags): (Res<MissionRoster>, Query<(&Held, &MissionMarker)>),
+    mut missions: ReviewedMissions,
 ) {
-    let mut available = unassigned_army_units(nation, military_units, missions);
+    #[derive(Clone, Copy)]
+    struct Candidate {
+        mission: Entity,
+        stage: u8,
+        marker: u8,
+        priority: f32,
+        efficiency: f32,
+    }
+    let armies = missions.iter().filter_map(|(.., army, _)| army);
+    let mut available = unassigned_army_units(nation, &enlisted, armies);
     while !available.is_empty() {
-        let mut best_mission = None;
-        let mut eligible_runner_up = None;
-        for (id, candidate) in missions.entries() {
-            if candidate.nation != nation || candidate.held || candidate.data.army().is_none() {
-                continue;
+        let candidates = roster.iter().filter_map(|mission| {
+            let (&owner, objective, stage, importance, army, navy) = missions.get(mission).ok()?;
+            let (held, marker) = flags.get(mission).ok()?;
+            if owner != nation || held.0 {
+                return None;
             }
-            let candidate_score = army_remaining_priority(candidate, military_units);
-            if eligible_runner_up.is_none() && candidate_score > 0.0 && candidate.marker & 1 != 0 {
-                eligible_runner_up = Some(id);
+            let army = army?;
+            Some(Candidate {
+                mission,
+                stage: stage.0,
+                marker: marker.0,
+                priority: army_remaining_priority(
+                    army,
+                    army_target(objective, &provinces),
+                    importance.0,
+                    &units,
+                ),
+                efficiency: mission_efficiency(objective, importance, Some(army), navy),
+            })
+        });
+        let mut best: Option<Candidate> = None;
+        let mut runner_up: Option<Candidate> = None;
+        for candidate in candidates {
+            if runner_up.is_none() && candidate.priority > 0.0 && candidate.marker & 1 != 0 {
+                runner_up = Some(candidate);
             }
-            let Some(best_id) = best_mission else {
-                best_mission = Some(id);
-                continue;
-            };
-            let best = &missions[&best_id];
-            let best_score = army_remaining_priority(best, military_units);
-            if candidate_score > 0.0 && best.state > candidate.state {
-                best_mission = Some(id);
-                continue;
-            }
-            if best_score > 0.0 && best.state < candidate.state {
-                continue;
-            }
-            if best_score < candidate_score {
-                best_mission = Some(id);
+            let better = best.is_none_or(|best| {
+                if candidate.priority > 0.0 && best.stage > candidate.stage {
+                    true
+                } else if best.priority > 0.0 && best.stage < candidate.stage {
+                    false
+                } else {
+                    best.priority < candidate.priority
+                }
+            });
+            if better {
+                best = Some(candidate);
             }
         }
-        let Some(mut mission_id) = best_mission else {
+        let Some(mut chosen) = best else {
             return;
         };
-        if let Some(runner_up_id) = eligible_runner_up {
-            let best = &missions[&mission_id];
-            let runner_up = &missions[&runner_up_id];
-            if runner_up.state <= best.state
-                && best.marker & 1 == 0
-                && mission_efficiency(best) < mission_efficiency(runner_up)
-            {
-                mission_id = runner_up_id;
-            }
+        if let Some(runner_up) = runner_up
+            && runner_up.stage <= chosen.stage
+            && chosen.marker & 1 == 0
+            && chosen.efficiency < runner_up.efficiency
+        {
+            chosen = runner_up;
         }
-        let reference = army_lack_profile(&missions[&mission_id], military_units);
-        let target = army_target(&missions[&mission_id].data);
+        let (_, objective, _, _, army, _) = missions
+            .get_mut(chosen.mission)
+            .expect("the mission is planned");
+        let mut army = army.expect("the chosen mission has an army");
+        let target = army_target(objective, &provinces);
+        let reference = army_lack_profile(&army, target, &units);
         let mut best_index = 0;
         let mut best_score = 0.0_f32;
-        for (index, id) in available.iter().enumerate() {
-            let score = army_unit_fitness(&military_units[id], target, reference);
+        for (index, &unit) in available.iter().enumerate() {
+            let score = army_unit_fitness(unit, target, reference, &units);
             // VC5 compares the returned x87 value with the previous winner
             // stored as a float, rounding only when the winner changes.
             if index == 0 || f64::from(best_score) < score {
@@ -1095,54 +1151,68 @@ fn assign_unassigned_units_to_army_missions(
                 best_score = score as f32;
             }
         }
-        let army = missions[&mission_id]
-            .data
-            .army_mut()
-            .expect("chosen mission has an army");
         army.units.insert(available.remove(best_index));
         reassess_mission(
-            mission_id,
-            Some(metrics),
-            turn,
-            map,
-            ocean,
-            technology,
-            diplomacy,
-            nations,
-            military_units,
-            navy,
-            roster,
-            landings,
-            missions,
+            chosen.mission,
+            metrics,
+            &turn,
+            &map,
+            &provinces,
+            &owners,
+            &forts,
+            &scores,
+            &ocean,
+            &technology,
+            &diplomacy,
+            &nations,
+            &units,
+            &navy,
+            &landings,
+            &mut missions,
         );
     }
 }
 
+pub(crate) type StaffedMission = (
+    &'static Owner,
+    &'static Held,
+    &'static MissionObjective,
+    Option<&'static ArmyAssignment>,
+    Option<&'static NavyAssignment>,
+);
+
 pub(crate) fn plan_ai_military_development(
     nation: MajorNationId,
+    provinces: &ProvinceEntities,
     ocean: &Ocean,
     market: &TradeMarketState,
     technology: &TechnologyState,
     nations: &mut Nations,
-    military_units: &MilitaryUnits,
+    units: &FightingUnits,
     navy: &FightingShips,
-    roster: &FleetRoster,
-    missions: &Missions,
+    roster: &MissionRoster,
+    missions: &Query<StaffedMission>,
 ) {
     let mut pools = [0_i32; 9];
-    for mission in missions
-        .values()
-        .filter(|mission| mission.nation == nation.nation() && !mission.held)
+    for (owner, held, objective, army, navy_mission) in missions.iter_many(roster.iter()).flatten()
     {
-        accumulate_development_lack(
-            mission,
-            &mut pools,
-            ocean,
-            technology,
-            military_units,
-            navy,
-            roster,
-        );
+        if owner.0 != nation.nation() || held.0 {
+            continue;
+        }
+        if let Some(army) = army {
+            accumulate_army_lack(army, army_target(objective, provinces), &mut pools, units);
+        }
+        if let Some(assignment) = navy_mission {
+            accumulate_navy_lack(assignment, &mut pools, ocean, technology, navy);
+        }
+    }
+
+    // The most experienced unit of each kind decides what its upgrade is worth.
+    let mut qualities = MilitaryUnitTable::<Option<i16>>::default();
+    for (_, owner, &kind, _, experience, _) in units {
+        if owner.0 == nation.nation() {
+            qualities[kind] = qualities[kind].max(Some(experience.0));
+        }
     }
 
     let average = nations.majors[&nation]
@@ -1192,12 +1262,7 @@ pub(crate) fn plan_ai_military_development(
             let Some(upgrade) = upgrade_type(nation, original, technology) else {
                 continue;
             };
-            let Some(quality) = military_units
-                .values()
-                .filter(|unit| unit.nation() == nation.nation() && unit.unit_type() == original)
-                .map(MilitaryUnitState::experience)
-                .max()
-            else {
+            let Some(quality) = qualities[original] else {
                 continue;
             };
             let weighted = upgrade
@@ -1338,39 +1403,32 @@ fn ai_city_action_cost(
     cost as f32
 }
 
-fn accumulate_development_lack(
-    mission: &MissionState,
+fn accumulate_army_lack(
+    army: &ArmyAssignment,
+    target: Option<Entity>,
+    pools: &mut [i32; 9],
+    units: &FightingUnits,
+) {
+    let actual = army_vector(army, target, units).components();
+    for index in 0..5 {
+        // A supplied class cannot cancel demand from earlier missions.
+        pools[index] += (army.required[index] - actual[index]).max(0.0) as i32;
+    }
+}
+
+fn accumulate_navy_lack(
+    assignment: &NavyAssignment,
     pools: &mut [i32; 9],
     ocean: &Ocean,
     technology: &TechnologyState,
-    military_units: &MilitaryUnits,
-    navy_state: &FightingShips,
-    roster: &FleetRoster,
+    navy: &FightingShips,
 ) {
-    if let Some(army) = mission.data.army() {
-        let actual = army_vector(mission, military_units).components();
-        let required = army.required_equipage_bits.map(f32::from_bits);
-        for index in 0..5 {
-            // A supplied class cannot cancel demand from earlier missions.
-            pools[index] += (required[index] - actual[index]).max(0.0) as i32;
-        }
-    }
-
-    let Some(navy) = mission.data.navy() else {
-        return;
-    };
-    let distances = navy
+    let distances = assignment
         .destination()
         .map(|target| zone_hop_distances_from(target, ocean));
     let baselines = navy_category_baselines(&technology.industry_enabled_by_slot);
     let mut actual: NavyPriorityTable<f32> = NavyPriorityTable::default();
-    for &ship_id in navy.ships.keys() {
-        let Some(ship) = roster
-            .ship(ship_id)
-            .and_then(|ship| navy_state.get(ship).ok())
-        else {
-            continue;
-        };
+    for ship in navy.iter_many(assignment.ships.keys()).flatten() {
         let (_, zone, &ship_type, ..) = ship;
         let distance = distances.as_ref().map_or(0, |distances| {
             ship_turn_distance(ship_type, zone.0, distances).min(5)
@@ -1378,7 +1436,7 @@ fn accumulate_development_lack(
         let weight = MISSION_ORDER_DISTANCE_DECAY[distance as usize];
         accumulate_ship_categories(ship, &mut actual, &baselines, weight);
     }
-    let required = NavyPriorityTable::from_array(navy.required_equipage_bits.map(f32::from_bits));
+    let required = NavyPriorityTable::from_array(assignment.required);
     for (index, component) in NavyPriorityComponent::ALL.into_iter().enumerate() {
         pools[5 + index] =
             (required[component] - actual[component] + pools[5 + index] as f32) as i32;
@@ -1436,65 +1494,63 @@ fn normalized_industry_action_cost(
     }
 }
 
-fn mission_efficiency(mission: &MissionState) -> f32 {
-    let sum = |bits: &[u32]| bits.iter().map(|&value| f32::from_bits(value)).sum::<f32>();
-    let army = mission
-        .data
-        .army()
-        .map(|army| sum(&army.required_equipage_bits));
-    let navy = mission
-        .data
-        .navy()
-        .map(|navy| sum(&navy.required_equipage_bits));
+fn mission_efficiency(
+    objective: &MissionObjective,
+    importance: &Importance,
+    army: Option<&ArmyAssignment>,
+    navy: Option<&NavyAssignment>,
+) -> f32 {
+    let army = army.map(|army| army.required.iter().sum::<f32>());
+    let navy = navy.map(|navy| navy.required.iter().sum::<f32>());
     // Retail sums each arm separately, adding zero for an invasion without a beachhead.
-    let cost = match mission.data {
-        MissionData::Invade { .. } => {
+    let cost = match objective {
+        MissionObjective::Invade(_) => {
             army.expect("invasion has an army") + navy.unwrap_or_default()
         }
         _ => army.or(navy).expect("mission has an army or a navy"),
     };
-    f32::from_bits(mission.importance_bits) / cost
+    importance.0 / cost
 }
 
-fn army_target(data: &MissionData) -> Option<ProvinceId> {
-    match data {
-        MissionData::AttackProvince(attack) | MissionData::Invade { attack, .. } => {
-            attack.present_province
+fn army_target(objective: &MissionObjective, provinces: &ProvinceEntities) -> Option<Entity> {
+    match objective {
+        MissionObjective::AttackProvince(attack) | MissionObjective::Invade(attack) => {
+            attack.present_province.map(|province| provinces[province])
         }
-        MissionData::DefendProvince { province, .. } => Some(*province),
+        &MissionObjective::DefendProvince(province) => Some(provinces[province]),
         _ => None,
     }
 }
 
-fn army_vector(mission: &MissionState, military_units: &MilitaryUnits) -> ActionClassScores {
+fn army_vector(
+    army: &ArmyAssignment,
+    target: Option<Entity>,
+    units: &FightingUnits,
+) -> ActionClassScores {
     let mut scores = ActionClassScores::default();
-    let Some(army) = mission.data.army() else {
-        return scores;
-    };
-    let target = army_target(&mission.data);
-    for id in army.units.iter().rev() {
-        let unit = &military_units[id];
-        let scale = if unit.stationed_province() == target {
+    for (_, _, &kind, &strength, &experience, station) in
+        units.iter_many(army.units.iter().rev()).flatten()
+    {
+        let scale = if station.map(|station| station.0) == target {
             1.0
         } else {
             0.8
         };
-        accumulate_unit_priority(unit, &mut scores, scale, PROVINCE_UNIT_ORDER_WEIGHT);
+        accumulate_unit_priority(
+            (kind, strength, experience),
+            &mut scores,
+            scale,
+            PROVINCE_UNIT_ORDER_WEIGHT,
+        );
     }
     scores
 }
 
-fn army_satisfaction(mission: &MissionState, military_units: &MilitaryUnits) -> f32 {
-    let Some(army) = mission.data.army() else {
-        return 0.0;
-    };
-    let actual = army_vector(mission, military_units).components();
-    let required = army.required_equipage_bits.map(f32::from_bits);
+fn army_satisfaction(army: &ArmyAssignment, target: Option<Entity>, units: &FightingUnits) -> f32 {
+    let actual = army_vector(army, target, units).components();
     let mut numerator = 0.0_f64;
     let mut denominator = 0.0_f64;
-    for index in 0..5 {
-        let target = required[index];
-        let mut value = actual[index];
+    for (target, mut value) in army.required.into_iter().zip(actual) {
         if target < value {
             value = (value - target) * 0.25 + target;
         }
@@ -1504,9 +1560,13 @@ fn army_satisfaction(mission: &MissionState, military_units: &MilitaryUnits) -> 
     (numerator / denominator) as f32
 }
 
-fn army_remaining_priority(mission: &MissionState, military_units: &MilitaryUnits) -> f32 {
-    let remaining = 1.0 - army_satisfaction(mission, military_units);
-    let importance = f32::from_bits(mission.importance_bits);
+fn army_remaining_priority(
+    army: &ArmyAssignment,
+    target: Option<Entity>,
+    importance: f32,
+    units: &FightingUnits,
+) -> f32 {
+    let remaining = 1.0 - army_satisfaction(army, target, units);
     if remaining >= 0.0 {
         remaining * importance
     } else {
@@ -1514,14 +1574,16 @@ fn army_remaining_priority(mission: &MissionState, military_units: &MilitaryUnit
     }
 }
 
-fn army_lack_profile(mission: &MissionState, military_units: &MilitaryUnits) -> [f32; 5] {
-    let army = mission.data.army().expect("army mission has army state");
-    let actual = army_vector(mission, military_units).components();
-    let required = army.required_equipage_bits.map(f32::from_bits);
+fn army_lack_profile(
+    army: &ArmyAssignment,
+    target: Option<Entity>,
+    units: &FightingUnits,
+) -> [f32; 5] {
+    let actual = army_vector(army, target, units).components();
     let mut lack = [0.0; 5];
     let mut total = 0.0;
     for index in 0..5 {
-        lack[index] = (required[index] - actual[index]).max(0.0).trunc();
+        lack[index] = (army.required[index] - actual[index]).max(0.0).trunc();
         total += lack[index];
     }
     if total == 0.0 {
@@ -1531,12 +1593,20 @@ fn army_lack_profile(mission: &MissionState, military_units: &MilitaryUnits) -> 
 }
 
 fn army_unit_fitness(
-    unit: &MilitaryUnitState,
-    target: Option<ProvinceId>,
+    unit: Entity,
+    target: Option<Entity>,
     reference: [f32; 5],
+    units: &FightingUnits,
 ) -> f64 {
+    let (_, _, &kind, &strength, &experience, station) =
+        units.get(unit).expect("the unit is available");
     let mut scores = ActionClassScores::default();
-    accumulate_unit_priority(unit, &mut scores, 1.0, PROVINCE_UNIT_ORDER_WEIGHT);
+    accumulate_unit_priority(
+        (kind, strength, experience),
+        &mut scores,
+        1.0,
+        PROVINCE_UNIT_ORDER_WEIGHT,
+    );
     let vector = scores.components();
     let total: f64 = vector.into_iter().map(f64::from).sum();
     if total == 0.0 {
@@ -1550,7 +1620,7 @@ fn army_unit_fitness(
             difference * difference
         })
         .sum();
-    let distance_penalty: f32 = if unit.stationed_province() == target {
+    let distance_penalty: f32 = if station.map(|station| station.0) == target {
         0.0
     } else {
         0.01
@@ -1584,11 +1654,8 @@ fn weighted_mobile_score(mobile: f32, army_arms: i32, navy_arms: i32) -> f32 {
 fn defend_pressure_scale(
     nation: NationId,
     compatible: bool,
-    metrics: Option<&NationOrderPriorityMetrics>,
+    metrics: &NationOrderPriorityMetrics,
 ) -> f32 {
-    let Some(metrics) = metrics else {
-        return 1.0;
-    };
     let Some(major) = MajorNationId::from_nation(nation) else {
         return 1.0;
     };
@@ -1608,8 +1675,7 @@ fn defend_pressure_scale(
 mod tests {
     use super::*;
     use crate::territory::set_country_status;
-    use crate::test_support::add_ship;
-    use crate::test_support::{defend_mission, game_state};
+    use crate::test_support::{add_ship, defend_mission, game_state};
 
     fn ship(_id: usize, selection: ShipSelection) -> ShipRecord {
         ShipRecord {
@@ -1625,26 +1691,15 @@ mod tests {
     }
 
     fn seed_owned_province(state: &mut GameSnapshot, province: ProvinceId, owner: NationId) {
-        state.map.provinces[province] = ProvinceState::new(
-            Some(owner),
-            Some(owner),
-            ProvinceDevelopmentStage::None,
-            Vec::new(),
-            Vec::new(),
-            None,
-            FortLevel::None,
-            None,
-            0,
-            None,
-            None,
-            Vec::new(),
-            ResourceTable::default(),
-            MajorNationTable::default(),
-            0,
-            false,
-            0,
-            String::new(),
-        );
+        state.map.provinces[province] = ProvinceLand {
+            former_owner: Some(owner),
+            ..ProvinceLand::default()
+        };
+        state.provinces[province] = ProvinceRecord {
+            owner: Some(owner),
+            last_turn_tick: 0,
+            ..ProvinceRecord::default()
+        };
     }
 
     #[test]
@@ -1677,14 +1732,27 @@ mod tests {
         );
 
         let mut expected = state.clone();
-        recompute_tile_strategic_score_heatmap(
-            &mut expected.map,
-            &expected.market,
-            &expected.technology,
-            &expected.nations,
+        expected.access(
+            |provinces: Res<ProvinceEntities>,
+             mut scores: Query<&mut CityScore>,
+             development: Query<&Development>,
+             mut map: ResMut<MapMgr>,
+             market: Res<TradeMarketState>,
+             technology: Res<TechnologyState>,
+             nations: Res<Nations>| {
+                recompute_tile_strategic_score_heatmap(
+                    &mut map,
+                    &provinces,
+                    &development,
+                    &mut scores,
+                    &market,
+                    &technology,
+                    &nations,
+                )
+            },
         );
         for province in ProvinceId::all() {
-            state.map.provinces[province].set_city_score(1);
+            state.provinces[province].city_score = 1;
         }
         state.map.city_score_total = 1;
 
@@ -1705,8 +1773,8 @@ mod tests {
         assert_ne!(state.map.city_score_total, 1);
         for province in ProvinceId::all() {
             assert_eq!(
-                state.map.provinces[province].city_score(),
-                expected.map.provinces[province].city_score()
+                state.provinces[province].city_score,
+                expected.provinces[province].city_score
             );
         }
         assert_eq!(
@@ -1756,15 +1824,19 @@ mod tests {
             });
             state.read(
                 |map: Res<MapMgr>,
+                 provinces: Res<ProvinceEntities>,
+                 owners: ProvinceOwners,
                  ocean: Res<Ocean>,
                  diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
                  navy: FightingShips,
-                 missions: Res<Missions>| {
+                 missions: Query<(&Owner, &MissionObjective)>| {
                     write_ai_pressure_scores(
                         nation,
                         &mut metrics,
                         &map,
+                        &provinces,
+                        &owners,
                         &ocean,
                         &diplomacy,
                         &nations,
@@ -1788,29 +1860,23 @@ mod tests {
 
     #[test]
     fn supplied_classes_preserve_other_missions_development_needs() {
-        let state = game_state();
-        let mut mission = defend_mission(NationId::new(0), ProvinceId::new(3));
-        mission.data.army_mut().unwrap().required_equipage_bits =
-            [0.0, 3.75, 0.0, 2.0, 0.0].map(f32::to_bits);
+        let army = ArmyAssignment {
+            required: [0.0, 3.75, 0.0, 2.0, 0.0],
+            units: Default::default(),
+        };
         let mut pools = [5, 6, 7, 8, 9, 0, 0, 0, 0];
-        state.read(
-            |ocean: Res<Ocean>,
-             technology: Res<TechnologyState>,
-             military_units: Res<MilitaryUnits>,
-             navy: FightingShips,
-             roster: Res<FleetRoster>| {
-                accumulate_development_lack(
-                    &mission,
-                    &mut pools,
-                    &ocean,
-                    &technology,
-                    &military_units,
-                    &navy,
-                    &roster,
-                )
-            },
-        );
+        game_state()
+            .read(|units: FightingUnits| accumulate_army_lack(&army, None, &mut pools, &units));
         assert_eq!(pools, [5, 9, 7, 10, 9, 0, 0, 0, 0]);
+    }
+
+    fn reassess(state: &mut GameSnapshot, nation: MajorNationId) {
+        state.run(|world| {
+            let metrics = NationOrderPriorityMetrics::default();
+            world
+                .run_system_cached_with(reassess_missions, (Owner(nation.nation()), &metrics))
+                .unwrap();
+        });
     }
 
     fn station_unit(
@@ -1820,7 +1886,7 @@ mod tests {
         kind: MilitaryUnitKind,
     ) -> MilitaryUnitId {
         let id = state.unit_ids.next_military();
-        let unit = MilitaryUnitState::spawn(
+        let unit = MilitaryUnitRecord::spawn(
             nation.nation(),
             kind,
             Some(province),
@@ -1849,35 +1915,16 @@ mod tests {
             .missions
             .insert(mission, defend_mission(nation.nation(), target));
 
-        state.access(
-            |turn: Res<TurnState>,
-             map: Res<MapMgr>,
-             ocean: Res<Ocean>,
-             technology: Res<TechnologyState>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<Nations>,
-             military_units: Res<MilitaryUnits>,
-             navy: FightingShips,
-             roster: Res<FleetRoster>,
-             landings: Landings,
-             mut missions: ResMut<Missions>| {
-                assign_unassigned_units_to_army_missions(
-                    nation.nation(),
-                    &NationOrderPriorityMetrics::default(),
-                    &turn,
-                    &map,
-                    &ocean,
-                    &technology,
-                    &diplomacy,
-                    &nations,
-                    &military_units,
-                    &navy,
-                    &roster,
-                    &landings,
-                    &mut missions,
+        state.run(|world| {
+            let metrics = NationOrderPriorityMetrics::default();
+            let nation = Owner(nation.nation());
+            world
+                .run_system_cached_with(
+                    assign_unassigned_units_to_army_missions,
+                    (nation, &metrics),
                 )
-            },
-        );
+                .unwrap();
+        });
 
         // Both score -0.45646043999. The first score stored as f32 is slightly lower.
         let army = state.missions[&mission].data.army().unwrap();
@@ -1981,8 +2028,8 @@ mod tests {
         assert_eq!(state.navy.task_force_of_ship(ShipId::new(1)), None);
     }
 
-    fn attack_mission(nation: NationId, target: ProvinceId) -> MissionState {
-        MissionState {
+    fn attack_mission(nation: NationId, target: ProvinceId) -> MissionRecord {
+        MissionRecord {
             nation,
             data: MissionData::AttackProvince(AttackMissionState {
                 army: ArmyMissionState {
@@ -2001,8 +2048,8 @@ mod tests {
         }
     }
 
-    fn control_sea_mission(nation: NationId) -> MissionState {
-        MissionState {
+    fn control_sea_mission(nation: NationId) -> MissionRecord {
+        MissionRecord {
             nation,
             data: MissionData::ControlSeaZone(NavyMissionState {
                 target_zone: Some(OceanZoneId::new(0)),
@@ -2030,41 +2077,40 @@ mod tests {
         let id = add_ship(&mut state, damaged);
         let mut mission = control_sea_mission(NationId::new(0));
         mission.data.navy_mut().unwrap().ships.insert(id, true);
+        let mission_id = state.object_ids.mission();
+        state.missions.insert(mission_id, mission);
         let mut pools = [0; 9];
-        state.read(
+        state.access(
             |ocean: Res<Ocean>,
              technology: Res<TechnologyState>,
-             military_units: Res<MilitaryUnits>,
              navy: FightingShips,
-             roster: Res<FleetRoster>| {
-                accumulate_development_lack(
-                    &mission,
-                    &mut pools,
-                    &ocean,
-                    &technology,
-                    &military_units,
-                    &navy,
-                    &roster,
-                )
+             missions: Query<&NavyAssignment>| {
+                let mission = missions.single().unwrap();
+                accumulate_navy_lack(mission, &mut pools, &ocean, &technology, &navy);
             },
         );
+        state.missions = Default::default();
         assert_eq!(pools, [0, 0, 0, 0, 0, 0, 0, 0, -125]);
         let metrics = state.read(
             |map: Res<MapMgr>,
+             provinces: Res<ProvinceEntities>,
+             owners: ProvinceOwners,
              ocean: Res<Ocean>,
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
-             military_units: Res<MilitaryUnits>,
+             units: FightingUnits,
              navy: FightingShips,
-             missions: Res<Missions>| {
+             missions: Query<(&Owner, &MissionObjective)>| {
                 recompute_nation_order_priority_metrics(
                     &map,
+                    &provinces,
+                    &owners,
                     &ocean,
                     &technology,
                     &diplomacy,
                     &nations,
-                    &military_units,
+                    &units,
                     &navy,
                     &missions,
                 )
@@ -2101,21 +2147,37 @@ mod tests {
             attack,
             beachhead: Some(navy),
         };
-        assert_eq!(mission_efficiency(&mission), 1.0);
-
         let id = state.object_ids.mission();
         state.missions.insert(id, mission);
-        release_reassignable_mission_constituents(
-            nation.nation(),
-            &state.military_units,
-            &mut state.missions,
+
+        state.access(
+            |missions: Query<(
+                &MissionObjective,
+                &Importance,
+                &ArmyAssignment,
+                &NavyAssignment,
+            )>| {
+                let (objective, importance, army, navy) = missions.single().unwrap();
+                let efficiency = mission_efficiency(objective, importance, Some(army), Some(navy));
+                assert_eq!(efficiency, 1.0);
+            },
+        );
+        let owner = Owner(nation.nation());
+        state.access(
+            |kinds: Query<&MilitaryUnitKind>,
+             mut armies: Query<(&Owner, &mut ArmyAssignment)>,
+             mut navies: Query<(&Owner, &mut NavyAssignment)>| {
+                release_reassignable_mission_constituents(owner, &kinds, &mut armies, &mut navies);
+            },
         );
         let data = &state.missions[&id].data;
         assert!(data.navy().unwrap().ships.is_empty());
         assert!(data.army().unwrap().units.iter().copied().eq([militia]));
-        assert_eq!(
-            unassigned_army_units(nation.nation(), &state.military_units, &state.missions),
-            [mobile]
+        state.access(
+            |units: EnlistedUnits, ids: Query<&MilitaryUnitId>, armies: Query<&ArmyAssignment>| {
+                let unassigned = unassigned_army_units(owner, &units, armies.iter());
+                assert!(ids.iter_many(unassigned).flatten().eq([&mobile]));
+            },
         );
     }
 
@@ -2144,10 +2206,17 @@ mod tests {
             .insert(reserved, true);
 
         state.access(
-            |roster: Res<FleetRoster>,
-             owners: Query<&Owner, With<ShipId>>,
-             mut missions: ResMut<Missions>| {
-                assign_unassigned_ships_to_navy_missions(nation, &roster, &owners, &mut missions)
+            |fleet: Res<FleetRoster>,
+             ships: Query<&Owner, With<ShipId>>,
+             roster: Res<MissionRoster>,
+             mut missions: Query<(&Owner, &Held, &mut NavyAssignment)>| {
+                assign_unassigned_ships_to_navy_missions(
+                    Owner(nation),
+                    &fleet,
+                    &ships,
+                    &roster,
+                    &mut missions,
+                );
             },
         );
 
@@ -2164,42 +2233,14 @@ mod tests {
         state.nations.majors[&nation].auto = Some(AutoGreatPowerState::default());
         let province = ProvinceId::new(3);
         seed_owned_province(&mut state, province, nation.nation());
-        state.map.provinces[province].set_city_score(2500);
+        state.provinces[province].city_score = 2500;
         state.map[TileId::new(1)].province = Some(province);
         let mission = state.object_ids.mission();
         state
             .missions
             .insert(mission, defend_mission(nation.nation(), province));
 
-        state.access(
-            |turn: Res<TurnState>,
-             map: Res<MapMgr>,
-             ocean: Res<Ocean>,
-             technology: Res<TechnologyState>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<Nations>,
-             military_units: Res<MilitaryUnits>,
-             navy: FightingShips,
-             roster: Res<FleetRoster>,
-             landings: Landings,
-             mut missions: ResMut<Missions>| {
-                reassess_missions_with_metrics(
-                    nation.nation(),
-                    None,
-                    &turn,
-                    &map,
-                    &ocean,
-                    &technology,
-                    &diplomacy,
-                    &nations,
-                    &military_units,
-                    &navy,
-                    &roster,
-                    &landings,
-                    &mut missions,
-                )
-            },
-        );
+        reassess(&mut state, nation);
 
         assert_eq!(
             state.missions[&mission].state, 0,
@@ -2226,41 +2267,13 @@ mod tests {
         state.nations.majors[&nation].auto = Some(AutoGreatPowerState::default());
         let target = ProvinceId::new(4);
         seed_owned_province(&mut state, target, NationId::new(1));
-        state.map.provinces[target].set_city_score(1000);
+        state.provinces[target].city_score = 1000;
         let mission = state.object_ids.mission();
         state
             .missions
             .insert(mission, attack_mission(nation.nation(), target));
 
-        state.access(
-            |turn: Res<TurnState>,
-             map: Res<MapMgr>,
-             ocean: Res<Ocean>,
-             technology: Res<TechnologyState>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<Nations>,
-             military_units: Res<MilitaryUnits>,
-             navy: FightingShips,
-             roster: Res<FleetRoster>,
-             landings: Landings,
-             mut missions: ResMut<Missions>| {
-                reassess_missions_with_metrics(
-                    nation.nation(),
-                    None,
-                    &turn,
-                    &map,
-                    &ocean,
-                    &technology,
-                    &diplomacy,
-                    &nations,
-                    &military_units,
-                    &navy,
-                    &roster,
-                    &landings,
-                    &mut missions,
-                )
-            },
-        );
+        reassess(&mut state, nation);
 
         let MissionData::AttackProvince(attack) = &state.missions[&mission].data else {
             panic!("expected an attack-province mission");
@@ -2311,35 +2324,7 @@ mod tests {
             .missions
             .insert(mission, control_sea_mission(nation.nation()));
 
-        state.access(
-            |turn: Res<TurnState>,
-             map: Res<MapMgr>,
-             ocean: Res<Ocean>,
-             technology: Res<TechnologyState>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<Nations>,
-             military_units: Res<MilitaryUnits>,
-             navy: FightingShips,
-             roster: Res<FleetRoster>,
-             landings: Landings,
-             mut missions: ResMut<Missions>| {
-                reassess_missions_with_metrics(
-                    nation.nation(),
-                    None,
-                    &turn,
-                    &map,
-                    &ocean,
-                    &technology,
-                    &diplomacy,
-                    &nations,
-                    &military_units,
-                    &navy,
-                    &roster,
-                    &landings,
-                    &mut missions,
-                )
-            },
-        );
+        reassess(&mut state, nation);
 
         let MissionData::ControlSeaZone(navy) = &state.missions[&mission].data else {
             panic!("expected a control-sea mission");

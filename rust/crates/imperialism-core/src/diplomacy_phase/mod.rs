@@ -15,6 +15,7 @@ use crate::diplomacy_phase::war::{apply_war_join_decision, continue_war_reaction
 use crate::military_phase::nation_is_eligible_for_optional_phase;
 use crate::news::add_treaty_event;
 use crate::turn_flow::request_diplomacy_music;
+use bevy_ecs::prelude::Query;
 pub use council::StatusMetric;
 pub(crate) mod offers;
 pub(crate) mod planner;
@@ -65,13 +66,16 @@ pub(super) const RAW_TRADE: [TradeCommodity; 7] = [
 pub fn do_diplomacy(
     turn: &mut TurnState,
     map: &mut MapMgr,
+    provinces: &ProvinceEntities,
+    owners: &ProvinceOwners,
+    forts: &Query<&Fortification>,
     ocean: &Ocean,
     rng: &mut RngState,
     market: &TradeMarketState,
     technology: &TechnologyState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut Armies,
     civilian_units: &mut CivilianUnits,
     navy: &FightingShips,
     landings: &Landings,
@@ -81,13 +85,15 @@ pub fn do_diplomacy(
     apply_diplomacy_inter_nation_states(
         turn,
         map,
+        provinces,
+        owners,
         ocean,
         rng,
         market,
         technology,
         diplomacy,
         nations,
-        military_units,
+        units,
         civilian_units,
         navy,
         pending,
@@ -105,12 +111,15 @@ pub fn do_diplomacy(
         0,
         turn,
         map,
+        provinces,
+        owners,
+        forts,
         ocean,
         rng,
         technology,
         diplomacy,
         nations,
-        military_units,
+        units,
         civilian_units,
         navy,
         landings,
@@ -143,12 +152,15 @@ pub(crate) fn resolve_diplomacy_prompt(
     accept: bool,
     turn: &mut TurnState,
     map: &mut MapMgr,
+    provinces: &ProvinceEntities,
+    owners: &ProvinceOwners,
+    forts: &Query<&Fortification>,
     ocean: &Ocean,
     rng: &mut RngState,
     technology: &TechnologyState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut Armies,
     civilian_units: &mut CivilianUnits,
     navy: &FightingShips,
     landings: &Landings,
@@ -168,7 +180,7 @@ pub(crate) fn resolve_diplomacy_prompt(
                 rng,
                 diplomacy,
                 nations,
-                military_units,
+                units,
                 civilian_units,
                 pending,
             );
@@ -177,12 +189,15 @@ pub(crate) fn resolve_diplomacy_prompt(
                 index + 1,
                 turn,
                 map,
+                provinces,
+                owners,
+                forts,
                 ocean,
                 rng,
                 technology,
                 diplomacy,
                 nations,
-                military_units,
+                units,
                 civilian_units,
                 navy,
                 landings,
@@ -199,7 +214,7 @@ pub(crate) fn resolve_diplomacy_prompt(
                 rng,
                 diplomacy,
                 nations,
-                military_units,
+                units,
                 civilian_units,
                 pending,
             );
@@ -209,12 +224,14 @@ pub(crate) fn resolve_diplomacy_prompt(
                 prompt.cursor,
                 turn,
                 map,
+                provinces,
+                owners,
                 ocean,
                 rng,
                 technology,
                 diplomacy,
                 nations,
-                military_units,
+                units,
                 civilian_units,
                 navy,
                 pending,
@@ -227,13 +244,15 @@ pub(crate) fn resolve_diplomacy_prompt(
 fn apply_diplomacy_inter_nation_states(
     turn: &TurnState,
     map: &mut MapMgr,
+    provinces: &ProvinceEntities,
+    owners: &ProvinceOwners,
     ocean: &Ocean,
     rng: &mut RngState,
     market: &TradeMarketState,
     technology: &TechnologyState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut Armies,
     civilian_units: &mut CivilianUnits,
     navy: &FightingShips,
     pending: &mut PendingWorkState,
@@ -247,13 +266,15 @@ fn apply_diplomacy_inter_nation_states(
                 nation,
                 turn,
                 map,
+                provinces,
+                owners,
                 ocean,
                 rng,
                 market,
                 technology,
                 diplomacy,
                 nations,
-                military_units,
+                units,
                 civilian_units,
                 navy,
                 pending,
@@ -282,7 +303,7 @@ fn apply_diplomacy_inter_nation_states(
                         rng,
                         diplomacy,
                         nations,
-                        military_units,
+                        units,
                         civilian_units,
                         pending,
                     );
@@ -334,7 +355,7 @@ fn apply_diplomacy_inter_nation_states(
                             rng,
                             diplomacy,
                             nations,
-                            military_units,
+                            units,
                             civilian_units,
                             pending,
                         );
@@ -350,7 +371,7 @@ fn apply_diplomacy_inter_nation_states(
                     rng,
                     diplomacy,
                     nations,
-                    military_units,
+                    units,
                     civilian_units,
                     pending,
                 ),
@@ -422,7 +443,7 @@ pub(super) fn owns_former_province_of(
     regions
         .iter()
         .take(regions.len().saturating_sub(1))
-        .any(|&province| map.provinces[province].former_owner() == Some(former))
+        .any(|&province| map.provinces[province].former_owner == Some(former))
 }
 
 pub(super) fn recovered_province_count(
@@ -435,7 +456,7 @@ pub(super) fn recovered_province_count(
     regions
         .iter()
         .take(regions.len().saturating_sub(1))
-        .filter(|&&province| map.provinces[province].former_owner() == Some(former))
+        .filter(|&&province| map.provinces[province].former_owner == Some(former))
         .count() as i32
 }
 
@@ -588,7 +609,7 @@ pub(crate) fn select_priority_nations_for_minor_relations(
     rng: &mut RngState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut Armies,
     civilian_units: &mut CivilianUnits,
     pending: &mut PendingWorkState,
 ) {
@@ -693,7 +714,7 @@ pub(crate) fn select_priority_nations_for_minor_relations(
                     rng,
                     diplomacy,
                     nations,
-                    military_units,
+                    units,
                     civilian_units,
                     pending,
                 );
@@ -720,7 +741,7 @@ pub(crate) fn select_priority_nations_for_minor_relations(
                     rng,
                     diplomacy,
                     nations,
-                    military_units,
+                    units,
                     civilian_units,
                     pending,
                 );

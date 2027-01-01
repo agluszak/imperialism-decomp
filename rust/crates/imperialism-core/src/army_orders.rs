@@ -1,11 +1,14 @@
 //! Strategic army map orders (`TArmyMgr` interaction methods, not combat execution).
 
 use crate::civilian_phase::has_reachable_sea_outside_beginning_turn_mask;
-use crate::combat_moves::{normalized_province_owner, stationed_chain_ids};
+use crate::combat_moves::normalized_province_owner;
+use crate::components::Owner;
 use crate::diplomacy_phase::{at_war, event_eligible, status_of};
 use crate::military::province_has_port;
 use crate::technology::upgrade_type;
 use crate::*;
+use bevy_ecs::prelude::*;
+use std::collections::HashSet;
 
 const HEX_COL_DELTA: HexDirectionTable<i16> = HexDirectionTable::from_array([1, 2, 1, -1, -2, -1]);
 const HEX_ROW_DELTA: HexDirectionTable<i16> = HexDirectionTable::from_array([-1, 0, 1, 1, 0, -1]);
@@ -30,13 +33,6 @@ impl ArmyIdleOrderMode {
             Self::Done => MilitaryOrderCode::Done,
         }
     }
-}
-
-/// Change the number of idle units in one tactical category.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ArmyAvailabilityChange {
-    Increase,
-    Decrease,
 }
 
 /// `TArmyMgr::ComputeMapCursorStateIndex` / `ComputeCivilianMapCursorStateIndex` results.
@@ -113,45 +109,20 @@ pub enum ArmyOrderIssue {
 
 impl MapMgr {
     fn provinces_are_adjacent(&self, a: ProvinceId, b: ProvinceId) -> bool {
-        self.provinces[a].adjacency().contains(&b)
+        self.provinces[a].adjacency.contains(&b)
     }
-}
-
-impl MilitaryUnitState {
-    fn is_idle_movable(&self) -> bool {
-        self.order.code == MilitaryOrderCode::Idle && !self.unit_type().is_militia_category()
-    }
-}
-
-/// Units in a province, without sorting into tactical order.
-pub fn stationed_units(
-    province: ProvinceId,
-    military_units: &MilitaryUnits,
-) -> impl Iterator<Item = &MilitaryUnitState> {
-    military_units
-        .values()
-        .filter(move |unit| unit.stationed_province() == Some(province))
-}
-
-fn stationed_units_mut(
-    province: ProvinceId,
-    military_units: &mut MilitaryUnits,
-) -> impl Iterator<Item = &mut MilitaryUnitState> {
-    military_units
-        .values_mut()
-        .filter(move |unit| unit.stationed_province() == Some(province))
 }
 
 /// `TArmyToolbar::SetProvince` category totals and available units.
 pub fn army_toolbar_counts(
-    province: ProvinceId,
+    province: Entity,
     technology: &TechnologyState,
-    military_units: &MilitaryUnits,
+    units: &StandingOrders,
 ) -> ArmyToolbarCounts {
     let mut counts = ArmyToolbarCounts::default();
-    for unit in stationed_units(province, military_units) {
-        let category = unit.unit_type().tactical_category();
-        match unit.order.code {
+    for (_, owner, &kind, _, order) in garrison(province, units) {
+        let category = kind.tactical_category();
+        match order.code {
             MilitaryOrderCode::Idle => {
                 counts.available[category] += 1;
                 counts.totals[category] += 1;
@@ -161,90 +132,74 @@ pub fn army_toolbar_counts(
             }
             MilitaryOrderCode::Redeploy | MilitaryOrderCode::Dismiss => {}
         }
-        if unit_can_upgrade(unit, technology) {
+        // `TMilitaryUnit::CanUpgrade` (`UpgradeType() != -1`) leaves out the cost.
+        if MajorNationId::from_nation(owner.0)
+            .is_some_and(|nation| upgrade_type(nation, kind, technology).is_some())
+        {
             counts.can_upgrade = true;
         }
     }
     counts
 }
 
-/// `TMilitaryUnit::CanUpgrade` (`UpgradeType() != -1`); costs are not part of eligibility.
-pub fn unit_can_upgrade(unit: &MilitaryUnitState, technology: &TechnologyState) -> bool {
-    MajorNationId::from_nation(unit.owner_nation())
-        .is_some_and(|nation| upgrade_type(nation, unit.unit_type(), technology).is_some())
+fn garrison<'a>(
+    province: Entity,
+    units: &'a StandingOrders,
+) -> impl Iterator<
+    Item = (
+        &'a Seniority,
+        &'a Owner,
+        &'a MilitaryUnitKind,
+        &'a StationedIn,
+        &'a MilitaryOrder,
+    ),
+> {
+    units
+        .iter()
+        .filter(move |(_, _, _, station, _)| station.0 == province)
+}
+
+fn garrison_mut<'a>(
+    province: Entity,
+    units: &'a mut ArmyOrders,
+) -> impl Iterator<Item = (MilitaryUnitKind, Mut<'a, MilitaryOrder>)> {
+    units
+        .iter_mut()
+        .filter(move |(_, _, _, station, _)| station.0 == province)
+        .map(|(_, _, &kind, _, order)| (kind, order))
 }
 
 /// `TArmyMgr::SetOrdersForIdleUnitsOnPendingTile`.
 pub fn set_idle_unit_orders_on_province(
-    province: ProvinceId,
+    province: Entity,
     mode: ArmyIdleOrderMode,
-    military_units: &mut MilitaryUnits,
+    units: &mut ArmyOrders,
 ) {
-    for unit in stationed_units_mut(province, military_units) {
-        if unit.order.code == MilitaryOrderCode::Idle {
-            unit.order.set(mode.order(), None);
+    for (_, mut order) in garrison_mut(province, units) {
+        if order.code == MilitaryOrderCode::Idle {
+            *order = MilitaryOrder::new(mode.order());
         }
     }
 }
 
-/// `TArmyMgr::DeSelectUnitType` and `SelectUnitType` change the first
-/// eligible unit in chain order and return the resulting idle count.
-pub fn adjust_army_availability(
-    province: ProvinceId,
-    category: ArmyUnitCategory,
-    change: ArmyAvailabilityChange,
-    military_units: &mut MilitaryUnits,
-) -> i16 {
-    use MilitaryOrderCode::{Done, Idle, Latr, Sleep};
-
-    let mut changed = false;
-    let mut idle = 0;
-    for id in stationed_chain_ids(military_units, province) {
-        let unit = &mut military_units[&id];
-        if unit.unit_type().tactical_category() != category {
-            continue;
-        }
-        if !changed {
-            let next = match (change, unit.order.code) {
-                (ArmyAvailabilityChange::Increase, Sleep | Latr | Done) => Some(Idle),
-                (ArmyAvailabilityChange::Decrease, Idle) => Some(Done),
-                _ => None,
-            };
-            if let Some(order) = next {
-                unit.order.set(order, None);
-                changed = true;
-            }
-        }
-        idle += i16::from(unit.order.code == Idle);
-    }
-    idle
-}
-
-/// Unit mutations from `TArmyMgr::SetActiveProvinceSelection` when the province is real.
-/// Clearing selection (`None`) does not touch units.
-pub fn apply_army_province_selection(
-    province: Option<ProvinceId>,
-    military_units: &mut MilitaryUnits,
-) {
-    let Some(province) = province else {
-        return;
-    };
-    for unit in stationed_units_mut(province, military_units) {
+/// Unit mutations from `TArmyMgr::SetActiveProvinceSelection`.
+pub fn apply_army_province_selection(province: Entity, units: &mut ArmyOrders) {
+    for (kind, mut order) in garrison_mut(province, units) {
         if matches!(
-            unit.order.code,
+            order.code,
             MilitaryOrderCode::Latr | MilitaryOrderCode::Done
-        ) && unit.unit_type().tactical_category() != ArmyUnitCategory::Garrison
+        ) && kind.tactical_category() != ArmyUnitCategory::Garrison
         {
-            unit.order.set(MilitaryOrderCode::Idle, None);
+            *order = MilitaryOrder::default();
         }
     }
 }
 
 /// `TArmyMgr::ResetCycle`.
-pub fn reset_army_cycle(nation: NationId, military_units: &mut MilitaryUnits) {
-    for unit in military_units.values_mut() {
-        if unit.owner_nation() == nation && unit.order.code == MilitaryOrderCode::Latr {
-            unit.order.set(MilitaryOrderCode::Idle, None);
+pub(crate) fn reset_army_cycle(nation: NationId, units: &mut ArmyOrders) {
+    for (_, owner, _, _, mut order) in units {
+        if owner.0 == nation && order.code == MilitaryOrderCode::Latr {
+            *order = MilitaryOrder::default();
         }
     }
 }
@@ -253,40 +208,45 @@ pub fn reset_army_cycle(nation: NationId, military_units: &mut MilitaryUnits) {
 pub fn find_next_selectable_army_province(
     nation: NationId,
     from: Option<ProvinceId>,
-    map: &MapMgr,
+    provinces: &ProvinceEntities,
+    owners: &ProvinceOwners,
     nations: &Nations,
-    military_units: &MilitaryUnits,
+    units: &StandingOrders,
 ) -> Option<ProvinceId> {
-    // Roster order can differ from province order. Find the first eligible
-    // province at or after the starting point in a single pass.
-    military_units
-        .values()
-        .filter(|unit| unit.is_idle_movable())
-        .filter_map(MilitaryUnitState::stationed_province)
-        .filter(|&province| {
-            from.is_none_or(|start| province >= start)
-                && province_permits_army_selection(province, nation, map, nations)
+    let waiting: HashSet<_> = units
+        .iter()
+        .filter(|(_, _, kind, _, order)| order.awaits(**kind))
+        .map(|(_, _, _, station, _)| station.0)
+        .collect();
+    ProvinceId::all()
+        .filter(|&province| from.is_none_or(|start| province >= start))
+        .find(|&province| {
+            waiting.contains(&provinces[province])
+                && province_permits_army_selection(province, nation, provinces, owners, nations)
         })
-        .min()
 }
 
 /// `TArmyMgr::ClearNationArmyActionModesAndCycleSelection` unit walk.
 pub(crate) fn clear_nation_army_action_modes(
     nation: NationId,
+    provinces: &ProvinceEntities,
     nations: &Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut ArmyOrders,
 ) {
     let Some(owner) = nations.common(nation) else {
         return;
     };
-    for unit in military_units.values_mut() {
-        if unit
-            .stationed_province()
-            .is_some_and(|province| owner.owned_regions().contains(&province))
-            && !unit.unit_type().is_militia_category()
-            && unit.order.code != MilitaryOrderCode::Redeploy
+    let owned: HashSet<_> = owner
+        .owned_regions()
+        .iter()
+        .map(|&province| provinces[province])
+        .collect();
+    for (_, _, kind, station, mut order) in units {
+        if owned.contains(&station.0)
+            && !kind.is_militia_category()
+            && order.code != MilitaryOrderCode::Redeploy
         {
-            unit.order.set(MilitaryOrderCode::Idle, None);
+            order.set_if_neq(MilitaryOrder::default());
         }
     }
 }
@@ -300,9 +260,12 @@ pub fn army_map_cursor_state(
     input_flags: i32,
     has_active_selection: bool,
     map: &MapMgr,
+    provinces: &ProvinceEntities,
+    owners: &ProvinceOwners,
+    explored: &Query<&ExploredBy>,
     diplomacy: &DiplomacyState,
     nations: &Nations,
-    military_units: &MilitaryUnits,
+    units: &StandingOrders,
     civilian_units: &CivilianUnits,
 ) -> ArmyMapCursorState {
     if map[tile].per_tile_visited > 0 {
@@ -318,7 +281,9 @@ pub fn army_map_cursor_state(
             nations,
             civilian_units,
         ),
-        Some(source) => selected_army_cursor(source, tile, map, diplomacy, nations, military_units),
+        Some(source) => selected_army_cursor(
+            source, tile, map, provinces, owners, explored, diplomacy, nations, units,
+        ),
     }
 }
 
@@ -329,15 +294,28 @@ pub(crate) fn apply_army_map_action(
     cursor: ArmyMapCursorState,
     turn: &TurnState,
     map: &mut MapMgr,
+    provinces: &ProvinceEntities,
+    province_ids: &Query<&ProvinceId>,
+    owners: &ProvinceOwners,
     diplomacy: &DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut ArmyOrders,
     landings: &Landings,
     patrols: &SeaPatrols,
 ) -> StrategicMapClick {
     let nation = turn.active_nation;
     if cursor == ArmyMapCursorState::MarchOverlay {
-        march_selected_armies(nation, tile, map, diplomacy, nations, military_units);
+        march_selected_armies(
+            nation,
+            tile,
+            map,
+            provinces,
+            province_ids,
+            owners,
+            diplomacy,
+            nations,
+            units,
+        );
         return StrategicMapClick::Marched;
     }
     let Some(target) = map[tile].province else {
@@ -345,7 +323,7 @@ pub(crate) fn apply_army_map_action(
     };
     let issue = match (cursor, pending) {
         (ArmyMapCursorState::SelectProvince, _) => {
-            apply_army_province_selection(Some(target), military_units);
+            apply_army_province_selection(provinces[target], units);
             return StrategicMapClick::SelectProvince(target);
         }
         (ArmyMapCursorState::SpyReport, _) => {
@@ -355,10 +333,12 @@ pub(crate) fn apply_army_map_action(
             return StrategicMapClick::Garrison(target);
         }
         (ArmyMapCursorState::FriendlyAdjacent, Some(source)) => {
-            issue_army_redeploy(source, target, map, military_units)
+            issue_army_redeploy(source, target, map, provinces, units)
         }
         (ArmyMapCursorState::FriendlyNonAdjacent, Some(source)) => {
-            commit_non_adjacent_friendly_move(nation, source, target, map, nations, military_units)
+            commit_non_adjacent_friendly_move(
+                nation, source, target, map, provinces, nations, units,
+            )
         }
         (ArmyMapCursorState::Hostile, Some(source)) => issue_army_hostile_order(
             nation,
@@ -366,8 +346,10 @@ pub(crate) fn apply_army_map_action(
             target,
             turn,
             map,
+            provinces,
+            province_ids,
             diplomacy,
-            military_units,
+            units,
             landings,
             patrols,
         ),
@@ -384,9 +366,10 @@ pub fn issue_army_redeploy(
     from: ProvinceId,
     to: ProvinceId,
     map: &mut MapMgr,
-    military_units: &mut MilitaryUnits,
+    provinces: &ProvinceEntities,
+    units: &mut ArmyOrders,
 ) -> ArmyOrderIssue {
-    redeploy_movable_units(from, to, false, map, military_units)
+    redeploy_movable_units(from, to, false, map, provinces, units)
 }
 
 fn unselected_army_cursor(
@@ -421,9 +404,12 @@ fn selected_army_cursor(
     source: ProvinceId,
     tile: TileId,
     map: &MapMgr,
+    provinces: &ProvinceEntities,
+    owners: &ProvinceOwners,
+    explored: &Query<&ExploredBy>,
     diplomacy: &DiplomacyState,
     nations: &Nations,
-    military_units: &MilitaryUnits,
+    units: &StandingOrders,
 ) -> ArmyMapCursorState {
     let rec = &map[tile];
     let Some(target) = rec.province else {
@@ -438,8 +424,9 @@ fn selected_army_cursor(
         };
     }
 
-    let owners = normalized_province_owner(source, map, nations)
-        .zip(normalized_province_owner(target, map, nations));
+    let owners = normalized_province_owner(source, provinces, owners, nations).zip(
+        normalized_province_owner(target, provinces, owners, nations),
+    );
     let friendly =
         owners.is_some_and(|(from, to)| from == to || status_of(to, nations).is_colony_of(from));
     if city {
@@ -452,7 +439,7 @@ fn selected_army_cursor(
     let Some((from, to)) = owners else {
         return ArmyMapCursorState::EmptyOrBlocked;
     };
-    if !has_idle_movable_unit(source, military_units) {
+    if !has_idle_movable_unit(provinces[source], units) {
         return ArmyMapCursorState::EmptyOrBlocked;
     }
     let adjacent = map.provinces_are_adjacent(source, target);
@@ -466,7 +453,7 @@ fn selected_army_cursor(
     if at_war(from, to, diplomacy)
         && (adjacent
             || MajorNationId::from_nation(from)
-                .is_some_and(|major| map.provinces[target].explored_by_majors()[major]))
+                .is_some_and(|major| provinces.read(target, explored).0[major]))
     {
         return ArmyMapCursorState::Hostile;
     }
@@ -478,12 +465,13 @@ fn redeploy_movable_units(
     to: ProvinceId,
     hostile_overlay: bool,
     map: &mut MapMgr,
-    military_units: &mut MilitaryUnits,
+    provinces: &ProvinceEntities,
+    units: &mut ArmyOrders,
 ) -> ArmyOrderIssue {
     let mut found = false;
-    for unit in stationed_units_mut(from, military_units) {
-        if unit.is_idle_movable() {
-            unit.order.set(MilitaryOrderCode::Redeploy, Some(to));
+    for (kind, mut order) in garrison_mut(provinces[from], units) {
+        if order.awaits(kind) {
+            *order = MilitaryOrder::march(provinces[to]);
             found = true;
         }
     }
@@ -499,10 +487,11 @@ fn commit_non_adjacent_friendly_move(
     from: ProvinceId,
     to: ProvinceId,
     map: &mut MapMgr,
+    provinces: &ProvinceEntities,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut ArmyOrders,
 ) -> ArmyOrderIssue {
-    let cost = idle_movable_arms_cost(from, military_units);
+    let cost = idle_movable_arms_cost(provinces[from], &units.as_readonly());
     if cost == 0 {
         return ArmyOrderIssue::NoMovableUnits;
     }
@@ -513,7 +502,7 @@ fn commit_non_adjacent_friendly_move(
     if cost > budget {
         return ArmyOrderIssue::InsufficientMovementBudget { budget, cost };
     }
-    let issued = issue_army_redeploy(from, to, map, military_units);
+    let issued = issue_army_redeploy(from, to, map, provinces, units);
     if issued == ArmyOrderIssue::Issued {
         nations.majors[&major].economy.army_movement_budget -= cost;
     }
@@ -527,12 +516,14 @@ pub fn issue_army_hostile_order(
     to: ProvinceId,
     turn: &TurnState,
     map: &mut MapMgr,
+    provinces: &ProvinceEntities,
+    province_ids: &Query<&ProvinceId>,
     diplomacy: &DiplomacyState,
-    military_units: &mut MilitaryUnits,
+    units: &mut ArmyOrders,
     landings: &Landings,
     patrols: &SeaPatrols,
 ) -> ArmyOrderIssue {
-    let cost = idle_movable_arms_cost(from, military_units);
+    let cost = idle_movable_arms_cost(provinces[from], &units.as_readonly());
     if cost == 0 {
         return ArmyOrderIssue::NoMovableUnits;
     }
@@ -543,7 +534,14 @@ pub fn issue_army_hostile_order(
         if !province_has_linked_sea_access(from, turn, map, diplomacy, patrols) {
             return ArmyOrderIssue::NoSeaAccess;
         }
-        let reinforcement = non_adjacent_redeploy_arms_to(nation, to, map, military_units);
+        let reinforcement = non_adjacent_redeploy_arms_to(
+            nation,
+            to,
+            map,
+            provinces,
+            province_ids,
+            &units.as_readonly(),
+        );
         let capacity = landings.capacity(nation, to);
         if cost + reinforcement > capacity {
             return ArmyOrderIssue::InsufficientSealift {
@@ -553,7 +551,7 @@ pub fn issue_army_hostile_order(
             };
         }
     }
-    redeploy_movable_units(from, to, true, map, military_units)
+    redeploy_movable_units(from, to, true, map, provinces, units)
 }
 
 /// Confirm-dialog decline path of `TArmyMgr::MarchSelectedArmies`.
@@ -561,9 +559,12 @@ fn march_selected_armies(
     nation: NationId,
     tile: TileId,
     map: &mut MapMgr,
+    provinces: &ProvinceEntities,
+    province_ids: &Query<&ProvinceId>,
+    owners: &ProvinceOwners,
     diplomacy: &DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut ArmyOrders,
 ) {
     let direction = (i32::from(map[tile].per_tile_visited) - 1).rem_euclid(6);
     let Some(direction) = HexDirection::from_retail(direction) else {
@@ -575,20 +576,16 @@ fn march_selected_armies(
     let Some(dest) = map[neighbor].province else {
         return;
     };
-    let same_owner = map.provinces[dest].owner() == Some(nation);
+    let same_owner = provinces.read(dest, owners).0 == Some(nation);
     let mut refund = 0_i32;
-    for unit in military_units.values_mut() {
-        if unit.owner_nation() != nation || unit.order.target != Some(dest) {
+    for (_, owner, kind, station, mut order) in &mut *units {
+        if owner.0 != nation || order.target != Some(provinces[dest]) {
             continue;
         }
-        if same_owner
-            && unit
-                .stationed_province()
-                .is_some_and(|from| !map.provinces_are_adjacent(from, dest))
-        {
-            refund += unit.unit_type().arms_carried();
+        if same_owner && !map.provinces_are_adjacent(province_id(station.0, province_ids), dest) {
+            refund += kind.arms_carried();
         }
-        unit.order.set(MilitaryOrderCode::Idle, None);
+        *order = MilitaryOrder::default();
     }
     if refund != 0
         && let Some(major) = MajorNationId::from_nation(nation)
@@ -609,34 +606,38 @@ fn march_selected_armies(
         }
         map[neighbor].per_tile_visited = 0;
     }
-    mark_directional_overlays_for_nation_orders(nation, map, diplomacy, military_units);
+    mark_directional_overlays_for_nation_orders(
+        nation,
+        map,
+        provinces,
+        province_ids,
+        owners,
+        diplomacy,
+        &units.as_readonly(),
+    );
 }
 
 fn mark_directional_overlays_for_nation_orders(
     nation: NationId,
     map: &mut MapMgr,
+    provinces: &ProvinceEntities,
+    province_ids: &Query<&ProvinceId>,
+    owners: &ProvinceOwners,
     diplomacy: &DiplomacyState,
-    military_units: &MilitaryUnits,
+    units: &StandingOrders,
 ) {
     for tile in TileId::all() {
         map[tile].per_tile_visited = 0;
     }
-    let orders: Vec<(ProvinceId, ProvinceId, bool)> = military_units
-        .values()
-        .filter(|unit| unit.owner_nation() == nation)
-        .filter_map(|unit| {
-            let dest = unit.order.target?;
-            let from = unit.stationed_province()?;
-            let dest_owner = map.provinces[dest].owner()?;
-            Some((
-                from,
-                dest,
-                crate::diplomacy_phase::at_war(nation, dest_owner, diplomacy),
-            ))
-        })
-        .collect();
-    for (from, dest, at_war) in orders {
-        mark_adjacent_hex_order_direction(from, dest, at_war, map);
+    for (_, owner, _, station, order) in units.iter().sort::<&Seniority>() {
+        if owner.0 == nation
+            && let Some(dest) = order.target.map(|dest| province_id(dest, province_ids))
+            && let Some(dest_owner) = provinces.read(dest, owners).0
+        {
+            let from = province_id(station.0, province_ids);
+            let hostile = at_war(nation, dest_owner, diplomacy);
+            mark_adjacent_hex_order_direction(from, dest, hostile, map);
+        }
     }
 }
 
@@ -647,10 +648,10 @@ fn mark_adjacent_hex_order_direction(
     hostile: bool,
     map: &mut MapMgr,
 ) {
-    let Some(anchor) = map.provinces[to].city_tile() else {
+    let Some(anchor) = map.provinces[to].city_tile else {
         return;
     };
-    let Some(from_tile) = map.provinces[from].city_tile() else {
+    let Some(from_tile) = map.provinces[from].city_tile else {
         return;
     };
     let direction = direction_from_tiles(anchor, from_tile);
@@ -664,10 +665,10 @@ fn mark_adjacent_hex_order_direction(
     map[overlay].per_tile_visited = code;
 }
 
-fn idle_movable_arms_cost(province: ProvinceId, military_units: &MilitaryUnits) -> i32 {
-    stationed_units(province, military_units)
-        .filter(|unit| unit.is_idle_movable())
-        .map(|unit| unit.unit_type().arms_carried())
+fn idle_movable_arms_cost(province: Entity, units: &StandingOrders) -> i32 {
+    garrison(province, units)
+        .filter(|(_, _, kind, _, order)| order.awaits(**kind))
+        .map(|(_, _, kind, ..)| kind.arms_carried())
         .sum()
 }
 
@@ -675,33 +676,37 @@ fn non_adjacent_redeploy_arms_to(
     nation: NationId,
     dest: ProvinceId,
     map: &MapMgr,
-    military_units: &MilitaryUnits,
+    provinces: &ProvinceEntities,
+    province_ids: &Query<&ProvinceId>,
+    units: &StandingOrders,
 ) -> i32 {
-    military_units
-        .values()
-        .filter(|unit| {
-            unit.owner_nation() == nation
-                && unit.order.code == MilitaryOrderCode::Redeploy
-                && unit.order.target == Some(dest)
-                && unit
-                    .stationed_province()
-                    .is_some_and(|from| !map.provinces_are_adjacent(from, dest))
+    units
+        .iter()
+        .filter(|(_, owner, _, station, order)| {
+            owner.0 == nation
+                && **order == MilitaryOrder::march(provinces[dest])
+                && !map.provinces_are_adjacent(province_id(station.0, province_ids), dest)
         })
-        .map(|unit| unit.unit_type().arms_carried())
+        .map(|(_, _, kind, ..)| kind.arms_carried())
         .sum()
 }
 
-fn has_idle_movable_unit(province: ProvinceId, military_units: &MilitaryUnits) -> bool {
-    stationed_units(province, military_units).any(MilitaryUnitState::is_idle_movable)
+fn has_idle_movable_unit(province: Entity, units: &StandingOrders) -> bool {
+    garrison(province, units).any(|(_, _, &kind, _, order)| order.awaits(kind))
+}
+
+fn province_id(province: Entity, ids: &Query<&ProvinceId>) -> ProvinceId {
+    *ids.get(province).expect("units stand in provinces")
 }
 
 fn province_permits_army_selection(
     province: ProvinceId,
     nation: NationId,
-    map: &MapMgr,
+    provinces: &ProvinceEntities,
+    owners: &ProvinceOwners,
     nations: &Nations,
 ) -> bool {
-    let Some(owner) = map.provinces[province].owner() else {
+    let Some(owner) = provinces.read(province, owners).0 else {
         return false;
     };
     owner == nation || status_of(owner, nations).is_colony_of(nation)
@@ -786,6 +791,7 @@ fn hex_area_tile(anchor: TileId, direction: HexDirection) -> Option<TileId> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::MilitaryOrderRecord;
     use crate::strategic_map::resolve_strategic_click;
     use crate::test_support::game_state;
     use MilitaryOrderCode::{Done, Idle, Latr, Redeploy, Sleep};
@@ -800,27 +806,26 @@ mod tests {
         let nation = state.turn.active_nation;
         state.military_units.insert(
             id,
-            MilitaryUnitState::new(
+            MilitaryUnitRecord {
                 nation,
-                kind,
-                Some(province),
-                MilitaryOrder::at(order, None),
-                nation,
-                0,
-                true,
-                String::new(),
-                0x1f4,
-                MilitaryEra::First,
-                0,
-                0,
-            ),
+                unit_type: kind,
+                stationed_province: Some(province),
+                order: MilitaryOrderRecord::at(order, None),
+                roster_id: 0,
+                registered: true,
+                name: String::new(),
+                strength: 0x1f4,
+                era: MilitaryEra::First,
+                experience: 0,
+                battle_flags: 0,
+            },
         );
         id
     }
 
     fn own(state: &mut GameSnapshot, province: ProvinceId) {
         let nation = state.turn.active_nation;
-        state.map.provinces[province].set_owner(Some(nation));
+        state.provinces[province].owner = Some(nation);
     }
 
     fn set_province(
@@ -830,26 +835,85 @@ mod tests {
         adjacency: &[ProvinceId],
         city_tile: Option<TileId>,
     ) {
-        state.map.provinces[province] = crate::ProvinceState::new(
-            Some(owner),
-            Some(owner),
-            crate::ProvinceDevelopmentStage::None,
-            adjacency.to_vec(),
-            vec![TileId::new(0); adjacency.len()],
-            None,
-            crate::FortLevel::None,
+        state.map.provinces[province] = crate::ProvinceLand {
+            former_owner: Some(owner),
+            adjacency: adjacency.to_vec(),
+            adjacency_anchor_tiles: vec![TileId::new(0); adjacency.len()],
             city_tile,
-            0,
-            None,
-            None,
-            Vec::new(),
-            crate::ResourceTable::default(),
-            crate::MajorNationTable::default(),
-            0,
-            false,
-            0,
-            String::new(),
-        );
+            ..crate::ProvinceLand::default()
+        };
+        state.provinces[province].owner = Some(owner);
+    }
+
+    fn toolbar_counts(state: &GameSnapshot, province: ProvinceId) -> ArmyToolbarCounts {
+        state.read(
+            |provinces: Res<ProvinceEntities>,
+             technology: Res<TechnologyState>,
+             units: StandingOrders| {
+                army_toolbar_counts(provinces[province], &technology, &units)
+            },
+        )
+    }
+
+    fn set_idle_orders(state: &mut GameSnapshot, province: ProvinceId, mode: ArmyIdleOrderMode) {
+        state.access(|provinces: Res<ProvinceEntities>, mut units: ArmyOrders| {
+            set_idle_unit_orders_on_province(provinces[province], mode, &mut units);
+        });
+    }
+
+    fn select(state: &mut GameSnapshot, province: ProvinceId) {
+        state.access(|provinces: Res<ProvinceEntities>, mut units: ArmyOrders| {
+            apply_army_province_selection(provinces[province], &mut units);
+        });
+    }
+
+    fn next_selectable(state: &GameSnapshot, from: Option<ProvinceId>) -> Option<ProvinceId> {
+        let nation = state.turn.active_nation;
+        state.read(
+            |provinces: Res<ProvinceEntities>,
+             owners: ProvinceOwners,
+             nations: Res<Nations>,
+             units: StandingOrders| {
+                find_next_selectable_army_province(
+                    nation, from, &provinces, &owners, &nations, &units,
+                )
+            },
+        )
+    }
+
+    fn cursor(
+        state: &GameSnapshot,
+        pending: Option<ProvinceId>,
+        tile: TileId,
+        army_selected: bool,
+    ) -> ArmyMapCursorState {
+        let nation = state.turn.active_nation;
+        state.read(
+            |map: Res<MapMgr>,
+             provinces: Res<ProvinceEntities>,
+             owners: ProvinceOwners,
+             explored: Query<&ExploredBy>,
+             diplomacy: Res<DiplomacyState>,
+             nations: Res<Nations>,
+             units: StandingOrders,
+             civilian_units: Res<CivilianUnits>| {
+                army_map_cursor_state(
+                    nation,
+                    pending,
+                    tile,
+                    0,
+                    army_selected,
+                    &map,
+                    &provinces,
+                    &owners,
+                    &explored,
+                    &diplomacy,
+                    &nations,
+                    &units,
+                    &civilian_units,
+                )
+            },
+        )
     }
 
     #[test]
@@ -861,7 +925,7 @@ mod tests {
         place_unit(&mut state, MilitaryUnitKind::Regulars, province, Sleep);
         place_unit(&mut state, MilitaryUnitKind::Minutemen, province, Idle);
         place_unit(&mut state, MilitaryUnitKind::Hussars, province, Redeploy);
-        let counts = army_toolbar_counts(province, &state.technology, &state.military_units);
+        let counts = toolbar_counts(&state, province);
         assert_eq!(counts.totals[ArmyUnitCategory::LineInfantry], 2);
         assert_eq!(counts.available[ArmyUnitCategory::LineInfantry], 1);
         assert_eq!(counts.totals[ArmyUnitCategory::Garrison], 1);
@@ -876,11 +940,7 @@ mod tests {
         own(&mut state, province);
         place_unit(&mut state, MilitaryUnitKind::Regulars, province, Idle);
         place_unit(&mut state, MilitaryUnitKind::Regulars, province, Sleep);
-        set_idle_unit_orders_on_province(
-            province,
-            ArmyIdleOrderMode::Latr,
-            &mut state.military_units,
-        );
+        set_idle_orders(&mut state, province, ArmyIdleOrderMode::Latr);
         assert_eq!(state.military_units[0].order.code, Latr);
         assert_eq!(state.military_units[1].order.code, Sleep);
     }
@@ -900,10 +960,14 @@ mod tests {
         // Retail SelectUnitType and DeSelectUnitType, including both limits.
         let check =
             |state: &mut GameSnapshot, change, remaining: i16, orders: [MilitaryOrderCode; 2]| {
-                assert_eq!(
-                    adjust_army_availability(province, category, change, &mut state.military_units),
-                    remaining
-                );
+                state.run(|world| {
+                    let province = world.resource::<ProvinceEntities>()[province];
+                    world.trigger(AdjustAvailability {
+                        province,
+                        category,
+                        change,
+                    });
+                });
                 assert_eq!(
                     [first, second].map(|id| state.military_units[&id].order.code),
                     orders
@@ -911,8 +975,7 @@ mod tests {
                 assert_eq!(state.military_units[&redeploying].order.code, Redeploy);
                 assert_eq!(state.military_units[&other].order.code, Idle);
                 assert_eq!(
-                    army_toolbar_counts(province, &state.technology, &state.military_units)
-                        .available[category],
+                    toolbar_counts(state, province).available[category],
                     i32::from(remaining)
                 );
                 assert_eq!(
@@ -927,8 +990,8 @@ mod tests {
         check(&mut state, Increase, 2, [Idle, Idle]);
         check(&mut state, Increase, 2, [Idle, Idle]);
 
-        state.military_units[&first].order.set(Sleep, None);
-        state.military_units[&second].order.set(Latr, None);
+        state.military_units[&first].order.code = Sleep;
+        state.military_units[&second].order.code = Latr;
         check(&mut state, Increase, 1, [Sleep, Idle]);
         check(&mut state, Increase, 2, [Idle, Idle]);
         check(&mut state, Increase, 2, [Idle, Idle]);
@@ -943,13 +1006,11 @@ mod tests {
         place_unit(&mut state, MilitaryUnitKind::Regulars, province, Done);
         place_unit(&mut state, MilitaryUnitKind::Minutemen, province, Done);
         place_unit(&mut state, MilitaryUnitKind::Regulars, province, Sleep);
-        apply_army_province_selection(Some(province), &mut state.military_units);
+        select(&mut state, province);
         assert_eq!(state.military_units[0].order.code, Idle);
         assert_eq!(state.military_units[1].order.code, Idle);
         assert_eq!(state.military_units[2].order.code, Done);
         assert_eq!(state.military_units[3].order.code, Sleep);
-        apply_army_province_selection(None, &mut state.military_units);
-        assert_eq!(state.military_units[0].order.code, Idle);
     }
 
     #[test]
@@ -977,41 +1038,13 @@ mod tests {
             ProvinceId::new(2),
             Idle,
         );
+        assert_eq!(next_selectable(&state, None), Some(ProvinceId::new(2)));
         assert_eq!(
-            find_next_selectable_army_province(
-                state.turn.active_nation,
-                None,
-                &state.map,
-                &state.nations,
-                &state.military_units
-            ),
-            Some(ProvinceId::new(2))
-        );
-        assert_eq!(
-            find_next_selectable_army_province(
-                state.turn.active_nation,
-                Some(ProvinceId::new(4)),
-                &state.map,
-                &state.nations,
-                &state.military_units
-            ),
+            next_selectable(&state, Some(ProvinceId::new(4))),
             Some(ProvinceId::new(4))
         );
-        set_idle_unit_orders_on_province(
-            ProvinceId::new(4),
-            ArmyIdleOrderMode::Sleep,
-            &mut state.military_units,
-        );
-        assert_eq!(
-            find_next_selectable_army_province(
-                state.turn.active_nation,
-                Some(ProvinceId::new(4)),
-                &state.map,
-                &state.nations,
-                &state.military_units
-            ),
-            None
-        );
+        set_idle_orders(&mut state, ProvinceId::new(4), ArmyIdleOrderMode::Sleep);
+        assert_eq!(next_selectable(&state, Some(ProvinceId::new(4))), None);
     }
 
     #[test]
@@ -1024,57 +1057,17 @@ mod tests {
         state.map[tile].province = Some(ProvinceId::new(3));
         own(&mut state, ProvinceId::new(3));
         assert_eq!(
-            army_map_cursor_state(
-                nation,
-                None,
-                tile,
-                0,
-                false,
-                &state.map,
-                &state.diplomacy,
-                &state.nations,
-                &state.military_units,
-                &state.civilian_units
-            ),
+            cursor(&state, None, tile, false),
             ArmyMapCursorState::SelectProvince
         );
-        assert_eq!(
-            army_map_cursor_state(
-                nation,
-                None,
-                tile,
-                0,
-                true,
-                &state.map,
-                &state.diplomacy,
-                &state.nations,
-                &state.military_units,
-                &state.civilian_units
-            ),
-            ArmyMapCursorState::None
-        );
+        assert_eq!(cursor(&state, None, tile, true), ArmyMapCursorState::None);
         state.map[tile].flags.remove(TileFlags::CITY_MARKER);
-        assert_eq!(
-            army_map_cursor_state(
-                nation,
-                None,
-                tile,
-                0,
-                false,
-                &state.map,
-                &state.diplomacy,
-                &state.nations,
-                &state.military_units,
-                &state.civilian_units
-            ),
-            ArmyMapCursorState::None
-        );
+        assert_eq!(cursor(&state, None, tile, false), ArmyMapCursorState::None);
     }
 
     #[test]
     fn foreign_city_opens_the_advertised_report_with_or_without_a_selected_army() {
         let mut state = game_state();
-        let nation = state.turn.active_nation;
         let foreign = NationId::new(1);
         let source = ProvinceId::new(3);
         let target = ProvinceId::new(4);
@@ -1087,18 +1080,7 @@ mod tests {
 
         for pending in [None, Some(source)] {
             assert_eq!(
-                army_map_cursor_state(
-                    nation,
-                    pending,
-                    tile,
-                    0,
-                    pending.is_some(),
-                    &state.map,
-                    &state.diplomacy,
-                    &state.nations,
-                    &state.military_units,
-                    &state.civilian_units
-                ),
+                cursor(&state, pending, tile, pending.is_some()),
                 ArmyMapCursorState::SpyReport
             );
             assert_eq!(

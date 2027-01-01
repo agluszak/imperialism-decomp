@@ -14,7 +14,7 @@ pub(super) fn change_master(
     rng: &mut RngState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut Armies,
     civilian_units: &mut CivilianUnits,
     pending_state: &mut PendingWorkState,
 ) {
@@ -55,14 +55,13 @@ pub(super) fn change_master(
             rng,
             diplomacy,
             nations,
-            military_units,
+            units,
             civilian_units,
             pending_state,
         );
-        for unit in military_units.values_mut() {
-            if unit.nation == subject {
-                unit.nation = master;
-                unit.owner_nation = master;
+        for (_, mut owner, ..) in &mut *units {
+            if owner.0 == subject {
+                owner.0 = master;
             }
         }
         set_boycott_policies_to_match(subject, master, diplomacy, nations);
@@ -78,7 +77,7 @@ pub(super) fn change_master(
             rng,
             diplomacy,
             nations,
-            military_units,
+            units,
             civilian_units,
             pending_state,
         );
@@ -119,7 +118,7 @@ pub(super) fn reset_master_diplomacy_for_colony(
     rng: &mut RngState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut Armies,
     civilian_units: &mut CivilianUnits,
     pending: &mut PendingWorkState,
 ) {
@@ -140,7 +139,7 @@ pub(super) fn reset_master_diplomacy_for_colony(
             rng,
             diplomacy,
             nations,
-            military_units,
+            units,
             civilian_units,
             pending,
         );
@@ -156,7 +155,7 @@ pub(super) fn declare_war_for_colonies(
     rng: &mut RngState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut Armies,
     civilian_units: &mut CivilianUnits,
     pending: &mut PendingWorkState,
 ) {
@@ -192,7 +191,7 @@ pub(super) fn declare_war_for_colonies(
                 rng,
                 diplomacy,
                 nations,
-                military_units,
+                units,
                 civilian_units,
                 pending,
             );
@@ -306,7 +305,7 @@ fn remove_boycotted_companies(
     rng: &mut RngState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut Armies,
     civilian_units: &mut CivilianUnits,
     pending: &mut PendingWorkState,
 ) {
@@ -334,7 +333,7 @@ fn remove_boycotted_companies(
             rng,
             diplomacy,
             nations,
-            military_units,
+            units,
             civilian_units,
             pending,
         );

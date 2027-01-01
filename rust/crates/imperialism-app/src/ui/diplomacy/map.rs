@@ -141,6 +141,8 @@ pub(super) fn bind_diplomacy_map(
     main: Entity,
     assets: &mut RetailUiAssets,
     map_state: &MapMgr,
+    provinces: &ProvinceEntities,
+    owners: &ProvinceOwners,
     diplomacy: &DiplomacyState,
     nations: &Nations,
 ) -> Entity {
@@ -176,7 +178,9 @@ pub(super) fn bind_diplomacy_map(
             ChildOf(map),
         ))
         .id();
-    spawn_vote_flags(commands, assets, votes, None, map_state, diplomacy);
+    spawn_vote_flags(
+        commands, assets, votes, None, map_state, provinces, owners, diplomacy,
+    );
     let icon_atlas = assets.keyed_picture(PictureId::new(802), 0x10);
     spawn_diplomacy_map_icons(commands, map, icon_atlas, nations);
     votes
@@ -433,7 +437,7 @@ pub(super) fn diplomacy_information(
     turn: &TurnState,
     diplomacy: &DiplomacyState,
     nations: &Nations,
-    military_units: &MilitaryUnits,
+    units: &FightingUnits,
     navy: &FightingShips,
 ) -> (String, String, [String; 3], [String; 3]) {
     let get = |offset| assets.get_string(0x2733, offset);
@@ -469,13 +473,8 @@ pub(super) fn diplomacy_information(
     if let Some(major) = MajorNationId::from_nation(nation) {
         labels[1] = get(2);
         labels[2] = get(3);
-        values[1] = get(0x19
-            + u16::from(diplomacy_military_power_band(
-                major,
-                nations,
-                military_units,
-                navy,
-            )));
+        values[1] =
+            get(0x19 + u16::from(diplomacy_military_power_band(major, nations, units, navy)));
         if !anarchy {
             values[2] = get(0x19 + u16::from(diplomacy_industry_band(major, nations)));
         }

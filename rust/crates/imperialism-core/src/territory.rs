@@ -1,12 +1,24 @@
+use crate::ArmyAssignment;
+use crate::MilitaryUnitId;
+use crate::MissionObjective;
+use crate::MissionRoster;
+use crate::StationedIn;
 use crate::advisory_missions::queue_province_defense;
+use crate::army::disband;
 use crate::civilian_work::{move_civilian_to, remove_civilian_unit, remove_civilians_where};
-use crate::military::{remove_military_units_where, remove_mission};
+use crate::components::Owner;
+use crate::missions::remove_mission;
 use crate::recruitment::find_reachable_recruit_spawn_tile;
 use crate::{
-    AiTargetState, CivilianUnits, DiplomacyState, DiplomaticRelationship, MajorNationId,
-    MajorNationTable, MapMgr, MilitaryUnits, MinorNationId, MissionData, Missions, NationId,
-    Nations, ProvinceId, ResourceTable, TileId, WorldAccess,
+    AiTargetState, CivilianUnits, DiplomacyState, DiplomaticRelationship, MajorNationId, MapMgr,
+    MinorNationId, NationId, Nations, ProvinceEntities, ProvinceId, ProvinceOwner, ProvinceOwners,
+    TileId, WorldAccess,
 };
+use bevy_ecs::prelude::Commands;
+use bevy_ecs::prelude::Entity;
+use bevy_ecs::prelude::Query;
+use bevy_ecs::prelude::With;
+use bevy_ecs::prelude::Without;
 use bevy_ecs::prelude::{Res, ResMut, World};
 use enum_map::{Enum, EnumMap};
 use serde::{Deserialize, Serialize};
@@ -104,190 +116,6 @@ impl CountryStatus {
     }
 }
 
-/// One entry in retail's fixed 384-record province table.
-///
-/// The optional fields are independent: retail has no separate active-record bit.
-/// Adjacency preserves the stored prefix order and is limited to the twelve slots
-/// present in each retail record.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct ProvinceState {
-    #[serde(deserialize_with = "deserialize_required_option")]
-    owner: Option<NationId>,
-    #[serde(deserialize_with = "deserialize_required_option")]
-    former_owner: Option<NationId>,
-    development_stage: ProvinceDevelopmentStage,
-    adjacency: Vec<ProvinceId>,
-    pub adjacency_anchor_tiles: Vec<TileId>,
-    #[serde(deserialize_with = "deserialize_required_option")]
-    pub region_class: Option<u8>,
-    fort_level: FortLevel,
-    #[serde(deserialize_with = "deserialize_required_option")]
-    city_tile: Option<TileId>,
-    pub last_turn_tick: i16,
-    #[serde(deserialize_with = "deserialize_required_option")]
-    pub secondary_neighbor_tile: Option<TileId>,
-    #[serde(deserialize_with = "deserialize_required_option")]
-    pub primary_neighbor_tile: Option<TileId>,
-    /// Retail `Province::linkedTileIndices42`, in table-construction order.
-    pub linked_tiles: Vec<TileId>,
-    resource_development_by_type: Box<ResourceTable<i16>>,
-    explored_by_majors: MajorNationTable<bool>,
-    city_score: i32,
-    pub navy_order_reachable: bool,
-    pub resource_presence_mask: i8,
-    pub name: String,
-}
-
-impl Default for ProvinceState {
-    fn default() -> Self {
-        Self {
-            owner: None,
-            former_owner: None,
-            development_stage: ProvinceDevelopmentStage::None,
-            adjacency: Vec::new(),
-            adjacency_anchor_tiles: Vec::new(),
-            region_class: None,
-            fort_level: FortLevel::None,
-            city_tile: None,
-            last_turn_tick: 999,
-            secondary_neighbor_tile: None,
-            primary_neighbor_tile: None,
-            linked_tiles: Vec::new(),
-            resource_development_by_type: Box::default(),
-            explored_by_majors: MajorNationTable::default(),
-            city_score: 0,
-            navy_order_reachable: false,
-            resource_presence_mask: 0,
-            name: String::new(),
-        }
-    }
-}
-
-impl ProvinceState {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        owner: Option<NationId>,
-        former_owner: Option<NationId>,
-        development_stage: ProvinceDevelopmentStage,
-        adjacency: Vec<ProvinceId>,
-        adjacency_anchor_tiles: Vec<TileId>,
-        region_class: Option<u8>,
-        fort_level: FortLevel,
-        city_tile: Option<TileId>,
-        last_turn_tick: i16,
-        secondary_neighbor_tile: Option<TileId>,
-        primary_neighbor_tile: Option<TileId>,
-        linked_tiles: Vec<TileId>,
-        resource_development_by_type: ResourceTable<i16>,
-        explored_by_majors: MajorNationTable<bool>,
-        city_score: i32,
-        navy_order_reachable: bool,
-        resource_presence_mask: i8,
-        name: String,
-    ) -> Self {
-        Self {
-            owner,
-            former_owner,
-            development_stage,
-            adjacency,
-            adjacency_anchor_tiles,
-            region_class,
-            fort_level,
-            city_tile,
-            last_turn_tick,
-            secondary_neighbor_tile,
-            primary_neighbor_tile,
-            linked_tiles,
-            resource_development_by_type: Box::new(resource_development_by_type),
-            explored_by_majors,
-            city_score,
-            navy_order_reachable,
-            resource_presence_mask,
-            name,
-        }
-    }
-
-    pub const fn owner(&self) -> Option<NationId> {
-        self.owner
-    }
-
-    pub const fn former_owner(&self) -> Option<NationId> {
-        self.former_owner
-    }
-
-    pub const fn development_stage(&self) -> ProvinceDevelopmentStage {
-        self.development_stage
-    }
-
-    pub fn adjacency(&self) -> &[ProvinceId] {
-        &self.adjacency
-    }
-
-    pub const fn fort_level(&self) -> FortLevel {
-        self.fort_level
-    }
-
-    pub(crate) fn increment_fort_level(&mut self) {
-        self.fort_level = self
-            .fort_level
-            .next()
-            .expect("cannot build beyond the maximum retail fort level");
-    }
-
-    pub const fn city_tile(&self) -> Option<TileId> {
-        self.city_tile
-    }
-
-    pub(crate) fn set_generated_owner(&mut self, owner: NationId) {
-        self.owner = Some(owner);
-        self.former_owner = Some(owner);
-    }
-
-    pub(crate) fn replace_city_tile(&mut self, tile: TileId) -> Option<TileId> {
-        self.city_tile.replace(tile)
-    }
-
-    pub const fn resource_development_by_type(&self) -> &ResourceTable<i16> {
-        &self.resource_development_by_type
-    }
-
-    pub(crate) fn resource_development_by_type_mut(&mut self) -> &mut ResourceTable<i16> {
-        &mut self.resource_development_by_type
-    }
-
-    pub(crate) fn set_development_stage(&mut self, stage: ProvinceDevelopmentStage) {
-        self.development_stage = stage;
-    }
-
-    pub const fn explored_by_majors(&self) -> &MajorNationTable<bool> {
-        &self.explored_by_majors
-    }
-
-    pub(crate) fn explored_by_majors_mut(&mut self) -> &mut MajorNationTable<bool> {
-        &mut self.explored_by_majors
-    }
-
-    pub const fn city_score(&self) -> i32 {
-        self.city_score
-    }
-
-    pub(crate) fn set_city_score(&mut self, city_score: i32) {
-        self.city_score = city_score;
-    }
-
-    pub(crate) fn set_owner(&mut self, new_owner: Option<NationId>) {
-        self.owner = new_owner;
-    }
-}
-
-fn deserialize_required_option<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    Option::<T>::deserialize(deserializer)
-}
-
 impl MapMgr {
     /// Index a newly built map in retail tile and direction order. Each edge
     /// keeps the first tile reached in the neighboring province as its anchor.
@@ -314,25 +142,10 @@ impl MapMgr {
             }
         }
     }
-
-    pub(crate) fn has_nation_neighbor(&self, province: ProvinceId, nation: NationId) -> bool {
-        self.provinces[province]
-            .adjacency
-            .iter()
-            .any(|&neighbor| self.provinces[neighbor].owner == Some(nation))
-    }
-
-    /// `TMapMgr::CollectSecondaryLinks` (0x00517f80) checks ownership of the
-    /// original province and whether any neighbor has an onward link.
-    pub(crate) fn has_second_degree_link(&self, province: ProvinceId, nation: NationId) -> bool {
-        let record = &self.provinces[province];
-        record.owner == Some(nation)
-            && record
-                .adjacency
-                .iter()
-                .any(|&neighbor| !self.provinces[neighbor].adjacency.is_empty())
-    }
 }
+
+/// Units between provinces.
+type DetachedUnit = (With<MilitaryUnitId>, Without<StationedIn>);
 
 /// Retail `TMapMgr::ChangeProvinceOwner` and its ordered virtual country dispatch.
 pub fn change_province_owner(province: ProvinceId, new_owner: NationId, world: &mut World) {
@@ -341,8 +154,10 @@ pub fn change_province_owner(province: ProvinceId, new_owner: NationId, world: &
         .common(new_owner)
         .expect("province owner change requires the new owner to be present");
 
-    let old_owner = world.resource::<MapMgr>().provinces[province]
-        .owner()
+    let entity = world.resource::<ProvinceEntities>()[province];
+    let old_owner = world
+        .get::<ProvinceOwner>(entity)
+        .and_then(|owner| owner.0)
         .expect("province owner change requires a current owner");
     let linked_tiles = world.resource::<MapMgr>().provinces[province]
         .linked_tiles
@@ -353,9 +168,11 @@ pub fn change_province_owner(province: ProvinceId, new_owner: NationId, world: &
             for &tile in &linked_tiles {
                 map_state.set_owner(&mut nations, tile, new_owner);
             }
-            map_state.provinces[province].set_owner(Some(new_owner));
         },
     );
+    world
+        .entity_mut(entity)
+        .insert(ProvinceOwner(Some(new_owner)));
 
     if let Some(old_owner) = MajorNationId::from_nation(old_owner) {
         if let Some(auto) = world.resource_mut::<Nations>().majors[&old_owner]
@@ -363,29 +180,31 @@ pub fn change_province_owner(province: ProvinceId, new_owner: NationId, world: &
             .as_mut()
         {
             auto.province_targets[province] = AiTargetState::Unmarked;
-            if let Some(id) = world
-                .resource::<Missions>()
-                .iter()
-                .find_map(|(&id, mission)| {
-                    (mission.nation == old_owner.nation()
-                        && matches!(
-                            &mission.data,
-                            MissionData::DefendProvince { province: target, .. }
-                                if *target == province
-                        ))
-                    .then_some(id)
-                })
-            {
-                remove_mission(id, world);
+            let defense = world.access(
+                |roster: Res<MissionRoster>,
+                 missions: Query<(Entity, &Owner, &MissionObjective)>| {
+                    missions
+                        .iter_many(roster.iter())
+                        .flatten()
+                        .find(|(_, owner, objective)| {
+                            owner.0 == old_owner.nation()
+                                && **objective == MissionObjective::DefendProvince(province)
+                        })
+                        .map(|(mission, ..)| mission)
+                },
+            );
+            if let Some(defense) = defense {
+                remove_mission(defense, world);
             }
         }
         // KillUnitsIn first removes the old owner's civilians in this province.
         world.access(
             |map_state: Res<MapMgr>,
              mut nations: ResMut<Nations>,
-             mut military_units: ResMut<MilitaryUnits>,
+             units: Query<(Entity, &Owner), DetachedUnit>,
              mut civilian_units: ResMut<CivilianUnits>,
-             mut missions: ResMut<Missions>| {
+             mut missions: Query<&mut ArmyAssignment>,
+             mut commands: Commands| {
                 remove_civilians_where(
                     |unit, map| {
                         unit.nation == old_owner.nation()
@@ -400,13 +219,12 @@ pub fn change_province_owner(province: ProvinceId, new_owner: NationId, world: &
                 nations.major_mut(old_owner).common.lose_province(province);
                 // TGreatPower::LoseProvince frees detached units. Troops still
                 // stationed in the lost province survive until eliminated in combat.
-                remove_military_units_where(
-                    |_, unit| {
-                        unit.nation == old_owner.nation() && unit.stationed_province.is_none()
-                    },
-                    &mut military_units,
-                    &mut missions,
-                );
+                let detached: Vec<_> = units
+                    .iter()
+                    .filter(|(_, owner)| owner.0 == old_owner.nation())
+                    .map(|(unit, _)| unit)
+                    .collect();
+                disband(&detached, &mut missions, &mut commands);
             },
         );
     } else {
@@ -571,6 +389,8 @@ pub fn are_nations_border_linked(
     nation_a: NationId,
     nation_b: NationId,
     map: &MapMgr,
+    provinces: &ProvinceEntities,
+    owners: &ProvinceOwners,
     nations: &Nations,
 ) -> bool {
     let nation_a_common = nations
@@ -578,9 +398,9 @@ pub fn are_nations_border_linked(
         .expect("border comparison requires nation A to be present");
     nation_a_common.owned_regions().iter().any(|&province| {
         map.provinces[province]
-            .adjacency()
+            .adjacency
             .iter()
-            .any(|&adjacent| map.provinces[adjacent].owner() == Some(nation_b))
+            .any(|&adjacent| provinces.read(adjacent, owners).0 == Some(nation_b))
     })
 }
 
@@ -613,9 +433,12 @@ fn any_owned_region_class_seen(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::MissionData;
+    use crate::ProvinceLand;
+    use crate::ProvinceRecord;
     use crate::civilian_work::insert_civilian_unit;
     use crate::{
-        AutoGreatPowerState, GameSnapshot, MinorNation, MissionState, ProvinceTable, TileOwnerTag,
+        AutoGreatPowerState, GameSnapshot, MinorNation, MissionRecord, ProvinceTable, TileOwnerTag,
     };
 
     fn set_owned(state: &mut GameSnapshot, nation: NationId, provinces: &[u16]) {
@@ -638,26 +461,18 @@ mod tests {
         adjacency: &[u16],
         region_class: Option<u8>,
     ) {
-        state.map.provinces[ProvinceId::new(province)] = ProvinceState::new(
-            owner.map(NationId::new),
-            owner.map(NationId::new),
-            ProvinceDevelopmentStage::None,
-            adjacency.iter().copied().map(ProvinceId::new).collect(),
-            vec![TileId::new(0); adjacency.len()],
+        state.map.provinces[ProvinceId::new(province)] = ProvinceLand {
+            former_owner: owner.map(NationId::new),
+            adjacency: adjacency.iter().copied().map(ProvinceId::new).collect(),
+            adjacency_anchor_tiles: vec![TileId::new(0); adjacency.len()],
             region_class,
-            FortLevel::None,
-            None,
-            0,
-            None,
-            None,
-            Vec::new(),
-            ResourceTable::default(),
-            MajorNationTable::default(),
-            0,
-            false,
-            0,
-            String::new(),
-        );
+            ..ProvinceLand::default()
+        };
+        state.provinces[ProvinceId::new(province)] = ProvinceRecord {
+            owner: owner.map(NationId::new),
+            last_turn_tick: 0,
+            ..ProvinceRecord::default()
+        };
     }
 
     fn add_minor(state: &mut GameSnapshot, slot: u8, status: CountryStatus, owned: &[u16]) {
@@ -726,11 +541,11 @@ mod tests {
             [ProvinceId::new(9), ProvinceId::new(2)]
         );
         assert_eq!(
-            state.map.provinces[ProvinceId::new(2)].owner(),
+            state.provinces[ProvinceId::new(2)].owner,
             Some(NationId::new(1))
         );
         assert_eq!(
-            state.map.provinces[ProvinceId::new(2)].former_owner(),
+            state.map.provinces[ProvinceId::new(2)].former_owner,
             Some(NationId::new(6))
         );
         for tile in [20, 21] {
@@ -846,7 +661,7 @@ mod tests {
         );
         assert!(matches!(
             state.missions.values().collect::<Vec<_>>().as_slice(),
-            [MissionState {
+            [MissionRecord {
                 nation,
                 data: MissionData::DefendProvince { province, .. },
                 ..
@@ -984,23 +799,44 @@ mod tests {
             &[],
         );
 
-        assert!(are_nations_border_linked(
-            NationId::new(0),
-            NationId::new(1),
-            &state.map,
-            &state.nations
+        assert!(state.read(
+            |provinces: Res<ProvinceEntities>,
+             owners: ProvinceOwners,
+             map: Res<MapMgr>,
+             nations: Res<Nations>| are_nations_border_linked(
+                NationId::new(0),
+                NationId::new(1),
+                &map,
+                &provinces,
+                &owners,
+                &nations
+            )
         ));
-        assert!(are_nations_border_linked(
-            NationId::new(0),
-            NationId::new(3),
-            &state.map,
-            &state.nations
+        assert!(state.read(
+            |provinces: Res<ProvinceEntities>,
+             owners: ProvinceOwners,
+             map: Res<MapMgr>,
+             nations: Res<Nations>| are_nations_border_linked(
+                NationId::new(0),
+                NationId::new(3),
+                &map,
+                &provinces,
+                &owners,
+                &nations
+            )
         ));
-        assert!(!are_nations_border_linked(
-            NationId::new(0),
-            NationId::new(4),
-            &state.map,
-            &state.nations
+        assert!(!state.read(
+            |provinces: Res<ProvinceEntities>,
+             owners: ProvinceOwners,
+             map: Res<MapMgr>,
+             nations: Res<Nations>| are_nations_border_linked(
+                NationId::new(0),
+                NationId::new(4),
+                &map,
+                &provinces,
+                &owners,
+                &nations
+            )
         ));
     }
 
@@ -1064,7 +900,7 @@ mod tests {
         );
         assert!(matches!(
             state.missions.values().collect::<Vec<_>>().as_slice(),
-            [MissionState {
+            [MissionRecord {
                 nation,
                 data: MissionData::DefendProvince { province, .. },
                 ..
@@ -1104,37 +940,35 @@ mod tests {
         let detached = crate::MilitaryUnitId::new(2);
         state.military_units.insert(
             stationed,
-            crate::MilitaryUnitState::new(
-                NationId::new(0),
-                crate::MilitaryUnitKind::Minutemen,
-                Some(ProvinceId::new(2)),
-                crate::MilitaryOrder::default(),
-                NationId::new(0),
-                0,
-                true,
-                String::new(),
-                500,
-                crate::MilitaryEra::First,
-                0,
-                0,
-            ),
+            crate::MilitaryUnitRecord {
+                nation: NationId::new(0),
+                unit_type: crate::MilitaryUnitKind::Minutemen,
+                stationed_province: Some(ProvinceId::new(2)),
+                order: crate::MilitaryOrderRecord::default(),
+                roster_id: 0,
+                registered: true,
+                name: String::new(),
+                strength: 500,
+                era: crate::MilitaryEra::First,
+                experience: 0,
+                battle_flags: 0,
+            },
         );
         state.military_units.insert(
             detached,
-            crate::MilitaryUnitState::new(
-                NationId::new(0),
-                crate::MilitaryUnitKind::Minutemen,
-                None,
-                crate::MilitaryOrder::default(),
-                NationId::new(0),
-                0,
-                true,
-                String::new(),
-                500,
-                crate::MilitaryEra::First,
-                0,
-                0,
-            ),
+            crate::MilitaryUnitRecord {
+                nation: NationId::new(0),
+                unit_type: crate::MilitaryUnitKind::Minutemen,
+                stationed_province: None,
+                order: crate::MilitaryOrderRecord::default(),
+                roster_id: 0,
+                registered: true,
+                name: String::new(),
+                strength: 500,
+                era: crate::MilitaryEra::First,
+                experience: 0,
+                battle_flags: 0,
+            },
         );
 
         state.run(|world| change_province_owner(ProvinceId::new(2), NationId::new(1), world));
@@ -1143,7 +977,7 @@ mod tests {
         assert_eq!(state.military_units.len(), 1);
         assert!(state.military_units.contains_key(&stationed));
         assert_eq!(
-            state.military_units[&stationed].stationed_province(),
+            state.military_units[&stationed].stationed_province,
             Some(ProvinceId::new(2))
         );
     }

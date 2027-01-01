@@ -1,9 +1,10 @@
 //! Native transition differentials for nation resource yield rebuild.
 
 use super::NationCase;
-use bevy_ecs::prelude::{Res, ResMut};
+use bevy_ecs::prelude::{Query, Res, ResMut};
 use imperialism_core::{
-    DiplomacyState, MapMgr, Nations, SeaPatrols, TurnState, rebuild_nation_resource_yields,
+    Development, DiplomacyState, MapMgr, Nations, ProvinceEntities, SeaPatrols, TurnState,
+    rebuild_nation_resource_yields,
 };
 
 native!(
@@ -16,6 +17,8 @@ native!(
         state.access(
             |turn: Res<TurnState>,
              map: Res<MapMgr>,
+             provinces: Res<ProvinceEntities>,
+             development: Query<&Development>,
              diplomacy: Res<DiplomacyState>,
              mut nations: ResMut<Nations>,
              patrols: SeaPatrols| {
@@ -23,6 +26,8 @@ native!(
                     case.nation,
                     &turn,
                     &map,
+                    &provinces,
+                    &development,
                     &diplomacy,
                     &mut nations,
                     &patrols,

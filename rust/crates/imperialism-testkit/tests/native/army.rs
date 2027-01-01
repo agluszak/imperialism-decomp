@@ -1,7 +1,7 @@
 //! Army toolbar and province orders.
 
 use super::province_index;
-use bevy_ecs::prelude::{Res, ResMut};
+use bevy_ecs::prelude::{Query, Res, ResMut};
 use imperialism_core::*;
 use serde::{Deserialize, Serialize};
 
@@ -22,10 +22,12 @@ struct ArmyToolbarResult {
 }
 
 native!(army_toolbar_counts, |state, case: ArmyProvinceCase| {
-    let counts = imperialism_core::army_toolbar_counts(
-        case.province,
-        &state.technology,
-        &state.military_units,
+    let counts = state.read(
+        |provinces: Res<ProvinceEntities>,
+         technology: Res<TechnologyState>,
+         units: StandingOrders| {
+            imperialism_core::army_toolbar_counts(provinces[case.province], &technology, &units)
+        },
     );
     ArmyToolbarResult {
         pending_index: province_index(None),
@@ -51,12 +53,18 @@ struct ArmyCategoryResult {
 
 native!(army_select_category, |state, case: ArmyCategoryCase| {
     ArmyCategoryResult {
-        remaining: adjust_army_availability(
-            case.province,
-            case.category,
-            ArmyAvailabilityChange::Decrease,
-            &mut state.military_units,
-        ),
+        remaining: state.run(|world| {
+            let province = world.resource::<ProvinceEntities>()[case.province];
+            world.trigger(AdjustAvailability {
+                province,
+                category: case.category,
+                change: ArmyAvailabilityChange::Decrease,
+            });
+            let counts = world.access(|technology: Res<TechnologyState>, units: StandingOrders| {
+                imperialism_core::army_toolbar_counts(province, &technology, &units)
+            });
+            counts.available[case.category] as i16
+        }),
         pending_index: province_index(None),
     }
 });
@@ -82,14 +90,18 @@ native!(army_set_order_mode, |state, case: ArmyOrderModeCase| {
         4 => ArmyIdleOrderMode::Done,
         other => panic!("unproven army idle order mode {other}"),
     };
-    set_idle_unit_orders_on_province(case.province, mode, &mut state.military_units);
+    state.access(|provinces: Res<ProvinceEntities>, mut units: ArmyOrders| {
+        set_idle_unit_orders_on_province(provinces[case.province], mode, &mut units)
+    });
     ArmySelectionResult {
         pending_index: case.province,
     }
 });
 
 native!(army_select_province, |state, case: ArmyProvinceCase| {
-    apply_army_province_selection(Some(case.province), &mut state.military_units);
+    state.access(|provinces: Res<ProvinceEntities>, mut units: ArmyOrders| {
+        apply_army_province_selection(provinces[case.province], &mut units)
+    });
     ArmySelectionResult {
         pending_index: case.province,
     }
@@ -109,18 +121,35 @@ struct ArmyCursorResult {
 }
 
 native!(army_click_blocked, |state, case: ArmyTileCase| {
-    let cursor = army_map_cursor_state(
-        state.turn.active_nation,
-        Some(case.province),
-        case.tile,
-        0,
-        true,
-        &state.map,
-        &state.diplomacy,
-        &state.nations,
-        &state.military_units,
-        &state.civilian_units,
-    )
+    let cursor = {
+        let nation = state.turn.active_nation;
+        state.read(
+            |map: Res<MapMgr>,
+             provinces: Res<ProvinceEntities>,
+             owners: ProvinceOwners,
+             explored: Query<&ExploredBy>,
+             diplomacy: Res<DiplomacyState>,
+             nations: Res<Nations>,
+             units: StandingOrders,
+             civilian_units: Res<CivilianUnits>| {
+                army_map_cursor_state(
+                    nation,
+                    Some(case.province),
+                    case.tile,
+                    0,
+                    true,
+                    &map,
+                    &provinces,
+                    &owners,
+                    &explored,
+                    &diplomacy,
+                    &nations,
+                    &units,
+                    &civilian_units,
+                )
+            },
+        )
+    }
     .retail();
     ArmyCursorResult {
         cursor,
@@ -136,11 +165,10 @@ struct ArmyTargetCase {
 
 native!(army_click_friendly, |state, case: ArmyTargetCase| {
     assert_eq!(
-        issue_army_redeploy(
-            case.province,
-            case.target,
-            &mut state.map,
-            &mut state.military_units
+        state.access(
+            |mut map: ResMut<MapMgr>, provinces: Res<ProvinceEntities>, mut units: ArmyOrders| {
+                issue_army_redeploy(case.province, case.target, &mut map, &provinces, &mut units)
+            }
         ),
         ArmyOrderIssue::Issued
     );
@@ -152,22 +180,26 @@ native!(army_click_friendly, |state, case: ArmyTargetCase| {
 native!(army_click_hostile, |state, case: ArmyTargetCase| {
     assert_eq!(
         {
-            let arg0 = state.turn.active_nation;
+            let nation = state.turn.active_nation;
             state.access(
                 |turn: Res<TurnState>,
                  mut map: ResMut<MapMgr>,
+                 provinces: Res<ProvinceEntities>,
+                 province_ids: Query<&ProvinceId>,
                  diplomacy: Res<DiplomacyState>,
-                 mut military_units: ResMut<MilitaryUnits>,
+                 mut units: ArmyOrders,
                  landings: Landings,
                  patrols: SeaPatrols| {
                     issue_army_hostile_order(
-                        arg0,
+                        nation,
                         case.province,
                         case.target,
                         &turn,
                         &mut map,
+                        &provinces,
+                        &province_ids,
                         &diplomacy,
-                        &mut military_units,
+                        &mut units,
                         &landings,
                         &patrols,
                     )
@@ -189,13 +221,24 @@ struct ArmyCycleResult {
 }
 
 native!(army_selection_cycling, |state, case: ArmyProvinceCase| {
-    let next = find_next_selectable_army_province(
-        state.turn.active_nation,
-        Some(case.province),
-        &state.map,
-        &state.nations,
-        &state.military_units,
-    );
+    let next = {
+        let nation = state.turn.active_nation;
+        state.read(
+            |provinces: Res<ProvinceEntities>,
+             owners: ProvinceOwners,
+             nations: Res<Nations>,
+             units: StandingOrders| {
+                find_next_selectable_army_province(
+                    nation,
+                    Some(case.province),
+                    &provinces,
+                    &owners,
+                    &nations,
+                    &units,
+                )
+            },
+        )
+    };
     ArmyCycleResult {
         next: province_index(next),
         pending_index: case.province,

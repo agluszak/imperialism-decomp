@@ -787,34 +787,34 @@ fn apply_ability_unlock(tech_id: Technology, nation: MajorNationId, world: &mut 
             world.access(
                 |mut technology: ResMut<TechnologyState>,
                  mut nations: ResMut<Nations>,
-                 mut military_units: ResMut<MilitaryUnits>| {
+                 mut units: UpgradableUnits| {
                     activate_military_ability(
                         nation,
                         MilitaryUnitKind::Scouts,
                         &mut technology,
                         &mut nations,
-                        &mut military_units,
+                        &mut units,
                     );
                     activate_military_ability(
                         nation,
                         MilitaryUnitKind::Sharpshooters,
                         &mut technology,
                         &mut nations,
-                        &mut military_units,
+                        &mut units,
                     );
                     activate_military_ability(
                         nation,
                         MilitaryUnitKind::CombatEngineers,
                         &mut technology,
                         &mut nations,
-                        &mut military_units,
+                        &mut units,
                     );
                     activate_military_ability(
                         nation,
                         MilitaryUnitKind::GeneralEra2,
                         &mut technology,
                         &mut nations,
-                        &mut military_units,
+                        &mut units,
                     );
                 },
             );
@@ -840,20 +840,20 @@ fn apply_ability_unlock(tech_id: Technology, nation: MajorNationId, world: &mut 
             world.access(
                 |mut technology: ResMut<TechnologyState>,
                  mut nations: ResMut<Nations>,
-                 mut military_units: ResMut<MilitaryUnits>| {
+                 mut units: UpgradableUnits| {
                     activate_military_ability(
                         nation,
                         MilitaryUnitKind::FieldArtillery,
                         &mut technology,
                         &mut nations,
-                        &mut military_units,
+                        &mut units,
                     );
                     activate_military_ability(
                         nation,
                         MilitaryUnitKind::SiegeArtillery,
                         &mut technology,
                         &mut nations,
-                        &mut military_units,
+                        &mut units,
                     );
                     add_era_arms(nation, era_offset, 10, &mut nations);
                 },
@@ -866,7 +866,7 @@ fn apply_ability_unlock(tech_id: Technology, nation: MajorNationId, world: &mut 
             world.access(
                 |mut technology: ResMut<TechnologyState>,
                  mut nations: ResMut<Nations>,
-                 mut military_units: ResMut<MilitaryUnits>| {
+                 mut units: UpgradableUnits| {
                     set_requirement_level(
                         nation,
                         ResourceKind::Coal,
@@ -902,7 +902,7 @@ fn apply_ability_unlock(tech_id: Technology, nation: MajorNationId, world: &mut 
                         MilitaryUnitKind::Saboteurs,
                         &mut technology,
                         &mut nations,
-                        &mut military_units,
+                        &mut units,
                     );
                 },
             );
@@ -922,34 +922,34 @@ fn apply_ability_unlock(tech_id: Technology, nation: MajorNationId, world: &mut 
             world.access(
                 |mut technology: ResMut<TechnologyState>,
                  mut nations: ResMut<Nations>,
-                 mut military_units: ResMut<MilitaryUnits>| {
+                 mut units: UpgradableUnits| {
                     activate_military_ability(
                         nation,
                         MilitaryUnitKind::Militia,
                         &mut technology,
                         &mut nations,
-                        &mut military_units,
+                        &mut units,
                     );
                     activate_military_ability(
                         nation,
                         MilitaryUnitKind::CarbineCavalry,
                         &mut technology,
                         &mut nations,
-                        &mut military_units,
+                        &mut units,
                     );
                     activate_military_ability(
                         nation,
                         MilitaryUnitKind::RifleInfantry,
                         &mut technology,
                         &mut nations,
-                        &mut military_units,
+                        &mut units,
                     );
                     activate_military_ability(
                         nation,
                         MilitaryUnitKind::Guards,
                         &mut technology,
                         &mut nations,
-                        &mut military_units,
+                        &mut units,
                     );
                     add_era_arms(nation, era_offset, 10, &mut nations);
                 },
@@ -973,20 +973,20 @@ fn apply_ability_unlock(tech_id: Technology, nation: MajorNationId, world: &mut 
             world.access(
                 |mut technology: ResMut<TechnologyState>,
                  mut nations: ResMut<Nations>,
-                 mut military_units: ResMut<MilitaryUnits>| {
+                 mut units: UpgradableUnits| {
                     activate_military_ability(
                         nation,
                         MilitaryUnitKind::MobileArtillery,
                         &mut technology,
                         &mut nations,
-                        &mut military_units,
+                        &mut units,
                     );
                     activate_military_ability(
                         nation,
                         MilitaryUnitKind::RailroadGuns,
                         &mut technology,
                         &mut nations,
-                        &mut military_units,
+                        &mut units,
                     );
                     add_era_arms(nation, era_offset, 20, &mut nations);
                 },
@@ -1004,7 +1004,7 @@ fn apply_ability_unlock(tech_id: Technology, nation: MajorNationId, world: &mut 
             world.access(
                 |mut technology: ResMut<TechnologyState>,
                  mut nations: ResMut<Nations>,
-                 mut military_units: ResMut<MilitaryUnits>| {
+                 mut units: UpgradableUnits| {
                     set_requirement_level(
                         nation,
                         ResourceKind::Oil,
@@ -1016,14 +1016,14 @@ fn apply_ability_unlock(tech_id: Technology, nation: MajorNationId, world: &mut 
                         MilitaryUnitKind::MechanizedInfantry,
                         &mut technology,
                         &mut nations,
-                        &mut military_units,
+                        &mut units,
                     );
                     activate_military_ability(
                         nation,
                         MilitaryUnitKind::Armor,
                         &mut technology,
                         &mut nations,
-                        &mut military_units,
+                        &mut units,
                     );
                 },
             );
@@ -1032,41 +1032,41 @@ fn apply_ability_unlock(tech_id: Technology, nation: MajorNationId, world: &mut 
             world.access(
                 |mut technology: ResMut<TechnologyState>,
                  mut nations: ResMut<Nations>,
-                 mut military_units: ResMut<MilitaryUnits>| {
+                 mut units: UpgradableUnits| {
                     activate_military_ability(
                         nation,
                         MilitaryUnitKind::Conscripts,
                         &mut technology,
                         &mut nations,
-                        &mut military_units,
+                        &mut units,
                     );
                     activate_military_ability(
                         nation,
                         MilitaryUnitKind::Rangers,
                         &mut technology,
                         &mut nations,
-                        &mut military_units,
+                        &mut units,
                     );
                     activate_military_ability(
                         nation,
                         MilitaryUnitKind::Infantry,
                         &mut technology,
                         &mut nations,
-                        &mut military_units,
+                        &mut units,
                     );
                     activate_military_ability(
                         nation,
                         MilitaryUnitKind::MachineGunners,
                         &mut technology,
                         &mut nations,
-                        &mut military_units,
+                        &mut units,
                     );
                     activate_military_ability(
                         nation,
                         MilitaryUnitKind::GeneralEra3,
                         &mut technology,
                         &mut nations,
-                        &mut military_units,
+                        &mut units,
                     );
                     add_era_arms(nation, era_offset, 20, &mut nations);
                 },
@@ -1207,9 +1207,9 @@ pub fn activate_slot_and_update_ui(
     kind: MilitaryUnitKind,
     technology: &mut TechnologyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut UpgradableUnits,
 ) {
-    activate_military_ability(nation, kind, technology, nations, military_units);
+    activate_military_ability(nation, kind, technology, nations, units);
 }
 
 fn activate_military_ability(
@@ -1217,7 +1217,7 @@ fn activate_military_ability(
     kind: MilitaryUnitKind,
     technology: &mut TechnologyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut UpgradableUnits,
 ) {
     technology.military_unit_ability_active_by_nation[nation][kind] = true;
     let group = kind.tactical_category();
@@ -1229,36 +1229,44 @@ fn activate_military_ability(
         }
         nations.city_mut(nation).orders.military_recruitment[category].unit_kind = kind;
     } else if nation_is_eligible_for_optional_phase(nation.nation(), nations) {
-        upgrade_matching_category_units(nation, group, technology, nations, military_units);
+        upgrade_matching_category_units(nation, group, technology, nations, units);
     }
 }
+
+/// The units that a new weapon can replace.
+pub type UpgradableUnits<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static Seniority,
+        &'static Owner,
+        &'static mut MilitaryUnitKind,
+    ),
+>;
 
 fn upgrade_matching_category_units(
     nation: MajorNationId,
     group: ArmyUnitCategory,
     technology: &TechnologyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut UpgradableUnits,
 ) {
-    let mut ids = Vec::new();
-    for (id, unit) in military_units.entries() {
-        if unit.nation() == nation.nation() && unit.unit_type().tactical_category() == group {
-            ids.push(id);
+    for (_, _, owner, mut kind) in units.iter_mut().sort::<&Seniority>() {
+        if owner.0 == nation.nation() && kind.tactical_category() == group {
+            upgrade_military_unit(nation, &mut kind, technology, nations);
         }
-    }
-    for id in ids {
-        upgrade_military_unit(nation, id, technology, nations, military_units);
     }
 }
 
+/// Pay for the next kind of unit, unless the nation cannot afford it.
 pub(crate) fn upgrade_military_unit(
     nation: MajorNationId,
-    id: MilitaryUnitId,
+    kind: &mut Mut<MilitaryUnitKind>,
     technology: &TechnologyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
 ) -> bool {
-    let Some(candidate) = upgrade_type(nation, military_units[&id].unit_type(), technology) else {
+    let Some(candidate) = upgrade_type(nation, **kind, technology) else {
         return false;
     };
     let (arms_cost, cash_cost, fuel_cost) = upgrade_resource_costs(candidate);
@@ -1288,10 +1296,7 @@ pub(crate) fn upgrade_military_unit(
         .stockpile
         .wrapping_add_and_verify(ResourceKind::Fuel, -fuel_cost);
     nations.majors[&nation].common.treasury -= i32::from(cash_cost);
-    military_units
-        .get_mut(&id)
-        .expect("upgraded unit remains present")
-        .unit_type = candidate;
+    **kind = candidate;
     true
 }
 
@@ -1396,6 +1401,7 @@ fn apply_city_order_capability_unlock(technology: &mut TechnologyState, tech_id:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::MilitaryOrderRecord;
 
     #[test]
     fn random_start_schedule_matches_the_native_seed_one_table() {
@@ -1843,12 +1849,18 @@ mod tests {
                 .unit_kind,
             MilitaryUnitKind::Skirmishers
         );
-        activate_slot_and_update_ui(
-            nation,
-            MilitaryUnitKind::Sharpshooters,
-            &mut state.technology,
-            &mut state.nations,
-            &mut state.military_units,
+        state.access(
+            |mut technology: ResMut<TechnologyState>,
+             mut nations: ResMut<Nations>,
+             mut units: UpgradableUnits| {
+                activate_slot_and_update_ui(
+                    nation,
+                    MilitaryUnitKind::Sharpshooters,
+                    &mut technology,
+                    &mut nations,
+                    &mut units,
+                )
+            },
         );
         assert_eq!(
             state.nations.city(nation).orders.military_recruitment
@@ -1869,30 +1881,35 @@ mod tests {
         let province = ProvinceId::new(0);
         state.military_units.insert(
             MilitaryUnitId::new(1),
-            MilitaryUnitState::new(
-                nation.nation(),
-                MilitaryUnitKind::GeneralEra1,
-                Some(province),
-                MilitaryOrder::at(MilitaryOrderCode::Idle, Some(province)),
-                nation.nation(),
-                1,
-                true,
-                String::new(),
-                500,
-                MilitaryEra::First,
-                0,
-                0,
-            ),
+            MilitaryUnitRecord {
+                nation: nation.nation(),
+                unit_type: MilitaryUnitKind::GeneralEra1,
+                stationed_province: Some(province),
+                order: MilitaryOrderRecord::at(MilitaryOrderCode::Idle, Some(province)),
+                roster_id: 1,
+                registered: true,
+                name: String::new(),
+                strength: 500,
+                era: MilitaryEra::First,
+                experience: 0,
+                battle_flags: 0,
+            },
         );
-        activate_slot_and_update_ui(
-            nation,
-            MilitaryUnitKind::GeneralEra2,
-            &mut state.technology,
-            &mut state.nations,
-            &mut state.military_units,
+        state.access(
+            |mut technology: ResMut<TechnologyState>,
+             mut nations: ResMut<Nations>,
+             mut units: UpgradableUnits| {
+                activate_slot_and_update_ui(
+                    nation,
+                    MilitaryUnitKind::GeneralEra2,
+                    &mut technology,
+                    &mut nations,
+                    &mut units,
+                )
+            },
         );
         assert_eq!(
-            state.military_units[0].unit_type(),
+            state.military_units[0].unit_type,
             MilitaryUnitKind::GeneralEra2
         );
     }

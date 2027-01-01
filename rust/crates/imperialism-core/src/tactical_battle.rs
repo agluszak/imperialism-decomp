@@ -10,15 +10,17 @@ mod strategy;
 #[cfg(test)]
 mod tests;
 
+use crate::army::{disband, units_by_id};
 use crate::combat_moves::{
     resolve_land_battle, resume_after_land_battle, take_land_battle_continuation,
 };
-use crate::military::{ActionClassScores, TACTICAL_COMPOSITION, remove_military_units_where};
+use crate::components::{Experience, Strength};
+use crate::military::{ActionClassScores, TACTICAL_COMPOSITION};
 use crate::tactical_movement::{MoveMap, fixed_grid};
 use crate::tactical_tables::*;
 use crate::turn_flow::{TurnContinuation, advance_turn};
 use crate::*;
-use bevy_ecs::prelude::{Res, ResMut, World};
+use bevy_ecs::prelude::*;
 use enum_map::{Enum, EnumMap};
 use serde::{Deserialize, Serialize};
 
@@ -394,6 +396,19 @@ impl BattleSide {
     }
 }
 
+/// What a unit brings to a battle.
+pub type DeployedUnits<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static MilitaryUnitId,
+        &'static MilitaryUnitKind,
+        &'static Strength,
+        &'static Experience,
+        &'static MilitaryOrder,
+    ),
+>;
+
 type BattleSideTable<T> = EnumMap<BattleSide, T>;
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Serialize)]
@@ -577,12 +592,23 @@ pub(crate) fn start_army_battle(
     interactive: bool,
     turn: &TurnState,
     map: &MapMgr,
+    provinces: &ProvinceEntities,
+    forts: &Query<&Fortification>,
     rng: &mut RngState,
     nations: &Nations,
-    military_units: &MilitaryUnits,
+    units: &DeployedUnits,
     continuation_state: &mut TurnContinuation,
 ) {
-    let mut inner = Battle::init(turn, map, rng, nations, military_units, continuation_state);
+    let mut inner = Battle::init(
+        turn,
+        map,
+        provinces,
+        forts,
+        rng,
+        nations,
+        units,
+        continuation_state,
+    );
     if !interactive {
         for side in inner.sides.values_mut() {
             side.auto_play = true;
@@ -607,9 +633,11 @@ pub(crate) fn fight_land_battle(world: &mut World) {
     world.access(
         |turn: Res<TurnState>,
          map: Res<MapMgr>,
+         provinces: Res<ProvinceEntities>,
+         forts: Query<&Fortification>,
          mut rng_state: ResMut<RngState>,
          nations: Res<Nations>,
-         military_units: Res<MilitaryUnits>,
+         units: DeployedUnits,
          mut continuation: ResMut<TurnContinuation>| {
             if let Some((battle, rng)) = army_battle_mut(&mut rng_state, &mut continuation) {
                 if !battle.live {
@@ -623,9 +651,11 @@ pub(crate) fn fight_land_battle(world: &mut World) {
                     false,
                     &turn,
                     &map,
+                    &provinces,
+                    &forts,
                     &mut rng_state,
                     &nations,
-                    &military_units,
+                    &units,
                     &mut continuation,
                 );
             }
@@ -645,32 +675,20 @@ fn complete_army_battle(world: &mut World) {
         .as_deref()
         .expect("finished battle");
     let attacker_won = battle.inner.outcome == BattleOutcome::AttackerWon;
-    let destroyed = world.access(|mut military_units: ResMut<MilitaryUnits>| {
-        battle.inner.apply_changes(&mut military_units)
-    });
+    let ids = world.access(|units: Query<(Entity, &MilitaryUnitId)>| units_by_id(&units));
+    let mut destroyed = Vec::new();
+    for (id, strength) in battle.inner.survivors() {
+        let unit = ids[&id];
+        world.entity_mut(unit).insert(Strength(strength));
+        if strength == 0 {
+            destroyed.push(unit);
+        }
+    }
     // The report includes casualties. The next stack must not encounter them.
+    resolve_land_battle(&mut continuation, attacker_won, world);
     world.access(
-        |map: Res<MapMgr>,
-         mut rng: ResMut<RngState>,
-         mut military_units: ResMut<MilitaryUnits>,
-         mut missions: ResMut<Missions>,
-         mut battle_reports: ResMut<BattleReports>| {
-            resolve_land_battle(
-                &mut continuation,
-                attacker_won,
-                &map,
-                &mut rng,
-                &mut military_units,
-                &mut missions,
-                &mut battle_reports,
-            );
-            if !destroyed.is_empty() {
-                remove_military_units_where(
-                    |id, _| destroyed.contains(&id),
-                    &mut military_units,
-                    &mut missions,
-                );
-            }
+        |mut missions: Query<&mut ArmyAssignment>, mut commands: Commands| {
+            disband(&destroyed, &mut missions, &mut commands);
         },
     );
     resume_after_land_battle(continuation, world);
@@ -722,17 +740,21 @@ pub fn synchronize_army_battle(
     world.access(
         |turn: Res<TurnState>,
          map: Res<MapMgr>,
+         provinces: Res<ProvinceEntities>,
+         forts: Query<&Fortification>,
          mut rng: ResMut<RngState>,
          nations: Res<Nations>,
-         military_units: Res<MilitaryUnits>,
+         units: DeployedUnits,
          mut continuation: ResMut<TurnContinuation>| {
             start_army_battle(
                 true,
                 &turn,
                 &map,
+                &provinces,
+                &forts,
                 &mut rng,
                 &nations,
-                &military_units,
+                &units,
                 &mut continuation,
             )
         },
@@ -1051,24 +1073,17 @@ impl Battle {
         self.compute_reachable(unit);
     }
 
-    fn apply_changes(
-        &self,
-        military_units: &mut MilitaryUnits,
-    ) -> indexmap::IndexSet<MilitaryUnitId> {
-        let mut destroyed = indexmap::IndexSet::new();
-        for side in [BattleSide::Attacker, BattleSide::Defender] {
-            let army = &self.sides[side];
-            for &idx in army.units.iter().chain(&army.reserves) {
-                let unit = &self.units[idx];
-                let strength = unit.strength as i16;
-                military_units[&unit.source].strength = strength;
-                if strength == 0 {
-                    destroyed.insert(unit.source);
-                }
-            }
-        }
-        destroyed
+    /// What is left of each unit that fought.
+    fn survivors(&self) -> impl Iterator<Item = (MilitaryUnitId, i16)> + '_ {
+        [BattleSide::Attacker, BattleSide::Defender]
+            .into_iter()
+            .flat_map(|side| {
+                let army = &self.sides[side];
+                army.units.iter().chain(&army.reserves)
+            })
+            .map(|&unit| (self.units[unit].source, self.units[unit].strength as i16))
     }
+
     fn evaluate_outcome(&mut self) {
         let mut live = BattleSideTable::default();
         for &idx in &self.records {

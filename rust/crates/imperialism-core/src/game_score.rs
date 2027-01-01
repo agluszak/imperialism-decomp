@@ -1,5 +1,6 @@
 //! `TGreatPower::GenerateGameScore` (0x004e32a0).
 
+use crate::military::army_unit_power;
 use crate::military::navy_arms;
 use crate::*;
 
@@ -47,7 +48,7 @@ pub fn generate_game_score(
     turn: &TurnState,
     diplomacy_state: &DiplomacyState,
     nations: &Nations,
-    military_units: &MilitaryUnits,
+    units: &FightingUnits,
     navy_state: &FightingShips,
 ) -> GameScore {
     let major = &nations.majors[&nation];
@@ -74,11 +75,7 @@ pub fn generate_game_score(
         }
     }
     provinces *= 10;
-    let military = military_units
-        .values()
-        .filter(|unit| unit.nation == nation.nation())
-        .map(|unit| unit.unit_type.arms_required())
-        .sum();
+    let military = army_unit_power(nation.nation(), units);
     let navy = navy_arms(nation.nation(), navy_state);
     let mut relation_sum = 0;
     let mut relation_count = 0;
@@ -124,10 +121,10 @@ pub fn generate_game_score(
 
 #[cfg(test)]
 mod tests {
+    use crate::FightingUnits;
     use crate::game_score::generate_game_score;
     use crate::{
-        DiplomacyState, FightingShips, MajorNationId, MilitaryUnits, Nations, TurnState,
-        test_support::game_state,
+        DiplomacyState, FightingShips, MajorNationId, Nations, TurnState, test_support::game_state,
     };
     use bevy_ecs::prelude::Res;
 
@@ -144,14 +141,9 @@ mod tests {
                 |turn: Res<TurnState>,
                  diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
-                 military_units: Res<MilitaryUnits>,
+                 units: FightingUnits,
                  navy: FightingShips| generate_game_score(
-                    player,
-                    &turn,
-                    &diplomacy,
-                    &nations,
-                    &military_units,
-                    &navy
+                    player, &turn, &diplomacy, &nations, &units, &navy
                 )
             )
             .merchant_marine,

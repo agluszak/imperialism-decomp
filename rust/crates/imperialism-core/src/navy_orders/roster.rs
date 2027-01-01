@@ -112,8 +112,8 @@ pub(super) fn create_task_force(
 }
 
 pub(crate) fn free_task_force(force: Entity, world: &mut World) {
-    let Ok((&id, &Owner(nation), &SeaZone(location))) = world
-        .query::<(&TaskForceId, &Owner, &SeaZone)>()
+    let Ok((&Owner(nation), &SeaZone(location))) = world
+        .query_filtered::<(&Owner, &SeaZone), With<TaskForceId>>()
         .get(world, force)
     else {
         return;
@@ -135,11 +135,11 @@ pub(crate) fn free_task_force(force: Entity, world: &mut World) {
             },
         );
     }
-    for mission in world.resource_mut::<Missions>().values_mut() {
-        if let Some(navy) = mission.data.navy_mut()
-            && navy.task_force == Some(id)
-        {
-            navy.task_force = None;
+    world.access(|mut missions: Query<&mut NavyAssignment>| {
+        for mut navy in &mut missions {
+            if navy.task_force == Some(force) {
+                navy.task_force = None;
+            }
         }
-    }
+    });
 }

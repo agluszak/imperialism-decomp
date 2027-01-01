@@ -6,7 +6,9 @@ use super::retail::{RetailUiAssets, SceneParts};
 use super::window::{bind_modal_keys, dismiss_on_activate, open_dialog};
 use crate::{AppState, media::RetailAudioAssets};
 use bevy::prelude::*;
-use imperialism_core::{MapMgr, MilitaryUnitKind, Nations, ShipType, TurnReward, TurnState};
+use imperialism_core::{
+    MilitaryUnitKind, Nations, ProvinceEntities, ProvinceName, ShipType, TurnReward, TurnState,
+};
 use imperialism_formats::{PictureId, SoundId};
 
 pub(super) fn spawn(commands: &mut Commands, reward: TurnReward) {
@@ -26,7 +28,8 @@ fn bind(
     mut assets: RetailUiAssets,
     mut audio: RetailAudioAssets,
     turn: Res<TurnState>,
-    map: Res<MapMgr>,
+    provinces: Res<ProvinceEntities>,
+    names: Query<&ProvinceName>,
     nations: Res<Nations>,
 ) {
     let scene = scenes.of(root);
@@ -45,7 +48,7 @@ fn bind(
             .entity(control)
             .insert(ImageNode::new(assets.picture(PictureId::new(id))));
     }
-    let body = reward_text(reward, &assets, &map, &nations);
+    let body = reward_text(reward, &assets, &provinces, &names, &nations);
     insert_linger_text(&mut commands, &assets, scene.info, body, 0);
     audio.play(&mut commands, sound);
 }
@@ -53,14 +56,15 @@ fn bind(
 fn reward_text(
     reward: TurnReward,
     assets: &RetailUiAssets,
-    map: &MapMgr,
+    provinces: &ProvinceEntities,
+    names: &Query<&ProvinceName>,
     nations: &Nations,
 ) -> String {
     use TurnReward::*;
     let template = assets.get_string(0x273a, reward.kind().retail().into());
     let insert = match reward {
         NavyGrowthReward(ship) => assets.get_string(0x2716, ship.retail().into()),
-        VillageDevelopment(id) | TownDevelopment(id) => map.provinces[id].name.clone(),
+        VillageDevelopment(id) | TownDevelopment(id) => provinces.read(id, names).0.clone(),
         ConqueredCapitalArmoryUpgrade(id) | ColonyMonumentMerchantCapacity(id) => {
             nations.display_name(id).unwrap_or_default().to_owned()
         }
@@ -131,7 +135,7 @@ mod tests {
             t.active_nation,
         );
         let province = ProvinceId::all()
-            .find(|&id| !parts.map.provinces[id].name.is_empty())
+            .find(|&id| !parts.provinces[id].name.is_empty())
             .unwrap();
         let rewards = [
             ShipyardIronworkingUpgrade,

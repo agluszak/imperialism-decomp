@@ -210,6 +210,8 @@ impl CivilianToolbarView {
         unit_id: Option<CivilianUnitId>,
         turn: &TurnState,
         map: &MapMgr,
+        provinces: &ProvinceEntities,
+        forts: &Query<&Fortification>,
         technology: &TechnologyState,
         diplomacy: &DiplomacyState,
         nations: &Nations,
@@ -237,6 +239,8 @@ impl CivilianToolbarView {
                     id,
                     unit,
                     map,
+                    provinces,
+                    forts,
                     technology,
                     diplomacy,
                     nations,
@@ -274,6 +278,8 @@ fn civilian_legend_target_counts(
     unit_id: CivilianUnitId,
     unit: &CivilianUnitState,
     map: &MapMgr,
+    provinces: &ProvinceEntities,
+    forts: &Query<&Fortification>,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
     nations: &Nations,
@@ -300,6 +306,8 @@ fn civilian_legend_target_counts(
                     unit_id,
                     linked,
                     map,
+                    provinces,
+                    forts,
                     technology,
                     diplomacy,
                     nations,
@@ -777,14 +785,26 @@ mod tests {
                         .collect::<Vec<_>>()
                 )
             });
-        let counts = civilian_legend_target_counts(
-            id,
-            unit,
-            &state.map,
-            &state.technology,
-            &state.diplomacy,
-            &state.nations,
-            &state.civilian_units,
+        let counts = state.read(
+            |map: Res<MapMgr>,
+             provinces: Res<ProvinceEntities>,
+             forts: Query<&Fortification>,
+             technology: Res<TechnologyState>,
+             diplomacy: Res<DiplomacyState>,
+             nations: Res<Nations>,
+             civilian_units: Res<CivilianUnits>| {
+                civilian_legend_target_counts(
+                    id,
+                    unit,
+                    &map,
+                    &provinces,
+                    &forts,
+                    &technology,
+                    &diplomacy,
+                    &nations,
+                    &civilian_units,
+                )
+            },
         );
         let profiles = TARGET_TILE_PROFILES[unit.unit_type()];
         for (slot, profile) in profiles.iter().copied().enumerate() {

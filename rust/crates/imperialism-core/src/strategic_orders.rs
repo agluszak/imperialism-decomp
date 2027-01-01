@@ -71,8 +71,8 @@ pub fn select_army(
     world: &mut World,
 ) -> StrategicSelection {
     let next = change_strategic_selection(selection, StrategicSelection::Army(province), world);
-    world.access(|mut military_units: ResMut<MilitaryUnits>| {
-        apply_army_province_selection(Some(province), &mut military_units)
+    world.access(|provinces: Res<ProvinceEntities>, mut units: ArmyOrders| {
+        apply_army_province_selection(provinces[province], &mut units)
     });
     next
 }
@@ -131,8 +131,8 @@ pub fn finish_army(
     world: &mut World,
 ) -> Result<StrategicCycle, OrderRefused> {
     let province = selection.army().ok_or(OrderRefused)?;
-    world.access(|mut military_units: ResMut<MilitaryUnits>| {
-        set_idle_unit_orders_on_province(province, mode, &mut military_units)
+    world.access(|provinces: Res<ProvinceEntities>, mut units: ArmyOrders| {
+        set_idle_unit_orders_on_province(provinces[province], mode, &mut units)
     });
     Ok(cycle_strategic_selection(selection, world))
 }
@@ -176,6 +176,8 @@ pub fn order_engineer_construction(
 ) -> Result<StrategicCycle, CivilianOrderRejection> {
     world.access(
         |map: Res<MapMgr>,
+         provinces: Res<ProvinceEntities>,
+         forts: Query<&Fortification>,
          technology: Res<TechnologyState>,
          mut nations: ResMut<Nations>,
          mut civilian_units: ResMut<CivilianUnits>| {
@@ -183,6 +185,8 @@ pub fn order_engineer_construction(
                 unit,
                 choice,
                 &map,
+                &provinces,
+                &forts,
                 &technology,
                 &mut nations,
                 &mut civilian_units,
@@ -200,6 +204,8 @@ pub fn order_developer_purchase(
 ) -> Result<StrategicCycle, CivilianOrderRejection> {
     world.access(
         |map: Res<MapMgr>,
+         provinces: Res<ProvinceEntities>,
+         forts: Query<&Fortification>,
          market: Res<TradeMarketState>,
          technology: Res<TechnologyState>,
          diplomacy: Res<DiplomacyState>,
@@ -209,6 +215,8 @@ pub fn order_developer_purchase(
                 unit,
                 tile,
                 &map,
+                &provinces,
+                &forts,
                 &market,
                 &technology,
                 &diplomacy,
@@ -228,10 +236,20 @@ pub fn recall_civilian(
 ) -> Result<StrategicSelection, CivilianOrderRejection> {
     world.access(
         |mut map: ResMut<MapMgr>,
+         provinces: Res<ProvinceEntities>,
+         forts: Query<&Fortification>,
          market: Res<TradeMarketState>,
          mut nations: ResMut<Nations>,
          mut civilian_units: ResMut<CivilianUnits>| {
-            cancel_civilian_work_order(unit, &mut map, &market, &mut nations, &mut civilian_units)
+            cancel_civilian_work_order(
+                unit,
+                &mut map,
+                &provinces,
+                &forts,
+                &market,
+                &mut nations,
+                &mut civilian_units,
+            )
         },
     )?;
     Ok(change_strategic_selection(
@@ -259,8 +277,11 @@ pub fn recall_fleet(
 /// Wake every army. An idle map moves on to the first one.
 pub fn wake_armies(selection: StrategicSelection, world: &mut World) -> Option<StrategicCycle> {
     world.access(
-        |turn: Res<TurnState>, nations: Res<Nations>, mut military_units: ResMut<MilitaryUnits>| {
-            clear_nation_army_action_modes(turn.active_nation, &nations, &mut military_units)
+        |turn: Res<TurnState>,
+         provinces: Res<ProvinceEntities>,
+         nations: Res<Nations>,
+         mut units: ArmyOrders| {
+            clear_nation_army_action_modes(turn.active_nation, &provinces, &nations, &mut units)
         },
     );
     (!selection.has_target()).then(|| cycle_strategic_selection(selection, world))

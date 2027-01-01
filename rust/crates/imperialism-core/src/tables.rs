@@ -210,6 +210,10 @@ impl<T> ProvinceTable<T> {
     pub fn as_array(&self) -> &[T; PROVINCE_COUNT] {
         &self.0
     }
+
+    pub fn map<U>(self, function: impl FnMut(T) -> U) -> ProvinceTable<U> {
+        ProvinceTable(Box::new(self.0.map(function)))
+    }
 }
 
 impl<T: Default> Default for ProvinceTable<T> {

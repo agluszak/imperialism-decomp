@@ -458,12 +458,15 @@ mod tests {
         world.access(
             |turn: Res<TurnState>,
              map: Res<MapMgr>,
+             provinces: Res<ProvinceEntities>,
+             owners: ProvinceOwners,
              ocean: Res<Ocean>,
              diplomacy: Res<DiplomacyState>,
              forces: Query<FocusedFleet, With<TaskForceId>>,
              ships: Query<(&ShipType, &JoinsOrder)>| {
                 navy_map_action(
-                    tile, focus, &turn, &map, &ocean, &diplomacy, &forces, &ships,
+                    tile, focus, &turn, &map, &provinces, &owners, &ocean, &diplomacy, &forces,
+                    &ships,
                 )
             },
         )
@@ -841,7 +844,10 @@ mod tests {
         let mut map = world.resource_mut::<MapMgr>();
         map[tile].owner_nation = Some(TileOwnerTag::from_ocean_zone(ZONE));
         map[tile].action = TileAction::try_from_retail(9);
-        map.provinces[target].name = "Haven".to_string();
+        let haven = world.resource::<ProvinceEntities>()[target];
+        world
+            .entity_mut(haven)
+            .insert(ProvinceName("Haven".to_owned()));
         let newest = create_task_force(ZONE, nation, second, world);
         for (force, province) in [(force, target), (newest, ProvinceId::new(1))] {
             world

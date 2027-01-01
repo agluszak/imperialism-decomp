@@ -255,7 +255,7 @@ pub(crate) fn apply_peace_relationship(
     rng: &mut RngState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut Armies,
     civilian_units: &mut CivilianUnits,
     pending: &mut PendingWorkState,
 ) {
@@ -285,7 +285,7 @@ pub(crate) fn apply_peace_relationship(
             rng,
             diplomacy,
             nations,
-            military_units,
+            units,
             civilian_units,
             pending,
         );

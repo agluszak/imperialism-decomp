@@ -60,19 +60,22 @@ screen tree.
 ## State and rendering
 
 The game in progress is a set of core resources, such as `Nations`, `MapMgr` and
-`TurnState`, and of entities that core system parameters such as `Navy` read. Do
-not mirror gameplay into UI components. Camera, selection, window positions and other presentation
-state have a distinct screen-local resource/component owner. Hover, press,
-focus and slider state belong to the widget.
+`TurnState`, and of entities with core components, such as ships, military units and
+provinces. Do not mirror gameplay into UI components. Camera, selection, window
+positions and other presentation state have a distinct screen-local
+resource/component owner. Hover, press, focus and slider state belong to the widget.
 
-Systems and handlers take the parts of the game they use, and no others. A view
-redraws when a part it reads changes: name them in `game_or_view_changed`. Kinds of
-game object have a marker there, such as `Fleet`.
-An input handler that issues an order takes the resources that the core operation
-writes as `ResMut`. Taking one mutably counts as a change, so only a handler that
-may write should do it, and a system that builds or binds a view never does. If
-entry to a screen must first change the game, do it in a separate system ordered
-before them, as Trade, Diplomacy and the battle reports do.
+Systems and handlers take the resources and component queries they use, and no
+others. A view redraws when what it shows changes: name the resources in
+`game_or_view_changed`, and give Bevy's own `Changed` filters and removal
+conditions for the components.
+
+An input handler triggers the command event for an order, such as `RenameUnit`, and
+does not write the game itself. Commands that the core still offers as functions take
+the resources they write as `ResMut`. Taking one mutably counts as a change, so only a
+handler that may write should do it, and a system that builds or binds a view never
+does. If entry to a screen must first change the game, do it in a separate system
+ordered before them, as Trade, Diplomacy and the battle reports do.
 
 An order that can reach any part of the game takes `&mut World`. Queue it from
 the handler and show the outcome in a system that runs right after it. For the

@@ -140,8 +140,10 @@ pub fn create_random_game(
     );
     finish_province_links(&mut world);
 
+    let mut provinces = new_provinces(&world);
     generate_province_names(
-        &mut world.provinces,
+        &world,
+        &mut provinces,
         tag,
         runtime_seed,
         localized_names,
@@ -150,6 +152,7 @@ pub fn create_random_game(
     generate_zone_display_names(
         &mut ocean.zones,
         &world,
+        &provinces,
         tag,
         runtime_seed,
         localized_names,
@@ -160,6 +163,7 @@ pub fn create_random_game(
 
     let mut state = start_game(
         world,
+        provinces,
         ocean,
         nations,
         technology,
@@ -184,6 +188,7 @@ pub fn create_random_game(
 /// Builds the retail scenario-start boundary on the fixed map, then executes `sN.scn`.
 pub fn create_scenario_game(
     mut world: MapMgr,
+    provinces: ProvinceRecords,
     scenario: ScenarioMapId,
     instructions: &[ScenarioInstruction],
     human_nation: MajorNationId,
@@ -227,6 +232,7 @@ pub fn create_scenario_game(
     initialize_minor_trade_state(&world, &mut nations);
     let mut state = start_game(
         world,
+        provinces,
         ocean,
         nations,
         TechnologyState::for_random_start(runtime_seed),
@@ -250,8 +256,10 @@ pub fn create_scenario_game(
         .chain(MinorNationId::all().map(MinorNationId::nation))
     {
         if let Some(home) = state.nations.home_tile(nation) {
+            let province = state.map[home].province;
             ensure_port_zone_for_tile(
                 home,
+                province.map_or("", |id| &state.provinces[id].name),
                 &mut state.map,
                 &mut state.ocean,
                 &mut state.rng,
@@ -271,6 +279,7 @@ pub fn create_scenario_game(
 /// a live ocean. Diplomacy consumes the CRT stream after any home selections.
 fn start_game(
     map: MapMgr,
+    provinces: ProvinceRecords,
     ocean: Ocean,
     mut nations: Nations,
     technology: TechnologyState,
@@ -303,6 +312,7 @@ fn start_game(
         },
         unit_ids: UnitIdAllocator::default(),
         map,
+        provinces,
         ocean,
         rng,
         market: TradeMarketState::default(),

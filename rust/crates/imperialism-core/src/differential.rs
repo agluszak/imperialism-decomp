@@ -11,16 +11,19 @@ use crate::components::{Experience, Owner, Strength};
 use crate::diplomacy_phase::scores::{
     army_ratio_with_secondary, navy_ratio_with_secondary, peace_threat,
 };
-use crate::military_cleanup::NationOrderPriorityMetrics as Metrics;
+use crate::military_cleanup::{NationOrderPriorityMetrics as Metrics, StaffedMission};
+use crate::missions::ReviewedMissions;
 use crate::navy_orders::player::coastal_tile_score;
 use crate::navy_orders::zone_hop_distances_from;
-use crate::tactical_battle::{army_battle_differential_snapshot, start_army_battle};
+use crate::tactical_battle::{DeployedUnits, army_battle_differential_snapshot, start_army_battle};
 use crate::{
     ArmyAction, ArmyActionRejection, CombatMovesContinuation, DiplomacyState, FightingShips,
-    FleetMembers, FleetRoster, GameSnapshot, JoinsOrder, MajorNationId, MapMgr, MilitaryUnitId,
-    MilitaryUnits, Missions, Nations, Ocean, OceanZoneId, ProvinceId, RngState, SeaZone, ShipId,
-    ShipType, TacticalHex, TaskForceId, TechnologyState, TradeMarketState, TurnState,
+    FightingUnits, FleetMembers, FleetRoster, GameSnapshot, JoinsOrder, MajorNationId, MapMgr,
+    MilitaryUnitId, MissionObjective, MissionRoster, Nations, Ocean, OceanZoneId, ProvinceId,
+    RngState, SeaZone, ShipId, ShipType, TacticalHex, TaskForceId, TechnologyState,
+    TradeMarketState, TurnState,
 };
+use crate::{CityScore, Fortification, ProvinceEntities, ProvinceOwners, TurnContinuation};
 use bevy_ecs::prelude::{Query, Res, ResMut};
 use serde::{Deserialize, Serialize};
 
@@ -48,59 +51,71 @@ pub fn diplomacy_ally_scores(
     (
         state.read(
             |map: Res<MapMgr>,
+             provinces: Res<ProvinceEntities>,
+             owners: ProvinceOwners,
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
-             military_units: Res<MilitaryUnits>,
+             units: FightingUnits,
              navy: FightingShips| {
                 army_ratio_with_secondary(
                     nation,
                     target.nation(),
                     secondary,
                     &map,
+                    &provinces,
+                    &owners,
                     &technology,
                     &diplomacy,
                     &nations,
-                    &military_units,
+                    &units,
                     &navy,
                 )
             },
         ),
         state.read(
             |map: Res<MapMgr>,
+             provinces: Res<ProvinceEntities>,
+             owners: ProvinceOwners,
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
-             military_units: Res<MilitaryUnits>,
+             units: FightingUnits,
              navy: FightingShips| {
                 navy_ratio_with_secondary(
                     nation,
                     target.nation(),
                     secondary,
                     &map,
+                    &provinces,
+                    &owners,
                     &technology,
                     &diplomacy,
                     &nations,
-                    &military_units,
+                    &units,
                     &navy,
                 )
             },
         ),
         state.read(
             |map: Res<MapMgr>,
+             provinces: Res<ProvinceEntities>,
+             owners: ProvinceOwners,
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
-             military_units: Res<MilitaryUnits>,
+             units: FightingUnits,
              navy: FightingShips| {
                 peace_threat(
                     nation,
                     target,
                     &map,
+                    &provinces,
+                    &owners,
                     &technology,
                     &diplomacy,
                     &nations,
-                    &military_units,
+                    &units,
                     &navy,
                 )
             },
@@ -155,14 +170,27 @@ pub fn combat_moves(
         None => state.run(do_combat_moves),
     }?;
     enter_land_battle(next, &mut state.continuation);
-    start_army_battle(
-        false,
-        &state.turn,
-        &state.map,
-        &mut state.rng,
-        &state.nations,
-        &state.military_units,
-        &mut state.continuation,
+    state.access(
+        |turn: Res<TurnState>,
+         map: Res<MapMgr>,
+         provinces: Res<ProvinceEntities>,
+         forts: Query<&Fortification>,
+         mut rng: ResMut<RngState>,
+         nations: Res<Nations>,
+         units: DeployedUnits,
+         mut continuation: ResMut<TurnContinuation>| {
+            start_army_battle(
+                false,
+                &turn,
+                &map,
+                &provinces,
+                &forts,
+                &mut rng,
+                &nations,
+                &units,
+                &mut continuation,
+            );
+        },
     );
     Some(take_land_battle_continuation(&mut state.continuation))
 }
@@ -275,22 +303,30 @@ pub fn reassess_control_sea_missions(state: &mut GameSnapshot) {
     state.access(
         |turn: Res<TurnState>,
          map: Res<MapMgr>,
+         provinces: Res<ProvinceEntities>,
+         owners: ProvinceOwners,
+         forts: Query<&Fortification>,
+         scores: Query<&CityScore>,
          ocean: Res<Ocean>,
          technology: Res<TechnologyState>,
          diplomacy: Res<DiplomacyState>,
          nations: Res<Nations>,
-         military_units: Res<MilitaryUnits>,
+         units: FightingUnits,
          navy: FightingShips,
-         roster: Res<FleetRoster>,
-         mut missions: ResMut<Missions>| {
+         roster: Res<MissionRoster>,
+         mut missions: ReviewedMissions| {
             crate::military_cleanup::reassess_control_sea_missions(
                 &turn,
                 &map,
+                &provinces,
+                &owners,
+                &forts,
+                &scores,
                 &ocean,
                 &technology,
                 &diplomacy,
                 &nations,
-                &military_units,
+                &units,
                 &navy,
                 &roster,
                 &mut missions,
@@ -330,20 +366,24 @@ impl From<&Metrics> for NationOrderPriorityMetrics {
 pub fn recompute_nation_order_priority_metrics(state: &GameSnapshot) -> NationOrderPriorityMetrics {
     NationOrderPriorityMetrics::from(&state.read(
         |map: Res<MapMgr>,
+         provinces: Res<ProvinceEntities>,
+         owners: ProvinceOwners,
          ocean: Res<Ocean>,
          technology: Res<TechnologyState>,
          diplomacy: Res<DiplomacyState>,
          nations: Res<Nations>,
-         military_units: Res<MilitaryUnits>,
+         units: FightingUnits,
          navy: FightingShips,
-         missions: Res<Missions>| {
+         missions: Query<(&Owner, &MissionObjective)>| {
             crate::military_cleanup::recompute_nation_order_priority_metrics(
                 &map,
+                &provinces,
+                &owners,
                 &ocean,
                 &technology,
                 &diplomacy,
                 &nations,
-                &military_units,
+                &units,
                 &navy,
                 &missions,
             )
@@ -365,21 +405,23 @@ pub fn plan_ai_military_development(
         .interior_civilian
         .average_development_order_allocation = average_allocation;
     state.access(
-        |ocean: Res<Ocean>,
+        |provinces: Res<ProvinceEntities>,
+         ocean: Res<Ocean>,
          market: Res<TradeMarketState>,
          technology: Res<TechnologyState>,
          mut nations: ResMut<Nations>,
-         military_units: Res<MilitaryUnits>,
+         units: FightingUnits,
          navy: FightingShips,
-         roster: Res<FleetRoster>,
-         missions: Res<Missions>| {
+         roster: Res<MissionRoster>,
+         missions: Query<StaffedMission>| {
             crate::military_cleanup::plan_ai_military_development(
                 nation,
+                &provinces,
                 &ocean,
                 &market,
                 &technology,
                 &mut nations,
-                &military_units,
+                &units,
                 &navy,
                 &roster,
                 &missions,

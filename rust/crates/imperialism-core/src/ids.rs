@@ -2,7 +2,8 @@ use bevy_ecs::prelude::Component;
 use serde::{Deserialize, Serialize};
 
 macro_rules! bounded_id {
-    ($name:ident, $inner:ty, $count:expr, $label:literal) => {
+    ($(#[$meta:meta])* $name:ident, $inner:ty, $count:expr, $label:literal) => {
+        $(#[$meta])*
         #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
         #[serde(transparent)]
         pub struct $name($inner);
@@ -52,7 +53,13 @@ macro_rules! bounded_id {
 bounded_id!(NationId, u8, 23, "nation ID");
 bounded_id!(MajorNationId, u8, 7, "major-nation ID");
 bounded_id!(TileId, u16, 6_480, "strategic tile ID");
-bounded_id!(ProvinceId, u16, 0x180, "province ID");
+bounded_id!(
+    #[derive(Component)]
+    ProvinceId,
+    u16,
+    0x180,
+    "province ID"
+);
 
 impl MajorNationId {
     pub const fn from_nation(nation: NationId) -> Option<Self> {
@@ -171,7 +178,9 @@ impl TileOwnerTag {
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(
+    Clone, Component, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
+)]
 #[serde(transparent)]
 pub struct MilitaryUnitId(i32);
 
@@ -260,6 +269,8 @@ impl TaskForceId {
 pub struct AdmiralId(pub(crate) u32);
 
 /// Stable identity of a mission object.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(
+    Clone, Component, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
+)]
 #[serde(transparent)]
 pub struct MissionId(pub(crate) u32);

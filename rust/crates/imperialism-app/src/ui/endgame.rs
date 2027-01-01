@@ -108,7 +108,7 @@ fn record_victory(
     turn: Res<TurnState>,
     diplomacy: Res<DiplomacyState>,
     nations: Res<Nations>,
-    military_units: Res<MilitaryUnits>,
+    units: FightingUnits,
     navy: FightingShips,
     retail: Res<RetailAssetsResource>,
     save_dir: Res<SaveDirectory>,
@@ -121,7 +121,7 @@ fn record_victory(
     let path = save_dir.scores_path(retail.assets().root());
     if let Err(error) = persist_high_score(
         &path,
-        generate_game_score(nation, &turn, &diplomacy, &nations, &military_units, &navy).total,
+        generate_game_score(nation, &turn, &diplomacy, &nations, &units, &navy).total,
         name,
     ) {
         warn!("could not save high score in {}: {error}", path.display());
@@ -186,7 +186,7 @@ fn bind_game_score(
     turn: Res<TurnState>,
     diplomacy: Res<DiplomacyState>,
     nations: Res<Nations>,
-    military_units: Res<MilitaryUnits>,
+    units: FightingUnits,
     navy: FightingShips,
     assets: RetailTextAssets,
 ) {
@@ -217,8 +217,7 @@ fn bind_game_score(
         24,
     );
     set_text(scene.ptfr, assets.get_string(0x2761, 1), 14);
-    let rows =
-        generate_game_score(nation, &turn, &diplomacy, &nations, &military_units, &navy).rows();
+    let rows = generate_game_score(nation, &turn, &diplomacy, &nations, &units, &navy).rows();
     for (index, ((label_control, value_control), value)) in [
         (scene.scra, scene.numa),
         (scene.scrb, scene.numb),

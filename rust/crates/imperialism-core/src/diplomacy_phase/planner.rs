@@ -13,13 +13,15 @@ pub(super) fn set_ai_diplomacy_policies(
     nation: MajorNationId,
     turn: &TurnState,
     map: &mut MapMgr,
+    provinces: &ProvinceEntities,
+    owners: &ProvinceOwners,
     ocean: &Ocean,
     rng: &mut RngState,
     market: &TradeMarketState,
     technology: &TechnologyState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut Armies,
     civilian_units: &mut CivilianUnits,
     navy: &FightingShips,
     pending: &mut PendingWorkState,
@@ -36,7 +38,7 @@ pub(super) fn set_ai_diplomacy_policies(
         market,
         diplomacy,
         nations,
-        military_units,
+        units,
         civilian_units,
         pending,
     );
@@ -44,12 +46,14 @@ pub(super) fn set_ai_diplomacy_policies(
         nation,
         turn,
         map,
+        provinces,
+        owners,
         ocean,
         rng,
         technology,
         diplomacy,
         nations,
-        military_units,
+        units,
         civilian_units,
         navy,
         pending,
@@ -63,7 +67,7 @@ pub(super) fn set_ai_diplomacy_policies(
         rng,
         diplomacy,
         nations,
-        military_units,
+        units,
         civilian_units,
         pending,
     );
@@ -102,7 +106,7 @@ pub(super) fn set_empire_policies(
     market: &TradeMarketState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut Armies,
     civilian_units: &mut CivilianUnits,
     pending: &mut PendingWorkState,
 ) {
@@ -152,7 +156,7 @@ pub(super) fn set_empire_policies(
                         rng,
                         diplomacy,
                         nations,
-                        military_units,
+                        units,
                         civilian_units,
                         pending,
                     );
@@ -187,12 +191,14 @@ pub(super) fn do_propose_treaties(
     nation: MajorNationId,
     turn: &TurnState,
     map: &mut MapMgr,
+    provinces: &ProvinceEntities,
+    owners: &ProvinceOwners,
     ocean: &Ocean,
     rng: &mut RngState,
     technology: &TechnologyState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut Armies,
     civilian_units: &mut CivilianUnits,
     navy_state: &FightingShips,
     pending: &mut PendingWorkState,
@@ -213,7 +219,7 @@ pub(super) fn do_propose_treaties(
                     rng,
                     diplomacy,
                     nations,
-                    military_units,
+                    units,
                     civilian_units,
                     pending,
                 );
@@ -229,7 +235,7 @@ pub(super) fn do_propose_treaties(
                 rng,
                 diplomacy,
                 nations,
-                military_units,
+                units,
                 civilian_units,
                 pending,
             );
@@ -241,11 +247,13 @@ pub(super) fn do_propose_treaties(
             nation,
             turn,
             map,
+            provinces,
+            owners,
             ocean,
             technology,
             diplomacy,
             nations,
-            military_units,
+            &units.as_readonly(),
             navy_state,
             pending,
         );
@@ -255,12 +263,12 @@ pub(super) fn do_propose_treaties(
         return;
     }
 
-    let army = at_least_one(military_power(nation, nations, military_units));
+    let army = at_least_one(military_power(nation, nations, &units.as_readonly()));
     let navy = at_least_one(naval_force(
         nation,
         technology,
         nations,
-        military_units,
+        &units.as_readonly(),
         navy_state,
     ));
     let (allied_army, allied_navy) = allied_forces(
@@ -268,7 +276,7 @@ pub(super) fn do_propose_treaties(
         technology,
         diplomacy,
         nations,
-        military_units,
+        &units.as_readonly(),
         navy_state,
     );
     let mut stronger = false;
@@ -276,11 +284,23 @@ pub(super) fn do_propose_treaties(
         if target == nation || !event_eligible(target.nation(), nations) {
             continue;
         }
-        let ratio = if are_nations_border_linked(nation.nation(), target.nation(), map, nations) {
-            military_power(target, nations, military_units) / (army + allied_army * 0.25)
+        let ratio = if are_nations_border_linked(
+            nation.nation(),
+            target.nation(),
+            map,
+            provinces,
+            owners,
+            nations,
+        ) {
+            military_power(target, nations, &units.as_readonly()) / (army + allied_army * 0.25)
         } else {
-            naval_force(target, technology, nations, military_units, navy_state)
-                / (navy + allied_navy * 0.25)
+            naval_force(
+                target,
+                technology,
+                nations,
+                &units.as_readonly(),
+                navy_state,
+            ) / (navy + allied_navy * 0.25)
         };
         if seek_alliance_number(nation, nations) < ratio {
             stronger = true;
@@ -302,7 +322,7 @@ pub(super) fn do_propose_treaties(
                 rng,
                 diplomacy,
                 nations,
-                military_units,
+                units,
                 civilian_units,
                 pending,
             );
@@ -321,10 +341,12 @@ pub(super) fn do_propose_treaties(
                 nation,
                 target,
                 map,
+                provinces,
+                owners,
                 technology,
                 diplomacy,
                 nations,
-                military_units,
+                &units.as_readonly(),
                 navy_state,
             )
         {
@@ -338,7 +360,7 @@ pub(super) fn do_propose_treaties(
                 rng,
                 diplomacy,
                 nations,
-                military_units,
+                units,
                 civilian_units,
                 pending,
             );
@@ -350,10 +372,12 @@ pub(super) fn do_propose_treaties(
                 target,
                 turn,
                 map,
+                provinces,
+                owners,
                 technology,
                 diplomacy,
                 nations,
-                military_units,
+                &units.as_readonly(),
                 navy_state,
             )
         {
@@ -375,7 +399,7 @@ pub(super) fn do_propose_treaties(
                 rng,
                 diplomacy,
                 nations,
-                military_units,
+                units,
                 civilian_units,
                 pending,
             );
@@ -410,7 +434,7 @@ pub(super) fn do_development_grants(
     rng: &mut RngState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut Armies,
     civilian_units: &mut CivilianUnits,
     pending: &mut PendingWorkState,
 ) {
@@ -496,7 +520,7 @@ pub(super) fn do_development_grants(
                     rng,
                     diplomacy,
                     nations,
-                    military_units,
+                    units,
                     civilian_units,
                     pending,
                 );
@@ -510,11 +534,13 @@ pub(super) fn do_select_enemy(
     nation: MajorNationId,
     turn: &TurnState,
     map: &MapMgr,
+    provinces: &ProvinceEntities,
+    owners: &ProvinceOwners,
     ocean: &Ocean,
     technology: &TechnologyState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &MilitaryUnits,
+    units: &FightingUnits,
     navy: &FightingShips,
     pending: &mut PendingWorkState,
 ) {
@@ -525,15 +551,8 @@ pub(super) fn do_select_enemy(
         if target != nation
             && event_eligible(target.nation(), nations)
             && deserves_to_be_enemy(
-                nation,
-                target,
-                turn,
-                map,
-                technology,
-                diplomacy,
-                nations,
-                military_units,
-                navy,
+                nation, target, turn, map, provinces, owners, technology, diplomacy, nations,
+                units, navy,
             )
         {
             set_enemy(
@@ -560,7 +579,7 @@ pub(crate) fn post_policy(
     rng: &mut RngState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut Armies,
     civilian_units: &mut CivilianUnits,
     pending: &mut PendingWorkState,
 ) {
@@ -575,7 +594,7 @@ pub(crate) fn post_policy(
             rng,
             diplomacy,
             nations,
-            military_units,
+            units,
             civilian_units,
             pending,
         );
@@ -590,7 +609,7 @@ pub(crate) fn post_policy(
                 rng,
                 diplomacy,
                 nations,
-                military_units,
+                units,
                 civilian_units,
                 pending,
             );
@@ -608,7 +627,7 @@ pub(crate) fn post_policy(
                 rng,
                 diplomacy,
                 nations,
-                military_units,
+                units,
                 civilian_units,
                 pending,
             );

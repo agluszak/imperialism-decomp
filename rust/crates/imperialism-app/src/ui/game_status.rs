@@ -13,7 +13,7 @@ use bevy::ui::InteractionDisabled;
 #[cfg(test)]
 use bevy::ui_widgets::Activate;
 use imperialism_core::{
-    DiplomacyState, FightingShips, MajorNationTable, MilitaryUnits, Nations, StatusMetric,
+    DiplomacyState, FightingShips, FightingUnits, MajorNationTable, Nations, StatusMetric,
     TurnState, status_chart,
 };
 use imperialism_formats::{PictureId, RetailTextStylePreset, SoundId};
@@ -51,7 +51,7 @@ fn bind(
     mut assets: RetailUiAssets,
     diplomacy: Res<DiplomacyState>,
     nations: Res<Nations>,
-    military_units: Res<MilitaryUnits>,
+    units: FightingUnits,
     navy: FightingShips,
     mut images: Query<&mut ImageNode>,
 ) {
@@ -113,7 +113,7 @@ fn bind(
         foreground,
         &diplomacy,
         &nations,
-        &military_units,
+        &units,
         &navy,
     );
     commands.entity(root).insert(StatusChart {
@@ -130,7 +130,7 @@ fn spawn_rows(
     foreground: TextColor,
     diplomacy: &DiplomacyState,
     nations: &Nations,
-    military_units: &MilitaryUnits,
+    units: &FightingUnits,
     navy: &FightingShips,
 ) -> MajorNationTable<Option<StatusRow>> {
     let mut rows = MajorNationTable::default();
@@ -141,7 +141,7 @@ fn spawn_rows(
         StatusMetric::CouncilProjection,
         diplomacy,
         nations,
-        military_units,
+        units,
         navy,
     )
     .into_iter()
@@ -213,7 +213,7 @@ fn select_tab(
     mut nodes: Query<&mut Node>,
     diplomacy: Res<DiplomacyState>,
     nations: Res<Nations>,
-    military_units: Res<MilitaryUnits>,
+    units: FightingUnits,
     navy: FightingShips,
     mut audio: RetailAudioAssets,
     mut commands: Commands,
@@ -226,7 +226,7 @@ fn select_tab(
     chart.selected = activate.entity;
     images.get_mut(chart.selected).unwrap().color = Color::WHITE;
     texts.get_mut(chart.title).unwrap().0.clone_from(&caption.0);
-    for (rank, (id, value)) in status_chart(tab.0, &diplomacy, &nations, &military_units, &navy)
+    for (rank, (id, value)) in status_chart(tab.0, &diplomacy, &nations, &units, &navy)
         .into_iter()
         .enumerate()
     {
@@ -308,9 +308,9 @@ mod tests {
             let ranked = game.read(
                 |diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
-                 military_units: Res<MilitaryUnits>,
+                 units: FightingUnits,
                  navy: FightingShips| {
-                    status_chart(metric, &diplomacy, &nations, &military_units, &navy)
+                    status_chart(metric, &diplomacy, &nations, &units, &navy)
                 },
             );
             assert_eq!(labels.len(), ranked.len() + 1);

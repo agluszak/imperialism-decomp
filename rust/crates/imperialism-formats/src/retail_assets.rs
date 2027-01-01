@@ -1,14 +1,14 @@
 mod language;
+use imperialism_core::{
+    GameData, MajorNationId, MapMgr, NEWS_TEMPLATE_COUNT, NationId, NationTable, ProvinceRecords,
+    RandomGameNames, ScenarioInstruction, ScenarioMapId,
+};
 pub use language::LanguageTable;
 
 use crate::color::DibPalette;
 use crate::media::{MovieId, MusicTrack, SoundId};
 use crate::retail_resources::*;
 use crate::{PictureId, RetailCursor, RetailFontFace, ScenarioInfo, StringGroup, StringResourceId};
-use imperialism_core::{
-    GameData, MajorNationId, MapMgr, NEWS_TEMPLATE_COUNT, NationId, NationTable, RandomGameNames,
-    ScenarioInstruction, ScenarioMapId,
-};
 use pelite::pe32::{Pe, PeFile};
 use pelite::resources::{FindError, Name};
 use std::borrow::Cow;
@@ -214,7 +214,10 @@ impl RetailAssets {
     }
 
     /// Decodes the fixed retail strategic map for one scenario.
-    pub fn scenario_map(&self, scenario: ScenarioMapId) -> Result<MapMgr, RetailAssetError> {
+    pub fn scenario_map(
+        &self,
+        scenario: ScenarioMapId,
+    ) -> Result<(MapMgr, ProvinceRecords), RetailAssetError> {
         let relative = format!("Scenario/s{}.map", scenario.index());
         let path = installed_path(&self.root, &relative);
         let bytes = fs::read(&path).map_err(|source| RetailAssetError::Io {

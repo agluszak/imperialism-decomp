@@ -95,7 +95,7 @@ pub fn city_advice(
     turn: &TurnState,
     technology: &TechnologyState,
     nations: &Nations,
-    military_units: &MilitaryUnits,
+    units: &FightingUnits,
     navy: &FightingShips,
 ) -> Option<TurnAdvice> {
     use CityGap::*;
@@ -120,7 +120,7 @@ pub fn city_advice(
         let orders = &major.city.production_orders;
         i32::from(match gap {
             Transport => major.economy.capacities.transport,
-            Army => return army_unit_power(id.nation(), military_units),
+            Army => return army_unit_power(id.nation(), units),
             Textiles => orders[CityFacilitySlot::TextileMill],
             MerchantFleet => major.economy.capacities.trade_offer,
             Navy => return navy_arms(id.nation(), navy),
@@ -169,6 +169,8 @@ pub(crate) fn choose_newspaper_advice(
     alerts: bool,
     turn: &TurnState,
     map: &MapMgr,
+    provinces: &ProvinceEntities,
+    owners: &ProvinceOwners,
     ocean: &Ocean,
     rng: &mut RngState,
     technology: &TechnologyState,
@@ -179,7 +181,7 @@ pub(crate) fn choose_newspaper_advice(
 ) -> Vec<TurnAdvice> {
     if alerts && turn.turn_cooldown_defer_counter < 1 {
         check_other_turn_start_warnings(
-            turn, map, ocean, rng, technology, diplomacy, nations, navy, pending,
+            turn, map, provinces, owners, ocean, rng, technology, diplomacy, nations, navy, pending,
         )
     } else {
         Vec::new()
@@ -197,6 +199,8 @@ pub fn newspaper_advice(continuation: &TurnContinuation) -> &[TurnAdvice] {
 fn check_other_turn_start_warnings(
     turn: &TurnState,
     map: &MapMgr,
+    provinces: &ProvinceEntities,
+    owners: &ProvinceOwners,
     ocean: &Ocean,
     rng: &mut RngState,
     technology: &TechnologyState,
@@ -216,7 +220,17 @@ fn check_other_turn_start_warnings(
     }
     // The two military reports don't count against the technology reminder.
     let mut count = messages.len();
-    wartime_advice(player, &mut messages, map, ocean, diplomacy, nations, navy);
+    wartime_advice(
+        player,
+        &mut messages,
+        map,
+        provinces,
+        owners,
+        ocean,
+        diplomacy,
+        nations,
+        navy,
+    );
     let city = nations.city(player);
     if city.food_substitution_count != 0 && city.starvation_population_loss == 0 {
         messages.push(TurnAdvice::FoodSubstitution);
@@ -266,6 +280,8 @@ fn wartime_advice(
     player: MajorNationId,
     messages: &mut Vec<TurnAdvice>,
     map: &MapMgr,
+    provinces: &ProvinceEntities,
+    owners: &ProvinceOwners,
     ocean: &Ocean,
     diplomacy: &DiplomacyState,
     nations: &Nations,
@@ -284,7 +300,7 @@ fn wartime_advice(
     let mut zones = Vec::new();
     for ordinal in (0..ocean.zones.len()).rev() {
         let zone = OceanZoneId::new(ordinal as u16);
-        if zone_has_secondary_neighbor_owner(zone, nation, map, ocean) {
+        if zone_has_secondary_neighbor_owner(zone, nation, provinces, owners, ocean) {
             let ships = zone_nation_key_mask(zone, navy);
             if ships & enemies != 0 && ships & (1 << player.get()) == 0 {
                 zones.push(zone);

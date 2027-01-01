@@ -1,6 +1,7 @@
 //! Battle setup, legal deployment zones and the retail placement and initiative order.
 
 use super::*;
+use std::collections::HashMap;
 
 const TACTICAL_TERRAIN: [&str; 4] = [
     concat!(
@@ -41,16 +42,18 @@ impl Battle {
     pub(super) fn init(
         turn: &TurnState,
         map: &MapMgr,
+        provinces: &ProvinceEntities,
+        forts: &Query<&Fortification>,
         rng: &mut RngState,
         nations: &Nations,
-        military_units: &MilitaryUnits,
+        units: &DeployedUnits,
         continuation_state: &TurnContinuation,
     ) -> Self {
         let TurnContinuation::LandBattle(continuation) = continuation_state else {
             panic!("army battle requires a pending land battle");
         };
         let battle = &continuation.battle;
-        let fort_level = map.provinces[battle.province].fort_level();
+        let fort_level = provinces.read(battle.province, forts).0;
         let composition = classify_city_gate_terrain(battle.province, map);
 
         let empty_side = |nation: NationId, retreat_toward_north: bool| Side {
@@ -103,6 +106,12 @@ impl Battle {
             events: Vec::new(),
         };
 
+        let units: HashMap<_, _> = units
+            .iter()
+            .map(|(&id, &kind, &strength, &experience, &order)| {
+                (id, (kind, strength, experience, order))
+            })
+            .collect();
         // The attackers are inserted first, so initiative rolls and the initial action
         // order both follow source stack order. Missing units consume no roll.
         for (side, ids) in [
@@ -110,7 +119,7 @@ impl Battle {
             (BattleSide::Defender, &battle.defender_units),
         ] {
             for &source in ids {
-                if let Some(unit) = military_units.get(&source) {
+                if let Some(&unit) = units.get(&source) {
                     let initiative_roll = rng.next_crt_rand() as i16;
                     this.push_unit(unit, source, side, initiative_roll);
                 }
@@ -130,12 +139,16 @@ impl Battle {
 
     fn push_unit(
         &mut self,
-        unit: &MilitaryUnitState,
+        (unit_type, strength, experience, order): (
+            MilitaryUnitKind,
+            Strength,
+            Experience,
+            MilitaryOrder,
+        ),
         source: MilitaryUnitId,
         side: BattleSide,
         initiative_roll: i16,
     ) {
-        let unit_type = unit.unit_type;
         let idx = self.units.len();
         self.units.push(TacUnit {
             source,
@@ -145,11 +158,11 @@ impl Battle {
             state: TacticalUnitState::Ready,
             action_points: BASE_ACTION_POINTS[unit_type],
             ai_state: 0,
-            strength: i32::from(unit.strength),
-            morale: i32::from(unit.strength),
-            quality: unit.experience / 100,
+            strength: i32::from(strength.0),
+            morale: i32::from(strength.0),
+            quality: experience.0 / 100,
             sap_target: -1,
-            provides_cover: unit.order.code == MilitaryOrderCode::Sleep
+            provides_cover: order.code == MilitaryOrderCode::Sleep
                 && AI_CLASS[unit_type] == TacticalCombatClass::Infantry,
             side,
             initiative_roll,
@@ -462,7 +475,7 @@ impl Battle {
 
 fn classify_city_gate_terrain(province: ProvinceId, map: &MapMgr) -> i32 {
     let city = &map.provinces[province];
-    if let Some(tile) = city.city_tile()
+    if let Some(tile) = city.city_tile
         && map[tile].flags.has_base_transport()
     {
         return 3;

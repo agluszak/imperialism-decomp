@@ -240,7 +240,7 @@ pub(super) fn set_region_tile_subtype_and_refresh_neighbor_flags(
     let Some(province) = world[new_tile].province else {
         return;
     };
-    if let Some(old_tile) = world.provinces[province].replace_city_tile(new_tile) {
+    if let Some(old_tile) = world.provinces[province].city_tile.replace(new_tile) {
         let old_index = usize::from(old_tile.get());
         world[old_tile].flags = TileFlags::empty();
         world[old_tile].edge_resources[0] = Some(ResourceKind::Grain);

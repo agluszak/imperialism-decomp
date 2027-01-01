@@ -2,6 +2,7 @@
 
 use crate::map_geometry::civilian_sea_scan_neighbor;
 use crate::*;
+use bevy_ecs::prelude::Query;
 
 struct TransportNetwork {
     routes: Vec<u8>,
@@ -30,6 +31,8 @@ pub fn rebuild_nation_resource_yields(
     nation: MajorNationId,
     turn: &TurnState,
     map: &MapMgr,
+    provinces: &ProvinceEntities,
+    development: &Query<&Development>,
     diplomacy: &DiplomacyState,
     nations: &mut Nations,
     patrols: &SeaPatrols,
@@ -60,7 +63,7 @@ pub fn rebuild_nation_resource_yields(
             continue;
         }
 
-        collect_land_resources(tile_id, &mut current, map);
+        collect_land_resources(tile_id, &mut current, map, provinces, development);
         if tile.river().is_some() && level == 2 {
             current[ResourceKind::Fish] = current[ResourceKind::Fish].wrapping_add(1);
         }
@@ -135,6 +138,8 @@ pub(crate) fn collect_land_resources(
     tile_id: TileId,
     current: &mut ResourceTable<i16>,
     map: &MapMgr,
+    provinces: &ProvinceEntities,
+    development: &Query<&Development>,
 ) {
     let tile = &map[tile_id];
     for resource in tile.edge_resources.into_iter().flatten() {
@@ -143,11 +148,11 @@ pub(crate) fn collect_land_resources(
     }
 
     if let Some(province) = tile.province
-        && map.provinces[province].city_tile() == Some(tile_id)
+        && map.provinces[province].city_tile == Some(tile_id)
     {
         for resource in ResourceKind::CITY_PRODUCTION {
             current[resource] = current[resource]
-                .wrapping_add(map.provinces[province].resource_development_by_type()[resource]);
+                .wrapping_add(provinces.read(province, development).by_resource[resource]);
         }
     }
 }
@@ -378,6 +383,8 @@ mod tests {
         state.access(
             |turn: Res<TurnState>,
              map: Res<MapMgr>,
+             provinces: Res<ProvinceEntities>,
+             development: Query<&Development>,
              diplomacy: Res<DiplomacyState>,
              mut nations: ResMut<Nations>,
              patrols: SeaPatrols| {
@@ -385,6 +392,8 @@ mod tests {
                     nation,
                     &turn,
                     &map,
+                    &provinces,
+                    &development,
                     &diplomacy,
                     &mut nations,
                     &patrols,
@@ -434,6 +443,8 @@ mod tests {
         game.access(
             |turn: Res<TurnState>,
              map: Res<MapMgr>,
+             provinces: Res<ProvinceEntities>,
+             development: Query<&Development>,
              diplomacy: Res<DiplomacyState>,
              mut nations: ResMut<Nations>,
              patrols: SeaPatrols| {
@@ -441,6 +452,8 @@ mod tests {
                     nation,
                     &turn,
                     &map,
+                    &provinces,
+                    &development,
                     &diplomacy,
                     &mut nations,
                     &patrols,
@@ -475,6 +488,8 @@ mod tests {
         game.access(
             |turn: Res<TurnState>,
              map: Res<MapMgr>,
+             provinces: Res<ProvinceEntities>,
+             development: Query<&Development>,
              diplomacy: Res<DiplomacyState>,
              mut nations: ResMut<Nations>,
              patrols: SeaPatrols| {
@@ -482,6 +497,8 @@ mod tests {
                     nation,
                     &turn,
                     &map,
+                    &provinces,
+                    &development,
                     &diplomacy,
                     &mut nations,
                     &patrols,

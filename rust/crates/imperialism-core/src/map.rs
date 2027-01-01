@@ -26,7 +26,7 @@ pub struct MapMgr {
         deserialize_with = "deserialize_strategic_tiles"
     )]
     pub tiles: Box<[TileState; STRATEGIC_TILE_COUNT]>,
-    pub provinces: ProvinceTable<ProvinceState>,
+    pub provinces: ProvinceTable<ProvinceLand>,
     #[serde(deserialize_with = "deserialize_required_option")]
     pub pending_river_mouth_tile: Option<TileId>,
     /// Retail `g_nNextRegionMarkerId`. Not saved; a freshly loaded process starts at 1.
@@ -94,7 +94,7 @@ impl MapMgr {
     pub fn from_parts(
         topology: MapTopology,
         tiles: impl Into<Box<[TileState]>>,
-        provinces: ProvinceTable<ProvinceState>,
+        provinces: ProvinceTable<ProvinceLand>,
     ) -> Self {
         let tiles = boxed_strategic_tiles(tiles);
         Self {

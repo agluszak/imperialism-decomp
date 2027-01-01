@@ -44,10 +44,15 @@ pub(super) fn bind_army_toolbar(
                 commands,
                 button,
                 move |_: On<ScreenAction>,
-                      mut military_units: ResMut<MilitaryUnits>,
-                      selection: Single<&MapSelection>| {
+                      provinces: Res<ProvinceEntities>,
+                      selection: Single<&MapSelection>,
+                      mut commands: Commands| {
                     if let Some(province) = selection.army() {
-                        adjust_army_availability(province, category, change, &mut military_units);
+                        commands.trigger(AdjustAvailability {
+                            province: provinces[province],
+                            category,
+                            change,
+                        });
                     }
                 },
             );
@@ -97,12 +102,12 @@ impl ArmyToolbarView {
     pub(super) fn render(
         &self,
         widgets: &mut ToolbarWidgets,
-        province: ProvinceId,
+        province: Entity,
         turn: &TurnState,
         technology: &TechnologyState,
-        military_units: &MilitaryUnits,
+        units: &StandingOrders,
     ) {
-        let counts = army_toolbar_counts(province, technology, military_units);
+        let counts = army_toolbar_counts(province, technology, units);
         let capabilities = &technology.selected_capability_slots[turn.active_major_nation()];
         for (category, row) in &self.rows {
             let total = counts.totals[category];

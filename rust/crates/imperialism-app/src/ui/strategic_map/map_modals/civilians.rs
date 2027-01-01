@@ -10,6 +10,8 @@ pub(super) fn bind_civilian_ledger(
     mut assets: RetailUiAssets,
     turn: Res<TurnState>,
     map: Res<MapMgr>,
+    provinces: Res<ProvinceEntities>,
+    names: Query<&ProvinceName>,
     nations: Res<Nations>,
     civilian_units: Res<CivilianUnits>,
 ) {
@@ -25,7 +27,7 @@ pub(super) fn bind_civilian_ledger(
             continue;
         };
         let row = roster.spawn_row_container(&mut commands);
-        let mut location = city_name(tile, &map);
+        let mut location = city_name(tile, &map, &provinces, &names);
         if let Some(country) = map[tile]
             .owner_nation
             .and_then(TileOwnerTag::nation)
@@ -106,6 +108,8 @@ pub(super) fn bind_civilian_report(
     scenes: SceneParts<generated::Mapview3012>,
     assets: RetailTextAssets,
     map: Res<MapMgr>,
+    provinces: Res<ProvinceEntities>,
+    names: Query<&ProvinceName>,
     civilian_units: Res<CivilianUnits>,
 ) {
     let scene = scenes.of(root);
@@ -135,7 +139,14 @@ pub(super) fn bind_civilian_report(
             width: percent(100),
             ..default()
         },
-        Text::new(civilian_report_text(&assets, unit, &map, &civilian_units)),
+        Text::new(civilian_report_text(
+            &assets,
+            unit,
+            &map,
+            &provinces,
+            &names,
+            &civilian_units,
+        )),
         font,
         layout,
         height,
@@ -160,6 +171,8 @@ fn civilian_report_text(
     assets: &crate::RetailAssetsResource,
     unit: CivilianUnitId,
     map: &MapMgr,
+    provinces: &ProvinceEntities,
+    names: &Query<&ProvinceName>,
     civilian_units: &CivilianUnits,
 ) -> String {
     let civilian = civilian_units
@@ -170,7 +183,7 @@ fn civilian_report_text(
         .tile()
         .expect("reported civilian is on the strategic map");
     let kind = assets.string(civilian.unit_type().name_string());
-    let city = city_name(tile, map);
+    let city = city_name(tile, map, provinces, names);
     let mut report = assets.fill_brackets(&assets.get_string(0x2724, 0), &[&kind, &city]);
     report.push('\n');
     let (line, turns) = work_description(assets, civilian, tile, &kind, map);
@@ -249,7 +262,7 @@ mod tests {
         let mut parts = test_support::beginning_of_game_parts();
         let nation = parts.turn.active_nation;
         let tile = ProvinceId::all()
-            .find_map(|p| parts.map.provinces[p].city_tile())
+            .find_map(|p| parts.map.provinces[p].city_tile)
             .unwrap();
         parts.map[tile].edge_resources = [None, None];
         let id = CivilianUnitId::from_serialized(1);
@@ -304,7 +317,7 @@ mod tests {
         let major = MajorNationId::from_nation(nation).unwrap();
         let treasury = parts.nations.major(major).common.treasury;
         let tile = ProvinceId::all()
-            .find_map(|p| parts.map.provinces[p].city_tile())
+            .find_map(|p| parts.map.provinces[p].city_tile)
             .unwrap();
         let id = CivilianUnitId::from_serialized(1);
         let order = CivilianWorkOrder::BuildDepot {
@@ -381,14 +394,14 @@ mod tests {
         let nation = parts.turn.active_nation;
         let province = ProvinceId::all()
             .find(|&p| {
-                parts.map.provinces[p].owner() == Some(nation)
-                    && parts.map.provinces[p].city_tile().is_some()
+                parts.provinces[p].owner == Some(nation)
+                    && parts.map.provinces[p].city_tile.is_some()
             })
             .unwrap();
-        let tile = parts.map.provinces[province].city_tile().unwrap();
+        let tile = parts.map.provinces[province].city_tile.unwrap();
         parts.map[tile].edge_resources = [Some(ResourceKind::Coal), Some(ResourceKind::Iron)];
         parts.map[tile].development.extractive = DevelopmentLevel::ZERO;
-        let city = &parts.map.provinces[province].name;
+        let city = &parts.provinces[province].name;
         let host = parts.nations.display_name(nation).unwrap();
         let location = format!("{city}, {host}");
         parts.civilian_units.clear();
@@ -441,7 +454,18 @@ mod tests {
             civilian_chain_head_on_tile(other, &game.civilian_units),
             Some(engineer)
         );
-        let report = civilian_report_text(assets, miner, &game.map, &game.civilian_units);
+        let report = game.read(
+            |provinces: Res<ProvinceEntities>, names: Query<&ProvinceName>| {
+                civilian_report_text(
+                    assets,
+                    miner,
+                    &game.map,
+                    &provinces,
+                    &names,
+                    &game.civilian_units,
+                )
+            },
+        );
         assert!(report.contains(&description));
         assert!(report.ends_with(&assets.fill_brackets(&assets.get_string(0x2724, 9), &["6"])));
         ui::insert_game_session_world(app.world_mut(), game);

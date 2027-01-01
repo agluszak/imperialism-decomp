@@ -179,18 +179,14 @@ pub(super) fn project_map_layers() -> ScheduleConfigs<ScheduleSystem> {
     (
         sync_strategic_base_terrain.run_if(
             view_or_game_changed::<(TurnState, MapMgr, Nations, CivilianUnits)>
+                .or_eager(any_match_filter::<Or<(Changed<Development>, Changed<Fortification>)>>)
                 .or_eager(any_match_filter::<Changed<MapSelection>>)
                 .or_eager(any_match_filter::<Added<StrategicBaseTerrainCanvas>>),
         ),
         sync_strategic_units.run_if(
-            view_or_game_changed::<(
-                TurnState,
-                MapMgr,
-                Ocean,
-                TechnologyState,
-                MilitaryUnits,
-                CivilianUnits,
-            )>
+            view_or_game_changed::<(TurnState, MapMgr, Ocean, TechnologyState, CivilianUnits)>
+                .or_eager(armies_changed())
+                .or_eager(any_match_filter::<Changed<Fortification>>)
                 // The focused fleet decides which zone marker is highlighted.
                 .or_eager(any_match_filter::<Changed<SeaZone>>)
                 .or_eager(any_match_filter::<Changed<MapSelection>>)
@@ -201,6 +197,18 @@ pub(super) fn project_map_layers() -> ScheduleConfigs<ScheduleSystem> {
         ),
     )
         .into_configs()
+}
+
+/// Units joined, left or moved, took other orders or other weapons.
+fn armies_changed() -> impl SystemCondition<()> {
+    any_match_filter::<
+        Or<(
+            Changed<StationedIn>,
+            Changed<MilitaryOrder>,
+            Changed<MilitaryUnitKind>,
+        )>,
+    >
+        .or_eager(any_component_removed::<StationedIn>)
 }
 
 // Nested conditions can run outside the owning screen, before a game is installed.
@@ -245,6 +253,8 @@ fn sync_strategic_base_terrain(
     mut commands: Commands,
     turn: Res<TurnState>,
     map: Res<MapMgr>,
+    provinces: Res<ProvinceEntities>,
+    towns: Query<(&Development, &Fortification)>,
     nations: Res<Nations>,
     civilian_units: Res<CivilianUnits>,
     camera: Res<StrategicView>,
@@ -265,7 +275,16 @@ fn sync_strategic_base_terrain(
         show_cities: selection.is_some(),
         selected: selection.and_then(|selection| selection.civilian()),
     };
-    view.paint(&art, &mut scratch.0, &turn, &map, &nations, &civilian_units);
+    view.paint(
+        &art,
+        &mut scratch.0,
+        &turn,
+        &map,
+        &provinces,
+        &towns,
+        &nations,
+        &civilian_units,
+    );
     if !canvas.shown.replace(&scratch.0) {
         return;
     }
@@ -366,6 +385,8 @@ impl TerrainView {
         picture: &mut IndexedPicture,
         turn: &TurnState,
         map: &MapMgr,
+        provinces: &ProvinceEntities,
+        towns: &Query<(&Development, &Fortification)>,
         nations: &Nations,
         civilian_units: &CivilianUnits,
     ) {
@@ -383,6 +404,8 @@ impl TerrainView {
                 &mut tile,
                 turn,
                 map,
+                provinces,
+                towns,
                 nations,
                 civilian_units,
             );
@@ -397,6 +420,8 @@ impl TerrainView {
         picture: &mut IndexedPicture,
         turn: &TurnState,
         map: &MapMgr,
+        provinces: &ProvinceEntities,
+        towns: &Query<(&Development, &Fortification)>,
         nations: &Nations,
         civilian_units: &CivilianUnits,
     ) {
@@ -406,7 +431,23 @@ impl TerrainView {
             compose_strategic_borders(tile, picture, map);
         }
         compose_strategic_railways(&map[tile], &art.river_masks, picture);
-        compose_strategic_improvements(tile, self.show_cities, art, picture, turn, map, nations);
+        let (stage, fort_level) = map[tile]
+            .province
+            .and_then(|province| towns.get(provinces[province]).ok())
+            .map_or_else(Default::default, |(development, fort)| {
+                (development.stage, fort.0)
+            });
+        compose_strategic_improvements(
+            tile,
+            self.show_cities,
+            art,
+            picture,
+            turn,
+            map,
+            stage,
+            fort_level,
+            nations,
+        );
         overlays::compose_strategic_survey_feedback(
             tile,
             self.selected,
@@ -428,6 +469,8 @@ fn compose_strategic_tile(
     art: &StrategicTerrainArt,
     turn: &TurnState,
     map: &MapMgr,
+    provinces: &ProvinceEntities,
+    towns: &Query<(&Development, &Fortification)>,
     nations: &Nations,
     civilian_units: &CivilianUnits,
 ) -> IndexedPicture {
@@ -437,7 +480,17 @@ fn compose_strategic_tile(
         selected,
         show_cities: true,
     }
-    .paint_tile(tile, art, &mut surface, turn, map, nations, civilian_units);
+    .paint_tile(
+        tile,
+        art,
+        &mut surface,
+        turn,
+        map,
+        provinces,
+        towns,
+        nations,
+        civilian_units,
+    );
     surface
 }
 

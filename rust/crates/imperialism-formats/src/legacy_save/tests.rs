@@ -6,6 +6,7 @@ use super::parse::*;
 use super::write::{write_city_tasks, write_city_transport_requests, write_navy_mission};
 use super::*;
 use crate::legacy_stream::{LegacyStream, LegacyWriter};
+use bevy_ecs::prelude::Res;
 use imperialism_core::*;
 
 fn parse_fixture(bytes: &[u8]) -> LegacySaveV62 {
@@ -1327,12 +1328,12 @@ fn projects_exact_fixture_phase_ten_inputs_and_ocean() {
     assert_eq!(human.economy.army_movement_budget, 15);
     for province in ProvinceId::all() {
         assert_eq!(
-            state.map.provinces[province].development_stage(),
+            state.provinces[province].development_stage,
             ProvinceDevelopmentStage::None
         );
         assert!(
             MajorNationId::all()
-                .all(|nation| !state.map.provinces[province].explored_by_majors()[nation])
+                .all(|nation| !state.provinces[province].explored_by_majors[nation])
         );
     }
     assert_eq!(state.ocean.zones.len(), 83);
@@ -1583,65 +1584,82 @@ fn retail_projection_preserves_country_and_province_semantics() {
             .to_vec()
     );
 
-    let province_zero = &state.map.provinces[ProvinceId::new(0)];
-    assert_eq!(province_zero.owner(), Some(NationId::new(12)));
-    assert_eq!(province_zero.former_owner(), Some(NationId::new(12)));
-    assert_eq!(province_zero.adjacency(), [8, 1, 17].map(ProvinceId::new));
-    assert_eq!(province_zero.region_class, Some(0));
-    assert_eq!(province_zero.fort_level(), FortLevel::None);
-    assert_eq!(province_zero.city_tile(), Some(TileId::new(695)));
+    let province_zero = &state.provinces[ProvinceId::new(0)];
+    let province_zero_land = &state.map.provinces[ProvinceId::new(0)];
+    assert_eq!(province_zero.owner, Some(NationId::new(12)));
+    assert_eq!(province_zero_land.former_owner, Some(NationId::new(12)));
     assert_eq!(
-        province_zero.resource_development_by_type(),
-        &ResourceTable::default()
+        province_zero_land.adjacency,
+        [8, 1, 17].map(ProvinceId::new)
     );
-    assert_eq!(province_zero.city_score(), 0);
-
-    let province_seventy_nine = &state.map.provinces[ProvinceId::new(79)];
-    assert_eq!(province_seventy_nine.owner(), Some(NationId::new(0)));
+    assert_eq!(province_zero_land.region_class, Some(0));
+    assert_eq!(province_zero.fort_level, FortLevel::None);
+    assert_eq!(province_zero_land.city_tile, Some(TileId::new(695)));
     assert_eq!(
-        province_seventy_nine.adjacency(),
+        province_zero.resource_development_by_type,
+        ResourceTable::default()
+    );
+    assert_eq!(province_zero.city_score, 0);
+
+    let province_seventy_nine = &state.provinces[ProvinceId::new(79)];
+    let province_seventy_nine_land = &state.map.provinces[ProvinceId::new(79)];
+    assert_eq!(province_seventy_nine.owner, Some(NationId::new(0)));
+    assert_eq!(
+        province_seventy_nine_land.adjacency,
         [71, 72, 80, 78, 89, 90].map(ProvinceId::new)
     );
-    assert_eq!(province_seventy_nine.region_class, Some(4));
-    assert_eq!(province_seventy_nine.fort_level(), FortLevel::None);
-    assert_eq!(province_seventy_nine.city_tile(), Some(TileId::new(3_706)));
+    assert_eq!(province_seventy_nine_land.region_class, Some(4));
+    assert_eq!(province_seventy_nine.fort_level, FortLevel::None);
     assert_eq!(
-        province_seventy_nine.resource_development_by_type(),
-        &ResourceTable::default()
+        province_seventy_nine_land.city_tile,
+        Some(TileId::new(3_706))
     );
-    assert_eq!(province_seventy_nine.city_score(), 0);
+    assert_eq!(
+        province_seventy_nine.resource_development_by_type,
+        ResourceTable::default()
+    );
+    assert_eq!(province_seventy_nine.city_score, 0);
 
     for province in 120..PROVINCE_COUNT {
         assert_eq!(
+            state.provinces[ProvinceId::new(province as u16)],
+            ProvinceRecord::default()
+        );
+        assert_eq!(
             state.map.provinces[ProvinceId::new(province as u16)],
-            ProvinceState::default()
+            ProvinceLand::default()
         );
     }
 
-    assert!(do_nation_territories_share_region_class(
-        NationId::new(0),
-        NationId::new(19),
-        &state.map,
-        &state.nations
-    ));
-    assert!(!do_nation_territories_share_region_class(
-        NationId::new(0),
-        NationId::new(1),
-        &state.map,
-        &state.nations
-    ));
-    assert!(are_nations_border_linked(
-        NationId::new(0),
-        NationId::new(19),
-        &state.map,
-        &state.nations
-    ));
-    assert!(!are_nations_border_linked(
-        NationId::new(0),
-        NationId::new(1),
-        &state.map,
-        &state.nations
-    ));
+    let share_region_class = |other| {
+        do_nation_territories_share_region_class(
+            NationId::new(0),
+            NationId::new(other),
+            &state.map,
+            &state.nations,
+        )
+    };
+    assert!(share_region_class(19));
+    assert!(!share_region_class(1));
+    let border_linked = |other| {
+        state.read(
+            |map: Res<MapMgr>,
+             provinces: Res<ProvinceEntities>,
+             owners: ProvinceOwners,
+             nations: Res<Nations>| {
+                are_nations_border_linked(
+                    NationId::new(0),
+                    NationId::new(other),
+                    &map,
+                    &provinces,
+                    &owners,
+                    &nations,
+                )
+            },
+        )
+    };
+    assert!(border_linked(19));
+    assert!(!border_linked(1));
 }
 
 #[test]
@@ -1880,7 +1898,7 @@ fn reload_preserves_each_nations_unit_order_and_first_idle_civilian() {
             state
                 .military_units
                 .entries()
-                .filter(|(_, unit)| unit.nation() == nation)
+                .filter(|(_, unit)| unit.nation == nation)
                 .map(|(id, _)| id)
                 .collect::<Vec<_>>()
         };

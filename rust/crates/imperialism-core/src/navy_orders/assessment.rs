@@ -1,131 +1,153 @@
 use super::*;
-use crate::advisory_missions::{control_sea_zone_importance_bits, sea_zone_importance_score};
+use crate::advisory_missions::{control_sea_zone_importance, sea_zone_importance_score};
 use crate::diplomacy_phase::status_of;
 use crate::military_cleanup::reassess_attack_mission;
+use crate::missions::ReviewedMissions;
 use crate::ocean::first_port_zone_for_nation;
 
 pub(crate) fn reassess_navy_mission(
-    mission: MissionId,
+    mission: Entity,
     turn: &TurnState,
     map: &MapMgr,
+    provinces: &ProvinceEntities,
+    owners: &ProvinceOwners,
+    forts: &Query<&Fortification>,
+    scores: &Query<&CityScore>,
     ocean: &Ocean,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
     nations: &Nations,
-    military_units: &MilitaryUnits,
+    units: &FightingUnits,
     navy: &FightingShips,
-    roster: &FleetRoster,
-    missions: &mut Missions,
+    missions: &mut ReviewedMissions,
 ) {
-    match &missions[&mission].data {
-        MissionData::ScatteredShips(_) => reassess_scattered_ships(mission, missions),
-        MissionData::ControlSeaZone(_)
-        | MissionData::Beachhead(_)
-        | MissionData::BlockadePort { .. }
-        | MissionData::Escort(_) => reassess_navy_order_mission(
-            mission, turn, map, ocean, technology, diplomacy, nations, navy, roster, missions,
-        ),
-        MissionData::Invade { attack, .. } => {
-            let target = attack.target_province;
-            write_control_sea_needs(
-                mission, map, ocean, technology, diplomacy, nations, navy, missions,
-            );
-            advance_navy_selection_state(
-                mission, map, ocean, technology, diplomacy, navy, roster, missions,
-            );
+    let (&Owner(nation), &objective, mut stage, mut importance, army, assignment) =
+        missions.get_mut(mission).expect("the mission is planned");
+    match objective {
+        MissionObjective::AttackProvince(_) | MissionObjective::DefendProvince(_) => return,
+        MissionObjective::ScatteredShips => {
+            stage.set_if_neq(MissionStage(3));
+            importance.set_if_neq(Importance(0.001));
+            if let Some(mut assignment) = assignment {
+                assignment.required = navy_required_from_profile(NAVY_CONTROL_PROFILE, 1.0);
+            }
+            return;
+        }
+        MissionObjective::Invade(attack) => {
+            if let Some(mut assignment) = assignment {
+                write_control_sea_needs(
+                    nation,
+                    objective,
+                    &mut assignment,
+                    map,
+                    ocean,
+                    technology,
+                    diplomacy,
+                    nations,
+                    navy,
+                );
+                advance_navy_selection_state(
+                    nation,
+                    &mut assignment,
+                    map,
+                    ocean,
+                    technology,
+                    diplomacy,
+                    navy,
+                );
+            }
             reassess_attack_mission(
-                mission,
-                target,
+                nation,
+                attack.target_province,
+                &mut stage,
+                &mut importance,
+                &mut army.expect("an invasion has an army"),
                 turn,
                 map,
+                provinces,
+                owners,
+                forts,
+                scores,
                 nations,
-                military_units,
-                missions,
+                units,
             );
+            return;
         }
-        MissionData::AttackProvince(_) | MissionData::DefendProvince { .. } => {}
+        MissionObjective::ControlSeaZone
+        | MissionObjective::Beachhead
+        | MissionObjective::BlockadePort(_)
+        | MissionObjective::Escort => {}
     }
-}
-
-fn reassess_scattered_ships(mission: MissionId, missions: &mut Missions) {
-    missions[&mission].state = 3;
-    missions[&mission].importance_bits = 0.001_f32.to_bits();
-    let required = navy_required_from_profile(NAVY_CONTROL_PROFILE, 1.0);
-    if let Some(navy) = missions[&mission].data.navy_mut() {
-        navy.required_equipage_bits = required;
-    }
-}
-
-fn reassess_navy_order_mission(
-    mission: MissionId,
-    turn: &TurnState,
-    map: &MapMgr,
-    ocean: &Ocean,
-    technology: &TechnologyState,
-    diplomacy: &DiplomacyState,
-    nations: &Nations,
-    navy_state: &FightingShips,
-    roster: &FleetRoster,
-    missions: &mut Missions,
-) {
-    let nation = missions[&mission].nation;
-    match &missions[&mission].data {
-        MissionData::BlockadePort { .. } => {
-            missions[&mission].state = 3;
-        }
-        MissionData::Escort(_) => {
-            missions[&mission].state = 2;
-        }
-        _ => {
-            missions[&mission].state = control_sea_lifecycle_state(
-                mission, map, ocean, technology, diplomacy, navy_state, missions,
-            );
-        }
-    }
-    match &missions[&mission].data {
-        MissionData::Escort(_) => {
-            missions[&mission].importance_bits =
-                escort_importance_bits(nation, map, ocean, nations);
-        }
-        MissionData::ControlSeaZone(navy)
-        | MissionData::Beachhead(navy)
-        | MissionData::BlockadePort { navy, .. } => {
-            if let Some(target) = navy.target_zone
-                && let Some(major) = MajorNationId::from_nation(nation)
-            {
-                missions[&mission].importance_bits =
-                    control_sea_zone_importance_bits(major, target, map, ocean, nations);
-            }
-        }
-        _ => {}
-    }
-    match &missions[&mission].data {
-        MissionData::Escort(_) => write_escort_needs(
-            mission, turn, map, ocean, technology, diplomacy, nations, navy_state, missions,
+    let mut assignment = assignment.expect("a naval mission has ships assigned");
+    stage.set_if_neq(MissionStage(match objective {
+        MissionObjective::BlockadePort(_) => 3,
+        MissionObjective::Escort => 2,
+        _ => control_sea_lifecycle_state(
+            nation,
+            &assignment,
+            map,
+            ocean,
+            technology,
+            diplomacy,
+            navy,
         ),
-        _ => write_control_sea_needs(
-            mission, map, ocean, technology, diplomacy, nations, navy_state, missions,
-        ),
+    }));
+    if objective == MissionObjective::Escort {
+        importance.set_if_neq(Importance(escort_importance(
+            nation, map, provinces, scores, ocean, nations,
+        )));
+        write_escort_needs(
+            nation,
+            &mut assignment,
+            turn,
+            map,
+            ocean,
+            technology,
+            diplomacy,
+            nations,
+            navy,
+        );
+    } else {
+        if let Some(target) = assignment.target_zone
+            && let Some(major) = MajorNationId::from_nation(nation)
+        {
+            importance.set_if_neq(Importance(control_sea_zone_importance(
+                major, target, map, provinces, scores, ocean, nations,
+            )));
+        }
+        write_control_sea_needs(
+            nation,
+            objective,
+            &mut assignment,
+            map,
+            ocean,
+            technology,
+            diplomacy,
+            nations,
+            navy,
+        );
     }
     advance_navy_selection_state(
-        mission, map, ocean, technology, diplomacy, navy_state, roster, missions,
+        nation,
+        &mut assignment,
+        map,
+        ocean,
+        technology,
+        diplomacy,
+        navy,
     );
 }
 
 fn control_sea_lifecycle_state(
-    mission: MissionId,
+    nation: NationId,
+    assignment: &NavyAssignment,
     map: &MapMgr,
     ocean: &Ocean,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
     navy_state: &FightingShips,
-    missions: &Missions,
 ) -> u8 {
-    let nation = missions[&mission].nation;
-    let Some(navy) = missions[&mission].data.navy() else {
-        return 2;
-    };
-    let Some(target) = navy.target_zone else {
+    let Some(target) = assignment.target_zone else {
         return 2;
     };
     let Some(home) = first_port_zone_for_nation(nation, map, ocean) else {
@@ -141,44 +163,47 @@ fn control_sea_lifecycle_state(
     }
 }
 
-fn escort_importance_bits(nation: NationId, map: &MapMgr, ocean: &Ocean, nations: &Nations) -> u32 {
+fn escort_importance(
+    nation: NationId,
+    map: &MapMgr,
+    provinces: &ProvinceEntities,
+    scores: &Query<&CityScore>,
+    ocean: &Ocean,
+    nations: &Nations,
+) -> f32 {
     let Some(major) = MajorNationId::from_nation(nation) else {
-        return 0;
+        return 0.0;
     };
     let mut need_cap = nations.majors[&major].economy.capacities.transport;
     if need_cap == 0 {
         need_cap = 1;
     }
     let Some(home) = first_port_zone_for_nation(nation, map, ocean) else {
-        return 0;
+        return 0.0;
     };
     let Some(&cached) = base_zone(home, ocean).primary_neighbors.first() else {
-        return 0;
+        return 0.0;
     };
     let merchant = nations.majors[&major].economy.capacities.trade_offer;
-    let importance = (f64::from(sea_zone_importance_score(
-        nation, cached, map, ocean, nations,
+    (f64::from(sea_zone_importance_score(
+        nation, cached, map, provinces, scores, ocean, nations,
     )) / f64::from(crate::advisory_missions::MISSION_SCORE_DIVISOR)
         * f64::from(merchant)
-        / f64::from(need_cap)) as f32;
-    importance.to_bits()
+        / f64::from(need_cap)) as f32
 }
 
 fn write_control_sea_needs(
-    mission: MissionId,
+    nation: NationId,
+    objective: MissionObjective,
+    assignment: &mut NavyAssignment,
     map: &MapMgr,
     ocean: &Ocean,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
     nations: &Nations,
     navy_state: &FightingShips,
-    missions: &mut Missions,
 ) {
-    let nation = missions[&mission].nation;
-    let Some(navy) = missions[&mission].data.navy() else {
-        return;
-    };
-    let Some(target) = navy.target_zone else {
+    let Some(target) = assignment.target_zone else {
         return;
     };
     let mut total =
@@ -187,21 +212,19 @@ fn write_control_sea_needs(
         total = 100.0;
     }
     let mut required = navy_required_from_profile(NAVY_CONTROL_PROFILE, total);
-    if let MissionData::BlockadePort { port_zone, .. } = missions[&mission].data {
+    if let MissionObjective::BlockadePort(port_zone) = objective {
         let threat = (port_defense_score(
             nation, port_zone, map, ocean, technology, diplomacy, nations, navy_state,
         ) * 0.5)
             .max(10.0);
         let floor = navy_required_from_profile(NAVY_ESCORT_PROFILE, threat);
         for (value, minimum) in required.iter_mut().zip(floor) {
-            if f32::from_bits(*value) < f32::from_bits(minimum) {
+            if *value < minimum {
                 *value = minimum;
             }
         }
     }
-    if let Some(navy) = missions[&mission].data.navy_mut() {
-        navy.required_equipage_bits = required;
-    }
+    assignment.required = required;
 }
 
 /// `TNavyMission::ScorePortDefense` counts the owner's intact ships in any port.
@@ -243,7 +266,8 @@ fn port_defense_score(
 }
 
 fn write_escort_needs(
-    mission: MissionId,
+    nation: NationId,
+    assignment: &mut NavyAssignment,
     turn: &TurnState,
     map: &MapMgr,
     ocean: &Ocean,
@@ -251,9 +275,7 @@ fn write_escort_needs(
     diplomacy: &DiplomacyState,
     nations: &Nations,
     navy_state: &FightingShips,
-    missions: &mut Missions,
 ) {
-    let nation = missions[&mission].nation;
     let year_threshold = (turn.economic_turn / 4) as f32 + 110.0;
     let mut total = 1.0_f32;
     for minor in MinorNationId::all() {
@@ -275,9 +297,7 @@ fn write_escort_needs(
             NAVY_ESCORT_PROFILE,
         );
     }
-    if let Some(navy) = missions[&mission].data.navy_mut() {
-        navy.required_equipage_bits = navy_required_from_profile(NAVY_ESCORT_PROFILE, total);
-    }
+    assignment.required = navy_required_from_profile(NAVY_ESCORT_PROFILE, total);
 }
 
 fn escort_minor_eligible(
@@ -299,80 +319,67 @@ fn escort_minor_eligible(
 }
 
 fn advance_navy_selection_state(
-    mission: MissionId,
+    nation: NationId,
+    assignment: &mut NavyAssignment,
     map: &MapMgr,
     ocean: &Ocean,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
     navy_state: &FightingShips,
-    roster: &FleetRoster,
-    missions: &mut Missions,
 ) {
-    let Some(navy) = missions[&mission].data.navy() else {
-        return;
+    use NavyMissionSelection::{AssembleAtPort, EvadeAtTarget, ExecuteAtTarget};
+
+    let readiness = |distance_threshold| {
+        assigned_navy_readiness(
+            assignment,
+            distance_threshold,
+            ocean,
+            technology,
+            navy_state,
+        )
     };
-    if navy.ships.is_empty() {
-        if let Some(navy) = missions[&mission].data.navy_mut() {
-            navy.state = NavyMissionSelection::AssembleAtPort;
-        }
-        return;
-    }
-    let nation = missions[&mission].nation;
-    let next = match navy.state {
-        NavyMissionSelection::AssembleAtPort => {
-            let near = assigned_navy_readiness(navy, 1, ocean, technology, navy_state, roster);
-            if near >= 1.0 {
-                let at_target =
-                    assigned_navy_readiness(navy, 0, ocean, technology, navy_state, roster);
-                if at_target >= 1.0 {
-                    NavyMissionSelection::ExecuteAtTarget
+    let next = if assignment.ships.is_empty() {
+        AssembleAtPort
+    } else {
+        match assignment.selection {
+            AssembleAtPort if readiness(1) >= 1.0 => {
+                if readiness(0) >= 1.0 {
+                    ExecuteAtTarget
                 } else {
-                    NavyMissionSelection::EvadeAtTarget
+                    EvadeAtTarget
                 }
-            } else {
-                NavyMissionSelection::AssembleAtPort
             }
-        }
-        NavyMissionSelection::EvadeAtTarget => NavyMissionSelection::ExecuteAtTarget,
-        NavyMissionSelection::ExecuteAtTarget => {
-            let near = assigned_navy_readiness(navy, 1, ocean, technology, navy_state, roster);
-            if near < 0.8 {
-                if let Some(target) = navy.target_zone {
-                    let refreshed =
+            AssembleAtPort => AssembleAtPort,
+            EvadeAtTarget => ExecuteAtTarget,
+            ExecuteAtTarget if readiness(1) < 0.8 => {
+                if let Some(target) = assignment.target_zone {
+                    assignment.resolved_port_zone =
                         safest_nearby_zone(target, nation, map, ocean, diplomacy, navy_state);
-                    if let Some(navy) = missions[&mission].data.navy_mut() {
-                        navy.resolved_port_zone = refreshed;
-                    }
                 }
-                NavyMissionSelection::AssembleAtPort
-            } else {
-                NavyMissionSelection::ExecuteAtTarget
+                AssembleAtPort
             }
+            ExecuteAtTarget => ExecuteAtTarget,
         }
     };
-    if let Some(navy) = missions[&mission].data.navy_mut() {
-        navy.state = next;
-    }
+    assignment.selection = next;
 }
 
 fn assigned_navy_readiness(
-    navy: &NavyMissionState,
+    assignment: &NavyAssignment,
     distance_threshold: i16,
     ocean: &Ocean,
     technology: &TechnologyState,
     navy_state: &FightingShips,
-    roster: &FleetRoster,
 ) -> f32 {
-    let near = navy.target_zone;
-    let far = navy.resolved_port_zone.filter(|&zone| Some(zone) != near);
+    let near = assignment.target_zone;
+    let far = assignment
+        .resolved_port_zone
+        .filter(|&zone| Some(zone) != near);
     let baselines = navy_category_baselines(&technology.industry_enabled_by_slot);
     let near_distances = near.map(|zone| zone_hop_distances_from(zone, ocean));
     let far_distances = far.map(|zone| zone_hop_distances_from(zone, ocean));
     let mut vector = NavyPriorityTable::default();
-    for &id in navy.ships.keys() {
-        let Some(ship) = roster.ship(id).and_then(|ship| navy_state.get(ship).ok()) else {
-            continue;
-        };
+    for ship in navy_state.iter_many(assignment.ships.keys()).flatten() {
         let (_, zone, &ship_type, ..) = ship;
         let near_ok = match &near_distances {
             None => true,
@@ -387,7 +394,7 @@ fn assigned_navy_readiness(
             accumulate_ship_categories(ship, &mut vector, &baselines, 1.0);
         }
     }
-    let required = NavyPriorityTable::from_array(navy.required_equipage_bits.map(f32::from_bits));
+    let required = NavyPriorityTable::from_array(assignment.required);
     let mut numerator = 0.0;
     let mut denominator = 0.0;
     for component in NavyPriorityComponent::ALL {
@@ -460,8 +467,9 @@ fn navy_profile_similarity(vector: NavyPriorityTable<f32>, profile: NavyPriority
 mod tests {
     use super::super::tests::{frigate, zone};
     use super::*;
+    use crate::military_cleanup::{NationOrderPriorityMetrics, reassess_missions};
     use crate::test_support::{add_ship, game_state};
-    use bevy_ecs::prelude::{Res, ResMut};
+    use bevy_ecs::prelude::Res;
 
     #[test]
     fn port_defense_excludes_damaged_ships_and_ships_at_sea() {
@@ -504,6 +512,15 @@ mod tests {
         );
     }
 
+    fn reassess(state: &mut GameSnapshot, nation: NationId) {
+        state.run(|world| {
+            let metrics = NationOrderPriorityMetrics::default();
+            world
+                .run_system_cached_with(reassess_missions, (Owner(nation), &metrics))
+                .unwrap();
+        });
+    }
+
     #[test]
     fn reassess_advances_navy_state_when_assigned_ships_are_on_the_target() {
         let mut state = game_state();
@@ -526,7 +543,7 @@ mod tests {
         let mission = state.object_ids.mission();
         state.missions.insert(
             mission,
-            MissionState {
+            MissionRecord {
                 nation,
                 data: MissionData::ControlSeaZone(NavyMissionState {
                     target_zone: Some(OceanZoneId::new(0)),
@@ -545,32 +562,7 @@ mod tests {
             },
         );
 
-        state.access(
-            |turn: Res<TurnState>,
-             map: Res<MapMgr>,
-             ocean: Res<Ocean>,
-             technology: Res<TechnologyState>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<Nations>,
-             military_units: Res<MilitaryUnits>,
-             navy: FightingShips,
-             roster: Res<FleetRoster>,
-             mut missions: ResMut<Missions>| {
-                reassess_navy_mission(
-                    mission,
-                    &turn,
-                    &map,
-                    &ocean,
-                    &technology,
-                    &diplomacy,
-                    &nations,
-                    &military_units,
-                    &navy,
-                    &roster,
-                    &mut missions,
-                )
-            },
-        );
+        reassess(&mut state, nation);
 
         let MissionData::ControlSeaZone(navy) = &state.missions[&mission].data else {
             panic!("expected a control-sea mission");
@@ -602,7 +594,7 @@ mod tests {
         let mission = state.object_ids.mission();
         state.missions.insert(
             mission,
-            MissionState {
+            MissionRecord {
                 nation,
                 data: MissionData::ControlSeaZone(NavyMissionState {
                     target_zone: Some(OceanZoneId::new(0)),
@@ -621,32 +613,7 @@ mod tests {
             },
         );
 
-        state.access(
-            |turn: Res<TurnState>,
-             map: Res<MapMgr>,
-             ocean: Res<Ocean>,
-             technology: Res<TechnologyState>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<Nations>,
-             military_units: Res<MilitaryUnits>,
-             navy: FightingShips,
-             roster: Res<FleetRoster>,
-             mut missions: ResMut<Missions>| {
-                reassess_navy_mission(
-                    mission,
-                    &turn,
-                    &map,
-                    &ocean,
-                    &technology,
-                    &diplomacy,
-                    &nations,
-                    &military_units,
-                    &navy,
-                    &roster,
-                    &mut missions,
-                )
-            },
-        );
+        reassess(&mut state, nation);
 
         let MissionData::ControlSeaZone(navy) = &state.missions[&mission].data else {
             panic!("expected a control-sea mission");

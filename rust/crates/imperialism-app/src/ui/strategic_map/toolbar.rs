@@ -11,8 +11,9 @@ use crate::ui::widgets::{NumberedArrowParts, PlacardParts};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use imperialism_core::{
-    CivilianUnits, DiplomacyState, FleetMembers, JoinsOrder, MapMgr, MilitaryUnits, Nations,
-    NavalAggression, ShipType, StrategicSelection, TaskForceId, TechnologyState, TurnState,
+    CivilianUnits, DiplomacyState, FleetMembers, Fortification, JoinsOrder, MapMgr, Nations,
+    NavalAggression, ProvinceEntities, ShipType, StandingOrders, StrategicSelection, TaskForceId,
+    TechnologyState, TurnState,
 };
 use imperialism_formats::PictureId;
 
@@ -47,7 +48,9 @@ pub(super) fn sync_toolbars(
     technology: Res<TechnologyState>,
     diplomacy: Res<DiplomacyState>,
     nations: Res<Nations>,
-    military_units: Res<MilitaryUnits>,
+    provinces: Res<ProvinceEntities>,
+    forts: Query<&Fortification>,
+    units: StandingOrders,
     civilian_units: Res<CivilianUnits>,
     forces: Query<&FleetMembers>,
     ships: Query<(&ShipType, &JoinsOrder)>,
@@ -65,6 +68,8 @@ pub(super) fn sync_toolbars(
                 unit,
                 &turn,
                 &map,
+                &provinces,
+                &forts,
                 &technology,
                 &diplomacy,
                 &nations,
@@ -73,9 +78,13 @@ pub(super) fn sync_toolbars(
             Some(views.civilian.page)
         }
         StrategicSelection::Army(province) => {
-            views
-                .army
-                .render(&mut widgets, province, &turn, &technology, &military_units);
+            views.army.render(
+                &mut widgets,
+                provinces[province],
+                &turn,
+                &technology,
+                &units,
+            );
             Some(views.army.page)
         }
         StrategicSelection::Navy(_) => {
@@ -248,7 +257,7 @@ mod tests {
         let province = game
             .military_units
             .entries()
-            .find_map(|(_, unit)| unit.stationed_province())
+            .find_map(|(_, unit)| unit.stationed_province)
             .unwrap();
         insert_game_session_world(app.world_mut(), game);
         app.init_resource::<ButtonInput<KeyCode>>()

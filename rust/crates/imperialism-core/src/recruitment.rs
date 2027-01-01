@@ -1,21 +1,27 @@
+use crate::RosterNumber;
+use crate::Seniority;
+use crate::army::raise_unit;
 use crate::civilian_phase::rebuild_nation_resource_yields;
 use crate::civilian_work::{civilians_on_tile, insert_civilian_unit};
+use crate::components::Owner;
+use crate::components::UnitName;
 use crate::diplomacy_phase::relationships::set_relationship;
+use crate::military::army_unit_power;
 use crate::military::insert_named_ship;
 use crate::military_phase::{add_militia, insert_land_unit};
 use crate::news::announce_later;
 use crate::transport::allocate_transport_needs;
 use crate::{
-    CivilianLocation, CivilianUnitKind, CivilianUnitState, CivilianUnits, Difficulty,
-    DiplomacyState, MajorNationId, MapMgr, MilitaryOrderCode, MilitaryUnitKind, MilitaryUnitState,
-    MilitaryUnitTable, MilitaryUnits, MinorNationId, NationId, Nations, NavalAggression, Ocean,
-    OceanZoneId, PendingActionKind, PendingWorkState, ProducedUnit, ProvinceId, RngState,
-    SeaPatrols, ShipRecord, ShipSelection, ShipType, TileFlags, TileId, TileOwnerTag, TurnState,
-    UnitIdAllocator, WorldAccess,
+    CivilianLocation, CivilianUnitKind, CivilianUnitState, CivilianUnits, Development, Difficulty,
+    DiplomacyState, FightingUnits, Fortification, MajorNationId, MapMgr, MilitaryOrderCode,
+    MilitaryUnitKind, MilitaryUnitRecord, MilitaryUnitTable, MinorNationId, NationId, Nations,
+    NavalAggression, Ocean, OceanZoneId, PendingActionKind, PendingWorkState, ProducedUnit,
+    ProvinceEntities, ProvinceId, RngState, SeaPatrols, ShipRecord, ShipSelection, ShipType,
+    TileFlags, TileId, TileOwnerTag, TurnState, UnitIdAllocator, WorldAccess,
 };
 #[cfg(test)]
 use crate::{CivilianUnitId, MilitaryUnitId, TurnSummary};
-use bevy_ecs::prelude::{Res, ResMut, World};
+use bevy_ecs::prelude::{Query, Res, ResMut, World};
 
 fn english_ordinal(value: i16) -> String {
     let value = i32::from(value);
@@ -63,14 +69,6 @@ pub(crate) fn find_reachable_recruit_spawn_tile(
         }
     }
     None
-}
-
-pub fn selected_military_power_score(nation: NationId, military_units: &MilitaryUnits) -> i32 {
-    military_units
-        .values()
-        .filter(|unit| unit.nation == nation)
-        .map(|unit| unit.unit_type.arms_required())
-        .sum()
 }
 
 pub fn produce_civilian_recruits(
@@ -149,10 +147,21 @@ pub fn finalize_home_city_setup(nation: MajorNationId, world: &mut World) {
     world.access(
         |turn: Res<TurnState>,
          map: Res<MapMgr>,
+         provinces: Res<ProvinceEntities>,
+         development: Query<&Development>,
          diplomacy: Res<DiplomacyState>,
          mut nations: ResMut<Nations>,
          patrols: SeaPatrols| {
-            rebuild_nation_resource_yields(nation, &turn, &map, &diplomacy, &mut nations, &patrols);
+            rebuild_nation_resource_yields(
+                nation,
+                &turn,
+                &map,
+                &provinces,
+                &development,
+                &diplomacy,
+                &mut nations,
+                &patrols,
+            );
             allocate_transport_needs(nation, &mut nations);
         },
     );
@@ -242,13 +251,18 @@ pub(crate) fn insert_idle_civilian(
 /// `TCountry::InitialMilitia`.
 fn initial_militia(nation: NationId, world: &mut World) {
     if world.resource::<TurnState>().scenario_map.is_some() {
-        world.access(|mut map: ResMut<MapMgr>, nations: Res<Nations>| {
-            if let Some(home) = nations.home_tile(nation)
-                && let Some(province) = map[home].province
-            {
-                set_province_capital_fortification(province, &mut map);
-            }
-        });
+        world.access(
+            |mut map: ResMut<MapMgr>,
+             provinces: Res<ProvinceEntities>,
+             mut forts: Query<&mut Fortification>,
+             nations: Res<Nations>| {
+                if let Some(home) = nations.home_tile(nation)
+                    && let Some(province) = map[home].province
+                {
+                    set_province_capital_fortification(province, &mut map, &provinces, &mut forts);
+                }
+            },
+        );
         return;
     }
 
@@ -290,7 +304,7 @@ fn initial_militia(nation: NationId, world: &mut World) {
         major.is_some() && world.resource::<MapMgr>().scenario_tag.starts_with('+');
 
     for province in owned {
-        if let Some(capital) = world.resource::<MapMgr>().provinces[province].city_tile()
+        if let Some(capital) = world.resource::<MapMgr>().provinces[province].city_tile
             && world.resource::<MapMgr>()[capital]
                 .flags
                 .has_base_transport()
@@ -302,7 +316,13 @@ fn initial_militia(nation: NationId, world: &mut World) {
             ] {
                 insert_land_unit(nation, kind, Some(province), garrison_order, world);
             }
-            set_province_capital_fortification(province, &mut world.resource_mut::<MapMgr>());
+            world.access(
+                |mut map: ResMut<MapMgr>,
+                 provinces: Res<ProvinceEntities>,
+                 mut forts: Query<&mut Fortification>| {
+                    set_province_capital_fortification(province, &mut map, &provinces, &mut forts)
+                },
+            );
             if extra_ai_army {
                 for kind in [
                     MilitaryUnitKind::LightArtillery,
@@ -350,11 +370,9 @@ fn initial_militia(nation: NationId, world: &mut World) {
         }
     }
     world.access(
-        |mut rng: ResMut<RngState>,
-         mut nations: ResMut<Nations>,
-         mut military_units: ResMut<MilitaryUnits>| {
+        |mut rng: ResMut<RngState>, mut nations: ResMut<Nations>, mut units: UnnamedUnits| {
             if major.is_some() {
-                name_land_units(nation, &mut rng, &mut nations, &mut military_units);
+                name_land_units(nation, &mut rng, &mut nations, &mut units);
             }
         },
     )
@@ -378,22 +396,25 @@ pub(crate) fn grant_minor_starting_units(world: &mut World) {
             );
         }
         world.access(
-            |mut rng: ResMut<RngState>,
-             nations: Res<Nations>,
-             mut military_units: ResMut<MilitaryUnits>| {
-                assign_land_unit_names(nation, &mut rng, &nations, &mut military_units)
+            |mut rng: ResMut<RngState>, nations: Res<Nations>, mut units: UnnamedUnits| {
+                assign_land_unit_names(nation, &mut rng, &nations, &mut units)
             },
         );
     }
 }
 
-fn set_province_capital_fortification(province: ProvinceId, map: &mut MapMgr) {
-    if let Some(capital) = map.provinces[province].city_tile() {
+fn set_province_capital_fortification(
+    province: ProvinceId,
+    map: &mut MapMgr,
+    provinces: &ProvinceEntities,
+    forts: &mut Query<&mut Fortification>,
+) {
+    if let Some(capital) = map.provinces[province].city_tile {
         map[capital]
             .flags
             .insert(TileFlags::PROVINCE_CAPITAL_FORTIFICATION);
     }
-    map.provinces[province].increment_fort_level();
+    provinces.write(province, forts).increment();
 }
 
 fn spawn_opening_frigate(nation: NationId, location: OceanZoneId, world: &mut World) {
@@ -415,13 +436,26 @@ fn spawn_opening_frigate(nation: NationId, location: OceanZoneId, world: &mut Wo
     );
 }
 
+/// The units that [`name_land_units`] gives a number and a name.
+pub(crate) type UnnamedUnits<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static Seniority,
+        &'static Owner,
+        &'static MilitaryUnitKind,
+        &'static mut RosterNumber,
+        &'static mut UnitName,
+    ),
+>;
+
 pub(crate) fn name_land_units(
     nation: NationId,
     rng: &mut RngState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut UnnamedUnits,
 ) {
-    let (ordinals, counter) = assign_land_unit_names(nation, rng, nations, military_units);
+    let (ordinals, counter) = assign_land_unit_names(nation, rng, nations, units);
     let common = nations
         .common_mut(nation)
         .expect("naming units requires a present nation");
@@ -433,7 +467,7 @@ fn assign_land_unit_names(
     nation: NationId,
     rng: &mut RngState,
     nations: &Nations,
-    military_units: &mut MilitaryUnits,
+    units: &mut UnnamedUnits,
 ) -> (MilitaryUnitTable<i16>, i16) {
     let (mut ordinals, mut counter) = {
         let common = nations
@@ -441,13 +475,13 @@ fn assign_land_unit_names(
             .expect("naming units requires a present nation");
         (common.unit_name_ordinal_by_type, common.unit_name_counter)
     };
-    for unit in military_units
-        .values_mut()
-        .filter(|unit| unit.nation == nation && unit.roster_id == 0)
-    {
-        let name = if let Some(type_name) = unit.unit_type.roster_name() {
-            let ordinal = ordinals[unit.unit_type];
-            ordinals[unit.unit_type] = ordinal + 1;
+    for (_, owner, &kind, mut number, mut name) in units.iter_mut().sort::<&Seniority>() {
+        if owner.0 != nation || number.0 != 0 {
+            continue;
+        }
+        name.0 = if let Some(type_name) = kind.roster_name() {
+            let ordinal = ordinals[kind];
+            ordinals[kind] = ordinal + 1;
             format!("{} {type_name}", english_ordinal(ordinal))
         } else {
             let candidate = loop {
@@ -459,8 +493,7 @@ fn assign_land_unit_names(
             };
             format!("General  {candidate}")
         };
-        unit.name = name;
-        unit.roster_id = counter;
+        number.0 = counter;
         counter += 1;
     }
     (ordinals, counter)
@@ -496,43 +529,37 @@ pub fn produce_military_recruits(
         None
     };
 
+    if let Some((home_province, experienced)) = military_start {
+        for _ in 0..pending_delta {
+            let id = world.resource_mut::<UnitIdAllocator>().next_military();
+            let mut unit = MilitaryUnitRecord::spawn(
+                nation_id,
+                unit_kind,
+                Some(home_province),
+                MilitaryOrderCode::Idle,
+            );
+            if experienced {
+                unit.experience = 100;
+            }
+            raise_unit(id, unit, world);
+            world.access(|mut nations: ResMut<Nations>, units: FightingUnits| {
+                let action = &mut nations.majors[&nation].economy.pending_actions
+                    [PendingActionKind::ArmyGrowthReward];
+                if let Some(current_level) = action.growth_reward_level()
+                    && let Some(payload) = pending_military_action_payload(
+                        army_unit_power(nation_id, &units),
+                        i32::from(current_level),
+                    )
+                {
+                    action.queue_with_payload(payload);
+                }
+            });
+        }
+    }
     world.access(
         |turn: Res<TurnState>,
-         mut unit_ids: ResMut<UnitIdAllocator>,
-         mut nations: ResMut<Nations>,
-         mut military_units: ResMut<MilitaryUnits>,
+         nations: Res<Nations>,
          mut pending_state: ResMut<PendingWorkState>| {
-            if let Some((home_province, experienced)) = military_start {
-                for _ in 0..pending_delta {
-                    let id = unit_ids.next_military();
-                    let mut unit = MilitaryUnitState::spawn(
-                        nation_id,
-                        unit_kind,
-                        Some(home_province),
-                        MilitaryOrderCode::Idle,
-                    );
-                    if experienced {
-                        unit.experience = 100;
-                    }
-                    military_units.insert(id, unit);
-
-                    let pending = nations.majors[&nation].economy.pending_actions
-                        [PendingActionKind::ArmyGrowthReward];
-                    if let Some(current_level) = pending.growth_reward_level() {
-                        let military_power =
-                            selected_military_power_score(nation_id, &military_units);
-                        if let Some(payload) = pending_military_action_payload(
-                            military_power,
-                            i32::from(current_level),
-                        ) {
-                            let major = &mut nations.majors[&nation].economy;
-                            major.pending_actions[PendingActionKind::ArmyGrowthReward]
-                                .queue_with_payload(payload);
-                        }
-                    }
-                }
-            }
-
             announce_later(
                 nation,
                 ProducedUnit::MilitaryRecruit(unit_kind),
@@ -800,7 +827,7 @@ mod tests {
         });
 
         assert_eq!(
-            selected_military_power_score(NationId::new(0), &state.military_units),
+            state.read(|units: FightingUnits| army_unit_power(NationId::new(0), &units)),
             16
         );
         assert!(state.military_units.contains_key(&MilitaryUnitId::new(55)));

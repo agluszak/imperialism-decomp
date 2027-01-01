@@ -1,7 +1,7 @@
 use super::toolbar::{UnitRowParts, bind_toolbars, sync_toolbars};
 use super::{
     MapEdges, MapSelection, StrategicView, animate_civilian_work, animate_strategic_selection,
-    bind_map_layers, bind_ocean_view, on_strategic_map_click, project_map_layers,
+    armies_changed, bind_map_layers, bind_ocean_view, on_strategic_map_click, project_map_layers,
     register_map_keys, register_map_modals, sync_strategic_selection, view_or_game_changed,
 };
 use crate::AppState;
@@ -19,8 +19,8 @@ use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Activate;
 use bevy::window::PrimaryWindow;
 use imperialism_core::{
-    CivilianUnits, DiplomacyState, FleetMembers, JoinsOrder, ManagementScreen, MapMgr,
-    MilitaryUnits, Nations, NavalAggression, Ocean, TechnologyState, TurnAnswer, TurnState,
+    CivilianUnits, DiplomacyState, FleetMembers, JoinsOrder, ManagementScreen, MapMgr, Nations,
+    NavalAggression, Ocean, TechnologyState, TurnAnswer, TurnState,
 };
 use imperialism_formats::PictureId;
 
@@ -62,7 +62,6 @@ impl Plugin for StrategicMapPlugin {
                                 TechnologyState,
                                 DiplomacyState,
                                 Nations,
-                                MilitaryUnits,
                                 CivilianUnits,
                             ),
                             Or<(
@@ -71,7 +70,8 @@ impl Plugin for StrategicMapPlugin {
                                 Changed<JoinsOrder>,
                                 Changed<NavalAggression>,
                             )>,
-                        >,
+                        >
+                            .or_eager(armies_changed()),
                     ),
                 ),
                 // The hover projections consume the current cursor. Animations
@@ -91,9 +91,9 @@ impl Plugin for StrategicMapPlugin {
                                 MapMgr,
                                 Ocean,
                                 TechnologyState,
-                                MilitaryUnits,
                                 CivilianUnits,
                             )>
+                                .or_eager(armies_changed())
                                 .or_eager(any_match_filter::<Changed<super::MapHover>>),
                         ),
                     animate_strategic_selection
@@ -302,30 +302,29 @@ mod tests {
         let nation = parts.turn.active_nation;
         let province = ProvinceId::all()
             .find(|&id| {
-                let city = &parts.map.provinces[id];
-                city.owner() == Some(nation) && city.city_tile().is_some()
+                parts.provinces[id].owner == Some(nation)
+                    && parts.map.provinces[id].city_tile.is_some()
             })
             .unwrap();
         let id = MilitaryUnitId::from_serialized(parts.unit_ids.current() + 1);
         parts.military_units.insert(
             id,
-            MilitaryUnitState::new(
+            MilitaryUnitRecord {
                 nation,
-                MilitaryUnitKind::Regulars,
-                Some(province),
-                MilitaryOrder::at(MilitaryOrderCode::Latr, Some(province)),
-                nation,
-                0,
-                true,
-                String::new(),
-                400,
-                MilitaryEra::First,
-                0,
-                0,
-            ),
+                unit_type: MilitaryUnitKind::Regulars,
+                stationed_province: Some(province),
+                order: MilitaryOrderRecord::at(MilitaryOrderCode::Latr, Some(province)),
+                roster_id: 0,
+                registered: true,
+                name: String::new(),
+                strength: 400,
+                era: MilitaryEra::First,
+                experience: 0,
+                battle_flags: 0,
+            },
         );
         let game = parts.with_loaded_stacks();
-        let city = game.map.provinces[province].city_tile().unwrap();
+        let city = game.map.provinces[province].city_tile.unwrap();
         let origin = game.map.viewport_origin_centered_on(city);
         let mut world = World::new();
         insert_game_session_world(&mut world, game);
@@ -339,12 +338,20 @@ mod tests {
         );
         assert_eq!(map.detailed_origin(&game.map), origin);
         assert_eq!(
-            find_next_selectable_army_province(
-                game.turn.active_nation,
-                None,
-                &game.map,
-                &game.nations,
-                &game.military_units
+            game.read(
+                |provinces: Res<ProvinceEntities>,
+                 owners: ProvinceOwners,
+                 nations: Res<Nations>,
+                 units: StandingOrders| {
+                    find_next_selectable_army_province(
+                        game.turn.active_nation,
+                        None,
+                        &provinces,
+                        &owners,
+                        &nations,
+                        &units,
+                    )
+                }
             ),
             Some(province)
         );

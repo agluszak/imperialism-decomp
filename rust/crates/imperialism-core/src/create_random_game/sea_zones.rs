@@ -142,7 +142,8 @@ pub(super) fn generate_base_zone_status_codes(
 
 /// `TMapMgr::GenerateProvinceNames` assignment in fixed province-table order.
 pub(super) fn generate_province_names(
-    provinces: &mut ProvinceTable<ProvinceState>,
+    world: &MapMgr,
+    provinces: &mut ProvinceRecords,
     scenario_tag: &[u8],
     runtime_seed: u32,
     localized_names: bool,
@@ -152,11 +153,11 @@ pub(super) fn generate_province_names(
     let mut rng = naming_rng(scenario_tag, runtime_seed);
     for province_id in ProvinceId::all() {
         let province = &mut provinces[province_id];
-        if province.linked_tiles.is_empty() {
+        if world.provinces[province_id].linked_tiles.is_empty() {
             continue;
         }
         let owner = province
-            .owner()
+            .owner
             .expect("a populated fresh-map province has an owner");
         if localized_names {
             let ordinal = &mut next_ordinal[usize::from(owner.get())];
@@ -179,6 +180,7 @@ pub(super) fn generate_province_names(
 pub(super) fn generate_zone_display_names(
     zones: &mut [ZoneKind],
     world: &MapMgr,
+    provinces: &ProvinceRecords,
     scenario_tag: &[u8],
     runtime_seed: u32,
     localized_names: bool,
@@ -194,10 +196,10 @@ pub(super) fn generate_zone_display_names(
                 let province = world[port.port_tile]
                     .province
                     .expect("a fresh port zone belongs to one province");
-                world.provinces[province].name.clone()
+                provinces[province].name.clone()
             }
             ZoneKind::Zone(zone) => match draw_zone_city(zone, &mut rng, &mut used_cities) {
-                Some(city) => world.provinces[city].name.clone(),
+                Some(city) => provinces[city].name.clone(),
                 None if !localized_names => {
                     crate::mapped_flavor_text::generate_ethnic_name(&mut rng, names.name_nation)
                 }
@@ -377,5 +379,6 @@ pub(super) fn ensure_fresh_port_zone(
     let geometry = world.geometry();
     let best_sea = select_port_sea_tile(world, tile, |sea| geometry.neighbors(sea))
         .expect("port zone requires a reachable sea tile");
-    ocean.add_port(world, tile, best_sea, zone_status_rng);
+    // The province has no name yet. Setup names the zones once it does.
+    ocean.add_port(world, tile, "", best_sea, zone_status_rng);
 }

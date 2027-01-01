@@ -13,6 +13,7 @@ use bevy::text::LineHeight;
 use bevy::ui::RelativeCursorPosition;
 use imperialism_core::*;
 use imperialism_formats::*;
+use std::collections::HashSet;
 
 const LAND_POS: Vec2 = Vec2::new(5.0, 0x1b as f32);
 
@@ -114,7 +115,8 @@ pub(super) fn sync_ocean_canvas(
     map_state: Res<MapMgr>,
     ocean_state: Res<Ocean>,
     technology: Res<TechnologyState>,
-    military_units: Res<MilitaryUnits>,
+    provinces: Res<ProvinceEntities>,
+    stations: Query<&StationedIn>,
     civilian_units: Res<CivilianUnits>,
     map: Res<StrategicView>,
     retail: Res<crate::RetailAssetsResource>,
@@ -136,14 +138,18 @@ pub(super) fn sync_ocean_canvas(
     let hover = hover.into_inner();
     let projection = OceanProjection::new(map_state.geometry(), &ocean);
     let moved = canvas.last_view != Some(projection);
+    let garrisoned: HashSet<_> = stations.iter().map(|station| station.0).collect();
+    let garrisons = ProvinceTable::from_fn(|province| garrisoned.contains(&provinces[province]));
+    let regarrisoned = raster.garrisons != garrisons;
+    raster.garrisons = garrisons;
     // Hover and tool selection do not affect the raster. Decode the overview
     // art and allocate its image only when the player first zooms out.
     if moved
+        || regarrisoned
         || (turn.is_changed()
             || map_state.is_changed()
             || ocean_state.is_changed()
             || technology.is_changed()
-            || military_units.is_changed()
             || civilian_units.is_changed())
         || retail.is_changed()
     {
@@ -155,7 +161,6 @@ pub(super) fn sync_ocean_canvas(
             &map_state,
             &ocean_state,
             &technology,
-            &military_units,
             &civilian_units,
         );
         if canvas.shown.replace(picture) || retail.is_changed() {

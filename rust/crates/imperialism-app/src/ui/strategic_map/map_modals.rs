@@ -252,6 +252,8 @@ fn show_engineer_order(
     mut map: MapInteraction,
     turn: Res<TurnState>,
     map_state: Res<MapMgr>,
+    provinces: Res<ProvinceEntities>,
+    forts: Query<&Fortification>,
     ocean: Res<Ocean>,
     technology: Res<TechnologyState>,
     nations: Res<Nations>,
@@ -276,12 +278,18 @@ fn show_engineer_order(
             );
         }
         Err(CivilianOrderRejection::InsufficientFunds) => {
-            let cost =
-                engineer_construction_options(unit, &map_state, &technology, &civilian_units)
-                    .into_iter()
-                    .find(|entry| entry.choice == choice)
-                    .map(|entry| entry.cost)
-                    .unwrap_or(0);
+            let cost = engineer_construction_options(
+                unit,
+                &map_state,
+                &provinces,
+                &forts,
+                &technology,
+                &civilian_units,
+            )
+            .into_iter()
+            .find(|entry| entry.choice == choice)
+            .map(|entry| entry.cost)
+            .unwrap_or(0);
             let body =
                 assets.fill_brackets(&assets.get_string(0x2745, 8), &[&format_currency(cost)]);
             spawn_text_notice(&mut commands, AppState::StrategicMap, Some(""), body);
@@ -297,6 +305,9 @@ fn bind_engineer_dialog(
     mut assets: RetailUiAssets,
     turn: Res<TurnState>,
     map: Res<MapMgr>,
+    provinces: Res<ProvinceEntities>,
+    forts: Query<&Fortification>,
+    development: Query<&Development>,
     technology: Res<TechnologyState>,
     diplomacy: Res<DiplomacyState>,
     nations: Res<Nations>,
@@ -320,6 +331,9 @@ fn bind_engineer_dialog(
         unit,
         &turn,
         &map,
+        &provinces,
+        &forts,
+        &development,
         &technology,
         &diplomacy,
         &nations,
@@ -332,7 +346,7 @@ fn bind_engineer_dialog(
         .expect("engineer dialog retains its map unit");
     let fort_level = map[tile]
         .province
-        .map(|province| map.provinces[province].fort_level())
+        .map(|province| provinces.read(province, &forts).0)
         .unwrap_or(FortLevel::None);
     let mut y = 40;
     for (option, yields) in options {
@@ -598,13 +612,15 @@ fn bind_purchase_dialog(
     scenes: SceneParts<generated::Linger2020>,
     assets: RetailTextAssets,
     map: Res<MapMgr>,
+    provinces: Res<ProvinceEntities>,
+    names: Query<&ProvinceName>,
     market: Res<TradeMarketState>,
     nations: Res<Nations>,
     civilian_units: Res<CivilianUnits>,
 ) {
     let linger = bind_linger_dialog(&mut commands, root, scenes.of(root));
     let title = assets.get_string(0x274d, 0);
-    let city = city_name(tile, &map);
+    let city = city_name(tile, &map, &provinces, &names);
     let cost = format_currency(developer_tile_purchase_cost(tile, &map, &market));
     let affordable =
         can_afford_developer_tile_purchase(unit, tile, &map, &market, &nations, &civilian_units);
@@ -672,14 +688,26 @@ fn escape_declines_an_affordable_developer_purchase() -> anyhow::Result<()> {
     );
     let game = parts.with_loaded_stacks();
     assert_eq!(
-        civilian_tile_action(
-            developer,
-            target,
-            &game.map,
-            &game.technology,
-            &game.diplomacy,
-            &game.nations,
-            &game.civilian_units
+        game.read(
+            |map: Res<MapMgr>,
+             provinces: Res<ProvinceEntities>,
+             forts: Query<&Fortification>,
+             technology: Res<TechnologyState>,
+             diplomacy: Res<DiplomacyState>,
+             nations: Res<Nations>,
+             civilian_units: Res<CivilianUnits>| {
+                civilian_tile_action(
+                    developer,
+                    target,
+                    &map,
+                    &provinces,
+                    &forts,
+                    &technology,
+                    &diplomacy,
+                    &nations,
+                    &civilian_units,
+                )
+            }
         ),
         CivilianTileAction::PurchaseLand
     );
@@ -719,10 +747,15 @@ fn escape_declines_an_affordable_developer_purchase() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn city_name(tile: TileId, map: &MapMgr) -> String {
+fn city_name(
+    tile: TileId,
+    map: &MapMgr,
+    provinces: &ProvinceEntities,
+    names: &Query<&ProvinceName>,
+) -> String {
     map[tile]
         .province
-        .map(|province| map.provinces[province].name.clone())
+        .map(|province| provinces.read(province, names).0.clone())
         .unwrap_or_default()
 }
 
@@ -732,12 +765,16 @@ fn bind_army_report(
     scenes: SceneParts<generated::Mapview3100>,
     assets: RetailTextAssets,
     turn: Res<TurnState>,
-    map: Res<MapMgr>,
+    provinces: Res<ProvinceEntities>,
+    owners: ProvinceOwners,
+    names: Query<&ProvinceName>,
     nations: Res<Nations>,
-    military_units: Res<MilitaryUnits>,
+    units: Query<(&MilitaryUnitKind, &StationedIn)>,
 ) {
     let scene = scenes.of(root);
-    let report = army_report_model(province, &turn, &map, &nations, &military_units);
+    let report = army_report_model(
+        province, &turn, &provinces, &owners, &names, &nations, &units,
+    );
     let composition = army_composition_text(&assets, &report.composition);
     let order_template = assets.get_string(0x2744, if report.owned_by_viewer { 0xa } else { 0xe });
     let orders = assets.fill_brackets(&order_template, &[&report.city_name]);
@@ -1223,7 +1260,7 @@ fn invasion_marker_uses_the_beachhead_report_and_target_city() -> anyhow::Result
     );
     let force = parts.object_ids.task_force();
     let target = ProvinceId::new(0);
-    parts.map.provinces[target].name = "Haven".into();
+    parts.provinces[target].name = "Haven".into();
     parts
         .navy
         .insert_task_force(

@@ -219,6 +219,7 @@ impl Ocean {
         &mut self,
         map: &mut MapMgr,
         port_tile: TileId,
+        province_name: &str,
         sea_tile: TileId,
         zone_status_rng: &mut RetailLcg,
     ) -> OceanZoneId {
@@ -234,10 +235,6 @@ impl Ocean {
         map[sea_tile].action = TileAction::try_from_retail(ACTION_STATE_ANCHOR);
         let active_tile = find_nearest_active_port_zone_tile(map, sea_tile, linked);
         let variant = (zone_status_rng.next_sample_15() & 3) as usize;
-        let province_name = map[port_tile]
-            .province
-            .map(|province| map.provinces[province].name.as_str())
-            .unwrap_or_default();
         self.zones.push(ZoneKind::PortZone(PortZone {
             zone: Zone {
                 display_name: PORT_ZONE_HEADLINES[variant].replace("[1]", province_name),
@@ -265,6 +262,7 @@ pub(crate) fn first_port_zone_for_nation(
 /// `TOcean::EnsurePortZoneForTile` (0x005635e0).
 pub(crate) fn ensure_port_zone_for_tile(
     tile: TileId,
+    province_name: &str,
     map: &mut MapMgr,
     ocean: &mut Ocean,
     rng: &mut RngState,
@@ -289,7 +287,7 @@ pub(crate) fn ensure_port_zone_for_tile(
     }) else {
         return;
     };
-    let ordinal = ocean.add_port(map, tile, sea, &mut rng.zone_status);
+    let ordinal = ocean.add_port(map, tile, province_name, sea, &mut rng.zone_status);
     for nation in nations.majors.values_mut() {
         if let Some(auto) = nation.auto.as_mut()
             && auto.zone_targets.len() == usize::from(ordinal.get())
@@ -378,7 +376,7 @@ mod tests {
         for land in [TileId::new(219), TileId::new(221)] {
             map[land].owner_nation = Some(TileOwnerTag::from_nation(nation));
             map[land].former_owner_nation = map[land].owner_nation;
-            ocean.add_port(&mut map, land, sea, &mut rng);
+            ocean.add_port(&mut map, land, "", sea, &mut rng);
         }
 
         let [base, first, second] = [0, 1, 2].map(OceanZoneId::new);

@@ -120,6 +120,8 @@ pub fn navy_map_action(
     focus: Option<NavyFocus>,
     turn: &TurnState,
     map: &MapMgr,
+    provinces: &ProvinceEntities,
+    owners: &ProvinceOwners,
     ocean: &Ocean,
     diplomacy: &DiplomacyState,
     forces: &Query<FocusedFleet, With<TaskForceId>>,
@@ -160,7 +162,7 @@ pub fn navy_map_action(
         return match record.province {
             Some(province)
                 if navy_province_is_valid_target(range, province, map)
-                    && map.provinces[province].owner().is_some_and(|target| {
+                    && provinces.read(province, owners).0.is_some_and(|target| {
                         war_stamp_stale(owner.0, target, turn, diplomacy)
                     }) =>
             {
