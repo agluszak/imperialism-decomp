@@ -1,443 +1,333 @@
+//! A treaty changes both sides and their aligned minors immediately. Later
+//! offers in the same pass read the resulting standings and embargoes.
 use super::*;
-use imperialism_model::{
-    AutoGreatPowerState, Consortium, CountryStatus, DiplomacyState, DiplomaticMissionLevel,
-    DiplomaticRelationship, InterNationNewsKind, MajorNationId, MinorNationId, NationEntities,
-    NationId, PendingWorkState, Rivals, TradePolicies, TradePolicyScore, TurnState, at_war,
-};
+use bevy_ecs::query::QueryData;
+use std::ops::{Index, IndexMut};
+
+#[derive(QueryData)]
+#[query_data(mutable)]
+pub(crate) struct TreatyParty {
+    pub id: &'static NationId,
+    pub status: &'static mut CountryStatus,
+    pub trade: &'static mut TradePolicies,
+    pub holdings: &'static Holdings,
+    pub eligible: Option<&'static DiplomacyEligible>,
+    pub rivals: Option<&'static mut Rivals>,
+    pub auto: Option<&'static mut AutoGreatPowerState>,
+    consortium: Option<&'static Consortium>,
+}
+
+/// The rows of the bilateral tables, borrowed once for an ordered pass.
+/// Slot order matters for propagated treaties and third-party penalties.
+pub(crate) struct Treaties<'a, 's> {
+    parties: NationTable<Option<TreatyPartyItem<'a, 's>>>,
+    turn: i16,
+    pub state: &'a mut DiplomacyState,
+    pub pending: &'a mut PendingWorkState,
+}
+
+impl<'a, 's> Index<NationId> for Treaties<'a, 's> {
+    type Output = TreatyPartyItem<'a, 's>;
+
+    fn index(&self, id: NationId) -> &Self::Output {
+        self.parties[id].as_ref().expect("present treaty party")
+    }
+}
+
+impl IndexMut<NationId> for Treaties<'_, '_> {
+    fn index_mut(&mut self, id: NationId) -> &mut Self::Output {
+        self.parties[id].as_mut().expect("present treaty party")
+    }
+}
+
+impl<'a, 's> Treaties<'a, 's> {
+    pub fn new(
+        turn: i32,
+        state: &'a mut DiplomacyState,
+        pending: &'a mut PendingWorkState,
+        countries: impl Iterator<Item = TreatyPartyItem<'a, 's>>,
+    ) -> Self {
+        let mut parties = NationTable::default();
+        for party in countries {
+            let id = *party.id;
+            parties[id] = Some(party);
+        }
+        Self {
+            parties,
+            turn: turn as i16,
+            state,
+            pending,
+        }
+    }
+
+    pub fn present(&self, id: NationId) -> bool {
+        self.parties[id].is_some()
+    }
+
+    pub fn eligible(&self, id: NationId) -> bool {
+        nation_is_eligible_for_optional_phase(id, self.parties[id].as_ref().map(|p| &*p.status))
+    }
+
+    pub fn independent(&self, id: NationId) -> bool {
+        self.present(id) && *self[id].status == CountryStatus::Independent
+    }
+
+    pub fn owner(&self, id: NationId) -> NationId {
+        match self.parties[id].as_ref().map(|p| *p.status) {
+            Some(CountryStatus::ColonyOf(master) | CountryStatus::ProtectorateOf(master)) => master,
+            _ => id,
+        }
+    }
+
+    pub fn would_join(&self, minor: NationId, source: NationId) -> bool {
+        let standings = &self.state.standings[minor];
+        self.independent(minor)
+            && standings[source] > 0xf9
+            && MajorNationId::all().map(MajorNationId::nation).all(|peer| {
+                peer == source
+                    || !self.present(peer)
+                    || (standings[peer] - standings[source]).abs() >= 10
+            })
+    }
+
+    pub fn ranked(
+        &self,
+        source: NationId,
+        majors_only: bool,
+        rng: &mut SimulationRng,
+    ) -> Vec<NationId> {
+        ranked_independents(source, majors_only, rng, self.state, |id| {
+            self.independent(id)
+        })
+    }
+
+    pub(super) fn is_colony(&self, minor: NationId, master: NationId) -> bool {
+        self.parties[minor]
+            .as_ref()
+            .is_some_and(|p| p.status.is_colony_of(master))
+    }
+
+    pub(super) fn standing(&mut self, source: NationId, target: NationId, value: i16) {
+        set_relationship(source, target, value, self.state, |minor| {
+            self.parties[minor].as_ref().map(|p| *p.status)
+        });
+    }
+
+    pub(super) fn notice(
+        &mut self,
+        target: MajorNationId,
+        source: NationId,
+        code: i16,
+        rng: &mut SimulationRng,
+    ) {
+        if self.parties[target.nation()]
+            .as_ref()
+            .and_then(|party| party.eligible)
+            .is_some_and(|flag| flag.0)
+        {
+            insert_sorted_notice(target, DiplomacyNotice { source, code }, rng, self.pending);
+        }
+    }
+
+    pub fn peace(
+        &mut self,
+        source: NationId,
+        target: NationId,
+        penalty: bool,
+        rng: &mut SimulationRng,
+    ) {
+        self.sign(source, target, DiplomaticRelationship::Peace, false);
+        if penalty {
+            self.penalize(source, target, false);
+        }
+        if let Some(major) = MajorNationId::from_nation(target)
+            && self[target].auto.is_none()
+        {
+            self.notice(major, source, 0x139, rng);
+        }
+        add_treaty_event(
+            InterNationNewsKind::PeaceRelationshipPropagated,
+            target,
+            source,
+            self.pending,
+        );
+    }
+
+    pub fn sign(
+        &mut self,
+        source: NationId,
+        target: NationId,
+        relation: DiplomaticRelationship,
+        war_penalty: bool,
+    ) {
+        use DiplomaticRelationship::*;
+        if self.state.relationships[source][target] == relation {
+            return;
+        }
+        for (one, other) in [(source, target), (target, source)] {
+            self.state.relationships[one][other] = relation;
+            self.state.relationship_turns[one][other] = Some(self.turn);
+        }
+        // Descendants sign before the principal pair settles its own terms.
+        let aligned = if relation == War { War } else { Peace };
+        for (master, other) in [(source, target), (target, source)] {
+            if MajorNationId::from_nation(master).is_some() {
+                for minor in MinorNationId::all().map(MinorNationId::nation) {
+                    if self.is_colony(minor, master) {
+                        self.sign(minor, other, aligned, false);
+                    }
+                }
+            }
+        }
+        let standing = self.state.standings[source][target];
+        match relation {
+            Alliance => add_treaty_event(
+                InterNationNewsKind::AllianceRelationshipEstablished,
+                source,
+                target,
+                self.pending,
+            ),
+            NonAggressionPact => self.standing(source, target, standing + 10),
+            JoinedEmpire => self.standing(source, target, 0xff),
+            Peace => {
+                if standing <= 0x31 {
+                    self.standing(source, target, 0x32);
+                }
+                for (one, other) in [(source, target), (target, source)] {
+                    if let Some(rivals) = self.parties[one].as_mut().and_then(|p| p.rivals.as_mut())
+                    {
+                        rivals.0[other] = 0;
+                    }
+                }
+                if MajorNationId::from_nation(source).is_some()
+                    && MajorNationId::from_nation(target).is_some()
+                {
+                    set_mission_level(source, target, DiplomaticMissionLevel::Embassy, self.state);
+                    self.pair_trade(source, target, TradePolicyScore::NEUTRAL);
+                }
+            }
+            War => {
+                if self.independent(source)
+                    && self.present(target)
+                    && !matches!(*self[target].status, CountryStatus::ColonyOf(_))
+                {
+                    add_treaty_event(
+                        InterNationNewsKind::WarWithIndependentMinor,
+                        source,
+                        target,
+                        self.pending,
+                    );
+                }
+                self.pair_trade(source, target, TradePolicyScore::BOYCOTT);
+                set_mission_level(source, target, DiplomaticMissionLevel::None, self.state);
+                if war_penalty {
+                    self.penalize(source, target, true);
+                }
+            }
+        }
+    }
+
+    fn pair_trade(&mut self, source: NationId, target: NationId, policy: TradePolicyScore) {
+        if source != target {
+            for (one, other) in [(source, target), (target, source)] {
+                if let Some(party) = &mut self.parties[one] {
+                    party.trade.0[other] = policy;
+                }
+            }
+        }
+    }
+
+    fn penalize(&mut self, source: NationId, target: NationId, war: bool) {
+        let pair = self.state.standings[source][target];
+        if war {
+            self.standing(source, target, (pair - 0x32).min(0x31));
+        } else {
+            let delta = ((0x5a - i32::from(pair)) * i32::from(pair) / 200) as i16;
+            if delta < 0 {
+                self.standing(source, target, pair + delta);
+            }
+        }
+        for peer in NationId::all() {
+            if peer == source || peer == target || !self.independent(peer) {
+                continue;
+            }
+            let divisor = match (
+                MajorNationId::from_nation(target),
+                MajorNationId::from_nation(peer),
+            ) {
+                (None, None)
+                    if self[peer]
+                        .consortium
+                        .is_some_and(|group| group.0.iter().any(|id| id.nation() == source)) =>
+                {
+                    2
+                }
+                (None, None) | (Some(_), Some(_)) => 4,
+                _ => 8,
+            };
+            let current = self.state.standings[source][peer];
+            let affinity = self.state.standings[target][peer];
+            let mut delta =
+                ((0x5a - i32::from(affinity)) * i32::from(pair) / (divisor * 0x32)) as i16;
+            if source == NationId::new(0) {
+                delta /= 2;
+            }
+            let revised = if current < 0x32 {
+                (current + delta).min(0x31)
+            } else {
+                (current + delta).max(0x32)
+            };
+            self.standing(source, peer, revised);
+        }
+    }
+}
 
 pub(super) fn set_mission_level(
     source: NationId,
     target: NationId,
     level: DiplomaticMissionLevel,
-    diplomacy: &mut DiplomacyState,
+    state: &mut DiplomacyState,
 ) {
-    diplomacy.mission_levels[source][target] = level;
-    diplomacy.mission_levels[target][source] = level;
-}
-
-pub(super) fn reset_mission_row(nation: NationId, diplomacy: &mut DiplomacyState) {
-    for other in NationId::all() {
-        diplomacy.mission_levels[nation][other] = DiplomaticMissionLevel::None;
-        diplomacy.mission_levels[other][nation] = DiplomaticMissionLevel::None;
-    }
+    state.mission_levels[source][target] = level;
+    state.mission_levels[target][source] = level;
 }
 
 pub(crate) fn set_relationship(
     source: NationId,
     target: NationId,
-    standing: i16,
-    diplomacy: &mut DiplomacyState,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
+    value: i16,
+    state: &mut DiplomacyState,
+    status: impl Fn(NationId) -> Option<CountryStatus>,
 ) {
-    if standing == diplomacy.standings[source][target] {
+    if value == state.standings[source][target] {
         return;
     }
-    let mut clamped = standing;
-    if clamped < 0 {
-        clamped = 0;
-    }
-    if standing > 0xff && source != target {
-        clamped = 0xff;
-    }
-    if standing <= 0x31 {
-        clamped = if at_war(source, target, diplomacy) {
-            standing.max(0)
-        } else {
-            0x32
-        };
-    }
-    diplomacy.standings[source][target] = clamped;
-    diplomacy.standings[target][source] = clamped;
-
-    if MajorNationId::from_nation(source).is_some() {
-        copy_colony_standings_from(source, diplomacy, nations, statuses);
-    }
-    if MajorNationId::from_nation(target).is_some() {
-        copy_colony_standings_from(target, diplomacy, nations, statuses);
-    }
-}
-
-pub(super) fn copy_colony_standings_from(
-    master: NationId,
-    diplomacy: &mut DiplomacyState,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
-) {
-    for minor in MinorNationId::all() {
-        if nations.contains(minor)
-            && *nations.read(minor, statuses) == CountryStatus::ColonyOf(master)
-        {
-            set_relationships_to_match(minor.nation(), master, diplomacy);
-        }
-    }
-}
-
-pub(super) fn set_relationships_to_match(
-    destination: NationId,
-    source: NationId,
-    diplomacy: &mut DiplomacyState,
-) {
-    for other in NationId::all() {
-        diplomacy.standings[destination][other] = diplomacy.standings[source][other];
-        diplomacy.standings[other][destination] = diplomacy.standings[other][source];
-    }
-}
-
-pub(crate) fn set_nation_pair_relationship(
-    source: NationId,
-    target: NationId,
-    relationship: DiplomaticRelationship,
-    update_standing: bool,
-    turn_state: &TurnState,
-    diplomacy: &mut DiplomacyState,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
-    trade_policies: &mut Query<&mut TradePolicies>,
-    rivals: &mut Query<&mut Rivals>,
-    consortiums: &Query<&Consortium>,
-    pending: &mut PendingWorkState,
-) {
-    if diplomacy.relationships[source][target] == relationship {
-        return;
-    }
-    diplomacy.relationships[source][target] = relationship;
-    diplomacy.relationships[target][source] = relationship;
-    let turn = turn_state.economic_turn as i16;
-    diplomacy.relationship_turns[source][target] = Some(turn);
-    diplomacy.relationship_turns[target][source] = Some(turn);
-
-    if MajorNationId::from_nation(source).is_some() {
-        dispatch_aligned_minor_relationship(
-            source,
-            target,
-            relationship,
-            turn_state,
-            diplomacy,
-            nations,
-            statuses,
-            trade_policies,
-            rivals,
-            consortiums,
-            pending,
-        );
-    }
-    if MajorNationId::from_nation(target).is_some() {
-        dispatch_aligned_minor_relationship(
-            target,
-            source,
-            relationship,
-            turn_state,
-            diplomacy,
-            nations,
-            statuses,
-            trade_policies,
-            rivals,
-            consortiums,
-            pending,
-        );
-    }
-
-    match relationship {
-        DiplomaticRelationship::Alliance => {
-            add_treaty_event(
-                InterNationNewsKind::AllianceRelationshipEstablished,
-                source,
-                target,
-                pending,
-            );
-        }
-        DiplomaticRelationship::NonAggressionPact => {
-            let standing = diplomacy.standings[source][target];
-            set_relationship(source, target, standing + 10, diplomacy, nations, statuses);
-        }
-        DiplomaticRelationship::Peace => {
-            if diplomacy.standings[source][target] <= 0x31 {
-                set_relationship(source, target, 0x32, diplomacy, nations, statuses);
-            }
-            if let Some(major) = MajorNationId::from_nation(source) {
-                nations.write(major, rivals).0[target] = 0;
-            }
-            if let Some(major) = MajorNationId::from_nation(target) {
-                nations.write(major, rivals).0[source] = 0;
-            }
-            if MajorNationId::from_nation(source).is_some()
-                && MajorNationId::from_nation(target).is_some()
-            {
-                set_mission_level(source, target, DiplomaticMissionLevel::Embassy, diplomacy);
-                set_pair_trade_policy(
-                    source,
-                    target,
-                    TradePolicyScore::NEUTRAL,
-                    nations,
-                    trade_policies,
-                );
-            }
-        }
-        DiplomaticRelationship::JoinedEmpire => {
-            set_relationship(source, target, 0xff, diplomacy, nations, statuses);
-        }
-        DiplomaticRelationship::War => {
-            let source_independent = is_independent(source, nations, statuses);
-            let target_not_colony = nations
-                .get(target, statuses)
-                .is_some_and(|nation| !matches!(*nation, CountryStatus::ColonyOf(_)));
-            if source_independent && target_not_colony {
-                add_treaty_event(
-                    InterNationNewsKind::WarWithIndependentMinor,
-                    source,
-                    target,
-                    pending,
-                );
-            }
-            set_pair_trade_policy(
-                source,
-                target,
-                TradePolicyScore::BOYCOTT,
-                nations,
-                trade_policies,
-            );
-            set_mission_level(source, target, DiplomaticMissionLevel::None, diplomacy);
-            if update_standing {
-                inflict_war_penalty(
-                    source,
-                    target,
-                    true,
-                    diplomacy,
-                    nations,
-                    statuses,
-                    consortiums,
-                );
-            }
-        }
-    }
-}
-
-pub(super) fn set_pair_trade_policy(
-    source: NationId,
-    target: NationId,
-    policy: TradePolicyScore,
-    nations: &NationEntities,
-    trade_policies: &mut Query<&mut TradePolicies>,
-) {
-    set_one_trade(source, target, policy, nations, trade_policies);
-    set_one_trade(target, source, policy, nations, trade_policies);
-}
-
-pub(super) fn set_one_trade(
-    source: NationId,
-    target: NationId,
-    policy: TradePolicyScore,
-    nations: &NationEntities,
-    trade_policies: &mut Query<&mut TradePolicies>,
-) {
-    if nations.contains(source) && target != source {
-        nations.write(source, trade_policies).0[target] = policy;
-    }
-}
-
-pub(super) fn dispatch_aligned_minor_relationship(
-    master: NationId,
-    counterpart: NationId,
-    relationship: DiplomaticRelationship,
-    turn: &TurnState,
-    diplomacy: &mut DiplomacyState,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
-    trade_policies: &mut Query<&mut TradePolicies>,
-    rivals: &mut Query<&mut Rivals>,
-    consortiums: &Query<&Consortium>,
-    pending: &mut PendingWorkState,
-) {
-    for minor in MinorNationId::all() {
-        if !(nations.contains(minor)
-            && *nations.read(minor, statuses) == CountryStatus::ColonyOf(master))
-        {
-            continue;
-        }
-        if relationship == DiplomaticRelationship::War {
-            if at_war(minor.nation(), counterpart, diplomacy) {
-                continue;
-            }
-            set_nation_pair_relationship(
-                minor.nation(),
-                counterpart,
-                DiplomaticRelationship::War,
-                false,
-                turn,
-                diplomacy,
-                nations,
-                statuses,
-                trade_policies,
-                rivals,
-                consortiums,
-                pending,
-            );
-        } else {
-            set_nation_pair_relationship(
-                minor.nation(),
-                counterpart,
-                DiplomaticRelationship::Peace,
-                true,
-                turn,
-                diplomacy,
-                nations,
-                statuses,
-                trade_policies,
-                rivals,
-                consortiums,
-                pending,
-            );
-        }
-    }
-}
-
-pub(crate) fn apply_peace_relationship(
-    source: NationId,
-    target: NationId,
-    inflict_penalty: bool,
-    world: &mut World,
-) {
-    world.access(
-        |turn: Res<TurnState>,
-         mut diplomacy: ResMut<DiplomacyState>,
-         mut pending: ResMut<PendingWorkState>,
-         nations: Res<NationEntities>,
-         statuses: Query<&CountryStatus>,
-         mut trade_policies: Query<&mut TradePolicies>,
-         mut rivals: Query<&mut Rivals>,
-         consortiums: Query<&Consortium>| {
-            set_nation_pair_relationship(
-                source,
-                target,
-                DiplomaticRelationship::Peace,
-                true,
-                &turn,
-                &mut diplomacy,
-                &nations,
-                &statuses,
-                &mut trade_policies,
-                &mut rivals,
-                &consortiums,
-                &mut pending,
-            );
-            if inflict_penalty {
-                inflict_war_penalty(
-                    source,
-                    target,
-                    false,
-                    &mut diplomacy,
-                    &nations,
-                    &statuses,
-                    &consortiums,
-                );
-            }
-        },
-    );
-    if let Some(major) = MajorNationId::from_nation(target)
-        && world.access(
-            |nations: Res<NationEntities>, autos: Query<&AutoGreatPowerState>| {
-                nations.get(major, &autos).is_none()
-            },
-        )
-    {
-        add_diplomacy_notice(major, source, 0x139, world);
-    }
-    add_treaty_event(
-        InterNationNewsKind::PeaceRelationshipPropagated,
-        target,
-        source,
-        &mut world.resource_mut::<PendingWorkState>(),
-    );
-}
-
-pub(super) fn inflict_war_penalty(
-    source: NationId,
-    target: NationId,
-    war_cut: bool,
-    diplomacy: &mut DiplomacyState,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
-    consortiums: &Query<&Consortium>,
-) {
-    let pair_standing = diplomacy.standings[source][target];
-    if war_cut {
-        if pair_standing - 0x32 < 0x31 {
-            set_relationship(
-                source,
-                target,
-                pair_standing - 0x32,
-                diplomacy,
-                nations,
-                statuses,
-            );
-        } else {
-            set_relationship(source, target, 0x31, diplomacy, nations, statuses);
-        }
+    let floor = if at_war(source, target, state) {
+        0
     } else {
-        let adjustment = ((0x5a - i32::from(pair_standing)) * i32::from(pair_standing)) / 200;
-        let delta = adjustment as i16;
-        if delta < 0 {
-            set_relationship(
-                source,
-                target,
-                pair_standing + delta,
-                diplomacy,
-                nations,
-                statuses,
-            );
+        0x32
+    };
+    let value = if source == target {
+        value.max(floor)
+    } else {
+        value.clamp(floor, 0xff)
+    };
+    state.standings[source][target] = value;
+    state.standings[target][source] = value;
+    for master in [source, target] {
+        if MajorNationId::from_nation(master).is_some() {
+            for minor in MinorNationId::all().map(MinorNationId::nation) {
+                if status(minor) == Some(CountryStatus::ColonyOf(master)) {
+                    copy_standings(minor, master, state);
+                }
+            }
         }
     }
+}
 
-    for candidate in NationId::all() {
-        if !event_eligible(candidate, nations, statuses)
-            || candidate == source
-            || candidate == target
-            || !is_independent(candidate, nations, statuses)
-        {
-            continue;
-        }
-        let divisor = if MajorNationId::from_nation(target).is_none() {
-            if MajorNationId::from_nation(candidate).is_none() {
-                if in_consortium_with(candidate, source, nations, consortiums) {
-                    2
-                } else {
-                    4
-                }
-            } else {
-                8
-            }
-        } else if MajorNationId::from_nation(candidate).is_some() {
-            4
-        } else {
-            8
-        };
-        let current = diplomacy.standings[source][candidate];
-        let target_candidate = diplomacy.standings[target][candidate];
-        let mut adjustment =
-            ((0x5a - i32::from(target_candidate)) * i32::from(pair_standing)) / (divisor * 0x32);
-        if source == NationId::new(0) {
-            adjustment = i32::from(adjustment as i16) / 2;
-        }
-        let delta = adjustment as i16;
-        let applied = if current < 0x32 {
-            if delta > 0 && current + delta > 0x31 {
-                0x31 - current
-            } else {
-                delta
-            }
-        } else if current + delta < 0x32 {
-            0x32 - current
-        } else {
-            delta
-        };
-        set_relationship(
-            source,
-            candidate,
-            current + applied,
-            diplomacy,
-            nations,
-            statuses,
-        );
+pub(super) fn copy_standings(subject: NationId, master: NationId, state: &mut DiplomacyState) {
+    for other in NationId::all() {
+        state.standings[subject][other] = state.standings[master][other];
+        state.standings[other][subject] = state.standings[other][master];
     }
 }

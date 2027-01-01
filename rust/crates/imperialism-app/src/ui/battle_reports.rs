@@ -51,6 +51,7 @@ impl Plugin for BattleReportPlugin {
         app.add_systems(
             OnEnter(AppState::BattleReport),
             (
+                remember_overlay_anchors,
                 prepare_battle_report,
                 spawn_battle_report,
                 bind_battle_report,
@@ -77,16 +78,12 @@ fn spawn_battle_report(mut commands: Commands) {
 }
 
 fn prepare_battle_report(
-    map: Res<MapMgr>,
     ocean: Res<Ocean>,
     nations: Res<NationEntities>,
     names: Query<&CountryName>,
-    homes: Query<&HomeTile>,
-    mut anchors: Query<&mut OverlayAnchor>,
     mut battle_reports: ResMut<BattleReports>,
     assets: super::retail::RetailTextAssets,
 ) {
-    remember_overlay_anchors(&map, &nations, &homes, &mut anchors);
     // Every surviving player with reports visits this screen before the
     // newspaper autosave. Reopening the book preserves the original captions.
     capture_battle_report_captions(
@@ -105,9 +102,7 @@ fn bind_battle_report(
     map: Res<MapMgr>,
     ocean: Res<Ocean>,
     nations: Res<NationEntities>,
-    names: Query<&CountryName>,
-    statuses: Query<&CountryStatus>,
-    anchors: Query<&OverlayAnchor>,
+    labels: Query<super::diplomacy_map::CountryLabel>,
     battle_reports: Res<BattleReports>,
 ) {
     let (root, scene) = *scene;
@@ -119,10 +114,7 @@ fn bind_battle_report(
         &turn,
         &map,
         &ocean,
-        &nations,
-        &names,
-        &statuses,
-        &anchors,
+        labels.iter_many(nations.in_slot_order()).matched(),
         &battle_reports,
     );
     let okay = scene.okay;

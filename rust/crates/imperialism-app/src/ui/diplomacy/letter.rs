@@ -86,10 +86,8 @@ fn diplomacy_offer_message(
     assets: &RetailAssetsResource,
     prompt: DiplomacyOfferPrompt,
     diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-    names: &Query<&CountryName>,
+    target: &str,
 ) -> String {
-    let target = nation_label(prompt.source, nations, names);
     let (group, index) = match prompt.policy {
         DiplomacyPolicy::JoinEmpire => (0x274a, 0),
         DiplomacyPolicy::Alliance if prompt.warns_of_entanglements(diplomacy) => (0x274a, 8),
@@ -104,32 +102,28 @@ fn diplomacy_offer_message(
         | DiplomacyPolicy::BuildConsulate
         | DiplomacyPolicy::BuildEmbassy => return String::new(),
     };
-    assets.fill_brackets(&assets.get_string(group, index), &[&target, &target])
+    assets.fill_brackets(&assets.get_string(group, index), &[target, target])
 }
 
 fn diplomacy_war_join_message(
     assets: &RetailAssetsResource,
     prompt: DiplomacyWarJoinPrompt,
     diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-    names: &Query<&CountryName>,
+    minor: &str,
+    enemy: &str,
 ) -> String {
-    let minor = nation_label(prompt.target, nations, names);
-    let enemy = nation_label(prompt.source, nations, names);
     let entangled = prompt.warns_of_entanglements(diplomacy);
     let (index, args): (u16, [&str; 4]) = match prompt.kind {
         DiplomacyWarJoinKind::DefendMinor => {
-            (if entangled { 4 } else { 0 }, [&enemy, &minor, &enemy, ""])
+            (if entangled { 4 } else { 0 }, [enemy, minor, enemy, ""])
         }
-        DiplomacyWarJoinKind::JoinTargetAlly => (
-            if entangled { 5 } else { 1 },
-            [&enemy, &minor, &minor, &enemy],
-        ),
-        DiplomacyWarJoinKind::JoinSourceAlly => (2, [&enemy, &minor, &enemy, &minor]),
-        DiplomacyWarJoinKind::AnnexMinor => (
-            if entangled { 8 } else { 3 },
-            [&minor, &enemy, &minor, &minor],
-        ),
+        DiplomacyWarJoinKind::JoinTargetAlly => {
+            (if entangled { 5 } else { 1 }, [enemy, minor, minor, enemy])
+        }
+        DiplomacyWarJoinKind::JoinSourceAlly => (2, [enemy, minor, enemy, minor]),
+        DiplomacyWarJoinKind::AnnexMinor => {
+            (if entangled { 8 } else { 3 }, [minor, enemy, minor, minor])
+        }
     };
     assets.fill_brackets(&assets.get_string(0x2729, index), &args)
 }
@@ -143,13 +137,23 @@ pub(super) fn render_diplomacy_letter(
     continuation: Res<TurnContinuation>,
     assets: Res<RetailAssetsResource>,
 ) {
+    let name = |id: NationId| {
+        nations
+            .nation(id)
+            .and_then(|entity| names.get(entity).ok())
+            .map_or("", |name| name.0.as_str())
+    };
     text.0 = match diplomacy_phase_result(&pending, &continuation) {
         DiplomacyPhaseResult::Offer(prompt) => {
-            diplomacy_offer_message(&assets, prompt, &diplomacy, &nations, &names)
+            diplomacy_offer_message(&assets, prompt, &diplomacy, name(prompt.source))
         }
-        DiplomacyPhaseResult::WarJoin(prompt) => {
-            diplomacy_war_join_message(&assets, prompt, &diplomacy, &nations, &names)
-        }
+        DiplomacyPhaseResult::WarJoin(prompt) => diplomacy_war_join_message(
+            &assets,
+            prompt,
+            &diplomacy,
+            name(prompt.target),
+            name(prompt.source),
+        ),
         DiplomacyPhaseResult::Resolved => unreachable!("bound letter requires a diplomacy prompt"),
     };
 }

@@ -1,8 +1,8 @@
 //! Council of Governors country textures and vote markers in retail draw order.
 
 use super::diplomacy_map::{
-    DIPLOMACY_MAP_HEIGHT, DIPLOMACY_MAP_WIDTH, diplomacy_map_owners, diplomacy_tile_pixel, is_edge,
-    map_bands, spawn_diplomacy_nation_labels,
+    CountryLabel, DIPLOMACY_MAP_HEIGHT, DIPLOMACY_MAP_WIDTH, diplomacy_map_owners,
+    diplomacy_tile_pixel, is_edge, map_bands, spawn_diplomacy_nation_labels,
 };
 use super::retail::palette::view_mgr_color;
 use super::retail::raster::{IndexedRasterExt, indexed_picture};
@@ -10,11 +10,9 @@ use super::retail::{RetailUiAssets, absolute_node};
 use bevy::prelude::*;
 use imperialism_formats::{IndexedPicture, PictureId};
 use imperialism_model::{
-    CountryName, CountryStatus, DiplomacyState, MajorNationId, MajorNationTable, MapMgr,
-    NationEntities, NationId, NationTable, OverlayAnchor, ProvinceEntities, ProvinceId, TileId,
-    TurnState,
+    DiplomacyState, MajorNationId, MajorNationTable, MapMgr, NationEntities, NationId, NationTable,
+    ProvinceId, TileId, TurnState,
 };
-use imperialism_simulation::ProvinceOwners;
 
 const TRANSPARENT: u8 = 0x10;
 const WHITE: u8 = 0x13;
@@ -71,20 +69,17 @@ pub(super) fn update_council_vote_flags(
     }
 }
 
-pub(super) fn spawn_council_map(
+pub(super) fn spawn_council_map<'a>(
     commands: &mut Commands,
     assets: &mut RetailUiAssets,
     parent: Entity,
     visible_tier: Option<i16>,
     turn: &TurnState,
     map_state: &MapMgr,
-    provinces: &ProvinceEntities,
-    owners: &ProvinceOwners,
+    provinces: impl Iterator<Item = ProvinceId>,
     diplomacy: &DiplomacyState,
     nations: &NationEntities,
-    names: &Query<&CountryName>,
-    statuses: &Query<&CountryStatus>,
-    anchors: &Query<&OverlayAnchor>,
+    labels: impl Iterator<Item = CountryLabel<'a>>,
 ) {
     let (countries, origins) = {
         let owner = diplomacy_map_owners(map_state, nations);
@@ -103,10 +98,8 @@ pub(super) fn spawn_council_map(
             ChildOf(parent),
         ))
         .id();
-    let countries = NationId::all().filter(|&nation| origins[nation].is_some());
-    spawn_diplomacy_nation_labels(
-        commands, assets, map, countries, map_state, nations, names, statuses, anchors,
-    );
+    let visible = labels.filter(|(id, ..)| origins[**id].is_some());
+    spawn_diplomacy_nation_labels(commands, assets, map, map_state, visible);
 
     spawn_vote_flags(
         commands,
@@ -115,7 +108,6 @@ pub(super) fn spawn_council_map(
         visible_tier,
         map_state,
         provinces,
-        owners,
         diplomacy,
     );
 }
@@ -128,8 +120,7 @@ pub(super) fn spawn_vote_flags(
     map: Entity,
     visible_tier: Option<i16>,
     map_state: &MapMgr,
-    provinces: &ProvinceEntities,
-    owners: &ProvinceOwners,
+    provinces: impl Iterator<Item = ProvinceId>,
     diplomacy_state: &DiplomacyState,
 ) {
     if !diplomacy_state
@@ -143,12 +134,11 @@ pub(super) fn spawn_vote_flags(
     let flags = vote_flag_atlas(&assets.indexed_picture(PictureId::new(0x244)));
     let image = assets.add_image(flags.to_keyed_image(assets.default_dib_palette(), TRANSPARENT));
     let diplomacy = diplomacy_state;
-    for province in ProvinceId::all() {
+    for province in provinces {
         let Some(side) = diplomacy.influence_sides[province] else {
             continue;
         };
-        let city = map_state.provinces[province].city_tile;
-        let (Some(_), Some(city)) = (provinces.read(province, owners).0, city) else {
+        let Some(city) = map_state.provinces[province].city_tile else {
             continue;
         };
         let tier = diplomacy.council_vote_tiers[province];

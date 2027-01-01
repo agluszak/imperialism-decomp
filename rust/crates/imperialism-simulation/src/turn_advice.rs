@@ -2,9 +2,10 @@
 //! The game owns the rules and event order. Views own localized strings and dismissal.
 
 use crate::diplomacy::favorite_trade_partner;
-use crate::diplomacy_phase::{event_eligible, ranked_independents};
+use crate::diplomacy_phase::ranked_independents;
 use crate::military::NAVY_ARMS_BY_SHIP_TYPE;
 use crate::military_phase::eligible_great_power;
+use crate::military_phase::nation_is_eligible_for_optional_phase as event_eligible;
 use crate::*;
 use bevy_ecs::prelude::{In, Query, RelationshipTarget, Res, ResMut, With};
 use imperialism_model::*;
@@ -123,7 +124,7 @@ pub(crate) fn diplomatic_advice(
     diplomacy: Res<DiplomacyState>,
     nations: Res<NationEntities>,
     statuses: Query<&CountryStatus>,
-    trade_policies: Query<&TradePolicies>,
+    trade_policies: Query<(&NationId, &CountryStatus, &TradePolicies)>,
 ) -> Option<(MajorNationId, Vec<TurnAdvice>)> {
     if !options.alerts || turn.turn_cooldown_defer_counter > 0 {
         return None;
@@ -143,9 +144,11 @@ pub(crate) fn diplomatic_advice(
         match notice.code {
             0x13a => {
                 if let Some(favorite) =
-                    ranked_independents(source, true, &mut rng, &diplomacy, &nations, &statuses)
-                        .pop()
-                        .and_then(MajorNationId::from_nation)
+                    ranked_independents(source, true, &mut rng, &diplomacy, |id| {
+                        nations.get(id, &statuses) == Some(&CountryStatus::Independent)
+                    })
+                    .pop()
+                    .and_then(MajorNationId::from_nation)
                     && favorite != player
                 {
                     advice.push(TurnAdvice::LostInfluence { minor, favorite });
@@ -156,9 +159,8 @@ pub(crate) fn diplomatic_advice(
                     minor,
                     &turn,
                     &diplomacy,
-                    &nations,
-                    &statuses,
-                    &trade_policies,
+                    nations.get(minor, &statuses).copied(),
+                    trade_policies.iter(),
                 ) && favorite != player
                 {
                     advice.push(TurnAdvice::LostTrade { minor, favorite });
@@ -198,7 +200,8 @@ pub(crate) fn present_newspaper(
     let nation = player.nation();
     let (condition, holdings) = nations.read(player, &cities);
     if MajorNationId::all().any(|id| {
-        at_war(id.nation(), nation, &diplomacy) && event_eligible(id.nation(), &nations, &statuses)
+        at_war(id.nation(), nation, &diplomacy)
+            && event_eligible(id.nation(), nations.get(id.nation(), &statuses))
     }) {
         let enemies = MajorNationId::all()
             .filter(|&id| id != player && at_war(nation, id.nation(), &diplomacy))

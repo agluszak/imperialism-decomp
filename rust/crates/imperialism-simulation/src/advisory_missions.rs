@@ -1,7 +1,7 @@
 //! The defense minister's initial missions and orders for a military turn.
 
-use crate::diplomacy_phase::{event_eligible, status_of};
-use crate::military::{ARMY_POWER_WEIGHT, NAVY_ARMS_BY_SHIP_TYPE, army_strength, naval_strength};
+use crate::military::{ARMY_POWER_WEIGHT, MilitaryCapacity, NAVY_ARMS_BY_SHIP_TYPE};
+use crate::military_phase::nation_is_eligible_for_optional_phase as event_eligible;
 use crate::provinces::{has_nation_neighbor, has_second_degree_link};
 use crate::{FightingShip, FightingShips, FightingUnits, ProvinceOwners};
 use bevy_ecs::prelude::*;
@@ -314,7 +314,7 @@ impl ProvinceLinks<'_, '_> {
                 };
                 if targets[province] != Unmarked
                     || allied(owner)
-                    || matches!(status_of(owner, &zones.nations, &zones.statuses), CountryStatus::ColonyOf(master) if allied(master))
+                    || matches!(zones.nations.get(owner, &zones.statuses).copied().unwrap_or_default(), CountryStatus::ColonyOf(master) if allied(master))
                     || i32::from(self.map.provinces[province].resource_presence_mask)
                         & (1 << resource as i32)
                         == 0
@@ -329,7 +329,7 @@ impl ProvinceLinks<'_, '_> {
                 };
                 let mut score = diplomacy.standings[nation][owner].wrapping_add(penalty);
                 if MajorNationId::from_nation(owner).is_some()
-                    && event_eligible(owner, &zones.nations, &zones.statuses)
+                    && event_eligible(owner, zones.nations.get(owner, &zones.statuses))
                 {
                     score = score.wrapping_add(20);
                 }
@@ -452,8 +452,9 @@ pub(crate) fn relative_forces(
         if !crate::military_phase::eligible_great_power(status) {
             continue;
         }
-        scores.army[nation] = army_strength(land[nation], production, stock, workforce);
-        scores.navy[nation] = naval_strength(land[nation], sea[nation], production, &technology);
+        let capacity = MilitaryCapacity::new(production, stock, workforce, &technology);
+        scores.army[nation] = capacity.army_strength(land[nation]);
+        scores.navy[nation] = capacity.naval_strength(land[nation], sea[nation]);
         total_army += scores.army[nation];
         total_navy += scores.navy[nation];
     }
@@ -498,7 +499,7 @@ pub(crate) fn plan_missions(
     for (&id, status, held) in &countries {
         friendly[id] = id == nation || status.is_colony_of(nation);
         let rival_colony = matches!(*status, CountryStatus::ColonyOf(master)
-            if rivals.0[master] != 0 && event_eligible(master, &zones.nations, &zones.statuses));
+            if rivals.0[master] != 0 && event_eligible(master, zones.nations.get(master, &zones.statuses)));
         if rivals.0[id] != 0 || rival_colony {
             for &province in &held.0 {
                 if targets[province] == Unmarked && links.available(nation, province) {
@@ -679,7 +680,10 @@ pub(crate) fn plan_missions(
 
     if !zones.nations.majors().any(|other| {
         at_war(other.nation(), nation, &diplomacy)
-            && event_eligible(other.nation(), &zones.nations, &zones.statuses)
+            && event_eligible(
+                other.nation(),
+                zones.nations.get(other.nation(), &zones.statuses),
+            )
     }) {
         return;
     }
@@ -817,7 +821,7 @@ impl ZoneValues<'_, '_> {
             ZoneKind::PortZone(port) => self.map[port.port_tile]
                 .owner_nation
                 .and_then(TileOwnerTag::nation)
-                .filter(|&owner| event_eligible(owner, &self.nations, &self.statuses))
+                .filter(|&owner| event_eligible(owner, self.nations.get(owner, &self.statuses)))
                 .and_then(|owner| self.nations.get(owner, &self.homes)?.0)
                 .and_then(|home| self.map[home].province)
                 .map_or(0, |province| self.city_score(province)),

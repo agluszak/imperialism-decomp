@@ -5,7 +5,7 @@
 use crate::city_site::name_capitals;
 use crate::city_transport_phase::city_phase;
 use crate::civilian_work::{begin_town_naming, civilian_phase};
-use crate::diplomacy_phase::do_diplomacy;
+use crate::diplomacy_phase::{DiplomacyAnswer, diplomacy_phase};
 use crate::military_cleanup::military_cleanup_phase;
 use crate::military_phase::military_phase;
 use crate::news::construct_newspaper_pages;
@@ -101,7 +101,13 @@ pub(crate) fn advance_turn_schedule() -> Schedule {
         )
             .chain()
             .in_set(Opening),
-        phase(PhaseCode::DIPLOMACY, PhaseCode::TRADE, do_diplomacy).in_set(Diplomacy),
+        (
+            (|mut turn: ResMut<TurnState>| turn.phase = PhaseCode::TRADE).run_if(nothing_to_decide),
+            diplomacy_phase(),
+        )
+            .chain()
+            .run_if(is_due(PhaseCode::DIPLOMACY).or_else(resource_exists::<DiplomacyAnswer>))
+            .in_set(Diplomacy),
         phase(PhaseCode::TRADE, PhaseCode::CIVILIANS, trade_phase()).in_set(Trade),
         (
             phase(PhaseCode::CIVILIANS, PhaseCode::MILITARY, civilian_phase()),
@@ -211,7 +217,10 @@ fn active_nation_eligible(
     nations: Res<NationEntities>,
     statuses: Query<&CountryStatus>,
 ) -> bool {
-    crate::diplomacy_phase::event_eligible(turn.active_nation, &nations, &statuses)
+    nation_is_eligible_for_optional_phase(
+        turn.active_nation,
+        nations.get(turn.active_nation, &statuses),
+    )
 }
 
 fn open_deal_book(

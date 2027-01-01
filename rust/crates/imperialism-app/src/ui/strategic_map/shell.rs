@@ -38,6 +38,7 @@ impl Plugin for StrategicMapPlugin {
             (
                 spawn_strategic_map,
                 enter_strategic_map_view,
+                imperialism_simulation::remember_overlay_anchors,
                 bind_strategic_map,
             )
                 .chain(),

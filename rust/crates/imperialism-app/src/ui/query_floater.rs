@@ -138,7 +138,7 @@ fn open_report(
             (root, notice)
         });
     } else if report != AppState::DealBook
-        || nation_is_eligible_for_optional_phase(player, &nations, &statuses)
+        || nation_is_eligible_for_optional_phase(player, nations.get(player, &statuses))
     {
         next.set(report);
     }

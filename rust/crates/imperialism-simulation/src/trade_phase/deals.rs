@@ -339,14 +339,9 @@ pub(super) fn record_deal(
     if amount > 0 {
         if diplomacy.mission_levels[buyer][seller] != DiplomaticMissionLevel::None {
             let standing = diplomacy.standings[buyer][seller];
-            set_relationship(
-                buyer,
-                seller,
-                standing + 1,
-                &mut diplomacy,
-                &nations,
-                &statuses,
-            );
+            set_relationship(buyer, seller, standing + 1, &mut diplomacy, |id| {
+                nations.get(id, &statuses).copied()
+            });
         }
         record(offer.seller, DealBookEntryKind::Accept, buyer);
     }

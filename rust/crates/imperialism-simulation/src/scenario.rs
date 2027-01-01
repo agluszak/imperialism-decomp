@@ -1,14 +1,15 @@
 use crate::civilian_phase::CountResourceYields;
 use crate::civilian_work::{TownSite, build_town};
-use crate::diplomacy_phase::relationships::{set_nation_pair_relationship, set_relationship};
+use crate::diplomacy_phase::relationships::set_relationship;
+use crate::diplomacy_phase::{Treaties, TreatyParty};
 use crate::military::launch_ship;
 use crate::military_phase::insert_land_unit;
 use crate::recruitment::{NameLandUnits, insert_idle_civilian};
 use crate::technology::ScenarioAdvance;
 use crate::territory::change_province_owner;
-use crate::trade::set_diplomacy_grant;
+
 use crate::*;
-use bevy_ecs::prelude::{Commands, Query, Res, ResMut, World};
+use bevy_ecs::prelude::{Commands, In, Query, Res, ResMut, World};
 use imperialism_model::*;
 
 /// Applies the retail startup script before normal scenario turn flow begins.
@@ -17,6 +18,45 @@ pub fn apply_scenario_script(instructions: &[ScenarioInstruction], world: &mut W
         apply_scenario_instruction(instruction, world);
     }
     world.run_system_cached(start_campaign).unwrap();
+}
+
+fn set_initial_treaty(
+    In((source, target, relation)): In<(NationId, NationId, DiplomaticRelationship)>,
+    turn: Res<TurnState>,
+    mut diplomacy: ResMut<DiplomacyState>,
+    mut pending: ResMut<PendingWorkState>,
+    mut countries: Query<TreatyParty>,
+) {
+    let mut treaties = Treaties::new(
+        turn.economic_turn,
+        &mut diplomacy,
+        &mut pending,
+        countries.iter_mut(),
+    );
+    treaties.sign(source, target, relation, false);
+    if relation == DiplomaticRelationship::JoinedEmpire {
+        *treaties[target].status = CountryStatus::ColonyOf(source);
+    }
+}
+
+fn set_initial_trade(
+    In((owner, target, score)): In<(MajorNationId, NationId, TradePolicyScore)>,
+    nations: Res<NationEntities>,
+    mut powers: Query<(DiplomacyAccount, &mut TradePolicies)>,
+) {
+    let (mut account, mut trade) = powers.get_mut(nations.nation(owner).unwrap()).unwrap();
+    account.set_trade_policy(owner, target, score, &mut trade);
+}
+
+fn set_initial_standing(
+    In((source, target, value)): In<(NationId, NationId, i16)>,
+    mut diplomacy: ResMut<DiplomacyState>,
+    nations: Res<NationEntities>,
+    statuses: Query<&CountryStatus>,
+) {
+    set_relationship(source, target, value, &mut diplomacy, |id| {
+        nations.get(id, &statuses).copied()
+    });
 }
 
 fn start_campaign(
@@ -162,71 +202,27 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
             target,
             level,
         } => {
-            world.access(|mut diplomacy: ResMut<DiplomacyState>| {
-                diplomacy.mission_levels[*source][*target] = *level;
-                diplomacy.mission_levels[*target][*source] = *level;
-            });
+            let mut diplomacy = world.resource_mut::<DiplomacyState>();
+            diplomacy.mission_levels[*source][*target] = *level;
+            diplomacy.mission_levels[*target][*source] = *level;
         }
         ScenarioInstruction::SetTradePolicy {
             owner,
             target,
             score,
         } => {
-            if owner.nation() != *target {
-                world.nation_mut::<TradePolicies>(*owner).0[*target] = *score;
-            }
-            world.access(
-                |nations: Res<NationEntities>,
-                 mut treasuries: Query<&mut Treasury>,
-                 mut foreign_policies: Query<&mut ForeignPolicies>,
-                 credits: Query<&Credit>| {
-                    if score.get() == 300 {
-                        let _ = set_diplomacy_grant(
-                            *owner,
-                            *target,
-                            None,
-                            &nations,
-                            &mut treasuries,
-                            &mut foreign_policies,
-                            &credits,
-                        );
-                    }
-                },
-            )
+            world
+                .run_system_cached_with(set_initial_trade, (*owner, *target, *score))
+                .unwrap();
         }
         ScenarioInstruction::SetTreaty {
             source,
             target,
             relationship,
         } => {
-            world.access(
-                |turn: Res<TurnState>,
-                 mut diplomacy: ResMut<DiplomacyState>,
-                 nations: Res<NationEntities>,
-                 statuses: Query<&CountryStatus>,
-                 mut trade_policies: Query<&mut TradePolicies>,
-                 mut rivals: Query<&mut Rivals>,
-                 consortiums: Query<&Consortium>,
-                 mut pending: ResMut<PendingWorkState>| {
-                    set_nation_pair_relationship(
-                        *source,
-                        *target,
-                        *relationship,
-                        false,
-                        &turn,
-                        &mut diplomacy,
-                        &nations,
-                        &statuses,
-                        &mut trade_policies,
-                        &mut rivals,
-                        &consortiums,
-                        &mut pending,
-                    )
-                },
-            );
-            if *relationship == DiplomaticRelationship::JoinedEmpire {
-                *world.nation_mut::<CountryStatus>(*target) = CountryStatus::ColonyOf(*source);
-            }
+            world
+                .run_system_cached_with(set_initial_treaty, (*source, *target, *relationship))
+                .unwrap();
         }
         ScenarioInstruction::SetYear(year) => {
             world.resource_mut::<TurnState>().economic_turn = i32::from(*year) * 4
@@ -252,20 +248,11 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
             source,
             target,
             value,
-        } => world.access(
-            |mut diplomacy: ResMut<DiplomacyState>,
-             nations: Res<NationEntities>,
-             statuses: Query<&CountryStatus>| {
-                set_relationship(
-                    *source,
-                    *target,
-                    *value,
-                    &mut diplomacy,
-                    &nations,
-                    &statuses,
-                )
-            },
-        ),
+        } => {
+            world
+                .run_system_cached_with(set_initial_standing, (*source, *target, *value))
+                .unwrap();
+        }
         ScenarioInstruction::SetProvinceName { tile, name } => {
             if let Some(province) = world.resource::<MapMgr>()[*tile].province {
                 let province = world.resource::<ProvinceEntities>()[province];

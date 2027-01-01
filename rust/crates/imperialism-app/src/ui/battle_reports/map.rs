@@ -15,17 +15,14 @@ pub(super) struct BattleReportMarker {
 
 /// Reports and territory are fixed until the book closes. Only the marker
 /// highlight changes as the player pages through this snapshot.
-pub(super) fn spawn_battle_report_map(
+pub(super) fn spawn_battle_report_map<'a>(
     commands: &mut Commands,
     assets: &mut crate::ui::RetailUiAssets,
     main: Entity,
     turn: &TurnState,
     map: &MapMgr,
     ocean: &Ocean,
-    nations: &NationEntities,
-    names: &Query<&CountryName>,
-    statuses: &Query<&CountryStatus>,
-    anchors: &Query<&OverlayAnchor>,
+    labels: impl Iterator<Item = crate::ui::diplomacy_map::CountryLabel<'a>>,
     battle_reports: &BattleReports,
 ) {
     let marker_atlas = assets.keyed_picture(MARKER_ATLAS, KEYED_TRANSPARENT);
@@ -41,15 +38,7 @@ pub(super) fn spawn_battle_report_map(
         .observe(select_report_marker.run_if(screen_accepts_input()))
         .id();
     crate::ui::diplomacy_map::spawn_diplomacy_nation_labels(
-        commands,
-        assets,
-        map_entity,
-        NationId::all(),
-        map,
-        nations,
-        names,
-        statuses,
-        anchors,
+        commands, assets, map_entity, map, labels,
     );
     let picture = compose_diplomacy_map(|tile| {
         map[tile]

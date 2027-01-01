@@ -1,6 +1,6 @@
 use crate::city_transport_phase::CitySlot;
 use crate::civilian_phase::count_resource_yields;
-use crate::civilians::{front_civilian_of, hire_civilian};
+use crate::civilians::hire_civilian;
 use crate::diplomacy_phase::relationships::set_relationship;
 use crate::military::launch_ship;
 use crate::military_phase::militia_kind;
@@ -38,10 +38,13 @@ pub(crate) fn find_reachable_recruit_spawn_tile(
     start: TileId,
     allow_reserved: bool,
     map: &MapMgr,
-    civilians: &StandingCivilians,
+    civilians: impl Iterator<Item = (NationId, Option<TileId>)>,
 ) -> Option<TileId> {
     let owner = map[start].owner_nation;
     let nation = owner.and_then(TileOwnerTag::nation);
+    let occupied: Vec<_> = civilians
+        .filter_map(|(id, tile)| if Some(id) == nation { tile } else { None })
+        .collect();
     let geometry = map.geometry();
     let mut visited = vec![false; imperialism_model::STRATEGIC_TILE_COUNT];
     let mut pending = vec![start];
@@ -56,9 +59,7 @@ pub(crate) fn find_reachable_recruit_spawn_tile(
             continue;
         }
 
-        let occupied =
-            nation.is_some_and(|nation| front_civilian_of(nation, tile_id, civilians).is_some());
-        if !occupied
+        if !occupied.contains(&tile_id)
             && (!map[tile_id].flags.contains(TileFlags::RECRUITMENT_RESERVED) || allow_reserved)
         {
             return Some(tile_id);
@@ -229,7 +230,9 @@ fn recruit_civilian(
         order.home,
         order.kind == CivilianUnitKind::Engineer,
         &map,
-        &civilians.as_readonly(),
+        civilians
+            .iter()
+            .map(|(_, _, owner, location, _)| (owner.0, location.tile())),
     );
     let location = match tile {
         Some(tile) => CivilianLocation::OnMap(tile),
@@ -306,7 +309,9 @@ fn initial_militia(
     };
     let major = MajorNationId::from_nation(nation).is_some();
     if major {
-        set_relationship(nation, nation, 0x100, &mut diplomacy, &nations, &statuses);
+        set_relationship(nation, nation, 0x100, &mut diplomacy, |id| {
+            nations.get(id, &statuses).copied()
+        });
     }
     if turn.scenario_map.is_some() {
         if let Some(province) = map[home].province {
@@ -583,7 +588,14 @@ mod tests {
     fn spawn_tile(start: TileId, allow_reserved: bool, world: &mut World) -> Option<TileId> {
         world
             .run_system_once(move |map: Res<MapMgr>, civilians: StandingCivilians| {
-                find_reachable_recruit_spawn_tile(start, allow_reserved, &map, &civilians)
+                find_reachable_recruit_spawn_tile(
+                    start,
+                    allow_reserved,
+                    &map,
+                    civilians
+                        .iter()
+                        .map(|(_, _, owner, location, _)| (owner.0, location.tile())),
+                )
             })
             .unwrap()
     }

@@ -7,6 +7,7 @@ use super::write::{write_city_tasks, write_city_transport_requests, write_navy_m
 use super::*;
 use crate::legacy_stream::{LegacyStream, LegacyWriter};
 use bevy_ecs::prelude::{Query, Res, World};
+use bevy_ecs::system::RunSystemOnce;
 use imperialism_model::*;
 use imperialism_simulation::StartGame;
 use imperialism_simulation::*;
@@ -1652,27 +1653,9 @@ fn retail_projection_preserves_country_and_province_semantics() {
     };
     assert!(share_region_class(19));
     assert!(!share_region_class(1));
-    let mut border_linked = |other| {
-        world.access(
-            |map: Res<MapMgr>,
-             provinces: Res<ProvinceEntities>,
-             owners: ProvinceOwners,
-             nations: Res<NationEntities>,
-             holdings: Query<&Holdings>| {
-                are_nations_border_linked(
-                    NationId::new(0),
-                    NationId::new(other),
-                    &map,
-                    &provinces,
-                    &owners,
-                    &nations,
-                    &holdings,
-                )
-            },
-        )
-    };
-    assert!(border_linked(19));
-    assert!(!border_linked(1));
+    let borders = world.run_system_once(national_borders).unwrap();
+    assert!(borders[NationId::new(0)][NationId::new(19)]);
+    assert!(!borders[NationId::new(0)][NationId::new(1)]);
 }
 
 #[test]
@@ -2148,15 +2131,10 @@ fn cached_overlay_anchor_round_trips_through_save_and_load() {
     let parts = save.game_state_parts(game_context()).unwrap();
     let world = &mut parts.with_loaded_stacks().start();
     let nation = NationId::new(0);
+    world.run_system_once(remember_overlay_anchors).unwrap();
     let anchor = world
-        .access(
-            |map: Res<MapMgr>,
-             nations: Res<NationEntities>,
-             homes: Query<&HomeTile>,
-             mut anchors: Query<&mut OverlayAnchor>| {
-                overlay_anchor_for_nation(nation, &map, &nations, &homes, &mut anchors)
-            },
-        )
+        .nation::<OverlayAnchor>(nation)
+        .0
         .expect("the active nation has an overlay anchor");
     let game = GameSnapshot::capture(world);
     let bytes = LegacySaveV62::from_game_state(

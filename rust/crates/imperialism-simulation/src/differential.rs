@@ -2,23 +2,21 @@
 //!
 //! Production runs the turn through `advance_turn` and `answer`.
 
-use crate::diplomacy_phase::scores::{
-    army_ratio_with_secondary, navy_ratio_with_secondary, peace_threat,
-};
+use crate::diplomacy_phase::scores::{MilitaryBalance, assess_forces};
 use crate::military_cleanup::{
     NationOrderPriorityMetrics as Metrics, measure_forces, write_ai_pressure_scores,
 };
 use crate::navy_orders::player::coastal_tile_score;
 use crate::navy_orders::zone_hop_distances_from;
 use crate::tactical_battle::army_battle_differential_snapshot;
-use crate::{FightingShips, FightingUnits, NationAccess, ProvinceOwners, WorldAccess};
-use bevy_ecs::prelude::{Query, Res, ResMut, World};
+use crate::{NationAccess, WorldAccess, national_borders};
+use bevy_ecs::prelude::{IntoSystem, Query, Res, ResMut, World};
+use bevy_ecs::system::RunSystemOnce;
 use imperialism_model::{
-    ArmyAction, ArmyActionRejection, CombatMovesContinuation, CountryStatus, DiplomacyState,
-    Experience, FleetMembers, FleetRoster, Holdings, JoinsOrder, MajorNationId, MapMgr,
-    MilitaryUnitId, NationEntities, OceanZoneId, Owner, PhaseCode, Production, ProvinceEntities,
-    ProvinceId, SeaZone, ShipId, ShipType, SimulationRng, Stockpile, Strength, TacticalHex,
-    TaskForceId, TechnologyState, TurnContinuation, TurnState, Workforce,
+    ArmyAction, ArmyActionRejection, CombatMovesContinuation, Experience, FleetMembers,
+    FleetRoster, JoinsOrder, MajorNationId, MilitaryUnitId, NationEntities, OceanZoneId, Owner,
+    PhaseCode, ProvinceId, SeaZone, ShipId, ShipType, SimulationRng, Strength, TacticalHex,
+    TaskForceId, TurnContinuation, TurnState,
 };
 use serde::{Deserialize, Serialize};
 
@@ -55,105 +53,12 @@ pub fn diplomacy_ally_scores(
     target: MajorNationId,
     secondary: imperialism_model::NationId,
 ) -> (f32, f32, f32) {
-    (
-        world.access(
-            |map: Res<MapMgr>,
-             provinces: Res<ProvinceEntities>,
-             owners: ProvinceOwners,
-             technology: Res<TechnologyState>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<NationEntities>,
-             holdings: Query<&Holdings>,
-             production: Query<&Production>,
-             stockpiles: Query<&Stockpile>,
-             workforces: Query<&Workforce>,
-             units: FightingUnits,
-             navy: FightingShips| {
-                army_ratio_with_secondary(
-                    nation,
-                    target.nation(),
-                    secondary,
-                    &map,
-                    &provinces,
-                    &owners,
-                    &technology,
-                    &diplomacy,
-                    &nations,
-                    &holdings,
-                    &production,
-                    &stockpiles,
-                    &workforces,
-                    &units,
-                    &navy,
-                )
-            },
-        ),
-        world.access(
-            |map: Res<MapMgr>,
-             provinces: Res<ProvinceEntities>,
-             owners: ProvinceOwners,
-             technology: Res<TechnologyState>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<NationEntities>,
-             holdings: Query<&Holdings>,
-             production: Query<&Production>,
-             stockpiles: Query<&Stockpile>,
-             workforces: Query<&Workforce>,
-             units: FightingUnits,
-             navy: FightingShips| {
-                navy_ratio_with_secondary(
-                    nation,
-                    target.nation(),
-                    secondary,
-                    &map,
-                    &provinces,
-                    &owners,
-                    &technology,
-                    &diplomacy,
-                    &nations,
-                    &holdings,
-                    &production,
-                    &stockpiles,
-                    &workforces,
-                    &units,
-                    &navy,
-                )
-            },
-        ),
-        world.access(
-            |map: Res<MapMgr>,
-             provinces: Res<ProvinceEntities>,
-             owners: ProvinceOwners,
-             technology: Res<TechnologyState>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<NationEntities>,
-             statuses: Query<&CountryStatus>,
-             holdings: Query<&Holdings>,
-             production: Query<&Production>,
-             stockpiles: Query<&Stockpile>,
-             workforces: Query<&Workforce>,
-             units: FightingUnits,
-             navy: FightingShips| {
-                peace_threat(
-                    nation,
-                    target,
-                    &map,
-                    &provinces,
-                    &owners,
-                    &technology,
-                    &diplomacy,
-                    &nations,
-                    &statuses,
-                    &holdings,
-                    &production,
-                    &stockpiles,
-                    &workforces,
-                    &units,
-                    &navy,
-                )
-            },
-        ),
-    )
+    world
+        .run_system_once(national_borders.pipe(assess_forces))
+        .unwrap();
+    world
+        .resource::<MilitaryBalance>()
+        .ally_scores(nation, target, secondary, world.resource())
 }
 
 pub fn navy_coastal_score(

@@ -3,7 +3,7 @@ use super::*;
 use crate::combat_moves::nation_pair_war_stamp_out_of_date;
 use crate::diplomacy_phase::war_stamp_stale;
 use crate::military::NavalAggressionTable;
-use crate::military_phase::declare_war;
+
 use crate::navy::{AssignShips, NewTaskForces};
 use crate::navy_orders::execution::interception::resolve_naval_interactions;
 use crate::navy_orders::naval_battle::commit_outcome;
@@ -195,7 +195,9 @@ pub(crate) fn order_navy(
                     .entity(entity)
                     .insert((TaskForceOrder::Marines, TaskForceTarget::Province(province)));
             } else if !at_war(nation, owner, &diplomacy) {
-                fleets.commands.queue(declare_war(nation, owner));
+                fleets
+                    .commands
+                    .trigger(crate::diplomacy_phase::DeclareWar(nation, owner));
             }
         }
         _ => {}

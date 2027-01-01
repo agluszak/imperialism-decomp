@@ -1,815 +1,432 @@
 use super::*;
-use crate::diplomacy_phase::change_master::change_master;
-use crate::diplomacy_phase::relationships::apply_peace_relationship;
-use crate::diplomacy_phase::scores::{
-    accept_peace_number, army_pair_ratio, army_pair_standing, army_ratio_with_secondary,
-    army_standing_pair, navy_pair_ratio, navy_pair_standing, navy_ratio_with_secondary,
-    navy_standing_pair, peace_threat, war_number,
-};
-use crate::military::is_capitol_threatened;
 use crate::ocean::first_port_zone_for_nation;
-use crate::territory::are_nations_border_linked;
-use imperialism_model::{
-    AiTargetState, AutoGreatPowerState, Consortium, CountryStatus, DiplomacyPolicy, DiplomacyState,
-    DiplomacyWarJoinKind, DiplomacyWarJoinPrompt, DiplomaticRelationship, Fortification, Holdings,
-    HomeTile, InterNationNewsKind, MAJOR_NATION_COUNT, MajorNationId, MapMgr, Ministers,
-    NationEntities, NationId, Ocean, PendingWorkState, Production, ProvinceEntities, Rivals,
-    SimulationRng, Stockpile, TechnologyState, TradePolicies, TurnContinuation, TurnState,
-    WarTransition, Workforce, at_war,
-};
 
-pub(super) fn queue_war(
-    source: NationId,
-    target: NationId,
-    annex: Option<NationId>,
-    world: &mut World,
-) {
-    world.access(
-        |turn: Res<TurnState>,
-         map: Res<MapMgr>,
-         ocean: Res<Ocean>,
-         mut diplomacy: ResMut<DiplomacyState>,
-         mut pending: ResMut<PendingWorkState>,
-         nations: Res<NationEntities>,
-         statuses: Query<&CountryStatus>,
-         holdings: Query<&Holdings>,
-         mut trade_policies: Query<&mut TradePolicies>,
-         mut rivals: Query<&mut Rivals>,
-         mut autos: Query<&mut AutoGreatPowerState>,
-         consortiums: Query<&Consortium>| {
-            if let Some(major) = MajorNationId::from_nation(source)
-                && is_auto(major, &nations, &autos.as_readonly())
-            {
-                set_enemy(
-                    major,
-                    target,
-                    &turn,
-                    &map,
-                    &ocean,
-                    &mut diplomacy,
-                    &nations,
-                    &statuses,
-                    &holdings,
-                    &mut trade_policies,
-                    &mut rivals,
-                    &mut autos,
-                    &consortiums,
-                    &mut pending,
-                );
+impl Treaties<'_, '_> {
+    /// Discard eliminated enemies. A landless minor also ends the war.
+    pub(super) fn has_rivals(&mut self, nation: MajorNationId) -> bool {
+        let id = nation.nation();
+        let mut active = false;
+        for other in NationId::all() {
+            if self[id].rivals.as_ref().unwrap().0[other] == 0 {
+                continue;
             }
-            pending.war_transitions.insert(
-                0,
-                WarTransition {
-                    first: source,
-                    second: target,
-                },
-            );
-            set_nation_pair_relationship(
-                source,
-                target,
-                DiplomaticRelationship::War,
-                true,
-                &turn,
-                &mut diplomacy,
-                &nations,
-                &statuses,
-                &mut trade_policies,
-                &mut rivals,
-                &consortiums,
-                &mut pending,
-            );
-        },
-    );
-    if let Some(minor) = annex
-        && world.access(
-            |nations: Res<NationEntities>, statuses: Query<&CountryStatus>| {
-                owner_slot(minor, &nations, &statuses) != source
-            },
-        )
-    {
-        change_master(minor, source, world);
+            let minor = MajorNationId::from_nation(other).is_none();
+            if self.present(other) && (!minor || !self[other].holdings.0.is_empty()) {
+                active = true;
+            } else {
+                self[id].rivals.as_mut().unwrap().0[other] = 0;
+                if minor && at_war(id, other, self.state) {
+                    self.sign(id, other, DiplomaticRelationship::Peace, false);
+                }
+            }
+        }
+        active
+    }
+
+    pub(super) fn set_enemy(
+        &mut self,
+        nation: MajorNationId,
+        target: NationId,
+        map: &MapMgr,
+        ocean: &Ocean,
+    ) {
+        let id = nation.nation();
+
+        // Clear all obsolete targets before marking the new one. Ports
+        // belonging to different powers can share the same sea zone.
+        if self.has_rivals(nation) {
+            for other in NationId::all() {
+                if other != id && !at_war(other, id, self.state) {
+                    self[id].rivals.as_mut().unwrap().0[other] = 0;
+                    self.mark_port(id, other, AiTargetState::Unmarked, map, ocean);
+                }
+            }
+        }
+        self[id].rivals.as_mut().unwrap().0[target] = 1;
+        if self.present(target) && !matches!(*self[target].status, CountryStatus::ProtectorateOf(_))
+        {
+            self.mark_port(id, target, AiTargetState::Candidate, map, ocean);
+        }
+    }
+
+    fn mark_port(
+        &mut self,
+        id: NationId,
+        other: NationId,
+        state: AiTargetState,
+        map: &MapMgr,
+        ocean: &Ocean,
+    ) {
+        if self.present(other)
+            && !self[other].holdings.0.is_empty()
+            && let Some(zone) = first_port_zone_for_nation(other, map, ocean)
+            && let Some(entry) = self[id]
+                .auto
+                .as_mut()
+                .and_then(|auto| auto.zone_targets.get_mut(usize::from(zone.get())))
+        {
+            *entry = state;
+        }
+    }
+
+    /// The declaration changes the treaty now. Reactions are a separate
+    /// turn event and the most recently posted declaration goes first.
+    pub(super) fn queue_war(
+        &mut self,
+        first: NationId,
+        second: NationId,
+        map: &MapMgr,
+        ocean: &Ocean,
+    ) {
+        if let Some(power) = MajorNationId::from_nation(first)
+            && self[first].auto.is_some()
+        {
+            self.set_enemy(power, second, map, ocean);
+        }
+        self.pending
+            .war_transitions
+            .insert(0, WarTransition { first, second });
+        self.sign(first, second, DiplomaticRelationship::War, true);
+    }
+
+    pub(super) fn leave_allies_at_war(
+        &mut self,
+        nation: NationId,
+        enemy: NationId,
+        rng: &mut SimulationRng,
+    ) {
+        for ally in MajorNationId::all().map(MajorNationId::nation) {
+            if self.eligible(ally)
+                && self.state.relationships[nation][ally] == DiplomaticRelationship::Alliance
+                && at_war(ally, enemy, self.state)
+            {
+                self.peace(nation, ally, true, rng);
+            }
+        }
+    }
+
+    pub(super) fn enemies_of(&self, partner: NationId, nation: NationId) -> Vec<NationId> {
+        MajorNationId::all()
+            .map(MajorNationId::nation)
+            .filter(|&other| {
+                self.eligible(other)
+                    && at_war(other, partner, self.state)
+                    && !at_war(nation, other, self.state)
+            })
+            .collect()
     }
 }
 
-pub(super) fn process_one_queued_war(world: &mut World) -> TurnContinuation {
-    let Some(pair) = world
-        .resource::<PendingWorkState>()
-        .war_transitions
-        .first()
-        .copied()
-    else {
-        return TurnContinuation::None;
+/// A military order declares war immediately, including against a colony's
+/// owner. A player order on the diplomacy map merely posts a policy.
+#[derive(Event)]
+pub(crate) struct DeclareWar(pub NationId, pub NationId);
+
+pub(super) fn declare_war(
+    event: On<DeclareWar>,
+    turn: Res<TurnState>,
+    map: Res<MapMgr>,
+    ocean: Res<Ocean>,
+    mut diplomacy: ResMut<DiplomacyState>,
+    mut pending: ResMut<PendingWorkState>,
+    mut countries: Query<TreatyParty>,
+    mut powers: Query<(&NationId, DiplomacyAccount)>,
+) {
+    let &DeclareWar(source, target) = event.event();
+    let Some(major) = MajorNationId::from_nation(source) else {
+        return;
     };
-    world.access(
-        |turn: Res<TurnState>,
-         mut diplomacy: ResMut<DiplomacyState>,
-         mut pending: ResMut<PendingWorkState>,
-         nations: Res<NationEntities>,
-         statuses: Query<&CountryStatus>,
-         mut trade_policies: Query<&mut TradePolicies>,
-         mut rivals: Query<&mut Rivals>,
-         consortiums: Query<&Consortium>| {
-            pending.war_transitions.remove(0);
-            if !at_war(pair.first, pair.second, &diplomacy) {
-                set_nation_pair_relationship(
-                    pair.first,
-                    pair.second,
-                    DiplomaticRelationship::War,
-                    false,
-                    &turn,
-                    &mut diplomacy,
-                    &nations,
-                    &statuses,
-                    &mut trade_policies,
-                    &mut rivals,
-                    &consortiums,
-                    &mut pending,
-                );
-            }
-        },
-    );
-    if let Some(target) = MajorNationId::from_nation(pair.second) {
-        world.access(
-            |turn: Res<TurnState>,
-             map: Res<MapMgr>,
-             ocean: Res<Ocean>,
-             mut diplomacy: ResMut<DiplomacyState>,
-             mut pending: ResMut<PendingWorkState>,
-             nations: Res<NationEntities>,
-             statuses: Query<&CountryStatus>,
-             holdings: Query<&Holdings>,
-             mut trade_policies: Query<&mut TradePolicies>,
-             mut rivals: Query<&mut Rivals>,
-             mut autos: Query<&mut AutoGreatPowerState>,
-             consortiums: Query<&Consortium>| {
-                if is_auto(target, &nations, &autos.as_readonly()) {
-                    set_enemy(
-                        target,
-                        pair.first,
-                        &turn,
-                        &map,
-                        &ocean,
-                        &mut diplomacy,
-                        &nations,
-                        &statuses,
-                        &holdings,
-                        &mut trade_policies,
-                        &mut rivals,
-                        &mut autos,
-                        &consortiums,
-                        &mut pending,
-                    );
-                }
-            },
-        );
-        add_diplomacy_notice(
-            target,
-            pair.first,
-            DiplomacyPolicy::DeclareWar.retail(),
-            world,
-        );
+    let Some((_, mut account)) = powers.iter_mut().find(|(id, _)| **id == source) else {
+        return;
+    };
+    let war = DiplomacyPolicy::DeclareWar;
+    if account.policies.diplomacy_policy_by_nation[target] == Some(war) {
+        return;
     }
-    world.access(|mut pending: ResMut<PendingWorkState>| {
+    let mut treaties = Treaties::new(
+        turn.economic_turn,
+        &mut diplomacy,
+        &mut pending,
+        countries.iter_mut(),
+    );
+    let mut opponent = target;
+    loop {
+        treaties.queue_war(source, opponent, &map, &ocean);
+        if treaties[source].auto.is_none() {
+            account.set_grant(opponent, None);
+        }
+        let _ = account.post_policy(major, opponent, war, treaties.state);
+        if treaties.present(opponent)
+            && let CountryStatus::ColonyOf(master) = *treaties[opponent].status
+            && !at_war(source, master, treaties.state)
+        {
+            opponent = master;
+        } else {
+            break;
+        }
+    }
+}
+
+/// Announce only the top declaration. A saved decision resumes the same
+/// war even if earlier replies have already posted more declarations.
+pub(super) fn announce_war(
+    turn: Res<TurnState>,
+    map: Res<MapMgr>,
+    ocean: Res<Ocean>,
+    mut diplomacy: ResMut<DiplomacyState>,
+    mut pending: ResMut<PendingWorkState>,
+    mut rng: ResMut<SimulationRng>,
+    continuation: Res<TurnContinuation>,
+    mut countries: Query<TreatyParty>,
+    mut commands: Commands,
+) -> Option<WarTransition> {
+    let war = if let TurnContinuation::DiplomacyWarJoin(prompt) = *continuation {
+        WarTransition {
+            first: prompt.source,
+            second: prompt.target,
+        }
+    } else {
+        if pending.war_transitions.is_empty() {
+            return None;
+        }
+        let mut treaties = Treaties::new(
+            turn.economic_turn,
+            &mut diplomacy,
+            &mut pending,
+            countries.iter_mut(),
+        );
+        let WarTransition { first, second } = treaties.pending.war_transitions.remove(0);
+        // Elimination clears the country, but an older declaration can
+        // still be at the head of the queue. Consume only this entry.
+        if !treaties.present(first) || !treaties.present(second) {
+            return None;
+        }
+        if !at_war(first, second, treaties.state) {
+            treaties.sign(first, second, DiplomaticRelationship::War, false);
+        }
+        if let Some(target) = MajorNationId::from_nation(second) {
+            if treaties[second].auto.is_some() {
+                treaties.set_enemy(target, first, &map, &ocean);
+            }
+            treaties.notice(
+                target,
+                first,
+                DiplomacyPolicy::DeclareWar.retail(),
+                &mut rng,
+            );
+        }
         add_treaty_event(
             InterNationNewsKind::WarDeclaredAgainstSubject,
-            pair.second,
-            pair.first,
-            &mut pending,
+            second,
+            first,
+            treaties.pending,
         );
         add_treaty_event(
             InterNationNewsKind::WarDeclaredBySubject,
-            pair.first,
-            pair.second,
-            &mut pending,
+            first,
+            second,
+            treaties.pending,
         );
-    });
-    if MajorNationId::from_nation(pair.second).is_some()
-        && let Some(source) = MajorNationId::from_nation(pair.first)
-    {
-        add_diplomacy_notice(source, pair.second, 0xc8, world);
-    }
-    continue_war_reactions(pair.first, pair.second, 0, world)
-}
-
-pub(super) fn continue_war_reactions(
-    first: NationId,
-    second: NationId,
-    start: u8,
-    world: &mut World,
-) -> TurnContinuation {
-    if MajorNationId::from_nation(second).is_none() {
-        if world.access(
-            |nations: Res<NationEntities>, statuses: Query<&CountryStatus>| {
-                start == 0 && is_independent(second, &nations, &statuses)
-            },
-        ) && let Some(favorite) = world.access(
-            |mut rng: ResMut<SimulationRng>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<NationEntities>,
-             statuses: Query<&CountryStatus>| {
-                favorite_with_embassy(second, &mut rng, &diplomacy, &nations, &statuses)
-            },
-        ) {
-            let kind = if at_war(favorite.nation(), first, world.resource()) {
-                DiplomacyWarJoinKind::AnnexMinor
-            } else {
-                DiplomacyWarJoinKind::DefendMinor
-            };
-            if world.access(
-                |nations: Res<NationEntities>, autos: Query<&AutoGreatPowerState>| {
-                    nations.get(favorite, &autos).is_none()
-                },
-            ) {
-                return TurnContinuation::DiplomacyWarJoin(DiplomacyWarJoinPrompt {
-                    nation: favorite,
-                    target: second,
-                    source: first,
-                    kind,
-                    cursor: 1,
-                });
-            }
-            ai_handle_minor_war(favorite, second, first, world);
-        }
-        return TurnContinuation::None;
-    }
-
-    let mut cursor = start;
-    while cursor < MajorNationId::COUNT {
-        let other = MajorNationId::new(cursor);
-        cursor += 1;
-        if world.resource::<DiplomacyState>().relationships[second][other.nation()]
-            != DiplomaticRelationship::Alliance
-            || at_war(other.nation(), first, world.resource())
+        if MajorNationId::from_nation(second).is_some()
+            && let Some(source) = MajorNationId::from_nation(first)
         {
-            continue;
+            treaties.notice(source, second, 0xc8, &mut rng);
         }
-        if world.access(
-            |nations: Res<NationEntities>, autos: Query<&AutoGreatPowerState>| {
-                nations.get(other, &autos).is_none()
-            },
-        ) {
-            return TurnContinuation::DiplomacyWarJoin(DiplomacyWarJoinPrompt {
-                nation: other,
-                target: second,
-                source: first,
-                kind: DiplomacyWarJoinKind::JoinTargetAlly,
-                cursor,
-            });
-        }
-        ai_handle_role_swap(other, second, first, false, world);
-    }
-    while cursor < MajorNationId::COUNT * 2 {
-        let other = MajorNationId::new(cursor - MajorNationId::COUNT);
-        cursor += 1;
-        if world.resource::<DiplomacyState>().relationships[first][other.nation()]
-            != DiplomaticRelationship::Alliance
-            || at_war(other.nation(), second, world.resource())
-        {
-            continue;
-        }
-        if world.access(
-            |nations: Res<NationEntities>, autos: Query<&AutoGreatPowerState>| {
-                nations.get(other, &autos).is_none()
-            },
-        ) {
-            return TurnContinuation::DiplomacyWarJoin(DiplomacyWarJoinPrompt {
-                nation: other,
-                target: second,
-                source: first,
-                kind: DiplomacyWarJoinKind::JoinSourceAlly,
-                cursor,
-            });
-        }
-        ai_handle_role_swap(other, second, first, true, world);
-    }
-    TurnContinuation::None
-}
-
-pub(super) fn apply_war_join_decision(
-    prompt: DiplomacyWarJoinPrompt,
-    accept: bool,
-    world: &mut World,
-) {
-    let nation = prompt.nation.nation();
-    match prompt.kind {
-        DiplomacyWarJoinKind::DefendMinor if accept => {
-            queue_war(nation, prompt.source, Some(prompt.target), world);
-        }
-        DiplomacyWarJoinKind::AnnexMinor if accept => {
-            if world.access(
-                |nations: Res<NationEntities>, statuses: Query<&CountryStatus>| {
-                    owner_slot(prompt.target, &nations, &statuses) != nation
-                },
-            ) {
-                change_master(prompt.target, nation, world);
-            }
-        }
-        DiplomacyWarJoinKind::JoinTargetAlly if accept => {
-            queue_war(nation, prompt.source, None, world);
-        }
-        DiplomacyWarJoinKind::JoinTargetAlly => {
-            apply_peace_relationship(nation, prompt.target, true, world);
-        }
-        DiplomacyWarJoinKind::JoinSourceAlly if accept => {
-            queue_war(nation, prompt.target, None, world);
-        }
-        DiplomacyWarJoinKind::JoinSourceAlly => {
-            apply_peace_relationship(nation, prompt.source, false, world);
-        }
-        _ => {}
-    }
-}
-
-pub(super) fn ai_handle_minor_war(
-    nation: MajorNationId,
-    minor: NationId,
-    attacker: NationId,
-    world: &mut World,
-) {
-    let mut beatable = [false; MAJOR_NATION_COUNT];
-    let mut all_beatable = true;
-    world.access(
-        |map: Res<MapMgr>,
-         provinces: Res<ProvinceEntities>,
-         owners: ProvinceOwners,
-         technology: Res<TechnologyState>,
-         diplomacy: Res<DiplomacyState>,
-         units: Armies,
-         navy: FightingShips,
-         nations: Res<NationEntities>,
-         statuses: Query<&CountryStatus>,
-         holdings: Query<&Holdings>,
-         ministers: Query<&Ministers>,
-         production: Query<&Production>,
-         stockpiles: Query<&Stockpile>,
-         workforces: Query<&Workforce>| {
-            for other in majors() {
-                if !all_beatable {
-                    break;
-                }
-                if !event_eligible(other.nation(), &nations, &statuses) || other == nation {
-                    continue;
-                }
-                if at_war(nation.nation(), other.nation(), &diplomacy)
-                    || !at_war(minor, other.nation(), &diplomacy)
-                {
-                    continue;
-                }
-                let score = if are_nations_border_linked(
-                    minor,
-                    nation.nation(),
-                    &map,
-                    &provinces,
-                    &owners,
-                    &nations,
-                    &holdings,
-                ) {
-                    army_ratio_with_secondary(
-                        nation,
-                        attacker,
-                        minor,
-                        &map,
-                        &provinces,
-                        &owners,
-                        &technology,
-                        &diplomacy,
-                        &nations,
-                        &holdings,
-                        &production,
-                        &stockpiles,
-                        &workforces,
-                        &units.as_readonly(),
-                        &navy,
-                    ) + army_standing_pair(
-                        nation,
-                        attacker,
-                        minor,
-                        &map,
-                        &provinces,
-                        &owners,
-                        &technology,
-                        &diplomacy,
-                        &nations,
-                        &holdings,
-                        &production,
-                        &stockpiles,
-                        &workforces,
-                        &units.as_readonly(),
-                        &navy,
-                    )
-                } else {
-                    navy_ratio_with_secondary(
-                        nation,
-                        attacker,
-                        minor,
-                        &map,
-                        &provinces,
-                        &owners,
-                        &technology,
-                        &diplomacy,
-                        &nations,
-                        &holdings,
-                        &production,
-                        &stockpiles,
-                        &workforces,
-                        &units.as_readonly(),
-                        &navy,
-                    ) + navy_standing_pair(
-                        nation,
-                        attacker,
-                        minor,
-                        &map,
-                        &provinces,
-                        &owners,
-                        &technology,
-                        &diplomacy,
-                        &nations,
-                        &holdings,
-                        &production,
-                        &stockpiles,
-                        &workforces,
-                        &units.as_readonly(),
-                        &navy,
-                    )
-                };
-                if war_number(nation, &nations, &ministers) > score {
-                    all_beatable = false;
-                } else {
-                    beatable[usize::from(other.get())] = true;
-                }
-            }
-        },
-    );
-    if !all_beatable {
-        return;
-    }
-    for other in majors() {
-        if beatable[usize::from(other.get())] {
-            queue_war(nation.nation(), other.nation(), Some(minor), world);
-        }
-    }
-    if world.access(
-        |nations: Res<NationEntities>, statuses: Query<&CountryStatus>| {
-            owner_slot(minor, &nations, &statuses) != nation.nation()
-        },
-    ) {
-        change_master(minor, nation.nation(), world);
-    }
-}
-
-pub(super) fn ai_handle_role_swap(
-    nation: MajorNationId,
-    target: NationId,
-    source: NationId,
-    swap: bool,
-    world: &mut World,
-) {
-    let already = if swap {
-        at_war(nation.nation(), target, world.resource())
+        WarTransition { first, second }
+    };
+    if MajorNationId::from_nation(war.second).is_none() {
+        commands.trigger(DefendMinor(war));
+        None
     } else {
-        at_war(nation.nation(), source, world.resource())
-    };
-    if already {
-        return;
+        Some(war)
     }
-    let Some(source_major) = MajorNationId::from_nation(source) else {
-        return;
-    };
-    let Some(target_major) = MajorNationId::from_nation(target) else {
-        return;
-    };
-    let combined = world.access(
-        |map: Res<MapMgr>,
-         provinces: Res<ProvinceEntities>,
-         owners: ProvinceOwners,
-         technology: Res<TechnologyState>,
-         diplomacy: Res<DiplomacyState>,
-         units: Armies,
-         navy: FightingShips,
-         nations: Res<NationEntities>,
-         holdings: Query<&Holdings>,
-         production: Query<&Production>,
-         stockpiles: Query<&Stockpile>,
-         workforces: Query<&Workforce>| {
-            if are_nations_border_linked(
-                source,
-                nation.nation(),
-                &map,
-                &provinces,
-                &owners,
-                &nations,
-                &holdings,
-            ) {
-                army_pair_ratio(
-                    nation,
-                    source_major,
-                    target_major,
-                    swap,
-                    &technology,
-                    &diplomacy,
-                    &nations,
-                    &production,
-                    &stockpiles,
-                    &workforces,
-                    &units.as_readonly(),
-                    &navy,
-                ) + army_pair_standing(
-                    nation,
-                    source_major,
-                    target_major,
-                    swap,
-                    &technology,
-                    &diplomacy,
-                    &nations,
-                    &production,
-                    &stockpiles,
-                    &workforces,
-                    &units.as_readonly(),
-                    &navy,
-                )
-            } else {
-                navy_pair_ratio(
-                    nation,
-                    source_major,
-                    target_major,
-                    swap,
-                    &technology,
-                    &diplomacy,
-                    &nations,
-                    &production,
-                    &stockpiles,
-                    &workforces,
-                    &units.as_readonly(),
-                    &navy,
-                ) + navy_pair_standing(
-                    nation,
-                    source_major,
-                    target_major,
-                    swap,
-                    &technology,
-                    &diplomacy,
-                    &nations,
-                    &production,
-                    &stockpiles,
-                    &workforces,
-                    &units.as_readonly(),
-                    &navy,
-                )
-            }
-        },
+}
+
+#[derive(Event)]
+pub(super) struct DefendMinor(WarTransition);
+
+pub(super) fn defend_minor(
+    event: On<DefendMinor>,
+    turn: Res<TurnState>,
+    mut map: ResMut<MapMgr>,
+    ocean: Res<Ocean>,
+    mut diplomacy: ResMut<DiplomacyState>,
+    mut pending: ResMut<PendingWorkState>,
+    mut rng: ResMut<SimulationRng>,
+    mut continuation: ResMut<TurnContinuation>,
+    answer: Option<Res<DiplomacyAnswer>>,
+    mut forces: ResMut<MilitaryBalance>,
+    mut countries: Query<TreatyParty>,
+    mut offices: Query<ForeignOffice>,
+    mut commands: Commands,
+) {
+    use DiplomacyWarJoinKind::{AnnexMinor, DefendMinor};
+    let WarTransition { first, second } = event.0;
+    let mut treaties = Treaties::new(
+        turn.economic_turn,
+        &mut diplomacy,
+        &mut pending,
+        countries.iter_mut(),
     );
-    if world.access(
-        |nations: Res<NationEntities>, ministers: Query<&Ministers>| {
-            war_number(nation, &nations, &ministers) <= combined
-        },
-    ) {
-        if swap {
-            queue_war(nation.nation(), target, None, world);
+    let (id, enemies) = if let TurnContinuation::DiplomacyWarJoin(prompt) = *continuation {
+        *continuation = TurnContinuation::None;
+        if !answer.unwrap().0
+            || !treaties.present(prompt.nation.nation())
+            || !treaties.present(second)
+        {
+            return;
+        }
+        let enemies = if prompt.kind == DefendMinor {
+            vec![first]
         } else {
-            queue_war(nation.nation(), source, None, world);
-        }
-        return;
-    }
-    if swap {
-        apply_peace_relationship(nation.nation(), source, false, world);
+            Vec::new()
+        };
+        (prompt.nation.nation(), enemies)
     } else {
-        apply_peace_relationship(nation.nation(), target, true, world);
-    }
-}
-
-pub(super) fn evaluate_join_war(
-    nation: MajorNationId,
-    target: NationId,
-    world: &mut World,
-) -> bool {
-    let Some(target_major) = MajorNationId::from_nation(target) else {
-        return false;
-    };
-    if world.access(
-        |map: Res<MapMgr>,
-         provinces: Res<ProvinceEntities>,
-         owners: ProvinceOwners,
-         forts: Query<&Fortification>,
-         ocean: Res<Ocean>,
-         technology: Res<TechnologyState>,
-         diplomacy: Res<DiplomacyState>,
-         units: Armies,
-         navy: FightingShips,
-         landings: Landings,
-         nations: Res<NationEntities>,
-         homes: Query<&HomeTile>| {
-            is_capitol_threatened(
-                target_major,
-                &map,
-                &provinces,
-                &owners,
-                &forts,
-                &ocean,
-                &technology,
-                &diplomacy,
-                &nations,
-                &homes,
-                &units.as_readonly(),
-                &navy,
-                &landings,
-            )
-        },
-    ) {
-        return false;
-    }
-    if world.access(
-        |map: Res<MapMgr>,
-         provinces: Res<ProvinceEntities>,
-         owners: ProvinceOwners,
-         technology: Res<TechnologyState>,
-         diplomacy: Res<DiplomacyState>,
-         units: Armies,
-         navy: FightingShips,
-         nations: Res<NationEntities>,
-         statuses: Query<&CountryStatus>,
-         holdings: Query<&Holdings>,
-         ministers: Query<&Ministers>,
-         production: Query<&Production>,
-         stockpiles: Query<&Stockpile>,
-         workforces: Query<&Workforce>| {
-            accept_peace_number(nation, &nations, &ministers)
-                < peace_threat(
-                    nation,
-                    target_major,
-                    &map,
-                    &provinces,
-                    &owners,
-                    &technology,
-                    &diplomacy,
-                    &nations,
-                    &statuses,
-                    &holdings,
-                    &production,
-                    &stockpiles,
-                    &workforces,
-                    &units.as_readonly(),
-                    &navy,
-                )
-        },
-    ) {
-        peace_allies_fighting(nation.nation(), target, world);
-        add_treaty_event(
-            InterNationNewsKind::NationJoinedWar,
-            target,
-            nation.nation(),
-            &mut world.resource_mut::<PendingWorkState>(),
-        );
-        return true;
-    }
-    false
-}
-
-pub(super) fn peace_allies_fighting(nation: NationId, enemy: NationId, world: &mut World) {
-    let allies: Vec<_> = world.access(
-        |diplomacy: Res<DiplomacyState>,
-         nations: Res<NationEntities>,
-         statuses: Query<&CountryStatus>| {
-            majors()
-                .filter(|&ally| {
-                    event_eligible(ally.nation(), &nations, &statuses)
-                        && diplomacy.relationships[nation][ally.nation()]
-                            == DiplomaticRelationship::Alliance
-                        && at_war(ally.nation(), enemy, &diplomacy)
-                })
-                .collect()
-        },
-    );
-    for ally in allies {
-        apply_peace_relationship(nation, ally.nation(), true, world);
-    }
-}
-
-pub(super) fn queue_wars_against_enemies_of(
-    nation: NationId,
-    partner: NationId,
-    annex: Option<NationId>,
-    world: &mut World,
-) {
-    let enemies: Vec<_> = world.access(
-        |diplomacy: Res<DiplomacyState>,
-         nations: Res<NationEntities>,
-         statuses: Query<&CountryStatus>| {
-            majors()
-                .filter(|&other| {
-                    event_eligible(other.nation(), &nations, &statuses)
-                        && at_war(other.nation(), partner, &diplomacy)
-                        && !at_war(nation, other.nation(), &diplomacy)
-                })
-                .collect()
-        },
-    );
-    for other in enemies {
-        queue_war(nation, other.nation(), annex, world);
-    }
-}
-
-pub(crate) fn set_enemy(
-    nation: MajorNationId,
-    target: NationId,
-    turn: &TurnState,
-    map: &MapMgr,
-    ocean: &Ocean,
-    diplomacy: &mut DiplomacyState,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
-    holdings: &Query<&Holdings>,
-    trade_policies: &mut Query<&mut TradePolicies>,
-    rivals: &mut Query<&mut Rivals>,
-    autos: &mut Query<&mut AutoGreatPowerState>,
-    consortiums: &Query<&Consortium>,
-    pending: &mut PendingWorkState,
-) {
-    if has_active_candidates(
-        nation,
-        turn,
-        diplomacy,
-        nations,
-        statuses,
-        holdings,
-        trade_policies,
-        rivals,
-        consortiums,
-        pending,
-    ) {
-        let others: Vec<_> = NationId::all()
-            .filter(|&other| other != nation.nation() && !at_war(other, nation.nation(), diplomacy))
-            .collect();
-        for other in others {
-            stop_being_enemies_with(nation, other, map, ocean, nations, holdings, rivals, autos);
+        if !treaties.independent(second) {
+            return;
         }
+        let Some(favorite) = treaties
+            .ranked(second, true, &mut rng)
+            .into_iter()
+            .rev()
+            .find(|&peer| {
+                treaties.state.mission_levels[second][peer] == DiplomaticMissionLevel::Embassy
+            })
+            .and_then(MajorNationId::from_nation)
+        else {
+            return;
+        };
+        let id = favorite.nation();
+        let kind = if at_war(id, first, treaties.state) {
+            AnnexMinor
+        } else {
+            DefendMinor
+        };
+        if treaties[id].auto.is_none() {
+            *continuation = TurnContinuation::DiplomacyWarJoin(DiplomacyWarJoinPrompt {
+                nation: favorite,
+                target: second,
+                source: first,
+                kind,
+                cursor: 1,
+            });
+            return;
+        }
+        let enemies: Vec<_> = MajorNationId::all()
+            .map(MajorNationId::nation)
+            .filter(|&other| {
+                other != id
+                    && treaties.eligible(other)
+                    && !at_war(id, other, treaties.state)
+                    && at_war(second, other, treaties.state)
+            })
+            .collect();
+        if !enemies.is_empty() && !forces.defends_minor(favorite, first, second, treaties.state) {
+            return;
+        }
+        (id, enemies)
+    };
+
+    // The first declaration annexes the minor. Later wars therefore
+    // propagate to it as an existing colony.
+    let mut enemies = enemies.into_iter();
+    if let Some(enemy) = enemies.next() {
+        treaties.queue_war(id, enemy, &map, &ocean);
     }
-    nations.write(nation, rivals).0[target] = 1;
-    if nations
-        .get(target, holdings)
-        .is_none_or(|common| common.0.is_empty())
-    {
-        return;
+    if treaties.owner(second) != id {
+        let mut office = offices.iter_mut().find(|p| *p.id == id).unwrap();
+        treaties.annex(
+            second,
+            &mut office,
+            &mut map,
+            &mut rng,
+            &mut forces,
+            &mut commands,
+        );
     }
-    if matches!(
-        status_of(target, nations, statuses),
-        CountryStatus::ProtectorateOf(_)
-    ) {
-        return;
+    for enemy in enemies {
+        treaties.queue_war(id, enemy, &map, &ocean);
     }
-    set_ai_zone_target(
-        nation,
-        target,
-        AiTargetState::Candidate,
-        map,
-        ocean,
-        nations,
-        autos,
-    );
 }
 
-pub(crate) fn stop_being_enemies_with(
-    nation: MajorNationId,
-    target: NationId,
-    map: &MapMgr,
-    ocean: &Ocean,
-    nations: &NationEntities,
-    holdings: &Query<&Holdings>,
-    rivals: &mut Query<&mut Rivals>,
-    autos: &mut Query<&mut AutoGreatPowerState>,
+pub(super) fn call_allies(
+    In(war): In<Option<WarTransition>>,
+    turn: Res<TurnState>,
+    map: Res<MapMgr>,
+    ocean: Res<Ocean>,
+    mut diplomacy: ResMut<DiplomacyState>,
+    mut pending: ResMut<PendingWorkState>,
+    mut rng: ResMut<SimulationRng>,
+    mut continuation: ResMut<TurnContinuation>,
+    answer: Option<Res<DiplomacyAnswer>>,
+    forces: Res<MilitaryBalance>,
+    mut countries: Query<TreatyParty>,
 ) {
-    nations.write(nation, rivals).0[target] = 0;
-    if nations
-        .get(target, holdings)
-        .is_none_or(|common| common.0.is_empty())
-    {
-        return;
-    }
-    set_ai_zone_target(
-        nation,
-        target,
-        AiTargetState::Unmarked,
-        map,
-        ocean,
-        nations,
-        autos,
-    );
-}
-
-pub(super) fn set_ai_zone_target(
-    nation: MajorNationId,
-    target: NationId,
-    flag: AiTargetState,
-    map: &MapMgr,
-    ocean: &Ocean,
-    nations: &NationEntities,
-    autos: &mut Query<&mut AutoGreatPowerState>,
-) {
-    let Some(zone) = first_port_zone_for_nation(target, map, ocean) else {
+    use DiplomacyWarJoinKind::{JoinSourceAlly, JoinTargetAlly};
+    let Some(WarTransition { first, second }) = war else {
         return;
     };
-    if let Some(mut auto) = nations.get_mut(nation, autos)
-        && let Some(entry) = auto.zone_targets.get_mut(usize::from(zone.get()))
-    {
-        *entry = flag;
+    let target = MajorNationId::new(second.get());
+    let mut treaties = Treaties::new(
+        turn.economic_turn,
+        &mut diplomacy,
+        &mut pending,
+        countries.iter_mut(),
+    );
+    let mut start = 0;
+    if let TurnContinuation::DiplomacyWarJoin(prompt) = *continuation {
+        *continuation = TurnContinuation::None;
+        let defending = prompt.kind == JoinTargetAlly;
+        let (ally, enemy) = if defending {
+            (second, first)
+        } else {
+            (first, second)
+        };
+        let id = prompt.nation.nation();
+        if answer.unwrap().0 {
+            treaties.queue_war(id, enemy, &map, &ocean);
+        } else {
+            treaties.peace(id, ally, defending, &mut rng);
+        }
+        start = prompt.cursor;
+    }
+
+    // Target's allies first, then the aggressor's. Each decision can
+    // change the relationship inspected on the very next iteration.
+    for index in start..MajorNationId::COUNT * 2 {
+        let swap = index >= MajorNationId::COUNT;
+        let nation = MajorNationId::new(index % MajorNationId::COUNT);
+        let id = nation.nation();
+        let (ally, enemy) = if swap {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        if !treaties.present(id)
+            || treaties.state.relationships[ally][id] != DiplomaticRelationship::Alliance
+            || at_war(id, enemy, treaties.state)
+        {
+            continue;
+        }
+        if treaties[id].auto.is_none() {
+            let kind = if swap { JoinSourceAlly } else { JoinTargetAlly };
+            *continuation = TurnContinuation::DiplomacyWarJoin(DiplomacyWarJoinPrompt {
+                nation,
+                target: second,
+                source: first,
+                kind,
+                cursor: index + 1,
+            });
+            return;
+        }
+        let Some(source) = MajorNationId::from_nation(first) else {
+            continue;
+        };
+        if forces.joins_ally(nation, source, target, swap, treaties.state) {
+            treaties.queue_war(id, enemy, &map, &ocean);
+        } else {
+            treaties.peace(id, ally, !swap, &mut rng);
+        }
     }
 }

@@ -267,9 +267,13 @@ impl MapInteraction<'_, '_> {
             StrategicSelection::Navy(focus) => focus
                 .and_then(|focus| focus.zone(zones))
                 .and_then(|zone| navy_zone_center_tile(zone, ocean)),
-            StrategicSelection::None => {
-                representative_tile_for_nation(turn.active_nation, map, nations, homes)
-            }
+            StrategicSelection::None => map.representative_tile_index_for_nation(
+                turn.active_nation,
+                nations
+                    .get(turn.active_nation, homes)
+                    .and_then(|home| home.0),
+                false,
+            ),
         };
         if let Some(tile) = tile {
             self.center_on(tile, map);

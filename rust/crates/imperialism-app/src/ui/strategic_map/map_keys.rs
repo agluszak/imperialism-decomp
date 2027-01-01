@@ -17,7 +17,7 @@ use imperialism_model::{
     CivilianLocation, HomeTile, MapMgr, NationEntities, Ocean, SeaZone, TaskForceId, TileId,
     TurnState,
 };
-use imperialism_simulation::{NavyRosterKind, representative_tile_for_nation};
+use imperialism_simulation::NavyRosterKind;
 
 pub(super) fn register(app: &mut App) {
     app.add_observer(
@@ -111,9 +111,13 @@ fn apply_shortcut(
             &turn, &map_state, &ocean, &nations, &homes, &civilians, &zones,
         ),
         MapShortcut::CenterHome => {
-            if let Some(tile) =
-                representative_tile_for_nation(turn.active_nation, &map_state, &nations, &homes)
-            {
+            if let Some(tile) = map_state.representative_tile_index_for_nation(
+                turn.active_nation,
+                nations
+                    .get(turn.active_nation, &homes)
+                    .and_then(|home| home.0),
+                false,
+            ) {
                 map.center_on(tile, &map_state);
             }
         }

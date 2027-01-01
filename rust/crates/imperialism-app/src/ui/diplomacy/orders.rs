@@ -134,8 +134,12 @@ fn bind_diplomacy_notice(
                 Minister::Foreign,
                 MinisterHeading::Report(title),
             );
-            let body =
-                diplomacy_entanglement_body(&assets, target, policy, &diplomacy, &nations, &names);
+            let body = diplomacy_entanglement_body(&assets, target, policy, &diplomacy, |id| {
+                nations
+                    .nation(id)
+                    .and_then(|entity| names.get(entity).ok())
+                    .map(|name| name.0.as_str())
+            });
             linger.set_confirmation_body(&mut commands, &assets, body);
             let accept = move |_: On<DialogChoice>, mut commands: Commands| {
                 commands.trigger(OrderDiplomacy {
@@ -151,18 +155,14 @@ fn bind_diplomacy_notice(
     }
 }
 
-fn diplomacy_entanglement_body(
+fn diplomacy_entanglement_body<'a>(
     assets: &RetailAssetsResource,
     target: NationId,
     policy: DiplomacyPolicy,
     diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-    names: &Query<&CountryName>,
+    name: impl Fn(NationId) -> Option<&'a str>,
 ) -> String {
-    let target_name = nations
-        .get(target, names)
-        .map(|name| name.0.as_str())
-        .unwrap_or("");
+    let target_name = name(target).unwrap_or("");
     let intro_index = if policy == DiplomacyPolicy::Alliance {
         0
     } else {
@@ -174,10 +174,7 @@ fn diplomacy_entanglement_body(
         if diplomacy.relationships[target][major.nation()] != DiplomaticRelationship::War {
             continue;
         }
-        let Some(name) = nations
-            .get(major.nation(), names)
-            .map(|name| name.0.as_str())
-        else {
+        let Some(name) = name(major.nation()) else {
             continue;
         };
         enemies.push_str("   ");

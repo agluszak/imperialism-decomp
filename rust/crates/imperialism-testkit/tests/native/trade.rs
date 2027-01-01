@@ -119,40 +119,25 @@ native!(trade_market_price, |world, (): ()| {
 });
 
 native!(trade_policy_step, |world, case: TradePolicyStepCase| {
-    world.access(
-        |nations: Res<NationEntities>,
-         treasuries: Query<&Treasury>,
-         mut trade_policies: Query<&mut TradePolicies>| {
-            decrement_trade_policy_score(
-                case.source,
-                case.target,
-                &nations,
-                &treasuries,
-                &mut trade_policies,
-            )
-        },
-    );
+    let player = world
+        .resource::<NationEntities>()
+        .nation(case.source)
+        .unwrap();
+    let (treasury, mut trade) = world
+        .query::<(&Treasury, &mut TradePolicies)>()
+        .get_mut(world, player)
+        .unwrap();
+    trade.0[case.target] = trade.0[case.target].decrement_step(treasury.0);
 });
 
 native!(trade_policy_set, |world, case: TradePolicySetCase| {
-    world.access(
-        |nations: Res<NationEntities>,
-         mut treasuries: Query<&mut Treasury>,
-         mut trade_policies: Query<&mut TradePolicies>,
-         mut foreign_policies: Query<&mut ForeignPolicies>,
-         credits: Query<&Credit>| {
-            set_trade_policy(
-                case.nation,
-                case.target,
-                case.policy,
-                &nations,
-                &mut treasuries,
-                &mut trade_policies,
-                &mut foreign_policies,
-                &credits,
-            )
-        },
-    );
+    let player = world
+        .resource::<NationEntities>()
+        .nation(case.nation)
+        .unwrap();
+    let mut players = world.query::<(DiplomacyAccount, &mut TradePolicies)>();
+    let (mut account, mut trade) = players.get_mut(world, player).unwrap();
+    account.set_trade_policy(case.nation, case.target, case.policy, &mut trade);
 });
 
 // DrainRankedDealsWithHumanAutoAccept exercises settlement under automatic acceptance.

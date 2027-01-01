@@ -1,7 +1,6 @@
-use crate::diplomacy_phase::{event_eligible, status_of};
 use crate::military::ARMY_POWER_WEIGHT;
-use crate::*;
-use bevy_ecs::prelude::{In, Query, Res, ResMut};
+use crate::military_phase::eligible_great_power;
+use bevy_ecs::prelude::*;
 use imperialism_model::*;
 pub(crate) mod status;
 pub use status::StatusMetric;
@@ -9,98 +8,96 @@ pub use status::StatusMetric;
 const NAVY_POWER_WEIGHT: ShipTypeTable<i32> =
     ShipTypeTable::from_array([0, 0, 0, 150, 300, 0, 0, 200, 400, 650, 0, 450, 1500, 1200]);
 
-#[derive(Clone, Copy, Default)]
-struct CouncilPower {
-    military: i32,
-    relations: i32,
-    territory_and_population: i32,
-    commodity: i32,
-}
+pub type CouncilRatings = MajorNationTable<CouncilPower>;
 
-struct CouncilMaxima {
-    military: i32,
+#[derive(Clone, Copy, Default)]
+pub struct CouncilPower {
+    pub military: i32,
+    pub commodity: i32,
     relations: i32,
     territory: i32,
     population: i32,
-    commodity: i32,
-}
-
-impl Default for CouncilMaxima {
-    fn default() -> Self {
-        Self {
-            military: 1,
-            relations: 1,
-            territory: 1,
-            population: 1,
-            commodity: 1,
-        }
-    }
 }
 
 impl CouncilPower {
-    const fn total(self) -> i32 {
-        self.military + self.relations + self.territory_and_population + self.commodity
+    fn total(self) -> i32 {
+        self.military + self.commodity + self.relations + self.territory + self.population
     }
 }
 
-/// Retail's normalized military-power figure shown in the newspaper.
-pub fn newspaper_military_power(
-    nation: MajorNationId,
-    diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
-    holdings: &Query<&Holdings>,
-    city_orders: &Query<&CityOrders>,
-    workforces: &Query<&Workforce>,
-    units: &FightingUnits,
-    navy: &FightingShips,
-) -> i32 {
-    council_comparative_power(
-        diplomacy,
-        nations,
-        statuses,
-        holdings,
-        city_orders,
-        workforces,
-        units,
-        navy,
-    )[nation]
-        .military
-}
+/// The election, newspaper and status report use the same normalized scores.
+/// Only the election draws to break ties.
+pub fn council_ratings(
+    diplomacy: Res<DiplomacyState>,
+    countries: Query<&NationId, With<CountryStatus>>,
+    powers: Query<(
+        &NationId,
+        &CountryStatus,
+        &Holdings,
+        &CityOrders,
+        &Workforce,
+    )>,
+    units: Query<(&Owner, &MilitaryUnitKind, &Experience)>,
+    ships: Query<(&Owner, &ShipType, &Experience)>,
+) -> CouncilRatings {
+    let mut military = NationTable::<i32>::default();
+    for (owner, &kind, experience) in &units {
+        if !kind.is_militia_category() {
+            military[owner.0] +=
+                ARMY_POWER_WEIGHT[kind] * (i32::from(experience.0) / 100 + 10) / 10;
+        }
+    }
+    for (owner, &kind, experience) in &ships {
+        military[owner.0] += NAVY_POWER_WEIGHT[kind] * (i32::from(experience.0) / 100 + 10) / 10;
+    }
 
-/// Retail's normalized commodity-power figure shown in the newspaper.
-pub fn newspaper_commodity_power(
-    nation: MajorNationId,
-    diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
-    holdings: &Query<&Holdings>,
-    city_orders: &Query<&CityOrders>,
-    workforces: &Query<&Workforce>,
-    units: &FightingUnits,
-    navy: &FightingShips,
-) -> i32 {
-    council_comparative_power(
-        diplomacy,
-        nations,
-        statuses,
-        holdings,
-        city_orders,
-        workforces,
-        units,
-        navy,
-    )[nation]
-        .commodity
+    let mut rows = CouncilRatings::default();
+    let mut maxima = CouncilPower::default();
+    for (&id, status, holdings, orders, workforce) in &powers {
+        if !eligible_great_power(status) {
+            continue;
+        }
+        let mut relations = 0;
+        let mut partners = 0;
+        for &other in &countries {
+            if id != other {
+                relations += i32::from(diplomacy.standings[id][other]);
+                partners += 1;
+            }
+        }
+        let row = &mut rows[MajorNationId::new(id.get())];
+        row.military = military[id] + 500;
+        row.relations = relations / partners.max(1);
+        row.commodity = ManufacturedItem::ALL[4..]
+            .iter()
+            .map(|&item| orders.items[item].accumulated_value)
+            .sum();
+        row.territory = holdings.0.len() as i32;
+        row.population = i32::from(workforce.count);
+        maxima.military = maxima.military.max(row.military);
+        maxima.commodity = maxima.commodity.max(row.commodity);
+        maxima.relations = maxima.relations.max(row.relations);
+        maxima.territory = maxima.territory.max(row.territory);
+        maxima.population = maxima.population.max(row.population);
+    }
+    // Territory and population each round down before they enter the total.
+    for id in MajorNationId::all() {
+        let row = &mut rows[id];
+        row.military = row.military * 100 / maxima.military.max(1);
+        row.commodity = row.commodity * 100 / maxima.commodity.max(1);
+        row.relations = row.relations * 100 / maxima.relations.max(1);
+        row.territory = row.territory * 50 / maxima.territory.max(1);
+        row.population = row.population * 50 / maxima.population.max(1);
+    }
+    rows
 }
 
 /// Votes for the chairman and counterpart in `TCouncilView::DisplayStats`:
 /// candidates' provinces, their colonies, other powers, then other minors.
 pub fn council_vote_counts(
-    provinces: &ProvinceEntities,
-    owners: &ProvinceOwners,
-    diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
+    diplomacy: Res<DiplomacyState>,
+    provinces: Query<(&ProvinceId, &ProvinceOwner)>,
+    minors: Query<(&NationId, &CountryStatus), With<MinorTradeState>>,
 ) -> [[i16; 4]; 2] {
     let mut counts = [[0; 4]; 2];
     let congress = diplomacy.congress;
@@ -108,18 +105,20 @@ pub fn council_vote_counts(
         return counts;
     };
     let candidates = [chairman.nation(), counterpart.nation()];
-    for province in ProvinceId::all() {
+    let mut colonies = NationTable::<bool>::default();
+    for (&minor, status) in &minors {
+        if let CountryStatus::ColonyOf(master) = status {
+            colonies[minor] = candidates.contains(master);
+        }
+    }
+    for (&province, owner) in &provinces {
         let Some(vote) = diplomacy.influence_sides[province] else {
             continue;
         };
-        let category = match provinces.read(province, owners).0 {
+        let category = match owner.0 {
             Some(owner) if candidates.contains(&owner) => 0,
-            Some(owner) if owner.get() >= MinorNationId::FIRST => {
-                match status_of(owner, nations, statuses) {
-                    CountryStatus::ColonyOf(master) if candidates.contains(&master) => 1,
-                    _ => 3,
-                }
-            }
+            Some(owner) if colonies[owner] => 1,
+            Some(owner) if owner.get() >= MinorNationId::FIRST => 3,
             _ => 2,
         };
         counts[usize::from(vote == counterpart)][category] += 1;
@@ -129,24 +128,16 @@ pub fn council_vote_counts(
 
 /// Retail's decade-boundary Council of Governors ballot rebuild.
 pub(crate) fn rebuild_council_ballot(
-    In(kind): In<Option<CouncilKind>>,
+    In(power): In<CouncilRatings>,
+    turn: Res<TurnState>,
     map: Res<MapMgr>,
-    provinces: Res<ProvinceEntities>,
-    owners: ProvinceOwners,
+    provinces: Query<(&ProvinceId, &ProvinceOwner)>,
     mut rng: ResMut<SimulationRng>,
     mut diplomacy: ResMut<DiplomacyState>,
-    nations: Res<NationEntities>,
-    statuses: Query<&CountryStatus>,
-    holdings: Query<&Holdings>,
-    homes: Query<&HomeTile>,
+    countries: Query<(Entity, &NationId, &CountryStatus, &HomeTile)>,
     mut pending_actions: Query<&mut PendingActions>,
-    city_orders: Query<&CityOrders>,
-    workforces: Query<&Workforce>,
-    units: FightingUnits,
-    navy: FightingShips,
 ) {
-    let Some(kind) = kind else { return };
-    let force_full_clear = kind == CouncilKind::Final;
+    let force_full_clear = turn.council_this_turn() == Some(CouncilKind::Final);
     if diplomacy.influence_thresholds.as_array()[0] == 0 {
         for province in ProvinceId::all() {
             let Some(former) = map.provinces[province].former_owner else {
@@ -168,16 +159,6 @@ pub(crate) fn rebuild_council_ballot(
         diplomacy.influence_thresholds = ProvinceTable::default();
     }
 
-    let power = council_comparative_power(
-        &diplomacy,
-        &nations,
-        &statuses,
-        &holdings,
-        &city_orders,
-        &workforces,
-        &units,
-        &navy,
-    );
     let mut ranking: Vec<_> = MajorNationId::all()
         .map(|nation| (nation, power[nation].total()))
         .collect();
@@ -195,41 +176,33 @@ pub(crate) fn rebuild_council_ballot(
     diplomacy.congress.chairman = Some(chairman);
     diplomacy.congress.counterpart = Some(counterpart);
 
+    let mut slots = NationTable::default();
+    for (entity, &id, &status, home) in &countries {
+        slots[id] = Some((entity, status, home.0));
+    }
     let mut chairman_side = NationTable::default();
     let mut counterpart_side = NationTable::default();
     for nation in NationId::all() {
-        if !nations.contains(nation) {
-            chairman_side[nation] = rng.next_crt_rand() % 50 + 50;
-            counterpart_side[nation] = rng.next_crt_rand() % 50 + 50;
-        } else if matches!(
-            nations.get(nation, &statuses).copied(),
-            Some(CountryStatus::ProtectorateOf(_))
-        ) {
-            let home_owner = nations
-                .get(nation, &homes)
-                .and_then(|home| home.0)
-                .and_then(|tile| map[tile].owner_nation)
-                .and_then(TileOwnerTag::nation);
-            chairman_side[nation] = if home_owner == Some(chairman.nation()) {
+        // Missing and subordinate countries still take their turn drawing
+        // support for the chairman, then the counterpart.
+        let mut support = |candidate: MajorNationId| match slots[nation] {
+            Some((_, CountryStatus::ProtectorateOf(_), home))
+                if home
+                    .and_then(|tile| map[tile].owner_nation)
+                    .and_then(TileOwnerTag::nation)
+                    == Some(candidate.nation()) =>
+            {
                 1
-            } else {
-                rng.next_crt_rand() % 50 + 50
-            };
-            counterpart_side[nation] = if home_owner == Some(counterpart.nation()) {
-                1
-            } else {
-                rng.next_crt_rand() % 50 + 50
-            };
-        } else {
-            chairman_side[nation] =
-                (i32::from(diplomacy.standings[chairman.nation()][nation]) * 100 / 255
-                    + power[chairman].relations)
-                    / 2;
-            counterpart_side[nation] =
-                (i32::from(diplomacy.standings[counterpart.nation()][nation]) * 100 / 255
-                    + power[counterpart].relations)
-                    / 2;
-        }
+            }
+            None | Some((_, CountryStatus::ProtectorateOf(_), _)) => rng.next_crt_rand() % 50 + 50,
+            Some(_) => {
+                (i32::from(diplomacy.standings[candidate.nation()][nation]) * 100 / 255
+                    + power[candidate].relations)
+                    / 2
+            }
+        };
+        chairman_side[nation] = support(chairman);
+        counterpart_side[nation] = support(counterpart);
     }
     chairman_side[chairman.nation()] = 100;
     counterpart_side[counterpart.nation()] = 100;
@@ -238,15 +211,17 @@ pub(crate) fn rebuild_council_ballot(
     let mut owned = 0;
     let mut vote_residual: ProvinceTable<Option<i16>> = ProvinceTable::default();
     let mut max_residual = 0;
-    for province in ProvinceId::all() {
-        let Some(owner) = provinces.read(province, &owners).0 else {
+    for (&province, province_owner) in &provinces {
+        let Some(owner) = province_owner.0 else {
             continue;
         };
         owned += 1;
-        let chairman_wins = owner == chairman.nation()
-            || status_of(owner, &nations, &statuses).is_colony_of(chairman.nation());
-        let counterpart_wins = owner == counterpart.nation()
-            || status_of(owner, &nations, &statuses).is_colony_of(counterpart.nation());
+        let status = slots[owner]
+            .map(|(_, status, _)| status)
+            .unwrap_or_default();
+        let chairman_wins = owner == chairman.nation() || status.is_colony_of(chairman.nation());
+        let counterpart_wins =
+            owner == counterpart.nation() || status.is_colony_of(counterpart.nation());
         let side = if chairman_wins {
             vote_residual[province] = Some(0);
             Some(chairman)
@@ -322,101 +297,36 @@ pub(crate) fn rebuild_council_ballot(
     if let Some((leader, support)) = leader {
         if force_full_clear || support >= owned * 2 / 3 {
             diplomacy.last_processed_nation = Some(leader);
-        } else if event_eligible(leader.nation(), &nations, &statuses)
-            && nations.read(leader, &pending_actions).0[PendingActionKind::CouncilLeadMonument]
-                .status()
-                < PendingActionStatus::HANDLED
+        } else if let Some((entity, status, _)) = slots[leader.nation()]
+            && eligible_great_power(&status)
         {
-            nations.write(leader, &mut pending_actions).0[PendingActionKind::CouncilLeadMonument]
-                .queue();
+            let mut actions = pending_actions
+                .get_mut(entity)
+                .expect("a council leader is a great power");
+            let monument = &mut actions.0[PendingActionKind::CouncilLeadMonument];
+            if monument.status() < PendingActionStatus::HANDLED {
+                monument.queue();
+            }
         }
     } else if force_full_clear {
         diplomacy.last_processed_nation = Some(chairman);
     }
 }
 
-fn council_comparative_power(
-    diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
-    holdings: &Query<&Holdings>,
-    city_orders: &Query<&CityOrders>,
-    workforces: &Query<&Workforce>,
-    units: &FightingUnits,
-    navy: &FightingShips,
-) -> MajorNationTable<CouncilPower> {
-    let mut rows: MajorNationTable<CouncilPower> = MajorNationTable::default();
-    let mut territory: MajorNationTable<i32> = MajorNationTable::default();
-    let mut technology: MajorNationTable<i32> = MajorNationTable::default();
-    let mut maxima = CouncilMaxima::default();
-    for nation in MajorNationId::all() {
-        if !event_eligible(nation.nation(), nations, statuses) {
-            continue;
-        }
-        rows[nation].military = units
-            .iter()
-            .filter(|(_, owner, kind, ..)| {
-                owner.0 == nation.nation() && !kind.is_militia_category()
-            })
-            .map(|(_, _, &kind, _, experience, _)| {
-                ARMY_POWER_WEIGHT[kind] * (i32::from(experience.0) / 100 + 10) / 10
-            })
-            .sum::<i32>()
-            + navy
-                .iter()
-                .filter(|(owner, ..)| owner.0 == nation.nation())
-                .map(|(_, _, &ship_type, _, experience)| {
-                    NAVY_POWER_WEIGHT[ship_type] * (i32::from(experience.0) / 100 + 10) / 10
-                })
-                .sum::<i32>()
-            + 500;
-        let mut relation_sum = 0;
-        let mut relation_count = 0;
-        for other in NationId::all() {
-            if other != nation.nation() && nations.contains(other) {
-                relation_sum += i32::from(diplomacy.standings[nation.nation()][other]);
-                relation_count += 1;
-            }
-        }
-        rows[nation].relations = relation_sum / relation_count.max(1);
-        let orders = nations.read(nation, city_orders);
-        rows[nation].commodity = ManufacturedItem::ALL[4..]
-            .iter()
-            .map(|&item| orders.items[item].accumulated_value)
-            .sum();
-        territory[nation] = nations.read(nation, holdings).0.len() as i32;
-        technology[nation] = i32::from(nations.read(nation, workforces).count);
-        maxima.military = maxima.military.max(rows[nation].military);
-        maxima.relations = maxima.relations.max(rows[nation].relations);
-        maxima.territory = maxima.territory.max(territory[nation]);
-        maxima.population = maxima.population.max(technology[nation]);
-        maxima.commodity = maxima.commodity.max(rows[nation].commodity);
-    }
-    for nation in MajorNationId::all() {
-        if !event_eligible(nation.nation(), nations, statuses) {
-            continue;
-        }
-        rows[nation].military = rows[nation].military * 100 / maxima.military;
-        rows[nation].relations = rows[nation].relations * 100 / maxima.relations;
-        rows[nation].territory_and_population =
-            territory[nation] * 50 / maxima.territory + technology[nation] * 50 / maxima.population;
-        rows[nation].commodity = rows[nation].commodity * 100 / maxima.commodity;
-    }
-    rows
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::StartGame;
     use bevy_ecs::system::RunSystemOnce;
 
     #[test]
     fn direct_votes_consume_one_roll_each_in_province_order() {
         let mut state = crate::test_support::game_state();
+        state.turn.economic_turn = 40;
         state.diplomacy.influence_thresholds = ProvinceTable::from_array([200; PROVINCE_COUNT]);
         let empty = &mut state.clone().start();
         empty
-            .run_system_once_with(rebuild_council_ballot, Some(CouncilKind::Regular))
+            .run_system_once(council_ratings.pipe(rebuild_council_ballot))
             .unwrap();
         // A high threshold leaves only the nominees' own provinces voting.
         for (index, nation) in MajorNationId::all().enumerate() {
@@ -424,7 +334,7 @@ mod tests {
         }
         let state = &mut state.start();
         state
-            .run_system_once_with(rebuild_council_ballot, Some(CouncilKind::Regular))
+            .run_system_once(council_ratings.pipe(rebuild_council_ballot))
             .unwrap();
         let congress = state.resource::<DiplomacyState>().congress;
         assert_eq!(congress.chairman_support, 1);

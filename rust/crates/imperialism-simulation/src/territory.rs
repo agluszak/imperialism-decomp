@@ -250,9 +250,14 @@ fn minor_loses_province(
                 .read(owner, &homes)
                 .0
                 .expect("deported civilian requires its owner's home town");
-            if let Some(destination) =
-                find_reachable_recruit_spawn_tile(home, false, &map, &civilians.as_readonly())
-            {
+            if let Some(destination) = find_reachable_recruit_spawn_tile(
+                home,
+                false,
+                &map,
+                civilians
+                    .iter()
+                    .map(|(_, _, owner, location, _)| (owner.0, location.tile())),
+            ) {
                 *work.get_mut(civilian).expect("civilian work").1 = CivilianWorkOrder::Idle;
                 move_civilian_to(civilian, destination, &mut civilians);
             } else {
@@ -328,21 +333,26 @@ pub fn do_nation_territories_share_region_class(
 ///
 /// The check is deliberately directional and compares the adjacent province's
 /// direct owner without folding colonies or protectorates into their masters.
-pub fn are_nations_border_linked(
-    nation_a: NationId,
-    nation_b: NationId,
-    map: &MapMgr,
-    provinces: &ProvinceEntities,
-    owners: &ProvinceOwners,
-    nations: &NationEntities,
-    holdings: &Query<&Holdings>,
-) -> bool {
-    nations.read(nation_a, holdings).0.iter().any(|&province| {
-        map.provinces[province]
-            .adjacency
-            .iter()
-            .any(|&adjacent| provinces.read(adjacent, owners).0 == Some(nation_b))
-    })
+pub fn national_borders(
+    map: Res<MapMgr>,
+    provinces: Query<(&ProvinceId, &ProvinceOwner)>,
+    nations: Query<(&NationId, &Holdings)>,
+) -> NationTable<NationTable<bool>> {
+    let mut owners = ProvinceTable::default();
+    for (&province, owner) in &provinces {
+        owners[province] = owner.0;
+    }
+    let mut borders = NationTable::<NationTable<bool>>::default();
+    for (&nation, holdings) in &nations {
+        for &province in &holdings.0 {
+            for &adjacent in &map.provinces[province].adjacency {
+                if let Some(other) = owners[adjacent] {
+                    borders[nation][other] = true;
+                }
+            }
+        }
+    }
+    borders
 }
 
 fn mark_owned_region_classes(
@@ -665,29 +675,13 @@ mod tests {
             &[],
         );
 
-        let world = &mut state.start();
-        let borders = world
-            .run_system_once(
-                |provinces: Res<ProvinceEntities>,
-                 owners: ProvinceOwners,
-                 map: Res<MapMgr>,
-                 nations: Res<NationEntities>,
-                 holdings: Query<&Holdings>| {
-                    [1, 3, 4].map(|other| {
-                        are_nations_border_linked(
-                            NationId::new(0),
-                            NationId::new(other),
-                            &map,
-                            &provinces,
-                            &owners,
-                            &nations,
-                            &holdings,
-                        )
-                    })
-                },
-            )
-            .unwrap();
-        assert_eq!(borders, [true, true, false]);
+        let borders = state.start().run_system_once(national_borders).unwrap();
+        let neighbors = &borders[NationId::new(0)];
+        assert!(neighbors[NationId::new(1)]);
+        assert!(neighbors[NationId::new(3)]);
+        assert!(!neighbors[NationId::new(4)]);
+        assert!(neighbors[NationId::new(7)]);
+        assert!(!borders[NationId::new(1)][NationId::new(0)]);
     }
 
     #[test]

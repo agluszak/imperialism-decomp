@@ -41,7 +41,10 @@ pub(super) fn resolve_naval_interactions(world: &mut World) {
         for major in MajorNationId::all() {
             if world.access(
                 |nations: Res<NationEntities>, statuses: Query<&CountryStatus>| {
-                    !nation_is_eligible_for_optional_phase(major.nation(), &nations, &statuses)
+                    !nation_is_eligible_for_optional_phase(
+                        major.nation(),
+                        nations.get(major.nation(), &statuses),
+                    )
                 },
             ) {
                 continue;

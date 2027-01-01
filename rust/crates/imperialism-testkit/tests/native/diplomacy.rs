@@ -45,45 +45,36 @@ struct AidAllocationCase {
 native!(
     diplomacy_grant_entry_updates_treasury,
     |world, case: DiplomacyGrantCase| {
-        world.access(
-            |nations: Res<NationEntities>,
-             mut treasuries: Query<&mut Treasury>,
-             mut foreign_policies: Query<&mut ForeignPolicies>,
-             credits: Query<&Credit>| {
-                set_diplomacy_grant(
-                    case.nation,
-                    case.target,
-                    Some(DiplomacyGrant {
-                        amount: case.amount,
-                        recurring: false,
-                    }),
-                    &nations,
-                    &mut treasuries,
-                    &mut foreign_policies,
-                    &credits,
-                )
-            },
-        )
+        let player = world
+            .resource::<NationEntities>()
+            .nation(case.nation)
+            .unwrap();
+        world
+            .query::<DiplomacyAccount>()
+            .get_mut(world, player)
+            .unwrap()
+            .set_grant(
+                case.target,
+                Some(DiplomacyGrant {
+                    amount: case.amount,
+                    recurring: false,
+                }),
+            )
     }
 );
 
 native!(
     diplomacy_reset_preserves_recurring_grants,
     |world, case: NationCase| {
-        world.access(
-            |nations: Res<NationEntities>,
-             mut treasuries: Query<&mut Treasury>,
-             mut foreign_policies: Query<&mut ForeignPolicies>,
-             credits: Query<&Credit>| {
-                reset_diplomacy_commitments(
-                    case.nation,
-                    &nations,
-                    &mut treasuries,
-                    &mut foreign_policies,
-                    &credits,
-                )
-            },
-        );
+        let player = world
+            .resource::<NationEntities>()
+            .nation(case.nation)
+            .unwrap();
+        world
+            .query::<DiplomacyAccount>()
+            .get_mut(world, player)
+            .unwrap()
+            .reset_commitments();
     }
 );
 
@@ -109,7 +100,7 @@ native!(
         second_turn_diplomacy_phase
     ],
     |world, (): ()| {
-        do_diplomacy(world);
+        world.run_schedule(RetailStep::Diplomacy);
         diplomacy_phase_result(world.resource(), world.resource())
     }
 );
@@ -135,7 +126,24 @@ struct PlayerColonyBoycottCase {
     target: NationId,
 }
 
-fn player_order_result(result: Result<(), PlayerDiplomacyRefusal>) -> i32 {
+fn player_order_result(
+    world: &mut World,
+    source: MajorNationId,
+    target: NationId,
+    request: DiplomacyRequest,
+) -> i32 {
+    #[derive(Resource)]
+    struct Reply(Result<(), PlayerDiplomacyRefusal>);
+
+    assert_eq!(world.resource::<TurnState>().active_major_nation(), source);
+    world.add_observer(|answer: On<DiplomacyOrdered>, mut commands: Commands| {
+        commands.insert_resource(Reply(answer.result));
+    });
+    world.trigger(OrderDiplomacy { target, request });
+    world.flush();
+    let Reply(result) = world
+        .remove_resource::<Reply>()
+        .expect("diplomacy order resolved");
     match result {
         Ok(()) => 1,
         Err(PlayerDiplomacyRefusal::NotApplied(_)) => 0,
@@ -146,13 +154,15 @@ fn player_order_result(result: Result<(), PlayerDiplomacyRefusal>) -> i32 {
 }
 
 fn player_policy_result(world: &mut World, case: PlayerDiplomacyPolicyCase) -> i32 {
-    player_order_result(toggle_player_diplomacy_policy(
+    player_order_result(
+        world,
         case.source,
         case.target,
-        case.policy,
-        case.confirm_entanglements,
-        world,
-    ))
+        DiplomacyRequest::Policy {
+            policy: case.policy,
+            confirmed: case.confirm_entanglements,
+        },
+    )
 }
 
 native!(
@@ -174,33 +184,15 @@ native!(
 );
 
 fn player_trade_policy_result(world: &mut World, case: PlayerTradePolicyCase) -> i32 {
-    player_order_result(world.access(
-        |turn: Res<TurnState>,
-         diplomacy: Res<DiplomacyState>,
-         nations: Res<NationEntities>,
-         statuses: Query<&CountryStatus>,
-         mut treasuries: Query<&mut Treasury>,
-         mut trade_policies: Query<&mut TradePolicies>,
-         eligible: Query<&DiplomacyEligible>,
-         mut foreign_policies: Query<&mut ForeignPolicies>,
-         credits: Query<&Credit>| {
-            apply_player_trade_policy(
-                case.source,
-                case.target,
-                case.policy,
-                false,
-                &turn,
-                &diplomacy,
-                &nations,
-                &statuses,
-                &mut treasuries,
-                &mut trade_policies,
-                &eligible,
-                &mut foreign_policies,
-                &credits,
-            )
+    player_order_result(
+        world,
+        case.source,
+        case.target,
+        DiplomacyRequest::Trade {
+            score: case.policy,
+            seek_favorite: false,
         },
-    ))
+    )
 }
 
 native!(
@@ -214,23 +206,12 @@ native!(
 );
 
 fn player_colony_boycott_result(world: &mut World, case: PlayerColonyBoycottCase) -> i32 {
-    player_order_result(world.access(
-        |nations: Res<NationEntities>,
-         statuses: Query<&CountryStatus>,
-         mut trade_policies: Query<&mut TradePolicies>,
-         eligible: Query<&DiplomacyEligible>,
-         mut boycotts: Query<&mut ColonyBoycotts>| {
-            toggle_player_colony_boycott(
-                case.source,
-                case.target,
-                &nations,
-                &statuses,
-                &mut trade_policies,
-                &eligible,
-                &mut boycotts,
-            )
-        },
-    ))
+    player_order_result(
+        world,
+        case.source,
+        case.target,
+        DiplomacyRequest::ColonyBoycott,
+    )
 }
 
 native!(
@@ -247,14 +228,5 @@ native!(
         player_diplomacy_policy_posts_consulate,
         player_diplomacy_policy_rejects_consulate_on_major
     ],
-    |world, case: PlayerDiplomacyPolicyCase| {
-        toggle_player_diplomacy_policy(
-            case.source,
-            case.target,
-            case.policy,
-            case.confirm_entanglements,
-            world,
-        )
-        .is_ok()
-    }
+    |world, case: PlayerDiplomacyPolicyCase| { player_policy_result(world, case) == 1 }
 );

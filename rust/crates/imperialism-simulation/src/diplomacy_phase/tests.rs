@@ -1,181 +1,20 @@
 use super::*;
 use crate::StartGame;
 use crate::civilians::hire_civilian;
-use crate::diplomacy::{favorite_trade_partner, toggle_player_diplomacy_policy};
-use crate::diplomacy_phase::change_master::declare_war_for_colonies;
-use crate::diplomacy_phase::council::council_vote_counts;
-use crate::diplomacy_phase::planner::{do_development_grants, post_policy};
-use crate::diplomacy_phase::scores::{
-    army_ratio_with_secondary, navy_ratio_with_secondary, peace_threat,
-};
-use imperialism_model::{
-    AiTargetState, AutoGreatPowerState, CivilianLocation, CivilianUnitId, CivilianUnitKind,
-    CivilianUnitRecord, Consortium, CountryStatus, Credit, DevelopmentGrants, DiplomacyEligible,
-    DiplomacyGrant, DiplomacyMapAction, DiplomacyNotice, DiplomacyPolicy, DiplomacyProposal,
-    DiplomacyState, DiplomacyWarJoinKind, DiplomaticMissionLevel, DiplomaticRelationship,
-    ForeignPolicies, GameSnapshot, Holdings, HomeTile, InterNationNewsKind, MajorNation,
-    MajorNationId, MapMgr, MilitaryEra, MilitaryOrderRecord, MilitaryUnitId, MilitaryUnitKind,
-    MilitaryUnitRecord, MinorNation, MinorNationId, MinorTradeState, NationCommonState,
-    NationEntities, NationId, NationTable, NavalAggression, OceanZoneId, PendingActionKind,
-    PendingActionStatus, PendingActions, PendingNewspaperEvent, PendingWorkState,
-    PlayerDiplomacyRejection, PortZone, Production, ProvinceEntities, ProvinceId, ProvinceLand,
-    ResourceKind, Rivals, ShipId, ShipRecord, ShipSelection, ShipType, Stockpile, Technology,
-    TechnologyState, TileId, TileOwnerTag, TradeCommodity, TradeMarket, TradePolicies,
-    TradePolicyScore, Treasury, TurnContinuation, TurnState, Workforce, Zone, ZoneKind, at_war,
-};
-
 use crate::test_support::{
-    answer_diplomacy, civilian_records, game_state, major_nation, nation_records, run_diplomacy,
+    answer_diplomacy, civilian_records, diplomacy_order, game_state, major_nation, nation_records,
+    preview_order, set_diplomacy_grant,
 };
+use bevy_ecs::system::RunSystemOnce;
 
-fn diplomacy_exports(nation: NationId, world: &mut World) -> [Option<ResourceKind>; 4] {
-    world.access(
-        |market: Res<TradeMarket>,
-         technology: Res<TechnologyState>,
-         nations: Res<NationEntities>,
-         statuses: Query<&CountryStatus>,
-         minor_trade: Query<&MinorTradeState>| {
-            crate::diplomacy::diplomacy_exports(
-                nation,
-                &market,
-                &technology,
-                &nations,
-                &statuses,
-                &minor_trade,
-            )
-        },
-    )
-}
-
-fn nation_is_eligible_for_optional_phase(nation: NationId, world: &mut World) -> bool {
-    world.access(
-        |nations: Res<NationEntities>, statuses: Query<&CountryStatus>| {
-            super::nation_is_eligible_for_optional_phase(nation, &nations, &statuses)
-        },
-    )
-}
-
-fn apply_player_trade_policy(
-    source: MajorNationId,
-    target: NationId,
-    policy: TradePolicyScore,
-    seek_favorite: bool,
-    world: &mut World,
-) -> Result<(), PlayerDiplomacyRefusal> {
-    world.access(
-        |turn: Res<TurnState>,
-         diplomacy: Res<DiplomacyState>,
-         nations: Res<NationEntities>,
-         statuses: Query<&CountryStatus>,
-         mut treasuries: Query<&mut Treasury>,
-         mut trade_policies: Query<&mut TradePolicies>,
-         eligible: Query<&DiplomacyEligible>,
-         mut foreign_policies: Query<&mut ForeignPolicies>,
-         credits: Query<&Credit>| {
-            crate::apply_player_trade_policy(
-                source,
-                target,
-                policy,
-                seek_favorite,
-                &turn,
-                &diplomacy,
-                &nations,
-                &statuses,
-                &mut treasuries,
-                &mut trade_policies,
-                &eligible,
-                &mut foreign_policies,
-                &credits,
-            )
-        },
-    )
-}
-
-fn player_diplomacy_map_action_is_valid(
-    source: MajorNationId,
-    target: NationId,
-    action: DiplomacyMapAction,
-    world: &mut World,
-) -> bool {
-    world.access(
-        |turn: Res<TurnState>,
-         diplomacy: Res<DiplomacyState>,
-         nations: Res<NationEntities>,
-         statuses: Query<&CountryStatus>,
-         treasuries: Query<&Treasury>,
-         foreign_policies: Query<&ForeignPolicies>,
-         credits: Query<&Credit>| {
-            crate::diplomacy::player_diplomacy_map_action_is_valid(
-                source,
-                target,
-                action,
-                &turn,
-                &diplomacy,
-                &nations,
-                &statuses,
-                &treasuries,
-                &foreign_policies,
-                &credits,
-            )
-        },
-    )
-}
-
-fn set_country_status(nation: NationId, status: CountryStatus, world: &mut World) {
-    world.access(
-        |nations: Res<NationEntities>, mut statuses: Query<&mut CountryStatus>| {
-            crate::territory::set_country_status(nation, status, &nations, &mut statuses)
-        },
-    )
-}
-
-fn set_diplomacy_grant(
-    nation: MajorNationId,
-    target: NationId,
-    grant: Option<DiplomacyGrant>,
-    world: &mut World,
-) -> bool {
-    world.access(
-        |nations: Res<NationEntities>,
-         mut treasuries: Query<&mut Treasury>,
-         mut foreign_policies: Query<&mut ForeignPolicies>,
-         credits: Query<&Credit>| {
-            crate::trade::set_diplomacy_grant(
-                nation,
-                target,
-                grant,
-                &nations,
-                &mut treasuries,
-                &mut foreign_policies,
-                &credits,
-            )
-        },
-    )
-}
-
-fn set_trade_policy(
-    nation: MajorNationId,
-    target: NationId,
-    policy: TradePolicyScore,
-    world: &mut World,
-) {
-    world.access(
-        |nations: Res<NationEntities>,
-         mut treasuries: Query<&mut Treasury>,
-         mut trade_policies: Query<&mut TradePolicies>,
-         mut foreign_policies: Query<&mut ForeignPolicies>,
-         credits: Query<&Credit>| {
-            crate::trade::set_trade_policy(
-                nation,
-                target,
-                policy,
-                &nations,
-                &mut treasuries,
-                &mut trade_policies,
-                &mut foreign_policies,
-                &credits,
-            )
-        },
+fn diplomacy_exports(nation: NationId, world: &World) -> [Option<ResourceKind>; 4] {
+    let entity = world.resource::<NationEntities>().nation(nation).unwrap();
+    crate::diplomacy_exports(
+        nation,
+        world.resource(),
+        world.resource(),
+        world.get::<CountryStatus>(entity).copied(),
+        world.get::<MinorTradeState>(entity),
     )
 }
 
@@ -214,73 +53,11 @@ fn secondary_army_contributes_to_both_ratios_even_without_opposing_forces() {
     let mut state = game_state();
     push_unit(&mut state, 0, 0, MilitaryUnitKind::Regulars, None);
     push_unit(&mut state, 7, 7, MilitaryUnitKind::Artillery, None);
-    let world = &mut state.start();
-    assert_eq!(
-        world.access(
-            |map: Res<MapMgr>,
-             provinces: Res<ProvinceEntities>,
-             owners: ProvinceOwners,
-             technology: Res<TechnologyState>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<NationEntities>,
-             holdings: Query<&Holdings>,
-             production: Query<&Production>,
-             stockpiles: Query<&Stockpile>,
-             workforces: Query<&Workforce>,
-             units: FightingUnits,
-             navy: FightingShips| army_ratio_with_secondary(
-                major(0),
-                nation(1),
-                nation(7),
-                &map,
-                &provinces,
-                &owners,
-                &technology,
-                &diplomacy,
-                &nations,
-                &holdings,
-                &production,
-                &stockpiles,
-                &workforces,
-                &units,
-                &navy
-            )
-        ),
-        3.0
-    );
-    assert_eq!(
-        world.access(
-            |map: Res<MapMgr>,
-             provinces: Res<ProvinceEntities>,
-             owners: ProvinceOwners,
-             technology: Res<TechnologyState>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<NationEntities>,
-             holdings: Query<&Holdings>,
-             production: Query<&Production>,
-             stockpiles: Query<&Stockpile>,
-             workforces: Query<&Workforce>,
-             units: FightingUnits,
-             navy: FightingShips| navy_ratio_with_secondary(
-                major(0),
-                nation(1),
-                nation(7),
-                &map,
-                &provinces,
-                &owners,
-                &technology,
-                &diplomacy,
-                &nations,
-                &holdings,
-                &production,
-                &stockpiles,
-                &workforces,
-                &units,
-                &navy
-            )
-        ),
-        2.0
-    );
+    let mut world = state.start();
+    world.run_schedule(RetailStep::Diplomacy);
+    let balance = world.resource::<scores::MilitaryBalance>();
+    let (army, navy, _) = balance.ally_scores(major(0), major(1), nation(7), world.resource());
+    assert_eq!((army, navy), (3.0, 2.0));
 }
 
 #[test]
@@ -306,41 +83,6 @@ fn diplomacy_key_uses_manufactured_export_history_for_great_powers() {
 #[test]
 fn peace_threat_counts_other_enemies_on_the_opposing_side() {
     use crate::test_support::{push_unit, seed_province};
-    let world = &mut game_state().start();
-    assert_eq!(
-        world.access(
-            |map: Res<MapMgr>,
-             provinces: Res<ProvinceEntities>,
-             owners: ProvinceOwners,
-             technology: Res<TechnologyState>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<NationEntities>,
-             statuses: Query<&CountryStatus>,
-             holdings: Query<&Holdings>,
-             production: Query<&Production>,
-             stockpiles: Query<&Stockpile>,
-             workforces: Query<&Workforce>,
-             units: FightingUnits,
-             navy: FightingShips| peace_threat(
-                major(0),
-                major(1),
-                &map,
-                &provinces,
-                &owners,
-                &technology,
-                &diplomacy,
-                &nations,
-                &statuses,
-                &holdings,
-                &production,
-                &stockpiles,
-                &workforces,
-                &units,
-                &navy
-            )
-        ),
-        0.0
-    );
     let mut state = game_state();
     seed_province(&mut state, 0, 0, &[1]);
     seed_province(&mut state, 1, 1, &[]);
@@ -359,76 +101,14 @@ fn peace_threat_counts_other_enemies_on_the_opposing_side() {
     for (source, target) in [(0, 1), (1, 0), (0, 2), (1, 3)] {
         state.diplomacy.relationships[nation(source)][nation(target)] = DiplomaticRelationship::War;
     }
-    let world = &mut state.start();
+    let mut world = state.start();
+    world.run_schedule(RetailStep::Diplomacy);
+    let balance = world.resource::<scores::MilitaryBalance>();
+    let threat =
+        |source, target| balance.peace_threat(major(source), major(target), world.resource());
     // (2 + 4/2) / (1 + 2/2). The reverse border lookup has no link.
-    assert_eq!(
-        world.access(
-            |map: Res<MapMgr>,
-             provinces: Res<ProvinceEntities>,
-             owners: ProvinceOwners,
-             technology: Res<TechnologyState>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<NationEntities>,
-             statuses: Query<&CountryStatus>,
-             holdings: Query<&Holdings>,
-             production: Query<&Production>,
-             stockpiles: Query<&Stockpile>,
-             workforces: Query<&Workforce>,
-             units: FightingUnits,
-             navy: FightingShips| peace_threat(
-                major(0),
-                major(1),
-                &map,
-                &provinces,
-                &owners,
-                &technology,
-                &diplomacy,
-                &nations,
-                &statuses,
-                &holdings,
-                &production,
-                &stockpiles,
-                &workforces,
-                &units,
-                &navy
-            )
-        ),
-        2.0
-    );
-    assert_eq!(
-        world.access(
-            |map: Res<MapMgr>,
-             provinces: Res<ProvinceEntities>,
-             owners: ProvinceOwners,
-             technology: Res<TechnologyState>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<NationEntities>,
-             statuses: Query<&CountryStatus>,
-             holdings: Query<&Holdings>,
-             production: Query<&Production>,
-             stockpiles: Query<&Stockpile>,
-             workforces: Query<&Workforce>,
-             units: FightingUnits,
-             navy: FightingShips| peace_threat(
-                major(1),
-                major(0),
-                &map,
-                &provinces,
-                &owners,
-                &technology,
-                &diplomacy,
-                &nations,
-                &statuses,
-                &holdings,
-                &production,
-                &stockpiles,
-                &workforces,
-                &units,
-                &navy
-            )
-        ),
-        0.0
-    );
+    assert_eq!(threat(0, 1), 2.0);
+    assert_eq!(threat(1, 0), 0.0);
 }
 
 #[test]
@@ -457,12 +137,12 @@ fn minor_exports_follow_retail_ties_oil_discovery_and_political_status() {
     world
         .resource_mut::<TechnologyState>()
         .global_unlocks_by_technology[Technology::OilDrilling] = true;
-    set_country_status(nation(7), CountryStatus::ColonyOf(nation(1)), world);
+    *world.nation_mut::<CountryStatus>(nation(7)) = CountryStatus::ColonyOf(nation(1));
     assert_eq!(
         diplomacy_exports(nation(7), world),
         [Oil, Timber, Cotton, Wool].map(Some)
     );
-    set_country_status(nation(7), CountryStatus::ProtectorateOf(nation(1)), world);
+    *world.nation_mut::<CountryStatus>(nation(7)) = CountryStatus::ProtectorateOf(nation(1));
     assert_eq!(diplomacy_exports(nation(7), world), [None; 4]);
 }
 
@@ -487,9 +167,16 @@ fn automatic_subsidy_starts_at_neutral_and_stops_at_the_first_winning_rate_or_th
         let after = state.clone();
         let world = &mut after.start();
         let initial = &mut state.start();
-        set_trade_policy(source, target, TradePolicyScore::new(expected), world);
+        world.nation_mut::<TradePolicies>(source).0[target] = TradePolicyScore::new(expected);
         assert_eq!(
-            apply_player_trade_policy(source, target, TradePolicyScore::new(95), true, initial),
+            diplomacy_order(
+                initial,
+                target,
+                DiplomacyRequest::Trade {
+                    score: TradePolicyScore::new(95),
+                    seek_favorite: true
+                }
+            ),
             Ok(())
         );
         assert!(
@@ -517,7 +204,14 @@ fn automatic_subsidy_checks_the_selected_row_and_does_not_override_a_major_order
     let before = state.clone();
     let initial = &mut state.start();
     assert_eq!(
-        apply_player_trade_policy(source, target, TradePolicyScore::new(90), true, initial),
+        diplomacy_order(
+            initial,
+            target,
+            DiplomacyRequest::Trade {
+                score: TradePolicyScore::new(90),
+                seek_favorite: true
+            }
+        ),
         Err(PlayerDiplomacyRefusal::Rejected(
             PlayerDiplomacyRejection::TradeConsulateRequired
         ))
@@ -525,9 +219,16 @@ fn automatic_subsidy_checks_the_selected_row_and_does_not_override_a_major_order
     assert!(GameSnapshot::capture(initial) == before);
     let expected = before;
     let world = &mut expected.start();
-    set_trade_policy(source, nation(1), TradePolicyScore::new(90), world);
+    world.nation_mut::<TradePolicies>(source).0[nation(1)] = TradePolicyScore::new(90);
     assert_eq!(
-        apply_player_trade_policy(source, nation(1), TradePolicyScore::new(90), true, initial),
+        diplomacy_order(
+            initial,
+            nation(1),
+            DiplomacyRequest::Trade {
+                score: TradePolicyScore::new(90),
+                seek_favorite: true
+            }
+        ),
         Ok(())
     );
     assert!(GameSnapshot::capture(initial) == GameSnapshot::capture(world));
@@ -570,30 +271,45 @@ fn mission_preview_and_posting_respect_grants_and_allow_retraction_without_cash(
         ));
         let action = policy.map_action().unwrap();
         let before = nation_records(state).major(source).clone();
-        assert!(!player_diplomacy_map_action_is_valid(
-            source, target, action, state
-        ));
+        assert!(!preview_order(state, target, action));
         assert_eq!(
-            toggle_player_diplomacy_policy(source, target, policy, false, state),
+            diplomacy_order(
+                state,
+                target,
+                DiplomacyRequest::Policy {
+                    policy,
+                    confirmed: false
+                }
+            ),
             Err(PlayerDiplomacyRefusal::NotApplied(reason))
         );
         assert_eq!(nation_records(state).major(source), &before);
 
         // The budget supplement now covers exactly the outstanding grant.
         state.nation_mut::<Credit>(source).diplomacy_budget_base = 100_000;
-        assert!(player_diplomacy_map_action_is_valid(
-            source, target, action, state
-        ));
+        assert!(preview_order(state, target, action));
         assert_eq!(
-            toggle_player_diplomacy_policy(source, target, policy, false, state),
+            diplomacy_order(
+                state,
+                target,
+                DiplomacyRequest::Policy {
+                    policy,
+                    confirmed: false
+                }
+            ),
             Ok(())
         );
         assert_eq!(state.nation::<Treasury>(source).0, 0);
-        assert!(player_diplomacy_map_action_is_valid(
-            source, target, action, state
-        ));
+        assert!(preview_order(state, target, action));
         assert_eq!(
-            toggle_player_diplomacy_policy(source, target, policy, false, state),
+            diplomacy_order(
+                state,
+                target,
+                DiplomacyRequest::Policy {
+                    policy,
+                    confirmed: false
+                }
+            ),
             Ok(())
         );
 
@@ -637,36 +353,40 @@ fn player_requires_cash_while_the_minister_can_spend_the_diplomacy_budget() {
     }
     let policy = DiplomacyPolicy::BuildConsulate;
     let state = &mut state.start();
-    assert!(!player_diplomacy_map_action_is_valid(
-        player,
-        target,
-        policy.map_action().unwrap(),
-        state
-    ));
+    assert!(!preview_order(state, target, policy.map_action().unwrap()));
     assert_eq!(
-        toggle_player_diplomacy_policy(player, target, policy, false, state),
+        diplomacy_order(
+            state,
+            target,
+            DiplomacyRequest::Policy {
+                policy,
+                confirmed: false
+            }
+        ),
         Err(PlayerDiplomacyRefusal::Rejected(
             PlayerDiplomacyRejection::InsufficientConsulateFunds
         ))
     );
-    post_policy(minister, target, policy, state);
-
+    let entity = state.resource::<NationEntities>().nation(minister).unwrap();
+    let mut accounts = state.query::<DiplomacyAccount>();
+    state.resource_scope::<DiplomacyState, _>(|world, diplomacy| {
+        let mut account = accounts.get_mut(world, entity).unwrap();
+        assert_eq!(
+            account.post_policy(minister, target, policy, &diplomacy),
+            Ok(())
+        );
+        assert!(
+            account
+                .post_policy(minister, nation(8), policy, &diplomacy)
+                .is_err()
+        );
+    });
     assert_eq!(state.nation::<Treasury>(minister).0, -1);
-    assert_eq!(
-        state
-            .nation::<ForeignPolicies>(minister)
-            .diplomacy_policy_by_nation[target],
-        Some(policy)
-    );
-    post_policy(minister, nation(8), policy, state);
-
-    assert_eq!(state.nation::<Treasury>(minister).0, -1);
-    assert_eq!(
-        state
-            .nation::<ForeignPolicies>(minister)
-            .diplomacy_policy_by_nation[nation(8)],
-        None
-    );
+    let orders = &state
+        .nation::<ForeignPolicies>(minister)
+        .diplomacy_policy_by_nation;
+    assert_eq!(orders[target], Some(policy));
+    assert_eq!(orders[nation(8)], None);
 }
 
 #[test]
@@ -706,25 +426,28 @@ fn council_counts_votes_by_province_owner_and_candidate_affiliation() {
     }
     let world = &mut state.start();
     assert_eq!(
-        world.access(
-            |provinces: Res<ProvinceEntities>,
-             owners: ProvinceOwners,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<NationEntities>,
-             statuses: Query<&CountryStatus>| council_vote_counts(
-                &provinces, &owners, &diplomacy, &nations, &statuses
-            )
-        ),
+        world.run_system_once(council_vote_counts).unwrap(),
         [[1, 2, 2, 0], [2, 1, 1, 1]]
     );
 }
 
 #[test]
-fn optional_phase_skips_absent_nations_and_protectorates_only_among_great_powers() {
+fn trade_favorite_excludes_eliminated_and_protectorate_powers() {
+    let protectorate = CountryStatus::ProtectorateOf(nation(0));
+    assert!(nation_is_eligible_for_optional_phase(
+        nation(1),
+        Some(&CountryStatus::Independent)
+    ));
+    assert!(!nation_is_eligible_for_optional_phase(nation(7), None));
+    assert!(!nation_is_eligible_for_optional_phase(
+        nation(1),
+        Some(&protectorate)
+    ));
+    assert!(nation_is_eligible_for_optional_phase(
+        nation(7),
+        Some(&protectorate)
+    ));
     let mut state = game_state();
-    let world = &mut state.clone().start();
-    assert!(nation_is_eligible_for_optional_phase(nation(1), world));
-    assert!(!nation_is_eligible_for_optional_phase(nation(7), world));
     state
         .nations
         .minors
@@ -733,28 +456,16 @@ fn optional_phase_skips_absent_nations_and_protectorates_only_among_great_powers
     for id in [1, 7] {
         *world.nation_mut::<CountryStatus>(nation(id)) = CountryStatus::ProtectorateOf(nation(0));
     }
-    assert!(!nation_is_eligible_for_optional_phase(nation(1), world));
-    assert!(nation_is_eligible_for_optional_phase(nation(7), world));
     crate::nations::remove_major(major(2), world);
-    assert!(!nation_is_eligible_for_optional_phase(nation(2), world));
-    assert!(
-        world
-            .access(
-                |turn: Res<TurnState>,
-                 diplomacy: Res<DiplomacyState>,
-                 nations: Res<NationEntities>,
-                 statuses: Query<&CountryStatus>,
-                 trade_policies: Query<&TradePolicies>| favorite_trade_partner(
-                    MinorNationId::new(7),
-                    &turn,
-                    &diplomacy,
-                    &nations,
-                    &statuses,
-                    &trade_policies
-                )
-            )
-            .is_some()
+    let mut countries = world.query::<(&NationId, &CountryStatus, &TradePolicies)>();
+    let partner = favorite_trade_partner(
+        MinorNationId::new(7),
+        world.resource(),
+        world.resource(),
+        Some(*world.nation::<CountryStatus>(nation(7))),
+        countries.iter(world),
     );
+    assert!(partner.is_some_and(|id| id != major(1) && id != major(2)));
 }
 
 #[test]
@@ -777,7 +488,7 @@ fn grant_to_a_peer_transfers_treasury_and_raises_embassy_standing() {
     let target_treasury = world.nation::<Treasury>(major(1)).0;
     let standing = world.resource::<DiplomacyState>().standings[source.nation()][target];
 
-    run_diplomacy(world);
+    world.run_schedule(crate::RetailStep::Diplomacy);
     assert_eq!(
         diplomacy_phase_result(world.resource(), world.resource()),
         DiplomacyPhaseResult::Resolved
@@ -823,7 +534,7 @@ fn consulate_policy_sets_symmetric_mission_level_and_news() {
         .diplomacy_policy_by_nation[target] = Some(DiplomacyPolicy::BuildConsulate);
 
     let state = &mut state.start();
-    run_diplomacy(state);
+    state.run_schedule(crate::RetailStep::Diplomacy);
     assert_eq!(
         diplomacy_phase_result(state.resource(), state.resource()),
         DiplomacyPhaseResult::Resolved
@@ -873,7 +584,7 @@ fn minor_non_aggression_pact_is_accepted_immediately() {
     let standing = state.diplomacy.standings[source.nation()][target];
 
     let state = &mut state.start();
-    run_diplomacy(state);
+    state.run_schedule(crate::RetailStep::Diplomacy);
     assert_eq!(
         diplomacy_phase_result(state.resource(), state.resource()),
         DiplomacyPhaseResult::Resolved
@@ -907,7 +618,7 @@ fn loaded_proposal_queue_keeps_its_full_cursor_until_the_next_letter() {
     };
     state.pending.nations[player].proposals = vec![proposal; 257];
     let state = &mut state.start();
-    run_diplomacy(state);
+    state.run_schedule(crate::RetailStep::Diplomacy);
     for index in 0..257 {
         assert_eq!(
             *state.resource::<TurnContinuation>(),
@@ -950,7 +661,7 @@ fn cooldown_rejects_human_letters_before_policy_matching_but_ai_still_replies() 
     }
 
     let world = &mut state.start();
-    *world.resource_mut::<TurnContinuation>() = reply_to_diplomacy_offers_from(0, 0, world);
+    world.run_schedule(RetailStep::Diplomacy);
 
     assert_eq!(
         diplomacy_phase_result(world.resource(), world.resource()),
@@ -982,7 +693,7 @@ fn human_offer_stops_for_a_reply_and_accepting_forms_the_alliance() {
         .diplomacy_policy_by_nation[nation(0)] = Some(DiplomacyPolicy::Alliance);
 
     let state = &mut state.start();
-    run_diplomacy(state);
+    state.run_schedule(crate::RetailStep::Diplomacy);
     let prompt = match diplomacy_phase_result(state.resource(), state.resource()) {
         DiplomacyPhaseResult::Offer(prompt) => prompt,
         other => panic!("expected an offer prompt, got {other:?}"),
@@ -1018,7 +729,7 @@ fn declare_war_processes_one_transition_and_posts_declare_war_news() {
         .diplomacy_policy_by_nation[target] = Some(DiplomacyPolicy::DeclareWar);
 
     let state = &mut state.start();
-    run_diplomacy(state);
+    state.run_schedule(crate::RetailStep::Diplomacy);
     assert_eq!(
         diplomacy_phase_result(state.resource(), state.resource()),
         DiplomacyPhaseResult::Resolved
@@ -1093,7 +804,7 @@ fn accepted_join_empire_makes_the_subject_a_colony() {
         .diplomacy_policy_by_nation[target] = Some(DiplomacyPolicy::JoinEmpire);
 
     let state = &mut state.start();
-    run_diplomacy(state);
+    state.run_schedule(crate::RetailStep::Diplomacy);
     assert_eq!(
         diplomacy_phase_result(state.resource(), state.resource()),
         DiplomacyPhaseResult::Resolved
@@ -1140,7 +851,7 @@ fn accepted_great_power_join_empire_is_a_colony_not_a_protectorate() {
         .diplomacy_policy_by_nation[nation(0)] = Some(DiplomacyPolicy::JoinEmpire);
 
     let state = &mut state.start();
-    run_diplomacy(state);
+    state.run_schedule(crate::RetailStep::Diplomacy);
     let prompt = match diplomacy_phase_result(state.resource(), state.resource()) {
         DiplomacyPhaseResult::Offer(prompt) => prompt,
         other => panic!("expected an offer prompt, got {other:?}"),
@@ -1175,6 +886,59 @@ fn accepted_great_power_join_empire_is_a_colony_not_a_protectorate() {
 }
 
 #[test]
+fn restored_war_asks_defenders_then_attackers_and_leaves_new_wars_queued() {
+    let mut game = game_state();
+    let (attacker, defender) = (nation(0), nation(1));
+    for (ally, side) in [(nation(2), defender), (nation(3), attacker)] {
+        game.diplomacy.relationships[side][ally] = DiplomaticRelationship::Alliance;
+        game.diplomacy.relationships[ally][side] = DiplomaticRelationship::Alliance;
+    }
+    game.pending.war_transitions.push(WarTransition {
+        first: attacker,
+        second: defender,
+    });
+    let mut world = game.start();
+    world.run_schedule(RetailStep::Diplomacy);
+    let TurnContinuation::DiplomacyWarJoin(prompt) = *world.resource::<TurnContinuation>() else {
+        panic!("defender's ally")
+    };
+    assert_eq!(
+        (prompt.nation, prompt.kind),
+        (major(2), DiplomacyWarJoinKind::JoinTargetAlly)
+    );
+    let mut world = GameSnapshot::capture(&world).start();
+    answer_diplomacy(true, &mut world);
+    let TurnContinuation::DiplomacyWarJoin(prompt) = *world.resource::<TurnContinuation>() else {
+        panic!("attacker's ally")
+    };
+    assert_eq!(
+        (prompt.nation, prompt.kind),
+        (major(3), DiplomacyWarJoinKind::JoinSourceAlly)
+    );
+    let mut world = GameSnapshot::capture(&world).start();
+    answer_diplomacy(false, &mut world);
+    assert_eq!(
+        *world.resource::<TurnContinuation>(),
+        TurnContinuation::None
+    );
+    let pending = world.resource::<PendingWorkState>();
+    assert_eq!(
+        pending.war_transitions,
+        [WarTransition {
+            first: nation(2),
+            second: attacker
+        }]
+    );
+    assert_eq!(pending.nations[major(1)].turn_events.len(), 1);
+    let relations = &world.resource::<DiplomacyState>().relationships;
+    assert_eq!(relations[nation(2)][attacker], DiplomaticRelationship::War);
+    assert_eq!(
+        relations[nation(3)][attacker],
+        DiplomaticRelationship::Peace
+    );
+}
+
+#[test]
 fn war_penalty_adjusts_independent_third_parties() {
     let mut state = game_state();
     state.diplomacy.standings[nation(0)][nation(1)] = 0x5a;
@@ -1188,7 +952,7 @@ fn war_penalty_adjusts_independent_third_parties() {
         .diplomacy_policy_by_nation[nation(1)] = Some(DiplomacyPolicy::DeclareWar);
 
     let state = &mut state.start();
-    run_diplomacy(state);
+    state.run_schedule(crate::RetailStep::Diplomacy);
     assert_eq!(
         diplomacy_phase_result(state.resource(), state.resource()),
         DiplomacyPhaseResult::Resolved
@@ -1217,7 +981,7 @@ fn declaring_war_on_an_independent_minor_stops_for_the_favorite_human() {
         .diplomacy_policy_by_nation[nation(7)] = Some(DiplomacyPolicy::DeclareWar);
 
     let state = &mut state.start();
-    run_diplomacy(state);
+    state.run_schedule(crate::RetailStep::Diplomacy);
     let prompt = match diplomacy_phase_result(state.resource(), state.resource()) {
         DiplomacyPhaseResult::WarJoin(prompt) => prompt,
         other => panic!("expected a war-join prompt, got {other:?}"),
@@ -1249,6 +1013,41 @@ fn declaring_war_on_an_independent_minor_stops_for_the_favorite_human() {
 }
 
 #[test]
+fn lower_slots_respond_to_subsidies_posted_by_higher_slots() {
+    let mut state = game_state();
+    state.turn.economic_turn = 4;
+    let minor = nation(7);
+    state
+        .nations
+        .minors
+        .insert(MinorNationId::new(7), independent_minor(7));
+    for power in MajorNationId::all() {
+        let id = power.nation();
+        let standing = match power.get() {
+            0 => 101,
+            1 => 100,
+            _ => 0,
+        };
+        state.diplomacy.standings[id][minor] = standing;
+        state.diplomacy.standings[minor][id] = standing;
+        state.diplomacy.mission_levels[id][minor] = DiplomaticMissionLevel::None;
+        if standing != 0 {
+            let country = state.nations.major_mut(power);
+            country.auto = Some(AutoGreatPowerState::default());
+            country.economy.ledger.item_potentials[ResourceKind::Clothing] = 1;
+            country.common.trade_policy_by_nation.0[minor] = TradePolicyScore::NEUTRAL;
+        }
+    }
+
+    let mut world = state.start();
+    world.run_schedule(RetailStep::Diplomacy);
+    // Slot 0 was the favorite until slot 1 cut its rate.
+    for id in [major(1), major(0)] {
+        assert_eq!(world.nation::<TradePolicies>(id).0[minor].get(), 95);
+    }
+}
+
+#[test]
 fn ai_development_grants_wrap_before_checking_for_an_embassy() {
     for level in [
         DiplomaticMissionLevel::Embassy,
@@ -1269,7 +1068,7 @@ fn ai_development_grants_wrap_before_checking_for_an_embassy() {
         state.diplomacy.standings[source.nation()][target] = 100;
 
         let world = &mut state.start();
-        do_development_grants(source, world);
+        world.run_schedule(RetailStep::Diplomacy);
 
         assert_eq!(world.nation::<DevelopmentGrants>(source).0[target], -25_536);
         assert_eq!(
@@ -1292,7 +1091,7 @@ fn ai_posts_a_non_aggression_pact_to_a_peaceful_embassy_minor() {
     state.diplomacy.relationships[nation(1)][nation(7)] = DiplomaticRelationship::Peace;
 
     let state = &mut state.start();
-    run_diplomacy(state);
+    state.run_schedule(crate::RetailStep::Diplomacy);
     assert_eq!(
         diplomacy_phase_result(state.resource(), state.resource()),
         DiplomacyPhaseResult::Resolved
@@ -1341,7 +1140,14 @@ fn colony_war_removes_enemy_civilians_only_in_the_colony_and_preserves_survivor_
     let mut minor = independent_minor(7);
     minor.common.owned_regions.0.push(ProvinceId::new(0));
     state.nations.minors.insert(MinorNationId::new(7), minor);
-    state.nations.common_mut(colony).unwrap().status = CountryStatus::ColonyOf(master);
+    state.diplomacy.standings[colony][master] = 255;
+    state.diplomacy.standings[master][colony] = 255;
+    state
+        .nations
+        .major_mut(major(0))
+        .economy
+        .foreign_policies
+        .diplomacy_policy_by_nation[colony] = Some(DiplomacyPolicy::JoinEmpire);
     set_province(&mut state, ProvinceId::new(0), colony, &[], &[20]);
     state.diplomacy.relationships[master][enemy] = DiplomaticRelationship::War;
     let world = &mut state.start();
@@ -1363,7 +1169,7 @@ fn colony_war_removes_enemy_civilians_only_in_the_colony_and_preserves_survivor_
         );
     }
 
-    declare_war_for_colonies(master, enemy, world);
+    world.run_schedule(RetailStep::Diplomacy);
 
     assert!(at_war(colony, enemy, world.resource()));
     assert!(
@@ -1403,7 +1209,7 @@ fn colony_annex_clears_boycotted_companies_and_deports_civilians() {
         .nation_mut::<ForeignPolicies>(source)
         .diplomacy_policy_by_nation[target] = Some(DiplomacyPolicy::JoinEmpire);
 
-    run_diplomacy(world);
+    world.run_schedule(crate::RetailStep::Diplomacy);
     assert_eq!(
         diplomacy_phase_result(world.resource(), world.resource()),
         DiplomacyPhaseResult::Resolved
@@ -1470,7 +1276,7 @@ fn declaring_war_marks_the_target_first_port_zone_as_a_candidate() {
         .diplomacy_policy_by_nation[nation(7)] = Some(DiplomacyPolicy::DeclareWar);
 
     let state = &mut state.start();
-    run_diplomacy(state);
+    state.run_schedule(crate::RetailStep::Diplomacy);
     assert_eq!(
         diplomacy_phase_result(state.resource(), state.resource()),
         DiplomacyPhaseResult::Resolved
@@ -1515,7 +1321,7 @@ fn peace_offer_from_human_to_ai(fleet_owner: NationId) -> GameSnapshot {
 #[test]
 fn ai_accepts_peace_when_the_enemy_capitol_is_safe() {
     let state = &mut peace_offer_from_human_to_ai(nation(0)).start();
-    run_diplomacy(state);
+    state.run_schedule(crate::RetailStep::Diplomacy);
     assert_eq!(
         diplomacy_phase_result(state.resource(), state.resource()),
         DiplomacyPhaseResult::Resolved
@@ -1529,7 +1335,7 @@ fn ai_accepts_peace_when_the_enemy_capitol_is_safe() {
 #[test]
 fn ai_rejects_peace_when_its_own_fleet_dominates() {
     let state = &mut peace_offer_from_human_to_ai(nation(1)).start();
-    run_diplomacy(state);
+    state.run_schedule(crate::RetailStep::Diplomacy);
     assert_eq!(
         state.resource::<DiplomacyState>().relationships[nation(1)][nation(0)],
         DiplomaticRelationship::War
@@ -1563,7 +1369,7 @@ fn ai_rejects_peace_when_the_enemy_capitol_is_threatened() {
     );
 
     let state = &mut state.start();
-    run_diplomacy(state);
+    state.run_schedule(crate::RetailStep::Diplomacy);
     assert_eq!(
         diplomacy_phase_result(state.resource(), state.resource()),
         DiplomacyPhaseResult::Resolved

@@ -19,8 +19,8 @@ use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 use imperialism_formats::{PictureId, RetailTextStylePreset, SoundId};
 use imperialism_model::{
-    CouncilStage, CountryName, CountryStatus, DiplomacyState, MajorNationId, MapMgr,
-    NationEntities, OverlayAnchor, ProvinceEntities, TurnContinuation, TurnState,
+    CouncilStage, DiplomacyState, MajorNationId, MapMgr, NationEntities, ProvinceEntities,
+    ProvinceId, TurnContinuation, TurnState,
 };
 use imperialism_simulation::{
     CouncilDecision, ProvinceOwners, TurnAnswer, council_stage, council_vote_counts,
@@ -30,9 +30,9 @@ pub(super) fn register(app: &mut App) {
     app.add_systems(
         OnEnter(AppState::CouncilOfGovernors),
         (
-            super::diplomacy_map::prepare_map_labels,
+            imperialism_simulation::remember_overlay_anchors,
             spawn_council,
-            bind_council,
+            council_vote_counts.pipe(bind_council),
         )
             .chain(),
     )
@@ -89,6 +89,7 @@ fn spawn_council(mut commands: Commands) {
 }
 
 fn bind_council(
+    In(counts): In<[[i16; 4]; 2]>,
     mut commands: Commands,
     scene: Single<(Entity, &generated::Diplo2016), Added<generated::Diplo2016>>,
     turn: Res<TurnState>,
@@ -97,9 +98,7 @@ fn bind_council(
     owners: ProvinceOwners,
     diplomacy: Res<DiplomacyState>,
     nations: Res<NationEntities>,
-    names: Query<&CountryName>,
-    statuses: Query<&CountryStatus>,
-    anchors: Query<&OverlayAnchor>,
+    labels: Query<super::diplomacy_map::CountryLabel>,
     continuation: Res<TurnContinuation>,
     mut assets: RetailUiAssets,
     mut audio: RetailAudioAssets,
@@ -119,12 +118,15 @@ fn bind_council(
         },
     );
 
+    let name_of = |nation: MajorNationId| {
+        nations
+            .get(nation, &labels)
+            .map(|(_, name, ..)| name.0.as_str())
+            .unwrap_or_default()
+    };
     let title = if result {
         let winner = diplomacy.last_processed_nation.expect("decided ballot");
-        let name = nations
-            .get(winner.nation(), &names)
-            .map(|name| name.0.as_str())
-            .unwrap_or_default();
+        let name = name_of(winner);
         let sound = if stage == CouncilStage::Victory {
             0x1f43
         } else {
@@ -154,25 +156,15 @@ fn bind_council(
         (!result).then_some(0),
         &turn,
         &map,
-        &provinces,
-        &owners,
+        ProvinceId::all().filter(|&id| provinces.read(id, &owners).0.is_some()),
         &diplomacy,
         &nations,
-        &names,
-        &statuses,
-        &anchors,
+        labels.iter_many(nations.in_slot_order()).matched(),
     );
-    bind_vote_counts(
-        &mut commands,
-        &mut assets,
-        scene,
-        &provinces,
-        &owners,
-        &diplomacy,
-        &nations,
-        &names,
-        &statuses,
-    );
+    let congress = diplomacy.congress;
+    let names =
+        [congress.chairman, congress.counterpart].map(|id| id.map(name_of).unwrap_or_default());
+    bind_vote_counts(&mut commands, &mut assets, scene, &diplomacy, names, counts);
     if !result {
         commands.entity(end).insert((
             InteractionDisabled,
@@ -201,14 +193,10 @@ fn bind_vote_counts(
     commands: &mut Commands,
     assets: &mut RetailUiAssets,
     scene: &generated::Diplo2016,
-    provinces: &ProvinceEntities,
-    owners: &ProvinceOwners,
     diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-    names: &Query<&CountryName>,
-    statuses: &Query<&CountryStatus>,
+    names: [&str; 2],
+    counts: [[i16; 4]; 2],
 ) {
-    let counts = council_vote_counts(provinces, owners, diplomacy, nations, statuses);
     let congress = diplomacy.congress;
     let candidates = [
         (
@@ -246,7 +234,7 @@ fn bind_vote_counts(
         candidates.into_iter().enumerate()
     {
         let candidate = candidate.expect("council requires two candidates");
-        bind_candidate(commands, assets, name, coat, candidate, nations, names);
+        bind_candidate(commands, assets, name, coat, candidate, names[column]);
         commands.entity(score).insert((
             Text::new(total.to_string()),
             TextColor(label_color),
@@ -277,14 +265,9 @@ fn bind_candidate(
     name: Entity,
     coat: Entity,
     candidate: MajorNationId,
-    nations: &NationEntities,
-    names: &Query<&CountryName>,
+    text: &str,
 ) {
     let (font, _, height, _) = assets.text_style(RetailTextStylePreset::built(14, 0));
-    let text = nations
-        .get(candidate.nation(), names)
-        .map(|name| name.0.as_str())
-        .unwrap_or_default();
     commands.entity(name).insert((
         Text::new(text),
         font,
@@ -395,7 +378,6 @@ mod tests {
     fn retail_council_reveals_votes_before_offering_the_player_victory() -> anyhow::Result<()> {
         use crate::ui::council_map::BallotFlag;
         use bevy::time::TimeUpdateStrategy;
-        use imperialism_model::ProvinceId;
 
         let mut parts = test_support::beginning_of_game_parts();
         let player = MajorNationId::from_nation(parts.turn.active_nation).unwrap();

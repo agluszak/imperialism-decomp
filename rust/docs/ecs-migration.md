@@ -327,6 +327,47 @@ carries the information needed to continue after loading.
    assignments and replace the flagship and admiral before sharing experience
    with the survivors.
 
+### Diplomacy
+
+[TSimMgr](../../decomp/src/game/ui_screens/TSimMgr.cpp#L1014) posts trade
+before diplomacy starts. A saved letter carries its recipient and proposal
+index. A saved intervention carries both parties and the next ally slot.
+Resuming rebuilds the force estimates from the live entities, consumes one
+answer and skips planning, payments and the opening music request.
+
+1. [ApplyDiplomacyInterNationStatesForTurn](../../decomp/src/game/military_ui/TDiplomacyMgr.cpp#L760)
+   visits computer players from slot 6 down to 0. Higher slots can change a
+   minor's favorite trade partner before lower slots act.
+   [The foreign minister](../../decomp/src/game/nation/TForeignMinister.cpp#L363)
+   ranks trading partners, treaty candidates and grant recipients separately.
+   Equal entries draw from the CRT stream in list order. Colony boycotts can
+   run after planning because they change colony trade with great powers,
+   while the rankings consider independent countries.
+2. [Military strength](../../decomp/src/game/nation/TGreatPower.cpp#L2415)
+   uses totals by owner and the capital's capacity. Measure units, ships and
+   directed borders once per pass. On annexation, transfer the minor's army
+   total immediately. Evaluate alliances, wars and standings at the point of
+   each decision. A peace offer also needs the other country's capital
+   defenses. Index the garrisons and fleets only when such a letter exists.
+3. Settle posted orders in ascending source and destination slots. Apply
+   each grant's notice and standing before the policy in the same cell.
+   A minor can join immediately, changing the next cell's terms. Credit all
+   treasuries before the first reply. No intervening decision spends receipts.
+   Colony transfers remove enemies before returning boycotted civilians to
+   the first free home tiles in cycle order.
+4. [ReplyToDiplomacyOffers](../../decomp/src/game/nation/TGreatPower.cpp#L1980)
+   walks recipients and their sorted letters forward. Check the player's
+   cooldown before matching policies. Renew recurring grants once at the end
+   of each recipient's queue. Any signed treaty applies before the next letter.
+5. [IssueDeclarationsOfWar](../../decomp/src/game/military_ui/TDiplomacyMgr.cpp#L966)
+   consumes only the most recent declaration. Ask the defender's allies
+   before the aggressor's allies. A minor instead appeals to its favorite
+   independent power with an embassy. New declarations change relationships
+   immediately and keep their announcements queued.
+6. [Council ratings](../../decomp/src/game/military_ui/TDiplomacyMgr.cpp#L1052)
+   use the same normalized population totals for the ballot, the newspaper
+   and the status charts. Only the ballot draws for thresholds and ties.
+
 ### Remaining work
 
 | Process | Design decision to verify against retail |

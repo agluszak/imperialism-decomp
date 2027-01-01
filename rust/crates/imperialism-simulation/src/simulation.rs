@@ -33,6 +33,7 @@ impl Plugin for SimulationPlugin {
             .add_observer(crate::military_phase::issue_orders)
             .add_observer(crate::military_phase::order_army)
             .add_observer(crate::navy_orders::execution::order_navy);
+        crate::diplomacy_phase::register(app);
         crate::technology::register(app);
         crate::territory::register(app);
         crate::civilian_phase::observe_commands(app.world_mut());
@@ -49,6 +50,7 @@ impl Plugin for SimulationPlugin {
 #[cfg(any(test, feature = "oracle"))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, bevy_ecs::schedule::ScheduleLabel)]
 pub enum RetailStep {
+    Diplomacy,
     Trade,
     Civilians,
     Military,
@@ -73,7 +75,8 @@ fn register_retail_steps(app: &mut App) {
     use RetailStep::*;
     use bevy_ecs::prelude::{Commands, IntoScheduleConfigs};
 
-    app.add_systems(Trade, crate::trade_phase::trade_phase())
+    app.add_systems(Diplomacy, crate::diplomacy_phase::diplomacy_phase())
+        .add_systems(Trade, crate::trade_phase::trade_phase())
         .add_systems(Civilians, crate::civilian_work::civilian_phase())
         .add_systems(Military, crate::military_phase::military_phase())
         .add_systems(

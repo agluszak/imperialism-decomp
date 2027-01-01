@@ -1,7 +1,7 @@
 use crate::CivilianPlaces;
 use crate::city_site::{keep_home_city, place_capital};
 use crate::civilian_work::{NameTown, activate_civilian_selection};
-use crate::diplomacy_phase::resolve_diplomacy_prompt;
+use crate::diplomacy_phase::DiplomacyAnswer;
 use crate::order_cycle::first_idle_civilian;
 use crate::trade_phase::reply_to_trade_offer;
 use crate::turn_schedule::AdvanceTurn;
@@ -136,7 +136,7 @@ pub fn answer(
         (
             Answer::Diplomacy { accept },
             Pending::DiplomacyOffer { .. } | Pending::DiplomacyWarJoin(_),
-        ) => resolve_diplomacy_prompt(accept, world),
+        ) => world.insert_resource(DiplomacyAnswer(accept)),
         (
             Answer::Trade {
                 quantity,
@@ -573,7 +573,7 @@ mod tests {
     }
 
     #[test]
-    fn answering_a_diplomacy_offer_uses_core_continuation_not_the_prompt() {
+    fn a_saved_alliance_offer_resumes_through_trade_without_reopening_diplomacy() {
         let mut state = game_state();
         seed_town_tiles(&mut state);
         pose_alliance_offer(&mut state);
@@ -598,51 +598,18 @@ mod tests {
             diplomacy_phase_result(world.resource(), world.resource()),
             DiplomacyPhaseResult::Offer(prompt)
         );
-        let stop = answer(TurnAnswer::Diplomacy { accept: true }, OPTIONS, world).unwrap();
+        let world = &mut GameSnapshot::capture(world).start();
+        assert_eq!(advance_turn(OPTIONS, world), TurnStop::DiplomacyOffer);
+        assert_eq!(world.resource::<TurnState>().music_poll_count, 1);
+        let mut stop = answer(TurnAnswer::Diplomacy { accept: true }, OPTIONS, world).unwrap();
         assert_eq!(
             diplomacy_phase_result(world.resource(), world.resource()),
             DiplomacyPhaseResult::Resolved
-        );
-        assert!(
-            matches!(
-                stop,
-                imperialism_model::TurnStop::TradeOffer | imperialism_model::TurnStop::DealBook
-            ),
-            "unexpected stop {stop:?}"
         );
         assert_eq!(
             world.resource::<DiplomacyState>().relationships[NationId::new(0)][NationId::new(1)],
             DiplomaticRelationship::Alliance
         );
-    }
-
-    #[test]
-    fn player_orders_resume_chain_reaches_deal_book() {
-        let mut state = game_state();
-        seed_town_tiles(&mut state);
-        pose_alliance_offer(&mut state);
-
-        let world = &mut state.start();
-        let imperialism_model::TurnStop::DiplomacyOffer =
-            answer(TurnAnswer::EndOrders, WITH_ALERTS, world).unwrap()
-        else {
-            panic!("expected a diplomacy offer stop");
-        };
-        let DiplomacyPhaseResult::Offer(prompt) =
-            diplomacy_phase_result(world.resource(), world.resource())
-        else {
-            panic!("expected a diplomacy offer continuation");
-        };
-        assert_eq!(
-            world.resource::<TurnState>().phase(),
-            imperialism_model::PhaseCode::TRADE
-        );
-        assert_eq!(
-            diplomacy_phase_result(world.resource(), world.resource()),
-            DiplomacyPhaseResult::Offer(prompt)
-        );
-
-        let mut stop = answer(TurnAnswer::Diplomacy { accept: true }, OPTIONS, world).unwrap();
         if let imperialism_model::TurnStop::TradeOffer = stop {
             assert_eq!(
                 world.resource::<TurnState>().phase(),

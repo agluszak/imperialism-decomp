@@ -99,12 +99,30 @@ pub(crate) fn place_civilian(
     let (_, _, _, &source, &depth) = civilians
         .get(civilian)
         .expect("only a civilian in service moves");
+    restack(civilian, source, depth, destination, civilians.iter_mut());
+}
+
+pub(crate) fn restack<'a>(
+    civilian: Entity,
+    source: CivilianLocation,
+    depth: StackDepth,
+    destination: CivilianLocation,
+    civilians: impl Iterator<
+        Item = (
+            Entity,
+            &'a CycleOrder,
+            &'a Owner,
+            Mut<'a, CivilianLocation>,
+            Mut<'a, StackDepth>,
+        ),
+    >,
+) {
     if source == destination && depth.0 == 0 {
         return;
     }
     // Moving within a tile only pushes back the peers ahead of this unit.
     // Moving between tiles also closes the gap left in the old stack.
-    for (peer, _, _, mut location, mut peer_depth) in civilians.iter_mut() {
+    for (peer, _, _, mut location, mut peer_depth) in civilians {
         if peer == civilian {
             location.set_if_neq(destination);
             peer_depth.set_if_neq(StackDepth(0));

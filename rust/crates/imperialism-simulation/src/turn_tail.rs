@@ -6,9 +6,9 @@ use crate::army::disband;
 use crate::battle_report::battle_reports_pending;
 use crate::city_transport_phase::liquidate_stock_to_cover_deficit;
 use crate::civilians::{civilians_of, dismiss_civilian};
-use crate::diplomacy_phase::event_eligible;
-use crate::diplomacy_phase::relationships::set_nation_pair_relationship;
+use crate::diplomacy_phase::{Treaties, TreatyParty};
 use crate::military::{land_capitol_threatened, navy_capitol_threatened};
+use crate::military_phase::nation_is_eligible_for_optional_phase as event_eligible;
 use crate::navy_orders::execution::update_naval_occupants;
 use crate::*;
 use bevy_ecs::prelude::*;
@@ -179,7 +179,10 @@ pub fn diplomacy_offer_gate(
     battle_reports: Res<BattleReports>,
 ) -> bool {
     battle_reports_pending(&battle_reports)
-        && event_eligible(turn.active_nation, &nations, &statuses)
+        && event_eligible(
+            turn.active_nation,
+            nations.get(turn.active_nation, &statuses),
+        )
 }
 
 #[derive(Event)]
@@ -211,11 +214,14 @@ fn check_survivors(
     statuses: Query<&CountryStatus>,
     mut continuation: ResMut<TurnContinuation>,
 ) {
-    if !event_eligible(turn.active_nation, &nations, &statuses) {
+    if !event_eligible(
+        turn.active_nation,
+        nations.get(turn.active_nation, &statuses),
+    ) {
         *continuation = TurnContinuation::PlayerEliminated;
     } else if nations
         .majors()
-        .filter(|major| event_eligible(major.nation(), &nations, &statuses))
+        .filter(|major| event_eligible(major.nation(), nations.get(major.nation(), &statuses)))
         .count()
         == 1
     {
@@ -271,7 +277,7 @@ pub fn return_to_map(
     turn.phase = PhaseCode::STRATEGIC_MAP;
     news.rewards.clear();
     for nation in nations.majors() {
-        if event_eligible(nation.nation(), &nations, &statuses) {
+        if event_eligible(nation.nation(), nations.get(nation.nation(), &statuses)) {
             let work = &mut pending.nations[nation];
             work.turn_events.clear();
             work.turn_start_events.clear();
@@ -367,44 +373,28 @@ fn commodity_record_below_step(city: &CityEconomyReadOnlyItem<'_, '_>) -> bool {
 pub(crate) fn notify_nation_eliminated(
     event: On<NationEliminated>,
     turn: Res<TurnState>,
-    nations: Res<NationEntities>,
     mut diplomacy: ResMut<DiplomacyState>,
-    statuses: Query<&CountryStatus>,
-    mut trade: Query<&mut TradePolicies>,
-    mut peers: Query<(&mut ForeignPolicies, Has<AutoGreatPowerState>)>,
-    mut rivals: Query<&mut Rivals>,
-    consortiums: Query<&Consortium>,
     mut pending: ResMut<PendingWorkState>,
+    mut countries: Query<TreatyParty>,
+    mut powers: Query<(&NationId, &mut ForeignPolicies)>,
 ) -> Option<MajorNationId> {
     let target = event.event().0;
-    for peer in nations.majors() {
-        if peer.nation() == target || !event_eligible(peer.nation(), &nations, &statuses) {
+    let mut treaties = Treaties::new(
+        turn.economic_turn,
+        &mut diplomacy,
+        &mut pending,
+        countries.iter_mut(),
+    );
+    for (&id, mut foreign) in powers.iter_mut().sort_unstable::<&NationId>() {
+        if id == target || !treaties.eligible(id) {
             continue;
         }
-        let entity = nations.nation(peer).unwrap();
-        let (mut foreign, auto) = peers.get_mut(entity).unwrap();
-        trade.get_mut(entity).unwrap().0[target] = TradePolicyScore::NEUTRAL;
-        // Cancel the reservation without refunding the last grant.
+        treaties[id].trade.0[target] = TradePolicyScore::NEUTRAL;
         foreign.cancel_pending_grant(target);
         foreign.diplomacy_policy_by_nation[target] = None;
-        set_nation_pair_relationship(
-            peer.nation(),
-            target,
-            DiplomaticRelationship::Peace,
-            true,
-            &turn,
-            &mut diplomacy,
-            &nations,
-            &statuses,
-            &mut trade,
-            &mut rivals,
-            &consortiums,
-            &mut pending,
-        );
-        // StopBeingEnemiesWith clears the rival even for pairs already at
-        // peace. An empty country has no holdings to unmark at sea.
-        if auto {
-            rivals.get_mut(entity).unwrap().0[target] = 0;
+        treaties.sign(id, target, DiplomaticRelationship::Peace, false);
+        if treaties[id].auto.is_some() {
+            treaties[id].rivals.as_mut().unwrap().0[target] = 0;
         }
     }
     MajorNationId::from_nation(target)
@@ -468,100 +458,16 @@ mod tests {
     use super::*;
     use crate::army::raise_unit;
     use crate::civilians::hire_civilian;
-    use crate::diplomacy::toggle_player_diplomacy_policy;
     use crate::diplomacy_phase::diplomacy_phase_result;
     use crate::test_support::{
         OPTIONS, WITHOUT_MUSIC, civilian_records, game_state, mission_records, nation_records,
-        run_diplomacy, unit_records,
+        unit_records,
     };
+    use crate::test_support::{diplomacy_order, preview_order, set_diplomacy_grant};
     use bevy_ecs::system::RunSystemOnce;
     use imperialism_model::MilitaryOrderRecord;
 
     use crate::turn_flow::{advance_turn, answer};
-
-    fn player_diplomacy_map_action_is_valid(
-        source: MajorNationId,
-        target: NationId,
-        action: DiplomacyMapAction,
-        world: &mut World,
-    ) -> bool {
-        world
-            .run_system_once(
-                move |turn: Res<TurnState>,
-                      diplomacy: Res<DiplomacyState>,
-                      nations: Res<NationEntities>,
-                      statuses: Query<&CountryStatus>,
-                      treasuries: Query<&Treasury>,
-                      foreign_policies: Query<&ForeignPolicies>,
-                      credits: Query<&Credit>| {
-                    crate::player_diplomacy_map_action_is_valid(
-                        source,
-                        target,
-                        action,
-                        &turn,
-                        &diplomacy,
-                        &nations,
-                        &statuses,
-                        &treasuries,
-                        &foreign_policies,
-                        &credits,
-                    )
-                },
-            )
-            .unwrap()
-    }
-
-    fn toggle_player_colony_boycott(
-        source: MajorNationId,
-        target: NationId,
-        world: &mut World,
-    ) -> Result<(), PlayerDiplomacyRefusal> {
-        world
-            .run_system_once(
-                move |nations: Res<NationEntities>,
-                      statuses: Query<&CountryStatus>,
-                      mut trade_policies: Query<&mut TradePolicies>,
-                      eligible: Query<&DiplomacyEligible>,
-                      mut boycotts: Query<&mut ColonyBoycotts>| {
-                    crate::toggle_player_colony_boycott(
-                        source,
-                        target,
-                        &nations,
-                        &statuses,
-                        &mut trade_policies,
-                        &eligible,
-                        &mut boycotts,
-                    )
-                },
-            )
-            .unwrap()
-    }
-
-    fn set_diplomacy_grant(
-        nation: MajorNationId,
-        target: NationId,
-        grant: Option<DiplomacyGrant>,
-        world: &mut World,
-    ) -> bool {
-        world
-            .run_system_once(
-                move |nations: Res<NationEntities>,
-                      mut treasuries: Query<&mut Treasury>,
-                      mut foreign_policies: Query<&mut ForeignPolicies>,
-                      credits: Query<&Credit>| {
-                    crate::trade::set_diplomacy_grant(
-                        nation,
-                        target,
-                        grant,
-                        &nations,
-                        &mut treasuries,
-                        &mut foreign_policies,
-                        &credits,
-                    )
-                },
-            )
-            .unwrap()
-    }
 
     fn keep_all_majors_alive(state: &mut GameSnapshot) {
         for nation in MajorNationId::all() {
@@ -937,7 +843,7 @@ mod tests {
             ));
         }
         // The first payment has settled and the next payment is already reserved.
-        run_diplomacy(state);
+        state.run_schedule(crate::RetailStep::Diplomacy);
         assert_eq!(
             diplomacy_phase_result(state.resource(), state.resource()),
             DiplomacyPhaseResult::Resolved
@@ -964,7 +870,7 @@ mod tests {
             3_000
         );
 
-        run_diplomacy(state);
+        state.run_schedule(crate::RetailStep::Diplomacy);
         assert_eq!(
             diplomacy_phase_result(state.resource(), state.resource()),
             DiplomacyPhaseResult::Resolved
@@ -1020,27 +926,27 @@ mod tests {
             *world.resource::<TurnContinuation>(),
             TurnContinuation::None
         );
-        assert!(!player_diplomacy_map_action_is_valid(
-            player,
+        assert!(!preview_order(
+            world,
             eliminated,
-            DiplomacyMapAction::InspectNation,
-            world
+            DiplomacyMapAction::InspectNation
         ));
         let rejected = Err(PlayerDiplomacyRefusal::Rejected(
             PlayerDiplomacyRejection::TargetIsNotIndependent,
         ));
         assert_eq!(
-            toggle_player_diplomacy_policy(
-                player,
+            diplomacy_order(
+                world,
                 eliminated,
-                DiplomacyPolicy::DeclareWar,
-                false,
-                world
+                DiplomacyRequest::Policy {
+                    policy: DiplomacyPolicy::DeclareWar,
+                    confirmed: false
+                }
             ),
             rejected
         );
         assert_eq!(
-            toggle_player_colony_boycott(player, eliminated, world),
+            diplomacy_order(world, eliminated, DiplomacyRequest::ColonyBoycott),
             rejected
         );
     }
@@ -1149,7 +1055,10 @@ mod tests {
                 !world
                     .run_system_once(
                         move |nations: Res<NationEntities>, statuses: Query<&CountryStatus>| {
-                            event_eligible(eliminated.nation(), &nations, &statuses)
+                            event_eligible(
+                                eliminated.nation(),
+                                nations.get(eliminated.nation(), &statuses),
+                            )
                         }
                     )
                     .unwrap()

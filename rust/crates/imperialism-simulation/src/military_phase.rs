@@ -2,7 +2,7 @@
 
 use crate::advisory_missions::{PlanMissions, relative_forces};
 use crate::army::raise_unit;
-use crate::diplomacy_phase::planner::post_policy;
+use crate::diplomacy_phase::DeclareWar;
 use crate::diplomacy_phase::war_stamp_stale;
 use crate::military::{
     PROVINCE_UNIT_ORDER_WEIGHT, accumulate_unit_priority, charge_maintenance, military_arms,
@@ -177,7 +177,7 @@ pub(crate) fn order_army(
                 if war_stamp_stale(nation, owner, &turn, &diplomacy) {
                     attack_target = Some(target);
                 } else if !at_war(nation, owner, &diplomacy) {
-                    commands.queue(declare_war(nation, owner));
+                    commands.trigger(DeclareWar(nation, owner));
                 }
             }
             present
@@ -194,33 +194,15 @@ pub(crate) fn order_army(
     }
 }
 
-pub(crate) fn declare_war(nation: NationId, target: NationId) -> impl Command {
-    move |world: &mut World| {
-        if let Some(major) = MajorNationId::from_nation(nation)
-            && world
-                .nation::<ForeignPolicies>(major)
-                .diplomacy_policy_by_nation[target]
-                != Some(DiplomacyPolicy::DeclareWar)
-        {
-            post_policy(major, target, DiplomacyPolicy::DeclareWar, world);
-        }
-    }
-}
-
 /// Retail optional screens require a present nation. Only great-power
 /// protectorates are excluded; the same status on a minor is allowed.
 pub fn nation_is_eligible_for_optional_phase(
     nation: NationId,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
+    status: Option<&CountryStatus>,
 ) -> bool {
-    if !nations.contains(nation) {
-        return false;
-    }
-    if MajorNationId::from_nation(nation).is_none() {
-        return true;
-    }
-    eligible_great_power(nations.read(nation, statuses))
+    status.is_some_and(|status| {
+        MajorNationId::from_nation(nation).is_none() || eligible_great_power(status)
+    })
 }
 
 pub(crate) fn eligible_great_power(status: &CountryStatus) -> bool {

@@ -2,10 +2,7 @@
 //! the active great power, and the rules decide whether it takes effect.
 
 use crate::civilian_phase::count_resource_yields;
-use crate::diplomacy::{
-    PlayerDiplomacyRefusal, apply_player_trade_policy, toggle_player_colony_boycott,
-    toggle_player_diplomacy_grant, toggle_player_diplomacy_policy,
-};
+use crate::diplomacy::{PlayerDiplomacyRefusal, break_alliance, order_diplomacy};
 use crate::trade::trade_commodity_unlocked;
 use crate::turn_advice::visit_management_screen;
 use crate::*;
@@ -122,6 +119,7 @@ pub(crate) fn observe_commands(world: &mut World) {
     world.add_observer(open_transport_board.pipe(count_resource_yields).map(drop));
     world.add_observer(step_transport);
     world.add_observer(order_diplomacy);
+    world.add_observer(break_alliance);
     world.add_observer(visit_screen);
 }
 
@@ -301,92 +299,6 @@ fn step_transport(
     {
         commands.trigger(TransportStepped);
     }
-}
-
-/// A treaty can reach the whole game: a declaration of war sends units home.
-fn order_diplomacy(command: On<OrderDiplomacy>, mut commands: Commands) {
-    let order = *command;
-    commands.queue(move |world: &mut World| {
-        let source = world.resource::<TurnState>().active_major_nation();
-        let target = order.target;
-        let result = match order.request {
-            DiplomacyRequest::Policy { policy, confirmed } => {
-                toggle_player_diplomacy_policy(source, target, policy, confirmed, world)
-            }
-            DiplomacyRequest::Grant(grant) => world.access(
-                |turn: Res<TurnState>,
-                 diplomacy: Res<DiplomacyState>,
-                 nations: Res<NationEntities>,
-                 statuses: Query<&CountryStatus>,
-                 mut treasuries: Query<&mut Treasury>,
-                 eligible: Query<&DiplomacyEligible>,
-                 mut foreign_policies: Query<&mut ForeignPolicies>,
-                 credits: Query<&Credit>| {
-                    toggle_player_diplomacy_grant(
-                        source,
-                        target,
-                        grant,
-                        &turn,
-                        &diplomacy,
-                        &nations,
-                        &statuses,
-                        &mut treasuries,
-                        &eligible,
-                        &mut foreign_policies,
-                        &credits,
-                    )
-                },
-            ),
-            DiplomacyRequest::ColonyBoycott => world.access(
-                |nations: Res<NationEntities>,
-                 statuses: Query<&CountryStatus>,
-                 mut trade_policies: Query<&mut TradePolicies>,
-                 eligible: Query<&DiplomacyEligible>,
-                 mut boycotts: Query<&mut ColonyBoycotts>| {
-                    toggle_player_colony_boycott(
-                        source,
-                        target,
-                        &nations,
-                        &statuses,
-                        &mut trade_policies,
-                        &eligible,
-                        &mut boycotts,
-                    )
-                },
-            ),
-            DiplomacyRequest::Trade {
-                score,
-                seek_favorite,
-            } => world.access(
-                |turn: Res<TurnState>,
-                 diplomacy: Res<DiplomacyState>,
-                 nations: Res<NationEntities>,
-                 statuses: Query<&CountryStatus>,
-                 mut treasuries: Query<&mut Treasury>,
-                 mut trade_policies: Query<&mut TradePolicies>,
-                 eligible: Query<&DiplomacyEligible>,
-                 mut foreign_policies: Query<&mut ForeignPolicies>,
-                 credits: Query<&Credit>| {
-                    apply_player_trade_policy(
-                        source,
-                        target,
-                        score,
-                        seek_favorite,
-                        &turn,
-                        &diplomacy,
-                        &nations,
-                        &statuses,
-                        &mut treasuries,
-                        &mut trade_policies,
-                        &eligible,
-                        &mut foreign_policies,
-                        &credits,
-                    )
-                },
-            ),
-        };
-        world.trigger(DiplomacyOrdered { order, result });
-    });
 }
 
 fn visit_screen(

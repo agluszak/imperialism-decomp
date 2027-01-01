@@ -1,444 +1,216 @@
+//! Annexation changes treaty terms before the next proposal. Physical
+//! transfers and civilian returns run in that same order at the phase barrier.
 use super::*;
-use crate::civilians::{civilian_roster, dismiss_civilian, move_civilian_to};
-use crate::diplomacy_phase::relationships::{reset_mission_row, set_relationships_to_match};
 use crate::recruitment::find_reachable_recruit_spawn_tile;
-use crate::trade::set_diplomacy_grant;
-use imperialism_model::{
-    AutoGreatPowerState, ColonyBoycotts, Consortium, CountryStatus, Credit, DiplomacyPolicy,
-    DiplomacyState, DiplomaticMissionLevel, DiplomaticRelationship, ForeignPolicies, Holdings,
-    HomeTile, InterNationNewsKind, MajorNationId, MajorNationTable, MapMgr, MinorNationId,
-    NationEntities, NationId, PendingActionKind, PendingActionStatus, PendingActions,
-    PendingWorkState, Rivals, StandingCivilians, TileId, TradePolicies, TradePolicyScore, Treasury,
-    TurnState, at_war,
-};
 use indexmap::IndexSet;
 
-pub(super) fn change_master(subject: NationId, master: NationId, world: &mut World) {
-    world.access(
-        |turn: Res<TurnState>,
-         mut diplomacy: ResMut<DiplomacyState>,
-         mut pending_state: ResMut<PendingWorkState>,
-         nations: Res<NationEntities>,
-         mut statuses: Query<&mut CountryStatus>,
-         mut trade_policies: Query<&mut TradePolicies>,
-         mut rivals: Query<&mut Rivals>,
-         consortiums: Query<&Consortium>| {
-            set_nation_pair_relationship(
-                subject,
-                master,
-                DiplomaticRelationship::JoinedEmpire,
-                true,
-                &turn,
-                &mut diplomacy,
-                &nations,
-                &statuses.as_readonly(),
-                &mut trade_policies,
-                &mut rivals,
-                &consortiums,
-                &mut pending_state,
-            );
-            *nations.write(subject, &mut statuses) = CountryStatus::ColonyOf(master);
-            set_one_trade(
-                subject,
-                master,
-                TradePolicyScore::NEUTRAL,
-                &nations,
-                &mut trade_policies,
-            );
-            for other in NationId::all() {
-                if !event_eligible(other, &nations, &statuses.as_readonly())
-                    || other == subject
-                    || other == master
+#[derive(Event)]
+pub(super) struct JoinedEmpire {
+    subject: NationId,
+    master: NationId,
+}
+
+#[derive(Event)]
+pub(super) struct Expulsion {
+    colony: NationId,
+    enemies: MajorNationTable<bool>,
+    deport: MajorNationTable<bool>,
+}
+
+impl Treaties<'_, '_> {
+    pub(super) fn join_empire(
+        &mut self,
+        subject: NationId,
+        master: NationId,
+        forces: &mut MilitaryBalance,
+        commands: &mut Commands,
+    ) {
+        self.sign(subject, master, DiplomaticRelationship::JoinedEmpire, false);
+        *self[subject].status = CountryStatus::ColonyOf(master);
+        self[subject].trade.0[master] = TradePolicyScore::NEUTRAL;
+        for other in NationId::all() {
+            if other != subject && other != master && self.eligible(other) {
+                let trade = self[other].trade.0[master];
+                self[other].trade.0[subject] = trade;
+            }
+            set_mission_level(subject, other, DiplomaticMissionLevel::None, self.state);
+        }
+        set_mission_level(subject, master, DiplomaticMissionLevel::Embassy, self.state);
+        forces.annex(subject, master);
+        commands.trigger(JoinedEmpire { subject, master });
+    }
+
+    pub(super) fn annex(
+        &mut self,
+        subject: NationId,
+        office: &mut ForeignOfficeItem,
+        map: &mut MapMgr,
+        rng: &mut SimulationRng,
+        forces: &mut MilitaryBalance,
+        commands: &mut Commands,
+    ) {
+        let master = *office.id;
+        self.join_empire(subject, master, forces, commands);
+        if MajorNationId::from_nation(subject).is_some() {
+            return;
+        }
+
+        self[master].trade.0[subject] = TradePolicyScore::NEUTRAL;
+        office.account.set_grant(subject, None);
+        let enemies = NationTable::from_fn(|id| at_war(master, id, self.state));
+        for enemy in NationId::all().filter(|&id| enemies[id]) {
+            for colony in MinorNationId::all().map(MinorNationId::nation) {
+                if !self.is_colony(colony, master) || at_war(colony, enemy, self.state) {
+                    continue;
+                }
+                self.sign(colony, enemy, DiplomaticRelationship::War, false);
+                if let Some(major) = MajorNationId::from_nation(enemy)
+                    && self.eligible(enemy)
+                    && self[enemy].auto.is_some()
                 {
-                    continue;
+                    self.notice(major, colony, DiplomacyPolicy::DeclareWar.retail(), rng);
                 }
-                let policy = nations
-                    .get(other, &trade_policies)
-                    .map(|common| common.0[master])
-                    .unwrap_or(TradePolicyScore::NEUTRAL);
-                set_one_trade(other, subject, policy, &nations, &mut trade_policies);
-            }
-            reset_mission_row(subject, &mut diplomacy);
-            if matches!(
-                status_of(subject, &nations, &statuses.as_readonly()),
-                CountryStatus::ColonyOf(_)
-            ) {
-                set_mission_level(
-                    subject,
-                    master,
-                    DiplomaticMissionLevel::Embassy,
-                    &mut diplomacy,
-                );
-            }
-        },
-    );
-
-    if MajorNationId::from_nation(subject).is_none() {
-        reset_master_diplomacy_for_colony(master, subject, world);
-        world.access(
-            |mut diplomacy: ResMut<DiplomacyState>,
-             mut units: Armies,
-             nations: Res<NationEntities>,
-             mut trade_policies: Query<&mut TradePolicies>,
-             boycotts: Query<&ColonyBoycotts>| {
-                for (_, mut owner, ..) in &mut units {
-                    if owner.0 == subject {
-                        owner.0 = master;
-                    }
-                }
-                set_boycott_policies_to_match(
-                    subject,
-                    master,
-                    &diplomacy,
-                    &nations,
-                    &mut trade_policies,
-                    &boycotts,
-                );
-                set_relationships_to_match(subject, master, &mut diplomacy);
-            },
-        );
-        let tiles = world.access(
-            |map: Res<MapMgr>, nations: Res<NationEntities>, holdings: Query<&Holdings>| {
-                colony_tiles(subject, &map, &nations, &holdings)
-            },
-        );
-        world.access(
-            |diplomacy: Res<DiplomacyState>,
-             mut civilians: CivilianPlaces,
-             mut commands: Commands,
-             nations: Res<NationEntities>,
-             statuses: Query<&CountryStatus>| {
-                kill_enemy_civilians(
-                    subject,
-                    &tiles,
-                    &diplomacy,
-                    &nations,
-                    &statuses,
-                    &mut civilians,
-                    &mut commands,
-                );
-            },
-        );
-        remove_boycotted_companies(subject, &tiles, world);
-        world.access(
-            |map: Res<MapMgr>,
-             mut civilians: CivilianPlaces,
-             mut commands: Commands,
-             mut pending_state: ResMut<PendingWorkState>,
-             nations: Res<NationEntities>,
-             statuses: Query<&CountryStatus>,
-             homes: Query<&HomeTile>,
-             trade_policies: Query<&TradePolicies>,
-             mut pending_actions: Query<&mut PendingActions>| {
-                deport_boycotted_civilians(
-                    subject,
-                    &tiles,
-                    &map,
-                    &nations,
-                    &statuses,
-                    &homes,
-                    &trade_policies,
-                    &mut civilians,
-                    &mut commands,
-                );
-                if let Some(major) = MajorNationId::from_nation(master) {
-                    let pending = &mut nations.write(major, &mut pending_actions).into_inner().0
-                        [PendingActionKind::ColonyMonumentMerchantCapacity];
-                    if !pending.status().has_reached(PendingActionStatus::HANDLED) {
-                        pending.queue_with_payload(i16::from(subject.get()));
-                    }
-                }
-                add_treaty_event(
-                    InterNationNewsKind::NationJoinedEmpire,
-                    master,
-                    subject,
-                    &mut pending_state,
-                );
-            },
-        );
-    }
-
-    world.access(
-        |nations: Res<NationEntities>, mut pending_actions: Query<&mut PendingActions>| {
-            if let (Some(_), Some(master_major)) = (
-                MajorNationId::from_nation(subject),
-                MajorNationId::from_nation(master),
-            ) {
-                let pending = &mut nations
-                    .write(master_major, &mut pending_actions)
-                    .into_inner()
-                    .0[PendingActionKind::AnnexedGreatPowerCapitalExpansion];
-                if !pending.status().has_reached(PendingActionStatus::HANDLED) {
-                    pending.queue_with_payload(i16::from(subject.get()));
+                if colony != subject {
+                    commands.trigger(self.expulsion(colony, master, false));
                 }
             }
-        },
-    );
-}
-
-pub(super) fn reset_master_diplomacy_for_colony(
-    master: NationId,
-    colony: NationId,
-    world: &mut World,
-) {
-    world.access(
-        |nations: Res<NationEntities>,
-         mut treasuries: Query<&mut Treasury>,
-         mut trade_policies: Query<&mut TradePolicies>,
-         mut foreign_policies: Query<&mut ForeignPolicies>,
-         credits: Query<&Credit>| {
-            set_one_trade(
-                master,
-                colony,
-                TradePolicyScore::NEUTRAL,
-                &nations,
-                &mut trade_policies,
-            );
-            if let Some(major) = MajorNationId::from_nation(master) {
-                let _ = set_diplomacy_grant(
-                    major,
-                    colony,
-                    None,
-                    &nations,
-                    &mut treasuries,
-                    &mut foreign_policies,
-                    &credits,
-                );
-            }
-        },
-    );
-    let enemies: Vec<_> = NationId::all()
-        .filter(|&other| at_war(master, other, world.resource()))
-        .collect();
-    for enemy in enemies {
-        declare_war_for_colonies(master, enemy, world);
-    }
-}
-
-pub(super) fn declare_war_for_colonies(master: NationId, enemy: NationId, world: &mut World) {
-    for minor in MinorNationId::all().map(MinorNationId::nation) {
-        if world.access(
-            |diplomacy: Res<DiplomacyState>,
-             nations: Res<NationEntities>,
-             statuses: Query<&CountryStatus>| {
-                !nations
-                    .get(minor, &statuses)
-                    .is_some_and(|common| *common == CountryStatus::ColonyOf(master))
-                    || at_war(minor, enemy, &diplomacy)
-            },
-        ) {
-            continue;
         }
-        world.access(
-            |turn: Res<TurnState>,
-             mut diplomacy: ResMut<DiplomacyState>,
-             mut pending: ResMut<PendingWorkState>,
-             nations: Res<NationEntities>,
-             statuses: Query<&CountryStatus>,
-             mut trade_policies: Query<&mut TradePolicies>,
-             mut rivals: Query<&mut Rivals>,
-             consortiums: Query<&Consortium>| {
-                set_nation_pair_relationship(
-                    minor,
-                    enemy,
-                    DiplomaticRelationship::War,
-                    false,
-                    &turn,
-                    &mut diplomacy,
-                    &nations,
-                    &statuses,
-                    &mut trade_policies,
-                    &mut rivals,
-                    &consortiums,
-                    &mut pending,
-                );
-            },
-        );
-        if let Some(target) = MajorNationId::from_nation(enemy)
-            && world.access(
-                |nations: Res<NationEntities>, statuses: Query<&CountryStatus>| {
-                    event_eligible(enemy, &nations, &statuses)
-                },
-            )
-            && world.access(
-                |nations: Res<NationEntities>, autos: Query<&AutoGreatPowerState>| {
-                    is_auto(target, &nations, &autos)
-                },
-            )
-        {
-            add_diplomacy_notice(target, minor, DiplomacyPolicy::DeclareWar.retail(), world);
-        }
-        world.access(
-            |map: Res<MapMgr>,
-             diplomacy: Res<DiplomacyState>,
-             mut civilians: CivilianPlaces,
-             mut commands: Commands,
-             nations: Res<NationEntities>,
-             statuses: Query<&CountryStatus>,
-             holdings: Query<&Holdings>| {
-                kill_enemy_civilians(
-                    minor,
-                    &colony_tiles(minor, &map, &nations, &holdings),
-                    &diplomacy,
-                    &nations,
-                    &statuses,
-                    &mut civilians,
-                    &mut commands,
-                );
-            },
-        );
-    }
-}
 
-pub(super) fn set_boycott_policies_to_match(
-    colony: NationId,
-    master: NationId,
-    diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-    trade_policies: &mut Query<&mut TradePolicies>,
-    boycotts: &Query<&ColonyBoycotts>,
-) {
-    for other in NationId::all() {
-        let war = at_war(master, other, diplomacy);
-        let flagged = MajorNationId::from_nation(master)
-            .is_some_and(|major| nations.read(major, boycotts).0[other] != 0);
-        let policy = if !war && (other == colony || !flagged) {
-            TradePolicyScore::NEUTRAL
-        } else {
-            TradePolicyScore::BOYCOTT
-        };
-        set_one_trade(colony, other, policy, nations, trade_policies);
-    }
-}
-
-fn colony_tiles(
-    colony: NationId,
-    map: &MapMgr,
-    nations: &NationEntities,
-    holdings: &Query<&Holdings>,
-) -> IndexSet<TileId> {
-    nations
-        .get(colony, holdings)
-        .into_iter()
-        .flat_map(|holdings| &holdings.0)
-        .flat_map(|&province| map.provinces[province].linked_tiles.iter().copied())
-        .collect()
-}
-
-/// The civilians of great powers on some tiles, in cycle order.
-fn civilians_in(
-    tiles: &IndexSet<TileId>,
-    civilians: &StandingCivilians,
-) -> Vec<(Entity, MajorNationId)> {
-    civilian_roster(civilians)
-        .into_iter()
-        .filter_map(|civilian| {
-            let (_, _, owner, location, _) = civilians.get(civilian).ok()?;
-            let owner = MajorNationId::from_nation(owner.0)?;
-            tiles
-                .contains(&location.tile()?)
-                .then_some((civilian, owner))
-        })
-        .collect()
-}
-
-fn kill_enemy_civilians(
-    colony: NationId,
-    tiles: &IndexSet<TileId>,
-    diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
-    civilians: &mut CivilianPlaces,
-    commands: &mut Commands,
-) {
-    let owner = owner_slot(colony, nations, statuses);
-    let enemies = MajorNationTable::from_fn(|major| {
-        let other = major.nation();
-        other != owner && nation_is_present(other, nations) && at_war(owner, other, diplomacy)
-    });
-    for (civilian, owner) in civilians_in(tiles, &civilians.as_readonly()) {
-        if enemies[owner] {
-            dismiss_civilian(civilian, civilians, commands);
-        }
-    }
-}
-
-fn deport_boycotted_civilians(
-    colony: NationId,
-    tiles: &IndexSet<TileId>,
-    map: &MapMgr,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
-    homes: &Query<&HomeTile>,
-    trade_policies: &Query<&TradePolicies>,
-    civilians: &mut CivilianPlaces,
-    commands: &mut Commands,
-) {
-    let owner = owner_slot(colony, nations, statuses);
-    let targets = MajorNationTable::from_fn(|major| {
-        let other = major.nation();
-        other != owner
-            && nation_is_present(other, nations)
-            && either_side_boycotts(colony, other, nations, trade_policies)
-    });
-    // Each return can change the next civilian's spawn tile.
-    for (civilian, major) in civilians_in(tiles, &civilians.as_readonly()) {
-        if !targets[major] {
-            continue;
-        }
-        let destination = nations.read(major, homes).0.and_then(|home| {
-            find_reachable_recruit_spawn_tile(home, false, map, &civilians.as_readonly())
-        });
-        if let Some(destination) = destination {
-            move_civilian_to(civilian, destination, civilians);
-        } else {
-            dismiss_civilian(civilian, civilians, commands);
-        }
-    }
-}
-
-fn remove_boycotted_companies(colony: NationId, tiles: &IndexSet<TileId>, world: &mut World) {
-    let notify = world.access(
-        |mut map: ResMut<MapMgr>,
-         nations: Res<NationEntities>,
-         trade_policies: Query<&TradePolicies>| {
-            let mut notify = MajorNationTable::<bool>::default();
-            let Some(policies) = nations.get(colony, &trade_policies) else {
-                return notify;
+        for other in NationId::all().filter(|&id| id != subject) {
+            let embargo = at_war(master, other, self.state) || office.boycotts.0[other] != 0;
+            self[subject].trade.0[other] = if embargo {
+                TradePolicyScore::BOYCOTT
+            } else {
+                TradePolicyScore::NEUTRAL
             };
-            for &tile in tiles {
-                let Some(owner) = map[tile].secondary_owner_nation else {
-                    continue;
-                };
-                if policies.0[owner.nation()] == TradePolicyScore::BOYCOTT {
+        }
+        relationships::copy_standings(subject, master, self.state);
+
+        // A company gets one notice regardless of how many sites it loses.
+        let mut notify = MajorNationTable::<bool>::default();
+        for &province in &self[subject].holdings.0 {
+            for &tile in &map.provinces[province].linked_tiles {
+                let site = &mut map.tiles[usize::from(tile.get())];
+                if let Some(owner) = site.secondary_owner_nation
+                    && self[subject].trade.0[owner.nation()] == TradePolicyScore::BOYCOTT
+                {
                     notify[owner] = true;
-                    map[tile].secondary_owner_nation = None;
+                    site.secondary_owner_nation = None;
                 }
             }
-            notify
-        },
-    );
-    for major in MajorNationId::all().filter(|&major| notify[major]) {
-        add_diplomacy_notice(major, colony, 0x137, world);
+        }
+        for owner in MajorNationId::all().filter(|&id| notify[id]) {
+            self.notice(owner, subject, 0x137, rng);
+            add_treaty_event(
+                InterNationNewsKind::MinorTerritoryRelationshipAffected,
+                owner.nation(),
+                subject,
+                self.pending,
+            );
+        }
+        commands.trigger(self.expulsion(subject, master, true));
         add_treaty_event(
-            InterNationNewsKind::MinorTerritoryRelationshipAffected,
-            major.nation(),
-            colony,
-            &mut world.resource_mut::<PendingWorkState>(),
+            InterNationNewsKind::NationJoinedEmpire,
+            master,
+            subject,
+            self.pending,
         );
+    }
+
+    fn expulsion(&self, colony: NationId, master: NationId, boycott: bool) -> Expulsion {
+        let mut enemies = MajorNationTable::default();
+        let mut deport = MajorNationTable::default();
+        for power in MajorNationId::all() {
+            let other = power.nation();
+            if other == master || !self.present(other) {
+                continue;
+            }
+            enemies[power] = at_war(master, other, self.state);
+            deport[power] = boycott
+                && (self[colony].trade.0[other] == TradePolicyScore::BOYCOTT
+                    || self[other].trade.0[colony] == TradePolicyScore::BOYCOTT);
+        }
+        Expulsion {
+            colony,
+            enemies,
+            deport,
+        }
     }
 }
 
-fn either_side_boycotts(
-    source: NationId,
-    target: NationId,
-    nations: &NationEntities,
-    trade_policies: &Query<&TradePolicies>,
-) -> bool {
-    nations
-        .get(source, trade_policies)
-        .is_some_and(|common| common.0[target] == TradePolicyScore::BOYCOTT)
-        || nations
-            .get(target, trade_policies)
-            .is_some_and(|common| common.0[source] == TradePolicyScore::BOYCOTT)
+pub(super) fn transfer_colony(
+    event: On<JoinedEmpire>,
+    mut units: Query<&mut Owner, With<MilitaryUnitKind>>,
+    mut powers: Query<(&NationId, &mut PendingActions)>,
+) {
+    let &JoinedEmpire { subject, master } = event.event();
+    let action = if MajorNationId::from_nation(subject).is_some() {
+        PendingActionKind::AnnexedGreatPowerCapitalExpansion
+    } else {
+        for mut owner in &mut units {
+            if owner.0 == subject {
+                owner.0 = master;
+            }
+        }
+        PendingActionKind::ColonyMonumentMerchantCapacity
+    };
+    if let Some((_, mut actions)) = powers.iter_mut().find(|(id, _)| **id == master) {
+        let pending = &mut actions.0[action];
+        if !pending.status().has_reached(PendingActionStatus::HANDLED) {
+            pending.queue_with_payload(i16::from(subject.get()));
+        }
+    }
+}
+
+pub(super) fn expel_civilians(
+    event: On<Expulsion>,
+    map: Res<MapMgr>,
+    countries: Query<(&NationId, &Holdings, &HomeTile)>,
+    mut civilians: CivilianPlaces,
+    mut commands: Commands,
+) {
+    let mut homes = NationTable::default();
+    let mut tiles = IndexSet::new();
+    for (&id, holdings, home) in &countries {
+        homes[id] = home.0;
+        if id == event.colony {
+            for &province in &holdings.0 {
+                tiles.extend(map.provinces[province].linked_tiles.iter().copied());
+            }
+        }
+    }
+    let mut removals = Vec::new();
+    for (entity, &order, owner, location, _) in &civilians {
+        if let Some(id) = MajorNationId::from_nation(owner.0)
+            && (event.enemies[id] || event.deport[id])
+            && location.tile().is_some_and(|tile| tiles.contains(&tile))
+        {
+            removals.push((!event.enemies[id], order, entity, owner.0));
+        }
+    }
+    // Remove enemies before looking for unoccupied home tiles. Each return
+    // sees the destination of every earlier return in civilian cycle order.
+    removals.sort_unstable();
+    for (return_home, _, entity, id) in removals {
+        let destination = if return_home {
+            homes[id].and_then(|home| {
+                find_reachable_recruit_spawn_tile(
+                    home,
+                    false,
+                    &map,
+                    civilians
+                        .iter()
+                        .map(|(_, _, owner, location, _)| (owner.0, location.tile())),
+                )
+            })
+        } else {
+            None
+        };
+        let (_, _, _, &from, &depth) = civilians.get(entity).unwrap();
+        let location = destination.map_or(CivilianLocation::OffMap, CivilianLocation::OnMap);
+        crate::civilians::restack(entity, from, depth, location, civilians.iter_mut());
+        if destination.is_none() {
+            commands.entity(entity).despawn();
+        }
+    }
 }

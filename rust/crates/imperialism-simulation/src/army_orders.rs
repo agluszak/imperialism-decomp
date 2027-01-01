@@ -2,8 +2,8 @@
 
 use crate::civilian_phase::has_reachable_sea_outside_beginning_turn_mask;
 use crate::combat_moves::normalized_province_owner;
-use crate::diplomacy_phase::{event_eligible, status_of};
 use crate::military::province_has_port;
+use crate::military_phase::nation_is_eligible_for_optional_phase as event_eligible;
 use crate::technology::upgrade_type;
 use crate::*;
 use bevy_ecs::prelude::*;
@@ -400,13 +400,19 @@ fn unselected_army_cursor(
     if !rec.flags.contains(TileFlags::CITY_MARKER) {
         return ArmyMapCursorState::None;
     }
-    if !event_eligible(nation, nations, statuses) {
+    if !event_eligible(nation, nations.get(nation, statuses)) {
         return ArmyMapCursorState::SpyReport;
     }
     let Some(owner) = rec.owner_nation.and_then(TileOwnerTag::nation) else {
         return ArmyMapCursorState::SpyReport;
     };
-    if owner != nation && !status_of(owner, nations, statuses).is_colony_of(nation) {
+    if owner != nation
+        && !nations
+            .get(owner, statuses)
+            .copied()
+            .unwrap_or_default()
+            .is_colony_of(nation)
+    {
         return ArmyMapCursorState::SpyReport;
     }
     ArmyMapCursorState::SelectProvince
@@ -441,7 +447,12 @@ fn selected_army_cursor(
         normalized_province_owner(target, provinces, owners, nations, statuses),
     );
     let friendly = owners.is_some_and(|(from, to)| {
-        from == to || status_of(to, nations, statuses).is_colony_of(from)
+        from == to
+            || nations
+                .get(to, statuses)
+                .copied()
+                .unwrap_or_default()
+                .is_colony_of(from)
     });
     if city {
         return if friendly {
@@ -726,7 +737,12 @@ fn province_permits_army_selection(
     let Some(owner) = provinces.read(province, owners).0 else {
         return false;
     };
-    owner == nation || status_of(owner, nations, statuses).is_colony_of(nation)
+    owner == nation
+        || nations
+            .get(owner, statuses)
+            .copied()
+            .unwrap_or_default()
+            .is_colony_of(nation)
 }
 
 fn province_has_linked_sea_access(

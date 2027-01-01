@@ -303,7 +303,11 @@ pub(crate) fn navy_zone_similarity_score<'a>(
     let local = ships
         .into_iter()
         .filter(|(owner, location, ..)| location.0 == zone && matches(owner.0));
-    navy_profile_similarity(navy_vector(local, technology), NAVY_CONTROL_PROFILE)
+    control_score(navy_vector(local, technology))
+}
+
+pub(crate) fn control_score(vector: NavyPriorityTable<f32>) -> f32 {
+    navy_profile_similarity(vector, NAVY_CONTROL_PROFILE)
 }
 
 fn navy_vector<'a>(

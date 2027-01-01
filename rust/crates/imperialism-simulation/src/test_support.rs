@@ -363,12 +363,61 @@ pub(crate) fn defend_mission(nation: NationId, province: ProvinceId) -> MissionR
     }
 }
 
-pub(crate) fn run_diplomacy(world: &mut World) {
-    crate::diplomacy_phase::do_diplomacy(world);
+pub(crate) fn diplomacy_order(
+    world: &mut World,
+    target: NationId,
+    request: DiplomacyRequest,
+) -> Result<(), PlayerDiplomacyRefusal> {
+    #[derive(Resource)]
+    struct Reply(Result<(), PlayerDiplomacyRefusal>);
+    let observer = world
+        .add_observer(|answer: On<DiplomacyOrdered>, mut commands: Commands| {
+            commands.insert_resource(Reply(answer.result));
+        })
+        .id();
+    world.trigger(OrderDiplomacy { target, request });
+    world.flush();
+    world.despawn(observer);
+    world.remove_resource::<Reply>().unwrap().0
+}
+
+pub(crate) fn preview_order(world: &World, target: NationId, action: DiplomacyMapAction) -> bool {
+    let source = world.resource::<TurnState>().active_major_nation();
+    let status = world
+        .resource::<NationEntities>()
+        .nation(target)
+        .and_then(|entity| world.get::<CountryStatus>(entity))
+        .copied();
+    player_diplomacy_map_action_is_valid(
+        source,
+        target,
+        action,
+        world.resource(),
+        world.resource(),
+        status,
+        world.nation(source),
+        world.nation(source),
+        world.nation(source),
+    )
+}
+
+pub(crate) fn set_diplomacy_grant(
+    source: MajorNationId,
+    target: NationId,
+    grant: Option<DiplomacyGrant>,
+    world: &mut World,
+) -> bool {
+    let entity = world.resource::<NationEntities>().nation(source).unwrap();
+    world
+        .query::<DiplomacyAccount>()
+        .get_mut(world, entity)
+        .unwrap()
+        .set_grant(target, grant)
 }
 
 pub(crate) fn answer_diplomacy(accept: bool, world: &mut World) {
-    crate::diplomacy_phase::resolve_diplomacy_prompt(accept, world);
+    world.insert_resource(crate::diplomacy_phase::DiplomacyAnswer(accept));
+    world.run_schedule(crate::RetailStep::Diplomacy);
 }
 
 /// The entity of a unit, ship, mission or other object that a save identifies.

@@ -10,7 +10,8 @@ use super::retail::raster::{IndexedRasterExt, indexed_picture};
 use bevy::prelude::*;
 use imperialism_formats::{IndexedPicture, RetailTextStylePreset};
 use imperialism_model::*;
-use imperialism_simulation::*;
+#[cfg(test)]
+use imperialism_simulation::StartGame;
 
 pub const DIPLOMACY_MAP_WIDTH: i32 = 540;
 pub const DIPLOMACY_MAP_HEIGHT: i32 = 300;
@@ -88,44 +89,29 @@ fn label_colors(nation: NationId, status: CountryStatus) -> (u8, u8) {
     }
 }
 
-/// Retail keeps the first anchor it computes for each country in the save.
-pub(super) fn prepare_map_labels(
-    map: Res<MapMgr>,
-    nations: Res<NationEntities>,
-    homes: Query<&HomeTile>,
-    mut anchors: Query<&mut OverlayAnchor>,
-) {
-    remember_overlay_anchors(&map, &nations, &homes, &mut anchors);
-}
+/// The label ink, caption and position all belong to the same country.
+pub(super) type CountryLabel<'a> = (
+    &'a NationId,
+    &'a CountryName,
+    &'a CountryStatus,
+    &'a OverlayAnchor,
+);
 
-pub fn spawn_diplomacy_nation_labels(
+pub(super) fn spawn_diplomacy_nation_labels<'a>(
     commands: &mut Commands,
     assets: &RetailTextAssets,
     map: Entity,
-    labelled: impl IntoIterator<Item = NationId>,
     map_state: &MapMgr,
-    nations: &NationEntities,
-    names: &Query<&CountryName>,
-    statuses: &Query<&CountryStatus>,
-    anchors: &Query<&OverlayAnchor>,
+    labelled: impl Iterator<Item = CountryLabel<'a>>,
 ) {
     let (font, layout, line_height, _) =
         assets.text_style(RetailTextStylePreset::explicit(1, 0, 10, 1));
-    for nation in labelled {
-        let Some(status) = nations.get(nation, statuses).copied() else {
+    for (&nation, name, &status, &OverlayAnchor(tile)) in labelled {
+        let Some(anchor) = tile else { continue };
+        let name = assets.assets().language().plain_country_name(&name.0);
+        if name.is_empty() {
             continue;
-        };
-        let Some(anchor) = nations.get(nation, anchors).and_then(|anchor| anchor.0) else {
-            continue;
-        };
-        let Some(name) = nations
-            .get(nation, names)
-            .map(|name| name.0.as_str())
-            .map(|name| assets.assets().language().plain_country_name(name))
-            .filter(|name| !name.is_empty())
-        else {
-            continue;
-        };
+        }
         let (ink, shadow) = label_colors(nation, status);
         let (row, column) = map_state.geometry().row_column(anchor);
         let point = diplomacy_label_anchor(row, column);

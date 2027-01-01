@@ -1,14 +1,11 @@
-use crate::diplomacy_phase::council::council_comparative_power;
-use crate::diplomacy_phase::event_eligible;
-use crate::{FightingShips, FightingUnits};
-use bevy_ecs::prelude::Query;
-use imperialism_model::{
-    AidAllocation, CityOrders, CountryStatus, DiplomacyState, Holdings, MajorNationId,
-    NationCapacities, NationEntities, Production, TradeLedger, Workforce,
-};
+use super::CouncilRatings;
+use crate::military_phase::eligible_great_power;
+use bevy_ecs::prelude::*;
+use enum_map::{Enum, EnumMap, enum_map};
+use imperialism_model::*;
 
 /// The ten national comparisons in the Status window, in tab order.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Enum, Eq, PartialEq)]
 pub enum StatusMetric {
     CouncilProjection,
     InteriorStrength,
@@ -37,96 +34,84 @@ impl StatusMetric {
     ];
 }
 
-/// TStatusPicture ranks eligible powers by their unscaled scores. Consulting
-/// the council projection never convenes an election or rolls a tiebreaker.
-pub fn status_chart(
-    metric: StatusMetric,
-    diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
-    holdings: &Query<&Holdings>,
-    capacities: &Query<&NationCapacities>,
-    ledgers: &Query<&TradeLedger>,
-    aid: &Query<&AidAllocation>,
-    city_orders: &Query<&CityOrders>,
-    production: &Query<&Production>,
-    workforces: &Query<&Workforce>,
-    units: &FightingUnits,
-    navy: &FightingShips,
-) -> Vec<(MajorNationId, i32)> {
-    use StatusMetric::*;
+/// The status window cannot advance a turn. Each comparison therefore draws
+/// from the same measurements for the lifetime of the report.
+pub struct StatusReport {
+    values: MajorNationTable<Option<EnumMap<StatusMetric, i32>>>,
+}
 
-    let mut ratings = None;
-    let mut power = |id: MajorNationId| {
-        ratings.get_or_insert_with(|| {
-            council_comparative_power(
-                diplomacy,
-                nations,
-                statuses,
-                holdings,
-                city_orders,
-                workforces,
-                units,
-                navy,
-            )
-        })[id]
-    };
-    let mut rows = Vec::new();
-    for id in MajorNationId::all() {
-        if !event_eligible(id.nation(), nations, statuses) {
+pub fn status_report(
+    In(ratings): In<CouncilRatings>,
+    powers: Query<(
+        &NationId,
+        &CountryStatus,
+        &NationCapacities,
+        &TradeLedger,
+        &Production,
+        &Workforce,
+        &AidAllocation,
+    )>,
+) -> StatusReport {
+    use StatusMetric::*;
+    let mut values = MajorNationTable::default();
+    for (&nation, status, capacities, ledger, production, workers, aid) in &powers {
+        if !eligible_great_power(status) {
             continue;
         }
-
-        let value = match metric {
-            CouncilProjection => i32::from(power(id).total() as i16),
-            InteriorStrength => power(id).commodity * 3,
-            DiplomaticStrength => power(id).relations * 3,
-            MilitaryStrength => power(id).military * 3,
-            MerchantMarine => i32::from(nations.read(id, capacities).trade_offer) * 4,
-            WorldExports => nations
-                .read(id, ledgers)
-                .special_resource_trade_balance
-                .wrapping_mul(4),
-            Industry => nations.read(id, production).rolling_item_production_score,
-            Labor => i32::from(nations.read(id, workforces).available_labor()) * 4,
-            OverseasProfits => nations.read(id, aid).aid_allocation_total / 10,
-            InternalTransport => i32::from(nations.read(id, capacities).transport) * 2,
-        };
-        rows.push((id, value));
+        let id = MajorNationId::new(nation.get());
+        let power = ratings[id];
+        values[id] = Some(enum_map! {
+            CouncilProjection => i32::from(power.total() as i16),
+            InteriorStrength => power.commodity * 3,
+            DiplomaticStrength => power.relations * 3,
+            MilitaryStrength => power.military * 3,
+            MerchantMarine => i32::from(capacities.trade_offer) * 4,
+            WorldExports => ledger.special_resource_trade_balance.wrapping_mul(4),
+            Industry => production.rolling_item_production_score,
+            Labor => i32::from(workers.available_labor()) * 4,
+            OverseasProfits => aid.aid_allocation_total / 10,
+            InternalTransport => i32::from(capacities.transport) * 2,
+        });
     }
+    StatusReport { values }
+}
 
-    // SortByBarLength exchanges immediately, so a later winner can reverse
-    // the order of earlier equal scores. A stable sort would change ties.
-    for left in 0..rows.len() {
-        for right in left + 1..rows.len() {
-            if rows[right].1 > rows[left].1 {
-                rows.swap(left, right);
+impl StatusReport {
+    /// TStatusPicture ranks the raw scores in country slot order before scaling.
+    pub fn chart(&self, metric: StatusMetric) -> Vec<(MajorNationId, i32)> {
+        let mut rows: Vec<_> = MajorNationId::all()
+            .filter_map(|id| self.values[id].as_ref().map(|scores| (id, scores[metric])))
+            .collect();
+
+        // SortByBarLength exchanges immediately, so a later winner can reverse
+        // the order of earlier equal scores. A stable sort would change ties.
+        for left in 0..rows.len() {
+            for right in left + 1..rows.len() {
+                if rows[right].1 > rows[left].1 {
+                    rows.swap(left, right);
+                }
             }
         }
-    }
-    if metric != CouncilProjection
-        && let Some(&(_, max)) = rows.first()
-        && max > 400
-    {
-        rows[0].1 = 400;
-        for (_, value) in &mut rows[1..] {
-            *value = value.wrapping_mul(400) / max;
+        if metric != StatusMetric::CouncilProjection
+            && let Some(&(_, max)) = rows.first()
+            && max > 400
+        {
+            rows[0].1 = 400;
+            for (_, value) in &mut rows[1..] {
+                *value = value.wrapping_mul(400) / max;
+            }
         }
+        rows
     }
-    rows
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::StartGame;
-    use crate::WorldAccess;
     use crate::nations::remove_major;
     use crate::test_support::game_state;
-    use bevy_ecs::prelude::Res;
-    use imperialism_model::{
-        CountryStatus, LaborPool, ManufacturedItem, NationId, ProvinceId, SimulationRng,
-    };
+    use crate::{StartGame, council_ratings};
+    use bevy_ecs::system::RunSystemOnce;
 
     #[test]
     fn status_uses_shared_council_ratings_and_the_six_economic_metrics() {
@@ -163,38 +148,12 @@ mod tests {
 
         let rng = game.rng;
         let world = &mut game.start();
+        let report = world
+            .run_system_once(council_ratings.pipe(status_report))
+            .unwrap();
         let values = StatusMetric::ALL.map(|metric| {
-            world
-                .access(
-                    |diplomacy: Res<DiplomacyState>,
-                     nations: Res<NationEntities>,
-                     statuses: Query<&CountryStatus>,
-                     holdings: Query<&Holdings>,
-                     capacities: Query<&NationCapacities>,
-                     ledgers: Query<&TradeLedger>,
-                     aid: Query<&AidAllocation>,
-                     city_orders: Query<&CityOrders>,
-                     production: Query<&Production>,
-                     workforces: Query<&Workforce>,
-                     units: FightingUnits,
-                     navy: FightingShips| {
-                        status_chart(
-                            metric,
-                            &diplomacy,
-                            &nations,
-                            &statuses,
-                            &holdings,
-                            &capacities,
-                            &ledgers,
-                            &aid,
-                            &city_orders,
-                            &production,
-                            &workforces,
-                            &units,
-                            &navy,
-                        )
-                    },
-                )
+            report
+                .chart(metric)
                 .into_iter()
                 .find(|&(id, _)| id == player)
                 .unwrap()
@@ -220,34 +179,10 @@ mod tests {
         }
         let world = &mut game.start();
         assert_eq!(
-            world.access(
-                |diplomacy: Res<DiplomacyState>,
-                 nations: Res<NationEntities>,
-                 statuses: Query<&CountryStatus>,
-                 holdings: Query<&Holdings>,
-                 capacities: Query<&NationCapacities>,
-                 ledgers: Query<&TradeLedger>,
-                 aid: Query<&AidAllocation>,
-                 city_orders: Query<&CityOrders>,
-                 production: Query<&Production>,
-                 workforces: Query<&Workforce>,
-                 units: FightingUnits,
-                 navy: FightingShips| status_chart(
-                    StatusMetric::Industry,
-                    &diplomacy,
-                    &nations,
-                    &statuses,
-                    &holdings,
-                    &capacities,
-                    &ledgers,
-                    &aid,
-                    &city_orders,
-                    &production,
-                    &workforces,
-                    &units,
-                    &navy
-                )
-            ),
+            world
+                .run_system_once(council_ratings.pipe(status_report))
+                .unwrap()
+                .chart(StatusMetric::Industry),
             [(d, 400), (c, 133), (a, 133), (g, 0), (f, 0)]
         );
     }
@@ -261,67 +196,18 @@ mod tests {
         }
         let world = &mut game.start();
         assert_eq!(
-            world.access(
-                |diplomacy: Res<DiplomacyState>,
-                 nations: Res<NationEntities>,
-                 statuses: Query<&CountryStatus>,
-                 holdings: Query<&Holdings>,
-                 capacities: Query<&NationCapacities>,
-                 ledgers: Query<&TradeLedger>,
-                 aid: Query<&AidAllocation>,
-                 city_orders: Query<&CityOrders>,
-                 production: Query<&Production>,
-                 workforces: Query<&Workforce>,
-                 units: FightingUnits,
-                 navy: FightingShips| status_chart(
-                    StatusMetric::DiplomaticStrength,
-                    &diplomacy,
-                    &nations,
-                    &statuses,
-                    &holdings,
-                    &capacities,
-                    &ledgers,
-                    &aid,
-                    &city_orders,
-                    &production,
-                    &workforces,
-                    &units,
-                    &navy
-                )
-            ),
+            world
+                .run_system_once(council_ratings.pipe(status_report))
+                .unwrap()
+                .chart(StatusMetric::DiplomaticStrength),
             [(survivor, 0)]
         );
         remove_major(survivor, world);
         assert!(
             world
-                .access(
-                    |diplomacy: Res<DiplomacyState>,
-                     nations: Res<NationEntities>,
-                     statuses: Query<&CountryStatus>,
-                     holdings: Query<&Holdings>,
-                     capacities: Query<&NationCapacities>,
-                     ledgers: Query<&TradeLedger>,
-                     aid: Query<&AidAllocation>,
-                     city_orders: Query<&CityOrders>,
-                     production: Query<&Production>,
-                     workforces: Query<&Workforce>,
-                     units: FightingUnits,
-                     navy: FightingShips| status_chart(
-                        StatusMetric::CouncilProjection,
-                        &diplomacy,
-                        &nations,
-                        &statuses,
-                        &holdings,
-                        &capacities,
-                        &ledgers,
-                        &aid,
-                        &city_orders,
-                        &production,
-                        &workforces,
-                        &units,
-                        &navy
-                    )
-                )
+                .run_system_once(council_ratings.pipe(status_report))
+                .unwrap()
+                .chart(StatusMetric::CouncilProjection)
                 .is_empty()
         );
     }

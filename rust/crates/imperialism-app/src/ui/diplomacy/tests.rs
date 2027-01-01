@@ -8,6 +8,7 @@ use super::panel::DiplomacyPanelContent;
 use super::*;
 use crate::ui::test_support;
 use crate::ui::test_support::OPTIONS;
+use bevy::ecs::system::RunSystemOnce;
 use bevy::ui_widgets::ValueChange;
 use imperialism_model::GameSnapshot;
 use imperialism_simulation::StartGame;
@@ -182,31 +183,15 @@ fn rebuild_nations(parts: &mut GameSnapshot, mutate: impl Fn(MajorNationId, &mut
 fn diplomacy_icons_share_the_saved_label_anchor_but_missions_stay_at_home() {
     use DiplomacyNationIconKind::*;
 
-    let mut parts = fixture_parts();
-    let home = TileId::new(53);
-    let saved = TileId::new(1400);
-    rebuild_nations(&mut parts, |id, major| {
-        major.common.home_tile.0 = Some(home);
-        major.common.overlay_anchor_tile.0 = (id.get() == 0).then_some(saved);
-    });
-    let world = &mut parts.start();
-    let mut anchor = |slot, kind| {
-        let icon = DiplomacyNationIcon {
-            nation: NationId::new(slot),
-            kind,
-        };
-        world.access(
-            |nations: Res<NationEntities>,
-             homes: Query<&HomeTile>,
-             anchors: Query<&OverlayAnchor>| icon.anchor(&nations, &homes, &anchors),
-        )
-    };
+    let home = HomeTile(Some(TileId::new(53)));
+    let saved = OverlayAnchor(Some(TileId::new(1400)));
+    let unknown = OverlayAnchor(None);
     for kind in [Order, Boycott] {
-        assert_eq!(anchor(0, kind), Some(saved));
-        assert_eq!(anchor(1, kind), None);
+        assert_eq!(kind.anchor(&home, &saved), saved.0);
+        assert_eq!(kind.anchor(&home, &unknown), None);
     }
-    assert_eq!(anchor(0, Compatibility), Some(home));
-    assert_eq!(anchor(1, Compatibility), Some(home));
+    assert_eq!(Compatibility.anchor(&home, &saved), home.0);
+    assert_eq!(Compatibility.anchor(&home, &unknown), home.0);
 }
 
 fn alliance_offer_state() -> GameSnapshot {
@@ -370,14 +355,7 @@ fn a_game_without_cached_anchors_still_labels_every_country() -> anyhow::Result<
     let labelled = &mut game.clone().start();
     let mut anchors = labelled.query::<&OverlayAnchor>();
     assert!(anchors.iter(labelled).all(|anchor| anchor.0.is_none()));
-    labelled.access(
-        |map: Res<MapMgr>,
-         nations: Res<NationEntities>,
-         homes: Query<&HomeTile>,
-         mut anchors: Query<&mut OverlayAnchor>| {
-            remember_overlay_anchors(&map, &nations, &homes, &mut anchors)
-        },
-    );
+    labelled.run_system_once(remember_overlay_anchors).unwrap();
     let expected = anchors
         .iter(labelled)
         .filter(|anchor| anchor.0.is_some())
@@ -436,12 +414,7 @@ fn only_the_first_foreground_choice_can_confirm_an_alliance() -> anyhow::Result<
     parts.diplomacy.relationships[enemy][target] = DiplomaticRelationship::War;
     let game = parts.with_loaded_stacks();
     let policy = DiplomacyPolicy::Alliance;
-    let game = &mut game.start();
-    assert_eq!(
-        toggle_player_diplomacy_policy(source, target, policy, false, game),
-        Err(PlayerDiplomacyRefusal::NeedsEntanglementConfirmation)
-    );
-    let (mut app, _) = diplomacy_app(GameSnapshot::capture(game))?;
+    let (mut app, _) = diplomacy_app(game)?;
     let order = |app: &App| {
         GameSnapshot::capture(app.world())
             .nations

@@ -29,7 +29,7 @@ pub mod differential;
 mod difficulty;
 mod diplomacy;
 mod diplomacy_phase;
-pub use diplomacy_phase::{StatusMetric, diplomacy_phase_result, do_diplomacy};
+pub use diplomacy_phase::{StatusMetric, diplomacy_phase_result};
 mod game;
 mod game_score;
 mod map_geometry;
@@ -117,15 +117,13 @@ pub use deal_book::{
 };
 pub use difficulty::DifficultyTable;
 pub use diplomacy::{
-    DiplomacyOfferPrompt, DiplomacyPhaseResult, PlayerDiplomacyRefusal, apply_player_trade_policy,
-    diplomacy_exports, diplomacy_industry_band, diplomacy_military_power_band, diplomacy_standing,
-    favorite_trade_partner, overlay_anchor_for_nation, player_diplomacy_map_action_is_valid,
-    remember_overlay_anchors, representative_tile_for_nation, toggle_player_colony_boycott,
-    toggle_player_diplomacy_grant, toggle_player_diplomacy_policy,
+    DiplomacyOfferPrompt, DiplomacyPhaseResult, PlayerDiplomacyRefusal, diplomacy_exports,
+    diplomacy_power_bands, favorite_trade_partner, player_diplomacy_map_action_is_valid,
+    remember_overlay_anchors,
 };
 pub use game::OrderRefused;
 pub use game_score::generate_game_score;
-pub use military::{Landings, capitol_province};
+pub use military::{Landings, capitol_province, military_arms};
 pub use military_reports::{
     ArmyReportModel, ArmyRosterModel, ArmyRosterRow, EnemyFleetReport, EnemyFleetSource,
     FleetAuthority, FleetReportKind, FleetReportModel, FriendlyFleetReport, GarrisonModel,
@@ -176,9 +174,9 @@ pub use city::production::api::{
 #[cfg(feature = "oracle")]
 pub use civilian_phase::CountResourceYields;
 pub use civilian_phase::can_build_port_at_tile;
-pub use diplomacy_phase::council::status::status_chart;
+pub use diplomacy_phase::council::status::{StatusReport, status_report};
 pub use diplomacy_phase::council::{
-    council_vote_counts, newspaper_commodity_power, newspaper_military_power,
+    CouncilPower, CouncilRatings, council_ratings, council_vote_counts,
 };
 pub use mapped_flavor_text::generate_ethnic_name;
 pub use military_phase::nation_is_eligible_for_optional_phase;
@@ -215,14 +213,13 @@ pub use technology::TechnologyResearchRejection;
 #[cfg(any(test, feature = "oracle"))]
 pub use technology::{ActivateLandUnit, FinishResearch, check_technology_advances};
 pub use territory::{
-    are_nations_border_linked, change_province_owner, do_nation_territories_share_region_class,
+    change_province_owner, do_nation_territories_share_region_class, national_borders,
     set_country_status,
 };
 pub use trade::{
-    PlayerTradeOrder, TradeAccounts, TradeOrderEdit, TradeRowStatus, add_aid_allocation,
-    can_add_trade_bid, decrement_trade_policy_score, player_trade_order, recall_trade_bids,
-    reset_diplomacy_commitments, set_diplomacy_grant, set_merchant_capacity, set_trade_policy,
-    trade_row_status,
+    DiplomacyAccount, PlayerTradeOrder, TradeAccounts, TradeOrderEdit, TradeRowStatus,
+    add_aid_allocation, can_add_trade_bid, player_trade_order, recall_trade_bids,
+    set_merchant_capacity, trade_row_status,
 };
 #[cfg(feature = "oracle")]
 pub use trade_phase::prepare::{prepare_capital_trade_bids, reset_player_trade_phase};

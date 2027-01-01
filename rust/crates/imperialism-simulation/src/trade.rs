@@ -1,4 +1,3 @@
-use bevy_ecs::prelude::Query;
 use bevy_ecs::query::QueryData;
 use imperialism_model::*;
 
@@ -136,120 +135,61 @@ pub fn add_aid_allocation(
     aid.aid_allocation_total += amount;
 }
 
-/// Sets one current diplomatic grant, refunding the replaced amount before
-/// charging the replacement.
-pub fn set_diplomacy_grant(
-    nation: MajorNationId,
-    target: NationId,
-    grant: Option<DiplomacyGrant>,
-    nations: &NationEntities,
-    treasuries: &mut Query<&mut Treasury>,
-    foreign_policies: &mut Query<&mut ForeignPolicies>,
-    credits: &Query<&Credit>,
-) -> bool {
-    let current = nations
-        .read(nation, foreign_policies)
-        .diplomacy_grants_by_nation[target];
-    if current == grant {
-        return true;
-    }
-    let current_amount = current.map_or(0, |grant| grant.amount);
-    let proposed_amount = grant.map_or(0, |grant| grant.amount);
-    if grant.is_some()
-        && current_amount - proposed_amount
-            + nations
-                .read(nation, credits)
-                .available_diplomacy_budget(nations.read(nation, treasuries).0)
-            < 0
-    {
-        return false;
-    }
-
-    nations.write(nation, treasuries).0 += nations
-        .write(nation, foreign_policies)
-        .cancel_pending_grant(target)
-        - proposed_amount;
-    nations.write(nation, foreign_policies).grant_total_cost += proposed_amount;
-    nations
-        .write(nation, foreign_policies)
-        .diplomacy_grants_by_nation[target] = grant;
-    true
+/// A great power pays for policies and reserves grants from the same funds.
+#[derive(QueryData)]
+#[query_data(mutable)]
+pub struct DiplomacyAccount {
+    pub treasury: &'static mut Treasury,
+    pub policies: &'static mut ForeignPolicies,
+    pub credit: &'static Credit,
 }
 
-/// Clears current diplomacy policies and one-time grants, then posts each
-/// recurring grant through the ordinary treasury path.
-pub fn reset_diplomacy_commitments(
-    nation: MajorNationId,
-    nations: &NationEntities,
-    treasuries: &mut Query<&mut Treasury>,
-    foreign_policies: &mut Query<&mut ForeignPolicies>,
-    credits: &Query<&Credit>,
-) {
-    for target in NationId::all() {
-        let recurring_grant = {
-            nations
-                .write(nation, foreign_policies)
-                .diplomacy_policy_by_nation[target] = None;
-            // Payment already settled the reservation in give_grant_to.
-            nations
-                .write(nation, foreign_policies)
-                .diplomacy_grants_by_nation[target]
-                .take()
-                .filter(|grant| grant.recurring)
-        };
+impl DiplomacyAccountItem<'_, '_> {
+    /// Check the net cost before changing either the grant or the treasury.
+    pub fn set_grant(&mut self, target: NationId, grant: Option<DiplomacyGrant>) -> bool {
+        let current = self.policies.diplomacy_grants_by_nation[target];
+        if current == grant {
+            return true;
+        }
+        let refund = current.map_or(0, |grant| grant.amount);
+        let cost = grant.map_or(0, |grant| grant.amount);
+        if grant.is_some()
+            && refund - cost + self.credit.available_diplomacy_budget(self.treasury.0) < 0
+        {
+            return false;
+        }
+        self.treasury.0 += self.policies.cancel_pending_grant(target) - cost;
+        self.policies.grant_total_cost += cost;
+        self.policies.diplomacy_grants_by_nation[target] = grant;
+        true
+    }
 
-        if let Some(grant) = recurring_grant {
-            let _ = set_diplomacy_grant(
-                nation,
-                target,
-                Some(grant),
-                nations,
-                treasuries,
-                foreign_policies,
-                credits,
-            );
+    /// The preceding reservations were paid out. Clear policy orders and
+    /// reserve each recurring grant again in country slot order.
+    pub fn reset_commitments(&mut self) {
+        self.policies.diplomacy_policy_by_nation = Default::default();
+        for target in NationId::all() {
+            if let Some(grant) = self.policies.diplomacy_grants_by_nation[target].take()
+                && grant.recurring
+            {
+                self.set_grant(target, Some(grant));
+            }
         }
     }
-}
 
-/// Applies one recovered decrement to a bilateral trade-policy score.
-pub fn decrement_trade_policy_score(
-    nation: MajorNationId,
-    target: NationId,
-    nations: &NationEntities,
-    treasuries: &Query<&Treasury>,
-    trade_policies: &mut Query<&mut TradePolicies>,
-) {
-    let next = nations.read(nation, trade_policies).0[target]
-        .decrement_step(nations.read(nation, treasuries).0);
-    nations.write(nation, trade_policies).0[target] = next;
-}
-
-/// Sets one bilateral trade policy and clears its grant for a boycott.
-pub fn set_trade_policy(
-    nation: MajorNationId,
-    target: NationId,
-    policy: TradePolicyScore,
-    nations: &NationEntities,
-    treasuries: &mut Query<&mut Treasury>,
-    trade_policies: &mut Query<&mut TradePolicies>,
-    foreign_policies: &mut Query<&mut ForeignPolicies>,
-    credits: &Query<&Credit>,
-) {
-    if target != nation.nation() {
-        nations.write(nation, trade_policies).0[target] = policy;
-    }
-
-    if policy == TradePolicyScore::BOYCOTT {
-        set_diplomacy_grant(
-            nation,
-            target,
-            None,
-            nations,
-            treasuries,
-            foreign_policies,
-            credits,
-        );
+    pub fn set_trade_policy(
+        &mut self,
+        source: MajorNationId,
+        target: NationId,
+        policy: TradePolicyScore,
+        trade: &mut TradePolicies,
+    ) {
+        if target != source.nation() {
+            trade.0[target] = policy;
+        }
+        if policy == TradePolicyScore::BOYCOTT {
+            self.set_grant(target, None);
+        }
     }
 }
 
@@ -267,34 +207,8 @@ const fn is_special_nation_interaction_resource(resource: ResourceKind) -> bool 
 mod tests {
     use super::*;
     use crate::test_support::game_state;
-    use crate::{
-        CloseTradeBoard, EditTradeOrder, NationAccess, OpenTradeBoard, StartGame, WorldAccess,
-    };
-    use bevy_ecs::prelude::{Res, World};
-
-    fn set_diplomacy_grant(
-        nation: MajorNationId,
-        target: NationId,
-        grant: Option<DiplomacyGrant>,
-        world: &mut World,
-    ) -> bool {
-        world.access(
-            |nations: Res<NationEntities>,
-             mut treasuries: Query<&mut Treasury>,
-             mut foreign_policies: Query<&mut ForeignPolicies>,
-             credits: Query<&Credit>| {
-                super::set_diplomacy_grant(
-                    nation,
-                    target,
-                    grant,
-                    &nations,
-                    &mut treasuries,
-                    &mut foreign_policies,
-                    &credits,
-                )
-            },
-        )
-    }
+    use crate::{CloseTradeBoard, EditTradeOrder, NationAccess, OpenTradeBoard, StartGame};
+    use bevy_ecs::prelude::World;
 
     #[test]
     fn board_edits_resolve_against_current_orders_and_capacity() {
@@ -468,66 +382,47 @@ mod tests {
             amount: 10_000,
             recurring: true,
         };
-        let world = &mut game.start();
-        assert!(set_diplomacy_grant(
-            nation,
-            target,
-            Some(recurring_ten_thousand),
-            world
-        ));
-
-        assert_eq!(world.nation::<Treasury>(nation).0, 0);
+        let mut world = game.start();
+        let entity = world.resource::<NationEntities>().nation(nation).unwrap();
+        let mut accounts = world.query::<DiplomacyAccount>();
+        let mut account = accounts.get_mut(&mut world, entity).unwrap();
+        assert!(account.set_grant(target, Some(recurring_ten_thousand)));
+        assert_eq!(account.treasury.0, 0);
+        assert_eq!(account.policies.grant_total_cost, 10_000);
         assert_eq!(
-            world.nation::<ForeignPolicies>(nation).grant_total_cost,
-            10_000
-        );
-        assert_eq!(
-            world
-                .nation::<ForeignPolicies>(nation)
-                .diplomacy_grants_by_nation[target],
+            account.policies.diplomacy_grants_by_nation[target],
             Some(recurring_ten_thousand)
         );
 
-        let before_rejected = GameSnapshot::capture(world);
-        assert!(!set_diplomacy_grant(
-            nation,
+        let before_rejected = GameSnapshot::capture(&world);
+        let mut account = accounts.get_mut(&mut world, entity).unwrap();
+        assert!(!account.set_grant(
             NationId::new(9),
             Some(DiplomacyGrant {
                 amount: 1_000,
                 recurring: false,
             }),
-            world
         ));
-        assert_eq!(GameSnapshot::capture(world), before_rejected);
+        assert_eq!(GameSnapshot::capture(&world), before_rejected);
 
-        assert!(set_diplomacy_grant(
-            nation,
+        let mut account = accounts.get_mut(&mut world, entity).unwrap();
+        assert!(account.set_grant(
             target,
             Some(DiplomacyGrant {
                 amount: 3_000,
                 recurring: true,
             }),
-            world
         ));
-        assert!(set_diplomacy_grant(nation, target, None, world));
-
-        assert_eq!(world.nation::<Treasury>(nation).0, 10_000);
-        assert_eq!(world.nation::<ForeignPolicies>(nation).grant_total_cost, 0);
-        assert_eq!(
-            world
-                .nation::<ForeignPolicies>(nation)
-                .diplomacy_grants_by_nation[target],
-            None
-        );
+        assert_eq!(account.treasury.0, 7_000);
+        assert_eq!(account.policies.grant_total_cost, 3_000);
+        assert!(account.set_grant(target, None));
+        assert_eq!(account.treasury.0, 10_000);
+        assert_eq!(account.policies.grant_total_cost, 0);
+        assert_eq!(account.policies.diplomacy_grants_by_nation[target], None);
     }
 
     #[test]
     fn decrements_trade_policy_score_through_the_retail_steps() {
-        let nation = MajorNationId::new(6);
-        let target = NationId::new(0);
-        let game = game_state();
-
-        let world = &mut game.start();
         for (score, treasury, expected) in [
             (100, 0, 95),
             (95, 0, 90),
@@ -536,25 +431,8 @@ mod tests {
             (75, 10_001, 50),
             (300, 50_000, 300),
         ] {
-            world.nation_mut::<TradePolicies>(nation).0[target] = TradePolicyScore::new(score);
-            world.nation_mut::<Treasury>(nation).0 = treasury;
-
-            world.access(
-                |nations: Res<NationEntities>,
-                 treasuries: Query<&Treasury>,
-                 mut trade_policies: Query<&mut TradePolicies>| {
-                    decrement_trade_policy_score(
-                        nation,
-                        target,
-                        &nations,
-                        &treasuries,
-                        &mut trade_policies,
-                    )
-                },
-            );
-
             assert_eq!(
-                world.nation::<TradePolicies>(nation).0[target],
+                TradePolicyScore::new(score).decrement_step(treasury),
                 TradePolicyScore::new(expected)
             );
         }

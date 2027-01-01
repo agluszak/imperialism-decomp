@@ -190,7 +190,9 @@ pub(crate) fn military_cleanup_phase() -> ScheduleConfigs<ScheduleSystem> {
         reinforce_armies.pipe(advance_beachheads),
         military_needs.pipe(plan_ai_military_development),
         deliver_purchases,
-        (|turn: Res<TurnState>| turn.council_this_turn()).pipe(rebuild_council_ballot),
+        council_ratings
+            .pipe(rebuild_council_ballot)
+            .run_if(|turn: Res<TurnState>| turn.council_this_turn().is_some()),
     )
         .chain()
 }

@@ -150,11 +150,8 @@ fn render_advice(
     turn: Res<TurnState>,
     diplomacy: Res<DiplomacyState>,
     nations: Res<NationEntities>,
-    (names, statuses, trade_policies): (
-        Query<&CountryName>,
-        Query<&CountryStatus>,
-        Query<&TradePolicies>,
-    ),
+    names: Query<&CountryName>,
+    countries: Query<(&NationId, &CountryStatus, &TradePolicies)>,
     buyers: Query<(CityDemand, &TransportNeeds, &TradeLedger)>,
     continuation: Res<TurnContinuation>,
     briefings: Res<Briefings>,
@@ -176,25 +173,15 @@ fn render_advice(
             .unwrap_or_default()
     };
     let (city, needs, ledger) = nations.read(offer.buyer, &buyers);
-    let advice = city.trade_advice(
-        offer,
-        &diplomacy,
-        nations.get(offer.seller, &statuses).copied(),
-        needs,
-        ledger,
-    );
+    let status = nations
+        .get(offer.seller, &countries)
+        .map(|(_, &status, _)| status);
+    let advice = city.trade_advice(offer, &diplomacy, status, needs, ledger);
     let partner = MajorNationId::from_nation(offer.seller)
         .is_none()
         .then(|| MinorNationId::new(offer.seller.get()))
         .and_then(|seller| {
-            favorite_trade_partner(
-                seller,
-                &turn,
-                &diplomacy,
-                &nations,
-                &statuses,
-                &trade_policies,
-            )
+            favorite_trade_partner(seller, &turn, &diplomacy, status, countries.iter())
         });
     text.0 = trade_advice_text(&assets, level, offer, advice, partner, name);
     layout.justify = Justify::Left;

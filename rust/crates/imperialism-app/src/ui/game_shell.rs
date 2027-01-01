@@ -341,7 +341,10 @@ fn open_management_screen(
     nations: &NationEntities,
     statuses: &Query<&CountryStatus>,
 ) {
-    if nation_is_eligible_for_optional_phase(turn.active_nation, nations, statuses) {
+    if nation_is_eligible_for_optional_phase(
+        turn.active_nation,
+        nations.get(turn.active_nation, statuses),
+    ) {
         next_state.set(destination);
     }
 }

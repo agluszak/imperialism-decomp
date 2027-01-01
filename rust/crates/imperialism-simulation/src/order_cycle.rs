@@ -7,7 +7,6 @@ use crate::civilian_work::{
     activate_civilian_selection, reset_civilian_cycle, take_civilian_completion,
 };
 use crate::civilians::tile_of;
-use crate::diplomacy::remember_overlay_anchors;
 use crate::military_phase::nation_is_eligible_for_optional_phase;
 use crate::navy_orders::map_action::focus_navy_zone;
 use crate::navy_orders::player::next_navy_order_zone;
@@ -15,9 +14,8 @@ use crate::{ArmyOrders, CivilianPlaces, LooseShips, NavyFocus, ProvinceOwners, W
 use bevy_ecs::prelude::*;
 use imperialism_model::{
     CivilianCompletion, CivilianWorkOrder, CountryStatus, CurrentWork, FinishedWork, FleetRoster,
-    HomeTile, MapMgr, NationEntities, NationId, Ocean, OceanZoneId, OverlayAnchor, Owner,
-    ProvinceEntities, ProvinceId, SeaZone, StandingCivilians, TaskForceId, TaskForceOrder, TileId,
-    TurnState,
+    NationEntities, NationId, Ocean, OceanZoneId, Owner, ProvinceEntities, ProvinceId, SeaZone,
+    StandingCivilians, TaskForceId, TaskForceOrder, TileId, TurnState,
 };
 
 /// The active map tool and its current target. The map keeps this cursor
@@ -77,7 +75,7 @@ pub fn enter_terrain_map(world: &mut World) -> StrategicCycle {
         |mut turn: ResMut<TurnState>,
          nations: Res<NationEntities>,
          statuses: Query<&CountryStatus>| {
-            if !nation_is_eligible_for_optional_phase(nation, &nations, &statuses) {
+            if !nation_is_eligible_for_optional_phase(nation, nations.get(nation, &statuses)) {
                 turn.turn_flow_status_flags = u32::MAX;
             }
         },
@@ -97,16 +95,7 @@ pub fn enter_terrain_map(world: &mut World) -> StrategicCycle {
     for force in temporary {
         world.despawn(force);
     }
-    let selection = cycle_strategic_selection(StrategicSelection::None, world);
-    world.access(
-        |map: Res<MapMgr>,
-         nations: Res<NationEntities>,
-         homes: Query<&HomeTile>,
-         mut anchors: Query<&mut OverlayAnchor>| {
-            remember_overlay_anchors(&map, &nations, &homes, &mut anchors)
-        },
-    );
-    selection
+    cycle_strategic_selection(StrategicSelection::None, world)
 }
 
 /// Finish the current pass in civilian, army, navy order, then wrap.
@@ -126,7 +115,7 @@ pub(crate) fn cycle_strategic_selection(
     });
     if world.access(
         |nations: Res<NationEntities>, statuses: Query<&CountryStatus>| {
-            !nation_is_eligible_for_optional_phase(nation, &nations, &statuses)
+            !nation_is_eligible_for_optional_phase(nation, nations.get(nation, &statuses))
         },
     ) {
         // Retail still checks for naval orders when the player is a protectorate.

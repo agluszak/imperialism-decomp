@@ -13,18 +13,15 @@ use bevy::ui::InteractionDisabled;
 #[cfg(test)]
 use bevy::ui_widgets::Activate;
 use imperialism_formats::{PictureId, RetailTextStylePreset, SoundId};
-use imperialism_model::{
-    AidAllocation, CityOrders, CountryName, CountryStatus, DiplomacyState, Holdings,
-    MajorNationTable, NationCapacities, NationEntities, Production, TradeLedger, TurnState,
-    Workforce,
-};
-use imperialism_simulation::{FightingShips, FightingUnits, StatusMetric, status_chart};
+use imperialism_model::{CountryName, MajorNationId, MajorNationTable, NationEntities, TurnState};
+use imperialism_simulation::{StatusMetric, StatusReport, council_ratings, status_report};
 
 #[derive(Component)]
 struct StatusChart {
     selected: Entity,
     title: Entity,
     rows: MajorNationTable<Option<StatusRow>>,
+    report: StatusReport,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -37,7 +34,10 @@ struct StatusRow {
 struct StatusTab(StatusMetric);
 
 pub(super) fn register(app: &mut App) {
-    app.add_systems(OnEnter(AppState::GameStatus), (spawn, bind).chain());
+    app.add_systems(
+        OnEnter(AppState::GameStatus),
+        (spawn, council_ratings.pipe(status_report).pipe(bind)).chain(),
+    );
 }
 
 fn spawn(mut commands: Commands) {
@@ -48,26 +48,12 @@ fn spawn(mut commands: Commands) {
 }
 
 fn bind(
+    In(report): In<StatusReport>,
     mut commands: Commands,
     scene: Single<(Entity, &generated::Linger4300), Added<generated::Linger4300>>,
     mut assets: RetailUiAssets,
-    diplomacy: Res<DiplomacyState>,
     nations: Res<NationEntities>,
-    (names, statuses, holdings, capacities): (
-        Query<&CountryName>,
-        Query<&CountryStatus>,
-        Query<&Holdings>,
-        Query<&NationCapacities>,
-    ),
-    (ledgers, aid, city_orders, production): (
-        Query<&TradeLedger>,
-        Query<&AidAllocation>,
-        Query<&CityOrders>,
-        Query<&Production>,
-    ),
-    workforces: Query<&Workforce>,
-    units: FightingUnits,
-    navy: FightingShips,
+    names: Query<&CountryName>,
     mut images: Query<&mut ImageNode>,
 ) {
     let (root, scene) = *scene;
@@ -121,73 +107,34 @@ fn bind(
             .insert((StatusTab(metric), HoverHelpText(caption)));
         bind_screen_action(&mut commands, entity, select_tab);
     }
-    let rows = spawn_rows(
-        &mut commands,
-        &mut assets,
-        main,
-        foreground,
-        &diplomacy,
-        &nations,
-        &names,
-        &statuses,
-        &holdings,
-        &capacities,
-        &ledgers,
-        &aid,
-        &city_orders,
-        &production,
-        &workforces,
-        &units,
-        &navy,
-    );
+    let ranking = report
+        .chart(StatusMetric::CouncilProjection)
+        .into_iter()
+        .map(|(id, value)| {
+            let name = nations.read(id, &names).0.as_str();
+            (id, value, name)
+        });
+    let rows = spawn_rows(&mut commands, &mut assets, main, foreground, ranking);
     commands.entity(root).insert(StatusChart {
         selected,
         title,
         rows,
+        report,
     });
 }
 
-fn spawn_rows(
+fn spawn_rows<'a>(
     commands: &mut Commands,
     assets: &mut RetailUiAssets,
     main: Entity,
     foreground: TextColor,
-    diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-    names: &Query<&CountryName>,
-    statuses: &Query<&CountryStatus>,
-    holdings: &Query<&Holdings>,
-    capacities: &Query<&NationCapacities>,
-    ledgers: &Query<&TradeLedger>,
-    aid: &Query<&AidAllocation>,
-    city_orders: &Query<&CityOrders>,
-    production: &Query<&Production>,
-    workforces: &Query<&Workforce>,
-    units: &FightingUnits,
-    navy: &FightingShips,
+    ranking: impl Iterator<Item = (MajorNationId, i32, &'a str)>,
 ) -> MajorNationTable<Option<StatusRow>> {
     let mut rows = MajorNationTable::default();
     let (font, layout, height, _) = assets.text_style(RetailTextStylePreset::built(12, 0));
     // The eligible nations are fixed for the lifetime of this report. Each coat,
     // name and pair of bars moves as a single row when the ranking changes.
-    for (rank, (id, value)) in status_chart(
-        StatusMetric::CouncilProjection,
-        diplomacy,
-        nations,
-        statuses,
-        holdings,
-        capacities,
-        ledgers,
-        aid,
-        city_orders,
-        production,
-        workforces,
-        units,
-        navy,
-    )
-    .into_iter()
-    .enumerate()
-    {
+    for (rank, (id, value, name)) in ranking.enumerate() {
         let row = commands
             .spawn((
                 Node {
@@ -212,12 +159,7 @@ fn spawn_rows(
         ));
         commands.spawn((
             at(154, 0),
-            Text::new(
-                nations
-                    .get(id.nation(), names)
-                    .map(|name| name.0.as_str())
-                    .unwrap_or_default(),
-            ),
+            Text::new(name),
             font.clone(),
             layout,
             height,
@@ -257,22 +199,6 @@ fn select_tab(
     mut images: Query<&mut ImageNode>,
     mut texts: Query<&mut Text>,
     mut nodes: Query<&mut Node>,
-    diplomacy: Res<DiplomacyState>,
-    nations: Res<NationEntities>,
-    (statuses, holdings, capacities, ledgers): (
-        Query<&CountryStatus>,
-        Query<&Holdings>,
-        Query<&NationCapacities>,
-        Query<&TradeLedger>,
-    ),
-    (aid, city_orders, production, workforces): (
-        Query<&AidAllocation>,
-        Query<&CityOrders>,
-        Query<&Production>,
-        Query<&Workforce>,
-    ),
-    units: FightingUnits,
-    navy: FightingShips,
     mut audio: RetailAudioAssets,
     mut commands: Commands,
 ) {
@@ -284,24 +210,7 @@ fn select_tab(
     chart.selected = activate.entity;
     images.get_mut(chart.selected).unwrap().color = Color::WHITE;
     texts.get_mut(chart.title).unwrap().0.clone_from(&caption.0);
-    for (rank, (id, value)) in status_chart(
-        tab.0,
-        &diplomacy,
-        &nations,
-        &statuses,
-        &holdings,
-        &capacities,
-        &ledgers,
-        &aid,
-        &city_orders,
-        &production,
-        &workforces,
-        &units,
-        &navy,
-    )
-    .into_iter()
-    .enumerate()
-    {
+    for (rank, (id, value)) in chart.report.chart(tab.0).into_iter().enumerate() {
         let row = chart.rows[id].as_ref().expect("eligible nation has a row");
         let mut node = nodes.get_mut(row.root).unwrap();
         let top = px(row_top(rank));
@@ -336,9 +245,9 @@ fn close(_: On<ScreenAction>, turn: Res<TurnState>, mut next: ResMut<NextState<A
 mod tests {
     use super::*;
     use crate::ui::{self, test_support};
+    use bevy::ecs::system::RunSystemOnce;
     use imperialism_model::{GameSnapshot, resume_retail_save_on_strategic_map};
     use imperialism_simulation::StartGame;
-    use imperialism_simulation::WorldAccess;
 
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
@@ -370,6 +279,9 @@ mod tests {
         assert_eq!(charts.single(app.world())?.selected, selected);
         app.world_mut().despawn(cover);
         let game = &mut game.start();
+        let report = game
+            .run_system_once(council_ratings.pipe(status_report))
+            .unwrap();
         for &(entity, metric) in &tabs {
             assert!(app.world().get::<InteractionDisabled>(entity).is_none());
             app.world_mut().trigger(Activate { entity });
@@ -380,36 +292,7 @@ mod tests {
                 .query_filtered::<&Text, With<RetailBaseline>>();
             let labels = labels.iter(app.world()).collect::<Vec<_>>();
             assert!(labels.iter().any(|label| label.0 == caption));
-            let ranked = game.access(
-                |diplomacy: Res<DiplomacyState>,
-                 nations: Res<NationEntities>,
-                 statuses: Query<&CountryStatus>,
-                 holdings: Query<&Holdings>,
-                 capacities: Query<&NationCapacities>,
-                 ledgers: Query<&TradeLedger>,
-                 aid: Query<&AidAllocation>,
-                 city_orders: Query<&CityOrders>,
-                 production: Query<&Production>,
-                 workforces: Query<&Workforce>,
-                 units: FightingUnits,
-                 navy: FightingShips| {
-                    status_chart(
-                        metric,
-                        &diplomacy,
-                        &nations,
-                        &statuses,
-                        &holdings,
-                        &capacities,
-                        &ledgers,
-                        &aid,
-                        &city_orders,
-                        &production,
-                        &workforces,
-                        &units,
-                        &navy,
-                    )
-                },
-            );
+            let ranked = report.chart(metric);
             assert_eq!(labels.len(), ranked.len() + 1);
             assert_eq!(charts.single(app.world())?.rows, rows);
             for (rank, (id, value)) in ranked.into_iter().enumerate() {

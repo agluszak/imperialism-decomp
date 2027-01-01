@@ -348,8 +348,7 @@ mod tests {
     use crate::ui::test_support::{
         beginning_of_game_parts_with, beginning_of_game_with, strategic_map_beginning_context,
     };
-    use imperialism_simulation::WorldAccess;
-    use imperialism_simulation::{StartGame, StrategicSelection};
+    use imperialism_simulation::StrategicSelection;
 
     fn bind_test_label(app: &mut App, tile: TileId) -> Entity {
         let entity = app
@@ -637,23 +636,6 @@ mod tests {
         );
     }
 
-    fn overlay_anchor_for_nation(nation: NationId, world: &mut World) -> Option<TileId> {
-        world.access(
-            |map: Res<MapMgr>,
-             nations: Res<NationEntities>,
-             homes: Query<&HomeTile>,
-             mut anchors: Query<&mut OverlayAnchor>| {
-                imperialism_simulation::overlay_anchor_for_nation(
-                    nation,
-                    &map,
-                    &nations,
-                    &homes,
-                    &mut anchors,
-                )
-            },
-        )
-    }
-
     #[test]
     fn nation_ocean_label_keeps_its_bind_time_overlay_anchor() {
         let nation = NationId::new(0);
@@ -679,7 +661,11 @@ mod tests {
         keep_only_owned_tile(&mut first_parts.map, owner, first_tile);
         let first = first_parts.with_loaded_stacks();
         assert_eq!(
-            overlay_anchor_for_nation(nation, &mut first.clone().start()),
+            first.map.representative_tile_index_for_nation(
+                nation,
+                first.nations.common(nation).unwrap().home_tile.0,
+                true
+            ),
             Some(first_tile)
         );
 
@@ -687,7 +673,11 @@ mod tests {
         keep_only_owned_tile(&mut second_parts.map, owner, second_tile);
         let second = second_parts.with_loaded_stacks();
         assert_eq!(
-            overlay_anchor_for_nation(nation, &mut second.clone().start()),
+            second.map.representative_tile_index_for_nation(
+                nation,
+                second.nations.common(nation).unwrap().home_tile.0,
+                true
+            ),
             Some(second_tile)
         );
 
