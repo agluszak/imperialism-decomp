@@ -1,13 +1,14 @@
 pub(super) use super::retail::stub_picture;
 use crate::RetailAssetsResource;
-use bevy::ecs::change_detection::{DetectChanges, Tick};
-use bevy::ecs::world::EntityRef;
+use bevy::ecs::change_detection::{DetectChanges, DetectChangesMut, Tick};
+use bevy::ecs::component::Mutable;
+use bevy::ecs::world::{EntityMut, EntityRef};
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyCode, KeyboardInput};
 use bevy::input_focus::FocusedInput;
 use bevy::prelude::{App, Children, Entity, Or, Resource, With, World};
 use imperialism_core::{
-    BattleReports, CivilianUnits, DiplomacyState, FleetRoster, GameSnapshot, MapMgr,
+    BattleReports, CivilianUnitId, DiplomacyState, FleetRoster, GameSnapshot, MapMgr,
     MilitaryUnitId, MissionObjective, MissionRoster, Nations, Ocean, Owner, PendingWorkState,
     ProvinceOwner, RetailCrtRng, RetailLcg, RngState, ShipId, SimulationPlugin, TaskForceId,
     TechnologyState, TileId, TradeMarketState, TurnContinuation, TurnOptions, TurnState,
@@ -227,6 +228,12 @@ pub(crate) fn military_unit(id: MilitaryUnitId, world: &mut World) -> Entity {
     found.expect("the game has the unit").0
 }
 
+pub(crate) fn civilian(id: CivilianUnitId, world: &mut World) -> Entity {
+    let mut units = world.query::<(Entity, &CivilianUnitId)>();
+    let found = units.iter(world).find(|&(_, &unit)| unit == id);
+    found.expect("the game has the civilian").0
+}
+
 /// Run Bevy visibility propagation in a headless app without a renderer.
 pub fn enable_visibility(app: &mut App) {
     use bevy::camera::visibility::VisibilityPlugin;
@@ -302,14 +309,39 @@ pub fn key_event(window: Entity, key_code: KeyCode, letter: &str) -> FocusedInpu
 
 /// Marks the whole game changed without changing its value.
 pub fn touch_game(world: &mut World) {
-    GameSnapshot::capture(world).install(world);
+    fn touch<T: Resource<Mutability = Mutable>>(world: &mut World) {
+        world.resource_mut::<T>().set_changed();
+    }
+    touch::<TurnState>(world);
+    touch::<MapMgr>(world);
+    touch::<Ocean>(world);
+    touch::<TradeMarketState>(world);
+    touch::<TechnologyState>(world);
+    touch::<DiplomacyState>(world);
+    touch::<Nations>(world);
+    touch::<MissionRoster>(world);
+    touch::<PendingWorkState>(world);
+    touch::<BattleReports>(world);
+    touch::<TurnContinuation>(world);
+    for mut object in world
+        .query_filtered::<EntityMut, GameObject>()
+        .iter_mut(world)
+    {
+        let components = object.archetype().components().to_vec();
+        for id in components {
+            // Relationships are immutable: they can only be replaced.
+            if let Ok(mut component) = object.get_mut_by_id(id) {
+                component.set_changed();
+            }
+        }
+    }
 }
 
 type GameObject = Or<(With<Owner>, With<ProvinceOwner>, With<MissionObjective>)>;
 
 /// When each part of the running game last changed, apart from the random
 /// streams, which the worker animations draw on.
-pub fn game_ticks(world: &mut World) -> ([Tick; 12], Vec<Tick>) {
+pub fn game_ticks(world: &mut World) -> ([Tick; 11], Vec<Tick>) {
     fn tick<T: Resource>(world: &World) -> Tick {
         world.resource_ref::<T>().last_changed()
     }
@@ -321,7 +353,6 @@ pub fn game_ticks(world: &mut World) -> ([Tick; 12], Vec<Tick>) {
         tick::<TechnologyState>(world),
         tick::<DiplomacyState>(world),
         tick::<Nations>(world),
-        tick::<CivilianUnits>(world),
         tick::<MissionRoster>(world),
         tick::<PendingWorkState>(world),
         tick::<BattleReports>(world),

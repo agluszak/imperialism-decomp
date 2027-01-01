@@ -5,7 +5,18 @@ use serde::{Deserialize, Serialize};
 
 /// TCivUnit specialization of `TUnit::orderType`.
 #[derive(
-    Clone, Copy, Debug, Deserialize, Enum, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
+    Clone,
+    Component,
+    Copy,
+    Debug,
+    Deserialize,
+    Enum,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+    Serialize,
 )]
 #[repr(u8)]
 #[serde(rename_all = "snake_case")]
@@ -593,27 +604,29 @@ impl From<MilitaryOrderCode> for i32 {
     }
 }
 
+/// One civilian as saves and captures describe it.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct CivilianUnitState {
-    pub(crate) nation: NationId,
-    pub(crate) unit_type: CivilianUnitKind,
-    pub(crate) location: CivilianLocation,
+pub struct CivilianUnitRecord {
+    pub nation: NationId,
+    pub unit_type: CivilianUnitKind,
+    pub location: CivilianLocation,
     /// Relative order on this tile, front first. Only comparisons within a tile matter.
-    pub(crate) stack_depth: usize,
-    pub(crate) order: CivilianWorkOrder,
+    pub stack_depth: usize,
+    pub order: CivilianWorkOrder,
     // TCivUnit::WriteTo omits the pending notification, even during development.
     #[serde(skip)]
-    pub(crate) completion: Option<CivilianCompletion>,
-    pub(crate) owner_nation: NationId,
-    pub(crate) roster_id: i16,
-    pub(crate) registered: bool,
+    pub completion: Option<CivilianCompletion>,
+    pub roster_id: i16,
+    pub registered: bool,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+/// The tile a civilian stands on.
+#[derive(Clone, Component, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum CivilianLocation {
     OnMap(TileId),
     OffMap,
 }
+
 impl CivilianLocation {
     pub const fn tile(self) -> Option<TileId> {
         match self {
@@ -623,12 +636,8 @@ impl CivilianLocation {
     }
 }
 
-impl CivilianUnitState {
-    pub(crate) fn idle(
-        nation: NationId,
-        unit_type: CivilianUnitKind,
-        location: CivilianLocation,
-    ) -> Self {
+impl CivilianUnitRecord {
+    pub fn idle(nation: NationId, unit_type: CivilianUnitKind, location: CivilianLocation) -> Self {
         Self {
             nation,
             unit_type,
@@ -636,69 +645,24 @@ impl CivilianUnitState {
             stack_depth: 0,
             order: CivilianWorkOrder::Idle,
             completion: None,
-            owner_nation: nation,
             roster_id: 0,
             registered: false,
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        nation: NationId,
-        unit_type: CivilianUnitKind,
-        location: CivilianLocation,
-        order: CivilianWorkOrder,
-        owner_nation: NationId,
-        roster_id: i16,
-        registered: bool,
-    ) -> Option<Self> {
-        let valid_location = match order {
+    /// Whether the unit stands where its work is.
+    pub fn is_at_work(&self) -> bool {
+        match self.order {
             CivilianWorkOrder::Idle
             | CivilianWorkOrder::Sleep
             | CivilianWorkOrder::Later
             | CivilianWorkOrder::Done
             | CivilianWorkOrder::Redeploy { .. } => true,
             CivilianWorkOrder::LayRail { segment, .. } => {
-                location.tile() == Some(segment.destination())
+                self.location.tile() == Some(segment.destination())
             }
-            _ => location.tile().is_some(),
-        };
-        valid_location.then_some(Self {
-            nation,
-            unit_type,
-            location,
-            stack_depth: 0,
-            order,
-            completion: None,
-            owner_nation,
-            roster_id,
-            registered,
-        })
-    }
-    pub const fn nation(&self) -> NationId {
-        self.nation
-    }
-    pub const fn location(&self) -> CivilianLocation {
-        self.location
-    }
-    pub const fn unit_type(&self) -> CivilianUnitKind {
-        self.unit_type
-    }
-
-    pub const fn order(&self) -> &CivilianWorkOrder {
-        &self.order
-    }
-
-    pub const fn owner_nation(&self) -> NationId {
-        self.owner_nation
-    }
-
-    pub const fn roster_id(&self) -> i16 {
-        self.roster_id
-    }
-
-    pub const fn registered(&self) -> bool {
-        self.registered
+            _ => self.location.tile().is_some(),
+        }
     }
 }
 

@@ -15,6 +15,7 @@ mod city_tasks;
 mod city_transport_phase;
 mod civilian_phase;
 mod civilian_work;
+mod civilians;
 mod combat_moves;
 mod components;
 mod create_random_game;
@@ -120,10 +121,14 @@ pub use civilian_work::{
     CivilianCompletion, CivilianIdleOrderMode, CivilianOrderRejection, CivilianTileAction,
     CivilianWorkOrder, EngineerConstructionChoice, EngineerConstructionOption, RailOrderRejection,
     RailSegment, activate_civilian_selection, advance_civilian_work,
-    can_afford_developer_tile_purchase, civilian_chain_head_on_tile, civilian_tile_action,
-    developer_tile_purchase_cost, do_civilians, engineer_construction_options,
-    engineer_construction_previews, is_civilian_target_eligible, order_rail_construction,
-    queue_engineer_construction, rail_construction_destinations, selectable_civilian_on_tile,
+    can_afford_developer_tile_purchase, civilian_tile_action, developer_tile_purchase_cost,
+    do_civilians, engineer_construction_options, engineer_construction_previews,
+    is_civilian_target_eligible, order_rail_construction, queue_engineer_construction,
+    rail_construction_destinations, selectable_civilian_on_tile,
+};
+pub use civilians::{
+    CivilianPlaces, CivilianWork, CurrentWork, CycleOrder, FinishedWork, Registered, StackDepth,
+    StandingCivilians, civilians_of, front_civilian, front_civilian_of, tile_of,
 };
 pub use combat_moves::{
     CombatMovesContinuation, PendingLandBattle, do_combat_moves, enter_land_battle,
@@ -151,7 +156,7 @@ pub use diplomacy::{
     toggle_player_diplomacy_grant, toggle_player_diplomacy_policy,
 };
 pub use game::{
-    CivilianUnits, GameData, GameSnapshot, MilitaryUnitRecords, MissionRecords, OrderRefused,
+    CivilianUnitRecords, GameData, GameSnapshot, MilitaryUnitRecords, MissionRecords, OrderRefused,
 };
 pub use game_score::{GameScore, generate_game_score};
 pub use ids::{
@@ -339,7 +344,7 @@ pub use turn_tail::{
     return_to_map, show_turn_alerts, update_great_power_pressure,
 };
 pub use units::{
-    ArmyCategoryTable, ArmyUnitCategory, CivilianLocation, CivilianUnitKind, CivilianUnitState,
+    ArmyCategoryTable, ArmyUnitCategory, CivilianLocation, CivilianUnitKind, CivilianUnitRecord,
     CivilianUnitTable, MilitaryEra, MilitaryOrderCode, MilitaryOrderRecord, MilitaryUnitKind,
     MilitaryUnitRecord, MilitaryUnitTable, StrategicCombatClass, StrategicCombatClassTable,
     TacticalCombatClass, TacticalCombatClassTable, UnitIdAllocator,

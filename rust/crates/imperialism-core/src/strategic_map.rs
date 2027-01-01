@@ -23,17 +23,17 @@ pub enum StrategicMapAction {
 pub enum StrategicMapClick {
     Ignored,
     StaleMarker,
-    SelectCivilian(Option<CivilianUnitId>),
+    SelectCivilian(Option<Entity>),
     SelectProvince(ProvinceId),
     SelectZone(NavyFocus),
-    CivilianReport(CivilianUnitId),
+    CivilianReport(Entity),
     SpyReport(ProvinceId),
     Garrison(ProvinceId),
     FleetReport(FleetReportKind),
     Roster(Entity),
     Marched,
     ArmyOrderRejected(ArmyOrderIssue),
-    CivilianOrderRejected(CivilianUnitId, CivilianOrderRejection),
+    CivilianOrderRejected(Entity, CivilianOrderRejection),
     CivilianOrderIssued(CivilianTileAction),
     OrdersIssued,
 }
@@ -62,7 +62,8 @@ pub fn strategic_map_action(
     diplomacy: &DiplomacyState,
     nations: &Nations,
     units: &StandingOrders,
-    civilian_units: &CivilianUnits,
+    civilians: &StandingCivilians,
+    work: &CurrentWork,
     forces: &Query<FocusedFleet, With<TaskForceId>>,
     ships: &Query<(&ShipType, &JoinsOrder)>,
 ) -> StrategicMapAction {
@@ -81,14 +82,14 @@ pub fn strategic_map_action(
         diplomacy,
         nations,
         units,
-        civilian_units,
+        civilians,
     );
     if army != ArmyMapCursorState::None {
         return Action::Army(army);
     }
 
     if !matches!(selection, StrategicSelection::Civilian(_)) {
-        let civilian = unselected_civilian_action(tile, turn, map, civilian_units);
+        let civilian = unselected_civilian_action(tile, turn, map, civilians, work);
         if civilian != CivilianTileAction::None {
             return Action::Civilian(civilian);
         }
@@ -111,18 +112,10 @@ pub fn strategic_map_action(
     }
     match selection {
         StrategicSelection::Civilian(Some(unit)) => Action::Civilian(civilian_tile_action(
-            unit,
-            tile,
-            map,
-            provinces,
-            forts,
-            technology,
-            diplomacy,
-            nations,
-            civilian_units,
+            unit, tile, map, provinces, forts, technology, diplomacy, nations, civilians, work,
         )),
         StrategicSelection::Civilian(None) => {
-            Action::Civilian(unselected_civilian_action(tile, turn, map, civilian_units))
+            Action::Civilian(unselected_civilian_action(tile, turn, map, civilians, work))
         }
         StrategicSelection::Army(source) => Action::Army(army_map_cursor_state(
             nation,
@@ -137,7 +130,7 @@ pub fn strategic_map_action(
             diplomacy,
             nations,
             units,
-            civilian_units,
+            civilians,
         )),
         StrategicSelection::Navy(_) | StrategicSelection::None => Action::Navy(navy),
     }
@@ -163,7 +156,7 @@ pub(crate) fn resolve_strategic_click(
          diplomacy: Res<DiplomacyState>,
          nations: Res<Nations>,
          units: StandingOrders,
-         civilian_units: Res<CivilianUnits>,
+         (civilians, work): (StandingCivilians, CurrentWork),
          forces: Query<FocusedFleet, With<TaskForceId>>,
          ships: Query<(&ShipType, &JoinsOrder)>| {
             strategic_map_action(
@@ -180,7 +173,8 @@ pub(crate) fn resolve_strategic_click(
                 &diplomacy,
                 &nations,
                 &units,
-                &civilian_units,
+                &civilians,
+                &work,
                 &forces,
                 &ships,
             )
@@ -216,8 +210,8 @@ pub(crate) fn resolve_strategic_click(
         ),
         Action::Navy(action) => apply_navy_map_action(tile, selection.navy(), action, world),
         Action::Civilian(CivilianTileAction::SelectUnit(unit)) => {
-            world.access(|mut civilian_units: ResMut<CivilianUnits>| {
-                activate_civilian_selection(unit, &mut civilian_units)
+            world.access(|mut civilians: CivilianPlaces| {
+                activate_civilian_selection(unit, &mut civilians)
             });
             Click::SelectCivilian(Some(unit))
         }
@@ -226,14 +220,16 @@ pub(crate) fn resolve_strategic_click(
             let Some(unit) = selection.civilian() else {
                 return Click::Ignored;
             };
-            if world.resource::<CivilianUnits>().get(&unit).is_none() {
+            if world.get_entity(unit).is_err() {
                 return Click::SelectCivilian(None);
             }
             world.access(
                 |mut map: ResMut<MapMgr>,
                  technology: Res<TechnologyState>,
                  mut nations: ResMut<Nations>,
-                 mut civilian_units: ResMut<CivilianUnits>| {
+                 mut civilians: CivilianPlaces,
+                 mut work: CivilianWork,
+                 mut finished: Query<&mut FinishedWork>| {
                     match apply_civilian_order(
                         unit,
                         tile,
@@ -241,7 +237,9 @@ pub(crate) fn resolve_strategic_click(
                         &mut map,
                         &technology,
                         &mut nations,
-                        &mut civilian_units,
+                        &mut civilians,
+                        &mut work,
+                        &mut finished,
                     ) {
                         Ok(()) => Click::CivilianOrderIssued(action),
                         Err(reason) => Click::CivilianOrderRejected(unit, reason),

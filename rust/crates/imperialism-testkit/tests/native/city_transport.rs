@@ -24,8 +24,8 @@ struct ProvinceDevelopment {
 oracle!(owned_region_development, |name| {
     let native = imperialism_testkit::run_native::<NationCase, RegionDevelopmentResult>(name)?;
     let id = native.result.provinces.province;
-    native.compare(|state, case| {
-        state.access(
+    native.compare(|world, case| {
+        world.access(
             |turn: Res<TurnState>,
              mut map: ResMut<MapMgr>,
              provinces: Res<ProvinceEntities>,
@@ -43,7 +43,7 @@ oracle!(owned_region_development, |name| {
                 )
             },
         );
-        let province = &state.provinces[id];
+        let province = &GameSnapshot::capture(world).provinces[id];
         RegionDevelopmentResult {
             provinces: ProvinceDevelopment {
                 province: id,
@@ -59,15 +59,15 @@ oracle!(owned_region_development, |name| {
 
 native!(
     [city_and_transport_phase, navy_growth_pending],
-    |state, _: EmptyCase| {
-        state.run(do_city_and_transport);
+    |world, _: EmptyCase| {
+        do_city_and_transport(world);
     }
 );
 
-native!(army_growth_selected_general, |state, _: EmptyCase| {
-    let nation = MajorNationId::from_nation(state.turn.active_nation)
+native!(army_growth_selected_general, |world, _: EmptyCase| {
+    let nation = MajorNationId::from_nation(world.resource::<TurnState>().active_nation)
         .expect("active nation is a great power");
-    state.access(
+    world.access(
         |mut technology: ResMut<TechnologyState>,
          mut nations: ResMut<Nations>,
          mut units: UpgradableUnits| {
@@ -80,5 +80,5 @@ native!(army_growth_selected_general, |state, _: EmptyCase| {
             )
         },
     );
-    state.run(do_city_and_transport);
+    do_city_and_transport(world);
 });

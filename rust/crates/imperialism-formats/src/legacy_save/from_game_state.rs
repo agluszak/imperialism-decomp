@@ -42,7 +42,7 @@ impl LegacySaveV62 {
         }
         let mut civilians = NationTable::<Vec<_>>::default();
         for (id, unit) in state.civilian_units.entries() {
-            civilians[unit.nation()].push((id, unit));
+            civilians[unit.nation].push((id, unit));
         }
         let mut missions = NationTable::<Vec<_>>::default();
         for (_, mission) in state.missions.entries() {
@@ -185,7 +185,7 @@ fn major_nation_dto(
     nation: &MajorNation,
     major_id: MajorNationId,
     military: &[(MilitaryUnitId, &MilitaryUnitRecord)],
-    civilians: &[(CivilianUnitId, &CivilianUnitState)],
+    civilians: &[(CivilianUnitId, &CivilianUnitRecord)],
     missions: &[&MissionRecord],
     pending: &NationPendingWork,
     topology: MapTopology,
@@ -588,7 +588,7 @@ fn city_orders_dto(orders: &CityOrders) -> LegacyCityOrders {
 fn post_city_dto(
     economy: &GreatPowerState,
     towns: &indexmap::IndexMap<TileId, TownState>,
-    civilians: &[(CivilianUnitId, &CivilianUnitState)],
+    civilians: &[(CivilianUnitId, &CivilianUnitRecord)],
     topology: MapTopology,
 ) -> LegacyGreatPowerPostCity {
     LegacyGreatPowerPostCity {
@@ -631,11 +631,11 @@ fn town_dto(tile: TileId, town: &TownState) -> LegacyTown {
 
 fn civilian_unit_dto(
     id: CivilianUnitId,
-    unit: &CivilianUnitState,
+    unit: &CivilianUnitRecord,
     topology: MapTopology,
 ) -> LegacyCivilianUnit {
-    let tile = option_i16(unit.location().tile().map(TileId::get));
-    let (order, target, remaining) = match unit.order() {
+    let tile = option_i16(unit.location.tile().map(TileId::get));
+    let (order, target, remaining) = match &unit.order {
         CivilianWorkOrder::Idle => (0, -1, 0),
         CivilianWorkOrder::Redeploy { source, turns } => (1, source.get() as i16, *turns),
         CivilianWorkOrder::Sleep => (2, 0, 0),
@@ -653,12 +653,12 @@ fn civilian_unit_dto(
         CivilianWorkOrder::PurchaseLand { source, turns } => (13, source.get() as i16, *turns),
     };
     LegacyCivilianUnit {
-        unit_type: i16::from(unit.unit_type().retail()),
+        unit_type: i16::from(unit.unit_type.retail()),
         tile_index: tile,
         order_target: target,
-        owner_nation: i16::from(unit.owner_nation().get()),
-        roster_id: unit.roster_id(),
-        registered: u8::from(unit.registered()),
+        owner_nation: i16::from(unit.nation.get()),
+        roster_id: unit.roster_id,
+        registered: u8::from(unit.registered),
         order,
         persistent_id: id.get(),
         remaining_turns: remaining,
@@ -1331,16 +1331,14 @@ mod tests {
             (CivilianWorkOrder::Later, 3),
             (CivilianWorkOrder::Done, 4),
         ] {
-            let unit = CivilianUnitState::new(
-                NationId::new(0),
-                CivilianUnitKind::Engineer,
-                CivilianLocation::OffMap,
+            let unit = CivilianUnitRecord {
                 order,
-                NationId::new(0),
-                0,
-                false,
-            )
-            .unwrap();
+                ..CivilianUnitRecord::idle(
+                    NationId::new(0),
+                    CivilianUnitKind::Engineer,
+                    CivilianLocation::OffMap,
+                )
+            };
             let projected = civilian_unit_dto(
                 CivilianUnitId::from_serialized(1),
                 &unit,

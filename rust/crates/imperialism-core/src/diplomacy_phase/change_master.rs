@@ -1,5 +1,5 @@
 use super::*;
-use crate::civilian_work::{move_civilian_to, remove_civilian_unit, remove_civilians_where};
+use crate::civilians::{civilian_roster, dismiss_civilian, move_civilian_to};
 use crate::diplomacy_phase::relationships::{reset_mission_row, set_relationships_to_match};
 use crate::recruitment::find_reachable_recruit_spawn_tile;
 use crate::trade::set_diplomacy_grant;
@@ -15,7 +15,8 @@ pub(super) fn change_master(
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
     units: &mut Armies,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    commands: &mut Commands,
     pending_state: &mut PendingWorkState,
 ) {
     set_nation_pair_relationship(
@@ -56,7 +57,8 @@ pub(super) fn change_master(
             diplomacy,
             nations,
             units,
-            civilian_units,
+            civilians,
+            commands,
             pending_state,
         );
         for (_, mut owner, ..) in &mut *units {
@@ -67,7 +69,7 @@ pub(super) fn change_master(
         set_boycott_policies_to_match(subject, master, diplomacy, nations);
         set_relationships_to_match(subject, master, diplomacy);
         let tiles = colony_tiles(subject, map, nations);
-        kill_enemy_civilians(subject, &tiles, map, diplomacy, nations, civilian_units);
+        kill_enemy_civilians(subject, &tiles, diplomacy, nations, civilians, commands);
         remove_boycotted_companies(
             subject,
             &tiles,
@@ -78,10 +80,11 @@ pub(super) fn change_master(
             diplomacy,
             nations,
             units,
-            civilian_units,
+            civilians,
+            commands,
             pending_state,
         );
-        deport_boycotted_civilians(subject, &tiles, map, nations, civilian_units);
+        deport_boycotted_civilians(subject, &tiles, map, nations, civilians, commands);
         if let Some(major) = MajorNationId::from_nation(master) {
             let pending = &mut nations.majors[&major].economy.pending_actions
                 [PendingActionKind::ColonyMonumentMerchantCapacity];
@@ -119,7 +122,8 @@ pub(super) fn reset_master_diplomacy_for_colony(
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
     units: &mut Armies,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    commands: &mut Commands,
     pending: &mut PendingWorkState,
 ) {
     set_one_trade(master, colony, TradePolicyScore::NEUTRAL, nations);
@@ -131,16 +135,7 @@ pub(super) fn reset_master_diplomacy_for_colony(
         .collect();
     for enemy in enemies {
         declare_war_for_colonies(
-            master,
-            enemy,
-            turn,
-            map,
-            ocean,
-            rng,
-            diplomacy,
-            nations,
-            units,
-            civilian_units,
+            master, enemy, turn, map, ocean, rng, diplomacy, nations, units, civilians, commands,
             pending,
         );
     }
@@ -156,7 +151,8 @@ pub(super) fn declare_war_for_colonies(
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
     units: &mut Armies,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    commands: &mut Commands,
     pending: &mut PendingWorkState,
 ) {
     for minor in MinorNationId::all().map(MinorNationId::nation) {
@@ -192,17 +188,18 @@ pub(super) fn declare_war_for_colonies(
                 diplomacy,
                 nations,
                 units,
-                civilian_units,
+                civilians,
+                commands,
                 pending,
             );
         }
         kill_enemy_civilians(
             minor,
             &colony_tiles(minor, map, nations),
-            map,
             diplomacy,
             nations,
-            civilian_units,
+            civilians,
+            commands,
         );
     }
 }
@@ -235,30 +232,41 @@ fn colony_tiles(colony: NationId, map: &MapMgr, nations: &Nations) -> IndexSet<T
         .collect()
 }
 
+/// The civilians of great powers on some tiles, in cycle order.
+fn civilians_in(
+    tiles: &IndexSet<TileId>,
+    civilians: &StandingCivilians,
+) -> Vec<(Entity, MajorNationId)> {
+    civilian_roster(civilians)
+        .into_iter()
+        .filter_map(|civilian| {
+            let (_, _, owner, location, _) = civilians.get(civilian).ok()?;
+            let owner = MajorNationId::from_nation(owner.0)?;
+            tiles
+                .contains(&location.tile()?)
+                .then_some((civilian, owner))
+        })
+        .collect()
+}
+
 fn kill_enemy_civilians(
     colony: NationId,
     tiles: &IndexSet<TileId>,
-    map: &MapMgr,
     diplomacy: &DiplomacyState,
     nations: &Nations,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    commands: &mut Commands,
 ) {
     let owner = owner_slot(colony, nations);
     let enemies = MajorNationTable::from_fn(|major| {
         let other = major.nation();
         other != owner && nation_is_present(other, nations) && at_war(owner, other, diplomacy)
     });
-    remove_civilians_where(
-        |unit, _| {
-            MajorNationId::from_nation(unit.owner_nation).is_some_and(|major| enemies[major])
-                && unit
-                    .location
-                    .tile()
-                    .is_some_and(|tile| tiles.contains(&tile))
-        },
-        map,
-        civilian_units,
-    );
+    for (civilian, owner) in civilians_in(tiles, &civilians.as_readonly()) {
+        if enemies[owner] {
+            dismiss_civilian(civilian, civilians, commands);
+        }
+    }
 }
 
 fn deport_boycotted_civilians(
@@ -266,7 +274,8 @@ fn deport_boycotted_civilians(
     tiles: &IndexSet<TileId>,
     map: &MapMgr,
     nations: &Nations,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    commands: &mut Commands,
 ) {
     let owner = owner_slot(colony, nations);
     let targets = MajorNationTable::from_fn(|major| {
@@ -275,23 +284,18 @@ fn deport_boycotted_civilians(
             && nation_is_present(other, nations)
             && either_side_boycotts(colony, other, nations)
     });
-    // Keep roster order. Each return can change the next civilian's spawn tile.
-    let deportees: Vec<_> = civilian_units
-        .iter()
-        .filter_map(|(&id, unit)| {
-            let major = MajorNationId::from_nation(unit.owner_nation)?;
-            (targets[major] && tiles.contains(&unit.location.tile()?)).then_some((id, major))
-        })
-        .collect();
-    for (id, major) in deportees {
-        let destination = nations.majors[&major]
-            .common
-            .home_tile
-            .and_then(|home| find_reachable_recruit_spawn_tile(home, false, map, civilian_units));
+    // Each return can change the next civilian's spawn tile.
+    for (civilian, major) in civilians_in(tiles, &civilians.as_readonly()) {
+        if !targets[major] {
+            continue;
+        }
+        let destination = nations.majors[&major].common.home_tile.and_then(|home| {
+            find_reachable_recruit_spawn_tile(home, false, map, &civilians.as_readonly())
+        });
         if let Some(destination) = destination {
-            move_civilian_to(id, destination, civilian_units);
+            move_civilian_to(civilian, destination, civilians);
         } else {
-            remove_civilian_unit(id, civilian_units);
+            dismiss_civilian(civilian, civilians, commands);
         }
     }
 }
@@ -306,7 +310,8 @@ fn remove_boycotted_companies(
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
     units: &mut Armies,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    commands: &mut Commands,
     pending: &mut PendingWorkState,
 ) {
     let Some(common) = nations.common(colony) else {
@@ -324,18 +329,8 @@ fn remove_boycotted_companies(
     }
     for major in MajorNationId::all().filter(|&major| notify[major]) {
         add_diplomacy_notice(
-            major,
-            colony,
-            0x137,
-            turn,
-            map,
-            ocean,
-            rng,
-            diplomacy,
-            nations,
-            units,
-            civilian_units,
-            pending,
+            major, colony, 0x137, turn, map, ocean, rng, diplomacy, nations, units, civilians,
+            commands, pending,
         );
         add_treaty_event(
             InterNationNewsKind::MinorTerritoryRelationshipAffected,

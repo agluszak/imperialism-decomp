@@ -472,6 +472,7 @@ fn zone_display_name(zone: OceanZoneId, ocean: &Ocean) -> &str {
 mod tests {
     use super::*;
     use crate::MilitaryOrderRecord;
+    use crate::test_support::unit_records;
     use crate::test_support::{entity, game_state};
     use indexmap::IndexMap;
 
@@ -552,45 +553,37 @@ mod tests {
             .expect("the fleet exists")
     }
 
-    fn garrison(game: &mut GameSnapshot, province: ProvinceId) -> Vec<GarrisonRow> {
-        game.run(|world| {
-            world
-                .run_system_cached_with(garrison_model, province)
-                .unwrap()
-                .units
-        })
+    fn garrison(world: &mut World, province: ProvinceId) -> Vec<GarrisonRow> {
+        world
+            .run_system_cached_with(garrison_model, province)
+            .unwrap()
+            .units
     }
 
-    fn garrison_names(game: &mut GameSnapshot, province: ProvinceId) -> Vec<String> {
-        game.run(|world| {
-            let model = world
-                .run_system_cached_with(garrison_model, province)
-                .unwrap();
-            let name = |row: &GarrisonRow| world.get::<UnitName>(row.unit).unwrap().0.clone();
-            model.units.iter().map(name).collect()
-        })
+    fn garrison_names(world: &mut World, province: ProvinceId) -> Vec<String> {
+        let model = world
+            .run_system_cached_with(garrison_model, province)
+            .unwrap();
+        let name = |row: &GarrisonRow| world.get::<UnitName>(row.unit).unwrap().0.clone();
+        model.units.iter().map(name).collect()
     }
 
-    fn roster(game: &mut GameSnapshot) -> ArmyRosterModel {
-        game.run(|world| world.run_system_cached(army_roster_model).unwrap())
+    fn roster(world: &mut World) -> ArmyRosterModel {
+        world.run_system_cached(army_roster_model).unwrap()
     }
 
-    fn toggle(game: &mut GameSnapshot, id: MilitaryUnitId, dismiss: bool) {
-        game.run(|world| {
-            let unit = entity(id, world);
-            world.trigger(ToggleReady { unit, dismiss });
-        });
+    fn toggle(world: &mut World, id: MilitaryUnitId, dismiss: bool) {
+        let unit = entity(id, world);
+        world.trigger(ToggleReady { unit, dismiss });
     }
 
-    fn upgrade(game: &mut GameSnapshot, id: MilitaryUnitId) {
-        game.run(|world| {
-            let unit = entity(id, world);
-            world.trigger(UpgradeUnit { unit });
-        });
+    fn upgrade(world: &mut World, id: MilitaryUnitId) {
+        let unit = entity(id, world);
+        world.trigger(UpgradeUnit { unit });
     }
 
-    fn dismissals(game: &mut GameSnapshot, province: ProvinceId) -> usize {
-        game.access(
+    fn dismissals(world: &mut World, province: ProvinceId) -> usize {
+        world.access(
             |provinces: Res<ProvinceEntities>,
              turn: Res<TurnState>,
              units: Query<(&Owner, &StationedIn, &MilitaryOrder, &UnitName)>| {
@@ -625,7 +618,8 @@ mod tests {
             MilitaryOrderCode::Sleep,
             "2nd",
         );
-        let report = state.read(
+        let world = &mut state.start();
+        let report = world.access(
             |turn: Res<TurnState>,
              provinces: Res<ProvinceEntities>,
              owners: ProvinceOwners,
@@ -674,18 +668,19 @@ mod tests {
             MilitaryOrderCode::Idle,
             "Watch",
         );
-        assert_eq!(garrison_names(&mut state, province), ["Watch", "Ready"]);
+        let state = &mut state.start();
+        assert_eq!(garrison_names(state, province), ["Watch", "Ready"]);
         assert!(
-            garrison(&mut state, province)
+            garrison(state, province)
                 .iter()
                 .map(|row| row.militia)
                 .eq([true, false])
         );
         for id in [idle, militia] {
-            toggle(&mut state, id, false);
+            toggle(state, id, false);
         }
         assert_eq!(
-            [idle, militia].map(|id| state.military_units[&id].order.code),
+            [idle, militia].map(|id| unit_records(state)[&id].order.code),
             [MilitaryOrderCode::Latr, MilitaryOrderCode::Idle]
         );
     }
@@ -707,39 +702,41 @@ mod tests {
         let other = add(MilitaryUnitKind::Regulars, there, MilitaryOrderCode::Idle);
         let enemy = add(MilitaryUnitKind::Regulars, here, MilitaryOrderCode::Idle);
         game.military_units[&enemy].nation = NationId::new(1);
+        let world = &mut game.start();
         for id in [first, second, militia, out, other, enemy] {
-            toggle(&mut game, id, true);
+            toggle(world, id, true);
         }
-        assert_eq!(dismissals(&mut game, here), 2);
+        assert_eq!(dismissals(world, here), 2);
         assert_eq!(
-            game.military_units.get(&first).unwrap().order.code as i32,
+            unit_records(world).get(&first).unwrap().order.code as i32,
             14
         );
-        toggle(&mut game, second, false);
+        toggle(world, second, false);
         assert_eq!(
-            game.military_units.get(&second).unwrap().order.code,
+            unit_records(world).get(&second).unwrap().order.code,
             MilitaryOrderCode::Idle
         );
-        game.run(|world| {
+        {
             let province = world.resource::<ProvinceEntities>()[here];
             world.trigger(DismissMarked { province });
-        });
-        assert!(game.military_units.get(&first).is_none());
-        assert_eq!(dismissals(&mut game, here), 0);
-        assert_eq!(dismissals(&mut game, there), 1);
+            world.flush();
+        };
+        assert!(unit_records(world).get(&first).is_none());
+        assert_eq!(dismissals(world, here), 0);
+        assert_eq!(dismissals(world, there), 1);
         for id in [second, militia, out, other, enemy] {
-            assert!(game.military_units.get(&id).is_some());
+            assert!(unit_records(world).get(&id).is_some());
         }
         assert_eq!(
-            game.military_units.get(&militia).unwrap().order.code,
+            unit_records(world).get(&militia).unwrap().order.code,
             MilitaryOrderCode::Idle
         );
         assert_eq!(
-            game.military_units.get(&out).unwrap().order.code,
+            unit_records(world).get(&out).unwrap().order.code,
             MilitaryOrderCode::Redeploy
         );
         assert_eq!(
-            game.military_units.get(&enemy).unwrap().order.code,
+            unit_records(world).get(&enemy).unwrap().order.code,
             MilitaryOrderCode::Idle
         );
     }
@@ -757,36 +754,41 @@ mod tests {
             MilitaryOrderCode::Idle,
             "Scouts",
         );
-        game.run(|world| {
+        let world = &mut game.start();
+        {
             let unit = entity(id, world);
             let name = "Armoured reconnaissance group".to_owned();
             world.trigger(RenameUnit { unit, name });
-        });
-        let name = game.military_units.get(&id).unwrap().name.to_owned();
+        };
+        let name = unit_records(world).get(&id).unwrap().name.to_owned();
         assert_eq!(name.chars().count(), 24);
-        game.technology.military_unit_ability_active_by_nation[nation]
-            [MilitaryUnitKind::MechanizedInfantry] = true;
-        let price = garrison(&mut game, province)[0].upgrade.unwrap();
+        world
+            .resource_mut::<TechnologyState>()
+            .military_unit_ability_active_by_nation[nation][MilitaryUnitKind::MechanizedInfantry] =
+            true;
+        let price = garrison(world, province)[0].upgrade.unwrap();
         assert!(price.arms > 0 && price.fuel > 0 && price.cash > 0);
-        let power = game.nations.major_mut(nation);
+        let mut nations = world.resource_mut::<Nations>();
+        let power = nations.major_mut(nation);
         power.common.treasury = 5000;
         power.city.stockpile[ResourceKind::Arms] = price.arms;
         power.city.stockpile[ResourceKind::Fuel] = price.fuel - 1;
-        let before = game.clone();
-        upgrade(&mut game, id);
-        assert_eq!(game, before);
-        game.nations.city_mut(nation).stockpile[ResourceKind::Fuel] = price.fuel;
-        upgrade(&mut game, id);
-        let unit = game.military_units.get(&id).unwrap();
+        let before = GameSnapshot::capture(world);
+        upgrade(world, id);
+        assert_eq!(GameSnapshot::capture(world), before);
+        world.resource_mut::<Nations>().city_mut(nation).stockpile[ResourceKind::Fuel] = price.fuel;
+        upgrade(world, id);
+        let units = unit_records(world);
+        let unit = units.get(&id).unwrap();
         assert_eq!(unit.unit_type, MilitaryUnitKind::MechanizedInfantry);
         assert_eq!(unit.name, name);
-        let power = game.nations.major(nation);
+        let power = world.resource::<Nations>().major(nation);
         assert_eq!(power.common.treasury, 5000 - i32::from(price.cash));
         assert_eq!(power.city.stockpile[ResourceKind::Arms], 0);
         assert_eq!(power.city.stockpile[ResourceKind::Fuel], 0);
-        let upgraded = game.clone();
-        upgrade(&mut game, id);
-        assert_eq!(game, upgraded);
+        let upgraded = GameSnapshot::capture(world);
+        upgrade(world, id);
+        assert_eq!(GameSnapshot::capture(world), upgraded);
     }
 
     #[test]
@@ -804,24 +806,27 @@ mod tests {
         );
         game.technology.military_unit_ability_active_by_nation[nation]
             [MilitaryUnitKind::MechanizedInfantry] = true;
-        assert!(garrison(&mut game, home).is_empty());
-        let before = game.clone();
-        upgrade(&mut game, id);
-        assert_eq!(game, before);
-        let cost = roster(&mut game).units[0].upgrade.unwrap();
-        let power = game.nations.major_mut(nation);
+        let game = &mut game.start();
+        assert!(garrison(game, home).is_empty());
+        let before = GameSnapshot::capture(game);
+        upgrade(game, id);
+        assert_eq!(GameSnapshot::capture(game), before);
+        let cost = roster(game).units[0].upgrade.unwrap();
+        let mut nations = game.resource_mut::<Nations>();
+        let power = nations.major_mut(nation);
         power.common.treasury = 5000;
         power.city.stockpile[ResourceKind::Arms] = cost.arms;
         power.city.stockpile[ResourceKind::Fuel] = cost.fuel;
-        upgrade(&mut game, id);
-        let upgraded = game.military_units.get(&id).unwrap();
+        upgrade(game, id);
+        let units = unit_records(game);
+        let upgraded = units.get(&id).unwrap();
         assert_eq!(upgraded.unit_type, MilitaryUnitKind::MechanizedInfantry);
         assert_eq!(upgraded.order.code, MilitaryOrderCode::Redeploy);
         assert_eq!(
-            game.nations.major(nation).common.treasury,
+            game.resource::<Nations>().major(nation).common.treasury,
             5000 - i32::from(cost.cash)
         );
-        assert!(roster(&mut game).units[0].upgrade.is_none());
+        assert!(roster(game).units[0].upgrade.is_none());
     }
 
     #[test]
@@ -853,7 +858,8 @@ mod tests {
             MilitaryOrderCode::Idle,
             "Foreign",
         );
-        let roster = roster(&mut state);
+        let state = &mut state.start();
+        let roster = roster(state);
         assert_eq!(
             roster
                 .units
@@ -881,12 +887,13 @@ mod tests {
         add(first, MilitaryUnitKind::RifleInfantry, "Rifles");
         add(second, MilitaryUnitKind::Regulars, "Newer");
 
+        let state = &mut state.start();
         assert_eq!(
-            garrison_names(&mut state, first),
+            garrison_names(state, first),
             ["Militia", "Rifles", "Line", "Cavalry"]
         );
-        assert_eq!(garrison_names(&mut state, second), ["Newer", "Other"]);
-        let roster = roster(&mut state);
+        assert_eq!(garrison_names(state, second), ["Newer", "Other"]);
+        let roster = roster(state);
         assert_eq!(
             roster
                 .units
@@ -904,11 +911,11 @@ mod tests {
         let nation = state.turn.active_nation;
         let first = add_ship(&mut state, ShipType::Frigate, zone, nation, "First");
         let second = add_ship(&mut state, ShipType::Frigate, zone, nation, "Second");
-        let leader = |game: &mut GameSnapshot| {
+        let world = &mut state.start();
+        let [first, second] = [first, second].map(|id| crate::test_support::ship(id, world));
+        let leader = |world: &mut World| {
             let kind = FleetReportKind::Intelligence { zone, nation };
-            let FleetReportModel::Intelligence(report) =
-                game.run(|world| fleet_report(kind, world))
-            else {
+            let FleetReportModel::Intelligence(report) = fleet_report(kind, world) else {
                 panic!("expected an intelligence report");
             };
             let EnemyFleetSource::Observation(authority) = report.source else {
@@ -916,14 +923,14 @@ mod tests {
             };
             authority.ship.unwrap()
         };
-        assert_eq!(leader(&mut state), "First");
-        state.navy[first].strength -= 1;
-        state.navy[first].experience = 99;
-        assert_eq!(leader(&mut state), "Second");
-        state.navy[first].experience = 100;
-        assert_eq!(leader(&mut state), "First");
-        state.navy[second].experience = 101;
-        assert_eq!(leader(&mut state), "Second");
+        assert_eq!(leader(world), "First");
+        world.get_mut::<Strength>(first).unwrap().0 -= 1;
+        world.entity_mut(first).insert(Experience(99));
+        assert_eq!(leader(world), "Second");
+        world.entity_mut(first).insert(Experience(100));
+        assert_eq!(leader(world), "First");
+        world.entity_mut(second).insert(Experience(101));
+        assert_eq!(leader(world), "Second");
     }
 
     #[test]
@@ -964,10 +971,11 @@ mod tests {
                 ),
             )
             .unwrap();
-        let FleetReportModel::Friendly(report) = state.run(|world| {
-            let force = crate::test_support::force(force, world);
+        let world = &mut state.start();
+        let force = crate::test_support::force(force, world);
+        let FleetReportModel::Friendly(report) =
             fleet_report(FleetReportKind::Friendly(force), world)
-        }) else {
+        else {
             panic!("expected friendly report");
         };
         assert_eq!(report.zone_name, "Home Sea");
@@ -995,11 +1003,10 @@ mod tests {
             NationId::new(1),
             "Foreign",
         );
-        let roster = state.run(|world| {
-            world
-                .run_system_cached_with(navy_roster_rows, NavyRosterKind::Nation)
-                .unwrap()
-        });
+        let world = &mut state.start();
+        let roster = world
+            .run_system_cached_with(navy_roster_rows, NavyRosterKind::Nation)
+            .unwrap();
         assert_eq!(
             roster.iter().map(|row| &row.name[..]).collect::<Vec<_>>(),
             ["New", "Nearer", "Old"]
@@ -1033,12 +1040,13 @@ mod tests {
                 ),
             )
             .unwrap();
-        let roster = state.run(|world| {
+        let world = &mut state.start();
+        let roster = {
             let force = crate::test_support::force(force, world);
             world
                 .run_system_cached_with(navy_roster_rows, NavyRosterKind::TaskForce(force))
                 .unwrap()
-        });
+        };
         assert_eq!(
             roster
                 .iter()

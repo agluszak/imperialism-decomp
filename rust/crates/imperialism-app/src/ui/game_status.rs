@@ -264,6 +264,7 @@ fn close(_: On<ScreenAction>, turn: Res<TurnState>, mut next: ResMut<NextState<A
 mod tests {
     use super::*;
     use crate::ui::{self, test_support};
+    use imperialism_core::WorldAccess;
     use imperialism_core::{GameSnapshot, resume_retail_save_on_strategic_map};
 
     #[test]
@@ -295,6 +296,7 @@ mod tests {
         app.update();
         assert_eq!(charts.single(app.world())?.selected, selected);
         app.world_mut().despawn(cover);
+        let game = &mut game.start();
         for &(entity, metric) in &tabs {
             assert!(app.world().get::<InteractionDisabled>(entity).is_none());
             app.world_mut().trigger(Activate { entity });
@@ -305,7 +307,7 @@ mod tests {
                 .query_filtered::<&Text, With<RetailBaseline>>();
             let labels = labels.iter(app.world()).collect::<Vec<_>>();
             assert!(labels.iter().any(|label| label.0 == caption));
-            let ranked = game.read(
+            let ranked = game.access(
                 |diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
                  units: FightingUnits,
@@ -347,7 +349,10 @@ mod tests {
             app.world().resource::<State<AppState>>().get(),
             &AppState::StrategicMap
         );
-        assert_eq!(GameSnapshot::capture(app.world()), game);
+        assert_eq!(
+            GameSnapshot::capture(app.world()),
+            GameSnapshot::capture(game)
+        );
         Ok(())
     }
 }

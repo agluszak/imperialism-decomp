@@ -4,7 +4,7 @@ use super::NationCase;
 use bevy_ecs::prelude::{Query, Res, ResMut};
 use imperialism_core::{
     Development, DiplomacyState, MapMgr, Nations, ProvinceEntities, SeaPatrols, TurnState,
-    rebuild_nation_resource_yields,
+    WorldAccess, rebuild_nation_resource_yields,
 };
 
 native!(
@@ -13,8 +13,8 @@ native!(
         ai_nation_resource_yield_rebuild_clamps_targets,
         nation_resource_yield_rebuild_multiple_towns
     ],
-    |state, case: NationCase| {
-        state.access(
+    |world, case: NationCase| {
+        world.access(
             |turn: Res<TurnState>,
              map: Res<MapMgr>,
              provinces: Res<ProvinceEntities>,

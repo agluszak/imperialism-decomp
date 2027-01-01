@@ -154,10 +154,13 @@ mod tests {
     use crate::ui::strategic_map::StrategicView;
     use crate::ui::test_support::beginning_of_game_parts;
 
-    fn find(search: MapSearch, name: &str, game: &GameSnapshot) -> Option<TileId> {
-        game.read(
-            |provinces: Res<ProvinceEntities>, names: Query<&ProvinceName>| {
-                search.target(name, &game.map, &provinces, &names, &game.ocean)
+    fn find(search: MapSearch, name: &str, world: &mut World) -> Option<TileId> {
+        world.access(
+            |map: Res<MapMgr>,
+             ocean: Res<Ocean>,
+             provinces: Res<ProvinceEntities>,
+             names: Query<&ProvinceName>| {
+                search.target(name, &map, &provinces, &names, &ocean)
             },
         )
     }
@@ -173,11 +176,11 @@ mod tests {
         for id in [first, second] {
             parts.provinces[id].name = "Twin City".into();
         }
-        let game = parts.with_loaded_stacks();
+        let game = &mut parts.with_loaded_stacks().start();
 
-        assert_eq!(find(MapSearch::Province, "Twin City", &game), Some(city));
+        assert_eq!(find(MapSearch::Province, "Twin City", game), Some(city));
         for query in ["twin city", "Twin City ", "Twin"] {
-            assert_eq!(find(MapSearch::Province, query, &game), None);
+            assert_eq!(find(MapSearch::Province, query, game), None);
         }
     }
 
@@ -195,21 +198,21 @@ mod tests {
             zone,
             port_tile: TileId::new(900),
         }));
-        let game = parts.with_loaded_stacks();
+        let game = &mut parts.with_loaded_stacks().start();
 
-        assert_eq!(find(MapSearch::SeaZone, "Twin bay", &game), None);
-        let tile = find(MapSearch::SeaZone, "Twin Bay", &game).unwrap();
+        assert_eq!(find(MapSearch::SeaZone, "Twin bay", game), None);
+        let tile = find(MapSearch::SeaZone, "Twin Bay", game).unwrap();
         assert_eq!(tile, target);
         let mut view = StrategicView::default();
-        view.center_on(tile, &game.map);
+        view.center_on(tile, game.resource());
         assert_eq!(
             view,
             StrategicView::Detailed {
-                origin: game.map.geometry().tile(22, 31).unwrap(),
+                origin: game.resource::<MapMgr>().geometry().tile(22, 31).unwrap(),
             }
         );
         let mut view = StrategicView::Overview(default());
-        view.center_on(tile, &game.map);
+        view.center_on(tile, game.resource());
         assert_eq!(
             view,
             StrategicView::Overview(OceanViewport {
@@ -225,12 +228,12 @@ mod tests {
             parts.map.topology = topology;
             parts.map.provinces[ProvinceId::new(0)] = ProvinceLand::default();
             parts.provinces[ProvinceId::new(0)] = ProvinceRecord::default();
-            let game = parts.with_loaded_stacks();
-            let tile = find(MapSearch::Province, "", &game).unwrap();
+            let game = &mut parts.with_loaded_stacks().start();
+            let tile = find(MapSearch::Province, "", game).unwrap();
             let mut view = StrategicView::Overview(OceanViewport {
                 origin: IVec2::new(12, 12),
             });
-            view.center_on(tile, &game.map);
+            view.center_on(tile, game.resource());
             assert_eq!(
                 view,
                 StrategicView::Overview(OceanViewport {

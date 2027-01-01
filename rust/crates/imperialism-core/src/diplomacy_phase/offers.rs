@@ -6,7 +6,6 @@ use crate::diplomacy_phase::war::{
     evaluate_join_war, peace_allies_fighting, process_one_queued_war, queue_wars_against_enemies_of,
 };
 use crate::trade::reset_diplomacy_commitments;
-use bevy_ecs::prelude::Query;
 
 pub(super) fn give_grant_to(
     source: MajorNationId,
@@ -57,7 +56,8 @@ pub(super) fn add_diplomacy_offer(
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
     units: &mut Armies,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    commands: &mut Commands,
     pending: &mut PendingWorkState,
 ) {
     if let Some(major) = MajorNationId::from_nation(target) {
@@ -77,18 +77,8 @@ pub(super) fn add_diplomacy_offer(
     }
 
     add_minor_diplomacy_offer(
-        target,
-        source,
-        policy,
-        turn,
-        map,
-        ocean,
-        rng,
-        diplomacy,
-        nations,
-        units,
-        civilian_units,
-        pending,
+        target, source, policy, turn, map, ocean, rng, diplomacy, nations, units, civilians,
+        commands, pending,
     );
 }
 
@@ -103,7 +93,8 @@ pub(super) fn add_minor_diplomacy_offer(
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
     units: &mut Armies,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    commands: &mut Commands,
     pending: &mut PendingWorkState,
 ) {
     match policy {
@@ -125,17 +116,8 @@ pub(super) fn add_minor_diplomacy_offer(
                     }
                 } else {
                     change_master(
-                        target,
-                        source,
-                        turn,
-                        map,
-                        ocean,
-                        rng,
-                        diplomacy,
-                        nations,
-                        units,
-                        civilian_units,
-                        pending,
+                        target, source, turn, map, ocean, rng, diplomacy, nations, units,
+                        civilians, commands, pending,
                     );
                 }
                 add_treaty_event(
@@ -158,7 +140,8 @@ pub(super) fn add_minor_diplomacy_offer(
                     diplomacy,
                     nations,
                     units,
-                    civilian_units,
+                    civilians,
+                    commands,
                     pending,
                 );
             }
@@ -192,7 +175,8 @@ pub(super) fn add_minor_diplomacy_offer(
                     diplomacy,
                     nations,
                     units,
-                    civilian_units,
+                    civilians,
+                    commands,
                     pending,
                 );
             }
@@ -226,7 +210,8 @@ pub(super) fn add_minor_diplomacy_offer(
                     diplomacy,
                     nations,
                     units,
-                    civilian_units,
+                    civilians,
+                    commands,
                     pending,
                 );
             }
@@ -252,7 +237,8 @@ pub(super) fn add_diplomacy_notice(
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
     units: &mut Armies,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    commands: &mut Commands,
     pending: &mut PendingWorkState,
 ) {
     if nations.majors[&nation].economy.diplomacy_eligible {
@@ -271,7 +257,8 @@ pub(super) fn add_diplomacy_notice(
             diplomacy,
             nations,
             units,
-            civilian_units,
+            civilians,
+            commands,
             pending,
         );
     }
@@ -290,7 +277,8 @@ pub(super) fn add_diplomacy_notice(
         diplomacy,
         nations,
         units,
-        civilian_units,
+        civilians,
+        commands,
         pending,
     );
 }
@@ -309,7 +297,8 @@ pub(super) fn reply_to_diplomacy_offers_from(
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
     units: &mut Armies,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    commands: &mut Commands,
     navy: &FightingShips,
     landings: &Landings,
     pending: &mut PendingWorkState,
@@ -327,57 +316,21 @@ pub(super) fn reply_to_diplomacy_offers_from(
         for index in first..count {
             let proposal = pending.nations[nation].proposals[index];
             let Some(accept) = automatic_reply(
-                nation,
-                proposal,
-                turn,
-                map,
-                provinces,
-                owners,
-                forts,
-                ocean,
-                rng,
-                technology,
-                diplomacy,
-                nations,
-                units,
-                civilian_units,
-                navy,
-                landings,
-                pending,
+                nation, proposal, turn, map, provinces, owners, forts, ocean, rng, technology,
+                diplomacy, nations, units, civilians, commands, navy, landings, pending,
             ) else {
                 return TurnContinuation::DiplomacyOffer { nation, index };
             };
             apply_offer_decision(
-                nation,
-                proposal,
-                accept,
-                turn,
-                map,
-                ocean,
-                rng,
-                diplomacy,
-                nations,
-                units,
-                civilian_units,
-                pending,
+                nation, proposal, accept, turn, map, ocean, rng, diplomacy, nations, units,
+                civilians, commands, pending,
             );
         }
         reset_diplomacy_commitments(nation, nations);
     }
     process_one_queued_war(
-        turn,
-        map,
-        provinces,
-        owners,
-        ocean,
-        rng,
-        technology,
-        diplomacy,
-        nations,
-        units,
-        civilian_units,
-        navy,
-        pending,
+        turn, map, provinces, owners, ocean, rng, technology, diplomacy, nations, units, civilians,
+        commands, navy, pending,
     )
 }
 
@@ -397,7 +350,8 @@ fn automatic_reply(
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
     units: &mut Armies,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    commands: &mut Commands,
     navy: &FightingShips,
     landings: &Landings,
     pending: &mut PendingWorkState,
@@ -439,23 +393,8 @@ fn automatic_reply(
         DiplomacyPolicy::NonAggressionPact => true,
         DiplomacyPolicy::PeaceTreaty => {
             let join = evaluate_join_war(
-                nation,
-                source,
-                turn,
-                map,
-                provinces,
-                owners,
-                forts,
-                ocean,
-                rng,
-                technology,
-                diplomacy,
-                nations,
-                units,
-                civilian_units,
-                navy,
-                landings,
-                pending,
+                nation, source, turn, map, provinces, owners, forts, ocean, rng, technology,
+                diplomacy, nations, units, civilians, commands, navy, landings, pending,
             );
             if join {
                 add_treaty_event(
@@ -485,23 +424,15 @@ pub(super) fn apply_offer_decision(
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
     units: &mut Armies,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    commands: &mut Commands,
     pending: &mut PendingWorkState,
 ) {
     let DiplomacyProposal { source, policy } = proposal;
     if !accept {
         reject_diplomacy_offer(
-            nation,
-            proposal,
-            turn,
-            map,
-            ocean,
-            rng,
-            diplomacy,
-            nations,
-            units,
-            civilian_units,
-            pending,
+            nation, proposal, turn, map, ocean, rng, diplomacy, nations, units, civilians,
+            commands, pending,
         );
         return;
     }
@@ -517,7 +448,8 @@ pub(super) fn apply_offer_decision(
                 diplomacy,
                 nations,
                 units,
-                civilian_units,
+                civilians,
+                commands,
                 pending,
             );
             add_treaty_event(
@@ -555,7 +487,8 @@ pub(super) fn apply_offer_decision(
                 diplomacy,
                 nations,
                 units,
-                civilian_units,
+                civilians,
+                commands,
                 pending,
             );
         }
@@ -605,7 +538,8 @@ pub(super) fn apply_offer_decision(
                     diplomacy,
                     nations,
                     units,
-                    civilian_units,
+                    civilians,
+                    commands,
                     pending,
                 );
             }
@@ -622,7 +556,8 @@ pub(super) fn apply_offer_decision(
                 diplomacy,
                 nations,
                 units,
-                civilian_units,
+                civilians,
+                commands,
                 pending,
             );
             return;
@@ -638,7 +573,8 @@ pub(super) fn apply_offer_decision(
                 diplomacy,
                 nations,
                 units,
-                civilian_units,
+                civilians,
+                commands,
                 pending,
             );
             add_treaty_event(
@@ -665,7 +601,8 @@ pub(super) fn apply_offer_decision(
             diplomacy,
             nations,
             units,
-            civilian_units,
+            civilians,
+            commands,
             pending,
         );
     }
@@ -681,7 +618,8 @@ fn reject_diplomacy_offer(
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
     units: &mut Armies,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    commands: &mut Commands,
     pending: &mut PendingWorkState,
 ) {
     let DiplomacyProposal { source, policy } = proposal;
@@ -697,7 +635,8 @@ fn reject_diplomacy_offer(
             diplomacy,
             nations,
             units,
-            civilian_units,
+            civilians,
+            commands,
             pending,
         );
     }

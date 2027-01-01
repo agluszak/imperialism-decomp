@@ -222,14 +222,13 @@ fn alliance_offers(count: usize) -> GameSnapshot {
         major.auto = Some(AutoGreatPowerState::default());
         major.economy.diplomacy_policy_by_nation[player.nation()] = Some(DiplomacyPolicy::Alliance);
     });
-    let mut state = parts.with_loaded_stacks();
-    let TurnStop::DiplomacyOffer = state
-        .run(|world| answer(imperialism_core::TurnAnswer::EndOrders, OPTIONS, world))
-        .unwrap()
+    let state = &mut parts.with_loaded_stacks().start();
+    let TurnStop::DiplomacyOffer =
+        answer(imperialism_core::TurnAnswer::EndOrders, OPTIONS, state).unwrap()
     else {
         panic!("alliance offer must stop for the diplomacy-offer dialog");
     };
-    state
+    GameSnapshot::capture(state)
 }
 
 fn war_join_state() -> GameSnapshot {
@@ -258,13 +257,13 @@ fn war_join_state() -> GameSnapshot {
     }
     let mut state = parts.with_loaded_stacks();
     set_country_status(minor, CountryStatus::Independent, &mut state.nations);
-    let TurnStop::DiplomacyWarJoin = state
-        .run(|world| answer(imperialism_core::TurnAnswer::EndOrders, OPTIONS, world))
-        .unwrap()
+    let state = &mut state.start();
+    let TurnStop::DiplomacyWarJoin =
+        answer(imperialism_core::TurnAnswer::EndOrders, OPTIONS, state).unwrap()
     else {
         panic!("declare-war on the favorite's minor must stop for the war-join dialog");
     };
-    state
+    GameSnapshot::capture(state)
 }
 
 fn dialog_app(state: GameSnapshot) -> (App, Entity, Entity) {
@@ -412,8 +411,9 @@ fn only_the_first_foreground_choice_can_confirm_an_alliance() -> anyhow::Result<
     parts.diplomacy.mission_levels[player][target] = DiplomaticMissionLevel::Embassy;
     parts.diplomacy.relationships[target][enemy] = DiplomaticRelationship::War;
     parts.diplomacy.relationships[enemy][target] = DiplomaticRelationship::War;
-    let mut game = parts.with_loaded_stacks();
+    let game = parts.with_loaded_stacks();
     let policy = DiplomacyPolicy::Alliance;
+    let game = &mut game.start();
     assert_eq!(
         game.access(
             |turn: Res<TurnState>,
@@ -423,7 +423,7 @@ fn only_the_first_foreground_choice_can_confirm_an_alliance() -> anyhow::Result<
              mut diplomacy: ResMut<DiplomacyState>,
              mut nations: ResMut<Nations>,
              mut units: Armies,
-             mut civilian_units: ResMut<CivilianUnits>,
+             (mut civilians, mut commands): (CivilianPlaces, Commands),
              mut pending: ResMut<PendingWorkState>| {
                 toggle_player_diplomacy_policy(
                     source,
@@ -437,14 +437,15 @@ fn only_the_first_foreground_choice_can_confirm_an_alliance() -> anyhow::Result<
                     &mut diplomacy,
                     &mut nations,
                     &mut units,
-                    &mut civilian_units,
+                    &mut civilians,
+                    &mut commands,
                     &mut pending,
                 )
             }
         ),
         Err(PlayerDiplomacyRefusal::NeedsEntanglementConfirmation)
     );
-    let (mut app, _) = diplomacy_app(game)?;
+    let (mut app, _) = diplomacy_app(GameSnapshot::capture(game))?;
     let order = |app: &App| {
         GameSnapshot::capture(app.world())
             .nations
@@ -607,14 +608,12 @@ fn loaded_unilateral_order_keeps_an_empty_sheet_and_resumes_at_the_next_offer() 
         [DiplomacyPolicy::BuildEmbassy, DiplomacyPolicy::Alliance]
             .map(|policy| DiplomacyProposal { source, policy })
             .into();
-    let mut state = parts.with_loaded_stacks();
+    let state = &mut parts.with_loaded_stacks().start();
     assert_eq!(
-        state
-            .run(|world| answer(imperialism_core::TurnAnswer::EndOrders, OPTIONS, world))
-            .unwrap(),
+        answer(imperialism_core::TurnAnswer::EndOrders, OPTIONS, state).unwrap(),
         TurnStop::DiplomacyOffer
     );
-    let (mut app, _) = diplomacy_app(state)?;
+    let (mut app, _) = diplomacy_app(GameSnapshot::capture(state))?;
     let mut letters = app.world_mut().query::<(&DiplomacyLetter, &Text)>();
     let (letter, text) = letters.single(app.world())?;
     assert!(text.0.is_empty());
@@ -630,7 +629,7 @@ fn loaded_unilateral_order_keeps_an_empty_sheet_and_resumes_at_the_next_offer() 
 #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
 fn only_a_displayed_letter_can_be_answered() -> anyhow::Result<()> {
     let (mut app, _) = diplomacy_app(alliance_offers(2))?;
-    let mut expected = GameSnapshot::capture(app.world());
+    let expected = GameSnapshot::capture(app.world());
     let mut letters = app.world_mut().query::<(&DiplomacyLetter, &Text)>();
     let (letter, text) = letters.single(app.world())?;
     let first = text.0.clone();
@@ -641,14 +640,14 @@ fn only_a_displayed_letter_can_be_answered() -> anyhow::Result<()> {
             SoundId::new(5000)
         );
     }
+    let expected = &mut expected.start();
     assert_eq!(
-        expected
-            .run(|world| answer(
-                imperialism_core::TurnAnswer::Diplomacy { accept: true },
-                OPTIONS,
-                world
-            ))
-            .unwrap(),
+        answer(
+            imperialism_core::TurnAnswer::Diplomacy { accept: true },
+            OPTIONS,
+            expected
+        )
+        .unwrap(),
         TurnStop::DiplomacyOffer
     );
     let info = controls(&mut app).inft;
@@ -656,14 +655,14 @@ fn only_a_displayed_letter_can_be_answered() -> anyhow::Result<()> {
         app.world_mut().trigger(Activate { entity });
     }
     app.update();
-    assert!(GameSnapshot::capture(app.world()) == expected);
+    assert!(GameSnapshot::capture(app.world()) == GameSnapshot::capture(expected));
     let screen = app
         .world_mut()
         .query::<&DiplomacyScreen>()
         .single(app.world())?;
     assert_eq!(screen.mode, DiplomacyMode::Offers);
     let DiplomacyPhaseResult::Offer(prompt) =
-        diplomacy_phase_result(&expected.pending, &expected.continuation)
+        diplomacy_phase_result(expected.resource(), expected.resource())
     else {
         panic!("expected second alliance offer");
     };
@@ -671,17 +670,14 @@ fn only_a_displayed_letter_can_be_answered() -> anyhow::Result<()> {
     let (letter, text) = letters.single(app.world())?;
     assert_eq!((letter.accept, letter.reject), (accept, reject));
     assert_ne!(text.0, first);
-    expected
-        .run(|world| {
-            answer(
-                imperialism_core::TurnAnswer::Diplomacy { accept: false },
-                OPTIONS,
-                world,
-            )
-        })
-        .unwrap();
+    answer(
+        imperialism_core::TurnAnswer::Diplomacy { accept: false },
+        OPTIONS,
+        expected,
+    )
+    .unwrap();
     activate(&mut app, reject);
-    assert!(GameSnapshot::capture(app.world()) == expected);
+    assert!(GameSnapshot::capture(app.world()) == GameSnapshot::capture(expected));
     Ok(())
 }
 
@@ -1049,7 +1045,7 @@ fn browse_information_and_council_then_return_to_the_same_offer() -> anyhow::Res
         .query_filtered::<Entity, With<DiplomacyScreen>>()
         .single(app.world())?;
     let screen = |app: &App| *app.world().get::<DiplomacyScreen>(root).unwrap();
-    let mut expected = GameSnapshot::capture(app.world());
+    let expected = GameSnapshot::capture(app.world());
     let DiplomacyPhaseResult::Offer(prompt) =
         diplomacy_phase_result(&expected.pending, &expected.continuation)
     else {
@@ -1093,17 +1089,15 @@ fn browse_information_and_council_then_return_to_the_same_offer() -> anyhow::Res
     assert_eq!(screen(&app).topic(), DiplomacyTopic::Offers);
     assert_eq!(screen(&app).framed_nation, prompt.nation.nation());
     assert!(GameSnapshot::capture(app.world()) == expected);
-    expected
-        .run(|world| {
-            answer(
-                imperialism_core::TurnAnswer::Diplomacy { accept: true },
-                OPTIONS,
-                world,
-            )
-        })
-        .unwrap();
+    let expected = &mut expected.start();
+    answer(
+        imperialism_core::TurnAnswer::Diplomacy { accept: true },
+        OPTIONS,
+        expected,
+    )
+    .unwrap();
     press_key(&mut app, window, KeyCode::NumpadEnter);
-    assert!(GameSnapshot::capture(app.world()) == expected);
+    assert!(GameSnapshot::capture(app.world()) == GameSnapshot::capture(expected));
     Ok(())
 }
 
@@ -1111,18 +1105,15 @@ fn browse_information_and_council_then_return_to_the_same_offer() -> anyhow::Res
 #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
 fn escape_rejects_an_incoming_war_join() -> anyhow::Result<()> {
     let (mut app, window) = diplomacy_app(war_join_state())?;
-    let mut expected = GameSnapshot::capture(app.world());
-    expected
-        .run(|world| {
-            answer(
-                imperialism_core::TurnAnswer::Diplomacy { accept: false },
-                OPTIONS,
-                world,
-            )
-        })
-        .unwrap();
+    let expected = &mut GameSnapshot::capture(app.world()).start();
+    answer(
+        imperialism_core::TurnAnswer::Diplomacy { accept: false },
+        OPTIONS,
+        expected,
+    )
+    .unwrap();
     press_key(&mut app, window, KeyCode::Escape);
-    assert!(GameSnapshot::capture(app.world()) == expected);
+    assert!(GameSnapshot::capture(app.world()) == GameSnapshot::capture(expected));
     Ok(())
 }
 

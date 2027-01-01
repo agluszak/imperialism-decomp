@@ -1,7 +1,7 @@
 //! Native transition differentials for trade settlement and capacity.
 
 use super::NationCase;
-use bevy_ecs::prelude::{Res, ResMut};
+use bevy_ecs::prelude::*;
 use imperialism_core::*;
 use serde::Deserialize;
 
@@ -39,14 +39,14 @@ struct TradePolicySetCase {
 
 native!(
     major_trade_settlement,
-    |state, case: MajorTradeSettlementCase| {
+    |world, case: MajorTradeSettlementCase| {
         for settlement in case.settlements {
             purchase_item(
                 case.nation,
                 settlement.resource,
                 settlement.amount,
                 settlement.price,
-                &mut state.nations,
+                &mut world.resource_mut(),
             );
         }
     }
@@ -54,65 +54,79 @@ native!(
 
 native!(
     purchased_items_phase,
-    |state, case: PurchasedItemsPhaseCase| {
-        remember_trade_bids(case.nation, &mut state.nations);
+    |world, case: PurchasedItemsPhaseCase| {
+        remember_trade_bids(case.nation, &mut world.resource_mut());
         for purchase in case.purchases {
             purchase_item(
                 case.nation,
                 purchase.resource,
                 purchase.amount,
                 purchase.price,
-                &mut state.nations,
+                &mut world.resource_mut(),
             );
         }
-        commit_purchased_items(case.nation, &mut state.nations);
+        commit_purchased_items(case.nation, &mut world.resource_mut());
     }
 );
 
-native!(recall_trade_bids, |state, case: NationCase| {
-    imperialism_core::recall_trade_bids(case.nation, &mut state.nations);
+native!(recall_trade_bids, |world, case: NationCase| {
+    imperialism_core::recall_trade_bids(case.nation, &mut world.resource_mut());
 });
 
-native!(player_trade_phase_reset, |state, case: NationCase| {
-    reset_player_trade_phase(case.nation, &mut state.nations);
+native!(player_trade_phase_reset, |world, case: NationCase| {
+    reset_player_trade_phase(case.nation, &mut world.resource_mut());
 });
 
 native!(
     ai_capital_selection_trade_bids,
-    |state, case: NationCase| {
-        prepare_capital_trade_bids(
-            case.nation,
-            &state.turn,
-            &mut state.rng,
-            &state.market,
-            &state.technology,
-            &state.diplomacy,
-            &mut state.nations,
+    |world, case: NationCase| {
+        world.access(
+            |turn: Res<TurnState>,
+             market: Res<TradeMarketState>,
+             technology: Res<TechnologyState>,
+             diplomacy: Res<DiplomacyState>,
+             mut nations: ResMut<Nations>,
+             mut rng: ResMut<RngState>| {
+                prepare_capital_trade_bids(
+                    case.nation,
+                    &turn,
+                    &mut rng,
+                    &market,
+                    &technology,
+                    &diplomacy,
+                    &mut nations,
+                )
+            },
         );
     }
 );
 
-native!(trade_capacity_refresh, |state, case: NationCase| {
-    refresh_merchant_capacity(case.nation, &mut state.nations);
+native!(trade_capacity_refresh, |world, case: NationCase| {
+    refresh_merchant_capacity(case.nation, &mut world.resource_mut());
 });
 
-native!(trade_market_price, |state, (): ()| {
-    recalculate_trade_prices(&mut state.market);
+native!(trade_market_price, |world, (): ()| {
+    recalculate_trade_prices(&mut world.resource_mut());
 });
 
-native!(trade_policy_step, |state, case: TradePolicyStepCase| {
-    decrement_trade_policy_score(case.source, case.target, &mut state.nations);
+native!(trade_policy_step, |world, case: TradePolicyStepCase| {
+    decrement_trade_policy_score(case.source, case.target, &mut world.resource_mut());
 });
 
-native!(trade_policy_set, |state, case: TradePolicySetCase| {
-    set_trade_policy(case.nation, case.target, case.policy, &mut state.nations);
+native!(trade_policy_set, |world, case: TradePolicySetCase| {
+    set_trade_policy(
+        case.nation,
+        case.target,
+        case.policy,
+        &mut world.resource_mut(),
+    );
 });
 
 // DrainRankedDealsWithHumanAutoAccept exercises settlement under automatic acceptance.
 native!(
     [trade_phase, trade_phase_sell_only, second_turn_trade_phase],
-    |state, (): ()| {
-        let mut progress = state.access(
+    |world, (): ()| {
+        let mut progress = world.access(
             |turn: Res<TurnState>,
              mut map: ResMut<MapMgr>,
              ocean: Res<Ocean>,
@@ -122,7 +136,7 @@ native!(
              mut diplomacy: ResMut<DiplomacyState>,
              mut nations: ResMut<Nations>,
              mut units: Armies,
-             mut civilian_units: ResMut<CivilianUnits>,
+             (mut civilians, mut commands): (CivilianPlaces, Commands),
              mut pending: ResMut<PendingWorkState>,
              mut continuation: ResMut<TurnContinuation>| {
                 begin_trade_phase(
@@ -135,22 +149,32 @@ native!(
                     &mut diplomacy,
                     &mut nations,
                     &mut units,
-                    &mut civilian_units,
+                    &mut civilians,
+                    &mut commands,
                     &mut pending,
                     &mut continuation,
                 )
             },
         );
         while let TradeProgress::Offer(offer) = progress {
-            progress = reply_to_trade_offer(
-                offer.amount,
-                false,
-                &mut state.rng,
-                &mut state.market,
-                &state.technology,
-                &mut state.diplomacy,
-                &mut state.nations,
-                &mut state.continuation,
+            progress = world.access(
+                |mut market: ResMut<TradeMarketState>,
+                 technology: Res<TechnologyState>,
+                 mut diplomacy: ResMut<DiplomacyState>,
+                 mut nations: ResMut<Nations>,
+                 mut continuation: ResMut<TurnContinuation>,
+                 mut rng: ResMut<RngState>| {
+                    reply_to_trade_offer(
+                        offer.amount,
+                        false,
+                        &mut rng,
+                        &mut market,
+                        &technology,
+                        &mut diplomacy,
+                        &mut nations,
+                        &mut continuation,
+                    )
+                },
             );
         }
     }

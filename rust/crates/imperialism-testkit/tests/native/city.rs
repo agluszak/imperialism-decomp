@@ -1,6 +1,7 @@
 //! Native transition differentials for city production rules.
 
 use super::NationCase;
+use bevy_ecs::prelude::World;
 use imperialism_core::*;
 use serde::{Deserialize, Serialize};
 
@@ -26,14 +27,19 @@ struct CityItemOrderResult {
     fabric_tracking: i16,
 }
 
-fn set_item_order(state: &mut GameSnapshot, case: CityItemOrderCase) -> CityItemOrderResult {
+fn set_item_order(world: &mut World, case: CityItemOrderCase) -> CityItemOrderResult {
     let result = set_city_order_quantity(
         case.nation,
         CityOrderId::Item(case.output),
         case.quantity,
-        &mut state.nations,
+        &mut world.resource_mut(),
     );
-    let order = &state.nations.major(case.nation).city.orders.items[case.output];
+    let order = &world
+        .resource::<Nations>()
+        .major(case.nation)
+        .city
+        .orders
+        .items[case.output];
     CityItemOrderResult {
         applied: u8::from(result.is_ok()),
         quantity: order.progress.quantity,
@@ -47,10 +53,10 @@ native!(
     set_item_order
 );
 
-native!(power_plant_upgrade, |state, case: PowerPlantUpgradeCase| {
-    set_power_plant_upgrade(case.nation, case.enabled, &mut state.nations);
+native!(power_plant_upgrade, |world, case: PowerPlantUpgradeCase| {
+    set_power_plant_upgrade(case.nation, case.enabled, &mut world.resource_mut());
 });
 
-native!(created_items_phase, |state, case: NationCase| {
-    add_created_items(case.nation, &mut state.nations);
+native!(created_items_phase, |world, case: NationCase| {
+    add_created_items(case.nation, &mut world.resource_mut());
 });

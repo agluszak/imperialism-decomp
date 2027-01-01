@@ -404,7 +404,7 @@ mod tests {
             TurnReward::ShipyardIronworkingUpgrade,
             TurnReward::RailyardExpansion,
         ];
-        let mut expected = parts.with_loaded_stacks();
+        let expected = parts.with_loaded_stacks();
         let mut app = test_support::retail_app(AppState::Newspaper)?;
         ui::insert_game_session_world(app.world_mut(), expected.clone());
         ui::map_help::register(&mut app);
@@ -435,15 +435,13 @@ mod tests {
         app.update();
         assert_ne!(app.world().resource::<Briefings>().0, history);
         let music = app.world().resource::<ui::GamePreferences>().music_volume() != 0;
-        expected
-            .run(|world| {
-                answer(
-                    TurnAnswer::CloseNewspaper,
-                    imperialism_core::TurnOptions { music, ..OPTIONS },
-                    world,
-                )
-            })
-            .unwrap();
+        let expected = &mut expected.start();
+        answer(
+            TurnAnswer::CloseNewspaper,
+            imperialism_core::TurnOptions { music, ..OPTIONS },
+            expected,
+        )
+        .unwrap();
         for entity in [end, end, help] {
             app.world_mut().trigger(Activate { entity });
         }
@@ -452,7 +450,10 @@ mod tests {
             *app.world().resource::<State<AppState>>().get(),
             AppState::StrategicMap
         );
-        assert_eq!(GameSnapshot::capture(app.world()), expected);
+        assert_eq!(
+            GameSnapshot::capture(app.world()),
+            GameSnapshot::capture(expected)
+        );
         Ok(())
     }
 }

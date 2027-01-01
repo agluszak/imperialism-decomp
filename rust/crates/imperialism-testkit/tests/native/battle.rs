@@ -1,6 +1,7 @@
 //! Combat moves and interactive army battles.
 
 use super::{EmptyCase, province_index, turn_options};
+use bevy_ecs::prelude::World;
 use imperialism_core::*;
 use serde::{Deserialize, Serialize};
 
@@ -41,8 +42,8 @@ struct CombatMovesResult {
     units: Vec<MilitaryUnitPosition>,
 }
 
-fn combat_moves_result(state: &GameSnapshot, battles: Vec<PendingLandBattle>) -> CombatMovesResult {
-    let units = state
+fn combat_moves_result(world: &World, battles: Vec<PendingLandBattle>) -> CombatMovesResult {
+    let units = GameSnapshot::capture(world)
         .military_units
         .entries()
         .map(|(id, unit)| MilitaryUnitPosition {
@@ -53,74 +54,67 @@ fn combat_moves_result(state: &GameSnapshot, battles: Vec<PendingLandBattle>) ->
     CombatMovesResult { battles, units }
 }
 
-native!(combat_moves_uncontested, |state, _: EmptyCase| {
-    assert!(differential::combat_moves(state, None).is_none());
-    combat_moves_result(state, Vec::new())
+native!(combat_moves_uncontested, |world, _: EmptyCase| {
+    assert!(differential::combat_moves(world, None).is_none());
+    combat_moves_result(world, Vec::new())
 });
 
-native!(combat_moves_creates_battle, |state, _: EmptyCase| {
-    let first = differential::combat_moves(state, None).expect("hostile stack creates a battle");
-    combat_moves_result(state, vec![first.battle])
+native!(combat_moves_creates_battle, |world, _: EmptyCase| {
+    let first = differential::combat_moves(world, None).expect("hostile stack creates a battle");
+    combat_moves_result(world, vec![first.battle])
 });
 
-native!(auto_resolve_land_battle, |state, _: EmptyCase| {
-    let continuation = state
-        .run(do_combat_moves)
-        .expect("hostile stack creates a battle");
-    enter_land_battle(continuation, &mut state.continuation);
-    let options = turn_options(state);
-    let _ = state.run(|world| imperialism_core::auto_resolve_land_battle(options, world));
+native!(auto_resolve_land_battle, |world, _: EmptyCase| {
+    let continuation = do_combat_moves(world).expect("hostile stack creates a battle");
+    enter_land_battle(continuation, &mut world.resource_mut());
+    let options = turn_options(world);
+    let _ = imperialism_core::auto_resolve_land_battle(options, world);
 });
 
-fn enter_battle(state: &mut GameSnapshot) {
-    let continuation = state
-        .run(do_combat_moves)
-        .expect("hostile stack creates a battle");
-    enter_land_battle(continuation, &mut state.continuation);
-    let options = turn_options(state);
-    state.run(|world| ensure_army_battle(options, world));
-    let options = turn_options(state);
+fn enter_battle(world: &mut World) {
+    let continuation = do_combat_moves(world).expect("hostile stack creates a battle");
+    enter_land_battle(continuation, &mut world.resource_mut());
+    let options = turn_options(world);
+    ensure_army_battle(options, world);
+    let options = turn_options(world);
     assert_eq!(
-        state
-            .run(|world| apply_army_control(ArmyBattleControl::Auto, options, world))
+        apply_army_control(ArmyBattleControl::Auto, options, world)
             .unwrap()
             .completion,
         None
     );
 }
 
-fn snapshot(state: &GameSnapshot) -> differential::ArmyBattleSnapshot {
-    differential::army_battle_snapshot(state).expect("battle still in progress")
+fn snapshot(world: &World) -> differential::ArmyBattleSnapshot {
+    differential::army_battle_snapshot(world).expect("battle still in progress")
 }
 
-fn finish_action(state: &mut GameSnapshot) {
-    let options = turn_options(state);
+fn finish_action(world: &mut World) {
+    let options = turn_options(world);
     assert_eq!(
-        state
-            .run(|world| apply_army_control(ArmyBattleControl::Done, options, world))
+        apply_army_control(ArmyBattleControl::Done, options, world)
             .unwrap()
             .completion,
         None
     );
 }
 
-native!(interactive_army_battle_done, |state, _: EmptyCase| {
-    enter_battle(state);
-    let initial = snapshot(state);
-    finish_action(state);
-    let snapshots = vec![initial, snapshot(state)];
-    let options = turn_options(state);
-    let _ = state.run(|world| imperialism_core::auto_resolve_land_battle(options, world));
+native!(interactive_army_battle_done, |world, _: EmptyCase| {
+    enter_battle(world);
+    let initial = snapshot(world);
+    finish_action(world);
+    let snapshots = vec![initial, snapshot(world)];
+    let options = turn_options(world);
+    let _ = imperialism_core::auto_resolve_land_battle(options, world);
     InteractiveBattleResult { snapshots }
 });
 
-native!(interactive_army_battle_retreat, |state, _: EmptyCase| {
-    enter_battle(state);
-    let snapshots = vec![snapshot(state)];
-    let options = turn_options(state);
+native!(interactive_army_battle_retreat, |world, _: EmptyCase| {
+    enter_battle(world);
+    let snapshots = vec![snapshot(world)];
+    let options = turn_options(world);
     assert!(
-        state
-            .run(|world| apply_army_control(ArmyBattleControl::Retreat, options, world))
+        apply_army_control(ArmyBattleControl::Retreat, options, world)
             .unwrap()
             .completion
             .is_some()
@@ -128,12 +122,10 @@ native!(interactive_army_battle_retreat, |state, _: EmptyCase| {
     InteractiveBattleResult { snapshots }
 });
 
-fn move_unit(state: &mut GameSnapshot, target: i32) -> i32 {
+fn move_unit(world: &mut World, target: i32) -> i32 {
     let target = TacticalHex::from_index(target).unwrap();
-    let options = turn_options(state);
-    let (action, _) = state
-        .run(|world| army_action_at(target, options, world))
-        .unwrap();
+    let options = turn_options(world);
+    let (action, _) = army_action_at(target, options, world).unwrap();
     let ArmyAction::Move(moved) = action else {
         panic!("native move target must classify as Move");
     };
@@ -145,17 +137,17 @@ fn move_unit(state: &mut GameSnapshot, target: i32) -> i32 {
 oracle!(interactive_army_battle_move, |name| {
     let native = imperialism_testkit::run_native::<EmptyCase, InteractiveMoveResult>(name)?;
     let targets = native.result.targets.clone();
-    native.compare(|state, _| {
-        enter_battle(state);
-        let mut snapshots = vec![snapshot(state)];
+    native.compare(|world, _| {
+        enter_battle(world);
+        let mut snapshots = vec![snapshot(world)];
         let mut actuals = Vec::new();
         for &target in &targets {
-            actuals.push(move_unit(state, target));
-            snapshots.push(snapshot(state));
+            actuals.push(move_unit(world, target));
+            snapshots.push(snapshot(world));
         }
         assert_ne!(targets.last(), actuals.last());
-        let options = turn_options(state);
-        let _ = state.run(|world| imperialism_core::auto_resolve_land_battle(options, world));
+        let options = turn_options(world);
+        let _ = imperialism_core::auto_resolve_land_battle(options, world);
         InteractiveMoveResult {
             targets,
             actuals,
@@ -175,18 +167,18 @@ oracle!(
         let targets = native.result.targets.clone();
         assert_eq!(kinds.len(), targets.len());
         assert!(kinds.contains(&2), "script must include an attack");
-        native.compare(|state, _| {
-            enter_battle(state);
-            let mut snapshots = vec![snapshot(state)];
+        native.compare(|world, _| {
+            enter_battle(world);
+            let mut snapshots = vec![snapshot(world)];
             let mut actuals = Vec::new();
             for (&kind, &target) in kinds.iter().zip(&targets) {
                 actuals.push(match kind {
                     0 => {
                         assert_eq!(target, -1);
-                        finish_action(state);
+                        finish_action(world);
                         -1
                     }
-                    1 => move_unit(state, target),
+                    1 => move_unit(world, target),
                     2 => {
                         let target = TacticalHex::from_index(target).unwrap();
                         // The native script picks its target by GetTileCursor.
@@ -196,22 +188,22 @@ oracle!(
                             HoverAction::Attack
                         };
                         assert_eq!(
-                            imperialism_core::army_battle(&state.continuation)
+                            imperialism_core::army_battle(world.resource())
                                 .unwrap()
-                                .hover_action(target, state.turn.active_nation),
+                                .hover_action(target, world.resource::<TurnState>().active_nation),
                             cursor
                         );
                         let action =
-                            differential::army_action_before_commit(state, target).unwrap();
+                            differential::army_action_before_commit(world, target).unwrap();
                         assert!(matches!(action, ArmyAction::Attack { .. }));
                         -1
                     }
                     _ => panic!("unknown native tactical input kind {kind}"),
                 });
-                snapshots.push(snapshot(state));
+                snapshots.push(snapshot(world));
             }
-            let options = turn_options(state);
-            let _ = state.run(|world| imperialism_core::auto_resolve_land_battle(options, world));
+            let options = turn_options(world);
+            let _ = imperialism_core::auto_resolve_land_battle(options, world);
             InteractiveAttackResult {
                 kinds,
                 targets,
@@ -222,24 +214,24 @@ oracle!(
     }
 );
 
-native!(combat_moves_resumes_after_battle, |state, _: EmptyCase| {
+native!(combat_moves_resumes_after_battle, |world, _: EmptyCase| {
     let first =
-        differential::combat_moves(state, None).expect("first hostile stack creates a battle");
+        differential::combat_moves(world, None).expect("first hostile stack creates a battle");
     let first_battle = first.battle.clone();
-    let second = differential::combat_moves(state, Some(first))
+    let second = differential::combat_moves(world, Some(first))
         .expect("remaining stack creates a second battle");
-    combat_moves_result(state, vec![first_battle, second.battle])
+    combat_moves_result(world, vec![first_battle, second.battle])
 });
 
 native!(
     combat_moves_battle_then_later_movement,
-    |state, _: EmptyCase| {
+    |world, _: EmptyCase| {
         let continuation =
-            differential::combat_moves(state, None).expect("hostile stack creates a battle");
+            differential::combat_moves(world, None).expect("hostile stack creates a battle");
         let mut battles = vec![continuation.battle.clone()];
-        if let Some(second) = differential::combat_moves(state, Some(continuation)) {
+        if let Some(second) = differential::combat_moves(world, Some(continuation)) {
             battles.push(second.battle);
         }
-        combat_moves_result(state, battles)
+        combat_moves_result(world, battles)
     }
 );

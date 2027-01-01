@@ -14,8 +14,8 @@ use bevy::input_focus::FocusedInput;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use imperialism_core::{
-    CivilianUnits, MapMgr, Nations, NavyRosterKind, Ocean, SeaZone, TaskForceId, TileId, TurnState,
-    representative_tile_for_nation,
+    CivilianLocation, MapMgr, Nations, NavyRosterKind, Ocean, SeaZone, TaskForceId, TileId,
+    TurnState, representative_tile_for_nation,
 };
 
 pub(super) fn register(app: &mut App) {
@@ -81,7 +81,7 @@ fn apply_shortcut(
     map_state: Res<MapMgr>,
     ocean: Res<Ocean>,
     nations: Res<Nations>,
-    civilian_units: Res<CivilianUnits>,
+    civilians: Query<&CivilianLocation>,
     zones: Query<&SeaZone, With<TaskForceId>>,
     mut map: MapInteraction,
 ) {
@@ -106,7 +106,7 @@ fn apply_shortcut(
         }
         MapShortcut::CenterTile(tile) => map.center_on(tile, &map_state),
         MapShortcut::CenterSelection => {
-            map.center_selection(&turn, &map_state, &ocean, &nations, &civilian_units, &zones)
+            map.center_selection(&turn, &map_state, &ocean, &nations, &civilians, &zones)
         }
         MapShortcut::CenterHome => {
             if let Some(tile) =
@@ -216,6 +216,7 @@ mod tests {
         let mut centered = OceanViewport::default();
         centered.center_on(tile, &game.map.geometry());
         ui::insert_game_session_world(app.world_mut(), game);
+        let engineer = test_support::civilian(engineer, app.world_mut());
         app.init_resource::<ButtonInput<KeyCode>>()
             .add_plugins(super::super::StrategicMapPlugin);
         let window = app

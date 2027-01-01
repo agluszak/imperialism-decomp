@@ -256,7 +256,8 @@ pub(crate) fn apply_peace_relationship(
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
     units: &mut Armies,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    commands: &mut Commands,
     pending: &mut PendingWorkState,
 ) {
     set_nation_pair_relationship(
@@ -276,18 +277,8 @@ pub(crate) fn apply_peace_relationship(
         && nations.majors[&major].auto.is_none()
     {
         add_diplomacy_notice(
-            major,
-            source,
-            0x139,
-            turn,
-            map,
-            ocean,
-            rng,
-            diplomacy,
-            nations,
-            units,
-            civilian_units,
-            pending,
+            major, source, 0x139, turn, map, ocean, rng, diplomacy, nations, units, civilians,
+            commands, pending,
         );
     }
     add_treaty_event(

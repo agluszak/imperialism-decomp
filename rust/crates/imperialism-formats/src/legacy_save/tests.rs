@@ -7,6 +7,7 @@ use super::write::{write_city_tasks, write_city_transport_requests, write_navy_m
 use super::*;
 use crate::legacy_stream::{LegacyStream, LegacyWriter};
 use bevy_ecs::prelude::Res;
+use bevy_ecs::prelude::World;
 use imperialism_core::*;
 
 fn parse_fixture(bytes: &[u8]) -> LegacySaveV62 {
@@ -137,12 +138,10 @@ fn saves_write_the_live_unit_counter_and_each_load_advances_it() {
         assert_eq!(session.game.unit_ids.current(), loaded);
     }
 
-    session.game.run(|world| {
-        produce_civilian_recruits(MajorNationId::new(0), CivilianUnitKind::Engineer, 1, world)
-    });
+    let world = &mut session.game.start();
+    produce_civilian_recruits(MajorNationId::new(0), CivilianUnitKind::Engineer, 1, world);
     assert!(
-        session
-            .game
+        GameSnapshot::capture(world)
             .civilian_units
             .get(&CivilianUnitId::from_serialized(1_901))
             .is_some()
@@ -1641,8 +1640,9 @@ fn retail_projection_preserves_country_and_province_semantics() {
     };
     assert!(share_region_class(19));
     assert!(!share_region_class(1));
-    let border_linked = |other| {
-        state.read(
+    let world = &mut state.start();
+    let mut border_linked = |other| {
+        world.access(
             |map: Res<MapMgr>,
              provinces: Res<ProvinceEntities>,
              owners: ProvinceOwners,
@@ -1871,10 +1871,9 @@ fn reload_preserves_each_nations_unit_order_and_first_idle_civilian() {
     // and append recruits to an earlier nation's roster after the other nations.
     parts.civilian_units.swap_indices(0, 1);
     parts.military_units.swap_indices(0, 1);
-    let mut game = parts.with_loaded_stacks();
-    game.run(|world| {
-        produce_civilian_recruits(MajorNationId::new(0), CivilianUnitKind::Engineer, 2, world)
-    });
+    let world = &mut parts.with_loaded_stacks().start();
+    produce_civilian_recruits(MajorNationId::new(0), CivilianUnitKind::Engineer, 2, world);
+    let game = GameSnapshot::capture(world);
     let bytes = write_game_state(
         &game,
         TileId::new(1),
@@ -1885,12 +1884,13 @@ fn reload_preserves_each_nations_unit_order_and_first_idle_civilian() {
         SaveSlot::Numbered(0),
     );
     let reloaded = load_game_from_bytes(&bytes, game_context()).unwrap().game;
+    let reloaded_world = &mut reloaded.clone().start();
     for nation in NationId::all() {
         let civilians = |state: &GameSnapshot| {
             state
                 .civilian_units
                 .entries()
-                .filter(|(_, unit)| unit.nation() == nation)
+                .filter(|(_, unit)| unit.nation == nation)
                 .map(|(id, _)| id)
                 .collect::<Vec<_>>()
         };
@@ -1904,10 +1904,17 @@ fn reload_preserves_each_nations_unit_order_and_first_idle_civilian() {
         };
         assert_eq!(civilians(&game), civilians(&reloaded));
         assert_eq!(military(&game), military(&reloaded));
-        assert_eq!(
-            first_idle_civilian(nation, &game.civilian_units),
-            first_idle_civilian(nation, &reloaded.civilian_units)
-        );
+        let first_idle = |world: &mut World| {
+            world.access(
+                |civilians: StandingCivilians,
+                 work: CurrentWork,
+                 ids: bevy_ecs::prelude::Query<&CivilianUnitId>| {
+                    let civilian = first_idle_civilian(nation, &civilians, &work)?;
+                    ids.get(civilian).ok().copied()
+                },
+            )
+        };
+        assert_eq!(first_idle(world), first_idle(reloaded_world));
     }
 }
 

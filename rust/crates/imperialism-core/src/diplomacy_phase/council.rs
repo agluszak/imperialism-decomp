@@ -366,7 +366,7 @@ mod tests {
     fn direct_votes_consume_one_roll_each_in_province_order() {
         let mut state = crate::test_support::game_state();
         state.diplomacy.influence_thresholds = ProvinceTable::from_array([200; PROVINCE_COUNT]);
-        let mut empty = state.clone();
+        let empty = &mut state.clone().start();
         empty.access(
             |map: Res<MapMgr>,
              provinces: Res<ProvinceEntities>,
@@ -394,6 +394,7 @@ mod tests {
         for (index, nation) in MajorNationId::all().enumerate() {
             state.provinces[ProvinceId::new(index as u16)].owner = Some(nation.nation());
         }
+        let state = &mut state.start();
         state.access(
             |map: Res<MapMgr>,
              provinces: Res<ProvinceEntities>,
@@ -416,17 +417,20 @@ mod tests {
                 )
             },
         );
-        let congress = state.diplomacy.congress;
+        let congress = state.resource::<DiplomacyState>().congress;
         assert_eq!(congress.chairman_support, 1);
         assert_eq!(congress.counterpart_support, 1);
         assert_eq!(congress.neutral_support, 5);
-        let mut expected = empty.rng;
+        let mut expected = *empty.resource::<RngState>();
         for province in ProvinceId::all() {
-            let vote = state.diplomacy.influence_sides[province];
+            let vote = state.resource::<DiplomacyState>().influence_sides[province];
             let tier = vote.map(|_| (expected.next_crt_rand() % 15 + 1) as i16);
-            assert_eq!(state.diplomacy.council_vote_tiers[province], tier);
+            assert_eq!(
+                state.resource::<DiplomacyState>().council_vote_tiers[province],
+                tier
+            );
         }
-        assert_eq!(state.rng, expected);
+        assert_eq!(*state.resource::<RngState>(), expected);
     }
 
     #[test]
@@ -435,19 +439,20 @@ mod tests {
         state.diplomacy.influence_thresholds = ProvinceTable::from_array([12; PROVINCE_COUNT]);
 
         state.turn.economic_turn = 400;
-        state.run(do_military_cleanup);
+        let world = &mut state.start();
+        do_military_cleanup(world);
 
         assert!(
-            state
-                .diplomacy
+            world
+                .resource::<DiplomacyState>()
                 .influence_thresholds
                 .as_array()
                 .iter()
                 .all(|&threshold| threshold == 0)
         );
         assert_eq!(
-            state.diplomacy.last_processed_nation,
-            state.diplomacy.congress.chairman
+            world.resource::<DiplomacyState>().last_processed_nation,
+            world.resource::<DiplomacyState>().congress.chairman
         );
     }
 }

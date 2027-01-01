@@ -1,8 +1,9 @@
 use super::toolbar::{UnitRowParts, bind_toolbars, sync_toolbars};
 use super::{
     MapEdges, MapSelection, StrategicView, animate_civilian_work, animate_strategic_selection,
-    armies_changed, bind_map_layers, bind_ocean_view, on_strategic_map_click, project_map_layers,
-    register_map_keys, register_map_modals, sync_strategic_selection, view_or_game_changed,
+    armies_changed, bind_map_layers, bind_ocean_view, civilians_changed, on_strategic_map_click,
+    project_map_layers, register_map_keys, register_map_modals, sync_strategic_selection,
+    view_or_game_changed,
 };
 use crate::AppState;
 use crate::ui::game_shell::{bind_game_status_display, bind_management_control, bind_map_nav};
@@ -19,8 +20,8 @@ use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Activate;
 use bevy::window::PrimaryWindow;
 use imperialism_core::{
-    CivilianUnits, DiplomacyState, FleetMembers, JoinsOrder, ManagementScreen, MapMgr, Nations,
-    NavalAggression, Ocean, TechnologyState, TurnAnswer, TurnState,
+    DiplomacyState, FleetMembers, JoinsOrder, ManagementScreen, MapMgr, Nations, NavalAggression,
+    Ocean, TechnologyState, TurnAnswer, TurnState,
 };
 use imperialism_formats::PictureId;
 
@@ -56,14 +57,7 @@ impl Plugin for StrategicMapPlugin {
                     ),
                     sync_toolbars.run_if(
                         game_or_view_changed::<
-                            (
-                                TurnState,
-                                MapMgr,
-                                TechnologyState,
-                                DiplomacyState,
-                                Nations,
-                                CivilianUnits,
-                            ),
+                            (TurnState, MapMgr, TechnologyState, DiplomacyState, Nations),
                             Or<(
                                 Changed<MapSelection>,
                                 Changed<FleetMembers>,
@@ -71,7 +65,8 @@ impl Plugin for StrategicMapPlugin {
                                 Changed<NavalAggression>,
                             )>,
                         >
-                            .or_eager(armies_changed()),
+                            .or_eager(armies_changed())
+                            .or_eager(civilians_changed()),
                     ),
                 ),
                 // The hover projections consume the current cursor. Animations
@@ -86,14 +81,9 @@ impl Plugin for StrategicMapPlugin {
                         ),
                     )
                         .run_if(
-                            view_or_game_changed::<(
-                                TurnState,
-                                MapMgr,
-                                Ocean,
-                                TechnologyState,
-                                CivilianUnits,
-                            )>
+                            view_or_game_changed::<(TurnState, MapMgr, Ocean, TechnologyState)>
                                 .or_eager(armies_changed())
+                                .or_eager(civilians_changed())
                                 .or_eager(any_match_filter::<Changed<super::MapHover>>),
                         ),
                     animate_strategic_selection
@@ -330,21 +320,21 @@ mod tests {
         insert_game_session_world(&mut world, game);
         let root = world.spawn(MapSelection::default()).id();
         world.run_system_once(enter_strategic_map_view).unwrap();
-        let map = world.resource::<StrategicView>();
-        let game = GameSnapshot::capture(&world);
         assert_eq!(
             world.get::<MapSelection>(root).unwrap().0,
             StrategicSelection::Army(province)
         );
-        assert_eq!(map.detailed_origin(&game.map), origin);
+        let map = world.resource::<StrategicView>();
+        assert_eq!(map.detailed_origin(world.resource()), origin);
         assert_eq!(
-            game.read(
-                |provinces: Res<ProvinceEntities>,
+            world.access(
+                |turn: Res<TurnState>,
+                 provinces: Res<ProvinceEntities>,
                  owners: ProvinceOwners,
                  nations: Res<Nations>,
                  units: StandingOrders| {
                     find_next_selectable_army_province(
-                        game.turn.active_nation,
+                        turn.active_nation,
                         None,
                         &provinces,
                         &owners,
@@ -496,21 +486,20 @@ mod tests {
         crate::ui::insert_game_session_world(app.world_mut(), expected.clone());
         let end = end_turn_control(app.world_mut());
         app.update();
+        let expected = &mut expected.start();
         assert!(matches!(
-            expected
-                .run(|world| answer(TurnAnswer::EndOrders, OPTIONS, world))
-                .unwrap(),
+            answer(TurnAnswer::EndOrders, OPTIONS, expected).unwrap(),
             TurnStop::TurnAlerts(_)
         ));
         for _ in 0..2 {
             app.world_mut().trigger(Activate { entity: end });
         }
         app.update();
-        assert!(GameSnapshot::capture(app.world()) == expected);
+        assert!(GameSnapshot::capture(app.world()) == GameSnapshot::capture(expected));
         assert!(app.world().get_entity(end).is_ok());
         // The message queue takes over the guard after the transition.
         app.world_mut().trigger(Activate { entity: end });
-        assert!(GameSnapshot::capture(app.world()) == expected);
+        assert!(GameSnapshot::capture(app.world()) == GameSnapshot::capture(expected));
     }
 
     #[test]

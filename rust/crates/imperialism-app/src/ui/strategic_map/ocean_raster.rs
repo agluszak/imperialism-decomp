@@ -5,6 +5,7 @@ use super::map_projection::{OCEAN_CELL_SIZE, OceanCell, OceanProjection, Project
 use bevy::prelude::{IRect, IVec2};
 use imperialism_core::*;
 use imperialism_formats::{IndexedPicture, PictureId};
+use std::collections::HashSet;
 
 use crate::ui::retail::raster::IndexedRasterExt;
 
@@ -60,6 +61,8 @@ pub(super) struct OceanRaster {
     cells: Vec<OceanCell>,
     /// The provinces shown with troops.
     pub(super) garrisons: ProvinceTable<bool>,
+    /// The tiles shown with civilians.
+    pub(super) civilians: HashSet<TileId>,
 }
 
 impl OceanRaster {
@@ -71,7 +74,6 @@ impl OceanRaster {
         map: &MapMgr,
         ocean: &Ocean,
         technology: &TechnologyState,
-        civilian_units: &CivilianUnits,
     ) -> &IndexedPicture {
         self.cells.clear();
         self.cells.extend(projection.visible_cells());
@@ -84,7 +86,7 @@ impl OceanRaster {
             assets,
             map,
             &self.garrisons,
-            civilian_units,
+            &self.civilians,
         );
         draw_routes(picture, projection, ocean);
         picture
@@ -248,12 +250,9 @@ fn draw_unit_overlays(
     assets: &OceanRenderAssets,
     map: &MapMgr,
     garrisons: &ProvinceTable<bool>,
-    civilian_units: &CivilianUnits,
+    civilians: &HashSet<TileId>,
 ) {
-    for (_, civilian) in civilian_units.entries() {
-        let Some(tile) = civilian.location().tile() else {
-            continue;
-        };
+    for &tile in civilians {
         let Some(origin) = projection.tile_origin(tile) else {
             continue;
         };

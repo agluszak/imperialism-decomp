@@ -27,6 +27,8 @@ ABI layout and compiler control flow as evidence when designing semantic Rust ty
 
 - Use direct typed core operations in production. Preserve stable identity, iteration order, RNG
   state and consumption, ordered effects, results and rejection behavior across supported games.
+- A test starts a game with `GameSnapshot::start` and works on that world with the real systems and
+  queries. `GameSnapshot` is for loading, saving and whole-game comparisons, not for running rules.
 - For uncertain rules or fidelity claims, follow [port-behavior](.agents/skills/port-behavior/SKILL.md).
   Reserve `retail_differential` for comparisons with the original executable.
 - Follow the [UI architecture](docs/ui-architecture.md) and [ui-recovery](.agents/skills/ui-recovery/SKILL.md).

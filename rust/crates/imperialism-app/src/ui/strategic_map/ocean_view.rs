@@ -117,7 +117,7 @@ pub(super) fn sync_ocean_canvas(
     technology: Res<TechnologyState>,
     provinces: Res<ProvinceEntities>,
     stations: Query<&StationedIn>,
-    civilian_units: Res<CivilianUnits>,
+    locations: Query<&CivilianLocation>,
     map: Res<StrategicView>,
     retail: Res<crate::RetailAssetsResource>,
     mut images: ResMut<Assets<Image>>,
@@ -142,15 +142,18 @@ pub(super) fn sync_ocean_canvas(
     let garrisons = ProvinceTable::from_fn(|province| garrisoned.contains(&provinces[province]));
     let regarrisoned = raster.garrisons != garrisons;
     raster.garrisons = garrisons;
+    let civilians = locations.iter().filter_map(|place| place.tile()).collect();
+    let resettled = raster.civilians != civilians;
+    raster.civilians = civilians;
     // Hover and tool selection do not affect the raster. Decode the overview
     // art and allocate its image only when the player first zooms out.
     if moved
         || regarrisoned
+        || resettled
         || (turn.is_changed()
             || map_state.is_changed()
             || ocean_state.is_changed()
-            || technology.is_changed()
-            || civilian_units.is_changed())
+            || technology.is_changed())
         || retail.is_changed()
     {
         let art = art.get_or_insert_with(|| OceanRenderAssets::load(&retail));
@@ -161,7 +164,6 @@ pub(super) fn sync_ocean_canvas(
             &map_state,
             &ocean_state,
             &technology,
-            &civilian_units,
         );
         if canvas.shown.replace(picture) || retail.is_changed() {
             draw_map_image(
@@ -365,6 +367,7 @@ mod tests {
     fn zoom_uses_the_visible_cursor_sample_for_the_first_frame_in_both_directions() {
         use super::super::{map_click::sync_strategic_map_cursor, tests::two_engineers};
         use crate::ui::cursor::RequestedCursor;
+        use crate::ui::test_support::civilian;
 
         let (game, selected, origin, target) = two_engineers();
         let detailed = StrategicView::Detailed { origin };
@@ -381,11 +384,12 @@ mod tests {
         };
         let mut app = App::new();
         crate::ui::test_support::enable_visibility(&mut app);
+        game.install(app.world_mut());
+        let selected = civilian(selected, app.world_mut());
         let root = app.world_mut().spawn(Visibility::Inherited).id();
         app.world_mut()
             .entity_mut(root)
             .insert(MapSelection(StrategicSelection::Civilian(Some(selected))));
-        game.install(app.world_mut());
         app.insert_resource(detailed).add_systems(
             Update,
             (sync_strategic_map_cursor, sync_ocean_view_frames).chain(),
@@ -475,6 +479,7 @@ mod tests {
     fn overview_hover_moves_only_the_frame_and_reuses_the_image() -> anyhow::Result<()> {
         use super::super::StrategicMapPlugin;
         use crate::AppState;
+        use crate::ui::test_support::civilian;
         use crate::ui::{insert_game_session_world, test_support};
         use bevy::window::PrimaryWindow;
 
@@ -482,6 +487,7 @@ mod tests {
         let (game, selected, _, target) = super::super::tests::two_engineers();
         let geometry = game.map.geometry();
         insert_game_session_world(app.world_mut(), game);
+        let selected = civilian(selected, app.world_mut());
         app.init_resource::<ButtonInput<KeyCode>>()
             .add_plugins(StrategicMapPlugin);
         app.world_mut().spawn((PrimaryWindow, Window::default()));

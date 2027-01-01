@@ -3,7 +3,7 @@
 use anyhow::{Context, Result, ensure};
 use imperialism_core::{
     GameSnapshot, MajorNationId, MissionData, NationId, NationTable, ShipId,
-    differential::{continuation, mission_rosters},
+    differential::mission_rosters,
 };
 use serde::Serialize;
 use serde_json::{Value, to_value};
@@ -58,7 +58,7 @@ fn check_roster_order(expected: &GameSnapshot, actual: &GameSnapshot) -> Result<
             rosters[unit.nation].0.push(id);
         }
         for (id, unit) in game.civilian_units.entries() {
-            rosters[unit.nation()].1.push(id);
+            rosters[unit.nation].1.push(id);
         }
         rosters
     };
@@ -140,7 +140,7 @@ fn semantic_state(game: &GameSnapshot, peer: &GameSnapshot) -> Result<Value> {
         battle_reports,
         nations,
     );
-    state["continuation"] = changed(continuation(game), continuation(peer))?;
+    state["continuation"] = changed(&game.continuation, &peer.continuation)?;
     state["military_units"] = if game
         .military_units
         .entries()

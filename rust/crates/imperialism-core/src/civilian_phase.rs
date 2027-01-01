@@ -336,6 +336,7 @@ fn sea_zone_allows_port_access(
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use bevy_ecs::prelude::{Res, ResMut};
 
     #[test]
@@ -380,7 +381,8 @@ mod tests {
         .into_iter()
         .collect();
 
-        state.access(
+        let world = &mut state.start();
+        world.access(
             |turn: Res<TurnState>,
              map: Res<MapMgr>,
              provinces: Res<ProvinceEntities>,
@@ -402,7 +404,7 @@ mod tests {
         );
 
         assert_eq!(
-            state.nations.majors[&nation]
+            world.resource::<Nations>().majors[&nation]
                 .towns
                 .iter()
                 .map(|(_, town)| town.transport_linked)
@@ -440,7 +442,8 @@ mod tests {
             .into_iter()
             .collect();
 
-        game.access(
+        let world = &mut game.start();
+        world.access(
             |turn: Res<TurnState>,
              map: Res<MapMgr>,
              provinces: Res<ProvinceEntities>,
@@ -460,18 +463,19 @@ mod tests {
                 )
             },
         );
-        let major = game.nations.major_mut(nation);
+        let mut nations = world.resource_mut::<Nations>();
+        let major = nations.major_mut(nation);
         assert!(major.towns[&depot].transport_linked);
         assert_eq!(major.economy.need_current_by_type[ResourceKind::Cotton], 1);
         major.economy.capacities.transport = 1;
         major.economy.update_need_target(ResourceKind::Cotton, 1);
 
-        game.map[middle].transport_links = TileTransportLinks::empty();
+        world.resource_mut::<MapMgr>()[middle].transport_links = TileTransportLinks::empty();
         // An engineer sees the newly disconnected depot immediately. Previewing
         // does not change the live supply, town markers, or allocation.
-        let before = game.clone();
-        let coverage = game
-            .read(
+        let before = GameSnapshot::capture(world);
+        let coverage = world
+            .access(
                 |turn: Res<TurnState>,
                  map: Res<MapMgr>,
                  diplomacy: Res<DiplomacyState>,
@@ -483,9 +487,9 @@ mod tests {
             .unwrap();
         assert_eq!(coverage[usize::from(depot.get())], 0);
         assert_ne!(coverage[usize::from(home.get())], 0);
-        assert_eq!(game, before);
+        assert_eq!(GameSnapshot::capture(world), before);
 
-        game.access(
+        world.access(
             |turn: Res<TurnState>,
              map: Res<MapMgr>,
              provinces: Res<ProvinceEntities>,
@@ -505,7 +509,7 @@ mod tests {
                 )
             },
         );
-        let major = game.nations.major(nation);
+        let major = world.resource::<Nations>().major(nation);
         assert!(major.towns[&home].transport_linked);
         assert!(!major.towns[&depot].transport_linked);
         assert_eq!(major.economy.need_current_by_type[ResourceKind::Cotton], 0);
@@ -538,9 +542,10 @@ mod tests {
         .into_iter()
         .collect();
 
+        let world = &mut game.start();
         for active in [false, true] {
-            game.nations.major_mut(nation).towns[&port].active = active;
-            let grid = game
+            world.resource_mut::<Nations>().major_mut(nation).towns[&port].active = active;
+            let grid = world
                 .access(
                     |turn: Res<TurnState>,
                      map: Res<MapMgr>,
@@ -558,7 +563,7 @@ mod tests {
                     },
                 )
                 .unwrap();
-            let towns = &game.nations.major(nation).towns;
+            let towns = &world.resource::<Nations>().major(nation).towns;
             assert!(towns[&port].transport_linked);
             assert_eq!(grid[usize::from(port.get())], 1);
             assert_eq!(towns[&depot].transport_linked, active);
@@ -614,7 +619,8 @@ mod tests {
             )
             .unwrap();
 
-        assert!(!state.read(
+        let world = &mut state.start();
+        assert!(!world.access(
             |turn: Res<TurnState>,
              map: Res<MapMgr>,
              diplomacy: Res<DiplomacyState>,
@@ -625,8 +631,8 @@ mod tests {
             }
         ));
 
-        state.diplomacy.relationship_turns[hostile][origin] = Some(10);
-        assert!(state.read(
+        world.resource_mut::<DiplomacyState>().relationship_turns[hostile][origin] = Some(10);
+        assert!(world.access(
             |turn: Res<TurnState>,
              map: Res<MapMgr>,
              diplomacy: Res<DiplomacyState>,
@@ -637,9 +643,10 @@ mod tests {
             }
         ));
 
-        state.diplomacy.relationship_turns[hostile][origin] = Some(9);
-        state.navy[TaskForceId::new(0)].defeated = true;
-        assert!(state.read(
+        world.resource_mut::<DiplomacyState>().relationship_turns[hostile][origin] = Some(9);
+        let force = crate::test_support::force(TaskForceId::new(0), world);
+        world.entity_mut(force).insert(Defeated(true));
+        assert!(world.access(
             |turn: Res<TurnState>,
              map: Res<MapMgr>,
              diplomacy: Res<DiplomacyState>,

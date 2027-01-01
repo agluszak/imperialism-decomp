@@ -1,7 +1,7 @@
 //! Civilian work and the tiles affected by each order.
 
 use super::province_index;
-use bevy_ecs::prelude::{Query, Res, ResMut};
+use bevy_ecs::prelude::*;
 use imperialism_core::*;
 use serde::{Deserialize, Serialize};
 
@@ -41,9 +41,9 @@ struct TouchedTile {
     province: i32,
 }
 
-fn development_result(state: &GameSnapshot, touched: [TileId; 2]) -> DevelopmentResult {
+fn development_result(world: &World, touched: [TileId; 2]) -> DevelopmentResult {
     let tiles = touched.map(|tile| {
-        let record = &state.map[tile];
+        let record = &world.resource::<MapMgr>()[tile];
         let development = &record.development;
         let pending = MajorNationId::all().fold(0, |mask, nation| {
             mask | (u8::from(development.resource_visible_to_majors[nation]) << nation.get())
@@ -64,128 +64,119 @@ fn development_result(state: &GameSnapshot, touched: [TileId; 2]) -> Development
     DevelopmentResult { tiles }
 }
 
-fn civilian_tile(state: &GameSnapshot, worker: CivilianUnitId) -> TileId {
-    state
+fn civilian_tile(world: &World, worker: CivilianUnitId) -> TileId {
+    GameSnapshot::capture(world)
         .civilian_units
         .get(&worker)
         .unwrap()
-        .location()
+        .location
         .tile()
         .unwrap()
 }
 
+fn worker(id: CivilianUnitId, world: &mut World) -> Entity {
+    world.access(|ids: Query<(Entity, &CivilianUnitId)>| {
+        let (worker, _) = ids.iter().find(|(_, other)| **other == id).unwrap();
+        worker
+    })
+}
+
+fn build(engineer: CivilianUnitId, choice: EngineerConstructionChoice, world: &mut World) -> bool {
+    {
+        let engineer = worker(engineer, world);
+        world
+            .access(
+                |map: Res<MapMgr>,
+                 provinces: Res<ProvinceEntities>,
+                 forts: Query<&Fortification>,
+                 technology: Res<TechnologyState>,
+                 mut nations: ResMut<Nations>,
+                 civilians: StandingCivilians,
+                 mut work: CivilianWork| {
+                    queue_engineer_construction(
+                        engineer,
+                        choice,
+                        &map,
+                        &provinces,
+                        &forts,
+                        &technology,
+                        &mut nations,
+                        &civilians,
+                        &mut work,
+                    )
+                },
+            )
+            .is_ok()
+    }
+}
+
 native!(
     completed_resource_development,
-    |state, case: ResourceDevelopmentCase| {
+    |world, case: ResourceDevelopmentCase| {
         let workers = [case.extractive_worker, case.surface_worker];
-        let touched = workers.map(|worker| civilian_tile(state, worker));
-        for worker in workers {
-            state.run(|world| advance_civilian_work(worker, world));
+        let touched = workers.map(|worker| civilian_tile(world, worker));
+        for id in workers {
+            advance_civilian_work(worker(id, world), world);
         }
-        development_result(state, touched)
+        development_result(world, touched)
     }
 );
 
-native!(completed_rail_section, |state, case: EngineerCase| {
-    let CivilianWorkOrder::LayRail { segment, .. } =
-        state.civilian_units.get(&case.civilian).unwrap().order()
+native!(completed_rail_section, |world, case: EngineerCase| {
+    let CivilianWorkOrder::LayRail { segment, .. } = GameSnapshot::capture(world)
+        .civilian_units
+        .get(&case.civilian)
+        .unwrap()
+        .order
     else {
         panic!("engineer must be laying rail");
     };
     let touched = [segment.origin(), segment.destination()];
-    state.run(|world| advance_civilian_work(case.civilian, world));
-    development_result(state, touched)
+    advance_civilian_work(worker(case.civilian, world), world);
+    development_result(world, touched)
 });
 
-native!(issued_depot, |state, case: EngineerCase| {
-    state
-        .access(
-            |map: Res<MapMgr>,
-             provinces: Res<ProvinceEntities>,
-             forts: Query<&Fortification>,
+native!(issued_depot, |world, case: EngineerCase| {
+    build(case.civilian, EngineerConstructionChoice::Depot, world)
+});
+
+native!(issued_port, |world, case: EngineerCase| {
+    build(case.civilian, EngineerConstructionChoice::Port, world)
+});
+
+native!(issued_fort, |world, case: EngineerCase| {
+    build(case.civilian, EngineerConstructionChoice::Fort, world)
+});
+
+native!(issued_rail_section, |world, case: IssuedRailSectionCase| {
+    let origin = civilian_tile(world, case.civilian);
+    {
+        let engineer = worker(case.civilian, world);
+        world.access(
+            |mut map: ResMut<MapMgr>,
              technology: Res<TechnologyState>,
              mut nations: ResMut<Nations>,
-             mut civilian_units: ResMut<CivilianUnits>| {
-                queue_engineer_construction(
-                    case.civilian,
-                    EngineerConstructionChoice::Depot,
-                    &map,
-                    &provinces,
-                    &forts,
+             mut civilians: CivilianPlaces,
+             mut work: CivilianWork| {
+                order_rail_construction(
+                    engineer,
+                    case.destination,
+                    &mut map,
                     &technology,
                     &mut nations,
-                    &mut civilian_units,
+                    &mut civilians,
+                    &mut work,
                 )
+                .unwrap();
             },
-        )
-        .is_ok()
-});
-
-native!(issued_port, |state, case: EngineerCase| {
-    state
-        .access(
-            |map: Res<MapMgr>,
-             provinces: Res<ProvinceEntities>,
-             forts: Query<&Fortification>,
-             technology: Res<TechnologyState>,
-             mut nations: ResMut<Nations>,
-             mut civilian_units: ResMut<CivilianUnits>| {
-                queue_engineer_construction(
-                    case.civilian,
-                    EngineerConstructionChoice::Port,
-                    &map,
-                    &provinces,
-                    &forts,
-                    &technology,
-                    &mut nations,
-                    &mut civilian_units,
-                )
-            },
-        )
-        .is_ok()
-});
-
-native!(issued_fort, |state, case: EngineerCase| {
-    state
-        .access(
-            |map: Res<MapMgr>,
-             provinces: Res<ProvinceEntities>,
-             forts: Query<&Fortification>,
-             technology: Res<TechnologyState>,
-             mut nations: ResMut<Nations>,
-             mut civilian_units: ResMut<CivilianUnits>| {
-                queue_engineer_construction(
-                    case.civilian,
-                    EngineerConstructionChoice::Fort,
-                    &map,
-                    &provinces,
-                    &forts,
-                    &technology,
-                    &mut nations,
-                    &mut civilian_units,
-                )
-            },
-        )
-        .is_ok()
-});
-
-native!(issued_rail_section, |state, case: IssuedRailSectionCase| {
-    let origin = civilian_tile(state, case.civilian);
-    order_rail_construction(
-        case.civilian,
-        case.destination,
-        &mut state.map,
-        &state.technology,
-        &mut state.nations,
-        &mut state.civilian_units,
-    )
-    .unwrap();
-    development_result(state, [origin, case.destination])
+        );
+    };
+    development_result(world, [origin, case.destination])
 });
 
 native!(
     [civilians_phase, second_turn_civilians_phase],
-    |state, (): ()| {
-        state.run(do_civilians);
+    |world, (): ()| {
+        do_civilians(world);
     }
 );

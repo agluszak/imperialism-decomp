@@ -43,6 +43,7 @@ result that the C++ parity tests compare stay the same after each stage.
   saves, captures and tests. Loading spawns everything first and resolves references second.
 - A rule validates before it writes. Work that has to happen together is one function
   or one exclusive system, not a chain of observers.
+- Tests start a world and run the real systems in it. Nothing copies the game to run a rule.
 - The simulation runs single threaded, in a declared order.
 - A stage is done when the workspace checks, the C++ parity suite, the retail asset
   tests and the recorded campaigns all agree with the stage before it.

@@ -2,7 +2,8 @@
 //! against a fresh game process and its own captures.
 #![forbid(unsafe_code)]
 
-use imperialism_core::{GameSnapshot, MajorNationId, TurnOptions};
+use bevy_ecs::world::World;
+use imperialism_core::{MajorNationId, TurnOptions, TurnState};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -24,11 +25,11 @@ fn province_index(province: Option<imperialism_core::ProvinceId>) -> i32 {
 }
 
 /// The preferences of the native process: no turn alerts, and the captured music.
-fn turn_options(state: &GameSnapshot) -> TurnOptions {
+fn turn_options(world: &World) -> TurnOptions {
     TurnOptions {
         alerts: false,
         tactical_battles: true,
-        music: !state.turn.music_muted,
+        music: !world.resource::<TurnState>().music_muted,
     }
 }
 

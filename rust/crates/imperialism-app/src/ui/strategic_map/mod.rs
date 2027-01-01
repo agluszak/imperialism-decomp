@@ -178,14 +178,15 @@ pub(super) fn bind_map_layers(
 pub(super) fn project_map_layers() -> ScheduleConfigs<ScheduleSystem> {
     (
         sync_strategic_base_terrain.run_if(
-            view_or_game_changed::<(TurnState, MapMgr, Nations, CivilianUnits)>
+            view_or_game_changed::<(TurnState, MapMgr, Nations)>
                 .or_eager(any_match_filter::<Or<(Changed<Development>, Changed<Fortification>)>>)
                 .or_eager(any_match_filter::<Changed<MapSelection>>)
                 .or_eager(any_match_filter::<Added<StrategicBaseTerrainCanvas>>),
         ),
         sync_strategic_units.run_if(
-            view_or_game_changed::<(TurnState, MapMgr, Ocean, TechnologyState, CivilianUnits)>
+            view_or_game_changed::<(TurnState, MapMgr, Ocean, TechnologyState)>
                 .or_eager(armies_changed())
+                .or_eager(civilians_changed())
                 .or_eager(any_match_filter::<Changed<Fortification>>)
                 // The focused fleet decides which zone marker is highlighted.
                 .or_eager(any_match_filter::<Changed<SeaZone>>)
@@ -209,6 +210,18 @@ fn armies_changed() -> impl SystemCondition<()> {
         )>,
     >
         .or_eager(any_component_removed::<StationedIn>)
+}
+
+/// Civilians were hired, left or moved, or took other orders.
+fn civilians_changed() -> impl SystemCondition<()> {
+    any_match_filter::<
+        Or<(
+            Changed<CivilianLocation>,
+            Changed<StackDepth>,
+            Changed<CivilianWorkOrder>,
+        )>,
+    >
+        .or_eager(any_component_removed::<CivilianLocation>)
 }
 
 // Nested conditions can run outside the owning screen, before a game is installed.
@@ -245,7 +258,7 @@ impl FromWorld for StrategicTerrainArt {
 #[derive(Clone, Copy)]
 struct TerrainView {
     origin: TileId,
-    selected: Option<CivilianUnitId>,
+    selected: Option<CivilianUnitKind>,
     show_cities: bool,
 }
 
@@ -256,7 +269,7 @@ fn sync_strategic_base_terrain(
     provinces: Res<ProvinceEntities>,
     towns: Query<(&Development, &Fortification)>,
     nations: Res<Nations>,
-    civilian_units: Res<CivilianUnits>,
+    kinds: Query<&CivilianUnitKind>,
     camera: Res<StrategicView>,
     selection: Option<Single<&MapSelection>>,
     retail: Res<RetailAssetsResource>,
@@ -273,7 +286,9 @@ fn sync_strategic_base_terrain(
     let view = TerrainView {
         origin,
         show_cities: selection.is_some(),
-        selected: selection.and_then(|selection| selection.civilian()),
+        selected: selection
+            .and_then(|selection| selection.civilian())
+            .and_then(|unit| kinds.get(unit).ok().copied()),
     };
     view.paint(
         &art,
@@ -283,7 +298,6 @@ fn sync_strategic_base_terrain(
         &provinces,
         &towns,
         &nations,
-        &civilian_units,
     );
     if !canvas.shown.replace(&scratch.0) {
         return;
@@ -388,7 +402,6 @@ impl TerrainView {
         provinces: &ProvinceEntities,
         towns: &Query<(&Development, &Fortification)>,
         nations: &Nations,
-        civilian_units: &CivilianUnits,
     ) {
         picture.pixels.fill(0);
         let projection = DetailedMapProjection::new(map.geometry(), self.origin);
@@ -407,7 +420,6 @@ impl TerrainView {
                 provinces,
                 towns,
                 nations,
-                civilian_units,
             );
             picture.copy_at(&tile, projected.origin);
         }
@@ -423,7 +435,6 @@ impl TerrainView {
         provinces: &ProvinceEntities,
         towns: &Query<(&Development, &Fortification)>,
         nations: &Nations,
-        civilian_units: &CivilianUnits,
     ) {
         let seam = uses_bounded_seam_frame(self.origin, tile, map);
         terrain::paint_base(map[tile], seam, art, picture);
@@ -455,7 +466,6 @@ impl TerrainView {
             picture,
             turn,
             map,
-            civilian_units,
         );
         overlays::compose_strategic_activity_overlay(tile, &art.resource_overlays, picture, map);
         overlays::compose_strategic_order_overlay(tile, art, picture, map);
@@ -465,14 +475,13 @@ impl TerrainView {
 fn compose_strategic_tile(
     origin: TileId,
     tile: TileId,
-    selected: Option<CivilianUnitId>,
+    selected: Option<CivilianUnitKind>,
     art: &StrategicTerrainArt,
     turn: &TurnState,
     map: &MapMgr,
     provinces: &ProvinceEntities,
     towns: &Query<(&Development, &Fortification)>,
     nations: &Nations,
-    civilian_units: &CivilianUnits,
 ) -> IndexedPicture {
     let mut surface = indexed_picture(TILE_SIZE, TILE_SIZE, 0);
     TerrainView {
@@ -489,7 +498,6 @@ fn compose_strategic_tile(
         provinces,
         towns,
         nations,
-        civilian_units,
     );
     surface
 }

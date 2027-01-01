@@ -208,8 +208,9 @@ fn transport_reserves_like_an_item_but_completes_only_once() {
         assert_eq!(tracked[input], 1);
     }
 
-    game.run(|world| end_city_phase(nation, world));
-    let major = game.nations.major(nation);
+    let world = &mut game.start();
+    end_city_phase(nation, world);
+    let major = world.resource::<Nations>().major(nation);
     assert_eq!(major.economy.capacities.transport, 1);
     assert_eq!(major.city.production_accum[slot], 2);
     let completed = &major.city.orders.transport_capacity;

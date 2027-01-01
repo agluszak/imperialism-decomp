@@ -22,13 +22,13 @@ use crate::turn_tail::{
     do_great_power_pressure_phase, quarter_gate, return_to_map, show_turn_alerts,
 };
 use crate::{
-    BattleReports, CivilianUnits, DebtNotice, Development, Difficulty, DiplomacyState,
-    DiplomacyWarJoinPrompt, EliminationOutcome, FightingShips, FightingUnits, Fortification,
-    GameData, Landings, MajorNationId, MapMgr, NationId, Nations, NewsState, Ocean,
+    BattleReports, CivilianPlaces, CurrentWork, DebtNotice, Development, Difficulty,
+    DiplomacyState, DiplomacyWarJoinPrompt, EliminationOutcome, FightingShips, FightingUnits,
+    Fortification, GameData, Landings, MajorNationId, MapMgr, NationId, Nations, NewsState, Ocean,
     PendingWorkState, ProvinceEntities, ProvinceOwners, QuarterGateResult, RngState, Technology,
     TechnologyState, TradeMarketState, TurnAdvice, WorldAccess,
 };
-use bevy_ecs::prelude::{Query, Res, ResMut, Resource, World};
+use bevy_ecs::prelude::*;
 use enum_map::{Enum, EnumMap};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -539,7 +539,7 @@ pub fn answer(
              mut diplomacy: ResMut<DiplomacyState>,
              mut nations: ResMut<Nations>,
              mut units: Armies,
-             mut civilian_units: ResMut<CivilianUnits>,
+             (mut civilians, mut commands): (CivilianPlaces, Commands),
              navy: FightingShips,
              landings: Landings,
              mut pending: ResMut<PendingWorkState>,
@@ -557,7 +557,8 @@ pub fn answer(
                     &mut diplomacy,
                     &mut nations,
                     &mut units,
-                    &mut civilian_units,
+                    &mut civilians,
+                    &mut commands,
                     &navy,
                     &landings,
                     &mut pending,
@@ -622,14 +623,13 @@ pub fn answer(
                 .expect("the world runs a game");
             world.access(
                 |mut turn: ResMut<TurnState>,
-
                  mut rng: ResMut<RngState>,
-
-                 mut civilian_units: ResMut<CivilianUnits>| {
-                    if let Some((unit, _)) =
-                        first_idle_civilian(turn.active_nation, &civilian_units)
+                 mut civilians: CivilianPlaces,
+                 work: CurrentWork| {
+                    if let Some(unit) =
+                        first_idle_civilian(turn.active_nation, &civilians.as_readonly(), &work)
                     {
-                        activate_civilian_selection(unit, &mut civilian_units);
+                        activate_civilian_selection(unit, &mut civilians);
                     }
                     // Retail's map-entry music selection consumes the process-global
                     // CRT stream when music is enabled.
@@ -861,7 +861,7 @@ pub fn advance_turn(options: TurnOptions, world: &mut World) -> TurnStop {
                      mut diplomacy: ResMut<DiplomacyState>,
                      mut nations: ResMut<Nations>,
                      mut units: Armies,
-                     mut civilian_units: ResMut<CivilianUnits>,
+                     (mut civilians, mut commands): (CivilianPlaces, Commands),
                      navy: FightingShips,
                      landings: Landings,
                      mut pending: ResMut<PendingWorkState>,
@@ -880,7 +880,8 @@ pub fn advance_turn(options: TurnOptions, world: &mut World) -> TurnStop {
                             &mut diplomacy,
                             &mut nations,
                             &mut units,
-                            &mut civilian_units,
+                            &mut civilians,
+                            &mut commands,
                             &navy,
                             &landings,
                             &mut pending,
@@ -900,7 +901,7 @@ pub fn advance_turn(options: TurnOptions, world: &mut World) -> TurnStop {
                      mut diplomacy: ResMut<DiplomacyState>,
                      mut nations: ResMut<Nations>,
                      mut units: Armies,
-                     mut civilian_units: ResMut<CivilianUnits>,
+                     (mut civilians, mut commands): (CivilianPlaces, Commands),
                      mut pending: ResMut<PendingWorkState>,
                      mut continuation_state: ResMut<TurnContinuation>| {
                         turn.phase = PhaseCode::CIVILIANS;
@@ -914,7 +915,8 @@ pub fn advance_turn(options: TurnOptions, world: &mut World) -> TurnStop {
                             &mut diplomacy,
                             &mut nations,
                             &mut units,
-                            &mut civilian_units,
+                            &mut civilians,
+                            &mut commands,
                             &mut pending,
                             &mut continuation_state,
                         );
@@ -1121,7 +1123,7 @@ fn reset_finished_flag(eligible: bool, finished: &mut bool) {
 mod tests {
     use crate::Armies;
     use crate::BattleReports;
-    use crate::CivilianUnits;
+    use crate::CivilianPlaces;
     use crate::DiplomacyState;
     use crate::MapMgr;
     use crate::Nations;
@@ -1150,8 +1152,9 @@ mod tests {
         ResourceKind, ShipType, TileId, TileOwnerTag, TradeCommodity, TradeProgress, TurnAnswer,
         TurnContinuation, TurnStop,
     };
-    use bevy_ecs::prelude::Res;
+    use crate::{NewsState, WorldAccess};
     use bevy_ecs::prelude::ResMut;
+    use bevy_ecs::prelude::*;
 
     fn seed_town_tiles(state: &mut crate::GameSnapshot) {
         for major_id in MajorNationId::all() {
@@ -1212,30 +1215,33 @@ mod tests {
         let mut state = game_state();
         seed_town_tiles(&mut state);
         state.turn.phase = crate::PhaseCode::CITY_AND_TRANSPORT;
-        let stop = state.run(|world| advance_turn(OPTIONS, world));
+        let world = &mut state.start();
+        let stop = advance_turn(OPTIONS, world);
         assert_eq!(stop, crate::TurnStop::DealBook);
-        assert_eq!(state.turn.phase(), crate::PhaseCode::QUARTER_GATE);
+        assert_eq!(
+            world.resource::<TurnState>().phase(),
+            crate::PhaseCode::QUARTER_GATE
+        );
     }
 
     #[test]
     fn deal_book_polls_music_once_per_opening_and_draws_every_fifth_request() {
-        let mut state = game_state();
+        let state = game_state();
         let mut expected = state.rng;
+        let world = &mut state.start();
         for request in 1..=10 {
-            state.turn.phase = PhaseCode::DEAL_BOOK;
-            state.continuation = TurnContinuation::None;
-            assert_eq!(
-                state.run(|world| advance_turn(OPTIONS, world)),
-                TurnStop::DealBook
-            );
-            assert_eq!(
-                state.run(|world| advance_turn(OPTIONS, world)),
-                TurnStop::DealBook
-            );
+            world.resource_mut::<TurnState>().phase = PhaseCode::DEAL_BOOK;
+            *world.resource_mut::<TurnContinuation>() = TurnContinuation::None;
+            assert_eq!(advance_turn(OPTIONS, world), TurnStop::DealBook);
+            assert_eq!(advance_turn(OPTIONS, world), TurnStop::DealBook);
             if request % 5 == 0 {
                 expected.next_crt_rand();
             }
-            assert_eq!(state.rng.crt_rand, expected.crt_rand, "request {request}");
+            assert_eq!(
+                world.resource::<RngState>().crt_rand,
+                expected.crt_rand,
+                "request {request}"
+            );
         }
     }
 
@@ -1272,47 +1278,46 @@ mod tests {
         major.city.stockpile[ResourceKind::Hardware] = 4;
         state.market.rows[TradeCommodity::Hardware].price = 100;
 
+        let world = &mut state.start();
+        assert_eq!(advance_turn(OPTIONS, world), TurnStop::DebtNotice);
+        assert_eq!(world.resource::<TurnState>().phase(), PhaseCode::DEAL_BOOK);
         assert_eq!(
-            state.run(|world| advance_turn(OPTIONS, world)),
-            TurnStop::DebtNotice
-        );
-        assert_eq!(state.turn.phase(), PhaseCode::DEAL_BOOK);
-        assert_eq!(
-            current_debt_notice(&state.continuation),
+            current_debt_notice(world.resource()),
             Some(&DebtNotice::ForcedSale)
         );
+        assert_eq!(advance_turn(OPTIONS, world), TurnStop::DebtNotice);
         assert_eq!(
-            state.run(|world| advance_turn(OPTIONS, world)),
+            answer(TurnAnswer::AcknowledgeDebt, OPTIONS, world).unwrap(),
             TurnStop::DebtNotice
         );
         assert_eq!(
-            state
-                .run(|world| answer(TurnAnswer::AcknowledgeDebt, OPTIONS, world))
-                .unwrap(),
-            TurnStop::DebtNotice
-        );
-        assert_eq!(
-            current_debt_notice(&state.continuation),
+            current_debt_notice(world.resource()),
             Some(&DebtNotice::Sale {
                 proceeds: 100,
                 sold: vec![(ResourceKind::Hardware, 4)],
             })
         );
         assert_eq!(
-            state
-                .run(|world| answer(TurnAnswer::AcknowledgeDebt, OPTIONS, world))
-                .unwrap(),
+            answer(TurnAnswer::AcknowledgeDebt, OPTIONS, world).unwrap(),
             TurnStop::DealBook
         );
-        assert_eq!(current_debt_notice(&state.continuation), None);
-        assert_eq!(state.nations.major(player).common.treasury, 0);
-        assert_eq!(state.nations.major(player).economy.pressure_counter, 5);
+        assert_eq!(current_debt_notice(world.resource()), None);
+        assert_eq!(world.resource::<Nations>().major(player).common.treasury, 0);
+        assert_eq!(
+            world
+                .resource::<Nations>()
+                .major(player)
+                .economy
+                .pressure_counter,
+            5
+        );
     }
 
     #[test]
     fn an_answer_to_another_stop_changes_nothing() {
         let mut state = game_state();
         state.turn.phase = PhaseCode::STRATEGIC_MAP;
+        let world = &mut state.start();
         for answer in [
             TurnAnswer::Diplomacy { accept: true },
             TurnAnswer::Trade {
@@ -1322,23 +1327,24 @@ mod tests {
             TurnAnswer::CloseNewspaper,
             TurnAnswer::CloseCouncil,
         ] {
-            let before = state.clone();
+            let before = GameSnapshot::capture(world);
             assert_eq!(
-                state.run(|world| crate::turn_flow::answer(answer, WITHOUT_MUSIC, world)),
+                crate::turn_flow::answer(answer, WITHOUT_MUSIC, world),
                 Err(InvalidTurnAnswer)
             );
-            assert_eq!(state, before);
+            assert_eq!(GameSnapshot::capture(world), before);
         }
 
         // The council first needs a decision about the victory.
-        state.continuation = TurnContinuation::CouncilOfGovernors(CouncilStage::VictoryDecision);
-        let before = state.clone();
+        *world.resource_mut::<TurnContinuation>() =
+            TurnContinuation::CouncilOfGovernors(CouncilStage::VictoryDecision);
+        let before = GameSnapshot::capture(world);
         for answer in [TurnAnswer::CloseCouncil, TurnAnswer::EndOrders] {
             assert_eq!(
-                state.run(|world| crate::turn_flow::answer(answer, OPTIONS, world)),
+                crate::turn_flow::answer(answer, OPTIONS, world),
                 Err(InvalidTurnAnswer)
             );
-            assert_eq!(state, before);
+            assert_eq!(GameSnapshot::capture(world), before);
         }
     }
 
@@ -1354,42 +1360,40 @@ mod tests {
         major.city.stockpile[ResourceKind::Hardware] = 4;
         state.market.rows[TradeCommodity::Hardware].price = 100;
 
+        let world = &mut state.start();
+        assert_eq!(advance_turn(OPTIONS, world), TurnStop::DebtNotice);
         assert_eq!(
-            state.run(|world| advance_turn(OPTIONS, world)),
-            TurnStop::DebtNotice
+            world.resource::<TurnState>().phase(),
+            PhaseCode::GREAT_POWER_PRESSURE
         );
-        assert_eq!(state.turn.phase(), PhaseCode::GREAT_POWER_PRESSURE);
         assert!(matches!(
-            current_debt_notice(&state.continuation),
+            current_debt_notice(world.resource()),
             Some(DebtNotice::Sale { .. })
         ));
-        let treasury = state.nations.major(player).common.treasury;
+        let treasury = world.resource::<Nations>().major(player).common.treasury;
         assert_eq!(
-            state
-                .run(|world| answer(TurnAnswer::AcknowledgeDebt, OPTIONS, world))
-                .unwrap(),
+            answer(TurnAnswer::AcknowledgeDebt, OPTIONS, world).unwrap(),
             TurnStop::DebtNotice
         );
         assert_eq!(
-            current_debt_notice(&state.continuation),
+            current_debt_notice(world.resource()),
             Some(&DebtNotice::Bankruptcy)
         );
-        assert_eq!(state.turn.phase(), PhaseCode::DEAL_BOOK);
-        assert_eq!(state.nations.major(player).common.treasury, treasury);
+        assert_eq!(world.resource::<TurnState>().phase(), PhaseCode::DEAL_BOOK);
         assert_eq!(
-            state
-                .run(|world| answer(TurnAnswer::AcknowledgeDebt, OPTIONS, world))
-                .unwrap(),
+            world.resource::<Nations>().major(player).common.treasury,
+            treasury
+        );
+        assert_eq!(
+            answer(TurnAnswer::AcknowledgeDebt, OPTIONS, world).unwrap(),
             TurnStop::GreatPowerLoss
         );
         assert_eq!(
-            opening_cinematic_movie(&state.continuation),
+            opening_cinematic_movie(world.resource()),
             CinematicKind::Lose
         );
         assert_eq!(
-            state
-                .run(|world| answer(TurnAnswer::CloseCinematic, OPTIONS, world))
-                .unwrap(),
+            answer(TurnAnswer::CloseCinematic, OPTIONS, world).unwrap(),
             TurnStop::SessionEnded
         );
     }
@@ -1399,13 +1403,9 @@ mod tests {
         let mut state = game_state();
         seed_town_tiles(&mut state);
         state.turn.phase = crate::PhaseCode::CITY_AND_TRANSPORT;
-        assert_eq!(
-            state.run(|world| advance_turn(OPTIONS, world)),
-            crate::TurnStop::DealBook
-        );
-        let stop = state
-            .run(|world| answer(TurnAnswer::CloseDealBook, OPTIONS, world))
-            .unwrap();
+        let world = &mut state.start();
+        assert_eq!(advance_turn(OPTIONS, world), crate::TurnStop::DealBook);
+        let stop = answer(TurnAnswer::CloseDealBook, OPTIONS, world).unwrap();
         assert!(
             matches!(
                 stop,
@@ -1414,7 +1414,7 @@ mod tests {
             "unexpected stop {stop:?}"
         );
         assert!(matches!(
-            state.turn.phase(),
+            world.resource::<TurnState>().phase(),
             crate::PhaseCode::NEWSPAPER | crate::PhaseCode::RETURN_TO_MAP
         ));
     }
@@ -1424,29 +1424,27 @@ mod tests {
         let mut state = game_state();
         seed_town_tiles(&mut state);
         state.turn.phase = crate::PhaseCode::CITY_AND_TRANSPORT;
-        assert_eq!(
-            state.run(|world| advance_turn(OPTIONS, world)),
-            crate::TurnStop::DealBook
-        );
-        let start_turn = state.turn.economic_turn;
-        let mut stop = state
-            .run(|world| answer(TurnAnswer::CloseDealBook, OPTIONS, world))
-            .unwrap();
+        let world = &mut state.start();
+        assert_eq!(advance_turn(OPTIONS, world), crate::TurnStop::DealBook);
+        let start_turn = world.resource::<TurnState>().economic_turn;
+        let mut stop = answer(TurnAnswer::CloseDealBook, OPTIONS, world).unwrap();
         while let crate::TurnStop::TechnologyAdvance = stop {
-            stop = state
-                .run(|world| answer(TurnAnswer::AcknowledgeTechnology, OPTIONS, world))
-                .unwrap();
+            stop = answer(TurnAnswer::AcknowledgeTechnology, OPTIONS, world).unwrap();
         }
         assert_eq!(stop, crate::TurnStop::Newspaper);
-        assert_eq!(state.turn.phase(), crate::PhaseCode::RETURN_TO_MAP);
-        assert_eq!(state.turn.economic_turn, start_turn + 1);
         assert_eq!(
-            state
-                .run(|world| answer(TurnAnswer::CloseNewspaper, WITHOUT_MUSIC, world))
-                .unwrap(),
+            world.resource::<TurnState>().phase(),
+            crate::PhaseCode::RETURN_TO_MAP
+        );
+        assert_eq!(world.resource::<TurnState>().economic_turn, start_turn + 1);
+        assert_eq!(
+            answer(TurnAnswer::CloseNewspaper, WITHOUT_MUSIC, world).unwrap(),
             crate::TurnStop::PlayerOrders
         );
-        assert_eq!(state.turn.phase(), crate::PhaseCode::STRATEGIC_MAP);
+        assert_eq!(
+            world.resource::<TurnState>().phase(),
+            crate::PhaseCode::STRATEGIC_MAP
+        );
     }
 
     #[test]
@@ -1455,28 +1453,29 @@ mod tests {
         seed_town_tiles(&mut state);
         pose_alliance_offer(&mut state);
 
-        let crate::TurnStop::DiplomacyOffer = state
-            .run(|world| answer(TurnAnswer::EndOrders, WITH_ALERTS, world))
-            .unwrap()
+        let world = &mut state.start();
+        let crate::TurnStop::DiplomacyOffer =
+            answer(TurnAnswer::EndOrders, WITH_ALERTS, world).unwrap()
         else {
             panic!("expected a diplomacy offer stop");
         };
-        assert_eq!(state.turn.music_poll_count, 1);
+        assert_eq!(world.resource::<TurnState>().music_poll_count, 1);
         let DiplomacyPhaseResult::Offer(prompt) =
-            diplomacy_phase_result(&state.pending, &state.continuation)
+            diplomacy_phase_result(world.resource(), world.resource())
         else {
             panic!("expected a diplomacy offer continuation");
         };
-        assert_eq!(state.turn.phase(), crate::PhaseCode::TRADE);
         assert_eq!(
-            diplomacy_phase_result(&state.pending, &state.continuation),
+            world.resource::<TurnState>().phase(),
+            crate::PhaseCode::TRADE
+        );
+        assert_eq!(
+            diplomacy_phase_result(world.resource(), world.resource()),
             DiplomacyPhaseResult::Offer(prompt)
         );
-        let stop = state
-            .run(|world| answer(TurnAnswer::Diplomacy { accept: true }, OPTIONS, world))
-            .unwrap();
+        let stop = answer(TurnAnswer::Diplomacy { accept: true }, OPTIONS, world).unwrap();
         assert_eq!(
-            diplomacy_phase_result(&state.pending, &state.continuation),
+            diplomacy_phase_result(world.resource(), world.resource()),
             DiplomacyPhaseResult::Resolved
         );
         assert!(
@@ -1487,7 +1486,7 @@ mod tests {
             "unexpected stop {stop:?}"
         );
         assert_eq!(
-            state.diplomacy.relationships[NationId::new(0)][NationId::new(1)],
+            world.resource::<DiplomacyState>().relationships[NationId::new(0)][NationId::new(1)],
             DiplomaticRelationship::Alliance
         );
     }
@@ -1498,47 +1497,51 @@ mod tests {
         seed_town_tiles(&mut state);
         pose_alliance_offer(&mut state);
 
-        let crate::TurnStop::DiplomacyOffer = state
-            .run(|world| answer(TurnAnswer::EndOrders, WITH_ALERTS, world))
-            .unwrap()
+        let world = &mut state.start();
+        let crate::TurnStop::DiplomacyOffer =
+            answer(TurnAnswer::EndOrders, WITH_ALERTS, world).unwrap()
         else {
             panic!("expected a diplomacy offer stop");
         };
         let DiplomacyPhaseResult::Offer(prompt) =
-            diplomacy_phase_result(&state.pending, &state.continuation)
+            diplomacy_phase_result(world.resource(), world.resource())
         else {
             panic!("expected a diplomacy offer continuation");
         };
-        assert_eq!(state.turn.phase(), crate::PhaseCode::TRADE);
         assert_eq!(
-            diplomacy_phase_result(&state.pending, &state.continuation),
+            world.resource::<TurnState>().phase(),
+            crate::PhaseCode::TRADE
+        );
+        assert_eq!(
+            diplomacy_phase_result(world.resource(), world.resource()),
             DiplomacyPhaseResult::Offer(prompt)
         );
 
-        let mut stop = state
-            .run(|world| answer(TurnAnswer::Diplomacy { accept: true }, OPTIONS, world))
-            .unwrap();
+        let mut stop = answer(TurnAnswer::Diplomacy { accept: true }, OPTIONS, world).unwrap();
         if let crate::TurnStop::TradeOffer = stop {
-            assert_eq!(state.turn.phase(), crate::PhaseCode::CIVILIANS);
+            assert_eq!(
+                world.resource::<TurnState>().phase(),
+                crate::PhaseCode::CIVILIANS
+            );
             while let crate::TurnStop::TradeOffer = stop {
-                stop = state
-                    .run(|world| {
-                        answer(
-                            TurnAnswer::Trade {
-                                quantity: 0,
-                                stop_buying: false,
-                            },
-                            OPTIONS,
-                            world,
-                        )
-                    })
-                    .unwrap();
+                stop = answer(
+                    TurnAnswer::Trade {
+                        quantity: 0,
+                        stop_buying: false,
+                    },
+                    OPTIONS,
+                    world,
+                )
+                .unwrap();
             }
         }
         assert_eq!(stop, crate::TurnStop::DealBook);
-        assert_eq!(state.turn.phase(), crate::PhaseCode::QUARTER_GATE);
-        assert!(pending_trade_offer(&state.continuation).is_none());
-        assert!(pending_land_battle(&state.continuation).is_none());
+        assert_eq!(
+            world.resource::<TurnState>().phase(),
+            crate::PhaseCode::QUARTER_GATE
+        );
+        assert!(pending_trade_offer(world.resource()).is_none());
+        assert!(pending_land_battle(world.resource()).is_none());
     }
 
     #[test]
@@ -1546,24 +1549,25 @@ mod tests {
         let mut state = game_state();
         seed_town_tiles(&mut state);
         state.turn.phase = crate::PhaseCode::TRADE;
-        let mut stop = state.run(|world| advance_turn(OPTIONS, world));
+        let world = &mut state.start();
+        let mut stop = advance_turn(OPTIONS, world);
         while let crate::TurnStop::TradeOffer = stop {
-            stop = state
-                .run(|world| {
-                    answer(
-                        TurnAnswer::Trade {
-                            quantity: 0,
-                            stop_buying: false,
-                        },
-                        OPTIONS,
-                        world,
-                    )
-                })
-                .unwrap();
+            stop = answer(
+                TurnAnswer::Trade {
+                    quantity: 0,
+                    stop_buying: false,
+                },
+                OPTIONS,
+                world,
+            )
+            .unwrap();
         }
-        assert!(pending_trade_offer(&state.continuation).is_none());
+        assert!(pending_trade_offer(world.resource()).is_none());
         assert_eq!(stop, crate::TurnStop::DealBook);
-        assert_eq!(state.turn.phase(), crate::PhaseCode::QUARTER_GATE);
+        assert_eq!(
+            world.resource::<TurnState>().phase(),
+            crate::PhaseCode::QUARTER_GATE
+        );
     }
 
     #[test]
@@ -1589,7 +1593,8 @@ mod tests {
         state.nations.majors[&seller]
             .economy
             .remembered_trade_offers_by_resource[ResourceKind::Clothing] = 4;
-        let TradeProgress::Offer(_) = state.access(
+        let world = &mut state.start();
+        let TradeProgress::Offer(_) = world.access(
             |turn: Res<TurnState>,
              mut map: ResMut<MapMgr>,
              ocean: Res<Ocean>,
@@ -1599,7 +1604,7 @@ mod tests {
              mut diplomacy: ResMut<DiplomacyState>,
              mut nations: ResMut<Nations>,
              mut units: Armies,
-             mut civilian_units: ResMut<CivilianUnits>,
+             (mut civilians, mut commands): (CivilianPlaces, Commands),
              mut pending: ResMut<PendingWorkState>,
              mut continuation: ResMut<TurnContinuation>| {
                 begin_trade_phase(
@@ -1612,7 +1617,8 @@ mod tests {
                     &mut diplomacy,
                     &mut nations,
                     &mut units,
-                    &mut civilian_units,
+                    &mut civilians,
+                    &mut commands,
                     &mut pending,
                     &mut continuation,
                 )
@@ -1620,16 +1626,16 @@ mod tests {
         ) else {
             panic!("game_state clothing-offer fixture must produce a pending trade offer");
         };
-        let encoded = serde_json::to_vec(&state).expect("serialize");
+        let encoded = serde_json::to_vec(&GameSnapshot::capture(world)).expect("serialize");
         let mut restored: crate::GameSnapshot =
             serde_json::from_slice(&encoded).expect("deserialize");
         assert_eq!(
             pending_trade_offer(&restored.continuation),
-            pending_trade_offer(&state.continuation)
+            pending_trade_offer(world.resource())
         );
         assert_eq!(
             pending_trade_offer_cursor(&restored.continuation),
-            pending_trade_offer_cursor(&state.continuation)
+            pending_trade_offer_cursor(world.resource())
         );
         assert_eq!(
             reply_to_trade_offer(
@@ -1642,18 +1648,25 @@ mod tests {
                 &mut restored.nations,
                 &mut restored.continuation
             ),
-            reply_to_trade_offer(
-                1,
-                false,
-                &mut state.rng,
-                &mut state.market,
-                &state.technology,
-                &mut state.diplomacy,
-                &mut state.nations,
-                &mut state.continuation
+            world.access(
+                |mut market: ResMut<TradeMarketState>,
+                 technology: Res<TechnologyState>,
+                 mut diplomacy: ResMut<DiplomacyState>,
+                 mut nations: ResMut<Nations>,
+                 mut continuation: ResMut<TurnContinuation>,
+                 mut rng: ResMut<RngState>| reply_to_trade_offer(
+                    1,
+                    false,
+                    &mut rng,
+                    &mut market,
+                    &technology,
+                    &mut diplomacy,
+                    &mut nations,
+                    &mut continuation
+                )
             )
         );
-        assert_eq!(restored, state);
+        assert_eq!(restored, GameSnapshot::capture(world));
     }
 
     #[test]
@@ -1661,7 +1674,8 @@ mod tests {
         let mut state = game_state();
         state.turn.phase = crate::PhaseCode::CAPITAL_SELECTION;
         state.turn.economic_turn = 0;
-        let stop = state.run(|world| advance_turn(OPTIONS, world));
+        let world = &mut state.start();
+        let stop = advance_turn(OPTIONS, world);
         assert!(
             matches!(
                 stop,
@@ -1669,12 +1683,23 @@ mod tests {
             ),
             "unexpected stop {stop:?}"
         );
-        assert_eq!(state.turn.economic_turn, 1);
+        assert_eq!(world.resource::<TurnState>().economic_turn, 1);
         if stop == crate::TurnStop::Newspaper {
-            assert_eq!(state.turn.phase(), crate::PhaseCode::RETURN_TO_MAP);
-            assert!(state.pending.newspaper_events.is_empty());
+            assert_eq!(
+                world.resource::<TurnState>().phase(),
+                crate::PhaseCode::RETURN_TO_MAP
+            );
+            assert!(
+                world
+                    .resource::<PendingWorkState>()
+                    .newspaper_events
+                    .is_empty()
+            );
         } else {
-            assert_eq!(state.turn.phase(), crate::PhaseCode::NEWSPAPER);
+            assert_eq!(
+                world.resource::<TurnState>().phase(),
+                crate::PhaseCode::NEWSPAPER
+            );
         }
     }
 
@@ -1718,11 +1743,20 @@ mod tests {
         let mut story_ids = vec![1; crate::NEWS_TEMPLATE_COUNT];
         story_ids[0] = -1003;
         state.data = crate::GameData::from_news_story_ids(story_ids);
-        let stop = state.run(|world| advance_turn(OPTIONS, world));
+        let world = &mut state.start();
+        let stop = advance_turn(OPTIONS, world);
         assert_eq!(stop, crate::TurnStop::Newspaper);
-        assert_eq!(state.turn.phase(), crate::PhaseCode::RETURN_TO_MAP);
-        assert!(state.pending.newspaper_events.is_empty());
-        assert!(state.news.pages[MajorNationId::new(0)].is_some());
+        assert_eq!(
+            world.resource::<TurnState>().phase(),
+            crate::PhaseCode::RETURN_TO_MAP
+        );
+        assert!(
+            world
+                .resource::<PendingWorkState>()
+                .newspaper_events
+                .is_empty()
+        );
+        assert!(world.resource::<NewsState>().pages[MajorNationId::new(0)].is_some());
     }
 
     #[test]
@@ -1733,13 +1767,12 @@ mod tests {
             [crate::PendingActionKind::NavyGrowthReward] =
             crate::PendingActionState::new(crate::PendingActionStatus::QUEUED, Some(1));
         state.turn.phase = crate::PhaseCode::NEWSPAPER;
+        let world = &mut state.start();
+        assert_eq!(advance_turn(OPTIONS, world), crate::TurnStop::Newspaper);
         assert_eq!(
-            state.run(|world| advance_turn(OPTIONS, world)),
-            crate::TurnStop::Newspaper
-        );
-        assert_eq!(
-            state.nations.majors[&nation].economy.pending_actions
-                [crate::PendingActionKind::NavyGrowthReward]
+            world.resource::<Nations>().majors[&nation]
+                .economy
+                .pending_actions[crate::PendingActionKind::NavyGrowthReward]
                 .status(),
             crate::PendingActionStatus::from_retail(0x34)
         );
@@ -1749,7 +1782,8 @@ mod tests {
     fn post_combat_diplomacy_is_an_explicit_turn_stop() {
         let mut state = game_state();
         seed_town_tiles(&mut state);
-        state.access(
+        let world = &mut state.start();
+        world.access(
             |units: ReportedUnits, mut battle_reports: ResMut<BattleReports>| {
                 append_land_battle_report(
                     LandBattleOutcome::Fought,
@@ -1764,12 +1798,15 @@ mod tests {
                 )
             },
         );
-        state.turn.phase = crate::PhaseCode::DIPLOMACY_OFFER;
+        world.resource_mut::<TurnState>().phase = crate::PhaseCode::DIPLOMACY_OFFER;
         assert_eq!(
-            state.run(|world| advance_turn(OPTIONS, world)),
+            advance_turn(OPTIONS, world),
             crate::TurnStop::PostCombatReports
         );
-        assert_eq!(state.turn.phase(), crate::PhaseCode::ELIMINATION);
+        assert_eq!(
+            world.resource::<TurnState>().phase(),
+            crate::PhaseCode::ELIMINATION
+        );
     }
 
     #[test]
@@ -1781,12 +1818,13 @@ mod tests {
             crate::CountryStatus::ProtectorateOf(NationId::new(1)),
         );
         eliminated.turn.phase = crate::PhaseCode::ELIMINATION;
+        let eliminated = &mut eliminated.start();
         assert_eq!(
-            eliminated.run(|world| advance_turn(OPTIONS, world)),
+            advance_turn(OPTIONS, eliminated),
             crate::TurnStop::PlayerEliminated
         );
         assert_eq!(
-            eliminated.turn.phase(),
+            eliminated.resource::<TurnState>().phase(),
             crate::PhaseCode::CITY_AND_TRANSPORT
         );
 
@@ -1797,11 +1835,12 @@ mod tests {
             .nations
             .append_owned_region_during_construction(survivor.nation(), crate::ProvinceId::new(0));
         victory.turn.phase = crate::PhaseCode::ELIMINATION;
+        let world = &mut victory.start();
+        assert_eq!(advance_turn(OPTIONS, world), crate::TurnStop::Victory);
         assert_eq!(
-            victory.run(|world| advance_turn(OPTIONS, world)),
-            crate::TurnStop::Victory
+            world.resource::<TurnState>().phase(),
+            crate::PhaseCode::CITY_AND_TRANSPORT
         );
-        assert_eq!(victory.turn.phase(), crate::PhaseCode::CITY_AND_TRANSPORT);
     }
 
     #[test]
@@ -1811,46 +1850,49 @@ mod tests {
         state.turn.economic_turn = 40;
         state.turn.phase_state_by_decade[crate::Decade::Second as usize] = 1;
         state.turn.phase = crate::PhaseCode::QUARTER_GATE;
+        let world = &mut state.start();
         assert_eq!(
-            state.run(|world| advance_turn(OPTIONS, world)),
+            advance_turn(OPTIONS, world),
             crate::TurnStop::DecadeCinematic
         );
-        assert_eq!(state.turn.phase(), crate::PhaseCode::SEASON_ADVANCE);
+        assert_eq!(
+            world.resource::<TurnState>().phase(),
+            crate::PhaseCode::SEASON_ADVANCE
+        );
     }
 
     #[test]
     fn quiet_full_turn_stops_at_deal_book_then_returns_to_player_orders() {
         let mut state = game_state();
         seed_town_tiles(&mut state);
-        let stop = state
-            .run(|world| answer(TurnAnswer::EndOrders, WITH_ALERTS, world))
-            .unwrap();
+        let world = &mut state.start();
+        let stop = answer(TurnAnswer::EndOrders, WITH_ALERTS, world).unwrap();
         assert_eq!(stop, crate::TurnStop::DealBook);
-        let paused = state.clone();
-        assert_eq!(state.run(|world| advance_turn(OPTIONS, world)), stop);
-        assert_eq!(state, paused);
-        assert_eq!(state.turn.phase(), crate::PhaseCode::QUARTER_GATE);
-        let start_turn = state.turn.economic_turn;
-        let mut stop = state
-            .run(|world| answer(TurnAnswer::CloseDealBook, OPTIONS, world))
-            .unwrap();
+        let paused = GameSnapshot::capture(world);
+        assert_eq!(advance_turn(OPTIONS, world), stop);
+        assert_eq!(GameSnapshot::capture(world), paused);
+        assert_eq!(
+            world.resource::<TurnState>().phase(),
+            crate::PhaseCode::QUARTER_GATE
+        );
+        let start_turn = world.resource::<TurnState>().economic_turn;
+        let mut stop = answer(TurnAnswer::CloseDealBook, OPTIONS, world).unwrap();
         while let crate::TurnStop::TechnologyAdvance = stop {
-            stop = state
-                .run(|world| answer(TurnAnswer::AcknowledgeTechnology, OPTIONS, world))
-                .unwrap();
+            stop = answer(TurnAnswer::AcknowledgeTechnology, OPTIONS, world).unwrap();
         }
         assert_eq!(stop, crate::TurnStop::Newspaper);
-        let paused = state.clone();
-        assert_eq!(state.run(|world| advance_turn(OPTIONS, world)), stop);
-        assert_eq!(state, paused);
+        let paused = GameSnapshot::capture(world);
+        assert_eq!(advance_turn(OPTIONS, world), stop);
+        assert_eq!(GameSnapshot::capture(world), paused);
         assert_eq!(
-            state
-                .run(|world| answer(TurnAnswer::CloseNewspaper, WITHOUT_MUSIC, world))
-                .unwrap(),
+            answer(TurnAnswer::CloseNewspaper, WITHOUT_MUSIC, world).unwrap(),
             crate::TurnStop::PlayerOrders
         );
-        assert_eq!(state.turn.phase(), crate::PhaseCode::STRATEGIC_MAP);
-        assert_eq!(state.turn.economic_turn, start_turn + 1);
+        assert_eq!(
+            world.resource::<TurnState>().phase(),
+            crate::PhaseCode::STRATEGIC_MAP
+        );
+        assert_eq!(world.resource::<TurnState>().economic_turn, start_turn + 1);
     }
 
     #[test]
@@ -1861,24 +1903,27 @@ mod tests {
         state.turn.turn_flow_status_flags = 0x1010;
         state.diplomacy.last_diplomatic_effort_turn = 0;
 
+        let world = &mut state.start();
         assert_eq!(
-            state
-                .run(|world| answer(TurnAnswer::EndOrders, WITH_ALERTS, world))
-                .unwrap(),
+            answer(TurnAnswer::EndOrders, WITH_ALERTS, world).unwrap(),
             crate::TurnStop::TurnAlerts(vec![
                 crate::TurnAlert::Treasury { prompt_code: 0x25 },
                 crate::TurnAlert::Starvation,
             ])
         );
-        assert_eq!(state.turn.phase(), crate::PhaseCode::STRATEGIC_MAP);
+        assert_eq!(
+            world.resource::<TurnState>().phase(),
+            crate::PhaseCode::STRATEGIC_MAP
+        );
 
         assert!(!matches!(
-            state
-                .run(|world| answer(TurnAnswer::EndOrders, WITH_ALERTS, world))
-                .unwrap(),
+            answer(TurnAnswer::EndOrders, WITH_ALERTS, world).unwrap(),
             crate::TurnStop::TurnAlerts(_)
         ));
-        assert_ne!(state.turn.phase(), crate::PhaseCode::STRATEGIC_MAP);
+        assert_ne!(
+            world.resource::<TurnState>().phase(),
+            crate::PhaseCode::STRATEGIC_MAP
+        );
     }
 
     #[test]
@@ -1910,14 +1955,13 @@ mod tests {
     fn decade_cinematic_close_enters_council() {
         let mut state = game_state();
         state.continuation = crate::TurnContinuation::DecadeCinematic;
+        let world = &mut state.start();
         assert_eq!(
-            state
-                .run(|world| answer(TurnAnswer::CloseCinematic, OPTIONS, world))
-                .unwrap(),
+            answer(TurnAnswer::CloseCinematic, OPTIONS, world).unwrap(),
             crate::TurnStop::CouncilOfGovernors
         );
         assert!(matches!(
-            state.continuation,
+            *world.resource::<TurnContinuation>(),
             crate::TurnContinuation::CouncilOfGovernors(crate::CouncilStage::Vote)
         ));
     }
@@ -1928,192 +1972,155 @@ mod tests {
         state.turn.phase = PhaseCode::QUARTER_GATE;
         state.diplomacy.last_processed_nation = Some(MajorNationId::new(winner));
         let rng = state.rng;
+        let world = &mut state.start();
+        assert_eq!(advance_turn(OPTIONS, world), TurnStop::DecadeCinematic);
         assert_eq!(
-            state.run(|world| advance_turn(OPTIONS, world)),
-            TurnStop::DecadeCinematic
-        );
-        assert_eq!(
-            opening_cinematic_movie(&state.continuation),
+            opening_cinematic_movie(world.resource()),
             CinematicKind::Vote
         );
         assert_eq!(
-            state
-                .run(|world| answer(TurnAnswer::CloseCinematic, OPTIONS, world))
-                .unwrap(),
+            answer(TurnAnswer::CloseCinematic, OPTIONS, world).unwrap(),
             TurnStop::CouncilOfGovernors
         );
-        assert_eq!(state.rng, rng);
-        state
+        assert_eq!(*world.resource::<RngState>(), rng);
+        GameSnapshot::capture(world)
     }
 
     #[test]
     fn player_can_decline_a_regular_council_win_and_continue_next_season() {
-        let mut state = open_council_vote(40, 0);
+        let state = open_council_vote(40, 0);
         let rng = state.rng;
         assert_eq!(
             council_stage(&state.continuation),
             Some(CouncilStage::VictoryDecision)
         );
+        let world = &mut state.start();
         assert_eq!(
-            state
-                .run(|world| answer(
-                    TurnAnswer::CouncilVictory(CouncilDecision::ContinuePlaying),
-                    OPTIONS,
-                    world
-                ))
-                .unwrap(),
+            answer(
+                TurnAnswer::CouncilVictory(CouncilDecision::ContinuePlaying),
+                OPTIONS,
+                world
+            )
+            .unwrap(),
             TurnStop::CouncilOfGovernors
         );
-        assert_eq!(council_stage(&state.continuation), Some(CouncilStage::Vote));
-        assert_eq!(state.diplomacy.last_processed_nation, None);
-        assert_eq!(state.turn.phase(), PhaseCode::SEASON_ADVANCE);
-        assert_eq!(state.turn.economic_turn, 40);
-        assert_eq!(state.rng, rng);
+        assert_eq!(council_stage(world.resource()), Some(CouncilStage::Vote));
         assert_eq!(
-            state
-                .run(|world| answer(TurnAnswer::CloseCouncil, OPTIONS, world))
-                .unwrap(),
+            world.resource::<DiplomacyState>().last_processed_nation,
+            None
+        );
+        assert_eq!(
+            world.resource::<TurnState>().phase(),
+            PhaseCode::SEASON_ADVANCE
+        );
+        assert_eq!(world.resource::<TurnState>().economic_turn, 40);
+        assert_eq!(*world.resource::<RngState>(), rng);
+        assert_eq!(
+            answer(TurnAnswer::CloseCouncil, OPTIONS, world).unwrap(),
             TurnStop::Newspaper
         );
-        assert_eq!(state.turn.economic_turn, 41);
+        assert_eq!(world.resource::<TurnState>().economic_turn, 41);
     }
 
     #[test]
     fn council_win_reaches_scores_once_whether_accepted_or_mandatory() {
         for turn in [40, 400] {
-            let mut state = open_council_vote(turn, 0);
+            let state = open_council_vote(turn, 0);
             let rng = state.rng;
+            let world = &mut state.start();
             let outcome = if turn == 40 {
                 assert_eq!(
-                    council_stage(&state.continuation),
+                    council_stage(world.resource()),
                     Some(CouncilStage::VictoryDecision)
                 );
-                state
-                    .run(|world| {
-                        answer(
-                            TurnAnswer::CouncilVictory(CouncilDecision::AcceptVictory),
-                            OPTIONS,
-                            world,
-                        )
-                    })
-                    .unwrap()
+                answer(
+                    TurnAnswer::CouncilVictory(CouncilDecision::AcceptVictory),
+                    OPTIONS,
+                    world,
+                )
+                .unwrap()
             } else {
-                assert_eq!(
-                    council_stage(&state.continuation),
-                    Some(CouncilStage::Decided)
-                );
-                state
-                    .run(|world| answer(TurnAnswer::CloseCouncil, OPTIONS, world))
-                    .unwrap()
+                assert_eq!(council_stage(world.resource()), Some(CouncilStage::Decided));
+                answer(TurnAnswer::CloseCouncil, OPTIONS, world).unwrap()
             };
             assert_eq!(outcome, TurnStop::Victory);
             assert_eq!(
-                opening_cinematic_movie(&state.continuation),
+                opening_cinematic_movie(world.resource()),
                 CinematicKind::Win
             );
             assert_eq!(
-                state
-                    .run(|world| answer(TurnAnswer::CloseCinematic, OPTIONS, world))
-                    .unwrap(),
+                answer(TurnAnswer::CloseCinematic, OPTIONS, world).unwrap(),
                 TurnStop::CouncilOfGovernors
             );
+            assert_eq!(council_stage(world.resource()), Some(CouncilStage::Victory));
             assert_eq!(
-                council_stage(&state.continuation),
-                Some(CouncilStage::Victory)
-            );
-            assert_eq!(
-                state
-                    .run(|world| answer(TurnAnswer::CloseCouncil, OPTIONS, world))
-                    .unwrap(),
+                answer(TurnAnswer::CloseCouncil, OPTIONS, world).unwrap(),
                 TurnStop::GameScore
             );
             assert_eq!(
-                state
-                    .run(|world| answer(TurnAnswer::CloseGameScore, OPTIONS, world))
-                    .unwrap(),
+                answer(TurnAnswer::CloseGameScore, OPTIONS, world).unwrap(),
                 TurnStop::HighScores
             );
+            assert_eq!(advance_turn(OPTIONS, world), TurnStop::HighScores);
             assert_eq!(
-                state.run(|world| advance_turn(OPTIONS, world)),
-                TurnStop::HighScores
-            );
-            assert_eq!(
-                state
-                    .run(|world| answer(TurnAnswer::CloseHighScores, OPTIONS, world))
-                    .unwrap(),
+                answer(TurnAnswer::CloseHighScores, OPTIONS, world).unwrap(),
                 TurnStop::SessionEnded
             );
+            assert_eq!(advance_turn(OPTIONS, world), TurnStop::SessionEnded);
             assert_eq!(
-                state.run(|world| advance_turn(OPTIONS, world)),
-                TurnStop::SessionEnded
-            );
-            assert_eq!(
-                state.diplomacy.last_processed_nation,
+                world.resource::<DiplomacyState>().last_processed_nation,
                 Some(MajorNationId::new(0))
             );
-            assert_eq!(state.turn.economic_turn, turn);
-            assert_eq!(state.rng, rng);
+            assert_eq!(world.resource::<TurnState>().economic_turn, turn);
+            assert_eq!(*world.resource::<RngState>(), rng);
         }
     }
 
     #[test]
     fn council_defeat_ends_the_session_instead_of_replaying_the_movie() {
-        let mut state = open_council_vote(40, 1);
+        let state = open_council_vote(40, 1);
         let rng = state.rng;
         assert_eq!(
             council_stage(&state.continuation),
             Some(CouncilStage::Decided)
         );
+        let world = &mut state.start();
         assert_eq!(
-            state
-                .run(|world| answer(TurnAnswer::CloseCouncil, OPTIONS, world))
-                .unwrap(),
+            answer(TurnAnswer::CloseCouncil, OPTIONS, world).unwrap(),
             TurnStop::PlayerEliminated
         );
         assert_eq!(
-            opening_cinematic_movie(&state.continuation),
+            opening_cinematic_movie(world.resource()),
             CinematicKind::Lose
         );
         assert_eq!(
-            state
-                .run(|world| answer(TurnAnswer::CloseCinematic, OPTIONS, world))
-                .unwrap(),
+            answer(TurnAnswer::CloseCinematic, OPTIONS, world).unwrap(),
             TurnStop::CouncilOfGovernors
         );
+        assert_eq!(council_stage(world.resource()), Some(CouncilStage::Defeat));
         assert_eq!(
-            council_stage(&state.continuation),
-            Some(CouncilStage::Defeat)
-        );
-        assert_eq!(
-            state
-                .run(|world| answer(TurnAnswer::CloseCouncil, OPTIONS, world))
-                .unwrap(),
+            answer(TurnAnswer::CloseCouncil, OPTIONS, world).unwrap(),
             TurnStop::SessionEnded
         );
-        assert_eq!(council_stage(&state.continuation), None);
-        assert_eq!(state.rng, rng);
+        assert_eq!(council_stage(world.resource()), None);
+        assert_eq!(*world.resource::<RngState>(), rng);
     }
 
     #[test]
     fn elimination_win_close_enters_game_score() {
         let mut state = game_state();
         state.continuation = crate::TurnContinuation::Victory;
+        let world = &mut state.start();
         assert_eq!(
-            state
-                .run(|world| answer(TurnAnswer::CloseCinematic, OPTIONS, world))
-                .unwrap(),
+            answer(TurnAnswer::CloseCinematic, OPTIONS, world).unwrap(),
             crate::TurnStop::GameScore
         );
         assert_eq!(
-            state
-                .run(|world| answer(TurnAnswer::CloseGameScore, OPTIONS, world))
-                .unwrap(),
+            answer(TurnAnswer::CloseGameScore, OPTIONS, world).unwrap(),
             crate::TurnStop::HighScores
         );
         assert_eq!(
-            state
-                .run(|world| answer(TurnAnswer::CloseHighScores, OPTIONS, world))
-                .unwrap(),
+            answer(TurnAnswer::CloseHighScores, OPTIONS, world).unwrap(),
             crate::TurnStop::SessionEnded
         );
     }
@@ -2122,19 +2129,19 @@ mod tests {
     fn pressure_loss_close_ends_the_session() {
         let mut state = game_state();
         state.continuation = crate::TurnContinuation::GreatPowerLoss;
+        let world = &mut state.start();
         assert_eq!(
-            state
-                .run(|world| answer(TurnAnswer::CloseCinematic, OPTIONS, world))
-                .unwrap(),
+            answer(TurnAnswer::CloseCinematic, OPTIONS, world).unwrap(),
             crate::TurnStop::SessionEnded
         );
     }
 
     #[test]
     fn reports_pending_follows_the_battle_report_collection() {
-        let mut state = game_state();
+        let state = game_state();
         assert!(!battle_reports_pending(&state.battle_reports));
-        state.access(
+        let world = &mut state.start();
+        world.access(
             |units: ReportedUnits, mut battle_reports: ResMut<BattleReports>| {
                 append_land_battle_report(
                     LandBattleOutcome::Fought,
@@ -2149,6 +2156,6 @@ mod tests {
                 )
             },
         );
-        assert!(battle_reports_pending(&state.battle_reports));
+        assert!(battle_reports_pending(world.resource()));
     }
 }

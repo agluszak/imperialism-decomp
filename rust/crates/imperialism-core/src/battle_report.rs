@@ -233,9 +233,9 @@ mod tests {
     use crate::MilitaryOrderRecord;
     use crate::test_support::{entity, game_state};
 
-    fn append_report(game: &mut GameSnapshot, province: ProvinceId) {
-        let player = game.turn.active_nation;
-        game.access(
+    fn append_report(world: &mut World, province: ProvinceId) {
+        let player = world.resource::<TurnState>().active_nation;
+        world.access(
             |units: ReportedUnits, mut battle_reports: ResMut<BattleReports>| {
                 append_land_battle_report(
                     LandBattleOutcome::Fought,
@@ -255,15 +255,16 @@ mod tests {
     #[test]
     fn capture_preserves_loaded_and_empty_captions_and_only_fills_missing_sides() {
         use BattleReportSideSlot::{Left, Right};
-        let mut game = game_state();
-        append_report(&mut game, ProvinceId::new(3));
-        append_report(&mut game, ProvinceId::new(4));
+        let game = &mut game_state().start();
+        append_report(game, ProvinceId::new(3));
+        append_report(game, ProvinceId::new(4));
         let historical = BattleReportCaption {
             name: "Original name".to_owned(),
             overlay: "Original summary".to_owned(),
         };
-        game.battle_reports[0].sides[Left].caption = Some(historical.clone());
-        game.battle_reports[0].sides[Right].caption = Some(BattleReportCaption::default());
+        game.resource_mut::<BattleReports>()[0].sides[Left].caption = Some(historical.clone());
+        game.resource_mut::<BattleReports>()[0].sides[Right].caption =
+            Some(BattleReportCaption::default());
         let mut generated = Vec::new();
         capture_battle_report_captions(
             |report, slot| {
@@ -273,9 +274,9 @@ mod tests {
                     overlay: String::new(),
                 }
             },
-            &mut game.battle_reports,
+            &mut game.resource_mut(),
         );
-        let reports = &game.battle_reports;
+        let reports = game.resource::<BattleReports>();
         assert_eq!(
             generated,
             [(reports[1].kind, Left), (reports[1].kind, Right)]
@@ -289,27 +290,27 @@ mod tests {
             reports[1].sides[Right].caption.as_ref().unwrap().name,
             "Right"
         );
-        capture_battle_report_captions(|_, _| panic!("captured twice"), &mut game.battle_reports);
+        capture_battle_report_captions(|_, _| panic!("captured twice"), &mut game.resource_mut());
     }
 
     #[test]
     fn replacing_an_equal_sized_batch_discards_captions_with_old_reports() {
-        let mut game = game_state();
-        append_report(&mut game, ProvinceId::new(3));
+        let game = &mut game_state().start();
+        append_report(game, ProvinceId::new(3));
         capture_battle_report_captions(
             |_, _| BattleReportCaption::default(),
-            &mut game.battle_reports,
+            &mut game.resource_mut(),
         );
-        game.battle_reports.clear();
-        append_report(&mut game, ProvinceId::new(3));
+        game.resource_mut::<BattleReports>().clear();
+        append_report(game, ProvinceId::new(3));
         capture_battle_report_captions(
             |_, _| BattleReportCaption {
                 name: "Next engagement".to_owned(),
                 overlay: String::new(),
             },
-            &mut game.battle_reports,
+            &mut game.resource_mut(),
         );
-        for side in game.battle_reports[0].sides.values() {
+        for side in game.resource::<BattleReports>()[0].sides.values() {
             assert_eq!(side.caption.as_ref().unwrap().name, "Next engagement");
         }
     }
@@ -337,7 +338,8 @@ mod tests {
                 battle_flags: 0,
             },
         );
-        state.run(|world| {
+        let world = &mut state.start();
+        {
             let unit = entity(id, world);
             world.access(
                 |units: ReportedUnits, mut battle_reports: ResMut<BattleReports>| {
@@ -354,9 +356,9 @@ mod tests {
                     );
                 },
             );
-        });
-        assert!(battle_reports_pending(&state.battle_reports));
-        let report = &state.battle_reports[0];
+        };
+        assert!(battle_reports_pending(world.resource()));
+        let report = &world.resource::<BattleReports>()[0];
         assert_eq!(
             report.kind,
             BattleReportKind::Land(province, LandBattleOutcome::Fought)

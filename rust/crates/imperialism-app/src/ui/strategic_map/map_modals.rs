@@ -166,7 +166,7 @@ pub(crate) fn spawn_civilian_roster(commands: &mut Commands) {
     );
 }
 
-pub(crate) fn spawn_engineer_construction(commands: &mut Commands, unit: CivilianUnitId) {
+pub(crate) fn spawn_engineer_construction(commands: &mut Commands, unit: Entity) {
     open_dialog(
         commands,
         AppState::StrategicMap,
@@ -176,11 +176,7 @@ pub(crate) fn spawn_engineer_construction(commands: &mut Commands, unit: Civilia
     );
 }
 
-pub(crate) fn spawn_developer_purchase(
-    commands: &mut Commands,
-    unit: CivilianUnitId,
-    tile: TileId,
-) {
+pub(crate) fn spawn_developer_purchase(commands: &mut Commands, unit: Entity, tile: TileId) {
     open_linger_dialog(
         commands,
         AppState::StrategicMap,
@@ -189,7 +185,7 @@ pub(crate) fn spawn_developer_purchase(
     );
 }
 
-pub(crate) fn spawn_civilian_report(commands: &mut Commands, unit: CivilianUnitId) {
+pub(crate) fn spawn_civilian_report(commands: &mut Commands, unit: Entity) {
     open_dialog(
         commands,
         AppState::StrategicMap,
@@ -199,7 +195,7 @@ pub(crate) fn spawn_civilian_report(commands: &mut Commands, unit: CivilianUnitI
     );
 }
 
-pub(crate) fn spawn_civilian_disband(commands: &mut Commands, unit: CivilianUnitId) {
+pub(crate) fn spawn_civilian_disband(commands: &mut Commands, unit: Entity) {
     open_linger_dialog(
         commands,
         AppState::StrategicMap,
@@ -217,17 +213,16 @@ fn bind_close_buttons(commands: &mut Commands, root: Entity, okay: Entity, cance
 }
 
 fn bind_disband_dialog(
-    In((root, unit)): In<(Entity, CivilianUnitId)>,
+    In((root, unit)): In<(Entity, Entity)>,
     mut commands: Commands,
     scenes: SceneParts<generated::Linger2020>,
     assets: RetailTextAssets,
-    civilian_units: Res<CivilianUnits>,
+    kinds: Query<&CivilianUnitKind>,
 ) {
     let linger = bind_linger_dialog(&mut commands, root, scenes.of(root));
-    let kind = civilian_units
-        .get(&unit)
-        .expect("disband dialog retains its civilian")
-        .unit_type();
+    let kind = kinds
+        .get(unit)
+        .expect("disband dialog retains its civilian");
     let title = assets.get_string(0x274d, 3);
     let body = assets.string(kind.disband_confirmation_string());
     linger.set_title(&mut commands, &assets, title);
@@ -245,7 +240,7 @@ fn bind_disband_dialog(
 
 fn show_engineer_order(
     In((unit, choice, order)): In<(
-        CivilianUnitId,
+        Entity,
         EngineerConstructionChoice,
         Result<StrategicCycle, CivilianOrderRejection>,
     )>,
@@ -257,7 +252,7 @@ fn show_engineer_order(
     ocean: Res<Ocean>,
     technology: Res<TechnologyState>,
     nations: Res<Nations>,
-    civilian_units: Res<CivilianUnits>,
+    (places, standing, work): (Query<&CivilianLocation>, StandingCivilians, CurrentWork),
     zones: Query<&SeaZone, With<TaskForceId>>,
     mut commands: Commands,
     assets: Res<crate::RetailAssetsResource>,
@@ -273,7 +268,7 @@ fn show_engineer_order(
                 &map_state,
                 &ocean,
                 &nations,
-                &civilian_units,
+                &places,
                 &zones,
             );
         }
@@ -284,7 +279,8 @@ fn show_engineer_order(
                 &provinces,
                 &forts,
                 &technology,
-                &civilian_units,
+                &standing,
+                &work,
             )
             .into_iter()
             .find(|entry| entry.choice == choice)
@@ -299,7 +295,7 @@ fn show_engineer_order(
 }
 
 fn bind_engineer_dialog(
-    In((root, unit)): In<(Entity, CivilianUnitId)>,
+    In((root, unit)): In<(Entity, Entity)>,
     mut commands: Commands,
     scenes: SceneParts<generated::Mapview7200>,
     mut assets: RetailUiAssets,
@@ -311,7 +307,7 @@ fn bind_engineer_dialog(
     technology: Res<TechnologyState>,
     diplomacy: Res<DiplomacyState>,
     nations: Res<Nations>,
-    civilian_units: Res<CivilianUnits>,
+    (places, standing, work): (Query<&CivilianLocation>, StandingCivilians, CurrentWork),
     patrols: SeaPatrols,
 ) {
     let scene = scenes.of(root);
@@ -337,12 +333,14 @@ fn bind_engineer_dialog(
         &technology,
         &diplomacy,
         &nations,
-        &civilian_units,
+        &standing,
+        &work,
         &patrols,
     );
-    let tile = civilian_units
-        .get(&unit)
-        .and_then(|unit| unit.location().tile())
+    let tile = places
+        .get(unit)
+        .ok()
+        .and_then(|location| location.tile())
         .expect("engineer dialog retains its map unit");
     let fort_level = map[tile]
         .province
@@ -504,19 +502,15 @@ fn engineer_dialog_stacks_commodity_rows_and_overlaps_large_yields() -> anyhow::
     parts.civilian_units.clear();
     parts.civilian_units.insert(
         id,
-        CivilianUnitState::new(
+        CivilianUnitRecord::idle(
             nation,
             CivilianUnitKind::Engineer,
             CivilianLocation::OnMap(origin),
-            CivilianWorkOrder::Idle,
-            nation,
-            0,
-            false,
-        )
-        .unwrap(),
+        ),
     );
     let mut app = test_support::retail_app(AppState::StrategicMap)?;
     insert_game_session_world(app.world_mut(), parts.with_loaded_stacks());
+    let id = test_support::civilian(id, app.world_mut());
     spawn_engineer_construction(&mut app.world_mut().commands(), id);
     app.world_mut().flush();
     app.update();
@@ -588,7 +582,7 @@ fn show_purchase(
     map_state: Res<MapMgr>,
     ocean: Res<Ocean>,
     nations: Res<Nations>,
-    civilian_units: Res<CivilianUnits>,
+    civilians: Query<&CivilianLocation>,
     zones: Query<&SeaZone, With<TaskForceId>>,
     mut commands: Commands,
     mut audio: RetailAudioAssets,
@@ -601,13 +595,13 @@ fn show_purchase(
         &map_state,
         &ocean,
         &nations,
-        &civilian_units,
+        &civilians,
         &zones,
     );
 }
 
 fn bind_purchase_dialog(
-    In((root, unit, tile)): In<(Entity, CivilianUnitId, TileId)>,
+    In((root, unit, tile)): In<(Entity, Entity, TileId)>,
     mut commands: Commands,
     scenes: SceneParts<generated::Linger2020>,
     assets: RetailTextAssets,
@@ -616,14 +610,15 @@ fn bind_purchase_dialog(
     names: Query<&ProvinceName>,
     market: Res<TradeMarketState>,
     nations: Res<Nations>,
-    civilian_units: Res<CivilianUnits>,
+    owners: Query<&Owner>,
 ) {
     let linger = bind_linger_dialog(&mut commands, root, scenes.of(root));
     let title = assets.get_string(0x274d, 0);
     let city = city_name(tile, &map, &provinces, &names);
     let cost = format_currency(developer_tile_purchase_cost(tile, &map, &market));
-    let affordable =
-        can_afford_developer_tile_purchase(unit, tile, &map, &market, &nations, &civilian_units);
+    let affordable = owners.get(unit).is_ok_and(|owner| {
+        can_afford_developer_tile_purchase(tile, &map, &market, &nations, owner.0)
+    });
     let body = assets.fill_brackets(
         &assets.get_string(0x274d, if affordable { 1 } else { 2 }),
         &[&city, &cost],
@@ -675,29 +670,26 @@ fn escape_declines_an_affordable_developer_purchase() -> anyhow::Result<()> {
     let developer = CivilianUnitId::from_serialized(1);
     parts.civilian_units.insert(
         developer,
-        CivilianUnitState::new(
+        CivilianUnitRecord::idle(
             nation,
             CivilianUnitKind::Developer,
             CivilianLocation::OnMap(source),
-            CivilianWorkOrder::Idle,
-            nation,
-            0,
-            false,
-        )
-        .unwrap(),
+        ),
     );
     let game = parts.with_loaded_stacks();
+    let world = &mut game.clone().start();
+    let engineer = test_support::civilian(developer, world);
     assert_eq!(
-        game.read(
+        world.access(
             |map: Res<MapMgr>,
              provinces: Res<ProvinceEntities>,
              forts: Query<&Fortification>,
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
-             civilian_units: Res<CivilianUnits>| {
+             (civilians, work): (StandingCivilians, CurrentWork)| {
                 civilian_tile_action(
-                    developer,
+                    engineer,
                     target,
                     &map,
                     &provinces,
@@ -705,19 +697,19 @@ fn escape_declines_an_affordable_developer_purchase() -> anyhow::Result<()> {
                     &technology,
                     &diplomacy,
                     &nations,
-                    &civilian_units,
+                    &civilians,
+                    &work,
                 )
             }
         ),
         CivilianTileAction::PurchaseLand
     );
     assert!(can_afford_developer_tile_purchase(
-        developer,
         target,
         &game.map,
         &game.market,
         &game.nations,
-        &game.civilian_units
+        nation
     ));
 
     let mut app = test_support::retail_app(AppState::StrategicMap)?;
@@ -726,6 +718,7 @@ fn escape_declines_an_affordable_developer_purchase() -> anyhow::Result<()> {
         .add_systems(PreUpdate, dispatch_focused_input::<KeyboardInput>);
     register(&mut app);
     let window = app.world_mut().spawn(PrimaryWindow).id();
+    let developer = test_support::civilian(developer, app.world_mut());
     spawn_developer_purchase(&mut app.world_mut().commands(), developer, target);
     app.world_mut().flush();
     app.update();

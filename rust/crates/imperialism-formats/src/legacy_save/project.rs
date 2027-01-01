@@ -184,7 +184,7 @@ impl LegacyGreatPowerPostCity {
         &self,
         nation: NationId,
         topology: MapTopology,
-    ) -> LoadResult<Vec<(CivilianUnitId, CivilianUnitState)>> {
+    ) -> LoadResult<Vec<(CivilianUnitId, CivilianUnitRecord)>> {
         self.civilian_units
             .iter()
             .map(|unit| {
@@ -195,16 +195,25 @@ impl LegacyGreatPowerPostCity {
                 .ok_or(InvalidRecord("civilian unit type"))?;
                 let tile = optional_tile_id(i32::from(unit.tile_index))?;
                 let target = optional_tile_id(i32::from(unit.order_target))?;
-                let state = CivilianUnitState::new(
-                    nation,
-                    unit_type,
-                    tile.map_or(CivilianLocation::OffMap, CivilianLocation::OnMap),
-                    civilian_work_order(unit.order, tile, target, unit.remaining_turns, topology)?,
-                    nation_id_from_retail_i16(unit.owner_nation)?,
-                    unit.roster_id,
-                    unit.registered != 0,
-                )
-                .ok_or(InvalidRecord("civilian order location"))?;
+                let state = CivilianUnitRecord {
+                    order: civilian_work_order(
+                        unit.order,
+                        tile,
+                        target,
+                        unit.remaining_turns,
+                        topology,
+                    )?,
+                    roster_id: unit.roster_id,
+                    registered: unit.registered != 0,
+                    ..CivilianUnitRecord::idle(
+                        nation,
+                        unit_type,
+                        tile.map_or(CivilianLocation::OffMap, CivilianLocation::OnMap),
+                    )
+                };
+                if !state.is_at_work() {
+                    return Err(InvalidRecord("civilian order location"));
+                }
                 Ok((id, state))
             })
             .collect()
@@ -840,7 +849,7 @@ impl LegacySaveV62 {
 
         let mut minors = IndexMap::new();
         let mut military_units = MilitaryUnitRecords::default();
-        let mut civilian_units = CivilianUnits::default();
+        let mut civilian_units = CivilianUnitRecords::default();
         let mut missions = MissionRecords::default();
         let mut pending = PendingWorkState::default();
         let mut task_forces = IndexMap::new();

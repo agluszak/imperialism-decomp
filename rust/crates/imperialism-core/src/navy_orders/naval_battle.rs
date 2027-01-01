@@ -1040,6 +1040,7 @@ mod tests {
     use super::super::tests::opposing_forces;
     use super::*;
     use crate::navy_orders::execution::{carry_out_navy_orders, pending_naval_battle};
+    use crate::test_support::navy_record;
     use crate::test_support::{OPTIONS, game_state};
 
     fn unit(ship: usize, side: BattleSide, tile: i32, unit_type: usize) -> NavyUnit {
@@ -1310,23 +1311,24 @@ mod tests {
         battle.units[0].quality = 20;
         battle.compute_reachable(0);
         attach_live_battle(&mut state, battle);
+        let world = &mut state.start();
         assert_eq!(
-            state.run(|world| apply_navy_action(NavalBattleAction::Click(8), OPTIONS, world)),
+            apply_navy_action(NavalBattleAction::Click(8), OPTIONS, world),
             Ok(NavyBattleProgress {
                 completion: None,
                 damaged_tiles: vec![8]
             })
         );
-        let before = state.clone();
+        let before = GameSnapshot::capture(world);
         assert_eq!(
-            state.run(|world| apply_navy_action(NavalBattleAction::Click(8), OPTIONS, world)),
+            apply_navy_action(NavalBattleAction::Click(8), OPTIONS, world),
             Err(NavyActionRejection::InvalidTarget)
         );
         assert_eq!(
-            navy_battle(&state.continuation),
+            navy_battle(world.resource()),
             navy_battle(&before.continuation)
         );
-        assert_eq!(state.rng, before.rng);
+        assert_eq!(*world.resource::<RngState>(), before.rng);
     }
 
     #[test]
@@ -1338,15 +1340,16 @@ mod tests {
         ]);
         attach_live_battle(&mut state, battle);
         let before = state.rng;
+        let world = &mut state.start();
         assert_eq!(
-            state.run(|world| apply_navy_action(
+            apply_navy_action(
                 NavalBattleAction::Click(6 * DEPLOY_ROW_WIDTH),
                 OPTIONS,
                 world
-            )),
+            ),
             Err(NavyActionRejection::InvalidTarget)
         );
-        assert_eq!(state.rng, before);
+        assert_eq!(*world.resource::<RngState>(), before);
     }
 
     #[test]
@@ -1357,19 +1360,16 @@ mod tests {
             battle(vec![unit(1, BattleSide::Attacker, 7, 0)]),
         );
         let before = state.rng;
+        let world = &mut state.start();
         assert_eq!(
-            state.run(|world| apply_navy_action(
-                NavalBattleAction::Click(TILE_COUNT as i32),
-                OPTIONS,
-                world
-            )),
+            apply_navy_action(NavalBattleAction::Click(TILE_COUNT as i32), OPTIONS, world),
             Err(NavyActionRejection::InvalidTarget)
         );
         assert_eq!(
-            state.run(|world| apply_navy_action(NavalBattleAction::Click(10_000), OPTIONS, world)),
+            apply_navy_action(NavalBattleAction::Click(10_000), OPTIONS, world),
             Err(NavyActionRejection::InvalidTarget)
         );
-        assert_eq!(state.rng, before);
+        assert_eq!(*world.resource::<RngState>(), before);
     }
 
     #[test]
@@ -1392,49 +1392,46 @@ mod tests {
         state.diplomacy.relationships[player][hostile] = DiplomaticRelationship::War;
         state.diplomacy.relationships[hostile][player] = DiplomaticRelationship::War;
         opposing_forces(&mut state, hostile, player, OceanZoneId::new(0));
-        let continuation = state.run(carry_out_navy_orders).expect("player encounter");
-        state.continuation = crate::turn_flow::TurnContinuation::NavalBattle(continuation);
-        state.run(|world| ensure_navy_battle(OPTIONS, world));
+        let world = &mut state.start();
+        let continuation = carry_out_navy_orders(world).expect("player encounter");
+        *world.resource_mut::<TurnContinuation>() =
+            crate::turn_flow::TurnContinuation::NavalBattle(continuation);
+        ensure_navy_battle(OPTIONS, world);
         assert_eq!(
-            navy_battle(&state.continuation).map(NavyBattle::stage),
+            navy_battle(world.resource()).map(NavyBattle::stage),
             Some(NavyBattleStage::Deploying)
         );
         assert_eq!(
-            navy_battle(&state.continuation).map(NavyBattle::current_side),
+            navy_battle(world.resource()).map(NavyBattle::current_side),
             Some(BattleSide::Defender)
         );
-        let before = state.clone();
+        let before = GameSnapshot::capture(world);
         assert_eq!(
-            state.run(|world| apply_navy_action(NavalBattleAction::Click(-1), OPTIONS, world)),
+            apply_navy_action(NavalBattleAction::Click(-1), OPTIONS, world),
             Err(NavyActionRejection::InvalidTarget)
         );
         assert!(
-            state == before,
+            GameSnapshot::capture(world) == before,
             "invalid deployment preserves the battle and RNG"
         );
         let deploy_tile = 5 * DEPLOY_ROW_WIDTH;
         assert!(
-            navy_battle(&state.continuation)
+            navy_battle(world.resource())
                 .unwrap()
                 .selected_reachable_tiles()
                 .any(|tile| tile == deploy_tile)
         );
         assert_eq!(
-            state
-                .run(|world| apply_navy_action(
-                    NavalBattleAction::Click(deploy_tile),
-                    OPTIONS,
-                    world
-                ))
+            apply_navy_action(NavalBattleAction::Click(deploy_tile), OPTIONS, world)
                 .expect("deploy click"),
             NavyBattleProgress::default()
         );
-        let battle = navy_battle(&state.continuation).expect("live battle remains");
+        let battle = navy_battle(world.resource()).expect("live battle remains");
         assert_eq!(battle.stage(), NavyBattleStage::Live);
         assert!(battle.selected_unit().is_some());
-        set_navy_targeting(NavyTargeting::Crew, &mut state.continuation);
+        set_navy_targeting(NavyTargeting::Crew, &mut world.resource_mut());
         assert_eq!(
-            navy_battle(&state.continuation).map(NavyBattle::targeting),
+            navy_battle(world.resource()).map(NavyBattle::targeting),
             Some(NavyTargeting::Crew)
         );
     }
@@ -1447,7 +1444,8 @@ mod tests {
             opposing_forces(&mut state, player, NationId::new(1), OceanZoneId::new(0));
         state.navy[target].strength = 1;
         let mut orders = NavyOrdersContinuation::player_encounter(attacker, defender);
-        state.access(
+        let world = &mut state.start();
+        world.access(
             |mut rng: ResMut<RngState>,
              roster: Res<FleetRoster>,
              forces: Query<(&Owner, Option<&FleetMembers>)>,
@@ -1464,33 +1462,32 @@ mod tests {
         }
         battle.units[1].can_fire = false;
         battle.set_current_selection(0);
-        state.continuation = TurnContinuation::NavalBattle(orders);
+        *world.resource_mut::<TurnContinuation>() = TurnContinuation::NavalBattle(orders);
         assert!(
-            navy_battle(&state.continuation)
+            navy_battle(world.resource())
                 .unwrap()
                 .selected_reachable_tiles()
                 .any(|tile| tile == 8)
         );
         assert_eq!(
-            state.run(|world| apply_navy_action(NavalBattleAction::Click(8), OPTIONS, world)),
+            apply_navy_action(NavalBattleAction::Click(8), OPTIONS, world),
             Ok(NavyBattleProgress::default())
         );
-        let moved = navy_battle(&state.continuation)
+        let moved = navy_battle(world.resource())
             .unwrap()
             .selected_unit()
             .unwrap();
         assert_eq!((moved.ship, moved.tile), (ship, 8));
-        set_navy_targeting(NavyTargeting::Crew, &mut state.continuation);
-        let result = state
-            .run(|world| apply_navy_action(NavalBattleAction::Click(9), OPTIONS, world))
+        set_navy_targeting(NavyTargeting::Crew, &mut world.resource_mut());
+        let result = apply_navy_action(NavalBattleAction::Click(9), OPTIONS, world)
             .unwrap()
             .completion
             .expect("ship sank");
         assert_eq!(result.winner, Some(player));
         assert_eq!(result.stop, crate::TurnStop::PlayerOrders);
-        assert!(!state.navy.ships().any(|(id, _)| id == target));
-        assert!(state.navy.ships().any(|(id, _)| id == ship));
-        assert!(pending_naval_battle(&state.continuation).is_none());
+        assert!(!navy_record(world).ships().any(|(id, _)| id == target));
+        assert!(navy_record(world).ships().any(|(id, _)| id == ship));
+        assert!(pending_naval_battle(world.resource()).is_none());
     }
 
     #[test]
@@ -1506,25 +1503,25 @@ mod tests {
             NavyOrdersContinuation::player_encounter(attacker, defender),
         );
         let before = state.clone();
+        let world = &mut state.start();
         assert_eq!(
-            state.run(|world| apply_navy_action(NavalBattleAction::Done, OPTIONS, world)),
+            apply_navy_action(NavalBattleAction::Done, OPTIONS, world),
             Err(NavyActionRejection::NoLiveBattle)
         );
-        assert!(state == before);
+        assert!(GameSnapshot::capture(world) == before);
         let auto = NavalBattleAction::Auto;
         assert!(
-            state
-                .run(|world| apply_navy_action(auto, OPTIONS, world))
+            apply_navy_action(auto, OPTIONS, world)
                 .unwrap()
                 .completion
                 .is_some()
         );
-        assert!(pending_naval_battle(&state.continuation).is_none());
-        let after = state.clone();
+        assert!(pending_naval_battle(world.resource()).is_none());
+        let after = GameSnapshot::capture(world);
         assert_eq!(
-            state.run(|world| apply_navy_action(auto, OPTIONS, world)),
+            apply_navy_action(auto, OPTIONS, world),
             Err(NavyActionRejection::NoLiveBattle)
         );
-        assert!(state == after);
+        assert!(GameSnapshot::capture(world) == after);
     }
 }

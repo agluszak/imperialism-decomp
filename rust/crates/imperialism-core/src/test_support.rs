@@ -4,6 +4,7 @@
 //! so individual tests override only the fields they exercise instead of pasting
 //! full struct literals.
 
+use crate::game::GamePart;
 use crate::*;
 use bevy_ecs::prelude::*;
 use indexmap::IndexMap;
@@ -83,6 +84,31 @@ pub(crate) fn ship(id: ShipId, world: &World) -> Entity {
 pub(crate) fn force(id: TaskForceId, world: &World) -> Entity {
     let roster = world.resource::<FleetRoster>();
     roster.task_force(id).expect("the game has the force")
+}
+
+/// The military units as a save would list them.
+pub(crate) fn unit_records(world: &World) -> MilitaryUnitRecords {
+    GamePart::capture(world)
+}
+
+/// The civilians as a save would list them.
+pub(crate) fn civilian_records(world: &World) -> CivilianUnitRecords {
+    GamePart::capture(world)
+}
+
+/// The provinces as a save would list them.
+pub(crate) fn province_records(world: &World) -> ProvinceRecords {
+    GamePart::capture(world)
+}
+
+/// The missions as a save would list them.
+pub(crate) fn mission_records(world: &World) -> MissionRecords {
+    GamePart::capture(world)
+}
+
+/// The ships, admirals and task forces as a save would list them.
+pub(crate) fn navy_record(world: &World) -> NavyRecord {
+    GamePart::capture(world)
 }
 
 pub(crate) fn add_ship(game: &mut GameSnapshot, ship: ShipRecord) -> ShipId {
@@ -304,8 +330,8 @@ pub(crate) fn defend_mission(nation: NationId, province: ProvinceId) -> MissionR
     }
 }
 
-pub(crate) fn run_diplomacy(state: &mut GameSnapshot) {
-    state.access(
+pub(crate) fn run_diplomacy(world: &mut World) {
+    world.access(
         |mut turn: ResMut<TurnState>,
          mut map: ResMut<MapMgr>,
          (provinces, owners, forts): (
@@ -320,7 +346,7 @@ pub(crate) fn run_diplomacy(state: &mut GameSnapshot) {
          mut diplomacy: ResMut<DiplomacyState>,
          mut nations: ResMut<Nations>,
          mut units: Armies,
-         mut civilian_units: ResMut<CivilianUnits>,
+         (mut civilians, mut commands): (CivilianPlaces, Commands),
          navy: FightingShips,
          landings: Landings,
          mut pending: ResMut<PendingWorkState>,
@@ -338,7 +364,8 @@ pub(crate) fn run_diplomacy(state: &mut GameSnapshot) {
                 &mut diplomacy,
                 &mut nations,
                 &mut units,
-                &mut civilian_units,
+                &mut civilians,
+                &mut commands,
                 &navy,
                 &landings,
                 &mut pending,
@@ -348,8 +375,8 @@ pub(crate) fn run_diplomacy(state: &mut GameSnapshot) {
     );
 }
 
-pub(crate) fn answer_diplomacy(accept: bool, state: &mut GameSnapshot) {
-    state.access(
+pub(crate) fn answer_diplomacy(accept: bool, world: &mut World) {
+    world.access(
         |mut turn: ResMut<TurnState>,
          mut map: ResMut<MapMgr>,
          (provinces, owners, forts): (
@@ -363,7 +390,7 @@ pub(crate) fn answer_diplomacy(accept: bool, state: &mut GameSnapshot) {
          mut diplomacy: ResMut<DiplomacyState>,
          mut nations: ResMut<Nations>,
          mut units: Armies,
-         mut civilian_units: ResMut<CivilianUnits>,
+         (mut civilians, mut commands): (CivilianPlaces, Commands),
          navy: FightingShips,
          landings: Landings,
          mut pending: ResMut<PendingWorkState>,
@@ -381,7 +408,8 @@ pub(crate) fn answer_diplomacy(accept: bool, state: &mut GameSnapshot) {
                 &mut diplomacy,
                 &mut nations,
                 &mut units,
-                &mut civilian_units,
+                &mut civilians,
+                &mut commands,
                 &navy,
                 &landings,
                 &mut pending,

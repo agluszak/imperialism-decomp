@@ -119,7 +119,7 @@ game_snapshot! {
     diplomacy: DiplomacyState,
     nations: Nations,
     military_units: MilitaryUnitRecords,
-    civilian_units: CivilianUnits,
+    civilian_units: CivilianUnitRecords,
     object_ids: ObjectIdAllocator,
     navy: NavyRecord,
     missions: MissionRecords,
@@ -158,24 +158,6 @@ impl GameSnapshot {
         app.add_plugins(crate::SimulationPlugin);
         self.install(app.world_mut());
         std::mem::take(app.world_mut())
-    }
-
-    /// Runs an operation that needs a world on this game.
-    pub fn run<R>(&mut self, operation: impl FnOnce(&mut World) -> R) -> R {
-        let mut world = self.clone().start();
-        let result = operation(&mut world);
-        *self = Self::take(&mut world);
-        result
-    }
-
-    /// Runs a rule that only reads parts of a world on this game.
-    pub fn read<Marker, F: Access<Marker>>(&self, body: F) -> F::Out {
-        self.clone().start().access(body)
-    }
-
-    /// Runs a rule that borrows parts of a world on this game.
-    pub fn access<Marker, F: Access<Marker>>(&mut self, body: F) -> F::Out {
-        self.run(|world| world.access(body))
     }
 }
 
@@ -249,9 +231,8 @@ object_table! {
 }
 
 object_table! {
-    #[derive(Resource)]
-    /// Every civilian, in the order they were hired.
-    CivilianUnits: CivilianUnitId => CivilianUnitState
+    /// Every civilian, in the order their nations go through them.
+    CivilianUnitRecords: CivilianUnitId => CivilianUnitRecord
 }
 
 object_table! {

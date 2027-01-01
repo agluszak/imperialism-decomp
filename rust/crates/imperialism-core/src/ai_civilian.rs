@@ -5,15 +5,14 @@ use crate::civilian_phase::{
     has_reachable_sea_outside_beginning_turn_mask,
 };
 use crate::civilian_work::{
-    civilian_chain_head_on_tile, civilian_gate_qualifies, civilian_on_tile_for_nation,
-    civilian_resource_always_qualifies, civilians_on_tile, continue_civilian_orders,
-    developer_tile_purchase_cost, development_specialist, fort_cost, move_civilian_to,
-    set_civilian_work_order,
+    civilian_gate_qualifies, civilian_resource_always_qualifies, continue_civilian_orders,
+    developer_tile_purchase_cost, development_specialist, fort_cost, order_of,
 };
+use crate::civilians::{civilians_of, civilians_on_tile, move_civilian_to, tile_of};
 use crate::map_geometry::civilian_sea_scan_neighbor;
 use crate::military::cross_nation_support_score;
 use crate::*;
-use bevy_ecs::prelude::{Query, Res, ResMut, World};
+use bevy_ecs::prelude::*;
 use enum_map::Enum;
 
 const WORK_ORDER_COST_BY_CLASS: [i32; 3] = [100, 1_000, 5_000];
@@ -90,7 +89,7 @@ pub(crate) fn process_ai_civilian_orders(nation: MajorNationId, world: &mut Worl
          diplomacy: Res<DiplomacyState>,
          mut nations: ResMut<Nations>,
          units: FightingUnits,
-         mut civilian_units: ResMut<CivilianUnits>,
+         (mut civilians, mut work): (CivilianPlaces, CivilianWork),
          landings: Landings| {
             seek_resources(
                 nation,
@@ -148,7 +147,8 @@ pub(crate) fn process_ai_civilian_orders(nation: MajorNationId, world: &mut Worl
                     &diplomacy,
                     &nations,
                     &units,
-                    &mut civilian_units,
+                    &mut civilians,
+                    &mut work,
                     &landings,
                 ),
                 Some(target) if !tile_owned_by(target, nation, &map) => {
@@ -160,15 +160,14 @@ pub(crate) fn process_ai_civilian_orders(nation: MajorNationId, world: &mut Worl
                 Some(_) => {
                     let mut has_engineer = false;
                     let mut idle_engineer = None;
-                    for (&id, unit) in &civilian_units {
-                        if unit.nation != nation.nation()
-                            || unit.unit_type != CivilianUnitKind::Engineer
-                        {
+                    for unit in civilians_of(nation.nation(), &civilians.as_readonly()) {
+                        let (&kind, order) = work.get(unit).expect("civilian work");
+                        if kind != CivilianUnitKind::Engineer {
                             continue;
                         }
                         has_engineer = true;
-                        if matches!(unit.order, CivilianWorkOrder::Idle) {
-                            idle_engineer = Some(id);
+                        if *order == CivilianWorkOrder::Idle {
+                            idle_engineer = Some(unit);
                             break;
                         }
                     }
@@ -188,7 +187,8 @@ pub(crate) fn process_ai_civilian_orders(nation: MajorNationId, world: &mut Worl
                             &provinces,
                             &development,
                             &mut nations,
-                            &mut civilian_units,
+                            &mut civilians,
+                            &mut work,
                         );
                     }
                 }
@@ -199,7 +199,8 @@ pub(crate) fn process_ai_civilian_orders(nation: MajorNationId, world: &mut Worl
                 &map,
                 &technology,
                 &mut nations,
-                &mut civilian_units,
+                &mut civilians,
+                &mut work,
             );
             auto_assign_prospecting(
                 nation,
@@ -210,7 +211,8 @@ pub(crate) fn process_ai_civilian_orders(nation: MajorNationId, world: &mut Worl
                 &technology,
                 &diplomacy,
                 &mut nations,
-                &mut civilian_units,
+                &mut civilians,
+                &mut work,
             );
         },
     );
@@ -512,14 +514,15 @@ fn projected_town_yield(
 
 fn continue_railhead_project(
     nation: MajorNationId,
-    engineer: CivilianUnitId,
+    engineer: Entity,
     primary: &[i8],
     secondary: &[i8],
     map: &MapMgr,
     provinces: &ProvinceEntities,
     development: &Query<&Development>,
     nations: &mut Nations,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    work: &mut CivilianWork,
 ) {
     let target = nations.majors[&nation]
         .economy
@@ -536,13 +539,9 @@ fn continue_railhead_project(
             return;
         }
         let (source, _) = trace_descending(target, secondary);
-        if civilian_on_tile_for_nation(source, nation.nation(), civilian_units).is_none() {
-            move_civilian_to(engineer, source, civilian_units);
-            set_civilian_work_order(
-                engineer,
-                CivilianWorkOrder::BuildPort { source, turns: 3 },
-                civilian_units,
-            );
+        if front_civilian_of(nation.nation(), source, &civilians.as_readonly()).is_none() {
+            move_civilian_to(engineer, source, civilians);
+            *order_of(engineer, work) = CivilianWorkOrder::BuildPort { source, turns: 3 };
         }
         return;
     }
@@ -554,44 +553,28 @@ fn continue_railhead_project(
         let (source, previous) = trace_descending(target, primary);
         let flags = map[source].flags;
         if flags.contains(TileFlags::PORT) && !flags.contains(TileFlags::DEPOT) {
-            move_civilian_to(engineer, source, civilian_units);
-            set_civilian_work_order(
-                engineer,
-                CivilianWorkOrder::BuildDepot { source, turns: 3 },
-                civilian_units,
-            );
+            move_civilian_to(engineer, source, civilians);
+            *order_of(engineer, work) = CivilianWorkOrder::BuildDepot { source, turns: 3 };
         } else {
-            move_civilian_to(engineer, previous, civilian_units);
+            move_civilian_to(engineer, previous, civilians);
             if let Some(segment) = RailSegment::between(MapTopology::Wrapping, source, previous) {
-                set_civilian_work_order(
-                    engineer,
-                    CivilianWorkOrder::LayRail { segment, turns: 1 },
-                    civilian_units,
-                );
+                *order_of(engineer, work) = CivilianWorkOrder::LayRail { segment, turns: 1 };
             }
         }
         return;
     }
 
-    move_civilian_to(engineer, target, civilian_units);
+    move_civilian_to(engineer, target, civilians);
     if primary_distance == 1 {
-        set_civilian_work_order(
-            engineer,
-            CivilianWorkOrder::BuildDepot {
-                source: target,
-                turns: 3,
-            },
-            civilian_units,
-        );
+        *order_of(engineer, work) = CivilianWorkOrder::BuildDepot {
+            source: target,
+            turns: 3,
+        };
     } else {
-        set_civilian_work_order(
-            engineer,
-            CivilianWorkOrder::BuildPort {
-                source: target,
-                turns: 3,
-            },
-            civilian_units,
-        );
+        *order_of(engineer, work) = CivilianWorkOrder::BuildPort {
+            source: target,
+            turns: 3,
+        };
     }
     let (yields, _) = projected_town_yield(nation, target, map, provinces, development);
     let interior = nations.majors[&nation].economy.interior_civilian.as_mut();
@@ -614,15 +597,14 @@ fn dispatch_builders(
     diplomacy: &DiplomacyState,
     nations: &Nations,
     units: &FightingUnits,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    work: &mut CivilianWork,
     landings: &Landings,
 ) {
-    let Some(engineer) = civilian_units.iter().find_map(|(&id, unit)| {
-        (unit.nation == nation.nation()
-            && unit.unit_type == CivilianUnitKind::Engineer
-            && matches!(unit.order, CivilianWorkOrder::Idle))
-        .then_some(id)
-    }) else {
+    let engineer = idle_civilians(nation, &civilians.as_readonly(), &work.as_readonly())
+        .into_iter()
+        .find(|&(_, kind)| kind == CivilianUnitKind::Engineer);
+    let Some((engineer, _)) = engineer else {
         return;
     };
     let Some(province) = best_fort_province(
@@ -634,7 +616,7 @@ fn dispatch_builders(
     let Some(city_tile) = map.provinces[province].city_tile else {
         return;
     };
-    let occupant = civilian_chain_head_on_tile(city_tile, civilian_units);
+    let occupant = front_civilian(city_tile, &civilians.as_readonly());
     if occupant.is_some_and(|id| id != engineer) {
         return;
     }
@@ -643,15 +625,11 @@ fn dispatch_builders(
     if cost > nations.major(nation).common.treasury {
         return;
     }
-    move_civilian_to(engineer, city_tile, civilian_units);
-    set_civilian_work_order(
-        engineer,
-        CivilianWorkOrder::BuildFort {
-            source: city_tile,
-            turns: 4,
-        },
-        civilian_units,
-    );
+    move_civilian_to(engineer, city_tile, civilians);
+    *order_of(engineer, work) = CivilianWorkOrder::BuildFort {
+        source: city_tile,
+        turns: 4,
+    };
 }
 
 fn best_fort_province(
@@ -736,9 +714,16 @@ fn rebuild_map_tile_neighbor_buckets(
     map: &MapMgr,
     technology: &TechnologyState,
     nations: &mut Nations,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    work: &mut CivilianWork,
 ) {
-    request_missing_civilian_order_types(nation, technology, nations, civilian_units);
+    request_missing_civilian_order_types(
+        nation,
+        technology,
+        nations,
+        &civilians.as_readonly(),
+        &work.as_readonly(),
+    );
 
     let mut candidates = Vec::new();
     let towns: Vec<TileId> = nations
@@ -777,20 +762,14 @@ fn rebuild_map_tile_neighbor_buckets(
         }
     }
 
-    let idle: Vec<CivilianUnitId> = civilian_units
-        .iter()
-        .filter(|(_, unit)| {
-            unit.nation == nation.nation()
-                && unit.unit_type != CivilianUnitKind::Engineer
-                && matches!(unit.order, CivilianWorkOrder::Idle)
-        })
-        .map(|(&id, _)| id)
-        .collect();
-    for unit_id in idle {
-        let kind = civilian_units[&unit_id].unit_type;
+    let idle = idle_civilians(nation, &civilians.as_readonly(), &work.as_readonly());
+    for (unit, kind) in idle {
+        if kind == CivilianUnitKind::Engineer {
+            continue;
+        }
         let extractive = matches!(kind, CivilianUnitKind::Miner | CivilianUnitKind::Driller);
         for &tile in &candidates {
-            if has_kind_with_develop(tile, kind, civilian_units) {
+            if has_kind_with_develop(tile, kind, &civilians.as_readonly(), &work.as_readonly()) {
                 continue;
             }
             if !civilian_gate_qualifies(map[tile].gate) {
@@ -813,15 +792,11 @@ fn rebuild_map_tile_neighbor_buckets(
                     i16::from(map[tile].development.surface.get())
                 };
                 if available > current {
-                    move_civilian_to(unit_id, tile, civilian_units);
-                    set_civilian_work_order(
-                        unit_id,
-                        CivilianWorkOrder::DevelopResource {
-                            source: tile,
-                            turns: 3,
-                        },
-                        civilian_units,
-                    );
+                    move_civilian_to(unit, tile, civilians);
+                    *order_of(unit, work) = CivilianWorkOrder::DevelopResource {
+                        source: tile,
+                        turns: 3,
+                    };
                     let cost = if current == 0 {
                         0
                     } else {
@@ -846,12 +821,15 @@ fn request_missing_civilian_order_types(
     nation: MajorNationId,
     technology: &TechnologyState,
     nations: &mut Nations,
-    civilian_units: &CivilianUnits,
+    civilians: &StandingCivilians,
+    work: &CurrentWork,
 ) {
     let mut has_kind = CivilianUnitTable::default();
-    for unit in civilian_units.values() {
-        if unit.nation == nation.nation() {
-            has_kind[unit.unit_type] = true;
+    for (unit, _, owner, ..) in civilians {
+        if owner.0 == nation.nation()
+            && let Ok((&kind, _)) = work.get(unit)
+        {
+            has_kind[kind] = true;
         }
     }
     has_kind[CivilianUnitKind::Prospector] = true;
@@ -891,7 +869,8 @@ fn auto_assign_prospecting(
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
     nations: &mut Nations,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    work: &mut CivilianWork,
 ) {
     if turn.economic_turn < 4 {
         return;
@@ -916,18 +895,10 @@ fn auto_assign_prospecting(
             f32::from(diplomacy.standings[nation.nation()][minor_nation]) / strongest;
     }
 
-    let mut prospector_count = 0;
-    let mut developer_count = 0;
-    for unit in civilian_units.values() {
-        if unit.nation != nation.nation() || !matches!(unit.order, CivilianWorkOrder::Idle) {
-            continue;
-        }
-        match unit.unit_type {
-            CivilianUnitKind::Prospector => prospector_count += 1,
-            CivilianUnitKind::Developer => developer_count += 1,
-            _ => {}
-        }
-    }
+    let idle = idle_civilians(nation, &civilians.as_readonly(), &work.as_readonly());
+    let count = |wanted| idle.iter().filter(|&&(_, kind)| kind == wanted).count();
+    let prospector_count = count(CivilianUnitKind::Prospector);
+    let mut developer_count = count(CivilianUnitKind::Developer);
 
     let mut prospecting_tiles = vec![-1_i16; prospector_count];
     let mut prospecting_scores = vec![0.0_f32; prospector_count];
@@ -989,11 +960,12 @@ fn auto_assign_prospecting(
 
         if prospectable_terrain(map[tile].terrain, oil) {
             let has_active_prospecting =
-                civilians_on_tile(tile, civilian_units)
-                    .rev()
-                    .any(|(_, unit)| {
-                        matches!(unit.order, CivilianWorkOrder::PurchaseLand { turns: 8, .. })
-                    });
+                civilians_on_tile(tile, &civilians.as_readonly()).any(|(unit, ..)| {
+                    matches!(
+                        work.get(unit),
+                        Ok((_, CivilianWorkOrder::PurchaseLand { turns: 8, .. }))
+                    )
+                });
             let visible = map[tile].development.resource_visible_to_majors[nation];
             if !has_active_prospecting
                 && !visible
@@ -1030,32 +1002,18 @@ fn auto_assign_prospecting(
 
     let mut prospecting_index = 0;
     let mut developer_index = 0;
-    let assignment: Vec<CivilianUnitId> = civilian_units
-        .iter()
-        .filter(|(_, unit)| unit.nation == nation.nation())
-        .map(|(&id, _)| id)
-        .collect();
-    for unit_id in assignment {
-        if !matches!(civilian_units[&unit_id].order, CivilianWorkOrder::Idle) {
-            continue;
-        }
-        match civilian_units[&unit_id].unit_type {
+    for (unit, kind) in idle {
+        match kind {
             CivilianUnitKind::Prospector
                 if prospecting_index < prospector_count
                     && prospecting_scores[prospecting_index] != 0.0 =>
             {
                 let tile = TileId::new(prospecting_tiles[prospecting_index] as u16);
                 prospecting_index += 1;
-                let source = civilian_units[&unit_id]
-                    .location
-                    .tile()
+                let source = tile_of(unit, &civilians.as_readonly())
                     .expect("assigned prospector is on the strategic map");
-                set_civilian_work_order(
-                    unit_id,
-                    CivilianWorkOrder::Prospect { source, turns: 1 },
-                    civilian_units,
-                );
-                move_civilian_to(unit_id, tile, civilian_units);
+                *order_of(unit, work) = CivilianWorkOrder::Prospect { source, turns: 1 };
+                move_civilian_to(unit, tile, civilians);
             }
             CivilianUnitKind::Developer
                 if developer_index < developer_count
@@ -1063,16 +1021,10 @@ fn auto_assign_prospecting(
             {
                 let tile = TileId::new(developer_tiles[developer_index] as u16);
                 developer_index += 1;
-                let source = civilian_units[&unit_id]
-                    .location
-                    .tile()
+                let source = tile_of(unit, &civilians.as_readonly())
                     .expect("assigned developer is on the strategic map");
-                set_civilian_work_order(
-                    unit_id,
-                    CivilianWorkOrder::PurchaseLand { source, turns: 1 },
-                    civilian_units,
-                );
-                move_civilian_to(unit_id, tile, civilian_units);
+                *order_of(unit, work) = CivilianWorkOrder::PurchaseLand { source, turns: 1 };
+                move_civilian_to(unit, tile, civilians);
                 let cost = developer_tile_purchase_cost(tile, map, market);
                 nations.major_mut(nation).common.treasury -= cost;
             }
@@ -1111,13 +1063,31 @@ fn neighbor_has_depot(tile: TileId, map: &MapMgr) -> bool {
         .any(|neighbor| map[neighbor].flags.contains(TileFlags::DEPOT))
 }
 
+/// The civilians that a nation can give work, in cycle order.
+fn idle_civilians(
+    nation: MajorNationId,
+    civilians: &StandingCivilians,
+    work: &CurrentWork,
+) -> Vec<(Entity, CivilianUnitKind)> {
+    civilians_of(nation.nation(), civilians)
+        .into_iter()
+        .filter_map(|unit| {
+            let (&kind, order) = work.get(unit).ok()?;
+            (*order == CivilianWorkOrder::Idle).then_some((unit, kind))
+        })
+        .collect()
+}
+
 fn has_kind_with_develop(
     tile: TileId,
     kind: CivilianUnitKind,
-    civilian_units: &CivilianUnits,
+    civilians: &StandingCivilians,
+    work: &CurrentWork,
 ) -> bool {
-    civilians_on_tile(tile, civilian_units).any(|(_, unit)| {
-        unit.unit_type == kind && matches!(unit.order, CivilianWorkOrder::DevelopResource { .. })
+    civilians_on_tile(tile, civilians).any(|(unit, ..)| {
+        work.get(unit).is_ok_and(|(&other, order)| {
+            other == kind && matches!(order, CivilianWorkOrder::DevelopResource { .. })
+        })
     })
 }
 
@@ -1230,6 +1200,7 @@ fn prospectable_terrain(terrain: TerrainKind, oil: bool) -> bool {
 mod tests {
     use super::*;
     use crate::recruitment::insert_idle_civilian;
+    use crate::test_support::civilian_records;
     use crate::test_support::game_state;
 
     #[test]
@@ -1247,13 +1218,26 @@ mod tests {
             state.technology.university_by_nation[nation].available[kind] = true;
             let minister = &mut state.nations.major_mut(nation).economy.interior_civilian;
             minister.civilian_order_demand_by_resource[resource] = 4;
-            request_missing_civilian_order_types(
-                nation,
-                &state.technology,
-                &mut state.nations,
-                &state.civilian_units,
+            let world = &mut state.start();
+            world.access(
+                |technology: Res<TechnologyState>,
+                 mut nations: ResMut<Nations>,
+                 civilians: StandingCivilians,
+                 work: CurrentWork| {
+                    request_missing_civilian_order_types(
+                        nation,
+                        &technology,
+                        &mut nations,
+                        &civilians,
+                        &work,
+                    );
+                },
             );
-            let minister = &state.nations.major(nation).economy.interior_civilian;
+            let minister = &world
+                .resource::<Nations>()
+                .major(nation)
+                .economy
+                .interior_civilian;
             assert_eq!(minister.pending_recruitment, requested.then_some(kind));
         }
     }
@@ -1270,23 +1254,32 @@ mod tests {
             state.technology.university_by_nation[nation].requirement_levels[resource] =
                 UniversityRequirementLevel::Two;
         }
-        state.run(|world| {
-            insert_idle_civilian(
-                nation.nation(),
-                CivilianUnitKind::Miner,
-                CivilianLocation::OnMap(TileId::new(2)),
-                world,
-            )
-        });
-        let treasury = state.nations.major(nation).common.treasury;
-        rebuild_map_tile_neighbor_buckets(
-            nation,
-            &state.map,
-            &state.technology,
-            &mut state.nations,
-            &mut state.civilian_units,
+        let world = &mut state.start();
+        insert_idle_civilian(
+            nation.nation(),
+            CivilianUnitKind::Miner,
+            CivilianLocation::OnMap(TileId::new(2)),
+            world,
         );
-        let unit = state.civilian_units.values().next().unwrap();
+        let treasury = world.resource::<Nations>().major(nation).common.treasury;
+        world.access(
+            |map: Res<MapMgr>,
+             technology: Res<TechnologyState>,
+             mut nations: ResMut<Nations>,
+             mut civilians: CivilianPlaces,
+             mut work: CivilianWork| {
+                rebuild_map_tile_neighbor_buckets(
+                    nation,
+                    &map,
+                    &technology,
+                    &mut nations,
+                    &mut civilians,
+                    &mut work,
+                );
+            },
+        );
+        let units = civilian_records(world);
+        let unit = units.values().next().unwrap();
         assert_eq!(unit.location.tile(), Some(tile));
         assert_eq!(
             unit.order,
@@ -1295,7 +1288,10 @@ mod tests {
                 turns: 3
             }
         );
-        assert_eq!(state.nations.major(nation).common.treasury, treasury - 100);
+        assert_eq!(
+            world.resource::<Nations>().major(nation).common.treasury,
+            treasury - 100
+        );
     }
 
     #[test]
@@ -1309,8 +1305,9 @@ mod tests {
             major.city.unreserved_need(ResourceKind::Livestock) - 2;
         state.map[tile].owner_nation = Some(TileOwnerTag::from_nation(nation.nation()));
         state.map[tile].edge_resources = [Some(ResourceKind::Gems), None];
+        let world = &mut state.start();
         assert_eq!(
-            state.access(
+            world.access(
                 |provinces: Res<ProvinceEntities>,
                  development: Query<&Development>,
                  map: Res<MapMgr>,
@@ -1325,9 +1322,9 @@ mod tests {
             ),
             0
         );
-        state.map[tile].edge_resources = [Some(ResourceKind::Fish), None];
+        world.resource_mut::<MapMgr>()[tile].edge_resources = [Some(ResourceKind::Fish), None];
         assert_eq!(
-            state.access(
+            world.access(
                 |provinces: Res<ProvinceEntities>,
                  development: Query<&Development>,
                  map: Res<MapMgr>,
@@ -1343,20 +1340,20 @@ mod tests {
             2
         );
 
-        state.map[tile].province = Some(province);
-        state.map.provinces[province] = ProvinceLand {
+        world.resource_mut::<MapMgr>()[tile].province = Some(province);
+        world.resource_mut::<MapMgr>().provinces[province] = ProvinceLand {
             former_owner: Some(nation.nation()),
             region_class: Some(0),
             city_tile: Some(tile),
             ..ProvinceLand::default()
         };
-        state.provinces[province] = ProvinceRecord {
-            owner: Some(nation.nation()),
-            last_turn_tick: 0,
-            ..ProvinceRecord::default()
-        };
+        let entity = world.resource::<ProvinceEntities>()[province];
+        world
+            .entity_mut(entity)
+            .insert(ProvinceOwner(Some(nation.nation())));
+        world.get_mut::<Development>(entity).unwrap().last_turn_tick = 0;
         assert_eq!(
-            state.access(
+            world.access(
                 |provinces: Res<ProvinceEntities>,
                  development: Query<&Development>,
                  map: Res<MapMgr>,

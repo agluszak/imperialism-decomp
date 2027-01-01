@@ -266,7 +266,7 @@ pub fn army_map_cursor_state(
     diplomacy: &DiplomacyState,
     nations: &Nations,
     units: &StandingOrders,
-    civilian_units: &CivilianUnits,
+    civilians: &StandingCivilians,
 ) -> ArmyMapCursorState {
     if map[tile].per_tile_visited > 0 {
         return ArmyMapCursorState::MarchOverlay;
@@ -279,7 +279,7 @@ pub fn army_map_cursor_state(
             has_active_selection,
             map,
             nations,
-            civilian_units,
+            civilians,
         ),
         Some(source) => selected_army_cursor(
             source, tile, map, provinces, owners, explored, diplomacy, nations, units,
@@ -379,10 +379,10 @@ fn unselected_army_cursor(
     has_active_selection: bool,
     map: &MapMgr,
     nations: &Nations,
-    civilian_units: &CivilianUnits,
+    civilians: &StandingCivilians,
 ) -> ArmyMapCursorState {
     let rec = &map[tile];
-    if input_flags != 2 && (has_active_selection || civilian_on_tile(tile, civilian_units)) {
+    if input_flags != 2 && (has_active_selection || front_civilian(tile, civilians).is_some()) {
         return ArmyMapCursorState::None;
     }
     if !rec.flags.contains(TileFlags::CITY_MARKER) {
@@ -729,12 +729,6 @@ fn province_has_linked_sea_access(
     })
 }
 
-fn civilian_on_tile(tile: TileId, civilian_units: &CivilianUnits) -> bool {
-    civilian_units
-        .values()
-        .any(|unit| unit.location().tile() == Some(tile))
-}
-
 fn direction_from_tiles(source: TileId, dest: TileId) -> HexDirection {
     let source = i32::from(source.get());
     let dest = i32::from(dest.get());
@@ -793,7 +787,9 @@ mod tests {
     use super::*;
     use crate::MilitaryOrderRecord;
     use crate::strategic_map::resolve_strategic_click;
+    use crate::test_support::entity;
     use crate::test_support::game_state;
+    use crate::test_support::unit_records;
     use MilitaryOrderCode::{Done, Idle, Latr, Redeploy, Sleep};
 
     fn place_unit(
@@ -845,8 +841,8 @@ mod tests {
         state.provinces[province].owner = Some(owner);
     }
 
-    fn toolbar_counts(state: &GameSnapshot, province: ProvinceId) -> ArmyToolbarCounts {
-        state.read(
+    fn toolbar_counts(world: &mut World, province: ProvinceId) -> ArmyToolbarCounts {
+        world.access(
             |provinces: Res<ProvinceEntities>,
              technology: Res<TechnologyState>,
              units: StandingOrders| {
@@ -855,21 +851,21 @@ mod tests {
         )
     }
 
-    fn set_idle_orders(state: &mut GameSnapshot, province: ProvinceId, mode: ArmyIdleOrderMode) {
-        state.access(|provinces: Res<ProvinceEntities>, mut units: ArmyOrders| {
+    fn set_idle_orders(world: &mut World, province: ProvinceId, mode: ArmyIdleOrderMode) {
+        world.access(|provinces: Res<ProvinceEntities>, mut units: ArmyOrders| {
             set_idle_unit_orders_on_province(provinces[province], mode, &mut units);
         });
     }
 
-    fn select(state: &mut GameSnapshot, province: ProvinceId) {
-        state.access(|provinces: Res<ProvinceEntities>, mut units: ArmyOrders| {
+    fn select(world: &mut World, province: ProvinceId) {
+        world.access(|provinces: Res<ProvinceEntities>, mut units: ArmyOrders| {
             apply_army_province_selection(provinces[province], &mut units);
         });
     }
 
-    fn next_selectable(state: &GameSnapshot, from: Option<ProvinceId>) -> Option<ProvinceId> {
-        let nation = state.turn.active_nation;
-        state.read(
+    fn next_selectable(world: &mut World, from: Option<ProvinceId>) -> Option<ProvinceId> {
+        let nation = world.resource::<TurnState>().active_nation;
+        world.access(
             |provinces: Res<ProvinceEntities>,
              owners: ProvinceOwners,
              nations: Res<Nations>,
@@ -882,13 +878,13 @@ mod tests {
     }
 
     fn cursor(
-        state: &GameSnapshot,
+        world: &mut World,
         pending: Option<ProvinceId>,
         tile: TileId,
         army_selected: bool,
     ) -> ArmyMapCursorState {
-        let nation = state.turn.active_nation;
-        state.read(
+        let nation = world.resource::<TurnState>().active_nation;
+        world.access(
             |map: Res<MapMgr>,
              provinces: Res<ProvinceEntities>,
              owners: ProvinceOwners,
@@ -896,7 +892,7 @@ mod tests {
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
              units: StandingOrders,
-             civilian_units: Res<CivilianUnits>| {
+             civilians: StandingCivilians| {
                 army_map_cursor_state(
                     nation,
                     pending,
@@ -910,7 +906,7 @@ mod tests {
                     &diplomacy,
                     &nations,
                     &units,
-                    &civilian_units,
+                    &civilians,
                 )
             },
         )
@@ -925,7 +921,8 @@ mod tests {
         place_unit(&mut state, MilitaryUnitKind::Regulars, province, Sleep);
         place_unit(&mut state, MilitaryUnitKind::Minutemen, province, Idle);
         place_unit(&mut state, MilitaryUnitKind::Hussars, province, Redeploy);
-        let counts = toolbar_counts(&state, province);
+        let state = &mut state.start();
+        let counts = toolbar_counts(state, province);
         assert_eq!(counts.totals[ArmyUnitCategory::LineInfantry], 2);
         assert_eq!(counts.available[ArmyUnitCategory::LineInfantry], 1);
         assert_eq!(counts.totals[ArmyUnitCategory::Garrison], 1);
@@ -940,9 +937,10 @@ mod tests {
         own(&mut state, province);
         place_unit(&mut state, MilitaryUnitKind::Regulars, province, Idle);
         place_unit(&mut state, MilitaryUnitKind::Regulars, province, Sleep);
-        set_idle_orders(&mut state, province, ArmyIdleOrderMode::Latr);
-        assert_eq!(state.military_units[0].order.code, Latr);
-        assert_eq!(state.military_units[1].order.code, Sleep);
+        let state = &mut state.start();
+        set_idle_orders(state, province, ArmyIdleOrderMode::Latr);
+        assert_eq!(unit_records(state)[0].order.code, Latr);
+        assert_eq!(unit_records(state)[1].order.code, Sleep);
     }
 
     #[test]
@@ -958,43 +956,45 @@ mod tests {
         use ArmyAvailabilityChange::{Decrease, Increase};
 
         // Retail SelectUnitType and DeSelectUnitType, including both limits.
-        let check =
-            |state: &mut GameSnapshot, change, remaining: i16, orders: [MilitaryOrderCode; 2]| {
-                state.run(|world| {
-                    let province = world.resource::<ProvinceEntities>()[province];
-                    world.trigger(AdjustAvailability {
-                        province,
-                        category,
-                        change,
-                    });
+        let world = &mut state.start();
+        let check = |world: &mut World, change, remaining: i16, orders: [MilitaryOrderCode; 2]| {
+            {
+                let province = world.resource::<ProvinceEntities>()[province];
+                world.trigger(AdjustAvailability {
+                    province,
+                    category,
+                    change,
                 });
-                assert_eq!(
-                    [first, second].map(|id| state.military_units[&id].order.code),
-                    orders
-                );
-                assert_eq!(state.military_units[&redeploying].order.code, Redeploy);
-                assert_eq!(state.military_units[&other].order.code, Idle);
-                assert_eq!(
-                    toolbar_counts(state, province).available[category],
-                    i32::from(remaining)
-                );
-                assert_eq!(
-                    [first, second].map(|id| state.military_units[&id].order.target),
-                    [None; 2]
-                );
             };
-        check(&mut state, Decrease, 1, [Idle, Done]);
-        check(&mut state, Decrease, 0, [Done, Done]);
-        check(&mut state, Decrease, 0, [Done, Done]);
-        check(&mut state, Increase, 1, [Done, Idle]);
-        check(&mut state, Increase, 2, [Idle, Idle]);
-        check(&mut state, Increase, 2, [Idle, Idle]);
+            assert_eq!(
+                [first, second].map(|id| unit_records(world)[&id].order.code),
+                orders
+            );
+            assert_eq!(unit_records(world)[&redeploying].order.code, Redeploy);
+            assert_eq!(unit_records(world)[&other].order.code, Idle);
+            assert_eq!(
+                toolbar_counts(world, province).available[category],
+                i32::from(remaining)
+            );
+            assert_eq!(
+                [first, second].map(|id| unit_records(world)[&id].order.target),
+                [None; 2]
+            );
+        };
+        check(world, Decrease, 1, [Idle, Done]);
+        check(world, Decrease, 0, [Done, Done]);
+        check(world, Decrease, 0, [Done, Done]);
+        check(world, Increase, 1, [Done, Idle]);
+        check(world, Increase, 2, [Idle, Idle]);
+        check(world, Increase, 2, [Idle, Idle]);
 
-        state.military_units[&first].order.code = Sleep;
-        state.military_units[&second].order.code = Latr;
-        check(&mut state, Increase, 1, [Sleep, Idle]);
-        check(&mut state, Increase, 2, [Idle, Idle]);
-        check(&mut state, Increase, 2, [Idle, Idle]);
+        for (id, code) in [(first, Sleep), (second, Latr)] {
+            let unit = entity(id, world);
+            world.get_mut::<MilitaryOrder>(unit).unwrap().code = code;
+        }
+        check(world, Increase, 1, [Sleep, Idle]);
+        check(world, Increase, 2, [Idle, Idle]);
+        check(world, Increase, 2, [Idle, Idle]);
     }
 
     #[test]
@@ -1006,11 +1006,12 @@ mod tests {
         place_unit(&mut state, MilitaryUnitKind::Regulars, province, Done);
         place_unit(&mut state, MilitaryUnitKind::Minutemen, province, Done);
         place_unit(&mut state, MilitaryUnitKind::Regulars, province, Sleep);
-        select(&mut state, province);
-        assert_eq!(state.military_units[0].order.code, Idle);
-        assert_eq!(state.military_units[1].order.code, Idle);
-        assert_eq!(state.military_units[2].order.code, Done);
-        assert_eq!(state.military_units[3].order.code, Sleep);
+        let state = &mut state.start();
+        select(state, province);
+        assert_eq!(unit_records(state)[0].order.code, Idle);
+        assert_eq!(unit_records(state)[1].order.code, Idle);
+        assert_eq!(unit_records(state)[2].order.code, Done);
+        assert_eq!(unit_records(state)[3].order.code, Sleep);
     }
 
     #[test]
@@ -1038,13 +1039,14 @@ mod tests {
             ProvinceId::new(2),
             Idle,
         );
-        assert_eq!(next_selectable(&state, None), Some(ProvinceId::new(2)));
+        let state = &mut state.start();
+        assert_eq!(next_selectable(state, None), Some(ProvinceId::new(2)));
         assert_eq!(
-            next_selectable(&state, Some(ProvinceId::new(4))),
+            next_selectable(state, Some(ProvinceId::new(4))),
             Some(ProvinceId::new(4))
         );
-        set_idle_orders(&mut state, ProvinceId::new(4), ArmyIdleOrderMode::Sleep);
-        assert_eq!(next_selectable(&state, Some(ProvinceId::new(4))), None);
+        set_idle_orders(state, ProvinceId::new(4), ArmyIdleOrderMode::Sleep);
+        assert_eq!(next_selectable(state, Some(ProvinceId::new(4))), None);
     }
 
     #[test]
@@ -1056,13 +1058,16 @@ mod tests {
         state.map[tile].owner_nation = Some(TileOwnerTag::from_nation(nation));
         state.map[tile].province = Some(ProvinceId::new(3));
         own(&mut state, ProvinceId::new(3));
+        let state = &mut state.start();
         assert_eq!(
-            cursor(&state, None, tile, false),
+            cursor(state, None, tile, false),
             ArmyMapCursorState::SelectProvince
         );
-        assert_eq!(cursor(&state, None, tile, true), ArmyMapCursorState::None);
-        state.map[tile].flags.remove(TileFlags::CITY_MARKER);
-        assert_eq!(cursor(&state, None, tile, false), ArmyMapCursorState::None);
+        assert_eq!(cursor(state, None, tile, true), ArmyMapCursorState::None);
+        state.resource_mut::<MapMgr>()[tile]
+            .flags
+            .remove(TileFlags::CITY_MARKER);
+        assert_eq!(cursor(state, None, tile, false), ArmyMapCursorState::None);
     }
 
     #[test]
@@ -1078,17 +1083,18 @@ mod tests {
         state.map[tile].owner_nation = Some(TileOwnerTag::from_nation(foreign));
         state.map[tile].province = Some(target);
 
+        let world = &mut state.start();
         for pending in [None, Some(source)] {
             assert_eq!(
-                cursor(&state, pending, tile, pending.is_some()),
+                cursor(world, pending, tile, pending.is_some()),
                 ArmyMapCursorState::SpyReport
             );
             assert_eq!(
-                state.run(|world| resolve_strategic_click(
+                resolve_strategic_click(
                     pending.map_or(StrategicSelection::None, StrategicSelection::Army),
                     tile,
                     world
-                )),
+                ),
                 StrategicMapClick::SpyReport(target)
             );
         }
@@ -1106,11 +1112,11 @@ mod tests {
         place_unit(&mut state, MilitaryUnitKind::Minutemen, from, Idle);
         let tile = TileId::new(40);
         state.map[tile].province = Some(to);
-        let outcome =
-            state.run(|world| resolve_strategic_click(StrategicSelection::Army(from), tile, world));
+        let world = &mut state.start();
+        let outcome = resolve_strategic_click(StrategicSelection::Army(from), tile, world);
         assert_eq!(outcome, StrategicMapClick::OrdersIssued);
-        assert_eq!(state.military_units[0].order.code, Redeploy);
-        assert_eq!(state.military_units[0].order.target, Some(to));
-        assert_eq!(state.military_units[1].order.code, Idle);
+        assert_eq!(unit_records(world)[0].order.code, Redeploy);
+        assert_eq!(unit_records(world)[0].order.target, Some(to));
+        assert_eq!(unit_records(world)[1].order.code, Idle);
     }
 }

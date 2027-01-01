@@ -1,6 +1,7 @@
 //! Typed transition replay. A single comparison path owns both assertions.
 
 use anyhow::{Context, Result};
+use bevy_ecs::world::World;
 use imperialism_core::GameSnapshot;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -9,7 +10,7 @@ use crate::{RuntimeRun, assert_capture_eq, assert_game_state_eq, runtime_capture
 
 /// Apply one Rust operation to the native pre-state. Its return value must
 /// match the captured operation result, including any ordered effects.
-pub fn compare_native<C, R>(name: &str, apply: impl FnOnce(&mut GameSnapshot, C) -> R) -> Result<()>
+pub fn compare_native<C, R>(name: &str, apply: impl FnOnce(&mut World, C) -> R) -> Result<()>
 where
     C: DeserializeOwned,
     R: DeserializeOwned + Serialize + PartialEq,
@@ -49,11 +50,12 @@ impl<C: DeserializeOwned, R: DeserializeOwned> NativeTransition<C, R> {
 }
 
 impl<C, R: PartialEq + Serialize> NativeTransition<C, R> {
-    pub fn compare(mut self, apply: impl FnOnce(&mut GameSnapshot, C) -> R) -> Result<()> {
-        let result = apply(&mut self.before, self.case);
+    pub fn compare(self, apply: impl FnOnce(&mut World, C) -> R) -> Result<()> {
+        let mut world = self.before.start();
+        let result = apply(&mut world, self.case);
         assert_capture_eq("result", &self.result, &result)
             .with_context(|| format!("native case {}", self.name))?;
-        compare_post_state(self.after, &self.before)
+        compare_post_state(self.after, &GameSnapshot::capture(&world))
             .with_context(|| format!("native case {} post-state", self.name))
     }
 }
@@ -79,7 +81,9 @@ fn compare_post_state(mut native: GameSnapshot, actual: &GameSnapshot) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
-    use imperialism_core::{NewsState, PROVINCE_COUNT, PendingWorkState, PhaseCode};
+    use imperialism_core::{
+        DiplomacyState, NewsState, PROVINCE_COUNT, PendingWorkState, PhaseCode, RngState, TurnState,
+    };
     use serde_json::json;
     use std::fs;
 
@@ -135,24 +139,31 @@ mod tests {
         NativeTransition::decode("draws", &run)
     }
 
-    fn draw(game: &mut GameSnapshot, count: usize) -> Vec<i32> {
-        (0..count).map(|_| game.rng.next_crt_rand()).collect()
+    fn draw(world: &mut World, count: usize) -> Vec<i32> {
+        let mut rng = world.resource_mut::<RngState>();
+        (0..count).map(|_| rng.next_crt_rand()).collect()
     }
 
     #[test]
     fn replays_draws_with_late_councils_and_province_vote_tiers() -> Result<()> {
-        sample(SAVE)?.compare(|game, count| {
-            assert_eq!(game.turn.phase_state_by_decade, SCHEDULE);
+        sample(SAVE)?.compare(|world, count| {
+            assert_eq!(
+                world.resource::<TurnState>().phase_state_by_decade,
+                SCHEDULE
+            );
             let mut tiers = vec![None; PROVINCE_COUNT];
             tiers[0] = Some(3);
             tiers[PROVINCE_COUNT - 1] = Some(27);
             assert_eq!(
-                game.diplomacy.council_vote_tiers.as_array(),
+                world
+                    .resource::<DiplomacyState>()
+                    .council_vote_tiers
+                    .as_array(),
                 tiers.as_slice()
             );
-            assert_eq!(game.rng.map_generation.state(), 2);
-            assert_eq!(game.rng.zone_status.state(), 3);
-            draw(game, count)
+            assert_eq!(world.resource::<RngState>().map_generation.state(), 2);
+            assert_eq!(world.resource::<RngState>().zone_status.state(), 3);
+            draw(world, count)
         })
     }
 

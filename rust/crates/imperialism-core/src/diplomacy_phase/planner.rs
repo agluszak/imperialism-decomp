@@ -22,7 +22,8 @@ pub(super) fn set_ai_diplomacy_policies(
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
     units: &mut Armies,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    commands: &mut Commands,
     navy: &FightingShips,
     pending: &mut PendingWorkState,
 ) {
@@ -30,46 +31,16 @@ pub(super) fn set_ai_diplomacy_policies(
         do_second_turn_diplomacy(nation, diplomacy, nations);
     }
     set_empire_policies(
-        nation,
-        turn,
-        map,
-        ocean,
-        rng,
-        market,
-        diplomacy,
-        nations,
-        units,
-        civilian_units,
+        nation, turn, map, ocean, rng, market, diplomacy, nations, units, civilians, commands,
         pending,
     );
     do_propose_treaties(
-        nation,
-        turn,
-        map,
-        provinces,
-        owners,
-        ocean,
-        rng,
-        technology,
-        diplomacy,
-        nations,
-        units,
-        civilian_units,
-        navy,
-        pending,
+        nation, turn, map, provinces, owners, ocean, rng, technology, diplomacy, nations, units,
+        civilians, commands, navy, pending,
     );
     goods_match_shipping(nation, diplomacy, nations);
     do_development_grants(
-        nation,
-        turn,
-        map,
-        ocean,
-        rng,
-        diplomacy,
-        nations,
-        units,
-        civilian_units,
-        pending,
+        nation, turn, map, ocean, rng, diplomacy, nations, units, civilians, commands, pending,
     );
 }
 
@@ -107,7 +78,8 @@ pub(super) fn set_empire_policies(
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
     units: &mut Armies,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    commands: &mut Commands,
     pending: &mut PendingWorkState,
 ) {
     if turn.planning_quarter() == 0 && !manufactured_offers_exhausted(nation, nations) {
@@ -157,7 +129,8 @@ pub(super) fn set_empire_policies(
                         diplomacy,
                         nations,
                         units,
-                        civilian_units,
+                        civilians,
+                        commands,
                         pending,
                     );
                 } else {
@@ -199,7 +172,8 @@ pub(super) fn do_propose_treaties(
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
     units: &mut Armies,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    commands: &mut Commands,
     navy_state: &FightingShips,
     pending: &mut PendingWorkState,
 ) {
@@ -220,7 +194,8 @@ pub(super) fn do_propose_treaties(
                     diplomacy,
                     nations,
                     units,
-                    civilian_units,
+                    civilians,
+                    commands,
                     pending,
                 );
             }
@@ -236,7 +211,8 @@ pub(super) fn do_propose_treaties(
                 diplomacy,
                 nations,
                 units,
-                civilian_units,
+                civilians,
+                commands,
                 pending,
             );
         }
@@ -323,7 +299,8 @@ pub(super) fn do_propose_treaties(
                 diplomacy,
                 nations,
                 units,
-                civilian_units,
+                civilians,
+                commands,
                 pending,
             );
         }
@@ -361,7 +338,8 @@ pub(super) fn do_propose_treaties(
                 diplomacy,
                 nations,
                 units,
-                civilian_units,
+                civilians,
+                commands,
                 pending,
             );
             continue;
@@ -400,7 +378,8 @@ pub(super) fn do_propose_treaties(
                 diplomacy,
                 nations,
                 units,
-                civilian_units,
+                civilians,
+                commands,
                 pending,
             );
         }
@@ -435,7 +414,8 @@ pub(super) fn do_development_grants(
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
     units: &mut Armies,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    commands: &mut Commands,
     pending: &mut PendingWorkState,
 ) {
     let mut budget = ((nations.majors[&nation].common.treasury - 10_000) as f32 * 0.5) as i32;
@@ -521,7 +501,8 @@ pub(super) fn do_development_grants(
                     diplomacy,
                     nations,
                     units,
-                    civilian_units,
+                    civilians,
+                    commands,
                     pending,
                 );
                 break;
@@ -580,7 +561,8 @@ pub(crate) fn post_policy(
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
     units: &mut Armies,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    commands: &mut Commands,
     pending: &mut PendingWorkState,
 ) {
     if policy == DiplomacyPolicy::DeclareWar {
@@ -595,7 +577,8 @@ pub(crate) fn post_policy(
             diplomacy,
             nations,
             units,
-            civilian_units,
+            civilians,
+            commands,
             pending,
         );
         if diplomacy.relationships[target][nation.nation()] == DiplomaticRelationship::Alliance {
@@ -610,7 +593,8 @@ pub(crate) fn post_policy(
                 diplomacy,
                 nations,
                 units,
-                civilian_units,
+                civilians,
+                commands,
                 pending,
             );
         }
@@ -628,7 +612,8 @@ pub(crate) fn post_policy(
                 diplomacy,
                 nations,
                 units,
-                civilian_units,
+                civilians,
+                commands,
                 pending,
             );
         }

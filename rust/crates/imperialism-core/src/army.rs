@@ -9,6 +9,7 @@ pub use commands::{
 };
 
 use crate::TaskForceOrder;
+use crate::civilians::CycleOrder;
 use crate::components::{Experience, Owner, Strength, UnitName};
 use crate::game::GamePart;
 use crate::{
@@ -109,12 +110,16 @@ pub type FightingUnit<'a> = (
     Option<&'a StationedIn>,
 );
 
-/// Ships and task forces have owners too. Ruling them out lets a rule that
-/// changes the owners of an army look at the navy.
-type NotAtSea = (Without<ShipType>, Without<TaskForceOrder>);
+/// Ships, task forces and civilians have owners too. Ruling them out lets a rule
+/// that changes the owners of an army look at them.
+type OnlyArmies = (
+    Without<ShipType>,
+    Without<TaskForceOrder>,
+    Without<CycleOrder>,
+);
 
 /// Rules that weigh whole armies use this query.
-pub type FightingUnits<'w, 's> = Query<'w, 's, FightingUnit<'static>, NotAtSea>;
+pub type FightingUnits<'w, 's> = Query<'w, 's, FightingUnit<'static>, OnlyArmies>;
 
 /// The same facts for rules that can hand an army over to another nation.
 pub type Armies<'w, 's> = Query<
@@ -128,7 +133,7 @@ pub type Armies<'w, 's> = Query<
         &'static Experience,
         Option<&'static StationedIn>,
     ),
-    NotAtSea,
+    OnlyArmies,
 >;
 
 /// The units of a province for rules in which the order of addition matters.

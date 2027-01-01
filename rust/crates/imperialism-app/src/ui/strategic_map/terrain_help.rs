@@ -56,7 +56,7 @@ fn inspect_tile(
     event: On<InspectTile>,
     mut commands: Commands,
     map: Res<MapMgr>,
-    civilian_units: Res<CivilianUnits>,
+    civilians: Query<(&CivilianUnitKind, &CivilianLocation)>,
     windows: Query<Entity, With<TerrainHelp>>,
 ) {
     let tile = event.0;
@@ -71,9 +71,10 @@ fn inspect_tile(
         );
         return;
     }
-    let civilians = civilian_units
-        .entries()
-        .filter_map(|(_, unit)| (unit.location().tile() == Some(tile)).then_some(unit.unit_type()));
+    let civilians = civilians
+        .iter()
+        .filter(|(_, location)| location.tile() == Some(tile))
+        .map(|(&kind, _)| kind);
     let topics = terrain_topics(map[tile], civilians);
     let root = windows.single().unwrap_or_else(|_| {
         commands
@@ -273,7 +274,7 @@ fn render_terrain(
     towns: Query<(&Development, &Fortification)>,
     ocean: Res<Ocean>,
     nations: Res<Nations>,
-    civilian_units: Res<CivilianUnits>,
+    kinds: Query<&CivilianUnitKind>,
     camera: Res<StrategicView>,
     selection: Single<&MapSelection>,
     mut assets: RetailUiAssets,
@@ -308,14 +309,15 @@ fn render_terrain(
             let picture = compose_strategic_tile(
                 origin,
                 help.tile,
-                selection.civilian(),
+                selection
+                    .civilian()
+                    .and_then(|unit| kinds.get(unit).ok().copied()),
                 &art,
                 &turn,
                 &map,
                 &provinces,
                 &towns,
                 &nations,
-                &civilian_units,
             );
             let image = picture.to_image(assets.default_dib_palette());
             assets.add_image(image)

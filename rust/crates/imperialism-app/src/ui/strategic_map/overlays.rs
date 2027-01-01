@@ -161,20 +161,14 @@ pub(super) fn compose_strategic_order_overlay(
 
 pub(super) fn compose_strategic_survey_feedback(
     tile: TileId,
-    selected: Option<CivilianUnitId>,
+    selected: Option<CivilianUnitKind>,
     atlas: &IndexedPicture,
     surface: &mut IndexedPicture,
     turn: &TurnState,
     map: &MapMgr,
-    civilian_units: &CivilianUnits,
 ) {
-    let Some(unit) = selected.and_then(|unit| civilian_units.get(&unit)) else {
-        return;
-    };
-    if !matches!(
-        unit.unit_type(),
-        CivilianUnitKind::Prospector | CivilianUnitKind::Miner | CivilianUnitKind::Developer
-    ) {
+    use CivilianUnitKind::{Developer, Miner, Prospector};
+    if !matches!(selected, Some(Prospector | Miner | Developer)) {
         return;
     }
     let Some(active) = MajorNationId::from_nation(turn.active_nation) else {

@@ -96,6 +96,7 @@ mod tests {
     use super::*;
     use crate::test_support::game_state;
     use crate::{CountryStatus, LaborPool, ManufacturedItem, NationId, ProvinceId};
+    use crate::{RngState, WorldAccess};
     use bevy_ecs::prelude::Res;
 
     #[test]
@@ -124,22 +125,24 @@ mod tests {
         nation.economy.capacities.transport = 27;
 
         let rng = game.rng;
+        let world = &mut game.start();
         let values = StatusMetric::ALL.map(|metric| {
-            game.read(
-                |diplomacy: Res<DiplomacyState>,
-                 nations: Res<Nations>,
-                 units: FightingUnits,
-                 navy: FightingShips| {
-                    status_chart(metric, &diplomacy, &nations, &units, &navy)
-                },
-            )
-            .into_iter()
-            .find(|&(id, _)| id == player)
-            .unwrap()
-            .1
+            world
+                .access(
+                    |diplomacy: Res<DiplomacyState>,
+                     nations: Res<Nations>,
+                     units: FightingUnits,
+                     navy: FightingShips| {
+                        status_chart(metric, &diplomacy, &nations, &units, &navy)
+                    },
+                )
+                .into_iter()
+                .find(|&(id, _)| id == player)
+                .unwrap()
+                .1
         });
         assert_eq!(values, [275, 75, 150, 300, 60, -20, 238, 76, 13, 54]);
-        assert_eq!(game.rng, rng);
+        assert_eq!(*world.resource::<RngState>(), rng);
     }
 
     #[test]
@@ -152,8 +155,9 @@ mod tests {
         for (id, value) in [(a, 300), (c, 300), (d, 900), (e, 1000), (f, 1), (g, 2)] {
             game.nations.city_mut(id).rolling_item_production_score = value;
         }
+        let world = &mut game.start();
         assert_eq!(
-            game.read(
+            world.access(
                 |diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
                  units: FightingUnits,
@@ -176,8 +180,9 @@ mod tests {
         for id in MajorNationId::all().filter(|&id| id != survivor) {
             game.nations.remove_major(id);
         }
+        let world = &mut game.start();
         assert_eq!(
-            game.read(
+            world.access(
                 |diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
                  units: FightingUnits,
@@ -191,21 +196,22 @@ mod tests {
             ),
             [(survivor, 0)]
         );
-        game.nations.remove_major(survivor);
+        world.resource_mut::<Nations>().remove_major(survivor);
         assert!(
-            game.read(
-                |diplomacy: Res<DiplomacyState>,
-                 nations: Res<Nations>,
-                 units: FightingUnits,
-                 navy: FightingShips| status_chart(
-                    StatusMetric::CouncilProjection,
-                    &diplomacy,
-                    &nations,
-                    &units,
-                    &navy
+            world
+                .access(
+                    |diplomacy: Res<DiplomacyState>,
+                     nations: Res<Nations>,
+                     units: FightingUnits,
+                     navy: FightingShips| status_chart(
+                        StatusMetric::CouncilProjection,
+                        &diplomacy,
+                        &nations,
+                        &units,
+                        &navy
+                    )
                 )
-            )
-            .is_empty()
+                .is_empty()
         );
     }
 }

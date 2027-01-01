@@ -2,7 +2,7 @@ use super::*;
 use crate::battle_report::ReportedUnits;
 use crate::battle_report::append_land_battle_report;
 use crate::test_support::game_state;
-use bevy_ecs::prelude::ResMut;
+use bevy_ecs::prelude::{Res, ResMut};
 
 const READER: MajorNationId = MajorNationId::new(0);
 
@@ -346,8 +346,8 @@ fn newspaper_construction_does_not_own_the_turn_phase() {
 
 #[test]
 fn newspaper_uses_battle_location_participants_and_report_variant() {
-    let mut state = game_state();
-    state.access(
+    let world = &mut game_state().start();
+    world.access(
         |units: ReportedUnits, mut battle_reports: ResMut<BattleReports>| {
             append_land_battle_report(
                 LandBattleOutcome::Fought,
@@ -365,19 +365,29 @@ fn newspaper_uses_battle_location_participants_and_report_variant() {
     let mut ids = vec![1; NEWS_TEMPLATE_COUNT];
     ids[0] = -1003;
     ids[1] = -0x19;
-    state.data = GameData::from_news_story_ids(ids);
+    *world.resource_mut::<GameData>() = GameData::from_news_story_ids(ids);
 
-    construct_newspaper_pages(
-        &state.turn,
-        &mut state.rng,
-        &state.nations,
-        &mut state.news,
-        &mut state.pending,
-        &state.battle_reports,
-        &state.data,
+    world.access(
+        |turn: Res<TurnState>,
+         nations: Res<Nations>,
+         mut pending: ResMut<PendingWorkState>,
+         mut news: ResMut<NewsState>,
+         mut rng: ResMut<RngState>,
+         battle_reports: Res<BattleReports>,
+         data: Res<GameData>| {
+            construct_newspaper_pages(
+                &turn,
+                &mut rng,
+                &nations,
+                &mut news,
+                &mut pending,
+                &battle_reports,
+                &data,
+            )
+        },
     );
 
-    let story = state.news.pages[MajorNationId::new(0)]
+    let story = world.resource::<NewsState>().pages[MajorNationId::new(0)]
         .as_ref()
         .unwrap()
         .stories[0][0]
@@ -400,8 +410,8 @@ fn newspaper_uses_battle_location_participants_and_report_variant() {
 
 #[test]
 fn the_battle_draw_depends_on_space_even_when_its_template_is_missing() {
-    let mut game = one_reader(vec![-0x14]);
-    game.access(
+    let world = &mut one_reader(vec![-0x14]).start();
+    world.access(
         |units: ReportedUnits, mut battle_reports: ResMut<BattleReports>| {
             append_land_battle_report(
                 LandBattleOutcome::Fought,
@@ -418,7 +428,7 @@ fn the_battle_draw_depends_on_space_even_when_its_template_is_missing() {
     );
     let mut affected_nations = NationTable::default();
     affected_nations[NationId::new(2)] = true;
-    game.pending.newspaper_events = vec![
+    world.resource_mut::<PendingWorkState>().newspaper_events = vec![
         PendingNewspaperEvent::Shortage {
             subject: READER,
             affected_nations,
@@ -426,34 +436,56 @@ fn the_battle_draw_depends_on_space_even_when_its_template_is_missing() {
         };
         9
     ];
-    let mut expected = game.rng;
-    construct_newspaper_pages(
-        &game.turn,
-        &mut game.rng,
-        &game.nations,
-        &mut game.news,
-        &mut game.pending,
-        &game.battle_reports,
-        &game.data,
+    let mut expected = *world.resource::<RngState>();
+    world.access(
+        |turn: Res<TurnState>,
+         nations: Res<Nations>,
+         mut pending: ResMut<PendingWorkState>,
+         mut news: ResMut<NewsState>,
+         mut rng: ResMut<RngState>,
+         battle_reports: Res<BattleReports>,
+         data: Res<GameData>| {
+            construct_newspaper_pages(
+                &turn,
+                &mut rng,
+                &nations,
+                &mut news,
+                &mut pending,
+                &battle_reports,
+                &data,
+            )
+        },
     );
-    let page = game.news.pages[READER].as_ref().unwrap();
+    let page = world.resource::<NewsState>().pages[READER]
+        .as_ref()
+        .unwrap();
     assert!(page.stories.iter().flatten().all(Option::is_some));
-    assert_eq!(game.rng, expected);
+    assert_eq!(*world.resource::<RngState>(), expected);
 
     // With no shortages in the next issue, a report is drawn before the
     // missing text row is discovered. The empty page replaces the old one.
     expected.next_crt_rand();
-    construct_newspaper_pages(
-        &game.turn,
-        &mut game.rng,
-        &game.nations,
-        &mut game.news,
-        &mut game.pending,
-        &game.battle_reports,
-        &game.data,
+    world.access(
+        |turn: Res<TurnState>,
+         nations: Res<Nations>,
+         mut pending: ResMut<PendingWorkState>,
+         mut news: ResMut<NewsState>,
+         mut rng: ResMut<RngState>,
+         battle_reports: Res<BattleReports>,
+         data: Res<GameData>| {
+            construct_newspaper_pages(
+                &turn,
+                &mut rng,
+                &nations,
+                &mut news,
+                &mut pending,
+                &battle_reports,
+                &data,
+            )
+        },
     );
-    assert!(game.news.pages[READER].is_none());
-    assert_eq!(game.rng, expected);
+    assert!(world.resource::<NewsState>().pages[READER].is_none());
+    assert_eq!(*world.resource::<RngState>(), expected);
 }
 
 #[test]

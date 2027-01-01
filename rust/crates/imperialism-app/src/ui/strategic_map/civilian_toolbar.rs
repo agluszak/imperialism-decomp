@@ -207,7 +207,7 @@ impl CivilianToolbarView {
         &mut self,
         commands: &mut Commands,
         widgets: &mut ToolbarWidgets,
-        unit_id: Option<CivilianUnitId>,
+        civilian: Option<Entity>,
         turn: &TurnState,
         map: &MapMgr,
         provinces: &ProvinceEntities,
@@ -215,10 +215,11 @@ impl CivilianToolbarView {
         technology: &TechnologyState,
         diplomacy: &DiplomacyState,
         nations: &Nations,
-        civilian_units: &CivilianUnits,
+        civilians: &StandingCivilians,
+        work: &CurrentWork,
     ) {
-        let Some((id, unit)) =
-            unit_id.and_then(|id| civilian_units.get(&id).map(|unit| (id, unit)))
+        let Some(((_, _, _, &location, _), (&kind, _))) =
+            civilian.and_then(|unit| civilians.get(unit).ok().zip(work.get(unit).ok()))
         else {
             if self.layout.take().is_some() {
                 self.count_labels = [None; 5];
@@ -230,21 +231,20 @@ impl CivilianToolbarView {
             }
             return;
         };
-        let kind = unit.unit_type();
         let layout = LegendLayout::new(kind, turn, technology);
         let counts = match layout {
             LegendLayout::Prospector { .. }
             | LegendLayout::Specialist(SpecialistLegend { rows: 1.., .. }) => {
                 civilian_legend_target_counts(
-                    id,
-                    unit,
+                    kind,
+                    location,
+                    turn.active_nation,
                     map,
                     provinces,
                     forts,
                     technology,
                     diplomacy,
                     nations,
-                    civilian_units,
                 )
             }
             _ => [0; 5],
@@ -275,18 +275,18 @@ impl CivilianToolbarView {
 }
 
 fn civilian_legend_target_counts(
-    unit_id: CivilianUnitId,
-    unit: &CivilianUnitState,
+    kind: CivilianUnitKind,
+    location: CivilianLocation,
+    nation: NationId,
     map: &MapMgr,
     provinces: &ProvinceEntities,
     forts: &Query<&Fortification>,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
     nations: &Nations,
-    civilian_units: &CivilianUnits,
 ) -> [i16; 5] {
     let mut counts = [0; 5];
-    let Some(tile) = unit.location().tile() else {
+    let Some(tile) = location.tile() else {
         return counts;
     };
     let Some(owner) = map[tile].owner_nation.and_then(TileOwnerTag::nation) else {
@@ -295,7 +295,7 @@ fn civilian_legend_target_counts(
     let Some(common) = nations.common(owner) else {
         return counts;
     };
-    let profiles = TARGET_TILE_PROFILES[unit.unit_type()];
+    let profiles = TARGET_TILE_PROFILES[kind];
     for &province in common.owned_regions() {
         for &linked in &map.provinces[province].linked_tiles {
             let profile = i16::from(map[linked].gate);
@@ -303,15 +303,8 @@ fn civilian_legend_target_counts(
                 .iter()
                 .position(|&expected| expected == Some(profile))
                 && is_civilian_target_eligible(
-                    unit_id,
-                    linked,
-                    map,
-                    provinces,
-                    forts,
-                    technology,
-                    diplomacy,
+                    nation, kind, location, linked, map, provinces, forts, technology, diplomacy,
                     nations,
-                    civilian_units,
                 )
             {
                 counts[slot] += 1;
@@ -757,70 +750,48 @@ mod tests {
 
     #[test]
     fn legend_counts_owned_unvisited_profile_tiles() {
-        let state = fixture_state();
-        let nation = state.turn.active_nation;
-        let (id, unit) = state
-            .civilian_units
-            .entries()
-            .find(|(_, unit)| {
-                unit.owner_nation() == nation
-                    && matches!(
-                        unit.unit_type(),
-                        CivilianUnitKind::Miner
-                            | CivilianUnitKind::Prospector
-                            | CivilianUnitKind::Farmer
-                            | CivilianUnitKind::Forester
-                            | CivilianUnitKind::Rancher
-                            | CivilianUnitKind::Fisherman
-                            | CivilianUnitKind::Driller
-                    )
-            })
-            .unwrap_or_else(|| {
-                panic!(
-                    "civilians: {:?}",
-                    state
-                        .civilian_units
-                        .entries()
-                        .map(|(_, unit)| (unit.owner_nation(), unit.nation(), unit.unit_type()))
-                        .collect::<Vec<_>>()
-                )
-            });
-        let counts = state.read(
-            |map: Res<MapMgr>,
+        let world = &mut fixture_state().start();
+        let (kind, counts) = world.access(
+            |turn: Res<TurnState>,
+             map: Res<MapMgr>,
              provinces: Res<ProvinceEntities>,
              forts: Query<&Fortification>,
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
-             civilian_units: Res<CivilianUnits>| {
-                civilian_legend_target_counts(
-                    id,
-                    unit,
+             civilians: StandingCivilians,
+             work: CurrentWork| {
+                use CivilianUnitKind::*;
+                let nation = turn.active_nation;
+                let (kind, location) = civilians_of(nation, &civilians)
+                    .into_iter()
+                    .map(|unit| (*work.get(unit).unwrap().0, *civilians.get(unit).unwrap().3))
+                    .find(|(kind, _)| !matches!(kind, Engineer | Developer))
+                    .expect("the nation has a specialist");
+                let counts = civilian_legend_target_counts(
+                    kind,
+                    location,
+                    nation,
                     &map,
                     &provinces,
                     &forts,
                     &technology,
                     &diplomacy,
                     &nations,
-                    &civilian_units,
-                )
+                );
+                (kind, counts)
             },
         );
-        let profiles = TARGET_TILE_PROFILES[unit.unit_type()];
+        let profiles = TARGET_TILE_PROFILES[kind];
         for (slot, profile) in profiles.iter().copied().enumerate() {
             if profile.is_none() {
-                assert_eq!(
-                    counts[slot],
-                    0,
-                    "unused legend slot {slot} for {:?}",
-                    unit.unit_type()
-                );
+                assert_eq!(counts[slot], 0, "unused legend slot {slot} for {:?}", kind);
             }
         }
         assert!(
             counts.iter().any(|&count| count > 0),
             "{:?} legend should count matching owned tiles, got {counts:?}",
-            unit.unit_type()
+            kind
         );
     }
 

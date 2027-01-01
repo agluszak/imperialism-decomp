@@ -21,8 +21,8 @@ struct ArmyToolbarResult {
     can_upgrade: bool,
 }
 
-native!(army_toolbar_counts, |state, case: ArmyProvinceCase| {
-    let counts = state.read(
+native!(army_toolbar_counts, |world, case: ArmyProvinceCase| {
+    let counts = world.access(
         |provinces: Res<ProvinceEntities>,
          technology: Res<TechnologyState>,
          units: StandingOrders| {
@@ -51,9 +51,9 @@ struct ArmyCategoryResult {
     pending_index: i32,
 }
 
-native!(army_select_category, |state, case: ArmyCategoryCase| {
+native!(army_select_category, |world, case: ArmyCategoryCase| {
     ArmyCategoryResult {
-        remaining: state.run(|world| {
+        remaining: {
             let province = world.resource::<ProvinceEntities>()[case.province];
             world.trigger(AdjustAvailability {
                 province,
@@ -64,7 +64,7 @@ native!(army_select_category, |state, case: ArmyCategoryCase| {
                 imperialism_core::army_toolbar_counts(province, &technology, &units)
             });
             counts.available[case.category] as i16
-        }),
+        },
         pending_index: province_index(None),
     }
 });
@@ -83,14 +83,14 @@ struct ArmyOrderModeCase {
     mode: i32,
 }
 
-native!(army_set_order_mode, |state, case: ArmyOrderModeCase| {
+native!(army_set_order_mode, |world, case: ArmyOrderModeCase| {
     let mode = match case.mode {
         2 => ArmyIdleOrderMode::Sleep,
         3 => ArmyIdleOrderMode::Latr,
         4 => ArmyIdleOrderMode::Done,
         other => panic!("unproven army idle order mode {other}"),
     };
-    state.access(|provinces: Res<ProvinceEntities>, mut units: ArmyOrders| {
+    world.access(|provinces: Res<ProvinceEntities>, mut units: ArmyOrders| {
         set_idle_unit_orders_on_province(provinces[case.province], mode, &mut units)
     });
     ArmySelectionResult {
@@ -98,8 +98,8 @@ native!(army_set_order_mode, |state, case: ArmyOrderModeCase| {
     }
 });
 
-native!(army_select_province, |state, case: ArmyProvinceCase| {
-    state.access(|provinces: Res<ProvinceEntities>, mut units: ArmyOrders| {
+native!(army_select_province, |world, case: ArmyProvinceCase| {
+    world.access(|provinces: Res<ProvinceEntities>, mut units: ArmyOrders| {
         apply_army_province_selection(provinces[case.province], &mut units)
     });
     ArmySelectionResult {
@@ -120,10 +120,10 @@ struct ArmyCursorResult {
     pending_index: ProvinceId,
 }
 
-native!(army_click_blocked, |state, case: ArmyTileCase| {
+native!(army_click_blocked, |world, case: ArmyTileCase| {
     let cursor = {
-        let nation = state.turn.active_nation;
-        state.read(
+        let nation = world.resource::<TurnState>().active_nation;
+        world.access(
             |map: Res<MapMgr>,
              provinces: Res<ProvinceEntities>,
              owners: ProvinceOwners,
@@ -131,7 +131,7 @@ native!(army_click_blocked, |state, case: ArmyTileCase| {
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
              units: StandingOrders,
-             civilian_units: Res<CivilianUnits>| {
+             civilians: StandingCivilians| {
                 army_map_cursor_state(
                     nation,
                     Some(case.province),
@@ -145,7 +145,7 @@ native!(army_click_blocked, |state, case: ArmyTileCase| {
                     &diplomacy,
                     &nations,
                     &units,
-                    &civilian_units,
+                    &civilians,
                 )
             },
         )
@@ -163,9 +163,9 @@ struct ArmyTargetCase {
     target: ProvinceId,
 }
 
-native!(army_click_friendly, |state, case: ArmyTargetCase| {
+native!(army_click_friendly, |world, case: ArmyTargetCase| {
     assert_eq!(
-        state.access(
+        world.access(
             |mut map: ResMut<MapMgr>, provinces: Res<ProvinceEntities>, mut units: ArmyOrders| {
                 issue_army_redeploy(case.province, case.target, &mut map, &provinces, &mut units)
             }
@@ -177,11 +177,11 @@ native!(army_click_friendly, |state, case: ArmyTargetCase| {
     }
 });
 
-native!(army_click_hostile, |state, case: ArmyTargetCase| {
+native!(army_click_hostile, |world, case: ArmyTargetCase| {
     assert_eq!(
         {
-            let nation = state.turn.active_nation;
-            state.access(
+            let nation = world.resource::<TurnState>().active_nation;
+            world.access(
                 |turn: Res<TurnState>,
                  mut map: ResMut<MapMgr>,
                  provinces: Res<ProvinceEntities>,
@@ -220,10 +220,10 @@ struct ArmyCycleResult {
     pending_index: ProvinceId,
 }
 
-native!(army_selection_cycling, |state, case: ArmyProvinceCase| {
+native!(army_selection_cycling, |world, case: ArmyProvinceCase| {
     let next = {
-        let nation = state.turn.active_nation;
-        state.read(
+        let nation = world.resource::<TurnState>().active_nation;
+        world.access(
             |provinces: Res<ProvinceEntities>,
              owners: ProvinceOwners,
              nations: Res<Nations>,

@@ -286,6 +286,7 @@ mod tests {
     use super::*;
     use crate::military::insert_ship;
     use crate::pending::mark_all_pending_status_flags_handled;
+    use crate::test_support::navy_record;
 
     #[test]
     fn launched_warship_uses_the_first_port_matching_home() {
@@ -314,14 +315,16 @@ mod tests {
             .progress
             .quantity = 1;
 
-        state.run(|world| produce_city_units(nation, world));
+        let world = &mut state.start();
+        produce_city_units(nation, world);
 
-        assert_eq!(state.navy.ships().len(), 1);
-        let (_, ship) = state.navy.ships().next().expect("frigate was launched");
+        assert_eq!(navy_record(world).ships().len(), 1);
+        let navy = navy_record(world);
+        let (_, ship) = navy.ships().next().expect("frigate was launched");
         assert_eq!(ship.ship_type, ShipType::Frigate);
         assert_eq!(ship.location, OceanZoneId::new(1));
         assert_eq!(
-            state.pending.nations[nation].turn_summary,
+            world.resource::<PendingWorkState>().nations[nation].turn_summary,
             [TurnSummary {
                 turn_tick: 1,
                 count: 1,
@@ -340,11 +343,12 @@ mod tests {
         merchant.progress.quantity = 3;
         orders.civilian_recruitment[CivilianUnitKind::Miner].quantity = 1;
 
-        state.run(|world| produce_city_units(nation, world));
-        state.run(|world| produce_city_units(nation, world));
+        let world = &mut state.start();
+        produce_city_units(nation, world);
+        produce_city_units(nation, world);
 
         assert_eq!(
-            state.pending.nations[nation].turn_summary,
+            world.resource::<PendingWorkState>().nations[nation].turn_summary,
             [
                 TurnSummary {
                     turn_tick: 1,
@@ -375,57 +379,76 @@ mod tests {
 
     #[test]
     fn navy_growth_reward_advances_through_newspaper_levels() {
-        let mut state = crate::test_support::game_state();
+        let state = crate::test_support::game_state();
         let nation = MajorNationId::new(0);
+        let world = &mut state.start();
         for _ in 0..13 {
-            state.run(|world| insert_ship(test_frigate(nation), world));
+            insert_ship(test_frigate(nation), world);
         }
         assert_eq!(
-            state.nations.majors[&nation].economy.pending_actions
-                [PendingActionKind::NavyGrowthReward]
+            world.resource::<Nations>().majors[&nation]
+                .economy
+                .pending_actions[PendingActionKind::NavyGrowthReward]
                 .growth_reward_level(),
             Some(0)
         );
-        state.access(|mut nations: ResMut<Nations>, navy: FightingShips| {
+        world.access(|mut nations: ResMut<Nations>, navy: FightingShips| {
             queue_navy_growth_pending(nation, &mut nations, &navy)
         });
-        let pending = state.nations.majors[&nation].economy.pending_actions
-            [PendingActionKind::NavyGrowthReward];
+        let pending = world.resource::<Nations>().majors[&nation]
+            .economy
+            .pending_actions[PendingActionKind::NavyGrowthReward];
         assert_eq!(pending.status(), PendingActionStatus::QUEUED);
         assert_eq!(pending.payload(), Some(1));
 
-        mark_all_pending_status_flags_handled(&state.technology, &mut state.nations);
-        let pending = state.nations.majors[&nation].economy.pending_actions
-            [PendingActionKind::NavyGrowthReward];
+        world.access(
+            |technology: Res<TechnologyState>, mut nations: ResMut<Nations>| {
+                mark_all_pending_status_flags_handled(&technology, &mut nations)
+            },
+        );
+        let pending = world.resource::<Nations>().majors[&nation]
+            .economy
+            .pending_actions[PendingActionKind::NavyGrowthReward];
         assert_eq!(pending.status(), PendingActionStatus::from_retail(0x34));
         assert_eq!(pending.growth_reward_level(), Some(1));
 
         for _ in 0..12 {
-            state.run(|world| insert_ship(test_frigate(nation), world));
+            insert_ship(test_frigate(nation), world);
         }
-        state.access(|mut nations: ResMut<Nations>, navy: FightingShips| {
+        world.access(|mut nations: ResMut<Nations>, navy: FightingShips| {
             queue_navy_growth_pending(nation, &mut nations, &navy)
         });
-        let pending = state.nations.majors[&nation].economy.pending_actions
-            [PendingActionKind::NavyGrowthReward];
+        let pending = world.resource::<Nations>().majors[&nation]
+            .economy
+            .pending_actions[PendingActionKind::NavyGrowthReward];
         assert_eq!(pending.status(), PendingActionStatus::QUEUED);
         assert_eq!(pending.payload(), Some(2));
 
-        mark_all_pending_status_flags_handled(&state.technology, &mut state.nations);
-        let pending = state.nations.majors[&nation].economy.pending_actions
-            [PendingActionKind::NavyGrowthReward];
+        world.access(
+            |technology: Res<TechnologyState>, mut nations: ResMut<Nations>| {
+                mark_all_pending_status_flags_handled(&technology, &mut nations)
+            },
+        );
+        let pending = world.resource::<Nations>().majors[&nation]
+            .economy
+            .pending_actions[PendingActionKind::NavyGrowthReward];
         assert_eq!(pending.status(), PendingActionStatus::from_retail(0x35));
         assert_eq!(pending.growth_reward_level(), Some(2));
 
         for _ in 0..25 {
-            state.run(|world| insert_ship(test_frigate(nation), world));
+            insert_ship(test_frigate(nation), world);
         }
-        state.access(|mut nations: ResMut<Nations>, navy: FightingShips| {
+        world.access(|mut nations: ResMut<Nations>, navy: FightingShips| {
             queue_navy_growth_pending(nation, &mut nations, &navy)
         });
-        mark_all_pending_status_flags_handled(&state.technology, &mut state.nations);
-        let pending = state.nations.majors[&nation].economy.pending_actions
-            [PendingActionKind::NavyGrowthReward];
+        world.access(
+            |technology: Res<TechnologyState>, mut nations: ResMut<Nations>| {
+                mark_all_pending_status_flags_handled(&technology, &mut nations)
+            },
+        );
+        let pending = world.resource::<Nations>().majors[&nation]
+            .economy
+            .pending_actions[PendingActionKind::NavyGrowthReward];
         assert_eq!(pending.status(), PendingActionStatus::from_retail(0x36));
         assert_eq!(pending.growth_reward_level(), Some(3));
     }

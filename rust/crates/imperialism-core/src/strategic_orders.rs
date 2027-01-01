@@ -6,9 +6,9 @@ use crate::army_orders::{
     apply_army_province_selection, clear_nation_army_action_modes, set_idle_unit_orders_on_province,
 };
 use crate::civilian_work::{
-    activate_civilian_selection, cancel_civilian_work_order, civilian_on_tile_for_nation,
-    clear_nation_civilian_action_modes, confirm_developer_tile_purchase,
-    queue_engineer_construction, remove_disbanded_civilian, set_civilian_idle_order,
+    activate_civilian_selection, cancel_civilian_work_order, clear_nation_civilian_action_modes,
+    confirm_developer_tile_purchase, is_selectable, queue_engineer_construction,
+    remove_disbanded_civilian, set_civilian_idle_order,
 };
 use crate::navy_orders::map_action::select_navy_roster_ship;
 use crate::navy_orders::player::{cancel_task_force, drop_task_force_ships, free_ships_of};
@@ -83,15 +83,21 @@ pub fn select_civilian_on_tile(
     tile: TileId,
     world: &mut World,
 ) -> Result<StrategicSelection, OrderRefused> {
-    let id = world.access(|turn: Res<TurnState>, civilian_units: Res<CivilianUnits>| {
-        civilian_on_tile_for_nation(tile, turn.active_nation, &civilian_units)
-            .filter(|(_, unit)| unit.order.is_selectable())
-            .map(|(id, _)| id)
-            .ok_or(OrderRefused)
-    })?;
-    let next = change_strategic_selection(selection, StrategicSelection::Civilian(Some(id)), world);
-    world.access(|mut civilian_units: ResMut<CivilianUnits>| {
-        activate_civilian_selection(id, &mut civilian_units)
+    let civilian = world
+        .access(
+            |turn: Res<TurnState>, civilians: StandingCivilians, work: CurrentWork| {
+                front_civilian_of(turn.active_nation, tile, &civilians)
+                    .filter(|&civilian| is_selectable(civilian, &work))
+            },
+        )
+        .ok_or(OrderRefused)?;
+    let next = change_strategic_selection(
+        selection,
+        StrategicSelection::Civilian(Some(civilian)),
+        world,
+    );
+    world.access(|mut civilians: CivilianPlaces| {
+        activate_civilian_selection(civilian, &mut civilians)
     });
     Ok(next)
 }
@@ -118,8 +124,8 @@ pub fn finish_civilian(
     world: &mut World,
 ) -> Result<StrategicCycle, OrderRefused> {
     let unit = selection.civilian().ok_or(OrderRefused)?;
-    world.access(|mut civilian_units: ResMut<CivilianUnits>| {
-        set_civilian_idle_order(unit, mode, &mut civilian_units)
+    world.access(|mut orders: Query<&mut CivilianWorkOrder>| {
+        set_civilian_idle_order(unit, mode, &mut orders)
     })?;
     Ok(cycle_strategic_selection(selection, world))
 }
@@ -154,15 +160,25 @@ pub fn finish_fleet(
 
 pub fn disband_civilian(
     selection: StrategicSelection,
-    unit: CivilianUnitId,
+    unit: Entity,
     world: &mut World,
 ) -> Result<StrategicCycle, OrderRefused> {
     world.access(
         |turn: Res<TurnState>,
          mut nations: ResMut<Nations>,
-         mut civilian_units: ResMut<CivilianUnits>,
+         mut civilians: CivilianPlaces,
+         kinds: Query<&CivilianUnitKind>,
+         mut commands: Commands,
          mut pending: ResMut<PendingWorkState>| {
-            remove_disbanded_civilian(unit, &turn, &mut nations, &mut civilian_units, &mut pending)
+            remove_disbanded_civilian(
+                unit,
+                &turn,
+                &mut nations,
+                &mut civilians,
+                &kinds,
+                &mut commands,
+                &mut pending,
+            )
         },
     )?;
     Ok(cycle_strategic_selection(selection, world))
@@ -170,7 +186,7 @@ pub fn disband_civilian(
 
 pub fn order_engineer_construction(
     selection: StrategicSelection,
-    unit: CivilianUnitId,
+    unit: Entity,
     choice: EngineerConstructionChoice,
     world: &mut World,
 ) -> Result<StrategicCycle, CivilianOrderRejection> {
@@ -180,7 +196,8 @@ pub fn order_engineer_construction(
          forts: Query<&Fortification>,
          technology: Res<TechnologyState>,
          mut nations: ResMut<Nations>,
-         mut civilian_units: ResMut<CivilianUnits>| {
+         civilians: StandingCivilians,
+         mut work: CivilianWork| {
             queue_engineer_construction(
                 unit,
                 choice,
@@ -189,7 +206,8 @@ pub fn order_engineer_construction(
                 &forts,
                 &technology,
                 &mut nations,
-                &mut civilian_units,
+                &civilians,
+                &mut work,
             )
         },
     )?;
@@ -198,7 +216,7 @@ pub fn order_engineer_construction(
 
 pub fn order_developer_purchase(
     selection: StrategicSelection,
-    unit: CivilianUnitId,
+    unit: Entity,
     tile: TileId,
     world: &mut World,
 ) -> Result<StrategicCycle, CivilianOrderRejection> {
@@ -210,7 +228,8 @@ pub fn order_developer_purchase(
          technology: Res<TechnologyState>,
          diplomacy: Res<DiplomacyState>,
          mut nations: ResMut<Nations>,
-         mut civilian_units: ResMut<CivilianUnits>| {
+         mut civilians: CivilianPlaces,
+         mut work: CivilianWork| {
             confirm_developer_tile_purchase(
                 unit,
                 tile,
@@ -221,7 +240,8 @@ pub fn order_developer_purchase(
                 &technology,
                 &diplomacy,
                 &mut nations,
-                &mut civilian_units,
+                &mut civilians,
+                &mut work,
             )
         },
     )?;
@@ -231,7 +251,7 @@ pub fn order_developer_purchase(
 /// Take back a civilian's work order and select it again.
 pub fn recall_civilian(
     selection: StrategicSelection,
-    unit: CivilianUnitId,
+    unit: Entity,
     world: &mut World,
 ) -> Result<StrategicSelection, CivilianOrderRejection> {
     world.access(
@@ -240,7 +260,8 @@ pub fn recall_civilian(
          forts: Query<&Fortification>,
          market: Res<TradeMarketState>,
          mut nations: ResMut<Nations>,
-         mut civilian_units: ResMut<CivilianUnits>| {
+         mut civilians: CivilianPlaces,
+         mut work: CivilianWork| {
             cancel_civilian_work_order(
                 unit,
                 &mut map,
@@ -248,7 +269,8 @@ pub fn recall_civilian(
                 &forts,
                 &market,
                 &mut nations,
-                &mut civilian_units,
+                &mut civilians,
+                &mut work,
             )
         },
     )?;
@@ -290,8 +312,8 @@ pub fn wake_armies(selection: StrategicSelection, world: &mut World) -> Option<S
 /// Wake every civilian. An idle map moves on to the first one.
 pub fn wake_civilians(selection: StrategicSelection, world: &mut World) -> Option<StrategicCycle> {
     world.access(
-        |turn: Res<TurnState>, mut civilian_units: ResMut<CivilianUnits>| {
-            clear_nation_civilian_action_modes(turn.active_nation, &mut civilian_units)
+        |turn: Res<TurnState>, mut orders: Query<(&Owner, &mut CivilianWorkOrder)>| {
+            clear_nation_civilian_action_modes(turn.active_nation, &mut orders)
         },
     );
     (!selection.has_target()).then(|| cycle_strategic_selection(selection, world))
@@ -314,7 +336,7 @@ pub fn free_player_ships(selection: StrategicSelection, world: &mut World) -> St
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::civilian_work::insert_civilian_unit;
+    use crate::civilians::hire_civilian;
     use crate::military::insert_ship;
     use crate::test_support::{game_state, push_unit, seed_province};
     use StrategicSelection::{Army, Civilian, Navy};
@@ -335,9 +357,9 @@ mod tests {
         let tile = TileId::new(1);
         let world = &mut game.start();
         let miner = world.resource_mut::<UnitIdAllocator>().next_civilian();
-        insert_civilian_unit(
+        let miner = hire_civilian(
             miner,
-            CivilianUnitState::idle(
+            CivilianUnitRecord::idle(
                 nation,
                 CivilianUnitKind::Miner,
                 CivilianLocation::OnMap(tile),

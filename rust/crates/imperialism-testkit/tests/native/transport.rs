@@ -11,28 +11,28 @@ struct DirectTransportCase {
     requested: i16,
 }
 
-native!(direct_transport, |state, case: DirectTransportCase| {
+native!(direct_transport, |world, case: DirectTransportCase| {
     imperialism_core::direct_transport(
         case.nation,
         case.resource,
         case.requested,
-        &mut state.nations,
+        &mut world.resource_mut(),
     )
 });
 
-native!(transport_need_allocation, |state, case: NationCase| {
-    allocate_transport_needs(case.nation, &mut state.nations);
+native!(transport_need_allocation, |world, case: NationCase| {
+    allocate_transport_needs(case.nation, &mut world.resource_mut());
 });
 
-native!(transported_items_phase, |state, case: NationCase| {
-    settle_transported_items(case.nation, &mut state.nations);
+native!(transported_items_phase, |world, case: NationCase| {
+    settle_transported_items(case.nation, &mut world.resource_mut());
 });
 
 native!(
     [rolling_stock, rolling_stock_insufficient_resources],
-    |state, case: NationCase| { increase_rolling_stock(case.nation, &mut state.nations) }
+    |world, case: NationCase| { increase_rolling_stock(case.nation, &mut world.resource_mut()) }
 );
 
-native!(merchant_marine, |state, case: NationCase| {
-    increase_merchant_marine(case.nation, &mut state.nations)
+native!(merchant_marine, |world, case: NationCase| {
+    increase_merchant_marine(case.nation, &mut world.resource_mut())
 });

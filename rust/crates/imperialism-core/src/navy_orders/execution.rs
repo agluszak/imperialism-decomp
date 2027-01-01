@@ -1241,7 +1241,7 @@ fn give_navy_action_orders(force: Entity, mission: Entity, world: &mut World) {
                  mut diplomacy: ResMut<DiplomacyState>,
                  mut nations: ResMut<Nations>,
                  mut units: Armies,
-                 mut civilian_units: ResMut<CivilianUnits>,
+                 (mut civilians, mut commands): (CivilianPlaces, Commands),
                  mut pending: ResMut<PendingWorkState>| {
                     if let Some(major) = MajorNationId::from_nation(nation)
                         && nations.majors[&major].economy.diplomacy_policy_by_nation[owner]
@@ -1258,7 +1258,8 @@ fn give_navy_action_orders(force: Entity, mission: Entity, world: &mut World) {
                             &mut diplomacy,
                             &mut nations,
                             &mut units,
-                            &mut civilian_units,
+                            &mut civilians,
+                            &mut commands,
                             &mut pending,
                         );
                     }
@@ -1352,21 +1353,28 @@ mod tests {
     use super::*;
     use crate::military::insert_named_ship;
     use crate::military_phase::do_military;
+    use crate::missions::plan_mission;
     use crate::missions::remove_mission;
     use crate::navy_orders::map_action::navy_map_action;
     use crate::navy_orders::naval_battle::{ensure_navy_battle, navy_battle};
     use crate::test_support::entity;
     use crate::test_support::{OPTIONS, add_ship, force, game_state, ship};
+    use crate::test_support::{mission_records, navy_record};
 
     fn join(id: ShipId, into: TaskForceId, world: &mut World) {
         crate::navy::assign_ship(ship(id, world), force(into, world), world);
     }
 
     /// Sends the ship out in a new force where it stands.
-    fn detach_force(game: &mut GameSnapshot, id: ShipId) -> TaskForceId {
-        let (location, nation) = (game.navy[id].location, game.navy[id].nation);
-        game.run(|world| create_task_force(location, nation, ship(id, world), world));
-        game.navy.task_force_of_ship(id).expect("a new force")
+    fn detach_force(world: &mut World, id: ShipId) -> TaskForceId {
+        let (location, nation) = (
+            navy_record(world)[id].location,
+            navy_record(world)[id].nation,
+        );
+        create_task_force(location, nation, ship(id, world), world);
+        navy_record(world)
+            .task_force_of_ship(id)
+            .expect("a new force")
     }
 
     const BUYER: MajorNationId = MajorNationId::new(0);
@@ -1413,17 +1421,15 @@ mod tests {
 
     #[test]
     fn blockade_turns_back_a_departing_convoy_and_cancels_both_deal_entries_once() {
-        let (mut state, ship, _) = convoy(1, BUYER);
+        let (state, ship, _) = convoy(1, BUYER);
         let mut expected = state.rng;
         assert_eq!(expected.next_crt_rand() % 100, 41);
         assert_eq!(expected.next_crt_rand() % 100, 67);
-        assert_eq!(
-            state.run(carry_out_navy_orders_without_tactical_battles),
-            None
-        );
-        assert_eq!(state.rng, expected);
-        let buyer = state.nations.major(BUYER);
-        let seller = state.nations.major(SELLER);
+        let world = &mut state.start();
+        assert_eq!(carry_out_navy_orders_without_tactical_battles(world), None);
+        assert_eq!(*world.resource::<RngState>(), expected);
+        let buyer = world.resource::<Nations>().major(BUYER);
+        let seller = world.resource::<Nations>().major(SELLER);
         assert_eq!((buyer.common.treasury, seller.common.treasury), (1100, 900));
         assert_eq!(buyer.economy.budget_pool_delta, -100);
         assert_eq!(seller.economy.budget_pool_base, -100);
@@ -1435,9 +1441,9 @@ mod tests {
             let line = nation.economy.deal_book[GOODS][0];
             assert_eq!((line.amount, line.unit_price), (0, status));
         }
-        assert_eq!(state.navy[ship].experience, 12);
-        assert_eq!(state.battle_reports.len(), 1);
-        let report = &state.battle_reports[0];
+        assert_eq!(navy_record(world)[ship].experience, 12);
+        assert_eq!(world.resource::<BattleReports>().len(), 1);
+        let report = &world.resource::<BattleReports>()[0];
         assert_eq!(
             report.kind,
             BattleReportKind::MerchantInterception(OceanZoneId::new(0))
@@ -1457,10 +1463,11 @@ mod tests {
             for _ in 0..4 {
                 expected.next_crt_rand();
             }
-            state.run(carry_out_navy_orders_without_tactical_battles);
-            assert_eq!(state.rng, expected);
-            let buyer = state.nations.major(BUYER);
-            let raider = state.nations.major(RAIDER);
+            let world = &mut state.start();
+            carry_out_navy_orders_without_tactical_battles(world);
+            assert_eq!(*world.resource::<RngState>(), expected);
+            let buyer = world.resource::<Nations>().major(BUYER);
+            let raider = world.resource::<Nations>().major(RAIDER);
             assert_eq!(buyer.city.ship_order_count_by_type[ShipType::Trader], 0);
             assert_eq!(
                 raider.city.ship_order_count_by_type[ShipType::Trader],
@@ -1476,8 +1483,8 @@ mod tests {
             );
             assert_eq!(buyer.common.treasury, 1000);
             assert_eq!(buyer.economy.deal_book[GOODS][0].unit_price, -123_456);
-            assert_eq!(state.navy[ship].experience, 48);
-            let report = &state.battle_reports[0];
+            assert_eq!(navy_record(world)[ship].experience, 48);
+            let report = &world.resource::<BattleReports>()[0];
             let details = &report.sides[BattleReportSideSlot::Right].children;
             assert_eq!(details.len(), if captured { 4 } else { 3 });
             assert_eq!(details[0].detail_identity, BATTLE_REPORT_RUPT_IDENTITY);
@@ -1503,15 +1510,16 @@ mod tests {
         for _ in 0..3 {
             expected.next_crt_rand();
         }
-        state.run(carry_out_navy_orders_without_tactical_battles);
-        assert_eq!(state.rng, expected);
-        assert!(!state.navy.task_forces().any(|(id, _)| id == escort));
+        let world = &mut state.start();
+        carry_out_navy_orders_without_tactical_battles(world);
+        assert_eq!(*world.resource::<RngState>(), expected);
+        assert!(!navy_record(world).task_forces().any(|(id, _)| id == escort));
         assert_eq!(
-            state.nations.major(BUYER).economy.deal_book[GOODS][0].amount,
+            world.resource::<Nations>().major(BUYER).economy.deal_book[GOODS][0].amount,
             4
         );
-        assert_eq!(state.battle_reports.len(), 1);
-        let report = &state.battle_reports[0];
+        assert_eq!(world.resource::<BattleReports>().len(), 1);
+        let report = &world.resource::<BattleReports>()[0];
         assert_eq!(
             report.kind,
             BattleReportKind::SeaBattle(OceanZoneId::new(0))
@@ -1535,13 +1543,11 @@ mod tests {
             // Escort and contact, then two tier and four damage rolls per volley.
             expected.next_crt_rand();
         }
-        assert_eq!(
-            state.run(carry_out_navy_orders_without_tactical_battles),
-            None
-        );
-        assert_eq!(state.rng, expected);
-        assert_eq!(state.navy[raider].strength, 158);
-        let [report] = &state.battle_reports[..] else {
+        let world = &mut state.start();
+        assert_eq!(carry_out_navy_orders_without_tactical_battles(world), None);
+        assert_eq!(*world.resource::<RngState>(), expected);
+        assert_eq!(navy_record(world)[raider].strength, 158);
+        let [report] = &world.resource::<BattleReports>()[..] else {
             panic!("expected only the escort battle")
         };
         assert_eq!(
@@ -1553,9 +1559,9 @@ mod tests {
             report.sides[BattleReportSideSlot::Right].task_force_order,
             Some(TaskForceOrder::Escort)
         );
-        assert!(!state.navy.ships().any(|(id, _)| id == guard));
+        assert!(!navy_record(world).ships().any(|(id, _)| id == guard));
         for nation in [BUYER, SELLER] {
-            let party = state.nations.major(nation);
+            let party = world.resource::<Nations>().major(nation);
             assert_eq!(party.economy.deal_book[GOODS][0].amount, 4);
             assert_eq!(party.common.treasury, 1000);
         }
@@ -1586,24 +1592,26 @@ mod tests {
                 },
             )
         });
-        state.run(prepare_to_carry_out_navy_orders);
-        state.navy[raider].defeated = true;
-        state
-            .nations
+        let world = &mut state.start();
+        prepare_to_carry_out_navy_orders(world);
+        let raider = force(raider, world);
+        world.entity_mut(raider).insert(Defeated(true));
+        world
+            .resource_mut::<Nations>()
             .major_mut(BUYER)
             .economy
             .capacities
             .trade_offer = 8;
-        let escort = state.navy.task_force_of_ship(frigate).unwrap();
-        let mut expected = state.rng;
+        let escort = navy_record(world).task_force_of_ship(frigate).unwrap();
+        let mut expected = *world.resource::<RngState>();
         // The second pass rolls 69, 24, 78, 58 at a 50% chance.
         for _ in 0..8 {
             expected.next_crt_rand();
         }
-        state.run(resolve_naval_interactions);
-        assert_eq!(state.rng, expected);
+        resolve_naval_interactions(world);
+        assert_eq!(*world.resource::<RngState>(), expected);
         assert_eq!(
-            state.navy[escort].ships().collect::<Vec<_>>(),
+            navy_record(world)[escort].ships().collect::<Vec<_>>(),
             [
                 (line, false),
                 (ironclad, true),
@@ -1619,12 +1627,13 @@ mod tests {
         state.diplomacy.relationship_turns[RAIDER.nation()][BUYER.nation()] =
             Some(state.turn.economic_turn as i16);
         let before = state.rng;
-        state.run(carry_out_navy_orders_without_tactical_battles);
-        assert_eq!(state.rng, before);
-        assert!(state.battle_reports.is_empty());
-        state.turn.economic_turn += 1;
-        state.run(carry_out_navy_orders_without_tactical_battles);
-        assert_eq!(state.battle_reports.len(), 1);
+        let world = &mut state.start();
+        carry_out_navy_orders_without_tactical_battles(world);
+        assert_eq!(*world.resource::<RngState>(), before);
+        assert!(world.resource::<BattleReports>().is_empty());
+        world.resource_mut::<TurnState>().economic_turn += 1;
+        carry_out_navy_orders_without_tactical_battles(world);
+        assert_eq!(world.resource::<BattleReports>().len(), 1);
     }
 
     #[test]
@@ -1642,14 +1651,17 @@ mod tests {
         }
         state.turn.active_nation = NationId::new(3);
         let nation = state.turn.active_nation;
-        state
-            .run(|world| insert_named_ship(frigate(nation, sea, NavalAggression::Cautious), world));
+        let world = &mut state.start();
+        insert_named_ship(frigate(nation, sea, NavalAggression::Cautious), world);
         let foreign = frigate(NationId::new(2), sea, NavalAggression::Cautious);
-        state.run(|world| insert_named_ship(foreign.clone(), world));
-        state.run(|world| insert_named_ship(foreign, world));
-        assert_eq!(state.map[center].action, TileAction::try_from_retail(10));
-        assert_eq!(state.map[nearby].action, None);
-        state.access(
+        insert_named_ship(foreign.clone(), world);
+        insert_named_ship(foreign, world);
+        assert_eq!(
+            world.resource::<MapMgr>()[center].action,
+            TileAction::try_from_retail(10)
+        );
+        assert_eq!(world.resource::<MapMgr>()[nearby].action, None);
+        world.access(
             |turn: Res<TurnState>,
              mut map: ResMut<MapMgr>,
              provinces: Res<ProvinceEntities>,
@@ -1660,7 +1672,10 @@ mod tests {
                 update_naval_occupants(&turn, &mut map, &provinces, &owners, &ocean, &ships, &loose)
             },
         );
-        assert_eq!(state.map[center].action, TileAction::try_from_retail(9));
+        assert_eq!(
+            world.resource::<MapMgr>()[center].action,
+            TileAction::try_from_retail(9)
+        );
     }
 
     #[test]
@@ -1686,10 +1701,14 @@ mod tests {
         let foreign = NationId::new(2);
         encounter_force(&mut state, foreign, sea, TaskForceOrder::Blockade);
 
-        state.run(finish_carry_out_navy_orders);
-        assert_eq!(state.map[center].action, TileAction::try_from_retail(5));
+        let world = &mut state.start();
+        finish_carry_out_navy_orders(world);
         assert_eq!(
-            state.read(
+            world.resource::<MapMgr>()[center].action,
+            TileAction::try_from_retail(5)
+        );
+        assert_eq!(
+            world.access(
                 |turn: Res<TurnState>,
                  map: Res<MapMgr>,
                  provinces: Res<ProvinceEntities>,
@@ -1705,12 +1724,18 @@ mod tests {
             NavyMapAction::Intelligence(foreign)
         );
 
-        state.run(|world| remove_ship_completely(crate::test_support::ship(ship, world), world));
-        state.run(finish_carry_out_navy_orders);
-        assert_eq!(state.map[center].action, None);
-        assert_eq!(state.map[nearby].action, None);
-        assert_eq!(state.map[invasion].action, TileAction::try_from_retail(10));
-        assert_eq!(state.map[invasion].invasion_force_index, Some(0));
+        remove_ship_completely(crate::test_support::ship(ship, world), world);
+        finish_carry_out_navy_orders(world);
+        assert_eq!(world.resource::<MapMgr>()[center].action, None);
+        assert_eq!(world.resource::<MapMgr>()[nearby].action, None);
+        assert_eq!(
+            world.resource::<MapMgr>()[invasion].action,
+            TileAction::try_from_retail(10)
+        );
+        assert_eq!(
+            world.resource::<MapMgr>()[invasion].invasion_force_index,
+            Some(0)
+        );
     }
 
     #[test]
@@ -1743,10 +1768,12 @@ mod tests {
             );
         }
 
-        state.run(prepare_to_carry_out_navy_orders);
+        let world = &mut state.start();
+        prepare_to_carry_out_navy_orders(world);
 
-        assert_eq!(state.navy.task_forces().len(), 2);
-        let mut forces = state.navy.task_forces().rev();
+        assert_eq!(navy_record(world).task_forces().len(), 2);
+        let navy = navy_record(world);
+        let mut forces = navy.task_forces().rev();
         let (_, escort) = forces.next().expect("escort force");
         let (_, repair) = forces.next().expect("repair force");
         assert_eq!(escort.order, TaskForceOrder::Escort);
@@ -1754,11 +1781,11 @@ mod tests {
         assert_eq!(repair.order, TaskForceOrder::Repair);
         assert_eq!(repair.ship_ids().next(), Some(ShipId::new(0)));
         assert_eq!(
-            state.navy.task_force_of_ship(ShipId::new(0)),
+            navy_record(world).task_force_of_ship(ShipId::new(0)),
             Some(TaskForceId::new(1))
         );
         assert_eq!(
-            state.navy.task_force_of_ship(ShipId::new(1)),
+            navy_record(world).task_force_of_ship(ShipId::new(1)),
             Some(TaskForceId::new(2))
         );
     }
@@ -1770,15 +1797,16 @@ mod tests {
         let zone = OceanZoneId::new(0);
         let (ship, old) = encounter_force(&mut state, nation, zone, TaskForceOrder::Patrol);
         let (companion, _) = encounter_force(&mut state, nation, zone, TaskForceOrder::Escort);
-        state.run(|world| join(companion, old, world));
-        let new = detach_force(&mut state, ship);
-        assert_eq!(state.navy.task_force_of_ship(ship), Some(new));
-        assert_eq!(state.navy[old].flagship, Some(companion));
-        state.run(|world| remove_ship_completely(crate::test_support::ship(ship, world), world));
-        assert!(state.navy.task_force_of_ship(ship).is_none());
-        assert_eq!(state.navy[new].flagship, None);
-        state.run(|world| join(companion, new, world));
-        assert_eq!(state.navy[new].flagship, Some(companion));
+        let world = &mut state.start();
+        join(companion, old, world);
+        let new = detach_force(world, ship);
+        assert_eq!(navy_record(world).task_force_of_ship(ship), Some(new));
+        assert_eq!(navy_record(world)[old].flagship, Some(companion));
+        remove_ship_completely(crate::test_support::ship(ship, world), world);
+        assert!(navy_record(world).task_force_of_ship(ship).is_none());
+        assert_eq!(navy_record(world)[new].flagship, None);
+        join(companion, new, world);
+        assert_eq!(navy_record(world)[new].flagship, Some(companion));
     }
 
     #[test]
@@ -1819,12 +1847,20 @@ mod tests {
             },
         );
 
-        state.run(|world| free_task_force(force(removed, world), world));
+        let world = &mut state.start();
+        free_task_force(force(removed, world), world);
 
-        assert!(state.navy.task_forces().any(|(id, _)| id == survivor));
-        assert_eq!(state.navy.task_force_of_ship(survivor_ship), Some(survivor));
+        assert!(
+            navy_record(world)
+                .task_forces()
+                .any(|(id, _)| id == survivor)
+        );
         assert_eq!(
-            state.missions[&mission]
+            navy_record(world).task_force_of_ship(survivor_ship),
+            Some(survivor)
+        );
+        assert_eq!(
+            mission_records(world)[&mission]
                 .data
                 .navy()
                 .expect("navy mission")
@@ -1832,19 +1868,32 @@ mod tests {
             Some(survivor)
         );
 
-        let ship = state.object_ids.ship();
-        state.navy.insert_ship(
+        let ship = world.resource_mut::<ObjectIdAllocator>().ship();
+        crate::navy::insert_ship(
             ship,
             frigate(nation, OceanZoneId::new(2), NavalAggression::Balanced),
+            world,
         );
-        let replacement = detach_force(&mut state, ship);
+        let replacement = detach_force(world, ship);
         assert_ne!(replacement, removed);
 
-        state.run(|world| remove_mission(entity(mission, world), world));
-        assert!(state.navy.ships().any(|(id, _)| id == survivor_ship));
-        assert_eq!(state.navy.task_force_of_ship(survivor_ship), None);
-        assert!(!state.navy.task_forces().any(|(id, _)| id == survivor));
-        assert!(state.navy.task_forces().any(|(id, _)| id == replacement));
+        remove_mission(entity(mission, world), world);
+        assert!(
+            navy_record(world)
+                .ships()
+                .any(|(id, _)| id == survivor_ship)
+        );
+        assert_eq!(navy_record(world).task_force_of_ship(survivor_ship), None);
+        assert!(
+            !navy_record(world)
+                .task_forces()
+                .any(|(id, _)| id == survivor)
+        );
+        assert!(
+            navy_record(world)
+                .task_forces()
+                .any(|(id, _)| id == replacement)
+        );
     }
 
     #[test]
@@ -1858,12 +1907,11 @@ mod tests {
         let [(_, second_attacker), (_, second_defender)] =
             opposing_forces(&mut state, attacker, defender, OceanZoneId::new(1));
 
-        let first = state.run(carry_out_navy_orders).expect("first encounter");
+        let world = &mut state.start();
+        let first = carry_out_navy_orders(world).expect("first encounter");
         assert_eq!(first.battle.attacker, first_attacker);
         assert_eq!(first.battle.defender, first_defender);
-        let second = state
-            .run(|world| resume_navy_orders(first, world))
-            .expect("second encounter");
+        let second = resume_navy_orders(first, world).expect("second encounter");
         assert_eq!(second.battle.attacker, second_attacker);
         assert_eq!(second.battle.defender, second_defender);
     }
@@ -1879,17 +1927,19 @@ mod tests {
             (attacker_ship, attacker_force),
             (defender_ship, defender_force),
         ] = opposing_forces(&mut state, attacker, defender, OceanZoneId::new(0));
-        let continuation = state.run(carry_out_navy_orders).expect("player encounter");
+        let world = &mut state.start();
+        let continuation = carry_out_navy_orders(world).expect("player encounter");
         assert_eq!(continuation.battle.attacker, attacker_force);
         assert_eq!(continuation.battle.defender, defender_force);
-        state.continuation = crate::turn_flow::TurnContinuation::NavalBattle(continuation);
+        *world.resource_mut::<TurnContinuation>() =
+            crate::turn_flow::TurnContinuation::NavalBattle(continuation);
 
-        let mut expected_rng = state.rng;
+        let mut expected_rng = *world.resource::<RngState>();
         expected_rng.next_crt_rand();
         expected_rng.next_crt_rand();
         let rotation = (expected_rng.next_crt_rand() % 6) as usize;
-        state.run(|world| ensure_navy_battle(OPTIONS, world));
-        let battle = navy_battle(&state.continuation).unwrap();
+        ensure_navy_battle(OPTIONS, world);
+        let battle = navy_battle(world.resource()).unwrap();
         assert_eq!(
             battle.units().map(|unit| unit.ship).collect::<Vec<_>>(),
             vec![attacker_ship, defender_ship]
@@ -1915,19 +1965,21 @@ mod tests {
                 cost
             );
         }
-        assert_eq!(state.rng, expected_rng);
-        state.run(|world| ensure_navy_battle(OPTIONS, world));
+        assert_eq!(*world.resource::<RngState>(), expected_rng);
+        ensure_navy_battle(OPTIONS, world);
         assert_eq!(
-            state.rng, expected_rng,
+            *world.resource::<RngState>(),
+            expected_rng,
             "idempotent initialization consumes no RNG"
         );
 
-        let encoded = serde_json::to_vec(&state).expect("serialize navy battle");
+        let encoded =
+            serde_json::to_vec(&GameSnapshot::capture(world)).expect("serialize navy battle");
         let restored: GameSnapshot =
             serde_json::from_slice(&encoded).expect("deserialize navy battle");
         assert_eq!(
             navy_battle(&restored.continuation),
-            navy_battle(&state.continuation)
+            navy_battle(world.resource())
         );
     }
 
@@ -1941,25 +1993,25 @@ mod tests {
         let [(_, expected_attacker), (_, expected_defender)] =
             opposing_forces(&mut state, attacker, defender, OceanZoneId::new(1));
 
-        let first = state.run(carry_out_navy_orders).expect("first encounter");
+        let world = &mut state.start();
+        let first = carry_out_navy_orders(world).expect("first encounter");
         let encoded = serde_json::to_string(&first).expect("serialize continuation");
         let first: NavyOrdersContinuation =
             serde_json::from_str(&encoded).expect("deserialize continuation");
 
-        let loose_ship = state.object_ids.ship();
-        state.navy.insert_ship(
+        let loose_ship = world.resource_mut::<ObjectIdAllocator>().ship();
+        crate::navy::insert_ship(
             loose_ship,
             frigate(attacker, OceanZoneId::new(9), NavalAggression::Balanced),
+            world,
         );
-        let inserted = detach_force(&mut state, loose_ship);
+        let inserted = detach_force(world, loose_ship);
         assert_eq!(
-            state.navy.task_forces().last().map(|(id, _)| id),
+            navy_record(world).task_forces().last().map(|(id, _)| id),
             Some(inserted)
         );
 
-        let second = state
-            .run(|world| resume_navy_orders(first, world))
-            .expect("second encounter");
+        let second = resume_navy_orders(first, world).expect("second encounter");
         assert_eq!(second.battle.attacker, expected_attacker);
         assert_eq!(second.battle.defender, expected_defender);
     }
@@ -1971,7 +2023,8 @@ mod tests {
         let defender = NationId::new(1);
         state.diplomacy.relationships[defender][attacker] = DiplomaticRelationship::War;
         opposing_forces(&mut state, attacker, defender, OceanZoneId::new(0));
-        let continuation = state.run(carry_out_navy_orders).expect("encounter");
+        let world = &mut state.start();
+        let continuation = carry_out_navy_orders(world).expect("encounter");
         let mut value = serde_json::to_value(continuation).expect("serialize continuation");
         value["pass"] = serde_json::Value::String("invalid".into());
         assert!(serde_json::from_value::<NavyOrdersContinuation>(value).is_err());
@@ -1988,31 +2041,24 @@ mod tests {
             TaskForceOrder::Patrol,
         );
         let mut ships = vec![first_ship];
+        let world = &mut state.start();
         for _ in 0..3 {
-            let ship = state.object_ids.ship();
-            state.navy.insert_ship(
+            let ship = world.resource_mut::<ObjectIdAllocator>().ship();
+            crate::navy::insert_ship(
                 ship,
                 frigate(nation, OceanZoneId::new(0), NavalAggression::Balanced),
+                world,
             );
-            state.run(|world| join(ship, force, world));
+            join(ship, force, world);
             ships.push(ship);
         }
-        for &ship in &ships {
-            state
-                .navy
-                .insert_admiral(
-                    state.object_ids.admiral(),
-                    AdmiralRecord {
-                        nation,
-                        name: String::new(),
-                        experience: 0,
-                        ship: Some(ship),
-                    },
-                )
-                .unwrap();
+        for &id in &ships {
+            let ship = ship(id, world);
+            let admiral = world.resource_mut::<ObjectIdAllocator>().admiral();
+            crate::navy::hire_admiral(admiral, nation, String::new(), Some(ship), world);
         }
-        let mission = state.object_ids.mission();
-        state.missions.insert(
+        let mission = world.resource_mut::<ObjectIdAllocator>().mission();
+        plan_mission(
             mission,
             MissionRecord {
                 nation,
@@ -2031,31 +2077,38 @@ mod tests {
                 held: false,
                 marker: 0,
             },
+            world,
         );
-        state.navy[ships[1]].strength = 0;
-        state.navy[ships[3]].strength = 0;
+        for id in [ships[1], ships[3]] {
+            let ship = ship(id, world);
+            world.entity_mut(ship).insert(Strength(0));
+        }
 
-        state.run(|world| prune_sunk_force_ships(crate::test_support::force(force, world), world));
+        prune_sunk_force_ships(crate::test_support::force(force, world), world);
 
         assert_eq!(
-            state.navy.ships().map(|(id, _)| id).collect::<Vec<_>>(),
+            navy_record(world)
+                .ships()
+                .map(|(id, _)| id)
+                .collect::<Vec<_>>(),
             vec![ships[0], ships[2]]
         );
-        let survivors = &state.navy[force];
+        let navy = navy_record(world);
+        let survivors = &navy[force];
         assert_eq!(
             survivors.ships().collect::<Vec<_>>(),
             [(ships[2], true), (ships[0], true)]
         );
         assert_eq!(survivors.flagship, Some(ships[2]));
         assert_eq!(
-            state
-                .navy
+            navy_record(world)
                 .admirals()
                 .map(|(_, admiral)| admiral.ship)
                 .collect::<Vec<_>>(),
             [Some(ships[0]), None, Some(ships[2]), None]
         );
-        let navy = state.missions[&mission].data.navy().expect("navy mission");
+        let missions = mission_records(world);
+        let navy = missions[&mission].data.navy().expect("navy mission");
         assert_eq!(navy.selected_ship, Some(ships[2]));
         assert_eq!(
             navy.ships.keys().copied().collect::<Vec<_>>(),
@@ -2096,16 +2149,17 @@ mod tests {
                     )
                     .unwrap();
             }
-            assert_eq!(state.run(do_military), None);
-            assert_eq!(state.battle_reports[0].participant, winner);
-            assert_eq!(state.rng.crt_rand.state(), rng);
+            let world = &mut state.start();
+            assert_eq!(do_military(world), None);
+            assert_eq!(world.resource::<BattleReports>()[0].participant, winner);
+            assert_eq!(world.resource::<RngState>().crt_rand.state(), rng);
             for (index, (ship, force)) in forces.into_iter().enumerate() {
                 let won = Some([Left, Right][index]) == winner;
-                assert_eq!(state.navy[force].defeated, winner.is_some() && !won);
-                assert_eq!(state.navy[ship].strength, 100);
-                assert_eq!(state.navy[ship].experience, if won { 3 } else { 0 });
-                let admiral = state
-                    .navy
+                assert_eq!(navy_record(world)[force].defeated, winner.is_some() && !won);
+                assert_eq!(navy_record(world)[ship].strength, 100);
+                assert_eq!(navy_record(world)[ship].experience, if won { 3 } else { 0 });
+                let navy = navy_record(world);
+                let admiral = navy
                     .admirals()
                     .find(|(_, admiral)| admiral.ship == Some(ship));
                 assert_eq!(
@@ -2130,15 +2184,16 @@ mod tests {
             state.navy[ship].strength = 1;
             state.navy[force].aggression = NavalAggression::Aggressive;
         }
-        state.run(|world| {
+        let world = &mut state.start();
+        {
             let [left, right] = forces.map(|(_, id)| force(id, world));
             resolve_strategic_naval_battle(left, right, world)
-        });
-        let report = &state.battle_reports[0];
+        };
+        let report = &world.resource::<BattleReports>()[0];
         assert_eq!(report.participant, None);
         for ((ship, force), side) in forces.into_iter().zip(report.sides.values()) {
-            assert!(!state.navy.ships().any(|(id, _)| id == ship));
-            assert!(state.navy[force].defeated);
+            assert!(!navy_record(world).ships().any(|(id, _)| id == ship));
+            assert!(navy_record(world)[force].defeated);
             assert_eq!(side.children[0].stock_or_required, 0);
         }
     }
@@ -2152,8 +2207,9 @@ mod tests {
         opposing_forces(&mut state, left, right, OceanZoneId::new(0));
         let rng_before = state.rng;
 
-        assert_eq!(state.run(carry_out_navy_orders), None);
-        assert_ne!(state.rng, rng_before);
+        let world = &mut state.start();
+        assert_eq!(carry_out_navy_orders(world), None);
+        assert_ne!(*world.resource::<RngState>(), rng_before);
     }
 
     #[test]
@@ -2166,9 +2222,10 @@ mod tests {
         opposing_forces(&mut state, active, enemy, OceanZoneId::new(0));
         let rng_before = state.rng;
 
-        assert_eq!(state.run(do_military), None);
-        assert_ne!(state.rng, rng_before);
-        assert!(navy_battle(&state.continuation).is_none());
+        let world = &mut state.start();
+        assert_eq!(do_military(world), None);
+        assert_ne!(*world.resource::<RngState>(), rng_before);
+        assert!(navy_battle(world.resource()).is_none());
     }
 
     #[test]
@@ -2207,31 +2264,36 @@ mod tests {
                 marker: 0,
             },
         );
-        state.run(|world| give_navy_mission_orders(entity(mission, world), world));
-        let force = state
-            .navy
+        let world = &mut state.start();
+        give_navy_mission_orders(entity(mission, world), world);
+        let force = navy_record(world)
             .task_force_of_ship(ShipId::new(0))
             .expect("assigned ship has a task force");
-        assert_eq!(state.navy[force].order, TaskForceOrder::Sail);
-        let _ = state.run(carry_out_navy_orders);
-        assert_eq!(state.navy[ShipId::new(0)].location, OceanZoneId::new(3));
+        assert_eq!(navy_record(world)[force].order, TaskForceOrder::Sail);
+        let _ = carry_out_navy_orders(world);
+        assert_eq!(
+            navy_record(world)[ShipId::new(0)].location,
+            OceanZoneId::new(3)
+        );
         assert!(
-            state.navy.task_forces().len() == 0,
+            navy_record(world).task_forces().len() == 0,
             "sail orders are stragglers after CarryOutOrders"
         );
 
-        state.run(|world| give_navy_mission_orders(entity(mission, world), world));
-        let _ = state.run(carry_out_navy_orders);
-        assert_eq!(state.navy[ShipId::new(0)].location, OceanZoneId::new(4));
-        state.run(|world| give_navy_mission_orders(entity(mission, world), world));
-        let patrol = state.missions[&mission]
+        give_navy_mission_orders(entity(mission, world), world);
+        let _ = carry_out_navy_orders(world);
+        assert_eq!(
+            navy_record(world)[ShipId::new(0)].location,
+            OceanZoneId::new(4)
+        );
+        give_navy_mission_orders(entity(mission, world), world);
+        let patrol = mission_records(world)[&mission]
             .data
             .navy()
             .unwrap()
             .task_force
             .unwrap();
-        let forces: Vec<_> = state
-            .navy
+        let forces: Vec<_> = navy_record(world)
             .task_forces()
             .filter_map(|(id, force)| force.ship_selected(ShipId::new(0)).is_some().then_some(id))
             .collect();

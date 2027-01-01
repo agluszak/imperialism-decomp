@@ -122,6 +122,7 @@ pub fn generate_game_score(
 #[cfg(test)]
 mod tests {
     use crate::FightingUnits;
+    use crate::WorldAccess;
     use crate::game_score::generate_game_score;
     use crate::{
         DiplomacyState, FightingShips, MajorNationId, Nations, TurnState, test_support::game_state,
@@ -136,17 +137,19 @@ mod tests {
         nation.economy.capacities.trade_offer = 15;
         nation.economy.capacities.available_merchant = 3;
         assert_ne!(nation.city.merchant_capacity(), 15);
+        let world = &mut game.start();
         assert_eq!(
-            game.read(
-                |turn: Res<TurnState>,
-                 diplomacy: Res<DiplomacyState>,
-                 nations: Res<Nations>,
-                 units: FightingUnits,
-                 navy: FightingShips| generate_game_score(
-                    player, &turn, &diplomacy, &nations, &units, &navy
+            world
+                .access(
+                    |turn: Res<TurnState>,
+                     diplomacy: Res<DiplomacyState>,
+                     nations: Res<Nations>,
+                     units: FightingUnits,
+                     navy: FightingShips| generate_game_score(
+                        player, &turn, &diplomacy, &nations, &units, &navy
+                    )
                 )
-            )
-            .merchant_marine,
+                .merchant_marine,
             15
         );
     }

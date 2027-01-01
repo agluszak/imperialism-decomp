@@ -15,7 +15,7 @@ use crate::diplomacy_phase::war::{apply_war_join_decision, continue_war_reaction
 use crate::military_phase::nation_is_eligible_for_optional_phase;
 use crate::news::add_treaty_event;
 use crate::turn_flow::request_diplomacy_music;
-use bevy_ecs::prelude::Query;
+use bevy_ecs::prelude::*;
 pub use council::StatusMetric;
 pub(crate) mod offers;
 pub(crate) mod planner;
@@ -76,27 +76,16 @@ pub fn do_diplomacy(
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
     units: &mut Armies,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    commands: &mut Commands,
     navy: &FightingShips,
     landings: &Landings,
     pending: &mut PendingWorkState,
     continuation: &mut TurnContinuation,
 ) {
     apply_diplomacy_inter_nation_states(
-        turn,
-        map,
-        provinces,
-        owners,
-        ocean,
-        rng,
-        market,
-        technology,
-        diplomacy,
-        nations,
-        units,
-        civilian_units,
-        navy,
-        pending,
+        turn, map, provinces, owners, ocean, rng, market, technology, diplomacy, nations, units,
+        civilians, commands, navy, pending,
     );
     // The standalone diplomacy map opens once, before the first reply.
     if MajorNationId::all().any(|nation| {
@@ -107,23 +96,8 @@ pub fn do_diplomacy(
         request_diplomacy_music(turn, rng);
     }
     *continuation = reply_to_diplomacy_offers_from(
-        0,
-        0,
-        turn,
-        map,
-        provinces,
-        owners,
-        forts,
-        ocean,
-        rng,
-        technology,
-        diplomacy,
-        nations,
-        units,
-        civilian_units,
-        navy,
-        landings,
-        pending,
+        0, 0, turn, map, provinces, owners, forts, ocean, rng, technology, diplomacy, nations,
+        units, civilians, commands, navy, landings, pending,
     );
 }
 
@@ -161,7 +135,8 @@ pub(crate) fn resolve_diplomacy_prompt(
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
     units: &mut Armies,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    commands: &mut Commands,
     navy: &FightingShips,
     landings: &Landings,
     pending: &mut PendingWorkState,
@@ -171,18 +146,8 @@ pub(crate) fn resolve_diplomacy_prompt(
         TurnContinuation::DiplomacyOffer { nation, index } => {
             let proposal = pending.nations[nation].proposals[index];
             apply_offer_decision(
-                nation,
-                proposal,
-                accept,
-                turn,
-                map,
-                ocean,
-                rng,
-                diplomacy,
-                nations,
-                units,
-                civilian_units,
-                pending,
+                nation, proposal, accept, turn, map, ocean, rng, diplomacy, nations, units,
+                civilians, commands, pending,
             );
             reply_to_diplomacy_offers_from(
                 nation.get(),
@@ -198,7 +163,8 @@ pub(crate) fn resolve_diplomacy_prompt(
                 diplomacy,
                 nations,
                 units,
-                civilian_units,
+                civilians,
+                commands,
                 navy,
                 landings,
                 pending,
@@ -206,17 +172,8 @@ pub(crate) fn resolve_diplomacy_prompt(
         }
         TurnContinuation::DiplomacyWarJoin(prompt) => {
             apply_war_join_decision(
-                prompt,
-                accept,
-                turn,
-                map,
-                ocean,
-                rng,
-                diplomacy,
-                nations,
-                units,
-                civilian_units,
-                pending,
+                prompt, accept, turn, map, ocean, rng, diplomacy, nations, units, civilians,
+                commands, pending,
             );
             continue_war_reactions(
                 prompt.source,
@@ -232,7 +189,8 @@ pub(crate) fn resolve_diplomacy_prompt(
                 diplomacy,
                 nations,
                 units,
-                civilian_units,
+                civilians,
+                commands,
                 navy,
                 pending,
             )
@@ -253,7 +211,8 @@ fn apply_diplomacy_inter_nation_states(
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
     units: &mut Armies,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    commands: &mut Commands,
     navy: &FightingShips,
     pending: &mut PendingWorkState,
 ) {
@@ -263,21 +222,8 @@ fn apply_diplomacy_inter_nation_states(
         }
         if is_auto(nation, nations) {
             set_ai_diplomacy_policies(
-                nation,
-                turn,
-                map,
-                provinces,
-                owners,
-                ocean,
-                rng,
-                market,
-                technology,
-                diplomacy,
-                nations,
-                units,
-                civilian_units,
-                navy,
-                pending,
+                nation, turn, map, provinces, owners, ocean, rng, market, technology, diplomacy,
+                nations, units, civilians, commands, navy, pending,
             );
         }
     }
@@ -304,7 +250,8 @@ fn apply_diplomacy_inter_nation_states(
                         diplomacy,
                         nations,
                         units,
-                        civilian_units,
+                        civilians,
+                        commands,
                         pending,
                     );
                 }
@@ -356,7 +303,8 @@ fn apply_diplomacy_inter_nation_states(
                             diplomacy,
                             nations,
                             units,
-                            civilian_units,
+                            civilians,
+                            commands,
                             pending,
                         );
                     }
@@ -372,7 +320,8 @@ fn apply_diplomacy_inter_nation_states(
                     diplomacy,
                     nations,
                     units,
-                    civilian_units,
+                    civilians,
+                    commands,
                     pending,
                 ),
             }
@@ -610,7 +559,8 @@ pub(crate) fn select_priority_nations_for_minor_relations(
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
     units: &mut Armies,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    commands: &mut Commands,
     pending: &mut PendingWorkState,
 ) {
     for nation in MajorNationId::all() {
@@ -715,7 +665,8 @@ pub(crate) fn select_priority_nations_for_minor_relations(
                     diplomacy,
                     nations,
                     units,
-                    civilian_units,
+                    civilians,
+                    commands,
                     pending,
                 );
             }
@@ -742,7 +693,8 @@ pub(crate) fn select_priority_nations_for_minor_relations(
                     diplomacy,
                     nations,
                     units,
-                    civilian_units,
+                    civilians,
+                    commands,
                     pending,
                 );
             }

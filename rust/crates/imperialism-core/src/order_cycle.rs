@@ -7,6 +7,7 @@ use crate::army_orders::{
 use crate::civilian_work::{
     activate_civilian_selection, reset_civilian_cycle, take_civilian_completion,
 };
+use crate::civilians::tile_of;
 use crate::components::Owner;
 use crate::diplomacy::remember_overlay_anchors;
 use crate::military_phase::nation_is_eligible_for_optional_phase;
@@ -14,9 +15,9 @@ use crate::navy_orders::map_action::focus_navy_zone;
 use crate::navy_orders::player::next_navy_order_zone;
 use crate::navy_orders::roster::free_task_force;
 use crate::{
-    CivilianCompletion, CivilianUnitId, CivilianUnitState, CivilianUnits, CivilianWorkOrder,
-    FleetRoster, LooseShips, MapMgr, NationId, Nations, NavyFocus, Ocean, OceanZoneId,
-    ProvinceEntities, ProvinceId, ProvinceOwners, SeaZone, TaskForceId, TaskForceOrder, TileId,
+    CivilianCompletion, CivilianPlaces, CivilianWorkOrder, CurrentWork, FinishedWork, FleetRoster,
+    LooseShips, MapMgr, NationId, Nations, NavyFocus, Ocean, OceanZoneId, ProvinceEntities,
+    ProvinceId, ProvinceOwners, SeaZone, StandingCivilians, TaskForceId, TaskForceOrder, TileId,
     TurnState, WorldAccess,
 };
 use bevy_ecs::prelude::*;
@@ -27,7 +28,7 @@ use bevy_ecs::prelude::*;
 pub enum StrategicSelection {
     #[default]
     None,
-    Civilian(Option<CivilianUnitId>),
+    Civilian(Option<Entity>),
     Army(ProvinceId),
     Navy(Option<NavyFocus>),
 }
@@ -36,7 +37,7 @@ pub enum StrategicSelection {
 pub type StrategicCycle = (StrategicSelection, Option<CivilianCompletion>);
 
 impl StrategicSelection {
-    pub fn civilian(self) -> Option<CivilianUnitId> {
+    pub fn civilian(self) -> Option<Entity> {
         match self {
             Self::Civilian(unit) => unit,
             _ => None,
@@ -124,13 +125,7 @@ pub(crate) fn cycle_strategic_selection(
     }
 
     let from_civilians = matches!(from, Civilian(_));
-    if from_civilians
-        && let Some(next) = world.access(
-            |turn: Res<TurnState>, mut civilian_units: ResMut<CivilianUnits>| {
-                cycle_idle_civilian(&turn, &mut civilian_units)
-            },
-        )
-    {
+    if from_civilians && let Some(next) = cycle_idle_civilian(world) {
         return next;
     }
     if matches!(from, Civilian(_) | Army(_))
@@ -160,14 +155,10 @@ pub(crate) fn cycle_strategic_selection(
         }
     }
 
-    world.access(|mut civilian_units: ResMut<CivilianUnits>| {
-        reset_civilian_cycle(nation, &mut civilian_units)
+    world.access(|mut orders: Query<(&Owner, &mut CivilianWorkOrder)>| {
+        reset_civilian_cycle(nation, &mut orders)
     });
-    if let Some(next) = world.access(
-        |turn: Res<TurnState>, mut civilian_units: ResMut<CivilianUnits>| {
-            cycle_idle_civilian(&turn, &mut civilian_units)
-        },
-    ) {
+    if let Some(next) = cycle_idle_civilian(world) {
         return next;
     }
     // Starting with civilians already gave the army a full pass.
@@ -191,14 +182,21 @@ pub(crate) fn cycle_strategic_selection(
     (StrategicSelection::None, None)
 }
 
-fn cycle_idle_civilian(
-    turn: &TurnState,
-    civilian_units: &mut CivilianUnits,
-) -> Option<StrategicCycle> {
-    let (id, _) = first_idle_civilian(turn.active_nation, civilian_units)?;
-    let completion = take_civilian_completion(id, turn, civilian_units);
-    activate_civilian_selection(id, civilian_units);
-    Some((StrategicSelection::Civilian(Some(id)), completion))
+fn cycle_idle_civilian(world: &mut World) -> Option<StrategicCycle> {
+    let civilian = world.access(
+        |turn: Res<TurnState>, mut civilians: CivilianPlaces, work: CurrentWork| {
+            let next = first_idle_civilian(turn.active_nation, &civilians.as_readonly(), &work)?;
+            activate_civilian_selection(next, &mut civilians);
+            Some(next)
+        },
+    )?;
+    let completion = world.access(
+        |turn: Res<TurnState>,
+         mut civilians: Query<(&Owner, &CivilianWorkOrder, &mut FinishedWork)>| {
+            take_civilian_completion(civilian, &turn, &mut civilians)
+        },
+    );
+    Some((StrategicSelection::Civilian(Some(civilian)), completion))
 }
 
 fn cycle_army_province(
@@ -251,35 +249,40 @@ fn cycle_navy(after: Option<OceanZoneId>, world: &mut World) -> StrategicSelecti
 /// First idle civilian for `nation` that is on the map, if any.
 pub fn first_idle_civilian_tile(
     nation: NationId,
-    civilian_units: &CivilianUnits,
+    civilians: &StandingCivilians,
+    work: &CurrentWork,
 ) -> Option<TileId> {
-    first_idle_civilian(nation, civilian_units).and_then(|(_, unit)| unit.location().tile())
+    tile_of(first_idle_civilian(nation, civilians, work)?, civilians)
 }
 
 /// First idle, on-map candidate in `TCivMgr::SelectFirstAvailableCivilianForNation` list order.
 pub fn first_idle_civilian(
     nation: NationId,
-    civilian_units: &CivilianUnits,
-) -> Option<(CivilianUnitId, &CivilianUnitState)> {
-    civilian_units.iter().find_map(|(&id, unit)| {
-        (unit.nation() == nation
-            && *unit.order() == CivilianWorkOrder::Idle
-            && unit.location().tile().is_some())
-        .then_some((id, unit))
-    })
+    civilians: &StandingCivilians,
+    work: &CurrentWork,
+) -> Option<Entity> {
+    civilians
+        .iter()
+        .filter(|(civilian, _, owner, location, _)| {
+            owner.0 == nation
+                && location.tile().is_some()
+                && matches!(work.get(*civilian), Ok((_, CivilianWorkOrder::Idle)))
+        })
+        .min_by_key(|&(_, &place, ..)| place)
+        .map(|(civilian, ..)| civilian)
 }
 
 #[cfg(test)]
 mod tests {
     use crate::army_orders::set_idle_unit_orders_on_province;
-    use crate::civilian_work::{
-        civilian_chain_head_on_tile, insert_civilian_unit, set_civilian_idle_order,
-    };
+    use crate::civilian_work::set_civilian_idle_order;
+    use crate::civilians::hire_civilian;
     use crate::military::insert_ship;
     use crate::navy_orders::player::{drop_task_force_ships, submit_navy_order};
     use crate::order_cycle::{cycle_strategic_selection, enter_terrain_map};
     use crate::territory::set_country_status;
-    use crate::test_support::{game_state, push_unit, seed_province};
+    use crate::test_support::unit_records;
+    use crate::test_support::{entity, game_state, push_unit, seed_province};
     use crate::*;
     use StrategicSelection::{Army, Civilian, Navy};
     use bevy_ecs::prelude::*;
@@ -288,23 +291,34 @@ mod tests {
         push_unit(game, 0, province.get(), MilitaryUnitKind::Regulars, None)
     }
 
-    fn add_civilian(game: &mut GameSnapshot) -> CivilianUnitId {
-        let id = game.unit_ids.next_civilian();
-        let nation = game.turn.active_nation;
-        game.run(|world| insert_civilian_unit(id, idle_miner(nation), world));
-        id
+    fn add_civilian(world: &mut World) -> Entity {
+        let id = world.resource_mut::<UnitIdAllocator>().next_civilian();
+        let nation = world.resource::<TurnState>().active_nation;
+        hire_civilian(id, idle_miner(nation), world)
     }
 
-    fn idle_miner(nation: NationId) -> CivilianUnitState {
-        CivilianUnitState::idle(
+    fn set_aside(civilian: Entity, mode: CivilianIdleOrderMode, world: &mut World) {
+        world
+            .access(|mut orders: Query<&mut CivilianWorkOrder>| {
+                set_civilian_idle_order(civilian, mode, &mut orders)
+            })
+            .unwrap();
+    }
+
+    fn front(tile: TileId, world: &mut World) -> Option<Entity> {
+        world.access(|civilians: StandingCivilians| front_civilian(tile, &civilians))
+    }
+
+    fn idle_miner(nation: NationId) -> CivilianUnitRecord {
+        CivilianUnitRecord::idle(
             nation,
             CivilianUnitKind::Miner,
             CivilianLocation::OnMap(TileId::new(1)),
         )
     }
 
-    fn set_idle_orders(game: &mut GameSnapshot, province: ProvinceId, mode: ArmyIdleOrderMode) {
-        game.access(|provinces: Res<ProvinceEntities>, mut units: ArmyOrders| {
+    fn set_idle_orders(world: &mut World, province: ProvinceId, mode: ArmyIdleOrderMode) {
+        world.access(|provinces: Res<ProvinceEntities>, mut units: ArmyOrders| {
             set_idle_unit_orders_on_province(provinces[province], mode, &mut units);
         });
     }
@@ -317,28 +331,29 @@ mod tests {
             seed_province(&mut game, province.get(), 0, &[]);
             add_regulars(&mut game, province)
         });
+        let world = &mut game.start();
         assert_eq!(
-            game.run(|world| cycle_strategic_selection(Army(current), world)),
+            cycle_strategic_selection(Army(current), world),
             (Army(current), None)
         );
 
-        set_idle_orders(&mut game, current, ArmyIdleOrderMode::Done);
+        set_idle_orders(world, current, ArmyIdleOrderMode::Done);
         assert_eq!(
-            game.run(|world| cycle_strategic_selection(Army(current), world)),
+            cycle_strategic_selection(Army(current), world),
             (Army(last), None)
         );
 
-        set_idle_orders(&mut game, last, ArmyIdleOrderMode::Latr);
+        set_idle_orders(world, last, ArmyIdleOrderMode::Latr);
         assert_eq!(
-            game.run(|world| cycle_strategic_selection(Army(last), world)),
+            cycle_strategic_selection(Army(last), world),
             (Army(first), None)
         );
         assert_eq!(
-            game.military_units[&last_unit].order.code,
+            unit_records(world)[&last_unit].order.code,
             MilitaryOrderCode::Idle
         );
         assert_eq!(
-            game.military_units[&current_unit].order.code,
+            unit_records(world)[&current_unit].order.code,
             MilitaryOrderCode::Done
         );
     }
@@ -349,109 +364,99 @@ mod tests {
         let province = ProvinceId::new(3);
         seed_province(&mut game, province.get(), 0, &[]);
         let done = add_regulars(&mut game, province);
-        set_idle_orders(&mut game, province, ArmyIdleOrderMode::Done);
-        let later = add_regulars(&mut game, province);
-        set_idle_orders(&mut game, province, ArmyIdleOrderMode::Latr);
-        let civilian = add_civilian(&mut game);
+        let world = &mut game.start();
+        set_idle_orders(world, province, ArmyIdleOrderMode::Done);
+        let done = entity(done, world);
+        let later = world.resource_mut::<UnitIdAllocator>().next_military();
+        let later = crate::army::raise_unit(
+            later,
+            MilitaryUnitRecord::spawn(
+                NationId::new(0),
+                MilitaryUnitKind::Regulars,
+                Some(province),
+                MilitaryOrderCode::Idle,
+            ),
+            world,
+        );
+        set_idle_orders(world, province, ArmyIdleOrderMode::Latr);
+        let civilian = add_civilian(world);
 
-        let (next, _) = game.run(|world| cycle_strategic_selection(Army(province), world));
+        let (next, _) = cycle_strategic_selection(Army(province), world);
         assert_eq!(next, Civilian(Some(civilian)));
         assert_eq!(
-            game.military_units[&later].order.code,
+            world.get::<MilitaryOrder>(later).unwrap().code,
             MilitaryOrderCode::Latr
         );
         assert_eq!(
-            game.military_units[&done].order.code,
+            world.get::<MilitaryOrder>(done).unwrap().code,
             MilitaryOrderCode::Done
         );
 
-        assert!(
-            set_civilian_idle_order(
-                civilian,
-                CivilianIdleOrderMode::Done,
-                &mut game.civilian_units
-            )
-            .is_ok()
-        );
+        set_aside(civilian, CivilianIdleOrderMode::Done, world);
         assert_eq!(
-            game.run(|world| cycle_strategic_selection(next, world)),
+            cycle_strategic_selection(next, world),
             (Army(province), None)
         );
         for id in [later, done] {
-            assert_eq!(game.military_units[&id].order.code, MilitaryOrderCode::Idle);
+            assert_eq!(
+                world.get::<MilitaryOrder>(id).unwrap().code,
+                MilitaryOrderCode::Idle
+            );
         }
     }
 
     #[test]
     fn cycling_back_to_civilians_reactivates_only_deferred_orders() {
-        let mut game = game_state();
-        let [sleep, done, later, idle] = std::array::from_fn(|_| add_civilian(&mut game));
-        assert!(
-            set_civilian_idle_order(
-                sleep,
-                CivilianIdleOrderMode::Sleep,
-                &mut game.civilian_units
-            )
-            .is_ok()
-        );
-        assert!(
-            set_civilian_idle_order(done, CivilianIdleOrderMode::Done, &mut game.civilian_units)
-                .is_ok()
-        );
-        assert!(
-            set_civilian_idle_order(
-                later,
-                CivilianIdleOrderMode::Later,
-                &mut game.civilian_units
-            )
-            .is_ok()
-        );
+        let world = &mut game_state().start();
+        let [sleep, done, later, idle] = std::array::from_fn(|_| add_civilian(world));
+        set_aside(sleep, CivilianIdleOrderMode::Sleep, world);
+        set_aside(done, CivilianIdleOrderMode::Done, world);
+        set_aside(later, CivilianIdleOrderMode::Later, world);
 
-        let (next, _) = game.run(|world| cycle_strategic_selection(Civilian(None), world));
+        let (next, _) = cycle_strategic_selection(Civilian(None), world);
         assert_eq!(next, Civilian(Some(idle)));
-        assert_eq!(game.civilian_units[&later].order, CivilianWorkOrder::Later);
-        let (next, _) = game.run(|world| cycle_strategic_selection(Navy(None), world));
+        assert_eq!(
+            world.get::<CivilianWorkOrder>(later).cloned().unwrap(),
+            CivilianWorkOrder::Later
+        );
+        let (next, _) = cycle_strategic_selection(Navy(None), world);
         assert_eq!(next, Civilian(Some(later)));
-        assert_eq!(game.civilian_units[&later].order, CivilianWorkOrder::Idle);
-        assert_eq!(game.civilian_units[&sleep].order, CivilianWorkOrder::Sleep);
-        assert_eq!(game.civilian_units[&done].order, CivilianWorkOrder::Done);
+        assert_eq!(
+            world.get::<CivilianWorkOrder>(later).cloned().unwrap(),
+            CivilianWorkOrder::Idle
+        );
+        assert_eq!(
+            world.get::<CivilianWorkOrder>(sleep).cloned().unwrap(),
+            CivilianWorkOrder::Sleep
+        );
+        assert_eq!(
+            world.get::<CivilianWorkOrder>(done).cloned().unwrap(),
+            CivilianWorkOrder::Done
+        );
     }
 
     #[test]
     fn civilian_cycle_activates_the_unit_delivers_feedback_once_and_clears_the_tool() {
-        let mut game = game_state();
-        let miner = add_civilian(&mut game);
-        let other = add_civilian(&mut game);
+        let world = &mut game_state().start();
+        let miner = add_civilian(world);
+        let other = add_civilian(world);
         let tile = TileId::new(1);
-        assert!(
-            set_civilian_idle_order(other, CivilianIdleOrderMode::Done, &mut game.civilian_units)
-                .is_ok()
-        );
-        game.civilian_units[&miner].completion = Some(CivilianCompletion::MineralsDiscovered);
-        assert_eq!(
-            civilian_chain_head_on_tile(tile, &game.civilian_units),
-            Some(other)
-        );
+        set_aside(other, CivilianIdleOrderMode::Done, world);
+        world
+            .entity_mut(miner)
+            .insert(FinishedWork(Some(CivilianCompletion::MineralsDiscovered)));
+        assert_eq!(front(tile, world), Some(other));
 
         let selected = Civilian(Some(miner));
         assert_eq!(
-            game.run(|world| cycle_strategic_selection(StrategicSelection::None, world)),
+            cycle_strategic_selection(StrategicSelection::None, world),
             (selected, Some(CivilianCompletion::MineralsDiscovered))
         );
+        assert_eq!(front(tile, world), Some(miner));
+        assert_eq!(cycle_strategic_selection(selected, world), (selected, None));
+        set_aside(miner, CivilianIdleOrderMode::Done, world);
         assert_eq!(
-            civilian_chain_head_on_tile(tile, &game.civilian_units),
-            Some(miner)
-        );
-        assert_eq!(
-            game.run(|world| cycle_strategic_selection(selected, world)),
-            (selected, None)
-        );
-        assert!(
-            set_civilian_idle_order(miner, CivilianIdleOrderMode::Done, &mut game.civilian_units)
-                .is_ok()
-        );
-        assert_eq!(
-            game.run(|world| cycle_strategic_selection(selected, world)),
+            cycle_strategic_selection(selected, world),
             (StrategicSelection::None, None)
         );
     }
@@ -482,9 +487,9 @@ mod tests {
 
     #[test]
     fn next_releases_uncommitted_ships_and_wraps_from_zone_zero_before_civilians() {
-        let mut game = game_state();
-        let civilian = add_civilian(&mut game);
+        let game = game_state();
         let world = &mut game.start();
+        let civilian = add_civilian(world);
         let first = add_frigate(world);
         let second = add_frigate(world);
         let (high, _) = cycle_strategic_selection(Navy(None), world);
@@ -518,8 +523,7 @@ mod tests {
         let (selected, _) = enter_terrain_map(world);
         assert!(selected.navy_force().is_some());
         assert_eq!(force_of(ship, world), selected.navy_force());
-        let civilian = world.resource_mut::<UnitIdAllocator>().next_civilian();
-        insert_civilian_unit(civilian, idle_miner(NationId::new(0)), world);
+        let civilian = add_civilian(world);
         assert_eq!(enter_terrain_map(world), (Civilian(Some(civilian)), None));
         assert_eq!(force_of(ship, world), None);
     }
@@ -566,8 +570,8 @@ mod tests {
             CountryStatus::ProtectorateOf(NationId::new(1)),
             &mut game.nations,
         );
-        let civilian = add_civilian(&mut game);
         let world = &mut game.start();
+        let civilian = add_civilian(world);
         let zone = OceanZoneId::new(0);
         let ship = add_frigate(world);
 

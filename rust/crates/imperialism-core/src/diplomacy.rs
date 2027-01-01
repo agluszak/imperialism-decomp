@@ -6,7 +6,7 @@ use crate::military::military_power_score;
 use crate::military_phase::nation_is_eligible_for_optional_phase;
 use crate::trade::{set_diplomacy_grant, set_trade_policy};
 use crate::*;
-use bevy_ecs::prelude::Resource;
+use bevy_ecs::prelude::*;
 use enum_map::Enum;
 use serde::{Deserialize, Serialize};
 
@@ -674,7 +674,8 @@ pub fn toggle_player_diplomacy_policy(
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
     units: &mut Armies,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    commands: &mut Commands,
     pending: &mut PendingWorkState,
 ) -> Result<(), PlayerDiplomacyRefusal> {
     assert!(
@@ -723,7 +724,8 @@ pub fn toggle_player_diplomacy_policy(
                 diplomacy,
                 nations,
                 units,
-                civilian_units,
+                civilians,
+                commands,
                 pending,
             );
         }

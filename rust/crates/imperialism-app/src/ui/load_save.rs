@@ -1366,11 +1366,9 @@ mod tests {
         let mut game = parts.with_loaded_stacks();
         let data = app.world().resource::<ui::GameCatalog>().0.clone();
         game.data = data.clone();
-        assert_eq!(
-            game.run(|world| advance_turn(OPTIONS, world)),
-            TurnStop::Newspaper
-        );
-        insert_game_session_world(app.world_mut(), game);
+        let game = &mut game.start();
+        assert_eq!(advance_turn(OPTIONS, game), TurnStop::Newspaper);
+        insert_game_session_world(app.world_mut(), GameSnapshot::capture(game));
         app.insert_resource(SaveDirectory(dir.path().to_owned()))
             .add_plugins((LoadSavePlugin, ui::newspaper::NewspaperPlugin));
         app.update();

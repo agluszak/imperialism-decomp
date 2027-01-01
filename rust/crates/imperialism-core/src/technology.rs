@@ -1402,6 +1402,7 @@ fn apply_city_order_capability_unlock(technology: &mut TechnologyState, tech_id:
 mod tests {
     use super::*;
     use crate::MilitaryOrderRecord;
+    use crate::test_support::unit_records;
 
     #[test]
     fn random_start_schedule_matches_the_native_seed_one_table() {
@@ -1455,19 +1456,26 @@ mod tests {
 
     #[test]
     fn technology_phase_sets_status_bit_only_when_global_marker_is_unchanged() {
-        let mut unchanged = crate::test_support::game_state();
-        unchanged.run(apply_technology_advances_phase);
-        assert_eq!(unchanged.turn.turn_flow_status_flags & 0x40, 0x40);
+        let unchanged = &mut crate::test_support::game_state().start();
+        apply_technology_advances_phase(unchanged);
+        assert_eq!(
+            unchanged.resource::<TurnState>().turn_flow_status_flags & 0x40,
+            0x40
+        );
 
         let mut unlocked = crate::test_support::game_state();
         unlocked.turn.economic_turn = 12;
         unlocked.technology.scheduled_unlock_turn_by_technology[Technology::CottonGin] = 12;
-        unlocked.run(apply_technology_advances_phase);
+        let world = &mut unlocked.start();
+        apply_technology_advances_phase(world);
         assert_eq!(
-            unlocked.technology.latest_global_unlock,
+            world.resource::<TechnologyState>().latest_global_unlock,
             Technology::CottonGin
         );
-        assert_eq!(unlocked.turn.turn_flow_status_flags & 0x40, 0);
+        assert_eq!(
+            world.resource::<TurnState>().turn_flow_status_flags & 0x40,
+            0
+        );
     }
 
     #[test]
@@ -1710,17 +1718,20 @@ mod tests {
             TechnologyResearchStatus::Pending;
         state.technology.completion_year_by_nation[active][Technology::CottonGin] = 77;
 
-        state.run(consume_non_interactive_technology_unlocks);
+        let world = &mut state.start();
+        consume_non_interactive_technology_unlocks(world);
         assert_eq!(
-            first_pending_technology_unlock(active.nation(), &state.technology),
+            first_pending_technology_unlock(active.nation(), world.resource()),
             Some(Technology::CottonGin)
         );
         assert_eq!(
-            state.run(consume_interactive_technology_unlock),
+            consume_interactive_technology_unlock(world),
             Some(Technology::CottonGin)
         );
         assert_eq!(
-            state.technology.completion_year_by_nation[active][Technology::CottonGin],
+            world
+                .resource::<TechnologyState>()
+                .completion_year_by_nation[active][Technology::CottonGin],
             77
         );
     }
@@ -1733,12 +1744,13 @@ mod tests {
         state.technology.research_status_by_nation[active][Technology::CottonGin] =
             TechnologyResearchStatus::Pending;
 
-        state.run(consume_non_interactive_technology_unlocks);
+        let world = &mut state.start();
+        consume_non_interactive_technology_unlocks(world);
         assert_eq!(
-            first_pending_technology_unlock(active.nation(), &state.technology),
+            first_pending_technology_unlock(active.nation(), world.resource()),
             None
         );
-        assert_eq!(state.run(consume_interactive_technology_unlock), None);
+        assert_eq!(consume_interactive_technology_unlock(world), None);
     }
 
     #[test]
@@ -1756,8 +1768,9 @@ mod tests {
 
     #[test]
     fn naval_unlocks_replace_retail_shipyard_rows_and_selection_flags() {
-        let mut state = crate::test_support::game_state();
+        let state = crate::test_support::game_state();
         let nation = MajorNationId::new(0);
+        let world = &mut state.start();
         for technology in [
             Technology::Paddlewheels,
             Technology::AdvancedIronWorking,
@@ -1765,15 +1778,18 @@ mod tests {
             Technology::MarineEngineering,
             Technology::ImprovedRangeFinding,
         ] {
-            state.technology.research_status_by_nation[nation][technology] =
-                TechnologyResearchStatus::Pending;
+            world
+                .resource_mut::<TechnologyState>()
+                .research_status_by_nation[nation][technology] = TechnologyResearchStatus::Pending;
             assert_eq!(
-                state.run(|world| acknowledge_technology_unlock(nation, world)),
+                acknowledge_technology_unlock(nation, world),
                 Some(technology)
             );
         }
 
-        let selected = &state.technology.selected_ship_types_by_nation[nation];
+        let selected = &world
+            .resource::<TechnologyState>()
+            .selected_ship_types_by_nation[nation];
         for ship_type in (0..ShipType::LENGTH).map(ShipType::from_usize) {
             assert_eq!(
                 selected[ship_type],
@@ -1788,7 +1804,7 @@ mod tests {
                 "unexpected final selection for {ship_type:?}"
             );
         }
-        let orders = &state.nations.city(nation).orders.ships;
+        let orders = &world.resource::<Nations>().city(nation).orders.ships;
         assert_eq!(
             orders[ShipOrderSlot::MerchantEarlyPrimary].ship_type,
             ShipType::Paddlewheeler
@@ -1825,23 +1841,27 @@ mod tests {
         let nation = MajorNationId::new(0);
         state.technology.research_status_by_nation[nation][Technology::BessemerConverter] =
             TechnologyResearchStatus::Pending;
+        let world = &mut state.start();
         assert_eq!(
-            state.run(|world| acknowledge_technology_unlock(nation, world)),
+            acknowledge_technology_unlock(nation, world),
             Some(Technology::BessemerConverter)
         );
         assert_eq!(
-            state.technology.selected_capability_slots[nation][ArmyUnitCategory::Generals],
+            world
+                .resource::<TechnologyState>()
+                .selected_capability_slots[nation][ArmyUnitCategory::Generals],
             MilitaryUnitKind::GeneralEra2
         );
         assert!(
-            state.technology.military_unit_ability_active_by_nation[nation]
-                [MilitaryUnitKind::GeneralEra2]
+            world
+                .resource::<TechnologyState>()
+                .military_unit_ability_active_by_nation[nation][MilitaryUnitKind::GeneralEra2]
         );
     }
 
     #[test]
     fn activating_a_recruitment_ability_rewrites_the_city_order_unit_kind() {
-        let mut state = crate::test_support::game_state();
+        let state = crate::test_support::game_state();
         let nation = MajorNationId::new(0);
         assert_eq!(
             state.nations.city(nation).orders.military_recruitment
@@ -1849,7 +1869,8 @@ mod tests {
                 .unit_kind,
             MilitaryUnitKind::Skirmishers
         );
-        state.access(
+        let world = &mut state.start();
+        world.access(
             |mut technology: ResMut<TechnologyState>,
              mut nations: ResMut<Nations>,
              mut units: UpgradableUnits| {
@@ -1863,14 +1884,18 @@ mod tests {
             },
         );
         assert_eq!(
-            state.nations.city(nation).orders.military_recruitment
-                [MilitaryRecruitmentCategory::LightInfantry]
+            world
+                .resource::<Nations>()
+                .city(nation)
+                .orders
+                .military_recruitment[MilitaryRecruitmentCategory::LightInfantry]
                 .unit_kind,
             MilitaryUnitKind::Sharpshooters
         );
         assert!(
-            !state.technology.military_unit_ability_active_by_nation[nation]
-                [MilitaryUnitKind::Skirmishers]
+            !world
+                .resource::<TechnologyState>()
+                .military_unit_ability_active_by_nation[nation][MilitaryUnitKind::Skirmishers]
         );
     }
 
@@ -1895,7 +1920,8 @@ mod tests {
                 battle_flags: 0,
             },
         );
-        state.access(
+        let world = &mut state.start();
+        world.access(
             |mut technology: ResMut<TechnologyState>,
              mut nations: ResMut<Nations>,
              mut units: UpgradableUnits| {
@@ -1909,7 +1935,7 @@ mod tests {
             },
         );
         assert_eq!(
-            state.military_units[0].unit_type,
+            unit_records(world)[0].unit_type,
             MilitaryUnitKind::GeneralEra2
         );
     }

@@ -468,6 +468,7 @@ mod tests {
     use super::super::tests::{frigate, zone};
     use super::*;
     use crate::military_cleanup::{NationOrderPriorityMetrics, reassess_missions};
+    use crate::test_support::mission_records;
     use crate::test_support::{add_ship, game_state};
     use bevy_ecs::prelude::Res;
 
@@ -490,8 +491,9 @@ mod tests {
         add_ship(&mut state, frigate(owner, sea, NavalAggression::Cautious));
         let damaged = add_ship(&mut state, frigate(owner, port, NavalAggression::Cautious));
         state.navy[damaged].strength -= 1;
+        let world = &mut state.start();
         assert_eq!(
-            state.read(
+            world.access(
                 |map: Res<MapMgr>,
                  ocean: Res<Ocean>,
                  technology: Res<TechnologyState>,
@@ -512,13 +514,11 @@ mod tests {
         );
     }
 
-    fn reassess(state: &mut GameSnapshot, nation: NationId) {
-        state.run(|world| {
-            let metrics = NationOrderPriorityMetrics::default();
-            world
-                .run_system_cached_with(reassess_missions, (Owner(nation), &metrics))
-                .unwrap();
-        });
+    fn reassess(world: &mut World, nation: NationId) {
+        let metrics = NationOrderPriorityMetrics::default();
+        world
+            .run_system_cached_with(reassess_missions, (Owner(nation), &metrics))
+            .unwrap();
     }
 
     #[test]
@@ -562,9 +562,10 @@ mod tests {
             },
         );
 
-        reassess(&mut state, nation);
+        let state = &mut state.start();
+        reassess(state, nation);
 
-        let MissionData::ControlSeaZone(navy) = &state.missions[&mission].data else {
+        let MissionData::ControlSeaZone(navy) = &mission_records(state)[&mission].data else {
             panic!("expected a control-sea mission");
         };
         assert_eq!(navy.state, NavyMissionSelection::ExecuteAtTarget);
@@ -613,9 +614,10 @@ mod tests {
             },
         );
 
-        reassess(&mut state, nation);
+        let state = &mut state.start();
+        reassess(state, nation);
 
-        let MissionData::ControlSeaZone(navy) = &state.missions[&mission].data else {
+        let MissionData::ControlSeaZone(navy) = &mission_records(state)[&mission].data else {
             panic!("expected a control-sea mission");
         };
         let empty_zone = [40.0_f32, 40.0, 20.0, 0.0].map(|weight| weight.to_bits());

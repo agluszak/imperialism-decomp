@@ -13,17 +13,18 @@ pub(super) fn bind_civilian_ledger(
     provinces: Res<ProvinceEntities>,
     names: Query<&ProvinceName>,
     nations: Res<Nations>,
-    civilian_units: Res<CivilianUnits>,
+    civilians: StandingCivilians,
+    work: Query<(&CivilianUnitKind, &CivilianWorkOrder, &Registered)>,
 ) {
     let scene = scenes.of(root);
     let mut roster = RosterBuilder::new(scene, CIVILIAN_LAYOUT);
     spawn_roster_title(&mut commands, scene.dlog, &assets, 0x2746, 0xa);
     let nation = turn.active_nation;
-    for (_, unit) in civilian_units.entries() {
-        if unit.owner_nation() != nation {
+    for unit in civilians_of(nation, &civilians) {
+        let Some(tile) = tile_of(unit, &civilians) else {
             continue;
-        }
-        let Some(tile) = unit.location().tile() else {
+        };
+        let Ok((&kind, order, registered)) = work.get(unit) else {
             continue;
         };
         let row = roster.spawn_row_container(&mut commands);
@@ -36,8 +37,10 @@ pub(super) fn bind_civilian_ledger(
             location.push_str(", ");
             location.push_str(country);
         }
-        let (work, _) = work_description(&assets, unit, tile, "", &map);
-        if let Some(picture) = super::super::units::civilian_ledger_picture(unit) {
+        let (work, _) = work_description(&assets, kind, order, tile, "", &map);
+        if let Some(picture) =
+            super::super::units::civilian_ledger_picture(kind, order, registered.0)
+        {
             commands.spawn((
                 ChildOf(row),
                 rect(0, 0, 64, 64),
@@ -47,7 +50,7 @@ pub(super) fn bind_civilian_ledger(
         }
         // TMiniCivView::Draw places the three baselines at y=24, 38 and 52.
         for (top, line, color) in [
-            (10, assets.string(unit.unit_type().name_string()), 0),
+            (10, assets.string(kind.name_string()), 0),
             (24, location, 0x5c),
             (38, work, 0x5c),
         ] {
@@ -103,14 +106,14 @@ fn show_civilian(
 }
 
 pub(super) fn bind_civilian_report(
-    In((root, unit)): In<(Entity, CivilianUnitId)>,
+    In((root, unit)): In<(Entity, Entity)>,
     mut commands: Commands,
     scenes: SceneParts<generated::Mapview3012>,
     assets: RetailTextAssets,
     map: Res<MapMgr>,
     provinces: Res<ProvinceEntities>,
     names: Query<&ProvinceName>,
-    civilian_units: Res<CivilianUnits>,
+    civilians: Query<(&CivilianUnitKind, &CivilianWorkOrder, &CivilianLocation)>,
 ) {
     let scene = scenes.of(root);
     for (entity, text, size) in [
@@ -140,12 +143,7 @@ pub(super) fn bind_civilian_report(
             ..default()
         },
         Text::new(civilian_report_text(
-            &assets,
-            unit,
-            &map,
-            &provinces,
-            &names,
-            &civilian_units,
+            &assets, unit, &map, &provinces, &names, &civilians,
         )),
         font,
         layout,
@@ -169,24 +167,23 @@ pub(super) fn bind_civilian_report(
 
 fn civilian_report_text(
     assets: &crate::RetailAssetsResource,
-    unit: CivilianUnitId,
+    unit: Entity,
     map: &MapMgr,
     provinces: &ProvinceEntities,
     names: &Query<&ProvinceName>,
-    civilian_units: &CivilianUnits,
+    civilians: &Query<(&CivilianUnitKind, &CivilianWorkOrder, &CivilianLocation)>,
 ) -> String {
-    let civilian = civilian_units
-        .get(&unit)
+    let (&profession, order, location) = civilians
+        .get(unit)
         .expect("civilian report retains its order");
-    let tile = civilian
-        .location()
+    let tile = location
         .tile()
         .expect("reported civilian is on the strategic map");
-    let kind = assets.string(civilian.unit_type().name_string());
+    let kind = assets.string(profession.name_string());
     let city = city_name(tile, map, provinces, names);
     let mut report = assets.fill_brackets(&assets.get_string(0x2724, 0), &[&kind, &city]);
     report.push('\n');
-    let (line, turns) = work_description(assets, civilian, tile, &kind, map);
+    let (line, turns) = work_description(assets, profession, order, tile, &kind, map);
     report.push_str(&line);
     if let Some(turns) = turns {
         if !line.is_empty() {
@@ -205,20 +202,20 @@ fn civilian_report_text(
 // resource buffer starts with the profession and the ledger's starts empty.
 fn work_description(
     assets: &crate::RetailAssetsResource,
-    civilian: &CivilianUnitState,
+    profession: CivilianUnitKind,
+    order: &CivilianWorkOrder,
     tile: TileId,
     initial_resource_text: &str,
     map: &MapMgr,
 ) -> (String, Option<i16>) {
-    match civilian.order() {
+    match order {
         CivilianWorkOrder::Redeploy { .. } => (assets.get_string(0x2724, 8), None),
         CivilianWorkOrder::LayRail { turns, .. } => (assets.get_string(0x2724, 1), Some(*turns)),
         CivilianWorkOrder::BuildDepot { turns, .. } => (assets.get_string(0x2724, 2), Some(*turns)),
         CivilianWorkOrder::BuildPort { turns, .. } => (assets.get_string(0x2724, 3), Some(*turns)),
         CivilianWorkOrder::Prospect { turns, .. } => (assets.get_string(0x2724, 4), Some(*turns)),
         CivilianWorkOrder::DevelopResource { turns, .. } => {
-            if civilian.unit_type() == CivilianUnitKind::Miner
-                && map[tile].development.extractive.get() == 0
+            if profession == CivilianUnitKind::Miner && map[tile].development.extractive.get() == 0
             {
                 let names = map[tile].edge_resources.map(|kind| {
                     kind.filter(|kind| kind.is_extractive())
@@ -235,8 +232,8 @@ fn work_description(
                 };
                 (line, Some(*turns))
             } else {
-                let action = assets.string(civilian.unit_type().work_action_string());
-                let template = assets.string(civilian.unit_type().work_report_template_string());
+                let action = assets.string(profession.work_action_string());
+                let template = assets.string(profession.work_report_template_string());
                 (assets.fill_brackets(&template, &[&action]), Some(*turns))
             }
         }
@@ -269,27 +266,22 @@ mod tests {
         parts.civilian_units.clear();
         parts.civilian_units.insert(
             id,
-            CivilianUnitState::new(
+            CivilianUnitRecord::idle(
                 nation,
                 CivilianUnitKind::Developer,
                 CivilianLocation::OnMap(tile),
-                CivilianWorkOrder::Idle,
-                nation,
-                0,
-                false,
-            )
-            .unwrap(),
+            ),
         );
         let game = parts.with_loaded_stacks();
         assert!(can_afford_developer_tile_purchase(
-            id,
             tile,
             &game.map,
             &game.market,
             &game.nations,
-            &game.civilian_units
+            nation
         ));
         ui::insert_game_session_world(app.world_mut(), game.clone());
+        let id = test_support::civilian(id, app.world_mut());
         spawn_developer_purchase(&mut app.world_mut().commands(), id, tile);
         app.world_mut().flush();
         app.update();
@@ -327,18 +319,17 @@ mod tests {
         parts.civilian_units.clear();
         parts.civilian_units.insert(
             id,
-            CivilianUnitState::new(
-                nation,
-                CivilianUnitKind::Engineer,
-                CivilianLocation::OnMap(tile),
-                order.clone(),
-                nation,
-                0,
-                false,
-            )
-            .unwrap(),
+            CivilianUnitRecord {
+                order: order.clone(),
+                ..CivilianUnitRecord::idle(
+                    nation,
+                    CivilianUnitKind::Engineer,
+                    CivilianLocation::OnMap(tile),
+                )
+            },
         );
         ui::insert_game_session_world(app.world_mut(), parts.with_loaded_stacks());
+        let id = test_support::civilian(id, app.world_mut());
         let map_root = app.world_mut().spawn(MapSelection::default()).id();
         for cancel_order in [false, true] {
             spawn_civilian_report(&mut app.world_mut().commands(), id);
@@ -360,23 +351,21 @@ mod tests {
             }
             world.flush();
             assert!(world.get_entity(root).is_ok());
-            let game = GameSnapshot::capture(world);
-            assert_eq!(game.civilian_units.get(&id).unwrap().order(), &order);
-            assert_eq!(game.nations.major(major).common.treasury, treasury);
+            let money = |world: &World| world.resource::<Nations>().major(major).common.treasury;
+            assert_eq!(world.get::<CivilianWorkOrder>(id), Some(&order));
+            assert_eq!(money(world), treasury);
             world.despawn(cover);
             world.commands().trigger(Activate { entity: first });
             world.commands().trigger(Activate { entity: cancel });
             world.flush();
             assert!(world.get_entity(root).is_err());
-            let game = GameSnapshot::capture(world);
-            let unit = game.civilian_units.get(&id).unwrap();
-            let money = game.nations.major(major).common.treasury;
+            let current = world.get::<CivilianWorkOrder>(id);
             if !cancel_order {
-                assert_eq!(unit.order(), &order);
-                assert_eq!(money, treasury);
+                assert_eq!(current, Some(&order));
+                assert_eq!(money(world), treasury);
             } else {
-                assert_eq!(unit.order(), &CivilianWorkOrder::Idle);
-                assert_eq!(money, treasury + 2_000);
+                assert_eq!(current, Some(&CivilianWorkOrder::Idle));
+                assert_eq!(money(world), treasury + 2_000);
                 assert_eq!(
                     world.get::<MapSelection>(map_root).unwrap().0.civilian(),
                     Some(id)
@@ -427,16 +416,10 @@ mod tests {
         ] {
             parts.civilian_units.insert(
                 CivilianUnitId::from_serialized(index),
-                CivilianUnitState::new(
-                    nation,
-                    kind,
-                    CivilianLocation::OnMap(at),
+                CivilianUnitRecord {
                     order,
-                    nation,
-                    0,
-                    false,
-                )
-                .unwrap(),
+                    ..CivilianUnitRecord::idle(nation, kind, CivilianLocation::OnMap(at))
+                },
             );
         }
         let game = parts.with_loaded_stacks();
@@ -444,31 +427,26 @@ mod tests {
         let coal = assets.string(ResourceKind::Coal.name_string());
         let iron = assets.string(ResourceKind::Iron.name_string());
         let description = assets.fill_brackets(&assets.get_string(0x2724, 6), &[&coal, &iron]);
-        let miner = CivilianUnitId::from_serialized(2);
-        let engineer = CivilianUnitId::from_serialized(4);
-        assert_eq!(
-            civilian_chain_head_on_tile(tile, &game.civilian_units),
-            Some(miner)
-        );
-        assert_eq!(
-            civilian_chain_head_on_tile(other, &game.civilian_units),
-            Some(engineer)
-        );
-        let report = game.read(
-            |provinces: Res<ProvinceEntities>, names: Query<&ProvinceName>| {
-                civilian_report_text(
-                    assets,
-                    miner,
-                    &game.map,
-                    &provinces,
-                    &names,
-                    &game.civilian_units,
-                )
+        let months = assets.fill_brackets(&assets.get_string(0x2724, 9), &["6"]);
+        ui::insert_game_session_world(app.world_mut(), game);
+        let world = app.world_mut();
+        let miner = test_support::civilian(CivilianUnitId::from_serialized(2), world);
+        let engineer = test_support::civilian(CivilianUnitId::from_serialized(4), world);
+        world.access(|civilians: StandingCivilians| {
+            assert_eq!(front_civilian(tile, &civilians), Some(miner));
+            assert_eq!(front_civilian(other, &civilians), Some(engineer));
+        });
+        let report = world.access(
+            |assets: Res<crate::RetailAssetsResource>,
+             map: Res<MapMgr>,
+             provinces: Res<ProvinceEntities>,
+             names: Query<&ProvinceName>,
+             civilians: Query<(&CivilianUnitKind, &CivilianWorkOrder, &CivilianLocation)>| {
+                civilian_report_text(&assets, miner, &map, &provinces, &names, &civilians)
             },
         );
         assert!(report.contains(&description));
-        assert!(report.ends_with(&assets.fill_brackets(&assets.get_string(0x2724, 9), &["6"])));
-        ui::insert_game_session_world(app.world_mut(), game);
+        assert!(report.ends_with(&months));
         let map_root = app.world_mut().spawn(MapSelection::default()).id();
         app.update();
         // A loaded tile stack is in reverse file order. Either row targets its head.

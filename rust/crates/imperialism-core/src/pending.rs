@@ -285,11 +285,13 @@ fn mark_queued_as_payload_plus_handled(action: &mut PendingActionState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::WorldAccess;
     use crate::news::can_reopen_newspaper;
     use crate::test_support::{OPTIONS, game_state};
     use crate::turn_flow::advance_turn;
     use crate::turn_tail::return_to_map;
     use crate::{PhaseCode, TurnStop};
+    use bevy_ecs::prelude::{Res, ResMut};
 
     #[test]
     fn fresh_issue_captures_rewards_in_retail_order_before_consuming_the_flags() {
@@ -319,12 +321,10 @@ mod tests {
         actions[VillageDevelopment].set_payload(Some(276));
         actions[TownDevelopment].set_payload(Some(82));
 
+        let world = &mut state.start();
+        assert_eq!(advance_turn(OPTIONS, world), TurnStop::Newspaper);
         assert_eq!(
-            state.run(|world| advance_turn(OPTIONS, world)),
-            TurnStop::Newspaper
-        );
-        assert_eq!(
-            state.news.rewards,
+            world.resource::<NewsState>().rewards,
             [
                 TurnReward::ShipyardIronworkingUpgrade,
                 TurnReward::ConqueredCapitalArmoryUpgrade(NationId::new(6)),
@@ -341,8 +341,12 @@ mod tests {
                 TurnReward::TownDevelopment(ProvinceId::new(82)),
             ]
         );
-        let actions = &state.nations.major(player).economy.pending_actions;
-        for reward in &state.news.rewards {
+        let actions = &world
+            .resource::<Nations>()
+            .major(player)
+            .economy
+            .pending_actions;
+        for reward in &world.resource::<NewsState>().rewards {
             assert!(!actions[reward.kind()].status().is_queued());
         }
         assert_eq!(
@@ -350,7 +354,7 @@ mod tests {
             PendingActionStatus::HANDLED
         );
         assert_eq!(actions[UniversityExpansion].payload(), None);
-        let snapshot = serde_json::to_value(&state.news).unwrap();
+        let snapshot = serde_json::to_value(world.resource::<crate::NewsState>()).unwrap();
         assert!(snapshot.get("rewards").is_none());
         assert!(
             serde_json::from_value::<crate::NewsState>(snapshot)
@@ -358,13 +362,11 @@ mod tests {
                 .rewards
                 .is_empty()
         );
-        state.run(|world| {
-            world
-                .run_system_cached(return_to_map)
-                .expect("the world runs a game")
-        });
-        assert!(state.news.rewards.is_empty());
-        assert!(can_reopen_newspaper(&state.turn, &state.news));
+        world
+            .run_system_cached(return_to_map)
+            .expect("the world runs a game");
+        assert!(world.resource::<NewsState>().rewards.is_empty());
+        assert!(can_reopen_newspaper(world.resource(), world.resource()));
     }
 
     #[test]
@@ -381,34 +383,41 @@ mod tests {
                     .queue_with_payload(level);
                 state.nations.city_mut(nation).stockpile[ResourceKind::Paper] = 4;
             }
+            let world = &mut state.start();
+            assert_eq!(advance_turn(OPTIONS, world), TurnStop::Newspaper);
             assert_eq!(
-                state.run(|world| advance_turn(OPTIONS, world)),
-                TurnStop::Newspaper
-            );
-            assert_eq!(
-                state.news.rewards,
+                world.resource::<NewsState>().rewards,
                 [TurnReward::UniversityExpansion { second: level == 3 }]
             );
             assert_eq!(
-                state.nations.city(player).stockpile[ResourceKind::Paper],
+                world.resource::<Nations>().city(player).stockpile[ResourceKind::Paper],
                 14
             );
-            assert_eq!(state.nations.city(other).stockpile[ResourceKind::Paper], 4);
+            assert_eq!(
+                world.resource::<Nations>().city(other).stockpile[ResourceKind::Paper],
+                4
+            );
             for nation in [player, other] {
                 assert_eq!(
-                    state.nations.major(nation).economy.pending_actions[university],
+                    world
+                        .resource::<Nations>()
+                        .major(nation)
+                        .economy
+                        .pending_actions[university],
                     PendingActionState::new(PendingActionStatus::from_retail(status), payload)
                 );
             }
-            dispatch_pending_status_prompts(
-                &mut state.turn,
-                &state.technology,
-                &mut state.nations,
-                &mut state.news,
+            world.access(
+                |mut turn: ResMut<TurnState>,
+                 technology: Res<TechnologyState>,
+                 mut nations: ResMut<Nations>,
+                 mut news: ResMut<NewsState>| {
+                    dispatch_pending_status_prompts(&mut turn, &technology, &mut nations, &mut news)
+                },
             );
-            assert!(state.news.rewards.is_empty());
+            assert!(world.resource::<NewsState>().rewards.is_empty());
             assert_eq!(
-                state.nations.city(player).stockpile[ResourceKind::Paper],
+                world.resource::<Nations>().city(player).stockpile[ResourceKind::Paper],
                 14
             );
         }

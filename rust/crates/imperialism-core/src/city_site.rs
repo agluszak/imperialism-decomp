@@ -238,25 +238,31 @@ fn flood_fill_region_marker(world: &mut MapMgr, tile: TileId, owner_nation: Tile
 mod tests {
     use super::*;
     use crate::civilian_phase::rebuild_nation_resource_yields;
+    use crate::test_support::civilian_records;
     use crate::test_support::{OPTIONS, normal_start, random_start};
+    use crate::test_support::{province_records, unit_records};
     use crate::turn_flow::{answer, begin_campaign};
     use crate::*;
     use bevy_ecs::prelude::{Res, ResMut};
 
-    fn assert_opening_civilians(state: &GameSnapshot, nation: MajorNationId, count: usize) {
-        let units: Vec<_> = state
-            .civilian_units
+    fn assert_opening_civilians(
+        world: &bevy_ecs::world::World,
+        nation: MajorNationId,
+        count: usize,
+    ) {
+        let civilians = civilian_records(world);
+        let units: Vec<_> = civilians
             .entries()
-            .filter(|(_, unit)| unit.nation() == nation.nation())
+            .filter(|(_, unit)| unit.nation == nation.nation())
             .map(|(_, unit)| unit)
             .collect();
         assert_eq!(units.len(), count);
         assert!(
             units
                 .iter()
-                .all(|unit| *unit.order() == CivilianWorkOrder::Idle)
+                .all(|unit| unit.order == CivilianWorkOrder::Idle)
         );
-        assert!(units.iter().all(|unit| unit.location().tile().is_some()));
+        assert!(units.iter().all(|unit| unit.location.tile().is_some()));
         let expected_kinds = match count {
             2 => vec![CivilianUnitKind::Prospector, CivilianUnitKind::Engineer],
             5 => vec![
@@ -268,9 +274,12 @@ mod tests {
             ],
             _ => panic!("unexpected opening civilian count {count}"),
         };
-        let kinds: Vec<_> = units.iter().map(|unit| unit.unit_type()).collect();
+        let kinds: Vec<_> = units.iter().map(|unit| unit.unit_type).collect();
         assert_eq!(kinds, expected_kinds);
-        let trader = state.nations.city(nation).ship_order_count_by_type[ShipType::Trader];
+        let trader = world
+            .resource::<Nations>()
+            .city(nation)
+            .ship_order_count_by_type[ShipType::Trader];
         assert_eq!(trader, if count == 5 { 8 } else { 2 });
     }
 
@@ -301,10 +310,12 @@ mod tests {
             state.provinces[province].name = "Kept".to_owned();
         }
         let rng = state.rng;
-        state.run(|world| world.run_system_cached(name_capitals).unwrap());
+        let world = &mut state.start();
+        world.run_system_cached(name_capitals).unwrap();
+        let provinces = province_records(world);
         let names = ProvinceId::all()
             .take(7)
-            .map(|id| state.provinces[id].name.as_str())
+            .map(|id| provinces[id].name.as_str())
             .collect::<Vec<_>>();
         assert_eq!(
             names,
@@ -318,7 +329,7 @@ mod tests {
                 "Kept"
             ]
         );
-        assert_eq!(state.rng, rng);
+        assert_eq!(*world.resource::<RngState>(), rng);
     }
 
     #[test]
@@ -362,68 +373,71 @@ mod tests {
         story_ids[0] = -1003;
         state.data =
             GameData::from_news_story_ids(story_ids).with_capital_name_affixes("Capital of ", "!");
-        let stop = state
-            .run(|world| answer(TurnAnswer::CapitalSite(site), OPTIONS, world))
-            .unwrap();
-        let province = state.map[tile].province.unwrap();
-        assert_eq!(state.provinces[province].name, "Capital of Testland!");
+        let world = &mut state.start();
+        let stop = answer(TurnAnswer::CapitalSite(site), OPTIONS, world).unwrap();
+        let province = world.resource::<MapMgr>()[tile].province.unwrap();
+        assert_eq!(
+            province_records(world)[province].name,
+            "Capital of Testland!"
+        );
 
         assert!(matches!(
-            (stop, state.turn.phase),
+            (stop, world.resource::<TurnState>().phase),
             (
                 crate::TurnStop::TechnologyAdvance,
                 crate::PhaseCode::NEWSPAPER
             ) | (crate::TurnStop::Newspaper, crate::PhaseCode::RETURN_TO_MAP)
         ));
-        assert_eq!(state.turn.economic_turn, 1);
+        assert_eq!(world.resource::<TurnState>().economic_turn, 1);
         assert_eq!(
-            state.nations.majors[&MajorNationId::new(6)]
+            world.resource::<Nations>().majors[&MajorNationId::new(6)]
                 .towns
                 .get(&tile)
                 .unwrap()
                 .name,
             "FrogCity"
         );
-        assert!(state.map[tile].flags.is_city());
-        if let Some(province) = state.map[tile].province
-            && let Some(capital) = state.map.provinces[province].city_tile
-            && state.map[capital].flags.has_base_transport()
+        assert!(world.resource::<MapMgr>()[tile].flags.is_city());
+        if let Some(province) = world.resource::<MapMgr>()[tile].province
+            && let Some(capital) = world.resource::<MapMgr>().provinces[province].city_tile
+            && world.resource::<MapMgr>()[capital]
+                .flags
+                .has_base_transport()
         {
             assert!(
-                state.map[capital]
+                world.resource::<MapMgr>()[capital]
                     .flags
                     .contains(TileFlags::PROVINCE_CAPITAL_FORTIFICATION),
                 "InitialMilitia fortifies each owned province capital with base transport"
             );
         }
         assert_eq!(
-            state.nations.majors[&MajorNationId::new(6)]
+            world.resource::<Nations>().majors[&MajorNationId::new(6)]
                 .common
                 .home_tile,
             Some(tile)
         );
         assert!(
-            state.map[tile].region.is_some(),
+            world.resource::<MapMgr>()[tile].region.is_some(),
             "PlaceCity flood-fills a region"
         );
         assert_eq!(
-            state.nations.majors[&MajorNationId::new(6)]
+            world.resource::<Nations>().majors[&MajorNationId::new(6)]
                 .towns
                 .keys()
                 .next()
                 .copied(),
             Some(tile)
         );
-        assert_opening_civilians(&state, MajorNationId::new(6), 2);
+        assert_opening_civilians(world, MajorNationId::new(6), 2);
         assert!(
-            state
-                .military_units
+            unit_records(world)
                 .entries()
                 .any(|(_, unit)| unit.nation == MajorNationId::new(6).nation()),
             "SetHomeCityTileAndDisplayName runs InitialMilitia for the confirmed capital"
         );
         assert!(
-            state.nations.majors[&MajorNationId::new(6)]
+            world.resource::<Nations>().majors[&MajorNationId::new(6)]
                 .common
                 .unit_name_counter
                 > 1,
@@ -431,10 +445,17 @@ mod tests {
         );
         for nation in (0..MajorNationId::COUNT)
             .map(MajorNationId::new)
-            .filter(|nation| state.nations.major(*nation).common.home_tile.is_some())
+            .filter(|nation| {
+                world
+                    .resource::<Nations>()
+                    .major(*nation)
+                    .common
+                    .home_tile
+                    .is_some()
+            })
         {
             assert_eq!(
-                state.diplomacy.standings[nation.nation()][nation.nation()],
+                world.resource::<DiplomacyState>().standings[nation.nation()][nation.nation()],
                 0x100
             );
         }
@@ -463,31 +484,31 @@ mod tests {
         story_ids[0] = -1003;
         state.data =
             GameData::from_news_story_ids(story_ids).with_capital_name_affixes("", " City");
-        let stop = state.run(|world| begin_campaign(OPTIONS, world));
-        let province = state.map[home].province.unwrap();
-        assert_eq!(state.provinces[province].name, "Testland City");
+        let world = &mut state.start();
+        let stop = begin_campaign(OPTIONS, world);
+        let province = world.resource::<MapMgr>()[home].province.unwrap();
+        assert_eq!(province_records(world)[province].name, "Testland City");
         assert!(matches!(
-            (stop, state.turn.phase),
+            (stop, world.resource::<TurnState>().phase),
             (
                 crate::TurnStop::TechnologyAdvance,
                 crate::PhaseCode::NEWSPAPER
             ) | (crate::TurnStop::Newspaper, crate::PhaseCode::RETURN_TO_MAP)
         ));
-        assert_eq!(state.turn.economic_turn, 1);
+        assert_eq!(world.resource::<TurnState>().economic_turn, 1);
         assert_eq!(
-            state.nations.majors[&MajorNationId::new(6)]
+            world.resource::<Nations>().majors[&MajorNationId::new(6)]
                 .common
                 .home_tile,
             Some(home)
         );
         assert!(
-            state
-                .military_units
+            unit_records(world)
                 .entries()
                 .any(|(_, unit)| unit.nation == MajorNationId::new(6).nation()),
             "SetHomeCityTileAndDisplayName runs InitialMilitia for the Easy-path capital"
         );
-        state.access(
+        world.access(
             |turn: Res<TurnState>,
              map: Res<MapMgr>,
              provinces: Res<ProvinceEntities>,
@@ -507,21 +528,26 @@ mod tests {
                 )
             },
         );
-        assert_opening_civilians(&state, MajorNationId::new(6), 2);
+        assert_opening_civilians(world, MajorNationId::new(6), 2);
     }
 
     #[test]
     fn introductory_path_grants_five_human_civilians_and_two_per_ai() {
-        let mut state = random_start(Difficulty::Introductory);
-        state.run(|world| begin_campaign(OPTIONS, world));
-        assert_opening_civilians(&state, MajorNationId::new(6), 5);
+        let world = &mut random_start(Difficulty::Introductory).start();
+        begin_campaign(OPTIONS, world);
+        assert_opening_civilians(world, MajorNationId::new(6), 5);
         for nation in MajorNationId::all() {
             if nation == MajorNationId::new(6)
-                || state.nations.major(nation).common.home_tile.is_none()
+                || world
+                    .resource::<Nations>()
+                    .major(nation)
+                    .common
+                    .home_tile
+                    .is_none()
             {
                 continue;
             }
-            assert_opening_civilians(&state, nation, 2);
+            assert_opening_civilians(world, nation, 2);
         }
     }
 

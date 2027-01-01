@@ -144,7 +144,7 @@ fn show_click(
     map_state: Res<MapMgr>,
     ocean: Res<Ocean>,
     nations: Res<Nations>,
-    civilian_units: Res<CivilianUnits>,
+    civilians: Query<&CivilianLocation>,
     zones: Query<&SeaZone, With<TaskForceId>>,
     mut map: MapInteraction,
     mut audio: RetailAudioAssets,
@@ -166,13 +166,7 @@ fn show_click(
             map.show(selection, &map_state);
         }
         Click::SelectZone(_) => map.show_centered(
-            selection,
-            &turn,
-            &map_state,
-            &ocean,
-            &nations,
-            &civilian_units,
-            &zones,
+            selection, &turn, &map_state, &ocean, &nations, &civilians, &zones,
         ),
         Click::Garrison(province) => spawn_garrison(&mut commands, province),
         Click::SpyReport(province) => spawn_army_report(&mut commands, province),
@@ -205,7 +199,7 @@ fn show_click(
                 &map_state,
                 &ocean,
                 &nations,
-                &civilian_units,
+                &civilians,
                 &zones,
             );
         }
@@ -260,7 +254,7 @@ pub(super) fn sync_strategic_map_cursor(
     diplomacy: Res<DiplomacyState>,
     nations: Res<Nations>,
     units: StandingOrders,
-    civilian_units: Res<CivilianUnits>,
+    (civilians, work): (StandingCivilians, CurrentWork),
     forces: Query<FocusedFleet, With<TaskForceId>>,
     ships: Query<(&ShipType, &JoinsOrder)>,
     camera: Res<StrategicView>,
@@ -297,7 +291,8 @@ pub(super) fn sync_strategic_map_cursor(
             &diplomacy,
             &nations,
             &units,
-            &civilian_units,
+            &civilians,
+            &work,
             &forces,
             &ships,
         );
@@ -362,8 +357,8 @@ mod tests {
     }
 
     /// What a click on each tile would do.
-    fn actions(selection: StrategicSelection, game: &GameSnapshot) -> Vec<StrategicMapAction> {
-        game.read(
+    fn actions(selection: StrategicSelection, world: &mut World) -> Vec<StrategicMapAction> {
+        world.access(
             |turn: Res<TurnState>,
              map: Res<MapMgr>,
              provinces: Res<ProvinceEntities>,
@@ -375,7 +370,7 @@ mod tests {
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
              units: StandingOrders,
-             civilian_units: Res<CivilianUnits>,
+             (civilians, work): (StandingCivilians, CurrentWork),
              forces: Query<FocusedFleet, With<TaskForceId>>,
              ships: Query<(&ShipType, &JoinsOrder)>| {
                 TileId::all()
@@ -394,7 +389,8 @@ mod tests {
                             &diplomacy,
                             &nations,
                             &units,
-                            &civilian_units,
+                            &civilians,
+                            &work,
                             &forces,
                             &ships,
                         )
@@ -407,10 +403,10 @@ mod tests {
     fn hover(
         selection: StrategicSelection,
         tile: TileId,
-        game: &GameSnapshot,
+        world: &mut World,
     ) -> (u16, Option<TileHighlight>) {
-        let action = actions(selection, game)[usize::from(tile.get())];
-        map_hover(selection, tile, action, &game.turn, &game.map)
+        let action = actions(selection, world)[usize::from(tile.get())];
+        map_hover(selection, tile, action, world.resource(), world.resource())
     }
 
     #[test]
@@ -418,11 +414,12 @@ mod tests {
         let (game, selected, origin, hovered) = super::super::tests::two_engineers();
 
         let mut app = App::new();
+        game.install(app.world_mut());
+        let selected = test_support::civilian(selected, app.world_mut());
         let root = app
             .world_mut()
             .spawn(MapSelection(StrategicSelection::Civilian(Some(selected))))
             .id();
-        game.install(app.world_mut());
         app.insert_resource(StrategicView::Detailed { origin })
             .add_systems(Update, sync_strategic_map_cursor);
         app.world_mut().spawn((
@@ -476,26 +473,24 @@ mod tests {
 
     #[test]
     fn selecting_a_province_keeps_the_selection_until_orders_are_issued() {
-        let mut game = test_support::beginning_of_game();
+        let world = &mut test_support::beginning_of_game().start();
         let tile = TileId::all()
-            .zip(actions(StrategicSelection::None, &game))
+            .zip(actions(StrategicSelection::None, world))
             .find(|&(_, action)| {
                 action == StrategicMapAction::Army(ArmyMapCursorState::SelectProvince)
             })
             .map(|(tile, _)| tile)
             .expect("friendly city");
-        let province = game.map[tile].province.unwrap();
-        assert_eq!(hover(StrategicSelection::None, tile, &game), (1000, None));
+        let province = world.resource::<MapMgr>()[tile].province.unwrap();
+        assert_eq!(hover(StrategicSelection::None, tile, world), (1000, None));
         assert_eq!(
-            game.run(|world| click_strategic_map(StrategicSelection::None, tile, world))
-                .click,
+            click_strategic_map(StrategicSelection::None, tile, world).click,
             StrategicMapClick::SelectProvince(province)
         );
         let selection = StrategicSelection::Army(province);
-        assert_eq!(hover(selection, tile, &game), (1011, None));
+        assert_eq!(hover(selection, tile, world), (1011, None));
         assert_eq!(
-            game.run(|world| click_strategic_map(selection, tile, world))
-                .click,
+            click_strategic_map(selection, tile, world).click,
             StrategicMapClick::Garrison(province)
         );
     }
@@ -527,8 +522,7 @@ mod tests {
         let root = super::super::tests::map_root(&mut app);
         let selection = app.world().get::<MapSelection>(root).unwrap().0;
         let worker = selection.civilian().expect("initial civilian");
-        let game = GameSnapshot::capture(app.world());
-        let actions = actions(selection, &game);
+        let actions = actions(selection, app.world_mut());
         let target = |action| {
             TileId::all()
                 .zip(&actions)
@@ -563,11 +557,8 @@ mod tests {
         app.update();
         let after = input_ticks(&app, root);
         assert_ne!(after.0, before.0);
-        let game = GameSnapshot::capture(app.world());
-        assert_eq!(
-            game.civilian_units.get(&worker).unwrap().location().tile(),
-            Some(destination)
-        );
+        let location = app.world().get::<CivilianLocation>(worker).unwrap();
+        assert_eq!(location.tile(), Some(destination));
         assert_ne!(app.world().get::<MapSelection>(root).unwrap().0, selection);
         Ok(())
     }
@@ -575,21 +566,21 @@ mod tests {
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn unselected_foreign_city_opens_a_report_without_advancing_selection() -> anyhow::Result<()> {
-        let game = test_support::beginning_of_game();
+        let mut app = map_app(test_support::beginning_of_game())?;
+        let world = app.world_mut();
         let tile = TileId::all()
-            .zip(actions(StrategicSelection::Civilian(None), &game))
+            .zip(actions(StrategicSelection::Civilian(None), world))
             .find(|&(_, action)| action == StrategicMapAction::Army(ArmyMapCursorState::SpyReport))
             .map(|(tile, _)| tile)
             .expect("foreign city");
-        let city = game.provinces[game.map[tile].province.unwrap()]
-            .name
-            .clone();
+        let province = world.resource::<MapMgr>()[tile].province.unwrap();
+        let province = world.resource::<ProvinceEntities>()[province];
+        let city = world.get::<ProvinceName>(province).unwrap().0.clone();
         assert_eq!(
-            hover(StrategicSelection::Civilian(None), tile, &game),
+            hover(StrategicSelection::Civilian(None), tile, world),
             (1010, None)
         );
 
-        let mut app = map_app(game)?;
         let root = super::super::tests::map_root(&mut app);
         app.world_mut()
             .entity_mut(root)
@@ -710,14 +701,14 @@ mod tests {
 
     #[test]
     fn switching_to_land_orders_releases_the_temporary_fleet() {
-        let (mut game, _, force, ship) = two_frigates_in_player_port();
-        let army = game.run(|world| {
-            let force = test_support::task_force(force, world);
-            let fleet = StrategicSelection::Navy(Some(NavyFocus::Force(force)));
-            select_army(fleet, ProvinceId::new(1), world)
-        });
-        assert!(!game.navy.task_forces().any(|(id, _)| id == force));
-        assert!(game.navy.ships().any(|(id, _)| id == ship));
+        let (game, _, force, ship) = two_frigates_in_player_port();
+        let world = &mut game.start();
+        let force = test_support::task_force(force, world);
+        let ship = test_support::ship(ship, world);
+        let fleet = StrategicSelection::Navy(Some(NavyFocus::Force(force)));
+        let army = select_army(fleet, ProvinceId::new(1), world);
+        assert!(world.get_entity(force).is_err());
+        assert!(world.get_entity(ship).is_ok());
         assert_eq!(army, StrategicSelection::Army(ProvinceId::new(1)));
     }
 
@@ -759,10 +750,10 @@ mod tests {
             parts.map[tile].action = TileAction::try_from_retail(marker);
             parts.map[tile].owner_nation = Some(TileOwnerTag::new(NATION_COUNT as u8));
         }
-        let game = parts.with_loaded_stacks();
+        let world = &mut parts.with_loaded_stacks().start();
         for (tile, (marker, expected)) in TileId::all().zip(cases) {
-            let cursor = |selected: Option<OceanZoneId>| {
-                navy_cursor_token(game.read(
+            let mut cursor = |selected: Option<OceanZoneId>| {
+                navy_cursor_token(world.access(
                     |turn: Res<TurnState>,
                      map: Res<MapMgr>,
                      provinces: Res<ProvinceEntities>,
@@ -831,16 +822,10 @@ mod tests {
              map_state: Res<MapMgr>,
              ocean: Res<Ocean>,
              nations: Res<Nations>,
-             civilian_units: Res<CivilianUnits>,
+             civilians: Query<&CivilianLocation>,
              zones: Query<&SeaZone, With<TaskForceId>>| {
                 map.show_centered(
-                    fleet,
-                    &turn,
-                    &map_state,
-                    &ocean,
-                    &nations,
-                    &civilian_units,
-                    &zones,
+                    fleet, &turn, &map_state, &ocean, &nations, &civilians, &zones,
                 );
                 assert_eq!(map.selection.navy().unwrap().zone(&zones), Some(zone));
             },

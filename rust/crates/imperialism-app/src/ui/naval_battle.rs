@@ -815,9 +815,9 @@ mod tests {
     #[test]
     fn naval_battle_projects_units_onto_stride_six_anchors() {
         let state = player_naval_battle_state();
-        let mut probe = state.clone();
-        probe.run(|world| ensure_navy_battle(OPTIONS, world));
-        let expected: Vec<_> = navy_battle(&probe.continuation)
+        let probe = &mut state.clone().start();
+        ensure_navy_battle(OPTIONS, probe);
+        let expected: Vec<_> = navy_battle(probe.resource())
             .expect("interactive battle starts on enter")
             .units()
             .filter_map(|unit| {
@@ -827,7 +827,7 @@ mod tests {
             })
             .collect();
         assert_eq!(
-            navy_battle(&probe.continuation).unwrap().stage(),
+            navy_battle(probe.resource()).unwrap().stage(),
             NavyBattleStage::Deploying
         );
         assert!(
@@ -835,7 +835,7 @@ mod tests {
             "player-as-defender starts undeployed; auto-deploy does not run first"
         );
         assert!(
-            navy_battle(&probe.continuation)
+            navy_battle(probe.resource())
                 .unwrap()
                 .selected_reachable_tiles()
                 .any(|tile| tile == 5 * 0x1d),
@@ -857,17 +857,15 @@ mod tests {
         let mut expected = expected;
         expected.sort();
         assert_eq!(projected, expected);
-        let expected_caption = {
-            let session = GameSnapshot::capture(app.world());
-            let pending = pending_naval_battle(&session.continuation).expect("pending encounter");
-            session.read(
-                |nations: Res<Nations>,
-                 roster: Res<FleetRoster>,
-                 owners: Query<&Owner, With<TaskForceId>>| {
-                    navy_battle_caption(pending, &nations, &roster, &owners)
-                },
-            )
-        };
+        let expected_caption = app.world_mut().access(
+            |continuation: Res<TurnContinuation>,
+             nations: Res<Nations>,
+             roster: Res<FleetRoster>,
+             owners: Query<&Owner, With<TaskForceId>>| {
+                let pending = pending_naval_battle(&continuation).expect("pending encounter");
+                navy_battle_caption(pending, &nations, &roster, &owners)
+            },
+        );
         assert_eq!(caption(&mut app), expected_caption);
     }
 
@@ -1014,13 +1012,9 @@ mod tests {
                 .selected_reachable_tiles()
                 .next()
                 .unwrap();
-            let mut expected = game.clone();
+            let expected = &mut game.clone().start();
             assert_eq!(
-                expected.run(|world| apply_navy_action(
-                    NavalBattleAction::Click(destination),
-                    OPTIONS,
-                    world
-                )),
+                apply_navy_action(NavalBattleAction::Click(destination), OPTIONS, expected),
                 Ok(NavyBattleProgress::default())
             );
             click_tile(&mut app, destination);
@@ -1050,7 +1044,7 @@ mod tests {
             }
             assert_eq!(position(&app), Val2::ZERO);
             assert!(app.world().get::<ShipGlide>(ship).is_none());
-            assert!(GameSnapshot::capture(app.world()) == expected);
+            assert!(GameSnapshot::capture(app.world()) == GameSnapshot::capture(expected));
         }
         Ok(())
     }

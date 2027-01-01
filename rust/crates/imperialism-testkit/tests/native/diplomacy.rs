@@ -1,7 +1,7 @@
 //! Native transition differentials for diplomacy grants and aid.
 
 use super::NationCase;
-use bevy_ecs::prelude::{Query, Res, ResMut};
+use bevy_ecs::prelude::*;
 use imperialism_core::*;
 use serde::Deserialize;
 
@@ -20,9 +20,9 @@ struct AllyScores {
     peace: f32,
 }
 
-native!(diplomacy_ally_scores, |state, case: AllyScoreCase| {
+native!(diplomacy_ally_scores, |world, case: AllyScoreCase| {
     let (army, navy, peace) =
-        differential::diplomacy_ally_scores(state, case.nation, case.target, case.secondary);
+        differential::diplomacy_ally_scores(world, case.nation, case.target, case.secondary);
     AllyScores { army, navy, peace }
 });
 
@@ -43,7 +43,7 @@ struct AidAllocationCase {
 
 native!(
     diplomacy_grant_entry_updates_treasury,
-    |state, case: DiplomacyGrantCase| {
+    |world, case: DiplomacyGrantCase| {
         set_diplomacy_grant(
             case.nation,
             case.target,
@@ -51,25 +51,25 @@ native!(
                 amount: case.amount,
                 recurring: false,
             }),
-            &mut state.nations,
+            &mut world.resource_mut(),
         )
     }
 );
 
 native!(
     diplomacy_reset_preserves_recurring_grants,
-    |state, case: NationCase| {
-        reset_diplomacy_commitments(case.nation, &mut state.nations);
+    |world, case: NationCase| {
+        reset_diplomacy_commitments(case.nation, &mut world.resource_mut());
     }
 );
 
-native!(aid_allocation, |state, case: AidAllocationCase| {
+native!(aid_allocation, |world, case: AidAllocationCase| {
     add_aid_allocation(
         case.nation,
         case.minor_nation,
         case.resource,
         case.amount,
-        &mut state.nations,
+        &mut world.resource_mut(),
     );
 });
 
@@ -78,8 +78,8 @@ native!(
         diplomacy_phase_applies_grant_and_consulate,
         second_turn_diplomacy_phase
     ],
-    |state, (): ()| {
-        state.access(
+    |world, (): ()| {
+        world.access(
             |mut turn: ResMut<TurnState>,
              mut map: ResMut<MapMgr>,
              (provinces, owners, forts): (
@@ -94,7 +94,7 @@ native!(
              mut diplomacy: ResMut<DiplomacyState>,
              mut nations: ResMut<Nations>,
              mut units: Armies,
-             mut civilian_units: ResMut<CivilianUnits>,
+             (mut civilians, mut commands): (CivilianPlaces, Commands),
              navy: FightingShips,
              landings: Landings,
              mut pending: ResMut<PendingWorkState>,
@@ -112,7 +112,8 @@ native!(
                     &mut diplomacy,
                     &mut nations,
                     &mut units,
-                    &mut civilian_units,
+                    &mut civilians,
+                    &mut commands,
                     &navy,
                     &landings,
                     &mut pending,
@@ -120,7 +121,7 @@ native!(
                 )
             },
         );
-        diplomacy_phase_result(&state.pending, &state.continuation)
+        diplomacy_phase_result(world.resource(), world.resource())
     }
 );
 
@@ -155,8 +156,8 @@ fn player_order_result(result: Result<(), PlayerDiplomacyRefusal>) -> i32 {
     }
 }
 
-fn player_policy_result(state: &mut GameSnapshot, case: PlayerDiplomacyPolicyCase) -> i32 {
-    player_order_result(state.access(
+fn player_policy_result(world: &mut World, case: PlayerDiplomacyPolicyCase) -> i32 {
+    player_order_result(world.access(
         |turn: Res<TurnState>,
          mut map: ResMut<MapMgr>,
          ocean: Res<Ocean>,
@@ -164,7 +165,7 @@ fn player_policy_result(state: &mut GameSnapshot, case: PlayerDiplomacyPolicyCas
          mut diplomacy: ResMut<DiplomacyState>,
          mut nations: ResMut<Nations>,
          mut units: Armies,
-         mut civilian_units: ResMut<CivilianUnits>,
+         (mut civilians, mut commands): (CivilianPlaces, Commands),
          mut pending: ResMut<PendingWorkState>| {
             toggle_player_diplomacy_policy(
                 case.source,
@@ -178,7 +179,8 @@ fn player_policy_result(state: &mut GameSnapshot, case: PlayerDiplomacyPolicyCas
                 &mut diplomacy,
                 &mut nations,
                 &mut units,
-                &mut civilian_units,
+                &mut civilians,
+                &mut commands,
                 &mut pending,
             )
         },
@@ -203,15 +205,19 @@ native!(
     player_policy_result
 );
 
-fn player_trade_policy_result(state: &mut GameSnapshot, case: PlayerTradePolicyCase) -> i32 {
-    player_order_result(apply_player_trade_policy(
-        case.source,
-        case.target,
-        case.policy,
-        false,
-        &state.turn,
-        &state.diplomacy,
-        &mut state.nations,
+fn player_trade_policy_result(world: &mut World, case: PlayerTradePolicyCase) -> i32 {
+    player_order_result(world.access(
+        |turn: Res<TurnState>, diplomacy: Res<DiplomacyState>, mut nations: ResMut<Nations>| {
+            apply_player_trade_policy(
+                case.source,
+                case.target,
+                case.policy,
+                false,
+                &turn,
+                &diplomacy,
+                &mut nations,
+            )
+        },
     ))
 }
 
@@ -225,11 +231,11 @@ native!(
     player_trade_policy_result
 );
 
-fn player_colony_boycott_result(state: &mut GameSnapshot, case: PlayerColonyBoycottCase) -> i32 {
+fn player_colony_boycott_result(world: &mut World, case: PlayerColonyBoycottCase) -> i32 {
     player_order_result(toggle_player_colony_boycott(
         case.source,
         case.target,
-        &mut state.nations,
+        &mut world.resource_mut(),
     ))
 }
 
@@ -247,8 +253,8 @@ native!(
         player_diplomacy_policy_posts_consulate,
         player_diplomacy_policy_rejects_consulate_on_major
     ],
-    |state, case: PlayerDiplomacyPolicyCase| {
-        state
+    |world, case: PlayerDiplomacyPolicyCase| {
+        world
             .access(
                 |turn: Res<TurnState>,
                  mut map: ResMut<MapMgr>,
@@ -257,7 +263,7 @@ native!(
                  mut diplomacy: ResMut<DiplomacyState>,
                  mut nations: ResMut<Nations>,
                  mut units: Armies,
-                 mut civilian_units: ResMut<CivilianUnits>,
+                 (mut civilians, mut commands): (CivilianPlaces, Commands),
                  mut pending: ResMut<PendingWorkState>| {
                     toggle_player_diplomacy_policy(
                         case.source,
@@ -271,7 +277,8 @@ native!(
                         &mut diplomacy,
                         &mut nations,
                         &mut units,
-                        &mut civilian_units,
+                        &mut civilians,
+                        &mut commands,
                         &mut pending,
                     )
                 },

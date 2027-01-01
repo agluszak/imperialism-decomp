@@ -385,6 +385,7 @@ pub(super) mod tests {
     use super::*;
     use crate::military::navy_capitol_threatened;
     use crate::navy_orders::assessment::navy_zone_similarity_score;
+
     use crate::test_support::{add_ship, game_state};
     use bevy_ecs::prelude::Res;
 
@@ -470,7 +471,8 @@ pub(super) mod tests {
                 NavalAggression::Cautious,
             ),
         );
-        state.read(|roster: Res<FleetRoster>, navy: FightingShips| {
+        let world = &mut state.start();
+        world.access(|roster: Res<FleetRoster>, navy: FightingShips| {
             let ship = navy.get(roster.ship(id).unwrap()).unwrap();
             for component in [
                 NavyPriorityComponent::Resolve,
@@ -489,18 +491,21 @@ pub(super) mod tests {
             &mut state,
             frigate(NationId::new(0), zone, NavalAggression::Cautious),
         );
+        let world = &mut state.start();
         assert_eq!(
-            state.read(|technology: Res<TechnologyState>, navy: FightingShips| {
+            world.access(|technology: Res<TechnologyState>, navy: FightingShips| {
                 navy_zone_similarity_score(zone, |_| true, &technology, &navy)
             }),
             153.4
         );
-        let ship = &mut state.navy[id];
-        ship.ship_type = ShipType::ShipOfTheLine;
-        ship.strength = 1600;
-        let baselines = navy_category_baselines(&state.technology.industry_enabled_by_slot);
+        let ship = crate::test_support::ship(id, world);
+        world
+            .entity_mut(ship)
+            .insert((ShipType::ShipOfTheLine, Strength(1600)));
+        let baselines =
+            navy_category_baselines(&world.resource::<TechnologyState>().industry_enabled_by_slot);
         let mut vector = NavyPriorityTable::default();
-        state.read(|roster: Res<FleetRoster>, navy: FightingShips| {
+        world.access(|roster: Res<FleetRoster>, navy: FightingShips| {
             let ship = navy.get(roster.ship(id).unwrap()).unwrap();
             let (_, zone, &ship_type, ..) = ship;
             assert_eq!(ship_turn_distance(ship_type, zone.0, &[2]), 1);
@@ -509,7 +514,7 @@ pub(super) mod tests {
         });
         assert_eq!(*vector.as_array(), [0.0, 0.0, 0.0, 100.0]);
         assert_eq!(
-            state.read(|technology: Res<TechnologyState>, navy: FightingShips| {
+            world.access(|technology: Res<TechnologyState>, navy: FightingShips| {
                 navy_zone_similarity_score(zone, |_| true, &technology, &navy)
             }),
             0.0
@@ -528,7 +533,8 @@ pub(super) mod tests {
                 port_tile: tile,
             }),
         ];
-        assert!(!state.read(
+        let world = &mut state.start();
+        assert!(!world.access(
             |map: Res<MapMgr>,
              ocean: Res<Ocean>,
              technology: Res<TechnologyState>,
@@ -542,17 +548,18 @@ pub(super) mod tests {
                 &navy
             )
         ));
-        state.navy.insert_ship(
+        crate::navy::insert_ship(
             ShipId::new(0),
             frigate(
                 NationId::new(1),
                 OceanZoneId::new(0),
                 NavalAggression::Cautious,
             ),
+            world,
         );
-        state.diplomacy.relationships[NationId::new(0)][NationId::new(1)] =
+        world.resource_mut::<DiplomacyState>().relationships[NationId::new(0)][NationId::new(1)] =
             DiplomaticRelationship::War;
-        assert!(state.read(
+        assert!(world.access(
             |map: Res<MapMgr>,
              ocean: Res<Ocean>,
              technology: Res<TechnologyState>,

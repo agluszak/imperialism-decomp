@@ -366,7 +366,7 @@ mod tests {
             major
         });
         parts.nations = Nations::new(majors, IndexMap::new());
-        let mut state = parts.with_loaded_stacks();
+        let state = &mut parts.with_loaded_stacks().start();
         assert!(matches!(
             state.access(
                 |turn: Res<TurnState>,
@@ -378,7 +378,7 @@ mod tests {
                  mut diplomacy: ResMut<DiplomacyState>,
                  mut nations: ResMut<Nations>,
                  mut units: Armies,
-                 mut civilian_units: ResMut<CivilianUnits>,
+                 (mut civilians, mut commands): (CivilianPlaces, Commands),
                  mut pending: ResMut<PendingWorkState>,
                  mut continuation: ResMut<TurnContinuation>| {
                     begin_trade_phase(
@@ -391,7 +391,8 @@ mod tests {
                         &mut diplomacy,
                         &mut nations,
                         &mut units,
-                        &mut civilian_units,
+                        &mut civilians,
+                        &mut commands,
                         &mut pending,
                         &mut continuation,
                     )
@@ -399,6 +400,7 @@ mod tests {
             ),
             TradeProgress::Offer(_)
         ));
+        let state = GameSnapshot::capture(state);
         let mut app = crate::ui::test_support::retail_app(AppState::OfferSheet)?;
         crate::ui::insert_game_session_world(app.world_mut(), state.clone());
         app.add_plugins((CheckboxPlugin, OfferSheetPlugin, crate::ui::DealBookPlugin));
@@ -419,7 +421,7 @@ mod tests {
         };
         use bevy::input_focus::FocusedInput;
 
-        let (mut app, mut state) = offer_sheet_app()?;
+        let (mut app, state) = offer_sheet_app()?;
         let window = app.world_mut().spawn(Window::default()).id();
         let generated::Flagview8500 {
             shee: sheet,
@@ -500,20 +502,18 @@ mod tests {
         app.world_mut()
             .trigger(FocusedInput::new(amount, key, window));
         app.update();
-        state
-            .run(|world| {
-                answer(
-                    TurnAnswer::Trade {
-                        quantity: 0,
-                        stop_buying: true,
-                    },
-                    OPTIONS,
-                    world,
-                )
-            })
-            .unwrap();
+        let state = &mut state.start();
+        answer(
+            TurnAnswer::Trade {
+                quantity: 0,
+                stop_buying: true,
+            },
+            OPTIONS,
+            state,
+        )
+        .unwrap();
         let world = app.world();
-        assert_eq!(GameSnapshot::capture(world), state);
+        assert_eq!(GameSnapshot::capture(world), GameSnapshot::capture(state));
         assert_eq!(world.get::<Visibility>(book), Some(&Visibility::Hidden));
         Ok(())
     }
@@ -545,7 +545,7 @@ mod tests {
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn stop_buying_checkbox_toggles_the_mark_and_clears_the_bid_on_purchase() -> anyhow::Result<()>
     {
-        let (mut app, mut state) = offer_sheet_app()?;
+        let (mut app, state) = offer_sheet_app()?;
         let stop = sheet(&mut app).nomo;
         let accept = sheet(&mut app).acce;
         let world = app.world_mut();
@@ -572,15 +572,14 @@ mod tests {
             quantity: purchase_limit(offer),
             stop_buying: true,
         };
-        state
-            .run(|world| imperialism_core::answer(answer, OPTIONS, world))
-            .unwrap();
+        let state = &mut state.start();
+        imperialism_core::answer(answer, OPTIONS, state).unwrap();
         let game = GameSnapshot::capture(world);
         assert_eq!(
             player_trade_order(buyer, offer.commodity, &game.nations),
             PlayerTradeOrder::None
         );
-        assert_eq!(game, state);
+        assert_eq!(game, GameSnapshot::capture(state));
         Ok(())
     }
 
@@ -640,7 +639,7 @@ mod tests {
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn invalid_quantity_owns_input_until_dismissed_and_preserves_the_edit() -> anyhow::Result<()> {
-        let (mut app, mut state) = offer_sheet_app()?;
+        let (mut app, state) = offer_sheet_app()?;
         let accept = sheet(&mut app).acce;
         let reject = sheet(&mut app).reje;
         let minister = sheet(&mut app).form;
@@ -696,26 +695,27 @@ mod tests {
         assert!(app.world().get::<Checked>(stop).is_some());
         app.world_mut().trigger(Activate { entity: reject });
         app.world_mut().flush();
-        state
-            .run(|world| {
-                answer(
-                    TurnAnswer::Trade {
-                        quantity: 0,
-                        stop_buying: true,
-                    },
-                    OPTIONS,
-                    world,
-                )
-            })
-            .unwrap();
-        assert_eq!(GameSnapshot::capture(app.world()), state);
+        let state = &mut state.start();
+        answer(
+            TurnAnswer::Trade {
+                quantity: 0,
+                stop_buying: true,
+            },
+            OPTIONS,
+            state,
+        )
+        .unwrap();
+        assert_eq!(
+            GameSnapshot::capture(app.world()),
+            GameSnapshot::capture(state)
+        );
         Ok(())
     }
 
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn repeated_activation_cannot_answer_an_unseen_offer() -> anyhow::Result<()> {
-        let (mut app, mut state) = offer_sheet_app()?;
+        let (mut app, state) = offer_sheet_app()?;
         let reject = sheet(&mut app).reje;
         let quantity = sheet(&mut app).purc;
         let stop = sheet(&mut app).nomo;
@@ -728,28 +728,28 @@ mod tests {
             value: true,
             is_final: true,
         });
-        state
-            .run(|world| {
-                answer(
-                    TurnAnswer::Trade {
-                        quantity: 0,
-                        stop_buying: true,
-                    },
-                    OPTIONS,
-                    world,
-                )
-            })
-            .unwrap();
+        let state = &mut state.start();
+        answer(
+            TurnAnswer::Trade {
+                quantity: 0,
+                stop_buying: true,
+            },
+            OPTIONS,
+            state,
+        )
+        .unwrap();
         app.world_mut().trigger(Activate { entity: reject });
-        let next =
-            pending_trade_offer(&state.continuation).expect("fixture has a second commodity");
+        let next = pending_trade_offer(state.resource()).expect("fixture has a second commodity");
         assert_ne!(initial.commodity, next.commodity);
         app.world_mut().trigger(Activate { entity: reject });
         app.world_mut().flush();
-        assert_eq!(GameSnapshot::capture(app.world()), state);
+        assert_eq!(
+            GameSnapshot::capture(app.world()),
+            GameSnapshot::capture(state)
+        );
         // AI sellers may make further offers. Compare each pair of activations
         // to exactly one core reply, including the final one that closes the sheet.
-        while let Some(offer) = pending_trade_offer(&state.continuation) {
+        while let Some(offer) = pending_trade_offer(state.resource()) {
             app.update();
             assert_eq!(
                 app.world()
@@ -760,22 +760,22 @@ mod tests {
                 purchase_limit(offer).to_string()
             );
             assert!(app.world().get::<Checked>(stop).is_none());
-            state
-                .run(|world| {
-                    answer(
-                        TurnAnswer::Trade {
-                            quantity: 0,
-                            stop_buying: false,
-                        },
-                        OPTIONS,
-                        world,
-                    )
-                })
-                .unwrap();
+            answer(
+                TurnAnswer::Trade {
+                    quantity: 0,
+                    stop_buying: false,
+                },
+                OPTIONS,
+                state,
+            )
+            .unwrap();
             app.world_mut().trigger(Activate { entity: reject });
             app.world_mut().trigger(Activate { entity: reject });
             app.world_mut().flush();
-            assert_eq!(GameSnapshot::capture(app.world()), state);
+            assert_eq!(
+                GameSnapshot::capture(app.world()),
+                GameSnapshot::capture(state)
+            );
         }
         Ok(())
     }

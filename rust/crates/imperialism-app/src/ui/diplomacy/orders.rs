@@ -48,7 +48,7 @@ pub(super) fn apply_diplomacy_target(
     mut diplomacy: ResMut<DiplomacyState>,
     mut nations: ResMut<Nations>,
     mut units: Armies,
-    mut civilian_units: ResMut<CivilianUnits>,
+    mut civilians: CivilianPlaces,
     mut pending: ResMut<PendingWorkState>,
     mut commands: Commands,
 ) {
@@ -74,7 +74,8 @@ pub(super) fn apply_diplomacy_target(
             &mut diplomacy,
             &mut nations,
             &mut units,
-            &mut civilian_units,
+            &mut civilians,
+            &mut commands,
             &mut pending,
         ),
         DiplomacyMode::Grant(grant) => {
@@ -174,7 +175,7 @@ fn bind_diplomacy_notice(
                                mut diplomacy: ResMut<DiplomacyState>,
                                mut nations: ResMut<Nations>,
                                mut units: Armies,
-                               mut civilian_units: ResMut<CivilianUnits>,
+                               mut civilians: CivilianPlaces,
                                mut pending: ResMut<PendingWorkState>,
                                mut commands: Commands,
                                mut audio: RetailAudioAssets| {
@@ -191,7 +192,8 @@ fn bind_diplomacy_notice(
                     &mut diplomacy,
                     &mut nations,
                     &mut units,
-                    &mut civilian_units,
+                    &mut civilians,
+                    &mut commands,
                     &mut pending,
                 );
                 let mode = DiplomacyMode::Treaty(policy);

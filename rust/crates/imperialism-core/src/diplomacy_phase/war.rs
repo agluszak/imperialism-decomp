@@ -9,7 +9,6 @@ use crate::diplomacy_phase::scores::{
 use crate::military::is_capitol_threatened;
 use crate::ocean::first_port_zone_for_nation;
 use crate::territory::are_nations_border_linked;
-use bevy_ecs::prelude::Query;
 
 pub(super) fn queue_war(
     source: NationId,
@@ -22,7 +21,8 @@ pub(super) fn queue_war(
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
     units: &mut Armies,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    commands: &mut Commands,
     pending: &mut PendingWorkState,
 ) {
     if let Some(major) = MajorNationId::from_nation(source)
@@ -51,16 +51,7 @@ pub(super) fn queue_war(
         && owner_slot(minor, nations) != source
     {
         change_master(
-            minor,
-            source,
-            turn,
-            map,
-            ocean,
-            rng,
-            diplomacy,
-            nations,
-            units,
-            civilian_units,
+            minor, source, turn, map, ocean, rng, diplomacy, nations, units, civilians, commands,
             pending,
         );
     }
@@ -77,7 +68,8 @@ pub(super) fn process_one_queued_war(
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
     units: &mut Armies,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    commands: &mut Commands,
     navy: &FightingShips,
     pending: &mut PendingWorkState,
 ) -> TurnContinuation {
@@ -114,7 +106,8 @@ pub(super) fn process_one_queued_war(
             diplomacy,
             nations,
             units,
-            civilian_units,
+            civilians,
+            commands,
             pending,
         );
     }
@@ -144,7 +137,8 @@ pub(super) fn process_one_queued_war(
             diplomacy,
             nations,
             units,
-            civilian_units,
+            civilians,
+            commands,
             pending,
         );
     }
@@ -162,7 +156,8 @@ pub(super) fn process_one_queued_war(
         diplomacy,
         nations,
         units,
-        civilian_units,
+        civilians,
+        commands,
         navy,
         pending,
     )
@@ -182,7 +177,8 @@ pub(super) fn continue_war_reactions(
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
     units: &mut Armies,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    commands: &mut Commands,
     navy: &FightingShips,
     pending: &mut PendingWorkState,
 ) -> TurnContinuation {
@@ -206,22 +202,8 @@ pub(super) fn continue_war_reactions(
                 });
             }
             ai_handle_minor_war(
-                favorite,
-                second,
-                first,
-                turn,
-                map,
-                provinces,
-                owners,
-                ocean,
-                rng,
-                technology,
-                diplomacy,
-                nations,
-                units,
-                civilian_units,
-                navy,
-                pending,
+                favorite, second, first, turn, map, provinces, owners, ocean, rng, technology,
+                diplomacy, nations, units, civilians, commands, navy, pending,
             );
         }
         return TurnContinuation::None;
@@ -246,23 +228,8 @@ pub(super) fn continue_war_reactions(
             });
         }
         ai_handle_role_swap(
-            other,
-            second,
-            first,
-            false,
-            turn,
-            map,
-            provinces,
-            owners,
-            ocean,
-            rng,
-            technology,
-            diplomacy,
-            nations,
-            units,
-            civilian_units,
-            navy,
-            pending,
+            other, second, first, false, turn, map, provinces, owners, ocean, rng, technology,
+            diplomacy, nations, units, civilians, commands, navy, pending,
         );
     }
     while cursor < MajorNationId::COUNT * 2 {
@@ -283,23 +250,8 @@ pub(super) fn continue_war_reactions(
             });
         }
         ai_handle_role_swap(
-            other,
-            second,
-            first,
-            true,
-            turn,
-            map,
-            provinces,
-            owners,
-            ocean,
-            rng,
-            technology,
-            diplomacy,
-            nations,
-            units,
-            civilian_units,
-            navy,
-            pending,
+            other, second, first, true, turn, map, provinces, owners, ocean, rng, technology,
+            diplomacy, nations, units, civilians, commands, navy, pending,
         );
     }
     TurnContinuation::None
@@ -315,7 +267,8 @@ pub(super) fn apply_war_join_decision(
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
     units: &mut Armies,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    commands: &mut Commands,
     pending: &mut PendingWorkState,
 ) {
     let nation = prompt.nation.nation();
@@ -332,7 +285,8 @@ pub(super) fn apply_war_join_decision(
                 diplomacy,
                 nations,
                 units,
-                civilian_units,
+                civilians,
+                commands,
                 pending,
             );
         }
@@ -348,7 +302,8 @@ pub(super) fn apply_war_join_decision(
                     diplomacy,
                     nations,
                     units,
-                    civilian_units,
+                    civilians,
+                    commands,
                     pending,
                 );
             }
@@ -365,7 +320,8 @@ pub(super) fn apply_war_join_decision(
                 diplomacy,
                 nations,
                 units,
-                civilian_units,
+                civilians,
+                commands,
                 pending,
             );
         }
@@ -381,7 +337,8 @@ pub(super) fn apply_war_join_decision(
                 diplomacy,
                 nations,
                 units,
-                civilian_units,
+                civilians,
+                commands,
                 pending,
             );
         }
@@ -397,7 +354,8 @@ pub(super) fn apply_war_join_decision(
                 diplomacy,
                 nations,
                 units,
-                civilian_units,
+                civilians,
+                commands,
                 pending,
             );
         }
@@ -413,7 +371,8 @@ pub(super) fn apply_war_join_decision(
                 diplomacy,
                 nations,
                 units,
-                civilian_units,
+                civilians,
+                commands,
                 pending,
             );
         }
@@ -435,7 +394,8 @@ pub(super) fn ai_handle_minor_war(
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
     units: &mut Armies,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    commands: &mut Commands,
     navy: &FightingShips,
     pending: &mut PendingWorkState,
 ) {
@@ -529,7 +489,8 @@ pub(super) fn ai_handle_minor_war(
                 diplomacy,
                 nations,
                 units,
-                civilian_units,
+                civilians,
+                commands,
                 pending,
             );
         }
@@ -545,7 +506,8 @@ pub(super) fn ai_handle_minor_war(
             diplomacy,
             nations,
             units,
-            civilian_units,
+            civilians,
+            commands,
             pending,
         );
     }
@@ -566,7 +528,8 @@ pub(super) fn ai_handle_role_swap(
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
     units: &mut Armies,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    commands: &mut Commands,
     navy: &FightingShips,
     pending: &mut PendingWorkState,
 ) {
@@ -643,7 +606,8 @@ pub(super) fn ai_handle_role_swap(
                 diplomacy,
                 nations,
                 units,
-                civilian_units,
+                civilians,
+                commands,
                 pending,
             );
         } else {
@@ -658,7 +622,8 @@ pub(super) fn ai_handle_role_swap(
                 diplomacy,
                 nations,
                 units,
-                civilian_units,
+                civilians,
+                commands,
                 pending,
             );
         }
@@ -676,7 +641,8 @@ pub(super) fn ai_handle_role_swap(
             diplomacy,
             nations,
             units,
-            civilian_units,
+            civilians,
+            commands,
             pending,
         );
     } else {
@@ -691,7 +657,8 @@ pub(super) fn ai_handle_role_swap(
             diplomacy,
             nations,
             units,
-            civilian_units,
+            civilians,
+            commands,
             pending,
         );
     }
@@ -711,7 +678,8 @@ pub(super) fn evaluate_join_war(
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
     units: &mut Armies,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    commands: &mut Commands,
     navy: &FightingShips,
     landings: &Landings,
     pending: &mut PendingWorkState,
@@ -759,7 +727,8 @@ pub(super) fn evaluate_join_war(
             diplomacy,
             nations,
             units,
-            civilian_units,
+            civilians,
+            commands,
             pending,
         );
         add_treaty_event(
@@ -783,7 +752,8 @@ pub(super) fn peace_allies_fighting(
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
     units: &mut Armies,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    commands: &mut Commands,
     pending: &mut PendingWorkState,
 ) {
     let allies: Vec<_> = majors()
@@ -806,7 +776,8 @@ pub(super) fn peace_allies_fighting(
             diplomacy,
             nations,
             units,
-            civilian_units,
+            civilians,
+            commands,
             pending,
         );
     }
@@ -823,7 +794,8 @@ pub(super) fn queue_wars_against_enemies_of(
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
     units: &mut Armies,
-    civilian_units: &mut CivilianUnits,
+    civilians: &mut CivilianPlaces,
+    commands: &mut Commands,
     pending: &mut PendingWorkState,
 ) {
     let enemies: Vec<_> = majors()
@@ -845,7 +817,8 @@ pub(super) fn queue_wars_against_enemies_of(
             diplomacy,
             nations,
             units,
-            civilian_units,
+            civilians,
+            commands,
             pending,
         );
     }

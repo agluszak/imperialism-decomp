@@ -1676,6 +1676,7 @@ mod tests {
     use super::*;
     use crate::territory::set_country_status;
     use crate::test_support::{add_ship, defend_mission, game_state};
+    use crate::test_support::{mission_records, navy_record, province_records};
 
     fn ship(_id: usize, selection: ShipSelection) -> ShipRecord {
         ShipRecord {
@@ -1731,7 +1732,7 @@ mod tests {
             &mut state.nations,
         );
 
-        let mut expected = state.clone();
+        let expected = &mut state.clone().start();
         expected.access(
             |provinces: Res<ProvinceEntities>,
              mut scores: Query<&mut CityScore>,
@@ -1756,44 +1757,48 @@ mod tests {
         }
         state.map.city_score_total = 1;
 
-        state.run(do_military_cleanup);
+        let state = &mut state.start();
+        do_military_cleanup(state);
 
         assert_eq!(
-            state.navy[ShipId::new(0)].selection,
+            navy_record(state)[ShipId::new(0)].selection,
             ShipSelection::Available
         );
         assert_eq!(
-            state.navy[ShipId::new(1)].selection,
+            navy_record(state)[ShipId::new(1)].selection,
             ShipSelection::Reserved
         );
         assert_eq!(
-            state.map.city_score_total, expected.map.city_score_total,
+            state.resource::<MapMgr>().city_score_total,
+            expected.resource::<MapMgr>().city_score_total,
             "cleanup must rebuild the heatmap, not keep a corrupted total"
         );
-        assert_ne!(state.map.city_score_total, 1);
+        assert_ne!(state.resource::<MapMgr>().city_score_total, 1);
         for province in ProvinceId::all() {
             assert_eq!(
-                state.provinces[province].city_score,
-                expected.provinces[province].city_score
+                province_records(state)[province].city_score,
+                province_records(expected)[province].city_score
             );
         }
         assert_eq!(
-            state.nations.majors[&eligible].city.stockpile[ResourceKind::Food],
+            state.resource::<Nations>().majors[&eligible].city.stockpile[ResourceKind::Food],
             6
         );
         assert_eq!(
-            state.nations.majors[&eligible]
+            state.resource::<Nations>().majors[&eligible]
                 .economy
                 .purchased_items_by_resource[ResourceKind::Food],
             0
         );
         assert_eq!(
-            state.nations.majors[&ineligible].city.stockpile[ResourceKind::Food],
+            state.resource::<Nations>().majors[&ineligible]
+                .city
+                .stockpile[ResourceKind::Food],
             2,
             "protectorates skip purchase commit"
         );
         assert_eq!(
-            state.nations.majors[&ineligible]
+            state.resource::<Nations>().majors[&ineligible]
                 .economy
                 .purchased_items_by_resource[ResourceKind::Food],
             7
@@ -1811,6 +1816,7 @@ mod tests {
         metrics.weighted_military[1] = 60.0;
         metrics.weighted_military[2] = 100.0;
         metrics.queue_divergence[2] = 100.0;
+        let world = &mut state.start();
         for (defense_minister, military, mission) in [
             (Minister::Napoleon, 60.0, 100.0),
             (Minister::Bismarck, 90.0, 60.0),
@@ -1818,11 +1824,11 @@ mod tests {
             (Minister::Defender, 75.0, 75.0),
             (Minister::Bully, 70.0, 80.0),
         ] {
-            state.nations.major_mut(nation).auto = Some(AutoGreatPowerState {
+            world.resource_mut::<Nations>().major_mut(nation).auto = Some(AutoGreatPowerState {
                 defense_minister,
                 ..Default::default()
             });
-            state.read(
+            world.access(
                 |map: Res<MapMgr>,
                  provinces: Res<ProvinceEntities>,
                  owners: ProvinceOwners,
@@ -1866,17 +1872,16 @@ mod tests {
         };
         let mut pools = [5, 6, 7, 8, 9, 0, 0, 0, 0];
         game_state()
-            .read(|units: FightingUnits| accumulate_army_lack(&army, None, &mut pools, &units));
+            .start()
+            .access(|units: FightingUnits| accumulate_army_lack(&army, None, &mut pools, &units));
         assert_eq!(pools, [5, 9, 7, 10, 9, 0, 0, 0, 0]);
     }
 
-    fn reassess(state: &mut GameSnapshot, nation: MajorNationId) {
-        state.run(|world| {
-            let metrics = NationOrderPriorityMetrics::default();
-            world
-                .run_system_cached_with(reassess_missions, (Owner(nation.nation()), &metrics))
-                .unwrap();
-        });
+    fn reassess(world: &mut World, nation: MajorNationId) {
+        let metrics = NationOrderPriorityMetrics::default();
+        world
+            .run_system_cached_with(reassess_missions, (Owner(nation.nation()), &metrics))
+            .unwrap();
     }
 
     fn station_unit(
@@ -1915,7 +1920,8 @@ mod tests {
             .missions
             .insert(mission, defend_mission(nation.nation(), target));
 
-        state.run(|world| {
+        let world = &mut state.start();
+        {
             let metrics = NationOrderPriorityMetrics::default();
             let nation = Owner(nation.nation());
             world
@@ -1924,10 +1930,11 @@ mod tests {
                     (nation, &metrics),
                 )
                 .unwrap();
-        });
+        };
 
         // Both score -0.45646043999. The first score stored as f32 is slightly lower.
-        let army = state.missions[&mission].data.army().unwrap();
+        let missions = mission_records(world);
+        let army = missions[&mission].data.army().unwrap();
         assert_eq!(
             army.units.iter().copied().collect::<Vec<_>>(),
             [second, first]
@@ -1947,9 +1954,11 @@ mod tests {
             .missions
             .insert(mission, defend_mission(nation.nation(), province));
 
-        state.run(do_military_cleanup);
+        let world = &mut state.start();
+        do_military_cleanup(world);
 
-        let MissionData::DefendProvince { army, .. } = &state.missions[&mission].data else {
+        let MissionData::DefendProvince { army, .. } = &mission_records(world)[&mission].data
+        else {
             panic!("expected a defend-province mission");
         };
         assert_eq!(army.units.iter().copied().collect::<Vec<_>>(), vec![id]);
@@ -1967,9 +1976,10 @@ mod tests {
             .missions
             .insert(mission, defend_mission(nation.nation(), province));
 
-        state.run(do_military_cleanup);
+        let world = &mut state.start();
+        do_military_cleanup(world);
 
-        assert!(state.missions.is_empty());
+        assert!(mission_records(world).is_empty());
     }
 
     #[test]
@@ -2014,18 +2024,19 @@ mod tests {
             )
             .unwrap();
 
-        state.run(do_military_cleanup);
+        let world = &mut state.start();
+        do_military_cleanup(world);
 
-        assert_eq!(state.navy.task_forces().len(), 1);
+        assert_eq!(navy_record(world).task_forces().len(), 1);
         assert_eq!(
-            state.navy[TaskForceId::new(0)].order,
+            navy_record(world)[TaskForceId::new(0)].order,
             TaskForceOrder::Patrol
         );
         assert_eq!(
-            state.navy.task_force_of_ship(ShipId::new(0)),
+            navy_record(world).task_force_of_ship(ShipId::new(0)),
             Some(TaskForceId::new(0))
         );
-        assert_eq!(state.navy.task_force_of_ship(ShipId::new(1)), None);
+        assert_eq!(navy_record(world).task_force_of_ship(ShipId::new(1)), None);
     }
 
     fn attack_mission(nation: NationId, target: ProvinceId) -> MissionRecord {
@@ -2080,7 +2091,8 @@ mod tests {
         let mission_id = state.object_ids.mission();
         state.missions.insert(mission_id, mission);
         let mut pools = [0; 9];
-        state.access(
+        let world = &mut state.start();
+        world.access(
             |ocean: Res<Ocean>,
              technology: Res<TechnologyState>,
              navy: FightingShips,
@@ -2089,9 +2101,9 @@ mod tests {
                 accumulate_navy_lack(mission, &mut pools, &ocean, &technology, &navy);
             },
         );
-        state.missions = Default::default();
+        crate::missions::remove_mission(crate::test_support::entity(mission_id, world), world);
         assert_eq!(pools, [0, 0, 0, 0, 0, 0, 0, 0, -125]);
-        let metrics = state.read(
+        let metrics = world.access(
             |map: Res<MapMgr>,
              provinces: Res<ProvinceEntities>,
              owners: ProvinceOwners,
@@ -2150,7 +2162,8 @@ mod tests {
         let id = state.object_ids.mission();
         state.missions.insert(id, mission);
 
-        state.access(
+        let world = &mut state.start();
+        world.access(
             |missions: Query<(
                 &MissionObjective,
                 &Importance,
@@ -2163,17 +2176,17 @@ mod tests {
             },
         );
         let owner = Owner(nation.nation());
-        state.access(
+        world.access(
             |kinds: Query<&MilitaryUnitKind>,
              mut armies: Query<(&Owner, &mut ArmyAssignment)>,
              mut navies: Query<(&Owner, &mut NavyAssignment)>| {
                 release_reassignable_mission_constituents(owner, &kinds, &mut armies, &mut navies);
             },
         );
-        let data = &state.missions[&id].data;
+        let data = &mission_records(world)[&id].data;
         assert!(data.navy().unwrap().ships.is_empty());
         assert!(data.army().unwrap().units.iter().copied().eq([militia]));
-        state.access(
+        world.access(
             |units: EnlistedUnits, ids: Query<&MilitaryUnitId>, armies: Query<&ArmyAssignment>| {
                 let unassigned = unassigned_army_units(owner, &units, armies.iter());
                 assert!(ids.iter_many(unassigned).flatten().eq([&mobile]));
@@ -2205,7 +2218,8 @@ mod tests {
             .ships
             .insert(reserved, true);
 
-        state.access(
+        let world = &mut state.start();
+        world.access(
             |fleet: Res<FleetRoster>,
              ships: Query<&Owner, With<ShipId>>,
              roster: Res<MissionRoster>,
@@ -2220,7 +2234,8 @@ mod tests {
             },
         );
 
-        let ships = |id: MissionId| &state.missions[&id].data.navy().unwrap().ships;
+        let missions = mission_records(world);
+        let ships = |id: MissionId| &missions[&id].data.navy().unwrap().ships;
         assert!(ships(held)[&reserved]);
         assert_eq!(ships(first).keys().copied().collect::<Vec<_>>(), [a, b]);
         assert!(ships(last).is_empty());
@@ -2240,17 +2255,20 @@ mod tests {
             .missions
             .insert(mission, defend_mission(nation.nation(), province));
 
-        reassess(&mut state, nation);
+        let state = &mut state.start();
+        reassess(state, nation);
 
         assert_eq!(
-            state.missions[&mission].state, 0,
+            mission_records(state)[&mission].state,
+            0,
             "capitol province uses state 0"
         );
         assert_eq!(
-            state.missions[&mission].importance_bits,
+            mission_records(state)[&mission].importance_bits,
             (2500.0_f32 / 5000.0).to_bits()
         );
-        let MissionData::DefendProvince { army, .. } = &state.missions[&mission].data else {
+        let MissionData::DefendProvince { army, .. } = &mission_records(state)[&mission].data
+        else {
             panic!("expected a defend-province mission");
         };
         assert_eq!(
@@ -2273,9 +2291,10 @@ mod tests {
             .missions
             .insert(mission, attack_mission(nation.nation(), target));
 
-        reassess(&mut state, nation);
+        let state = &mut state.start();
+        reassess(state, nation);
 
-        let MissionData::AttackProvince(attack) = &state.missions[&mission].data else {
+        let MissionData::AttackProvince(attack) = &mission_records(state)[&mission].data else {
             panic!("expected an attack-province mission");
         };
         let scale = 1.9_f32;
@@ -2284,7 +2303,7 @@ mod tests {
             [27.0, 36.0, 0.0, 17.0, 20.0].map(|weight| (weight * scale * 0.01).to_bits())
         );
         assert_eq!(
-            state.missions[&mission].importance_bits,
+            mission_records(state)[&mission].importance_bits,
             (1000.0_f32 / 5000.0).to_bits()
         );
     }
@@ -2324,9 +2343,10 @@ mod tests {
             .missions
             .insert(mission, control_sea_mission(nation.nation()));
 
-        reassess(&mut state, nation);
+        let state = &mut state.start();
+        reassess(state, nation);
 
-        let MissionData::ControlSeaZone(navy) = &state.missions[&mission].data else {
+        let MissionData::ControlSeaZone(navy) = &mission_records(state)[&mission].data else {
             panic!("expected a control-sea mission");
         };
         assert_eq!(
@@ -2334,6 +2354,6 @@ mod tests {
             [40.0_f32, 40.0, 20.0, 0.0].map(|weight| weight.to_bits())
         );
         assert_eq!(navy.state, NavyMissionSelection::AssembleAtPort);
-        assert_eq!(state.missions[&mission].state, 2);
+        assert_eq!(mission_records(state)[&mission].state, 2);
     }
 }

@@ -396,7 +396,7 @@ fn production_waits_for_earlier_modal_and_award_then_dismisses_once() -> anyhow:
 fn cycling_a_finished_engineer_waits_for_the_map_and_shows_the_third_rail_tip_once()
 -> anyhow::Result<()> {
     use imperialism_core::{
-        CivilianLocation, CivilianUnitId, CivilianUnitState, CivilianWorkOrder, RailSegment,
+        CivilianLocation, CivilianUnitId, CivilianUnitRecord, CivilianWorkOrder, RailSegment,
     };
     let mut parts = test_support::beginning_of_game_parts();
     parts.turn.difficulty = Difficulty::Introductory;
@@ -408,23 +408,22 @@ fn cycling_a_finished_engineer_waits_for_the_map_and_shows_the_third_rail_tip_on
     parts.civilian_units.clear();
     parts.civilian_units.insert(
         id,
-        CivilianUnitState::new(
-            active,
-            CivilianUnitKind::Engineer,
-            CivilianLocation::OnMap(target),
-            CivilianWorkOrder::LayRail { segment, turns: 1 },
-            active,
-            0,
-            false,
-        )
-        .unwrap(),
+        CivilianUnitRecord {
+            order: CivilianWorkOrder::LayRail { segment, turns: 1 },
+            ..CivilianUnitRecord::idle(
+                active,
+                CivilianUnitKind::Engineer,
+                CivilianLocation::OnMap(target),
+            )
+        },
     );
-    let mut game = parts.with_loaded_stacks();
-    game.run(|world| advance_civilian_work(id, world));
+    let game = &mut parts.with_loaded_stacks().start();
+    let id = test_support::civilian(id, game);
+    advance_civilian_work(id, game);
     use crate::ui::strategic_map::MapSelection;
 
     let mut app = test_support::retail_app(AppState::StrategicMap)?;
-    ui::insert_game_session_world(app.world_mut(), game);
+    ui::insert_game_session_world(app.world_mut(), GameSnapshot::capture(game));
     app.insert_resource(StrategicView::Detailed { origin: source })
         .add_plugins(TurnMessagesPlugin);
     app.world_mut().spawn(MapSelection::default());

@@ -4,13 +4,22 @@ use super::NationCase;
 use bevy_ecs::prelude::{Query, Res, ResMut};
 use imperialism_core::*;
 
-native!(great_power_pressure_human_debt, |state, (): ()| {
-    do_great_power_pressure_phase(&state.turn, &state.market, &mut state.nations)
+native!(great_power_pressure_human_debt, |world, (): ()| {
+    world
+        .access(
+            |turn: Res<TurnState>, market: Res<TradeMarketState>, mut nations: ResMut<Nations>| {
+                do_great_power_pressure_phase(&turn, &market, &mut nations)
+            },
+        )
         .contains(&DebtNotice::Bankruptcy)
 });
 
-native!(great_power_pressure_forced_sale, |state, (): ()| {
-    let notices = do_great_power_pressure_phase(&state.turn, &state.market, &mut state.nations);
+native!(great_power_pressure_forced_sale, |world, (): ()| {
+    let notices = world.access(
+        |turn: Res<TurnState>, market: Res<TradeMarketState>, mut nations: ResMut<Nations>| {
+            do_great_power_pressure_phase(&turn, &market, &mut nations)
+        },
+    );
     assert_eq!(notices.front(), Some(&DebtNotice::ForcedSale));
     let Some(DebtNotice::Sale { proceeds, sold }) = notices.get(1) else {
         panic!("missing forced-sale report");
@@ -20,23 +29,32 @@ native!(great_power_pressure_forced_sale, |state, (): ()| {
     notices.contains(&DebtNotice::Bankruptcy)
 });
 
-native!(great_power_pressure_bankruptcy, |state, (): ()| {
-    let notices = do_great_power_pressure_phase(&state.turn, &state.market, &mut state.nations);
+native!(great_power_pressure_bankruptcy, |world, (): ()| {
+    let notices = world.access(
+        |turn: Res<TurnState>, market: Res<TradeMarketState>, mut nations: ResMut<Nations>| {
+            do_great_power_pressure_phase(&turn, &market, &mut nations)
+        },
+    );
     assert_eq!(notices, [DebtNotice::Bankruptcy]);
     notices.contains(&DebtNotice::Bankruptcy)
 });
 
-native!(great_power_pressure_ai_noop, |state, case: NationCase| {
-    update_great_power_pressure(case.nation, &state.turn, &state.market, &mut state.nations)
+native!(great_power_pressure_ai_noop, |world, case: NationCase| {
+    world
+        .access(
+            |turn: Res<TurnState>, market: Res<TradeMarketState>, mut nations: ResMut<Nations>| {
+                update_great_power_pressure(case.nation, &turn, &market, &mut nations)
+            },
+        )
         .contains(&DebtNotice::Bankruptcy)
 });
 
-native!(season_advance_clears_status_flags, |state, (): ()| {
-    advance_season_phase(&mut state.turn);
+native!(season_advance_clears_status_flags, |world, (): ()| {
+    advance_season_phase(&mut world.resource_mut());
 });
 
-native!(turn_alerts_skip_first_economic_turn, |state, (): ()| {
-    !state
+native!(turn_alerts_skip_first_economic_turn, |world, (): ()| {
+    !world
         .access(
             |mut turn: ResMut<TurnState>,
              map: Res<MapMgr>,
@@ -70,8 +88,8 @@ native!(turn_alerts_skip_first_economic_turn, |state, (): ()| {
         .is_empty()
 });
 
-native!(turn_alerts_later_turn, |state, (): ()| {
-    state
+native!(turn_alerts_later_turn, |world, (): ()| {
+    world
         .access(
             |mut turn: ResMut<TurnState>,
              map: Res<MapMgr>,
@@ -114,20 +132,22 @@ native!(turn_alerts_later_turn, |state, (): ()| {
         .collect::<Vec<i16>>()
 });
 
-native!(diplomacy_offer_gate, |state, (): ()| {
-    imperialism_core::diplomacy_offer_gate(&state.turn, &state.nations, &state.battle_reports)
+native!(diplomacy_offer_gate, |world, (): ()| {
+    imperialism_core::diplomacy_offer_gate(world.resource(), world.resource(), world.resource())
 });
 
-native!(quarter_gate_off_decade, |state, (): ()| {
-    quarter_gate(&mut state.turn, &state.diplomacy) == QuarterGateResult::DecadeCinematic
+native!(quarter_gate_off_decade, |world, (): ()| {
+    world.access(
+        |mut turn: ResMut<TurnState>, diplomacy: Res<DiplomacyState>| {
+            quarter_gate(&mut turn, &diplomacy)
+        },
+    ) == QuarterGateResult::DecadeCinematic
 });
 
-native!(return_to_map_clears_notice_queues, |state, (): ()| {
-    state.run(|world| {
-        world
-            .run_system_cached(return_to_map)
-            .expect("the world runs a game")
-    });
+native!(return_to_map_clears_notice_queues, |world, (): ()| {
+    world
+        .run_system_cached(return_to_map)
+        .expect("the world runs a game");
 });
 
 native!(
@@ -135,29 +155,30 @@ native!(
         newspaper_navy_growth_reward_levels,
         newspaper_pending_status
     ],
-    |state, (): ()| {
-        mark_all_pending_status_flags_handled(&state.technology, &mut state.nations);
+    |world, (): ()| {
+        world.access(
+            |technology: Res<TechnologyState>, mut nations: ResMut<Nations>| {
+                mark_all_pending_status_flags_handled(&technology, &mut nations)
+            },
+        );
     }
 );
 
-native!(opening_civilian_grant, |state, (): ()| {
-    let nation = MajorNationId::from_nation(state.turn.active_nation)
+native!(opening_civilian_grant, |world, (): ()| {
+    let nation = MajorNationId::from_nation(world.resource::<TurnState>().active_nation)
         .expect("active nation is a great power");
-    state.run(|world| grant_opening_civilians_for_nation(nation, world));
+    grant_opening_civilians_for_nation(nation, world);
 });
 
-native!(opening_home_city_setup, |state, (): ()| {
+native!(opening_home_city_setup, |world, (): ()| {
     for index in 0..MajorNationId::COUNT {
-        state.run(|world| finalize_home_city_setup(MajorNationId::new(index), world));
+        finalize_home_city_setup(MajorNationId::new(index), world);
     }
 });
 
 native!(
     elimination_phase_with_landed_great_powers,
-    |state, (): ()| {
-        assert_eq!(
-            state.run(do_elimination_phase),
-            EliminationOutcome::Continue
-        );
+    |world, (): ()| {
+        assert_eq!(do_elimination_phase(world), EliminationOutcome::Continue);
     }
 );

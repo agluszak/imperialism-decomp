@@ -14,7 +14,7 @@ native!(
         province_loss_with_stationed_unit,
         province_owner_ocean_context
     ],
-    |state, case: ProvinceOwnerCase| {
-        state.run(|world| change_province_owner(case.province, case.new_owner, world));
+    |world, case: ProvinceOwnerCase| {
+        change_province_owner(case.province, case.new_owner, world);
     }
 );

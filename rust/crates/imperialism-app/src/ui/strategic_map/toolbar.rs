@@ -11,9 +11,9 @@ use crate::ui::widgets::{NumberedArrowParts, PlacardParts};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use imperialism_core::{
-    CivilianUnits, DiplomacyState, FleetMembers, Fortification, JoinsOrder, MapMgr, Nations,
-    NavalAggression, ProvinceEntities, ShipType, StandingOrders, StrategicSelection, TaskForceId,
-    TechnologyState, TurnState,
+    CurrentWork, DiplomacyState, FleetMembers, Fortification, JoinsOrder, MapMgr, Nations,
+    NavalAggression, ProvinceEntities, ShipType, StandingCivilians, StandingOrders,
+    StrategicSelection, TaskForceId, TechnologyState, TurnState,
 };
 use imperialism_formats::PictureId;
 
@@ -51,7 +51,7 @@ pub(super) fn sync_toolbars(
     provinces: Res<ProvinceEntities>,
     forts: Query<&Fortification>,
     units: StandingOrders,
-    civilian_units: Res<CivilianUnits>,
+    (civilians, work): (StandingCivilians, CurrentWork),
     forces: Query<&FleetMembers>,
     ships: Query<(&ShipType, &JoinsOrder)>,
     aggression: Query<&NavalAggression, With<TaskForceId>>,
@@ -73,7 +73,8 @@ pub(super) fn sync_toolbars(
                 &technology,
                 &diplomacy,
                 &nations,
-                &civilian_units,
+                &civilians,
+                &work,
             );
             Some(views.civilian.page)
         }

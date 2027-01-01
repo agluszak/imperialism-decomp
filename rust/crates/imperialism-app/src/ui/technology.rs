@@ -106,28 +106,29 @@ mod tests {
         app.update();
         assert!(GameSnapshot::capture(app.world()) == expected);
         app.world_mut().despawn(modal);
+        let expected = &mut expected.start();
         for next in [Some(Technology::CottonGin), None] {
-            let current = current_technology_report(&expected.continuation).unwrap();
+            let current = current_technology_report(expected.resource()).unwrap();
             let title = app
                 .world()
                 .resource::<crate::RetailAssetsResource>()
                 .string(current.name_string());
             assert!(app.world().get::<Text>(text).unwrap().0.starts_with(&title));
-            expected
-                .run(|world| {
-                    answer(
-                        imperialism_core::TurnAnswer::AcknowledgeTechnology,
-                        OPTIONS,
-                        world,
-                    )
-                })
-                .unwrap();
-            assert_eq!(current_technology_report(&expected.continuation), next);
+            answer(
+                imperialism_core::TurnAnswer::AcknowledgeTechnology,
+                OPTIONS,
+                expected,
+            )
+            .unwrap();
+            assert_eq!(current_technology_report(expected.resource()), next);
             for _ in 0..2 {
                 app.world_mut().trigger(Activate { entity: end });
             }
             app.world_mut().flush();
-            assert_eq!(GameSnapshot::capture(app.world()), expected);
+            assert_eq!(
+                GameSnapshot::capture(app.world()),
+                GameSnapshot::capture(expected)
+            );
             app.update();
         }
         Ok(())

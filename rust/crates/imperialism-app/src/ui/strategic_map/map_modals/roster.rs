@@ -253,7 +253,7 @@ fn show_roster_ship(
     map_state: Res<MapMgr>,
     ocean: Res<Ocean>,
     nations: Res<Nations>,
-    civilian_units: Res<CivilianUnits>,
+    civilians: Query<&CivilianLocation>,
     zones: Query<&SeaZone, With<TaskForceId>>,
 ) {
     if next == StrategicSelection::None {
@@ -263,13 +263,7 @@ fn show_roster_ship(
         }
     } else {
         map.show_centered(
-            next,
-            &turn,
-            &map_state,
-            &ocean,
-            &nations,
-            &civilian_units,
-            &zones,
+            next, &turn, &map_state, &ocean, &nations, &civilians, &zones,
         );
     }
 }

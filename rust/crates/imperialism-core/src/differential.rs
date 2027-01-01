@@ -18,13 +18,14 @@ use crate::navy_orders::zone_hop_distances_from;
 use crate::tactical_battle::{DeployedUnits, army_battle_differential_snapshot, start_army_battle};
 use crate::{
     ArmyAction, ArmyActionRejection, CombatMovesContinuation, DiplomacyState, FightingShips,
-    FightingUnits, FleetMembers, FleetRoster, GameSnapshot, JoinsOrder, MajorNationId, MapMgr,
-    MilitaryUnitId, MissionObjective, MissionRoster, Nations, Ocean, OceanZoneId, ProvinceId,
-    RngState, SeaZone, ShipId, ShipType, TacticalHex, TaskForceId, TechnologyState,
-    TradeMarketState, TurnState,
+    FightingUnits, FleetMembers, FleetRoster, JoinsOrder, MajorNationId, MapMgr, MilitaryUnitId,
+    MissionObjective, MissionRoster, Nations, Ocean, OceanZoneId, ProvinceId, RngState, SeaZone,
+    ShipId, ShipType, TacticalHex, TaskForceId, TechnologyState, TradeMarketState, TurnState,
 };
-use crate::{CityScore, Fortification, ProvinceEntities, ProvinceOwners, TurnContinuation};
-use bevy_ecs::prelude::{Query, Res, ResMut};
+use crate::{
+    CityScore, Fortification, ProvinceEntities, ProvinceOwners, TurnContinuation, WorldAccess,
+};
+use bevy_ecs::prelude::{Query, Res, ResMut, World};
 use serde::{Deserialize, Serialize};
 
 pub use crate::random_map::{
@@ -37,19 +38,14 @@ pub use crate::random_map_terrain::{
 
 pub use crate::trade_phase::{RankedDeal, take_first_category_deals};
 
-/// The exact suspended phase, including any input needed to resume it.
-pub fn continuation(state: &GameSnapshot) -> &crate::TurnContinuation {
-    &state.continuation
-}
-
 pub fn diplomacy_ally_scores(
-    state: &GameSnapshot,
+    world: &mut World,
     nation: MajorNationId,
     target: MajorNationId,
     secondary: crate::NationId,
 ) -> (f32, f32, f32) {
     (
-        state.read(
+        world.access(
             |map: Res<MapMgr>,
              provinces: Res<ProvinceEntities>,
              owners: ProvinceOwners,
@@ -73,7 +69,7 @@ pub fn diplomacy_ally_scores(
                 )
             },
         ),
-        state.read(
+        world.access(
             |map: Res<MapMgr>,
              provinces: Res<ProvinceEntities>,
              owners: ProvinceOwners,
@@ -97,7 +93,7 @@ pub fn diplomacy_ally_scores(
                 )
             },
         ),
-        state.read(
+        world.access(
             |map: Res<MapMgr>,
              provinces: Res<ProvinceEntities>,
              owners: ProvinceOwners,
@@ -124,21 +120,21 @@ pub fn diplomacy_ally_scores(
 }
 
 pub fn navy_coastal_score(
-    state: &GameSnapshot,
+    world: &World,
     tile: crate::TileId,
     zone: crate::OceanZoneId,
     province: crate::ProvinceId,
 ) -> i32 {
-    coastal_tile_score(tile, zone, province, &state.map, &state.ocean)
+    coastal_tile_score(tile, zone, province, world.resource(), world.resource())
 }
 
 /// The distance used for naval target checks, before comparing it to the slowest ship.
 pub fn zone_distance(
-    state: &GameSnapshot,
+    world: &World,
     origin: crate::OceanZoneId,
     destination: crate::OceanZoneId,
 ) -> i16 {
-    zone_hop_distances_from(origin, &state.ocean)[usize::from(destination.get())]
+    zone_hop_distances_from(origin, world.resource())[usize::from(destination.get())]
 }
 
 /// Ordered unit and ship memberships retained by a saved mission.
@@ -151,26 +147,26 @@ pub fn mission_rosters(
     (data.army(), data.navy())
 }
 
-pub fn select_and_queue_advisory_map_missions(state: &mut GameSnapshot) {
-    state.run(crate::advisory_missions::select_and_queue_advisory_map_missions);
+pub fn select_and_queue_advisory_map_missions(world: &mut World) {
+    crate::advisory_missions::select_and_queue_advisory_map_missions(world);
 }
 
-pub fn do_army_movement(state: &mut GameSnapshot, nation: MajorNationId) {
-    state.run(|world| crate::military_phase::do_army_movement(nation, world));
+pub fn do_army_movement(world: &mut World, nation: MajorNationId) {
+    crate::military_phase::do_army_movement(nation, world);
 }
 
 /// Native `ResolveNextMove` captures the stacks after `StartBattle` has
 /// already deployed both unwatched sides, before the first tactical move.
 pub fn combat_moves(
-    state: &mut GameSnapshot,
+    world: &mut World,
     continuation: Option<CombatMovesContinuation>,
 ) -> Option<CombatMovesContinuation> {
     let next = match continuation {
-        Some(previous) => state.run(|world| resume_combat_moves(previous, world)),
-        None => state.run(do_combat_moves),
+        Some(previous) => resume_combat_moves(previous, world),
+        None => do_combat_moves(world),
     }?;
-    enter_land_battle(next, &mut state.continuation);
-    state.access(
+    enter_land_battle(next, &mut world.resource_mut());
+    world.access(
         |turn: Res<TurnState>,
          map: Res<MapMgr>,
          provinces: Res<ProvinceEntities>,
@@ -192,7 +188,7 @@ pub fn combat_moves(
             );
         },
     );
-    Some(take_land_battle_continuation(&mut state.continuation))
+    Some(take_land_battle_continuation(&mut world.resource_mut()))
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -217,21 +213,27 @@ pub struct ArmyBattleSnapshot {
     pub crt_rand: u32,
 }
 
-pub fn army_battle_snapshot(state: &GameSnapshot) -> Option<ArmyBattleSnapshot> {
-    army_battle_differential_snapshot(&state.rng, &state.continuation)
+pub fn army_battle_snapshot(world: &World) -> Option<ArmyBattleSnapshot> {
+    army_battle_differential_snapshot(world.resource(), world.resource())
 }
 
 /// The native attack capture observes the terminal tactical grid before
 /// the next `NextMove` commits its outcome and releases the battle.
 pub fn army_action_before_commit(
-    state: &mut GameSnapshot,
+    world: &mut World,
     target: TacticalHex,
 ) -> Result<ArmyAction, ArmyActionRejection> {
-    crate::tactical_battle::army_action_before_commit(
-        target,
-        &state.turn,
-        &mut state.rng,
-        &mut state.continuation,
+    world.access(
+        |turn: Res<TurnState>,
+         mut rng: ResMut<RngState>,
+         mut continuation: ResMut<TurnContinuation>| {
+            crate::tactical_battle::army_action_before_commit(
+                target,
+                &turn,
+                &mut rng,
+                &mut continuation,
+            )
+        },
     )
 }
 
@@ -248,8 +250,8 @@ pub struct NavyTacticalInitSnapshot {
 }
 
 /// Where the force can go with the ships that join its next order.
-fn sailing_range(state: &GameSnapshot, force: TaskForceId) -> (OceanZoneId, Option<i32>) {
-    state.read(
+fn sailing_range(world: &mut World, force: TaskForceId) -> (OceanZoneId, Option<i32>) {
+    world.access(
         |roster: Res<FleetRoster>,
          forces: Query<(&SeaZone, &FleetMembers)>,
          ships: Query<(&ShipType, &JoinsOrder)>| {
@@ -263,30 +265,26 @@ fn sailing_range(state: &GameSnapshot, force: TaskForceId) -> (OceanZoneId, Opti
     )
 }
 
-pub fn navy_zone_is_valid_target(
-    state: &GameSnapshot,
-    force: TaskForceId,
-    zone: OceanZoneId,
-) -> bool {
-    let (from, range) = sailing_range(state, force);
-    crate::navy_orders::player::navy_zone_is_valid_target(from, range, zone, &state.ocean)
+pub fn navy_zone_is_valid_target(world: &mut World, force: TaskForceId, zone: OceanZoneId) -> bool {
+    let (from, range) = sailing_range(world, force);
+    crate::navy_orders::player::navy_zone_is_valid_target(from, range, zone, world.resource())
 }
 
 pub fn navy_province_is_valid_target(
-    state: &GameSnapshot,
+    world: &mut World,
     force: TaskForceId,
     province: ProvinceId,
 ) -> bool {
-    let (_, range) = sailing_range(state, force);
-    crate::navy_orders::player::navy_province_is_valid_target(range, province, &state.map)
+    let (_, range) = sailing_range(world, force);
+    crate::navy_orders::player::navy_province_is_valid_target(range, province, world.resource())
 }
 
 pub fn navy_tactical_init_snapshot(
-    state: &mut GameSnapshot,
+    world: &mut World,
     our: TaskForceId,
     enemy: TaskForceId,
 ) -> NavyTacticalInitSnapshot {
-    state.access(
+    world.access(
         |turn: Res<TurnState>,
          mut rng: ResMut<RngState>,
          roster: Res<FleetRoster>,
@@ -299,8 +297,8 @@ pub fn navy_tactical_init_snapshot(
     )
 }
 
-pub fn reassess_control_sea_missions(state: &mut GameSnapshot) {
-    state.access(
+pub fn reassess_control_sea_missions(world: &mut World) {
+    world.access(
         |turn: Res<TurnState>,
          map: Res<MapMgr>,
          provinces: Res<ProvinceEntities>,
@@ -363,8 +361,8 @@ impl From<&Metrics> for NationOrderPriorityMetrics {
     }
 }
 
-pub fn recompute_nation_order_priority_metrics(state: &GameSnapshot) -> NationOrderPriorityMetrics {
-    NationOrderPriorityMetrics::from(&state.read(
+pub fn recompute_nation_order_priority_metrics(world: &mut World) -> NationOrderPriorityMetrics {
+    NationOrderPriorityMetrics::from(&world.access(
         |map: Res<MapMgr>,
          provinces: Res<ProvinceEntities>,
          owners: ProvinceOwners,
@@ -392,19 +390,19 @@ pub fn recompute_nation_order_priority_metrics(state: &GameSnapshot) -> NationOr
 }
 
 pub fn plan_ai_military_development(
-    state: &mut GameSnapshot,
+    world: &mut World,
     nation: MajorNationId,
     average_allocation: i32,
 ) {
-    let previous = state.nations.majors[&nation]
+    let previous = world.resource::<Nations>().majors[&nation]
         .economy
         .interior_civilian
         .average_development_order_allocation;
-    state.nations.majors[&nation]
+    world.resource_mut::<Nations>().majors[&nation]
         .economy
         .interior_civilian
         .average_development_order_allocation = average_allocation;
-    state.access(
+    world.access(
         |provinces: Res<ProvinceEntities>,
          ocean: Res<Ocean>,
          market: Res<TradeMarketState>,
@@ -428,7 +426,7 @@ pub fn plan_ai_military_development(
             )
         },
     );
-    state.nations.majors[&nation]
+    world.resource_mut::<Nations>().majors[&nation]
         .economy
         .interior_civilian
         .average_development_order_allocation = previous;

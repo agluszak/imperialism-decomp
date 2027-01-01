@@ -220,7 +220,7 @@ fn give_attack_province_orders(
                  mut diplomacy: ResMut<DiplomacyState>,
                  mut nations: ResMut<Nations>,
                  mut units: Armies,
-                 mut civilian_units: ResMut<CivilianUnits>,
+                 (mut civilians, mut commands): (CivilianPlaces, Commands),
                  mut pending: ResMut<PendingWorkState>| {
                     post_policy(
                         major,
@@ -233,7 +233,8 @@ fn give_attack_province_orders(
                         &mut diplomacy,
                         &mut nations,
                         &mut units,
-                        &mut civilian_units,
+                        &mut civilians,
+                        &mut commands,
                         &mut pending,
                     );
                 },
@@ -455,11 +456,12 @@ mod tests {
     use crate::MilitaryOrderRecord;
     use crate::advisory_missions::queue_province_defense;
     use crate::test_support::game_state;
+    use crate::test_support::{mission_records, province_records, unit_records};
 
     #[test]
     fn heatmap_on_an_empty_map_is_the_undeveloped_mean() {
-        let mut state = game_state();
-        state.access(
+        let world = &mut game_state().start();
+        world.access(
             |provinces: Res<ProvinceEntities>,
              mut scores: Query<&mut CityScore>,
              development: Query<&Development>,
@@ -478,10 +480,10 @@ mod tests {
                 )
             },
         );
-        for province in state.provinces.as_array() {
+        for province in province_records(world).as_array() {
             assert_eq!(province.city_score, 3200);
         }
-        assert_eq!(state.map.city_score_total, 3200);
+        assert_eq!(world.resource::<MapMgr>().city_score_total, 3200);
     }
 
     #[test]
@@ -502,16 +504,18 @@ mod tests {
         state
             .nations
             .append_owned_region_during_construction(nation, province);
-        let _ = state.run(do_military);
-        assert_eq!(state.military_units.len(), 1);
-        let (_, unit) = state.military_units.first().expect("militia was created");
+        let world = &mut state.start();
+        let _ = do_military(world);
+        assert_eq!(unit_records(world).len(), 1);
+        let units = unit_records(world);
+        let (_, unit) = units.first().expect("militia was created");
         assert_eq!(unit.nation, nation);
         assert_eq!(unit.unit_type, MilitaryUnitKind::Minutemen);
         assert_eq!(unit.stationed_province, Some(province));
         assert_eq!(unit.order.code, MilitaryOrderCode::Sleep);
         assert_eq!(unit.strength, 500);
         assert_eq!(
-            state.nations.majors[&MajorNationId::new(0)]
+            world.resource::<Nations>().majors[&MajorNationId::new(0)]
                 .economy
                 .army_movement_budget,
             0
@@ -555,13 +559,14 @@ mod tests {
             },
         );
 
-        let _ = state.run(do_military);
+        let world = &mut state.start();
+        let _ = do_military(world);
 
         assert_eq!(
-            state.military_units[&id].order.code,
+            unit_records(world)[&id].order.code,
             MilitaryOrderCode::Redeploy
         );
-        assert_eq!(state.military_units[&id].order.target, Some(hold));
+        assert_eq!(unit_records(world)[&id].order.target, Some(hold));
     }
 
     fn set_owned_province(state: &mut GameSnapshot, province: u16, owner: u8, adjacent: &[u16]) {
@@ -607,10 +612,12 @@ mod tests {
             add_armor(&mut state, attacker.nation(), ProvinceId::new(0));
         }
 
-        let _ = state.run(do_military);
+        let world = &mut state.start();
+        let _ = do_military(world);
 
-        assert_eq!(state.missions.len(), 1);
-        let (_, mission) = state.missions.first().expect("attack mission was queued");
+        assert_eq!(mission_records(world).len(), 1);
+        let missions = mission_records(world);
+        let (_, mission) = missions.first().expect("attack mission was queued");
         assert_eq!(mission.nation, attacker.nation());
         assert_eq!(mission.marker, 1);
         assert_eq!(mission.path_nation, Some(defender.nation()));
@@ -624,7 +631,7 @@ mod tests {
             other => panic!("expected a direct attack mission, got {other:?}"),
         }
         assert_eq!(
-            state.nations.majors[&attacker]
+            world.resource::<Nations>().majors[&attacker]
                 .auto
                 .as_ref()
                 .unwrap()
@@ -664,11 +671,12 @@ mod tests {
         let owner = NationId::new(1);
         let target = ProvinceId::new(0);
         state.diplomacy.standings[nation.nation()][owner] = 100;
-        state.run(|world| select_and_queue_advisory_map_missions_for(nation, world));
-        assert!(state.missions.is_empty());
+        let world = &mut state.start();
+        select_and_queue_advisory_map_missions_for(nation, world);
+        assert!(mission_records(world).is_empty());
         assert_eq!(
-            state
-                .nations
+            world
+                .resource::<Nations>()
                 .major(nation)
                 .auto
                 .as_ref()
@@ -677,9 +685,10 @@ mod tests {
             AiTargetState::Candidate
         );
 
-        state.diplomacy.standings[nation.nation()][owner] = 1;
-        state.run(|world| select_and_queue_advisory_map_missions_for(nation, world));
-        let mission = state.missions.first().unwrap().1;
+        world.resource_mut::<DiplomacyState>().standings[nation.nation()][owner] = 1;
+        select_and_queue_advisory_map_missions_for(nation, world);
+        let missions = mission_records(world);
+        let mission = missions.first().unwrap().1;
         let MissionData::Invade {
             attack,
             beachhead: Some(navy),
@@ -691,7 +700,12 @@ mod tests {
         assert_eq!(mission.path_nation, Some(owner));
         assert_eq!(attack.target_province, target);
         assert_eq!(navy.target_zone, Some(OceanZoneId::new(1)));
-        let auto = state.nations.major(nation).auto.as_ref().unwrap();
+        let auto = world
+            .resource::<Nations>()
+            .major(nation)
+            .auto
+            .as_ref()
+            .unwrap();
         assert_eq!(auto.province_targets[target], AiTargetState::MissionQueued);
         assert_eq!(auto.zone_targets, [AiTargetState::Unmarked; 2]);
     }
@@ -701,12 +715,13 @@ mod tests {
         let mut state = overseas_candidate(0, &[1]);
         let nation = MajorNationId::new(0);
         set_owned_province(&mut state, 1, 1, &[0]);
-        state.run(|world| select_and_queue_advisory_map_missions_for(nation, world));
-        assert!(state.missions.is_empty());
+        let world = &mut state.start();
+        select_and_queue_advisory_map_missions_for(nation, world);
+        assert!(mission_records(world).is_empty());
         let target = ProvinceId::new(0);
         assert_eq!(
-            state
-                .nations
+            world
+                .resource::<Nations>()
                 .major(nation)
                 .auto
                 .as_ref()
@@ -714,10 +729,10 @@ mod tests {
                 .province_targets[target],
             AiTargetState::Candidate
         );
-        state.ocean.zones.clear();
-        state.run(|world| queue_province_defense(nation, target, world));
+        world.resource_mut::<Ocean>().zones.clear();
+        queue_province_defense(nation, target, world);
         assert!(
-            matches!(state.missions.first().unwrap().1.data, MissionData::DefendProvince { province, .. } if province == target)
+            matches!(mission_records(world).first().unwrap().1.data, MissionData::DefendProvince { province, .. } if province == target)
         );
     }
 
@@ -736,8 +751,9 @@ mod tests {
             add_armor(&mut state, attacker.nation(), ProvinceId::new(0));
         }
 
-        let _ = state.run(do_military);
+        let world = &mut state.start();
+        let _ = do_military(world);
 
-        assert!(state.missions.is_empty());
+        assert!(mission_records(world).is_empty());
     }
 }
