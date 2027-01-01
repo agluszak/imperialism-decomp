@@ -174,6 +174,7 @@ fn battle_fixture(reports: BattleReports, reinforcement: Option<MilitaryUnitKind
 
 fn test_app(state: GameSnapshot) -> App {
     let mut app = App::new();
+    app.add_plugins(imperialism_core::SimulationPlugin);
     state.install(app.world_mut());
     let mut preferences = crate::ui::preferences::GamePreferences::default();
     preferences.set_tactical_battles_enabled(true);
@@ -429,6 +430,7 @@ fn resuming_an_offer_routes_only_watched_battles_to_tactics() {
         (true, AppState::LandBattle, &game),
     ] {
         let mut app = App::new();
+        app.add_plugins(imperialism_core::SimulationPlugin);
         let mut preferences = crate::ui::GamePreferences::default();
         preferences.set_tactical_battles_enabled(enabled);
         app.add_plugins((MinimalPlugins, StatesPlugin))

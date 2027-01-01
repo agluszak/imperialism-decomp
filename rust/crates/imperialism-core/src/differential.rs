@@ -21,9 +21,10 @@ use crate::{
     CountryStatus, DiplomacyState, FightingShips, FightingUnits, FleetMembers, FleetRoster,
     Fortification, Holdings, HomeTile, InteriorCivilianState, JoinsOrder, MajorNationId, MapMgr,
     MilitaryUnitId, MissionObjective, MissionRoster, NationAccess, NationCapacities,
-    NationEntities, Ocean, OceanZoneId, Production, ProvinceEntities, ProvinceId, ProvinceOwners,
-    RngState, SeaZone, ShipId, ShipType, Stockpile, TacticalHex, TaskForceId, TechnologyState,
-    TradeMarketState, TransportNeeds, TurnContinuation, TurnState, Workforce, WorldAccess,
+    NationEntities, Ocean, OceanZoneId, PhaseCode, Production, ProvinceEntities, ProvinceId,
+    ProvinceOwners, RngState, SeaZone, ShipId, ShipType, Stockpile, TacticalHex, TaskForceId,
+    TechnologyState, TradeMarketState, TransportNeeds, TurnContinuation, TurnState, Workforce,
+    WorldAccess,
 };
 use bevy_ecs::prelude::{Query, Res, ResMut, World};
 use serde::{Deserialize, Serialize};
@@ -477,4 +478,10 @@ pub fn plan_ai_military_development(
     world
         .nation_mut::<InteriorCivilianState>(nation)
         .average_development_order_allocation = previous;
+}
+
+/// Retail case 8 alone: posts the next phase, then `DoCityAndTransport`.
+pub fn city_and_transport_case(world: &mut World) {
+    world.resource_mut::<TurnState>().phase = PhaseCode::GREAT_POWER_PRESSURE;
+    crate::turn_schedule::city_and_transport(world);
 }

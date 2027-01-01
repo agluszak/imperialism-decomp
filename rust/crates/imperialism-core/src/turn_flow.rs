@@ -1,34 +1,17 @@
-use crate::city_site::{keep_home_city, name_capitals, place_capital};
-use crate::city_transport_phase::do_city_and_transport;
-use crate::civilian_work::{
-    activate_civilian_selection, begin_town_naming, do_civilians, name_town,
-};
-use crate::combat_moves::{do_combat_moves, enter_land_battle};
-use crate::diplomacy_phase::{do_diplomacy, event_eligible, resolve_diplomacy_prompt};
-use crate::military_cleanup::do_military_cleanup;
-use crate::military_phase::do_military;
-use crate::news::construct_newspaper_pages;
+use crate::city_site::{keep_home_city, place_capital};
+use crate::civilian_work::{activate_civilian_selection, name_town};
+use crate::diplomacy_phase::resolve_diplomacy_prompt;
 use crate::order_cycle::first_idle_civilian;
-use crate::pending::{dispatch_pending_status_prompts, mark_all_pending_status_flags_handled};
-use crate::recruitment::finalize_home_city_setup;
-use crate::tactical_battle::{fight_land_battle, next_land_battle_is_unwatched};
-use crate::technology::{apply_technology_advances_phase, consume_interactive_technology_unlock};
-use crate::trade_phase::prepare::{prepare_capital_trade_bids, reset_capital_trade_ledger};
-use crate::trade_phase::{begin_trade_phase, reply_to_trade_offer};
-use crate::turn_advice::choose_newspaper_advice;
-use crate::turn_tail::{
-    advance_season_phase, diplomacy_offer_gate, do_elimination_phase,
-    do_great_power_pressure_phase, quarter_gate, return_to_map, show_turn_alerts,
-};
+use crate::trade_phase::reply_to_trade_offer;
+use crate::turn_schedule::{AdvanceTurn, report_next_technology};
+use crate::turn_tail::{return_to_map, show_turn_alerts};
 use crate::{
-    AidAllocation, AutoGreatPowerState, BattleReports, BudgetPool, CampaignProgress, CityCondition,
-    CivilianPlaces, CountryStatus, Credit, CurrentWork, DealBook, DebtNotice, Development,
-    Difficulty, DiplomacyEligible, DiplomacyState, DiplomacyWarJoinPrompt, EliminationOutcome,
-    FightingShips, ForeignTradeState, GameData, MajorNationId, MapMgr, Ministers, MinorTradeState,
-    NationCapacities, NationEntities, NationId, NewsState, Ocean, OutputCounts, PendingActions,
-    PendingShip, PendingWorkState, ProvinceEntities, ProvinceOwners, QuarterGateResult, RngState,
-    Stockpile, Technology, TechnologyState, TownState, TownTile, Towns, TradeLedger,
-    TradeMarketState, TradePolicies, TransportNeeds, Treasury, TurnAdvice, WorldAccess,
+    AidAllocation, AutoGreatPowerState, BudgetPool, CampaignProgress, CivilianPlaces,
+    CountryStatus, CurrentWork, DealBook, DebtNotice, Difficulty, DiplomacyEligible,
+    DiplomacyState, DiplomacyWarJoinPrompt, ForeignTradeState, MajorNationId, Ministers,
+    MinorTradeState, NationCapacities, NationEntities, NationId, RngState, Stockpile, Technology,
+    TechnologyState, TownState, TownTile, Towns, TradeLedger, TradeMarketState, Treasury,
+    TurnAdvice, WorldAccess,
 };
 use bevy_ecs::prelude::*;
 use enum_map::{Enum, EnumMap};
@@ -252,7 +235,8 @@ impl PhaseCode {
 }
 
 /// The preferences that affect how a turn runs. Retail reads them while it does.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Every run of [`AdvanceTurn`] is given them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Resource)]
 pub struct TurnOptions {
     /// Warn before ending orders, and let the ministers comment on the news.
     pub alerts: bool,
@@ -583,7 +567,7 @@ pub fn answer(
             })
         }
         (Answer::AcknowledgeTechnology, Pending::TechnologyReport(_)) => {
-            queue_next_technology_report(world);
+            report_next_technology(world);
         }
         // The battle reports stay until the next military phase's `CleanUpStacks`.
         (Answer::CloseDealBook, Pending::DealBook)
@@ -753,359 +737,22 @@ pub fn current_technology_report(continuation: &TurnContinuation) -> Option<Tech
     }
 }
 
-/// Writes the pages about the last turn and the prompts that go with them.
-fn print_newspaper(world: &mut World) {
-    world.access(
-        |mut turn: ResMut<TurnState>,
-         mut rng: ResMut<RngState>,
-         technology: Res<TechnologyState>,
-         nations: Res<NationEntities>,
-         statuses: Query<&CountryStatus>,
-         eligible: Query<&DiplomacyEligible>,
-         mut pending_actions: Query<&mut PendingActions>,
-         mut stockpiles: Query<&mut Stockpile>,
-         mut news: ResMut<NewsState>,
-         mut pending: ResMut<PendingWorkState>,
-         battle_reports: Res<BattleReports>,
-         data: Res<GameData>| {
-            construct_newspaper_pages(
-                &turn,
-                &mut rng,
-                &nations,
-                &eligible,
-                &mut news,
-                &mut pending,
-                &battle_reports,
-                &data,
-            );
-            dispatch_pending_status_prompts(
-                &mut turn,
-                &technology,
-                &nations,
-                &pending_actions.as_readonly(),
-                &mut stockpiles,
-                &mut news,
-            );
-            mark_all_pending_status_flags_handled(
-                &technology,
-                &nations,
-                &statuses,
-                &mut pending_actions,
-            );
-        },
-    );
-}
-
-/// Run until the next player decision. Polling while a dialog is open
-/// returns the same stop without consuming RNG or advancing the phase.
-///
-/// Land battles that the player does not watch are fought on the way.
+/// Runs the turn until the player's next decision. Asking again while it is
+/// open returns the same stop and changes nothing.
 pub fn advance_turn(options: TurnOptions, world: &mut World) -> TurnStop {
     world.resource_mut::<TurnState>().music_muted = !options.music;
-    loop {
-        if world.access(
-            |nations: Res<NationEntities>,
-             eligible: Query<&DiplomacyEligible>,
-             continuation_state: Res<TurnContinuation>| {
-                next_land_battle_is_unwatched(
-                    options.tactical_battles,
-                    &nations,
-                    &eligible,
-                    &continuation_state,
-                )
-            },
-        ) {
-            fight_land_battle(world);
-            continue;
-        }
-        if let Some(stop) = world.resource::<TurnContinuation>().stop() {
-            return stop;
-        }
-        if let Some(naming) = world.access(
-            |map: Res<MapMgr>,
-             provinces: Res<ProvinceEntities>,
-             development: Query<&Development>,
-             mut rng: ResMut<RngState>,
-             nations: Res<NationEntities>,
-             towns: Query<&Towns>,
-             town_tiles: Query<&TownTile>,
-             mut town_states: Query<&mut TownState>| {
-                begin_town_naming(
-                    &map,
-                    &provinces,
-                    &development,
-                    &mut rng,
-                    &nations,
-                    &towns,
-                    &town_tiles,
-                    &mut town_states,
-                )
-            },
-        ) {
-            *world.resource_mut::<TurnContinuation>() = TurnContinuation::TownNaming(naming);
-            continue;
-        }
-        match world.resource::<TurnState>().phase() {
-            PhaseCode::STRATEGIC_MAP => return TurnStop::PlayerOrders,
-            PhaseCode::CAPITAL_SELECTION => {
-                for nation in MajorNationId::all() {
-                    finalize_home_city_setup(nation, world);
-                }
-                if world.resource::<TurnState>().scenario_map.is_none() {
-                    world.access(name_capitals);
-                }
-                world.access(
-                    |mut turn: ResMut<TurnState>,
-                     mut rng: ResMut<RngState>,
-                     market: Res<TradeMarketState>,
-                     technology: Res<TechnologyState>,
-                     diplomacy: Res<DiplomacyState>,
-                     nations: Res<NationEntities>,
-                     (treasuries, ministers, mut foreign_trade, mut capacities): (
-                        Query<&Treasury>,
-                        Query<&Ministers>,
-                        Query<&mut ForeignTradeState>,
-                        Query<&mut NationCapacities>,
-                    ),
-                     (mut ledgers, mut aid, mut budgets, mut pending_ships): (
-                        Query<&mut TradeLedger>,
-                        Query<&mut AidAllocation>,
-                        Query<&mut BudgetPool>,
-                        Query<&mut PendingShip>,
-                    ),
-                     (autos, stockpiles, output_counts): (
-                        Query<&AutoGreatPowerState>,
-                        Query<&Stockpile>,
-                        Query<&OutputCounts>,
-                    )| {
-                        if let Some(active) = MajorNationId::from_nation(turn.active_nation) {
-                            reset_capital_trade_ledger(
-                                active,
-                                &nations,
-                                &mut capacities,
-                                &mut ledgers,
-                                &mut aid,
-                                &mut budgets,
-                                &autos,
-                                &stockpiles,
-                                &output_counts,
-                            );
-                            prepare_capital_trade_bids(
-                                active,
-                                &turn,
-                                &mut rng,
-                                &market,
-                                &technology,
-                                &diplomacy,
-                                &nations,
-                                &treasuries,
-                                &ministers,
-                                &mut foreign_trade,
-                                &capacities.as_readonly(),
-                                &mut ledgers,
-                                &mut pending_ships,
-                                &autos,
-                                &stockpiles,
-                            );
-                        }
-                        turn.phase = PhaseCode::SEASON_ADVANCE;
-                    },
-                );
-            }
-            PhaseCode::DIPLOMACY => {
-                world.resource_mut::<TurnState>().phase = PhaseCode::TRADE;
-                do_diplomacy(world);
-            }
-            PhaseCode::TRADE => {
-                world.resource_mut::<TurnState>().phase = PhaseCode::CIVILIANS;
-                begin_trade_phase(world);
-            }
-            PhaseCode::CIVILIANS => {
-                world.resource_mut::<TurnState>().phase = PhaseCode::MILITARY;
-                do_civilians(world);
-            }
-            PhaseCode::MILITARY => {
-                world.resource_mut::<TurnState>().phase = PhaseCode::COMBAT_MOVES;
-                if let Some(continuation) = do_military(world) {
-                    *world.resource_mut::<TurnContinuation>() =
-                        TurnContinuation::NavalBattle(continuation);
-                }
-            }
-            PhaseCode::COMBAT_MOVES => {
-                world.resource_mut::<TurnState>().phase = PhaseCode::MILITARY_CLEANUP;
-                if let Some(continuation) = do_combat_moves(world) {
-                    enter_land_battle(continuation, &mut world.resource_mut::<TurnContinuation>());
-                }
-            }
-            PhaseCode::MILITARY_CLEANUP => {
-                world.resource_mut::<TurnState>().phase = PhaseCode::DIPLOMACY_OFFER;
-                do_military_cleanup(world);
-            }
-            PhaseCode::CITY_AND_TRANSPORT => apply_city_and_transport_case(world),
-            PhaseCode::GREAT_POWER_PRESSURE => {
-                world.resource_mut::<TurnState>().phase = PhaseCode::DEAL_BOOK;
-                let notices = world.access(
-                    |turn: Res<TurnState>,
-                     market: Res<TradeMarketState>,
-                     nations: Res<NationEntities>,
-                     mut treasuries: Query<&mut Treasury>,
-                     needs: Query<&TransportNeeds>,
-                     aid: Query<&AidAllocation>,
-                     mut credits: Query<&mut Credit>,
-                     budgets: Query<&BudgetPool>,
-                     autos: Query<&AutoGreatPowerState>,
-                     mut stockpiles: Query<&mut Stockpile>| {
-                        do_great_power_pressure_phase(
-                            &turn,
-                            &market,
-                            &nations,
-                            &mut treasuries,
-                            &needs,
-                            &aid,
-                            &mut credits,
-                            &budgets,
-                            &autos,
-                            &mut stockpiles,
-                        )
-                    },
-                );
-                if !notices.is_empty() {
-                    *world.resource_mut::<TurnContinuation>() =
-                        TurnContinuation::DebtNotices(notices);
-                }
-            }
-            PhaseCode::DEAL_BOOK => {
-                world.resource_mut::<TurnState>().phase = PhaseCode::QUARTER_GATE;
-                world.access(
-                    |mut turn: ResMut<TurnState>,
-                     mut rng: ResMut<RngState>,
-                     nations: Res<NationEntities>,
-                     statuses: Query<&CountryStatus>,
-                     mut continuation_state: ResMut<TurnContinuation>| {
-                        if event_eligible(turn.active_nation, &nations, &statuses) {
-                            request_diplomacy_music(&mut turn, &mut rng);
-                            *continuation_state = TurnContinuation::DealBook;
-                        }
-                    },
-                )
-            }
-            PhaseCode::DIPLOMACY_OFFER => {
-                world.resource_mut::<TurnState>().phase = PhaseCode::ELIMINATION;
-                world.access(
-                    |turn: Res<TurnState>,
-                     nations: Res<NationEntities>,
-                     statuses: Query<&CountryStatus>,
-                     battle_reports: Res<BattleReports>,
-                     mut continuation_state: ResMut<TurnContinuation>| {
-                        if diplomacy_offer_gate(&turn, &nations, &statuses, &battle_reports) {
-                            *continuation_state = TurnContinuation::PostCombatReports;
-                        }
-                    },
-                )
-            }
-            PhaseCode::ELIMINATION => match do_elimination_phase(world) {
-                EliminationOutcome::Continue => {}
-                EliminationOutcome::PlayerEliminated => {
-                    *world.resource_mut::<TurnContinuation>() = TurnContinuation::PlayerEliminated;
-                }
-                EliminationOutcome::Victory => {
-                    *world.resource_mut::<TurnContinuation>() = TurnContinuation::Victory;
-                }
-            },
-            PhaseCode::QUARTER_GATE => world.access(
-                |mut turn: ResMut<TurnState>,
-                 diplomacy: Res<DiplomacyState>,
-                 mut continuation_state: ResMut<TurnContinuation>| {
-                    if quarter_gate(&mut turn, &diplomacy) == QuarterGateResult::DecadeCinematic {
-                        *continuation_state = TurnContinuation::DecadeCinematic;
-                    }
-                },
-            ),
-            PhaseCode::COUNCIL_VICTORY => {
-                // Case `0x16`: scores then `"win"` movie; follow-up is council.
-                *world.resource_mut::<TurnContinuation>() = TurnContinuation::Victory;
-            }
-            PhaseCode::COUNCIL_DEFEAT => {
-                // Case `0x17`: `"lose"` movie; follow-up is council.
-                *world.resource_mut::<TurnContinuation>() = TurnContinuation::PlayerEliminated;
-            }
-            PhaseCode::SEASON_ADVANCE => {
-                advance_season_phase(&mut world.resource_mut::<TurnState>());
-            }
-            PhaseCode::TECHNOLOGY_ADVANCES => {
-                world.resource_mut::<TurnState>().phase = PhaseCode::NEWSPAPER;
-                apply_technology_advances_phase(world);
-                queue_next_technology_report(world);
-            }
-            PhaseCode::NEWSPAPER => {
-                world.resource_mut::<TurnState>().phase = PhaseCode::RETURN_TO_MAP;
-                print_newspaper(world);
-                let advice = world.access(
-                    |turn: Res<TurnState>,
-                     map: Res<MapMgr>,
-                     (provinces, owners): (Res<ProvinceEntities>, ProvinceOwners),
-                     ocean: Res<Ocean>,
-                     mut rng: ResMut<RngState>,
-                     technology: Res<TechnologyState>,
-                     diplomacy: Res<DiplomacyState>,
-                     nations: Res<NationEntities>,
-                     statuses: Query<&CountryStatus>,
-                     trade_policies: Query<&TradePolicies>,
-                     (towns, town_tiles, town_states): (
-                        Query<&Towns>,
-                        Query<&TownTile>,
-                        Query<&TownState>,
-                    ),
-                     conditions: Query<&CityCondition>,
-                     navy: FightingShips,
-                     pending: Res<PendingWorkState>| {
-                        choose_newspaper_advice(
-                            options.alerts,
-                            &turn,
-                            &map,
-                            &provinces,
-                            &owners,
-                            &ocean,
-                            &mut rng,
-                            &technology,
-                            &diplomacy,
-                            &nations,
-                            &statuses,
-                            &trade_policies,
-                            &towns,
-                            &town_tiles,
-                            &town_states,
-                            &conditions,
-                            &navy,
-                            &pending,
-                        )
-                    },
-                );
-                *world.resource_mut::<TurnContinuation>() = TurnContinuation::Newspaper { advice };
-            }
-            PhaseCode::RETURN_TO_MAP => {
-                world
-                    .run_system_cached(return_to_map)
-                    .expect("the world runs a game");
-            }
-            phase => panic!("unsupported internal turn phase {phase:?}"),
-        }
+    world.insert_resource(options);
+    world.run_schedule(AdvanceTurn);
+    if let Some(stop) = world.resource::<TurnContinuation>().stop() {
+        return stop;
     }
-}
-
-fn queue_next_technology_report(world: &mut World) {
-    *world.resource_mut::<TurnContinuation>() = consume_interactive_technology_unlock(world)
-        .map(TurnContinuation::TechnologyReport)
-        .unwrap_or_default();
-}
-
-/// Retail case 8 body: write the resume phase, then `DoCityAndTransport`.
-pub fn apply_city_and_transport_case(world: &mut World) {
-    world.resource_mut::<TurnState>().phase = PhaseCode::GREAT_POWER_PRESSURE;
-    let notices = do_city_and_transport(world);
-    if !notices.is_empty() {
-        *world.resource_mut::<TurnContinuation>() = TurnContinuation::DebtNotices(notices);
-    }
+    let phase = world.resource::<TurnState>().phase();
+    assert_eq!(
+        phase,
+        PhaseCode::STRATEGIC_MAP,
+        "unsupported internal turn phase"
+    );
+    TurnStop::PlayerOrders
 }
 
 /// Mirrors `TSimMgr::ResetTurnFlags`: only diplomacy-eligible live major nations

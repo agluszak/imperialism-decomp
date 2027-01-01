@@ -11,8 +11,9 @@ ABI layout and compiler control flow as evidence when designing semantic Rust ty
   Only an operation that creates, removes or relinks entities, or that can reach the whole game,
   takes `&mut World`. Objects refer to each other by `Entity`; serialized identifiers are for
   saves, captures and tests. Game order comes from a roster or a sort key, never from a query. A
-  player command is an event that `SimulationPlugin` observes. Immutable simulation catalogs are
-  the `GameData` resource, which saves exclude.
+  player command is an event that `SimulationPlugin` observes. A turn phase is a system in the
+  `AdvanceTurn` schedule, which stops while a `TurnContinuation` waits for an answer. Immutable
+  simulation catalogs are the `GameData` resource, which saves exclude.
 - `imperialism-formats` owns retail file decoding and representation quirks. Keep opaque values
   there until their gameplay meaning is known.
 - `imperialism-app` owns Bevy presentation, input, media, screen routing and lifecycle. Project

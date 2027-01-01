@@ -4,7 +4,7 @@ use super::{NewspaperCase, turn_options};
 use bevy_ecs::prelude::World;
 use imperialism_core::{
     GameData, NationId, PhaseCode, RngState, TurnAnswer, TurnState, TurnStop, advance_turn,
-    apply_city_and_transport_case, differential, pending_trade_offer, pending_trade_offer_cursor,
+    differential, pending_trade_offer, pending_trade_offer_cursor,
 };
 use serde::{Deserialize, Serialize};
 
@@ -21,7 +21,7 @@ native!(turn_stop_city_and_transport, |world, (): ()| {
         world.resource::<TurnState>().phase(),
         PhaseCode::CITY_AND_TRANSPORT
     );
-    apply_city_and_transport_case(world);
+    differential::city_and_transport_case(world);
 });
 
 native!(turn_stop_newspaper, |world, case: NewspaperCase| {

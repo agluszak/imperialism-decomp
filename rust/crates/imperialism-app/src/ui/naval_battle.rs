@@ -674,6 +674,7 @@ mod tests {
 
     fn test_app(state: GameSnapshot) -> App {
         let mut app = App::new();
+        app.add_plugins(imperialism_core::SimulationPlugin);
         state.install(app.world_mut());
         app.init_resource::<ButtonInput<KeyCode>>();
         app.add_plugins(MinimalPlugins)

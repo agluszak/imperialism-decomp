@@ -471,6 +471,7 @@ mod tests {
     #[test]
     fn end_turn_only_accepts_one_activation_before_the_screen_changes() {
         let mut app = App::new();
+        app.add_plugins(imperialism_core::SimulationPlugin);
         app.init_resource::<ButtonInput<KeyCode>>();
         app.insert_resource(State::new(AppState::StrategicMap))
             .init_resource::<NextState<AppState>>()
@@ -504,6 +505,7 @@ mod tests {
         let mut expected = parts.with_loaded_stacks();
         resume_retail_save_on_strategic_map(&mut expected.turn);
         let mut app = App::new();
+        app.add_plugins(imperialism_core::SimulationPlugin);
         app.init_resource::<ButtonInput<KeyCode>>();
         app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
             .insert_state(AppState::StrategicMap)
@@ -567,6 +569,7 @@ mod tests {
         assert_eq!(&loaded.game.battle_reports, &game.battle_reports);
 
         let mut app = App::new();
+        app.add_plugins(imperialism_core::SimulationPlugin);
         app.init_resource::<ButtonInput<KeyCode>>();
         app.insert_resource(State::new(AppState::StrategicMap))
             .init_resource::<NextState<AppState>>()

@@ -75,6 +75,7 @@ mod trade_phase;
 mod transport;
 mod turn_advice;
 mod turn_flow;
+mod turn_schedule;
 mod turn_tail;
 mod units;
 
@@ -350,10 +351,11 @@ pub use turn_advice::{
 pub use turn_flow::{
     CinematicKind, CouncilDecision, CouncilStage, Decade, DecadeTable, InvalidTurnAnswer,
     PhaseCode, ScenarioMapId, TownNaming, TurnAnswer, TurnContinuation, TurnOptions, TurnState,
-    TurnStop, advance_turn, answer, apply_city_and_transport_case, begin_campaign, council_stage,
-    current_debt_notice, current_technology_report, current_town_naming, opening_cinematic_movie,
-    reset_turn_flags, resume_retail_save_on_strategic_map,
+    TurnStop, advance_turn, answer, begin_campaign, council_stage, current_debt_notice,
+    current_technology_report, current_town_naming, opening_cinematic_movie, reset_turn_flags,
+    resume_retail_save_on_strategic_map,
 };
+pub use turn_schedule::{AdvanceTurn, TurnSet};
 pub use turn_tail::{
     DebtNotice, EliminationOutcome, QuarterGateResult, TurnAlert, advance_season_phase,
     diplomacy_offer_gate, do_elimination_phase, do_great_power_pressure_phase, quarter_gate,

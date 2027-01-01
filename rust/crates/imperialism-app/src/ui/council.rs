@@ -489,6 +489,7 @@ mod tests {
             let mut parts = test_support::beginning_of_game_parts();
             parts.continuation = TurnContinuation::CouncilOfGovernors(stage);
             let mut app = App::new();
+            app.add_plugins(imperialism_core::SimulationPlugin);
             app.init_resource::<ButtonInput<KeyCode>>();
             app.add_plugins((
                 MinimalPlugins,

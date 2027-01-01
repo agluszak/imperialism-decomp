@@ -18,6 +18,9 @@ result that the C++ parity tests compare stay the same after each stage.
 | Turn, random streams, catalog, market, diplomacy, technology, news, pending turn decision | resources |
 | Terrain tiles, sea zones and other dense grids | arrays inside a resource |
 
+- A tactical battle stays one value inside the pending decision. It works on copies of
+  the units that fight, reads nothing else, and writes the result back to their entities
+  when it ends. Spawning the copies would put two entities in the world for one unit.
 - Components hold facts about one entity. States that exclude each other, such as a
   unit's order, stay one enum. Relationships between entities use Bevy relationships
   where both directions are needed.
@@ -65,8 +68,9 @@ Each stage is one pull request on top of the previous one.
 6. **Nations.** Nations, cities and towns become entities with separate components for
    treasury, production, workforce and stockpile. Player commands on the management
    screens become events, and every screen names the components and resources it shows.
-7. **Turn schedule.** Turn processing becomes a simulation schedule. The phase machine
-   stays explicit, and a pending decision suspends it.
+7. **Turn schedule.** Turn processing becomes the `AdvanceTurn` schedule, with one system
+   for each phase. The saved phase says which one is due, and a pending decision suspends
+   the schedule.
 8. **Crates.** The model and the simulation become separate crates.
 
 The order differs from a strictly subsystem-first migration in one way. The mutation

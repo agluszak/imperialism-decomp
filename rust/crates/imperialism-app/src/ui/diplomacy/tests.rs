@@ -275,6 +275,7 @@ fn war_join_state() -> GameSnapshot {
 fn dialog_app(state: GameSnapshot) -> (App, Entity, Entity) {
     let screen = DiplomacyScreen::open(&state.turn, &state.pending, &state.continuation);
     let mut app = App::new();
+    app.add_plugins(imperialism_core::SimulationPlugin);
     app.init_resource::<ButtonInput<KeyCode>>();
     app.add_plugins(MinimalPlugins)
         .add_plugins(bevy::state::app::StatesPlugin)

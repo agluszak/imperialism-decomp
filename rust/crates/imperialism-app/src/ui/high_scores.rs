@@ -141,6 +141,7 @@ mod tests {
         use imperialism_core::TurnContinuation;
 
         let mut app = App::new();
+        app.add_plugins(imperialism_core::SimulationPlugin);
         app.add_plugins((
             MinimalPlugins,
             bevy::state::app::StatesPlugin,
