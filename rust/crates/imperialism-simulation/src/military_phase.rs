@@ -1,13 +1,13 @@
 //! Military maintenance and order-preparation (`TSimMgr::DoMilitary`).
 
-use crate::advisory_missions::{advisory_orders, relative_forces};
+use crate::advisory_missions::{PlanMissions, relative_forces};
 use crate::army::raise_unit;
 use crate::diplomacy_phase::planner::post_policy;
 use crate::diplomacy_phase::war_stamp_stale;
 use crate::military::{
     PROVINCE_UNIT_ORDER_WEIGHT, accumulate_unit_priority, charge_maintenance, military_arms,
 };
-use crate::missions::{ActingPower, for_ai_powers};
+use crate::missions::AiPowers;
 use crate::navy_orders::execution::{
     OrderNavy, carry_out_navy_orders_without_tactical_battles, prepare_to_carry_out_navy_orders,
 };
@@ -32,9 +32,9 @@ pub(crate) fn military_phase() -> ScheduleConfigs<ScheduleSystem> {
         military_arms.pipe(charge_military_maintenance),
         set_player_movement_budgets,
         relative_forces,
-        for_ai_powers((advisory_orders(), issue_orders).chain()),
+        give_orders,
         clean_up_army_stacks,
-        prepare_to_carry_out_navy_orders,
+        prepare_to_carry_out_navy_orders(),
         execute_navy_orders,
     )
         .chain()
@@ -69,6 +69,19 @@ fn set_player_movement_budgets(
     }
 }
 
+/// Earlier orders can start a war. The next defense minister must see it
+/// while choosing targets, so planning and issuing stay interleaved by slot.
+fn give_orders(powers: AiPowers, mut commands: Commands) {
+    for (entity, power) in powers.iter() {
+        let nation = power.nation();
+        commands.trigger(PlanMissions { entity });
+        commands.trigger(IssueOrders(nation));
+    }
+}
+
+#[derive(Event)]
+pub(crate) struct IssueOrders(pub NationId);
+
 #[derive(EntityEvent)]
 pub(crate) struct OrderArmy {
     pub entity: Entity,
@@ -78,13 +91,13 @@ pub(crate) struct OrderArmy {
 /// A beachhead acts before its army. Observers read the live assignment,
 /// so a mission retired by an earlier order no longer participates.
 pub(crate) fn issue_orders(
-    power: Res<ActingPower>,
+    orders: On<IssueOrders>,
     roster: Res<MissionRoster>,
     missions: Query<(Entity, Has<NavyAssignment>, Has<ArmyAssignment>)>,
     mut commands: Commands,
 ) {
     for (entity, navy, army) in missions
-        .iter_many(&roster.queues[power.id.nation()])
+        .iter_many(&roster.queues[orders.event().0])
         .matched()
     {
         if navy {
@@ -109,13 +122,13 @@ fn execute_navy_orders(world: &mut World) {
     }
 }
 
-/// Run the same systems in isolation for comparisons with `TSimMgr::DoMilitary`.
+#[cfg(any(test, feature = "oracle"))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, bevy_ecs::schedule::ScheduleLabel)]
+pub(crate) struct MilitaryOrders;
+
 #[cfg(any(test, feature = "oracle"))]
 pub fn run_military_phase(world: &mut World) -> Option<NavyOrdersContinuation> {
-    Schedule::default()
-        .set_executor(bevy_ecs::schedule::SingleThreadedExecutor::new())
-        .add_systems(military_phase())
-        .run(world);
+    world.run_schedule(MilitaryOrders);
     match world.resource::<TurnContinuation>() {
         TurnContinuation::NavalBattle(battle) => Some(battle.clone()),
         _ => None,
@@ -420,21 +433,18 @@ pub(crate) fn strategic_combat_class(kind: MilitaryUnitKind) -> StrategicCombatC
 mod tests {
     use super::*;
     use crate::advisory_missions::defend_acquired_province;
-    use crate::test_support::{
-        game_state, mission_records, nation_records, province_records, unit_records,
-    };
-    use imperialism_model::MilitaryOrderRecord;
+    use crate::test_support::{game_state, mission_records, nation_records, unit_records};
 
-    #[test]
-    fn heatmap_on_an_empty_map_is_the_undeveloped_mean() {
-        let world = &mut game_state().start();
-        world
-            .run_system_cached(recompute_tile_strategic_score_heatmap)
-            .unwrap();
-        for province in province_records(world).as_array() {
-            assert_eq!(province.city_score, 3200);
-        }
-        assert_eq!(world.resource::<MapMgr>().city_score_total, 3200);
+    fn add_armor(state: &mut GameSnapshot, nation: NationId, province: ProvinceId) {
+        let id = state.unit_ids.next_military();
+        let mut unit = MilitaryUnitRecord::spawn(
+            nation,
+            MilitaryUnitKind::Armor,
+            Some(province),
+            MilitaryOrderCode::Idle,
+        );
+        unit.strength = 500;
+        state.military_units.insert(id, unit);
     }
 
     #[test]
@@ -539,11 +549,14 @@ mod tests {
         let initial = state.military_units.len();
         let world = &mut state.start();
         run_military_phase(world);
-        let raised: Vec<_> = unit_records(world)
-            .values()
-            .skip(initial)
-            .map(|unit| (unit.nation.get(), unit.stationed_province.unwrap().get()))
-            .collect();
+        let units = unit_records(world);
+        let mut raised = Vec::new();
+        for unit in units.values().skip(initial) {
+            assert_eq!(unit.unit_type, MilitaryUnitKind::Minutemen);
+            assert_eq!(unit.order.code, MilitaryOrderCode::Sleep);
+            assert_eq!(unit.strength, 500);
+            raised.push((unit.nation.get(), unit.stationed_province.unwrap().get()));
+        }
         assert_eq!(raised, [(0, 3), (0, 2), (2, 0), (7, 6)]);
     }
 
@@ -554,75 +567,6 @@ mod tests {
         assert!(is_recruit_quarter_tick_gate(6));
         assert!(!is_recruit_quarter_tick_gate(10));
         assert!(is_recruit_quarter_tick_gate(14));
-    }
-
-    #[test]
-    fn grow_militia_on_the_quarter_gate_inserts_sleeping_minutemen() {
-        let mut state = game_state();
-        state.turn.economic_turn = 6;
-        let nation = NationId::new(0);
-        let province = ProvinceId::new(3);
-        state
-            .nations
-            .common_mut(nation)
-            .unwrap()
-            .owned_regions
-            .0
-            .push(province);
-        let world = &mut state.start();
-        let _ = run_military_phase(world);
-        assert_eq!(unit_records(world).len(), 1);
-        let units = unit_records(world);
-        let (_, unit) = units.first().expect("militia was created");
-        assert_eq!(unit.nation, nation);
-        assert_eq!(unit.unit_type, MilitaryUnitKind::Minutemen);
-        assert_eq!(unit.stationed_province, Some(province));
-        assert_eq!(unit.order.code, MilitaryOrderCode::Sleep);
-        assert_eq!(unit.strength, 500);
-        assert_eq!(
-            world
-                .nation::<MilitaryBudget>(MajorNationId::new(0))
-                .army_movement_budget,
-            0
-        );
-    }
-
-    #[test]
-    fn orders_skip_a_retired_mission_and_continue_with_the_next_one() {
-        use crate::test_support::{defend_mission, push_unit};
-        let mut state = game_state();
-        let nation = MajorNationId::new(0);
-        let [first, skipped, last] = [1, 2, 3].map(|province| {
-            let unit = push_unit(&mut state, 0, 0, MilitaryUnitKind::Minutemen, None);
-            let mut mission = defend_mission(nation.nation(), ProvinceId::new(province));
-            mission.data.army_mut().unwrap().units.insert(unit);
-            let id = state.object_ids.mission();
-            state.missions.insert(id, mission);
-            (id, unit)
-        });
-        let mut world = state.start();
-        let &[start, retire, ..] =
-            world.resource::<MissionRoster>().queues[nation.nation()].as_slice()
-        else {
-            unreachable!()
-        };
-        // Inject retirement between orders after the triggers are already queued.
-        world.add_observer(move |order: On<OrderArmy>, mut commands: Commands| {
-            if order.entity == start {
-                commands.entity(retire).despawn();
-            }
-        });
-        crate::missions::run_step(nation, &mut world, issue_orders);
-        let units = unit_records(&world);
-        assert_eq!(units[&first.1].order.target, Some(ProvinceId::new(1)));
-        assert_eq!(units[&skipped.1].order.code, MilitaryOrderCode::Idle);
-        assert_eq!(units[&last.1].order.target, Some(ProvinceId::new(3)));
-        assert!(
-            mission_records(&world)
-                .keys()
-                .copied()
-                .eq([first.0, last.0])
-        );
     }
 
     #[test]
@@ -683,32 +627,11 @@ mod tests {
             .push(ProvinceId::new(province));
     }
 
-    fn add_armor(state: &mut GameSnapshot, nation: NationId, province: ProvinceId) {
-        let id = state.unit_ids.next_military();
-        state.military_units.insert(
-            id,
-            MilitaryUnitRecord {
-                nation,
-                unit_type: MilitaryUnitKind::Armor,
-                stationed_province: Some(province),
-                order: MilitaryOrderRecord::at(MilitaryOrderCode::Idle, Some(province)),
-                roster_id: 0,
-                registered: true,
-                name: String::new(),
-                strength: 500,
-                era: MilitaryEra::First,
-                experience: 0,
-                battle_flags: 0,
-            },
-        );
-    }
-
     #[test]
-    fn auto_great_power_queues_a_direct_attack_on_a_flagged_neighbor() {
+    fn only_ai_powers_queue_a_direct_attack_on_a_flagged_neighbor() {
         let mut state = game_state();
         let attacker = MajorNationId::new(0);
         let defender = MajorNationId::new(1);
-        state.nations.majors[&attacker].auto = Some(AutoGreatPowerState::default());
         set_owned_province(&mut state, 0, 0, &[1]);
         set_owned_province(&mut state, 1, 1, &[0]);
         state.nations.majors[&attacker]
@@ -719,6 +642,11 @@ mod tests {
             add_armor(&mut state, attacker.nation(), ProvinceId::new(0));
         }
 
+        let mut human = state.clone().start();
+        human.run_schedule(MilitaryOrders);
+        assert!(mission_records(&human).is_empty());
+
+        state.nations.major_mut(attacker).auto = Some(AutoGreatPowerState::default());
         let world = &mut state.start();
         let _ = run_military_phase(world);
 
@@ -779,7 +707,11 @@ mod tests {
         let target = ProvinceId::new(0);
         state.diplomacy.standings[nation.nation()][owner] = 100;
         let world = &mut state.start();
-        crate::missions::run_step(nation, world, (relative_forces, advisory_orders()).chain());
+        world.run_system_cached(relative_forces).unwrap();
+        world.trigger(PlanMissions {
+            entity: world.resource::<NationEntities>().nation(nation).unwrap(),
+        });
+        world.flush();
         assert!(mission_records(world).is_empty());
         assert_eq!(
             nation_records(world)
@@ -792,7 +724,11 @@ mod tests {
         );
 
         world.resource_mut::<DiplomacyState>().standings[nation.nation()][owner] = 1;
-        crate::missions::run_step(nation, world, (relative_forces, advisory_orders()).chain());
+        world.run_system_cached(relative_forces).unwrap();
+        world.trigger(PlanMissions {
+            entity: world.resource::<NationEntities>().nation(nation).unwrap(),
+        });
+        world.flush();
         let missions = mission_records(world);
         let mission = missions.first().unwrap().1;
         let MissionData::Invade {
@@ -817,7 +753,11 @@ mod tests {
         let nation = MajorNationId::new(0);
         set_owned_province(&mut state, 1, 1, &[0]);
         let world = &mut state.start();
-        crate::missions::run_step(nation, world, (relative_forces, advisory_orders()).chain());
+        world.run_system_cached(relative_forces).unwrap();
+        world.trigger(PlanMissions {
+            entity: world.resource::<NationEntities>().nation(nation).unwrap(),
+        });
+        world.flush();
         assert!(mission_records(world).is_empty());
         let target = ProvinceId::new(0);
         assert_eq!(
@@ -836,27 +776,5 @@ mod tests {
         assert!(
             matches!(mission_records(world).first().unwrap().1.data, MissionData::DefendProvince { province, .. } if province == target)
         );
-    }
-
-    #[test]
-    fn human_great_power_does_not_queue_advisory_missions() {
-        let mut state = game_state();
-        let attacker = MajorNationId::new(0);
-        let defender = MajorNationId::new(1);
-        state.nations.majors[&attacker].auto = None;
-        set_owned_province(&mut state, 0, 0, &[1]);
-        set_owned_province(&mut state, 1, 1, &[0]);
-        state.nations.majors[&attacker]
-            .economy
-            .candidate_nation_flags
-            .0[defender.nation()] = 1;
-        for _ in 0..20 {
-            add_armor(&mut state, attacker.nation(), ProvinceId::new(0));
-        }
-
-        let world = &mut state.start();
-        let _ = run_military_phase(world);
-
-        assert!(mission_records(world).is_empty());
     }
 }

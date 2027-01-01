@@ -40,7 +40,7 @@ native!(
 );
 
 native!(second_turn_military_cleanup, |world, (): ()| {
-    do_military_cleanup(world);
+    world.run_schedule(MilitaryCleanup);
 });
 
 native!(

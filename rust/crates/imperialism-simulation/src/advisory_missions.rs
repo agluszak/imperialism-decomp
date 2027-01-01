@@ -2,12 +2,10 @@
 
 use crate::diplomacy_phase::{event_eligible, status_of};
 use crate::military::{ARMY_POWER_WEIGHT, NAVY_ARMS_BY_SHIP_TYPE, army_strength, naval_strength};
-use crate::missions::ActingPower;
 use crate::provinces::{has_nation_neighbor, has_second_degree_link};
 use crate::{FightingShip, FightingShips, FightingUnits, ProvinceOwners};
 use bevy_ecs::prelude::*;
-use bevy_ecs::schedule::ScheduleConfigs;
-use bevy_ecs::system::{ScheduleSystem, SystemParam};
+use bevy_ecs::system::SystemParam;
 use imperialism_model::AiTargetState::{Candidate, MissionQueued, Unmarked};
 use imperialism_model::*;
 
@@ -118,6 +116,42 @@ impl NewMissions<'_, '_> {
         );
     }
 
+    fn attack(
+        &mut self,
+        nation: NationId,
+        target: ProvinceId,
+        path: PathNation,
+        landing: Option<OceanZoneId>,
+    ) {
+        let attack = Attack {
+            present_province: None,
+            target_province: target,
+            amassing_province: None,
+        };
+        let army = ArmyAssignment::default();
+        if let Some(zone) = landing {
+            let beachhead = NavyAssignment {
+                target_zone: Some(zone),
+                ..Default::default()
+            };
+            self.spawn(
+                nation,
+                MissionObjective::Invade(attack),
+                path,
+                Importance(0.0),
+                (army, beachhead),
+            );
+        } else {
+            self.spawn(
+                nation,
+                MissionObjective::AttackProvince(attack),
+                path,
+                Importance(0.0),
+                army,
+            );
+        }
+    }
+
     fn defend_zone(
         &mut self,
         nation: NationId,
@@ -226,17 +260,12 @@ impl ProvinceLinks<'_, '_> {
         &self,
         nation: NationId,
         province: ProvinceId,
-        nations: &NationEntities,
-        statuses: &Query<&CountryStatus>,
+        friendly: &NationTable<bool>,
     ) -> Option<ProvinceRoute> {
         if self.map.provinces[province]
             .adjacency
             .iter()
-            .any(|&neighbor| {
-                self.owner(neighbor).is_some_and(|owner| {
-                    owner == nation || status_of(owner, nations, statuses).is_colony_of(nation)
-                })
-            })
+            .any(|&neighbor| self.owner(neighbor).is_some_and(|owner| friendly[owner]))
         {
             return Some(ProvinceRoute::Direct);
         }
@@ -254,97 +283,62 @@ impl ProvinceLinks<'_, '_> {
 }
 
 /// `TAutoGreatPower::SelectAndQueueAdvisoryMapMissions` for one power.
-pub(crate) fn advisory_orders() -> ScheduleConfigs<ScheduleSystem> {
-    (mark_candidates, select_mission.pipe(queue_orders)).chain()
+#[derive(EntityEvent)]
+pub(crate) struct PlanMissions {
+    pub entity: Entity,
 }
 
-fn mark_candidates(
-    acting: Res<ActingPower>,
-    links: ProvinceLinks,
-    nations: Res<NationEntities>,
-    statuses: Query<&CountryStatus>,
-    holdings: Query<&Holdings>,
-    mut powers: Query<(
-        &Rivals,
-        &mut InteriorCivilianState,
-        &mut AutoGreatPowerState,
-    )>,
-    diplomacy: Res<DiplomacyState>,
-    mut rng: ResMut<SimulationRng>,
-) {
-    let nation = acting.id.nation();
-    let (rivals, mut interior, mut auto) = powers.get_mut(acting.entity).unwrap();
-    let targets = &mut auto.province_targets;
-    for province in ProvinceId::all() {
-        if targets[province] == Candidate {
-            targets[province] = Unmarked;
-        }
-    }
-
-    let mut mark_enemy = |enemy: NationId| {
-        for &province in &nations.read(enemy, &holdings).0 {
-            if targets[province] == Unmarked && links.available(nation, province) {
-                targets[province] = Candidate;
-            }
-        }
-    };
-    for rival in nations.ids().filter(|&id| rivals.0[id] != 0) {
-        mark_enemy(rival);
-        if MajorNationId::from_nation(rival).is_some() && event_eligible(rival, &nations, &statuses)
-        {
-            for colony in nations.minors().map(MinorNationId::nation) {
-                if nations.read(colony, &statuses).is_colony_of(rival) {
-                    mark_enemy(colony);
-                }
-            }
-        }
-    }
-
-    let needs = &mut interior.historical_need_by_resource;
-    if nation_has_war_relation(nation, &diplomacy) {
+impl ProvinceLinks<'_, '_> {
+    /// Each resource gets its own ranking. Earlier picks are unavailable to later resources.
+    fn mark_resource_targets(
+        &self,
+        nation: NationId,
+        friendly: &NationTable<bool>,
+        needs: &ResourceTable<i16>,
+        targets: &mut ProvinceTable<AiTargetState>,
+        zones: &ZoneValues,
+        diplomacy: &DiplomacyState,
+        rng: &mut SimulationRng,
+    ) {
+        let allied = |owner: NationId| {
+            diplomacy.relationships[nation][owner] == DiplomaticRelationship::Alliance
+        };
         for resource in ADVISORY_RESOURCE_KINDS {
-            needs[resource] = 0;
-        }
-        return;
-    }
-    let allied = |owner: NationId| {
-        diplomacy.relationships[nation][owner] == DiplomaticRelationship::Alliance
-    };
-    for resource in ADVISORY_RESOURCE_KINDS {
-        if needs[resource] < 5 {
-            continue;
-        }
-        let mut ranked = Vec::new();
-        for province in ProvinceId::all() {
-            let Some(owner) = links.owner(province) else {
-                continue;
-            };
-            if targets[province] != Unmarked
-                || allied(owner)
-                || matches!(status_of(owner, &nations, &statuses), CountryStatus::ColonyOf(master) if allied(master))
-                || i32::from(links.map.provinces[province].resource_presence_mask)
-                    & (1 << resource as i32)
-                    == 0
-            {
+            if needs[resource] < 5 {
                 continue;
             }
-            let penalty = match links.route(nation, province, &nations, &statuses) {
-                Some(ProvinceRoute::Direct) => 0,
-                Some(ProvinceRoute::SecondDegree) => 20,
-                Some(ProvinceRoute::Overseas(_)) => 40,
-                None => continue,
-            };
-            let mut score = diplomacy.standings[nation][owner].wrapping_add(penalty);
-            if MajorNationId::from_nation(owner).is_some()
-                && event_eligible(owner, &nations, &statuses)
-            {
-                score = score.wrapping_add(20);
+            let mut ranked = Vec::new();
+            for province in ProvinceId::all() {
+                let Some(owner) = self.owner(province) else {
+                    continue;
+                };
+                if targets[province] != Unmarked
+                    || allied(owner)
+                    || matches!(status_of(owner, &zones.nations, &zones.statuses), CountryStatus::ColonyOf(master) if allied(master))
+                    || i32::from(self.map.provinces[province].resource_presence_mask)
+                        & (1 << resource as i32)
+                        == 0
+                {
+                    continue;
+                }
+                let penalty = match self.route(nation, province, friendly) {
+                    Some(ProvinceRoute::Direct) => 0,
+                    Some(ProvinceRoute::SecondDegree) => 20,
+                    Some(ProvinceRoute::Overseas(_)) => 40,
+                    None => continue,
+                };
+                let mut score = diplomacy.standings[nation][owner].wrapping_add(penalty);
+                if MajorNationId::from_nation(owner).is_some()
+                    && event_eligible(owner, &zones.nations, &zones.statuses)
+                {
+                    score = score.wrapping_add(20);
+                }
+                insert_scored(&mut ranked, (score, province), rng);
             }
-            insert_scored(&mut ranked, (score, province), &mut rng);
-        }
-        for (_, province) in ranked.into_iter().take(2) {
-            if links.available(nation, province) {
-                targets[province] = Candidate;
+            for (_, province) in ranked.into_iter().take(2) {
+                if self.available(nation, province) {
+                    targets[province] = Candidate;
+                }
             }
         }
     }
@@ -372,7 +366,7 @@ fn nation_has_war_relation(nation: NationId, diplomacy: &DiplomacyState) -> bool
 pub(crate) struct RelativeForces {
     army: NationTable<f32>,
     navy: NationTable<f32>,
-    garrisons: ProvinceTable<i32>,
+    relative_garrison: ProvinceTable<f32>,
     priority: Vec<MajorNationTable<i32>>,
     total: MajorNationTable<i32>,
     occupied: MajorNationTable<i32>,
@@ -401,6 +395,7 @@ pub(crate) fn relative_forces(
     technology: Res<TechnologyState>,
     units: FightingUnits,
     provinces: Query<&ProvinceId>,
+    holdings: Query<&Holdings>,
     ships: FightingShips,
     ocean: Res<Ocean>,
     mut forces: ResMut<RelativeForces>,
@@ -408,14 +403,23 @@ pub(crate) fn relative_forces(
     let mut land = NationTable::<i32>::default();
     let mut sea = NationTable::<i32>::default();
     let mut scores = RelativeForces {
+        relative_garrison: ProvinceTable::from_fn(|_| 1.0),
         priority: vec![MajorNationTable::default(); ocean.zones.len()],
         masks: vec![0; ocean.zones.len()],
         ..Default::default()
     };
+    let mut garrisons = ProvinceTable::<i32>::default();
     for (_, owner, &kind, _, _, station) in &units {
         land[owner.0] += kind.arms_required();
         if let Some(station) = station {
-            scores.garrisons[*provinces.get(station.0).unwrap()] += ARMY_POWER_WEIGHT[kind];
+            garrisons[*provinces.get(station.0).unwrap()] += ARMY_POWER_WEIGHT[kind];
+        }
+    }
+    for held in &holdings {
+        let total: i32 = held.0.iter().map(|&id| garrisons[id]).sum();
+        for &id in &held.0 {
+            let local = garrisons[id] as f32 * held.0.len() as f32;
+            scores.relative_garrison[id] = (total as f32 + 100.0) / (local + 100.0);
         }
     }
     for ship in &ships {
@@ -464,20 +468,57 @@ pub(crate) fn relative_forces(
     *forces = scores;
 }
 
-fn select_mission(
-    forces: Res<RelativeForces>,
-    acting: Res<ActingPower>,
+pub(crate) fn plan_missions(
+    acting: On<PlanMissions>,
     links: ProvinceLinks,
     zones: ZoneValues,
-    holdings: Query<&Holdings>,
-    mut powers: Query<(&Rivals, &Ministers, &mut AutoGreatPowerState)>,
+    forces: Res<RelativeForces>,
+    countries: Query<(&NationId, &CountryStatus, &Holdings)>,
+    mut powers: Query<(
+        &NationId,
+        &Rivals,
+        &Ministers,
+        &mut InteriorCivilianState,
+        &mut AutoGreatPowerState,
+    )>,
     diplomacy: Res<DiplomacyState>,
     mut rng: ResMut<SimulationRng>,
-    roster: Res<MissionRoster>,
     markers: Query<&MissionMarker>,
-) -> Option<AdvisoryRoute> {
-    let nation = acting.id.nation();
-    let (rivals, ministers, mut auto) = powers.get_mut(acting.entity).unwrap();
+    mut missions: NewMissions,
+) {
+    let (&nation, rivals, ministers, mut interior, mut auto) =
+        powers.get_mut(acting.entity).unwrap();
+    let targets = &mut auto.province_targets;
+    for id in ProvinceId::all() {
+        if targets[id] == Candidate {
+            targets[id] = Unmarked;
+        }
+    }
+    let mut friendly = NationTable::default();
+    for (&id, status, held) in &countries {
+        friendly[id] = id == nation || status.is_colony_of(nation);
+        let rival_colony = matches!(*status, CountryStatus::ColonyOf(master)
+            if rivals.0[master] != 0 && event_eligible(master, &zones.nations, &zones.statuses));
+        if rivals.0[id] != 0 || rival_colony {
+            for &province in &held.0 {
+                if targets[province] == Unmarked && links.available(nation, province) {
+                    targets[province] = Candidate;
+                }
+            }
+        }
+    }
+
+    let needs = &mut interior.historical_need_by_resource;
+    if nation_has_war_relation(nation, &diplomacy) {
+        for resource in ADVISORY_RESOURCE_KINDS {
+            needs[resource] = 0;
+        }
+    } else {
+        links.mark_resource_targets(
+            nation, &friendly, needs, targets, &zones, &diplomacy, &mut rng,
+        );
+    }
+
     let mut best = None;
     let mut best_score = 0.0;
     let mut best_direct = None;
@@ -495,7 +536,7 @@ fn select_mission(
         if auto.province_targets[province] != Candidate {
             continue;
         }
-        let route = match links.route(nation, province, &zones.nations, &zones.statuses) {
+        let route = match links.route(nation, province, &friendly) {
             Some(ProvinceRoute::Direct) => AdvisoryRoute::Attack(province),
             Some(ProvinceRoute::Overseas(zone)) => AdvisoryRoute::Invade(province, zone),
             // A secondary link needs our own province. A friendly link would
@@ -511,13 +552,7 @@ fn select_mission(
         // the minister's threshold.
         let score = links.owner(province).map_or(0.0, |owner| {
             let major = MajorNationId::from_nation(owner).is_some();
-            let held = zones
-                .nations
-                .get(owner, &holdings)
-                .map_or(&[][..], |held| held.0.as_slice());
-            let local = forces.garrisons[province] as f32 * held.len() as f32;
-            let total: i32 = held.iter().map(|&id| forces.garrisons[id]).sum();
-            let strength = (total as f32 + 100.0) / (local + 100.0);
+            let strength = forces.relative_garrison[province];
             let mut value = zones.city_score(province) as f32 / zones.map.city_score_total as f32;
             if zones.map.provinces[province].former_owner == Some(nation)
                 && nation != owner
@@ -588,19 +623,98 @@ fn select_mission(
         }
     }
 
-    let best = best?;
     let skill = usize::try_from(ministers.defense_minister_skill_index)
         .expect("defense minister skill is a table row");
-    if best.threshold(&TIER_THRESHOLDS[skill]) < best_score {
-        return Some(best);
+    let route = best.and_then(|candidate| {
+        if candidate.threshold(&TIER_THRESHOLDS[skill]) < best_score {
+            return Some(candidate);
+        }
+        let (_, direct) = best_direct?;
+        let at_war_without_attack = nation_has_war_relation(nation, &diplomacy)
+            && !markers
+                .iter_many(&missions.roster.queues[nation])
+                .matched()
+                .any(|marker| marker.0 & 1 != 0);
+        at_war_without_attack.then_some(direct)
+    });
+    let home = zones.ocean.first_port_for_nation(&zones.map, nation);
+    if let Some(route) = route {
+        match route {
+            AdvisoryRoute::Attack(target) | AdvisoryRoute::Invade(target, _) => {
+                // A beachhead belongs to the invasion. Only its province is marked.
+                auto.province_targets[target] = MissionQueued;
+                let path = PathNation(links.owner(target));
+                let landing = match route {
+                    AdvisoryRoute::Invade(_, zone) => Some(zone),
+                    _ => None,
+                };
+                missions.attack(nation, target, path, landing);
+            }
+            AdvisoryRoute::Blockade(port) => {
+                let ordinal = usize::from(port.get());
+                auto.zone_targets[ordinal] = MissionQueued;
+                let target_zone = zones.ocean.zones[ordinal]
+                    .zone()
+                    .primary_neighbors
+                    .first()
+                    .copied();
+                let importance = target_zone.map_or(0.0, |target| zones.importance(nation, target));
+                missions.spawn(
+                    nation,
+                    MissionObjective::BlockadePort(port),
+                    PathNation(None),
+                    Importance(importance),
+                    NavyAssignment {
+                        target_zone,
+                        ..Default::default()
+                    },
+                );
+            }
+            AdvisoryRoute::DefendZone(zone) => {
+                auto.zone_targets[usize::from(zone.get())] = MissionQueued;
+                missions.defend_zone(nation, zone, home, zones.importance(nation, zone));
+            }
+        }
     }
-    let (_, direct) = best_direct?;
-    let at_war_without_attack = nation_has_war_relation(nation, &diplomacy)
-        && !markers
-            .iter_many(&roster.queues[nation])
-            .matched()
-            .any(|marker| marker.0 & 1 != 0);
-    at_war_without_attack.then_some(direct)
+
+    if !zones.nations.majors().any(|other| {
+        at_war(other.nation(), nation, &diplomacy)
+            && event_eligible(other.nation(), &zones.nations, &zones.statuses)
+    }) {
+        return;
+    }
+    for (ordinal, status) in auto
+        .zone_targets
+        .iter_mut()
+        .take(zones.ocean.zones.len())
+        .enumerate()
+        .rev()
+    {
+        let zone = OceanZoneId::new(ordinal as u16);
+        if *status == MissionQueued
+            || !zone_has_secondary_neighbor_owner(
+                zone,
+                nation,
+                &zones.provinces,
+                &links.owners,
+                &zones.ocean,
+            )
+        {
+            continue;
+        }
+        let mask = forces.masks[ordinal];
+        // The queued check is outside the inner loop. Two enemies in one
+        // previously unguarded zone get two missions, in nation order.
+        for other in MajorNationId::all().map(MajorNationId::nation) {
+            if other != nation
+                && at_war(nation, other, &diplomacy)
+                && mask & (1 << other.get()) != 0
+            {
+                *status = MissionQueued;
+                missions.defend_zone(nation, zone, home, zones.importance(nation, zone));
+            }
+        }
+    }
 }
 
 /// With no rival, retail rebuilds the relationship list for *each* candidate
@@ -749,120 +863,6 @@ impl ZoneValues<'_, '_> {
     }
 }
 
-fn queue_orders(
-    In(route): In<Option<AdvisoryRoute>>,
-    acting: Res<ActingPower>,
-    mut autos: Query<&mut AutoGreatPowerState>,
-    zones: ZoneValues,
-    owners: ProvinceOwners,
-    forces: Res<RelativeForces>,
-    diplomacy: Res<DiplomacyState>,
-    mut missions: NewMissions,
-) {
-    let nation = acting.id.nation();
-    let mut auto = autos.get_mut(acting.entity).unwrap();
-    let home = zones.ocean.first_port_for_nation(&zones.map, nation);
-    if let Some(route) = route {
-        match route {
-            AdvisoryRoute::Attack(target) | AdvisoryRoute::Invade(target, _) => {
-                // A beachhead belongs to the invasion. Only its province is marked.
-                auto.province_targets[target] = MissionQueued;
-                let path = PathNation(zones.provinces.read(target, &owners).0);
-                let attack = Attack {
-                    present_province: None,
-                    target_province: target,
-                    amassing_province: None,
-                };
-                let army = ArmyAssignment::default();
-                if let AdvisoryRoute::Invade(_, zone) = route {
-                    let beachhead = NavyAssignment {
-                        target_zone: Some(zone),
-                        ..Default::default()
-                    };
-                    missions.spawn(
-                        nation,
-                        MissionObjective::Invade(attack),
-                        path,
-                        Importance(0.0),
-                        (army, beachhead),
-                    );
-                } else {
-                    missions.spawn(
-                        nation,
-                        MissionObjective::AttackProvince(attack),
-                        path,
-                        Importance(0.0),
-                        army,
-                    );
-                }
-            }
-            AdvisoryRoute::Blockade(port) => {
-                let ordinal = usize::from(port.get());
-                auto.zone_targets[ordinal] = MissionQueued;
-                let target_zone = zones.ocean.zones[ordinal]
-                    .zone()
-                    .primary_neighbors
-                    .first()
-                    .copied();
-                let importance = target_zone.map_or(0.0, |target| zones.importance(nation, target));
-                missions.spawn(
-                    nation,
-                    MissionObjective::BlockadePort(port),
-                    PathNation(None),
-                    Importance(importance),
-                    NavyAssignment {
-                        target_zone,
-                        ..Default::default()
-                    },
-                );
-            }
-            AdvisoryRoute::DefendZone(zone) => {
-                auto.zone_targets[usize::from(zone.get())] = MissionQueued;
-                missions.defend_zone(nation, zone, home, zones.importance(nation, zone));
-            }
-        }
-    }
-
-    if !zones.nations.majors().any(|other| {
-        at_war(other.nation(), nation, &diplomacy)
-            && event_eligible(other.nation(), &zones.nations, &zones.statuses)
-    }) {
-        return;
-    }
-    for (ordinal, status) in auto
-        .zone_targets
-        .iter_mut()
-        .take(zones.ocean.zones.len())
-        .enumerate()
-        .rev()
-    {
-        let zone = OceanZoneId::new(ordinal as u16);
-        if *status == MissionQueued
-            || !zone_has_secondary_neighbor_owner(
-                zone,
-                nation,
-                &zones.provinces,
-                &owners,
-                &zones.ocean,
-            )
-        {
-            continue;
-        }
-        let mask = forces.masks[ordinal];
-        // The queued check is outside the inner loop. Two enemies in one
-        // previously unguarded zone get two missions, in nation order.
-        for other in MajorNationId::all().map(MajorNationId::nation) {
-            if other != nation
-                && at_war(nation, other, &diplomacy)
-                && mask & (1 << other.get()) != 0
-            {
-                *status = MissionQueued;
-                missions.defend_zone(nation, zone, home, zones.importance(nation, zone));
-            }
-        }
-    }
-}
-
 #[test]
 fn tied_timber_candidates_draw_in_ranking_order_and_attack_in_province_order() {
     use crate::test_support::{game_state, seed_province};
@@ -898,11 +898,11 @@ fn tied_timber_candidates_draw_in_ranking_order_and_attack_in_province_order() {
         expected.next_crt_rand();
     }
     let mut world = state.start();
-    crate::missions::run_step(
-        power,
-        &mut world,
-        (relative_forces, advisory_orders()).chain(),
-    );
+    world.run_system_cached(relative_forces).unwrap();
+    world.trigger(PlanMissions {
+        entity: world.resource::<NationEntities>().nation(power).unwrap(),
+    });
+    world.flush();
 
     assert_eq!(*world.resource::<SimulationRng>(), expected);
     let targets = &world.nation::<AutoGreatPowerState>(power).province_targets;

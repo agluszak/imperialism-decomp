@@ -1,309 +1,318 @@
 use super::*;
 use crate::advisory_missions::{MISSION_SCORE_DIVISOR, ZoneValues};
-use crate::diplomacy_phase::status_of;
-use crate::missions::ActingPower;
-use crate::ocean::first_port_zone_for_nation;
+use crate::missions::AiPowers;
+use bevy_ecs::system::SystemParam;
 
-/// The opening oracle calls Reassess only for missions with IsHospitalMission().
-pub(crate) fn review_navy_missions<const HOSPITAL_ONLY: bool>(
-    power: Res<ActingPower>,
+type FleetMission = (
+    &'static MissionObjective,
+    &'static mut MissionStage,
+    &'static mut Importance,
+    &'static mut NavyAssignment,
+);
+
+/// The fleets that retail reviews at the opening of a game.
+pub(crate) fn review_home_fleets(
+    powers: AiPowers,
     roster: Res<MissionRoster>,
     zones: ZoneValues,
     turn: Res<TurnState>,
-    technology: Res<TechnologyState>,
-    diplomacy: Res<DiplomacyState>,
     capacities: Query<&NationCapacities>,
-    navy: FightingShips,
-    mut missions: Query<(
-        &MissionObjective,
-        &mut MissionStage,
-        &mut Importance,
-        &mut NavyAssignment,
-    )>,
+    navy: NavalStrength,
+    mut missions: Query<FleetMission>,
 ) {
-    use MissionObjective::*;
-    let nation = power.id.nation();
-    let home = port_approach(nation, &zones.map, &zones.ocean);
-    let mut fleets = missions.iter_many_mut(&roster.queues[nation]).matched();
-    while let Some((&objective, mut stage, mut importance, mut assignment)) = fleets.fetch_next() {
-        match objective {
-            ScatteredShips => {
-                stage.set_if_neq(MissionStage(3));
-                importance.set_if_neq(Importance(0.001));
-                assignment.required = navy_required_from_profile(NAVY_CONTROL_PROFILE, 1.0);
-                continue;
-            }
-            Escort => {
-                stage.set_if_neq(MissionStage(2));
-                let score = home.map_or(0.0, |zone| {
-                    let capacity = capacities.get(power.entity).unwrap();
-                    let transport = if capacity.transport == 0 {
-                        1
-                    } else {
-                        capacity.transport
-                    };
-                    (f64::from(zones.score(nation, zone)) / f64::from(MISSION_SCORE_DIVISOR)
-                        * f64::from(capacity.trade_offer)
-                        / f64::from(transport)) as f32
-                });
-                importance.set_if_neq(Importance(score));
-                assignment.required =
-                    escort_needs(nation, &turn, &zones, &technology, &diplomacy, &navy);
-            }
-            _ if HOSPITAL_ONLY && objective != ControlSeaZone => continue,
-            ControlSeaZone | Beachhead | BlockadePort(_) | Invade(_) => {
-                let target = assignment.target_zone;
-                let threat = target.map_or(0.0, |zone| {
-                    navy_zone_similarity_score(
-                        zone,
-                        |owner| at_war(nation, owner, &diplomacy),
-                        &technology,
-                        &navy,
-                    )
-                });
-                // The invasion's army sets its stage and importance.
-                if !matches!(objective, Invade(_)) {
-                    stage.set_if_neq(MissionStage(match objective {
-                        BlockadePort(_) => 3,
-                        _ if target == home && threat > 0.0 => 1,
-                        _ => 2,
-                    }));
-                    if let Some(zone) = target {
+    let threshold = (turn.economic_turn / 4) as f32 + 110.0;
+    for (entity, power) in powers.iter() {
+        let nation = power.nation();
+        let home = zones.port_approach(nation);
+        let mut fleets = missions.iter_many_mut(&roster.queues[nation]).matched();
+        while let Some((&objective, mut stage, mut importance, mut fleet)) = fleets.fetch_next() {
+            match objective {
+                MissionObjective::ScatteredShips => {
+                    stage.set_if_neq(MissionStage(3));
+                    importance.set_if_neq(Importance(0.001));
+                    fleet.required = navy_required_from_profile(NAVY_CONTROL_PROFILE, 1.0);
+                    continue;
+                }
+                MissionObjective::Escort => {
+                    stage.set_if_neq(MissionStage(2));
+                    let score = home.map_or(0.0, |zone| {
+                        let capacity = capacities.get(entity).unwrap();
+                        escort_importance(zones.score(nation, zone), capacity)
+                    });
+                    importance.set_if_neq(Importance(score));
+                    let routes = zones.escort_routes(nation, threshold, &navy.diplomacy);
+                    fleet.required = navy.escort_needs(nation, routes);
+                }
+                MissionObjective::ControlSeaZone => {
+                    stage.set_if_neq(navy.control_sea(nation, &mut fleet, home, None));
+                    if let Some(zone) = fleet.target_zone {
                         importance.set_if_neq(Importance(zones.importance(nation, zone)));
                     }
                 }
-                if target.is_some() {
-                    let blockade = match objective {
-                        BlockadePort(port) => Some(port_defense_score(
-                            nation,
-                            port,
-                            &zones,
-                            &technology,
-                            &diplomacy,
-                            &navy,
-                        )),
-                        _ => None,
-                    };
-                    assignment.required = control_sea_needs(threat, blockade);
+                _ => continue,
+            }
+            navy.advance(nation, &mut fleet, &zones.map, &zones.ocean);
+        }
+    }
+}
+
+pub(crate) fn review_expeditions(
+    powers: AiPowers,
+    roster: Res<MissionRoster>,
+    zones: ZoneValues,
+    navy: NavalStrength,
+    mut missions: Query<FleetMission>,
+) {
+    for (_, power) in powers.iter() {
+        let nation = power.nation();
+        let home = zones.port_approach(nation);
+        let mut fleets = missions.iter_many_mut(&roster.queues[nation]).matched();
+        while let Some((&objective, mut stage, mut importance, mut fleet)) = fleets.fetch_next() {
+            let defense = match objective {
+                MissionObjective::BlockadePort(port) => Some(navy.port_defense_score(
+                    nation,
+                    port,
+                    &zones.map,
+                    &zones.ocean,
+                    &zones.nations,
+                )),
+                MissionObjective::Beachhead | MissionObjective::Invade(_) => None,
+                _ => continue,
+            };
+            let priority = navy.control_sea(nation, &mut fleet, home, defense);
+            // The army determines an invasion's shared stage and importance.
+            if !matches!(objective, MissionObjective::Invade(_)) {
+                stage.set_if_neq(priority);
+                if let Some(zone) = fleet.target_zone {
+                    importance.set_if_neq(Importance(zones.importance(nation, zone)));
                 }
             }
-            AttackProvince(_) | DefendProvince(_) => unreachable!("land missions have no fleet"),
-        }
-        advance_navy_selection_state(
-            nation,
-            &mut assignment,
-            &zones.map,
-            &zones.ocean,
-            &technology,
-            &diplomacy,
-            &navy,
-        );
-    }
-}
-
-fn port_approach(nation: NationId, map: &MapMgr, ocean: &Ocean) -> Option<OceanZoneId> {
-    let port = first_port_zone_for_nation(nation, map, ocean)?;
-    base_zone(port, ocean).primary_neighbors.first().copied()
-}
-
-fn control_sea_needs(threat: f32, port_defense: Option<f32>) -> [f32; 4] {
-    let total = if threat == 0.0 { 100.0 } else { threat * 1.1 };
-    let mut required = navy_required_from_profile(NAVY_CONTROL_PROFILE, total);
-    if let Some(defense) = port_defense {
-        let floor = navy_required_from_profile(NAVY_ESCORT_PROFILE, (defense * 0.5).max(10.0));
-        for (value, minimum) in required.iter_mut().zip(floor) {
-            if *value < minimum {
-                *value = minimum;
-            }
+            navy.advance(nation, &mut fleet, &zones.map, &zones.ocean);
         }
     }
-    required
 }
 
-/// `TNavyMission::ScorePortDefense` counts the owner's intact ships in any port.
-fn port_defense_score(
-    nation: NationId,
-    port_zone: OceanZoneId,
-    zones: &ZoneValues,
-    technology: &TechnologyState,
-    diplomacy: &DiplomacyState,
-    navy: &FightingShips,
-) -> f32 {
-    let Some(ZoneKind::PortZone(port)) = zones.ocean.zones.get(usize::from(port_zone.get())) else {
-        return 0.0;
-    };
-    let Some(owner) = zones.map[port.port_tile]
-        .owner_nation
-        .and_then(TileOwnerTag::nation)
-    else {
-        return 0.0;
-    };
-    if MajorNationId::from_nation(owner).is_none()
-        && !MajorNationId::all()
-            .any(|peer| zones.nations.contains(peer) && at_war(nation, peer.nation(), diplomacy))
-    {
-        return 0.0;
-    }
-    let vector = navy_vector(
-        |(holder, zone, &ship_type, strength, _)| {
-            holder.0 == owner
-                && is_port_zone(zone.0, &zones.ocean)
-                && strength.0 >= ship_stock_cap(ship_type)
-        },
-        technology,
-        navy,
-    );
-    navy_profile_similarity(vector, NAVY_ESCORT_PROFILE)
-}
-
-fn escort_needs(
-    nation: NationId,
-    turn: &TurnState,
-    zones: &ZoneValues,
-    technology: &TechnologyState,
-    diplomacy: &DiplomacyState,
-    navy: &FightingShips,
-) -> [f32; 4] {
-    let year_threshold = (turn.economic_turn / 4) as f32 + 110.0;
-    let mut total = 1.0_f32;
-    for minor in MinorNationId::all().map(MinorNationId::nation) {
-        if !zones.nations.contains(minor) {
-            continue;
-        }
-        let eligible = match status_of(minor, &zones.nations, &zones.statuses) {
-            CountryStatus::ProtectorateOf(master) => master == nation,
-            CountryStatus::Independent | CountryStatus::ColonyOf(_) => {
-                f32::from(diplomacy.standings[minor][nation]) > year_threshold
-            }
-        };
-        if !eligible {
-            continue;
-        }
-        let Some(target) = port_approach(minor, &zones.map, &zones.ocean) else {
-            continue;
-        };
-        let hostile = navy_vector(
-            |(owner, zone, ..)| zone.0 == target && at_war(nation, owner.0, diplomacy),
-            technology,
-            navy,
-        );
-        total += navy_profile_similarity(hostile, NAVY_ESCORT_PROFILE);
-    }
-    navy_required_from_profile(NAVY_ESCORT_PROFILE, total)
-}
-
-pub(crate) fn advance_navy_selection_state(
-    nation: NationId,
-    assignment: &mut NavyAssignment,
-    map: &MapMgr,
-    ocean: &Ocean,
-    technology: &TechnologyState,
-    diplomacy: &DiplomacyState,
-    navy_state: &FightingShips,
+/// Each reinforcement moves the beachhead one step, even for repeated missions.
+pub(crate) fn advance_beachheads(
+    In(reinforced): In<Vec<Entity>>,
+    map: Res<MapMgr>,
+    ocean: Res<Ocean>,
+    navy: NavalStrength,
+    mut missions: Query<(&Owner, &mut NavyAssignment)>,
 ) {
-    use NavyMissionSelection::{AssembleAtPort, EvadeAtTarget, ExecuteAtTarget};
+    for mission in reinforced {
+        let (owner, mut fleet) = missions.get_mut(mission).unwrap();
+        navy.advance(owner.0, &mut fleet, &map, &ocean);
+    }
+}
 
-    let readiness = |distance_threshold| {
-        assigned_navy_readiness(
-            assignment,
-            distance_threshold,
-            ocean,
-            technology,
-            navy_state,
-        )
+impl ZoneValues<'_, '_> {
+    fn port_approach(&self, nation: NationId) -> Option<OceanZoneId> {
+        let port = self.ocean.first_port_for_nation(&self.map, nation)?;
+        let zone = base_zone(port, &self.ocean);
+        zone.primary_neighbors.first().copied()
+    }
+
+    fn escort_routes(
+        &self,
+        nation: NationId,
+        threshold: f32,
+        diplomacy: &DiplomacyState,
+    ) -> impl Iterator<Item = OceanZoneId> {
+        self.nations
+            .minors()
+            .map(MinorNationId::nation)
+            .filter(
+                move |&minor| match *self.nations.read(minor, &self.statuses) {
+                    CountryStatus::ProtectorateOf(master) => master == nation,
+                    CountryStatus::Independent | CountryStatus::ColonyOf(_) => {
+                        f32::from(diplomacy.standings[minor][nation]) > threshold
+                    }
+                },
+            )
+            .filter_map(|minor| self.port_approach(minor))
+    }
+}
+
+fn escort_importance(score: f32, capacity: &NationCapacities) -> f32 {
+    let transport = match capacity.transport {
+        0 => 1,
+        n => n,
     };
-    let next = if assignment.ships.is_empty() {
-        AssembleAtPort
-    } else {
-        match assignment.selection {
-            AssembleAtPort if readiness(1) >= 1.0 => {
-                if readiness(0) >= 1.0 {
+    (f64::from(score) / f64::from(MISSION_SCORE_DIVISOR) * f64::from(capacity.trade_offer)
+        / f64::from(transport)) as f32
+}
+
+/// Relative fighting strength in a zone or within reach of an assignment.
+#[derive(SystemParam)]
+pub(crate) struct NavalStrength<'w, 's> {
+    ships: FightingShips<'w, 's>,
+    technology: Res<'w, TechnologyState>,
+    diplomacy: Res<'w, DiplomacyState>,
+}
+
+impl NavalStrength<'_, '_> {
+    fn control_sea(
+        &self,
+        nation: NationId,
+        fleet: &mut NavyAssignment,
+        home: Option<OceanZoneId>,
+        defense: Option<f32>,
+    ) -> MissionStage {
+        let priority = if defense.is_some() { 3 } else { 2 };
+        let Some(target) = fleet.target_zone else {
+            return MissionStage(priority);
+        };
+        let threat = navy_zone_similarity_score(
+            target,
+            |owner| at_war(nation, owner, &self.diplomacy),
+            &self.technology,
+            self.ships.iter(),
+        );
+        let total = if threat == 0.0 { 100.0 } else { threat * 1.1 };
+        fleet.required = navy_required_from_profile(NAVY_CONTROL_PROFILE, total);
+        if let Some(defense) = defense {
+            let floor = navy_required_from_profile(NAVY_ESCORT_PROFILE, (defense * 0.5).max(10.0));
+            for (value, minimum) in fleet.required.iter_mut().zip(floor) {
+                *value = value.max(minimum);
+            }
+        } else if Some(target) == home && threat > 0.0 {
+            return MissionStage(1);
+        }
+        MissionStage(priority)
+    }
+
+    /// `TNavyMission::ScorePortDefense` counts the owner's intact ships in any port.
+    fn port_defense_score(
+        &self,
+        nation: NationId,
+        port_zone: OceanZoneId,
+        map: &MapMgr,
+        ocean: &Ocean,
+        nations: &NationEntities,
+    ) -> f32 {
+        let Some(ZoneKind::PortZone(port)) = ocean.zones.get(usize::from(port_zone.get())) else {
+            return 0.0;
+        };
+        let tile = &map[port.port_tile];
+        let Some(owner) = tile.owner_nation.and_then(TileOwnerTag::nation) else {
+            return 0.0;
+        };
+        if MajorNationId::from_nation(owner).is_none()
+            && !nations
+                .majors()
+                .any(|peer| at_war(nation, peer.nation(), &self.diplomacy))
+        {
+            return 0.0;
+        }
+        let intact = self
+            .ships
+            .iter()
+            .filter(|&(holder, zone, &ship_type, strength, _)| {
+                holder.0 == owner
+                    && is_port_zone(zone.0, ocean)
+                    && strength.0 >= ship_stock_cap(ship_type)
+            });
+        navy_profile_similarity(navy_vector(intact, &self.technology), NAVY_ESCORT_PROFILE)
+    }
+
+    fn escort_needs(
+        &self,
+        nation: NationId,
+        routes: impl Iterator<Item = OceanZoneId>,
+    ) -> [f32; 4] {
+        let mut total = 1.0_f32;
+        for target in routes {
+            let hostile = self.ships.iter().filter(|(owner, zone, ..)| {
+                zone.0 == target && at_war(nation, owner.0, &self.diplomacy)
+            });
+            total += navy_profile_similarity(
+                navy_vector(hostile, &self.technology),
+                NAVY_ESCORT_PROFILE,
+            );
+        }
+        navy_required_from_profile(NAVY_ESCORT_PROFILE, total)
+    }
+
+    fn advance(&self, nation: NationId, fleet: &mut NavyAssignment, map: &MapMgr, ocean: &Ocean) {
+        use NavyMissionSelection::{AssembleAtPort, EvadeAtTarget, ExecuteAtTarget};
+        fleet.selection = match fleet.selection {
+            _ if fleet.ships.is_empty() => AssembleAtPort,
+            AssembleAtPort if self.readiness(fleet, 1, ocean) >= 1.0 => {
+                if self.readiness(fleet, 0, ocean) >= 1.0 {
                     ExecuteAtTarget
                 } else {
                     EvadeAtTarget
                 }
             }
-            AssembleAtPort => AssembleAtPort,
             EvadeAtTarget => ExecuteAtTarget,
-            ExecuteAtTarget if readiness(1) < 0.8 => {
-                if let Some(target) = assignment.target_zone {
-                    assignment.resolved_port_zone =
-                        safest_nearby_zone(target, nation, map, ocean, diplomacy, navy_state);
+            ExecuteAtTarget if self.readiness(fleet, 1, ocean) < 0.8 => {
+                if let Some(target) = fleet.target_zone {
+                    fleet.resolved_port_zone = safest_nearby_zone(
+                        target,
+                        nation,
+                        map,
+                        ocean,
+                        &self.diplomacy,
+                        &self.ships,
+                    );
                 }
                 AssembleAtPort
             }
-            ExecuteAtTarget => ExecuteAtTarget,
-        }
-    };
-    assignment.selection = next;
-}
-
-fn assigned_navy_readiness(
-    assignment: &NavyAssignment,
-    distance_threshold: i16,
-    ocean: &Ocean,
-    technology: &TechnologyState,
-    navy_state: &FightingShips,
-) -> f32 {
-    let near = assignment.target_zone;
-    let far = assignment
-        .resolved_port_zone
-        .filter(|&zone| Some(zone) != near);
-    let baselines = navy_category_baselines(&technology.industry_enabled_by_slot);
-    let near_distances = near.map(|zone| zone_hop_distances_from(zone, ocean));
-    let far_distances = far.map(|zone| zone_hop_distances_from(zone, ocean));
-    let mut vector = NavyPriorityTable::default();
-    for ship in navy_state.iter_many(assignment.ships.keys()).flatten() {
-        let (_, zone, &ship_type, ..) = ship;
-        let near_ok = match &near_distances {
-            None => true,
-            Some(distances) => {
-                ship_turn_distance(ship_type, zone.0, distances) <= distance_threshold
-            }
+            current => current,
         };
-        let far_ok = far_distances.as_ref().is_some_and(|distances| {
-            ship_turn_distance(ship_type, zone.0, distances) <= distance_threshold
-        });
-        if near_ok || far_ok {
-            accumulate_ship_categories(ship, &mut vector, &baselines, 1.0);
+    }
+
+    fn readiness(&self, fleet: &NavyAssignment, turns: i16, ocean: &Ocean) -> f32 {
+        let distances = |zone| zone_hop_distances_from(zone, ocean);
+        let near = fleet.target_zone.map(distances);
+        let far = fleet
+            .resolved_port_zone
+            .filter(|&zone| Some(zone) != fleet.target_zone)
+            .map(distances);
+        let available =
+            self.ships
+                .iter_many(fleet.ships.keys())
+                .matched()
+                .filter(|&(_, zone, &kind, ..)| {
+                    let reachable =
+                        |distances: &[i16]| ship_turn_distance(kind, zone.0, distances) <= turns;
+                    near.as_deref().is_none_or(reachable) || far.as_deref().is_some_and(reachable)
+                });
+        let vector = navy_vector(available, &self.technology);
+        let denominator: f32 = fleet.required.iter().sum();
+        if denominator == 0.0 {
+            return 0.0;
         }
-    }
-    let required = NavyPriorityTable::from_array(assignment.required);
-    let mut numerator = 0.0;
-    let mut denominator = 0.0;
-    for component in NavyPriorityComponent::ALL {
-        numerator += (required[component] * vector[component]).sqrt();
-        denominator += required[component];
-    }
-    if denominator == 0.0 {
-        0.0
-    } else {
+        let numerator: f32 = fleet
+            .required
+            .iter()
+            .zip(vector.values())
+            .map(|(required, present)| (required * present).sqrt())
+            .sum();
         numerator / denominator
     }
 }
 
-pub(crate) fn navy_zone_similarity_score(
+pub(crate) fn navy_zone_similarity_score<'a>(
     zone: OceanZoneId,
     matches: impl Fn(NationId) -> bool,
     technology: &TechnologyState,
-    navy: &FightingShips,
+    ships: impl IntoIterator<Item = FightingShip<'a>>,
 ) -> f32 {
-    let vector = navy_vector(
-        |(owner, location, ..)| location.0 == zone && matches(owner.0),
-        technology,
-        navy,
-    );
-    navy_profile_similarity(vector, NAVY_CONTROL_PROFILE)
+    let local = ships
+        .into_iter()
+        .filter(|(owner, location, ..)| location.0 == zone && matches(owner.0));
+    navy_profile_similarity(navy_vector(local, technology), NAVY_CONTROL_PROFILE)
 }
 
-fn navy_vector(
-    matches: impl Fn(FightingShip<'_>) -> bool,
+fn navy_vector<'a>(
+    ships: impl Iterator<Item = FightingShip<'a>>,
     technology: &TechnologyState,
-    navy: &FightingShips,
 ) -> NavyPriorityTable<f32> {
     let mut vector = NavyPriorityTable::default();
     let baselines = navy_category_baselines(&technology.industry_enabled_by_slot);
-    for ship in navy.iter().filter(|&ship| matches(ship)) {
+    for ship in ships {
         accumulate_ship_categories(ship, &mut vector, &baselines, 1.0);
     }
     vector
@@ -327,67 +336,87 @@ mod tests {
     use super::super::tests::{frigate, zone};
     use super::*;
     use crate::StartGame;
-    use crate::military_cleanup::{NationOrderPriorityMetrics, review_missions};
-    use crate::missions::run_step;
+    use crate::military_cleanup::MilitaryCleanup;
     use crate::test_support::{
-        add_ship, attack_mission, control_sea_mission, game_state, mission_records,
+        add_ship, attack_mission, control_sea_mission, game_state, mission_records, push_unit,
+        seed_province,
     };
-    use bevy_ecs::system::RunSystemOnce;
 
-    #[test]
-    fn port_defense_excludes_damaged_ships_and_ships_at_sea() {
-        let mut state = game_state();
-        let owner = NationId::new(1);
-        let port = OceanZoneId::new(0);
-        let sea = OceanZoneId::new(1);
-        let tile = TileId::new(300);
-        state.map[tile].owner_nation = Some(TileOwnerTag::from_nation(owner));
-        state.ocean.zones = vec![
-            ZoneKind::PortZone(PortZone {
-                zone: zone(vec![sea]),
-                port_tile: tile,
+    const AI: NationId = NationId::new(0);
+    const PEER: NationId = NationId::new(1);
+    const SEA: OceanZoneId = OceanZoneId::new(0);
+    const PORT: OceanZoneId = OceanZoneId::new(1);
+
+    fn coast() -> GameSnapshot {
+        let mut game = game_state();
+        let nation = game.nations.major_mut(MajorNationId::new(0));
+        nation.auto = Some(AutoGreatPowerState::default());
+        let province = ProvinceId::new(0);
+        nation.common.owned_regions.0.push(province);
+        seed_province(&mut game, province.get(), AI.get(), &[]);
+        let port_tile = TileId::new(1);
+        game.map[port_tile].former_owner_nation = Some(TileOwnerTag::from_nation(AI));
+        game.ocean.zones = vec![
+            ZoneKind::Zone(Zone {
+                secondary_neighbors: vec![province],
+                ..zone(vec![PORT])
             }),
-            ZoneKind::Zone(zone(vec![port])),
+            ZoneKind::PortZone(PortZone {
+                zone: zone(vec![SEA]),
+                port_tile,
+            }),
         ];
-        add_ship(&mut state, frigate(owner, port, NavalAggression::Cautious));
-        add_ship(&mut state, frigate(owner, sea, NavalAggression::Cautious));
-        let damaged = add_ship(&mut state, frigate(owner, port, NavalAggression::Cautious));
-        state.navy[damaged].strength -= 1;
-        let world = &mut state.start();
-        let score = world
-            .run_system_once(
-                move |zones: ZoneValues,
-                      tech: Res<TechnologyState>,
-                      diplomacy: Res<DiplomacyState>,
-                      navy: FightingShips| {
-                    port_defense_score(NationId::new(0), port, &zones, &tech, &diplomacy, &navy)
-                },
-            )
-            .unwrap();
-        assert_eq!(score, 176.6);
+        game
+    }
+
+    fn patrol() -> MissionRecord {
+        let mut mission = control_sea_mission(AI);
+        mission.data.navy_mut().unwrap().resolved_port_zone = Some(PORT);
+        mission
     }
 
     #[test]
-    fn reassess_advances_navy_state_when_assigned_ships_are_on_the_target() {
-        let mut state = game_state();
-        let nation = MajorNationId::new(0);
-        state.nations.majors[&nation].auto = Some(AutoGreatPowerState::default());
-        state.ocean.zones = vec![ZoneKind::Zone(zone(Vec::new()))];
-        let ship = add_ship(
-            &mut state,
-            frigate(
-                nation.nation(),
-                OceanZoneId::new(0),
-                NavalAggression::Cautious,
-            ),
-        );
-        let id = state.object_ids.mission();
-        let mut mission = control_sea_mission(nation.nation());
-        mission.data.navy_mut().unwrap().ships.insert(ship, false);
-        state.missions.insert(id, mission);
+    fn port_defense_excludes_damaged_ships_and_ships_at_sea() {
+        let mut game = coast();
+        game.map[TileId::new(1)].owner_nation = Some(TileOwnerTag::from_nation(PEER));
+        add_ship(&mut game, frigate(PEER, PORT, NavalAggression::Cautious));
+        add_ship(&mut game, frigate(PEER, SEA, NavalAggression::Cautious));
+        let damaged = add_ship(&mut game, frigate(PEER, PORT, NavalAggression::Cautious));
+        game.navy[damaged].strength -= 1;
+        let mut mission = patrol();
+        let MissionData::ControlSeaZone(navy) = mission.data else {
+            unreachable!()
+        };
+        mission.data = MissionData::BlockadePort {
+            navy,
+            port_zone: PORT,
+        };
+        let id = game.object_ids.mission();
+        game.missions.insert(id, mission);
 
-        let world = &mut state.start();
-        run_step(nation, world, review_navy_missions::<false>);
+        let world = &mut game.start();
+        world.run_schedule(MilitaryCleanup);
+
+        // One intact frigate at port scores 176.6. Only the third category rises.
+        let missions = mission_records(world);
+        assert_eq!(missions[&id].state, 3);
+        assert_eq!(
+            missions[&id].data.navy().unwrap().required_equipage_bits,
+            [40.0_f32, 40.0, 26.49, 0.0].map(f32::to_bits)
+        );
+    }
+
+    #[test]
+    fn assigned_ships_at_the_target_begin_execution() {
+        let mut game = coast();
+        let ship = add_ship(&mut game, frigate(AI, SEA, NavalAggression::Cautious));
+        let id = game.object_ids.mission();
+        let mut mission = patrol();
+        mission.data.navy_mut().unwrap().ships.insert(ship, false);
+        game.missions.insert(id, mission);
+
+        let world = &mut game.start();
+        world.run_schedule(MilitaryCleanup);
 
         let missions = mission_records(world);
         let navy = missions[&id].data.navy().unwrap();
@@ -396,83 +425,92 @@ mod tests {
 
     #[test]
     fn damaged_hostile_frigate_uses_retail_integer_strength_ratio() {
-        let mut state = game_state();
-        let nation = MajorNationId::new(0);
-        let hostile = NationId::new(1);
-        state.nations.majors[&nation].auto = Some(AutoGreatPowerState::default());
-        state.diplomacy.relationships[nation.nation()][hostile] = DiplomaticRelationship::War;
-        state.ocean.zones = vec![ZoneKind::Zone(zone(Vec::new()))];
-        let ship = add_ship(
-            &mut state,
-            frigate(hostile, OceanZoneId::new(0), NavalAggression::Cautious),
-        );
-        state.navy[ship].strength -= 1;
-        let id = state.object_ids.mission();
-        state
-            .missions
-            .insert(id, control_sea_mission(nation.nation()));
+        let mut game = coast();
+        game.diplomacy.relationships[AI][PEER] = DiplomaticRelationship::War;
+        let ship = add_ship(&mut game, frigate(PEER, SEA, NavalAggression::Cautious));
+        game.navy[ship].strength -= 1;
+        let id = game.object_ids.mission();
+        game.missions.insert(id, patrol());
 
-        let world = &mut state.start();
-        run_step(nation, world, review_navy_missions::<false>);
+        let world = &mut game.start();
+        world.run_schedule(MilitaryCleanup);
 
         let missions = mission_records(world);
+        assert_eq!(missions[&id].state, 2);
         let navy = missions[&id].data.navy().unwrap();
         let empty_zone = [40.0_f32, 40.0, 20.0, 0.0].map(f32::to_bits);
         assert_eq!(navy.required_equipage_bits, empty_zone);
     }
 
-    #[test]
-    fn invasion_reviews_both_arms_of_the_acting_power() {
-        let mut state = game_state();
-        let nation = MajorNationId::new(0);
-        state.ocean.zones = vec![ZoneKind::Zone(zone(Vec::new()))];
-        let target = ProvinceId::new(4);
-        state.provinces[target].city_score = 1000;
-        let mut mission = attack_mission(nation.nation(), target);
+    fn invasion(nation: NationId) -> MissionRecord {
+        let mut mission = attack_mission(nation, ProvinceId::new(4));
         let MissionData::AttackProvince(attack) = mission.data else {
             unreachable!()
         };
-        let MissionData::ControlSeaZone(beachhead) = control_sea_mission(nation.nation()).data
-        else {
-            unreachable!()
-        };
         mission.state = 3;
+        mission.marker = 3;
         mission.data = MissionData::Invade {
             attack,
-            beachhead: Some(beachhead),
+            beachhead: control_sea_mission(nation).data.navy().cloned(),
         };
-        let id = state.object_ids.mission();
-        let peer = state.object_ids.mission();
-        state.missions.insert(id, mission.clone());
-        let other = MissionRecord {
-            nation: NationId::new(1),
-            ..mission.clone()
-        };
-        state.missions.insert(peer, other.clone());
+        mission
+    }
 
-        let world = &mut state.start();
-        world.init_resource::<NationOrderPriorityMetrics>();
-        run_step(nation, world, review_navy_missions::<true>);
-        assert_eq!(mission_records(world)[&id], mission);
-        run_step(nation, world, review_missions());
+    #[test]
+    fn each_army_reinforcement_advances_the_fleet_one_turn_from_its_target() {
+        use NavyMissionSelection::{AssembleAtPort, EvadeAtTarget, ExecuteAtTarget};
+        for (recruits, expected) in [
+            (0, AssembleAtPort),
+            (1, EvadeAtTarget),
+            (2, ExecuteAtTarget),
+        ] {
+            let mut game = coast();
+            let ship = add_ship(&mut game, frigate(AI, PORT, NavalAggression::Cautious));
+            for _ in 0..recruits {
+                push_unit(&mut game, AI.get(), 0, MilitaryUnitKind::Regulars, None);
+            }
+            let id = game.object_ids.mission();
+            game.missions.insert(id, invasion(AI));
+
+            let world = &mut game.start();
+            world.run_schedule(MilitaryCleanup);
+
+            let missions = mission_records(world);
+            let mission = &missions[&id].data;
+            assert_eq!(mission.army().unwrap().units.len(), recruits);
+            let fleet = mission.navy().unwrap();
+            assert!(fleet.ships.contains_key(&ship));
+            assert_eq!(fleet.state, expected, "{recruits} reinforcements");
+        }
+    }
+
+    #[test]
+    fn cleanup_reviews_both_arms_of_an_invasion_only_for_computer_players() {
+        let mut game = coast();
+        let id = game.object_ids.mission();
+        let peer = game.object_ids.mission();
+        game.missions.insert(id, invasion(AI));
+        game.missions.insert(peer, invasion(PEER));
+
+        let world = &mut game.start();
+        world.run_system_cached(review_home_fleets).unwrap();
+        assert_eq!(mission_records(world)[&id], invasion(AI));
+        world.run_schedule(MilitaryCleanup);
 
         let missions = mission_records(world);
-        assert_eq!(missions[&peer], other);
+        assert_eq!(missions[&peer], invasion(PEER));
         assert_eq!(missions[&id].state, 2);
-        assert_eq!(missions[&id].importance_bits, 0.2_f32.to_bits());
-        let MissionData::Invade {
-            attack,
-            beachhead: Some(navy),
-        } = &missions[&id].data
-        else {
-            panic!("expected an invasion with a beachhead");
-        };
         assert_eq!(
-            attack.army.required_equipage_bits,
+            missions[&id].importance_bits,
+            (3200.0_f32 / 5000.0).to_bits()
+        );
+        let result = &missions[&id].data;
+        assert_eq!(
+            result.army().unwrap().required_equipage_bits,
             [27.0_f32, 36.0, 0.0, 17.0, 20.0].map(|weight| (weight * 1.9 * 0.01).to_bits())
         );
         assert_eq!(
-            navy.required_equipage_bits,
+            result.navy().unwrap().required_equipage_bits,
             [40.0_f32, 40.0, 20.0, 0.0].map(f32::to_bits)
         );
     }

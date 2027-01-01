@@ -11,7 +11,6 @@ use crate::diplomacy::remember_overlay_anchors;
 use crate::military_phase::nation_is_eligible_for_optional_phase;
 use crate::navy_orders::map_action::focus_navy_zone;
 use crate::navy_orders::player::next_navy_order_zone;
-use crate::navy_orders::roster::free_task_force;
 use crate::{ArmyOrders, CivilianPlaces, LooseShips, NavyFocus, ProvinceOwners, WorldAccess};
 use bevy_ecs::prelude::*;
 use imperialism_model::{
@@ -96,7 +95,7 @@ pub fn enter_terrain_map(world: &mut World) -> StrategicCycle {
         },
     );
     for force in temporary {
-        free_task_force(force, world);
+        world.despawn(force);
     }
     let selection = cycle_strategic_selection(StrategicSelection::None, world);
     world.access(
@@ -248,7 +247,7 @@ pub(crate) fn release_navy_focus(focus: NavyFocus, world: &mut World) {
         && world.get::<Owner>(force) == Some(&player)
         && world.get::<TaskForceOrder>(force) == Some(&TaskForceOrder::None)
     {
-        free_task_force(force, world);
+        world.despawn(force);
     }
 }
 

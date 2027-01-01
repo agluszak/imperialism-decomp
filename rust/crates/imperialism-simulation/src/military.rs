@@ -1,5 +1,4 @@
 use crate::army::garrison;
-use crate::combat_moves::normalized_province_owner;
 use crate::navy_orders::assessment::navy_zone_similarity_score;
 use crate::navy_orders::execution::occupy_new_ship_zone;
 use crate::ocean::first_port_zone_for_nation;
@@ -259,33 +258,6 @@ pub fn capitol_province(
 ) -> Option<ProvinceId> {
     let home = nations.get(nation, homes).and_then(|home| home.0)?;
     map[home].province
-}
-
-pub(crate) fn province_mission_importance(
-    province: ProvinceId,
-    nation: NationId,
-    map: &MapMgr,
-    provinces: &ProvinceEntities,
-    owners: &ProvinceOwners,
-    scores: &Query<&CityScore>,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
-) -> f32 {
-    let record = &map.provinces[province];
-    let city_score = provinces.read(province, scores).0;
-    let mut score = city_score as f32;
-    let adjacent = &record.adjacency;
-    if !adjacent.is_empty() {
-        let matches = adjacent
-            .iter()
-            .filter(|&&neighbor| {
-                normalized_province_owner(neighbor, provinces, owners, nations, statuses)
-                    == Some(nation)
-            })
-            .count();
-        score = (f64::from(city_score) * (matches as f64 / adjacent.len() as f64 + 1.0)) as f32;
-    }
-    score / 5000.0
 }
 
 pub(crate) fn stationed_unit_scores(province: Entity, units: &FightingUnits) -> ActionClassScores {

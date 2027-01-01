@@ -11,19 +11,19 @@ use crate::diplomacy_phase::scores::{
 use crate::military_cleanup::{
     NationOrderPriorityMetrics as Metrics, measure_forces, write_ai_pressure_scores,
 };
-use crate::missions::{for_ai_powers, run_step};
+use crate::missions::AiPowers;
 use crate::navy_orders::player::coastal_tile_score;
 use crate::navy_orders::zone_hop_distances_from;
 use crate::tactical_battle::{army_battle_differential_snapshot, start_army_battle};
 use crate::{FightingShips, FightingUnits, NationAccess, ProvinceOwners, WorldAccess};
-use bevy_ecs::prelude::{Query, Res, ResMut, World};
+use bevy_ecs::prelude::{Commands, Query, Res, ResMut, World};
 use imperialism_model::{
     ArmyAction, ArmyActionRejection, CombatMovesContinuation, CountryStatus, DeployedUnits,
     DiplomacyState, Experience, FleetMembers, FleetRoster, Fortification, Holdings, HomeTile,
-    InteriorCivilianState, JoinsOrder, MajorNationId, MapMgr, MilitaryUnitId, NationEntities,
-    OceanZoneId, Owner, PhaseCode, Production, ProvinceEntities, ProvinceId, SeaZone, ShipId,
-    ShipType, SimulationRng, Stockpile, Strength, TacticalHex, TaskForceId, TechnologyState,
-    TurnContinuation, TurnState, Workforce,
+    JoinsOrder, MajorNationId, MapMgr, MilitaryUnitId, NationEntities, OceanZoneId, Owner,
+    PhaseCode, Production, ProvinceEntities, ProvinceId, SeaZone, ShipId, ShipType, SimulationRng,
+    Stockpile, Strength, TacticalHex, TaskForceId, TechnologyState, TurnContinuation, TurnState,
+    Workforce,
 };
 use serde::{Deserialize, Serialize};
 
@@ -184,15 +184,23 @@ pub fn select_and_queue_advisory_map_missions(world: &mut World) {
     world
         .run_system_cached(crate::advisory_missions::relative_forces)
         .unwrap();
-    bevy_ecs::schedule::Schedule::default()
-        .add_systems(for_ai_powers(crate::advisory_missions::advisory_orders()))
-        .run(world);
+    world
+        .run_system_cached(|powers: AiPowers, mut commands: Commands| {
+            for (entity, _) in powers.iter() {
+                commands.trigger(crate::advisory_missions::PlanMissions { entity });
+            }
+        })
+        .unwrap();
 }
 
 pub fn do_army_movement(world: &mut World) {
-    bevy_ecs::schedule::Schedule::default()
-        .add_systems(for_ai_powers(crate::military_phase::issue_orders))
-        .run(world);
+    world
+        .run_system_cached(|powers: AiPowers, mut commands: Commands| {
+            for (_, power) in powers.iter() {
+                commands.trigger(crate::military_phase::IssueOrders(power.nation()));
+            }
+        })
+        .unwrap();
 }
 
 /// Native `ResolveNextMove` captures the stacks after `StartBattle` has
@@ -340,11 +348,9 @@ pub fn navy_tactical_init_snapshot(
 }
 
 pub fn reassess_control_sea_missions(world: &mut World) {
-    bevy_ecs::schedule::Schedule::default()
-        .add_systems(for_ai_powers(
-            crate::navy_orders::assessment::review_navy_missions::<true>,
-        ))
-        .run(world);
+    world
+        .run_system_cached(crate::navy_orders::assessment::review_home_fleets)
+        .unwrap();
 }
 
 /// IEEE-754 bits of `RecomputeNationOrderPriorityMetrics` for native comparison.
@@ -377,6 +383,9 @@ impl From<&Metrics> for NationOrderPriorityMetrics {
 
 pub fn recompute_nation_order_priority_metrics(world: &mut World) -> NationOrderPriorityMetrics {
     world.run_system_cached(measure_forces).unwrap();
+    world
+        .run_system_cached(crate::military_cleanup::map_frontiers)
+        .unwrap();
     world.run_system_cached(write_ai_pressure_scores).unwrap();
     NationOrderPriorityMetrics::from(world.resource::<Metrics>())
 }
@@ -386,20 +395,20 @@ pub fn plan_ai_military_development(
     nation: MajorNationId,
     average_allocation: i32,
 ) {
-    let previous = world
-        .nation::<InteriorCivilianState>(nation)
-        .average_development_order_allocation;
-    world
-        .nation_mut::<InteriorCivilianState>(nation)
-        .average_development_order_allocation = average_allocation;
-    run_step(
+    let demand = world
+        .run_system_cached(crate::military_cleanup::military_needs)
+        .unwrap();
+    let actions = demand[nation].orders(
         nation,
-        world,
-        crate::military_cleanup::plan_ai_military_development,
+        average_allocation,
+        world.resource(),
+        world.resource(),
+        world.nation(nation),
     );
     world
-        .nation_mut::<InteriorCivilianState>(nation)
-        .average_development_order_allocation = previous;
+        .nation_mut::<imperialism_model::InteriorCivilianState>(nation)
+        .pending_development_actions
+        .extend(actions);
 }
 
 /// Retail case 8 alone: posts the next phase, then `DoCityAndTransport`.

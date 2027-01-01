@@ -1,7 +1,5 @@
 use super::*;
-use crate::navy_orders::roster::{
-    democratically_determine_aggression, fill_task_force_from_loose_ships, free_task_force,
-};
+use crate::navy_orders::roster::fill_task_force_from_loose_ships;
 use imperialism_model::{
     FleetMembers, FleetRoster, HexDirection, IndustryCapabilitySlot, JoinsOrder, MapMgr,
     NAVY_DESCRIPTORS, NationId, NavyToolbarClass, Ocean, OceanZoneId, OrderMarker, Owner,
@@ -83,7 +81,7 @@ pub fn submit_navy_order(force: Entity, order: NavyOrder, world: &mut World) -> 
     }
     crate::navy::detach_unselected_ships(force, world);
     if world.get::<FleetMembers>(force).is_none() {
-        free_task_force(force, world);
+        world.despawn(force);
         return false;
     }
     let orders = match order {
@@ -98,18 +96,8 @@ pub fn submit_navy_order(force: Entity, order: NavyOrder, world: &mut World) -> 
     };
     world.entity_mut(force).insert(orders);
     world
-        .run_system_cached_with(create_order_marker, force)
+        .run_system_cached_with(finalize_queued_order, force)
         .expect("the world runs a game");
-    // `TOcean::FinalizeQueuedMapOrderEntry` / `TZone::ShowFocusIngot`.
-    world.access(
-        |mut map: ResMut<MapMgr>,
-         ocean: Res<Ocean>,
-         forces: Query<(&Owner, &SeaZone)>,
-         loose: LooseShips| {
-            let (owner, zone) = forces.get(force).expect("the force has orders");
-            refresh_zone_focus(zone.0, owner.0, &mut map, &ocean, &loose);
-        },
-    );
     true
 }
 
@@ -140,7 +128,9 @@ pub(crate) fn drop_task_force_ships(force: Entity, reserve_extra: bool, world: &
 
 pub fn cancel_task_force(force: Entity, world: &mut World) -> Option<TileId> {
     let zone = world.get::<SeaZone>(force)?.0;
-    free_task_force(force, world);
+    if world.get::<TaskForceId>(force).is_some() {
+        world.despawn(force);
+    }
     world
         .resource::<Ocean>()
         .zones
@@ -162,7 +152,7 @@ pub(crate) fn free_ships_of(nation: NationId, world: &mut World) {
         },
     );
     for force in forces {
-        free_task_force(force, world);
+        world.despawn(force);
     }
     world.access(|mut ships: Query<(&Owner, &mut ShipSelection)>| {
         for (owner, mut selection) in &mut ships {
@@ -202,11 +192,7 @@ pub fn demand_task_force_for_zone(
     nation: NationId,
     world: &mut World,
 ) -> Option<Entity> {
-    let force = fill_task_force_from_loose_ships(zone, nation, None, world)?;
-    world
-        .run_system_cached_with(democratically_determine_aggression, force)
-        .expect("the world runs a game");
-    Some(force)
+    fill_task_force_from_loose_ships(zone, nation, None, world)
 }
 
 /// `TZone::CanDisplayMapOrderEntryInCurrentContext` walk via `prev18`.
@@ -313,18 +299,28 @@ pub(super) fn pick_invasion_marker(
     Some(best)
 }
 
-/// `TTaskForce::CreateIngot` (0x00556410). Evade/repair leave the marker unset.
-fn create_order_marker(
+/// `TOcean::FinalizeQueuedMapOrderEntry` and `TTaskForce::CreateIngot` (0x00556410).
+/// Evade and repair still refresh the zone but leave the order marker unset.
+fn finalize_queued_order(
     In(force): In<Entity>,
     mut map: ResMut<MapMgr>,
     ocean: Res<Ocean>,
-    orders: Query<(&TaskForceOrder, &TaskForceTarget, &SeaZone)>,
-    mut markers: Query<&mut OrderMarker>,
+    mut orders: Query<(
+        &TaskForceOrder,
+        &TaskForceTarget,
+        &SeaZone,
+        &Owner,
+        &mut OrderMarker,
+    )>,
+    mut commands: Commands,
 ) {
-    destroy_order_marker(force, &mut map, &mut markers);
-    let Ok((&order, &target, &SeaZone(location))) = orders.get(force) else {
-        return;
-    };
+    let (&order, &target, &SeaZone(location), &Owner(nation), mut marker) =
+        orders.get_mut(force).expect("the force has orders");
+    destroy_order_marker(&mut marker, &mut map);
+    commands.trigger(RefreshZoneFocus {
+        zone: location,
+        nation,
+    });
     let target_tile =
         |zone: OceanZoneId| ocean.zones.get(usize::from(zone.get()))?.zone().target_tile;
     let (action, tile) = match (order, target) {
@@ -336,12 +332,46 @@ fn create_order_marker(
         }
         _ => return,
     };
-    if let Some(tile) = tile
-        && let Ok(mut marker) = markers.get_mut(force)
-    {
+    if let Some(tile) = tile {
         marker.0 = Some(tile);
         map[tile].action = TileAction::try_from_retail(action);
     }
+}
+
+/// `TOcean::ForgetForce` checks loose ships after detachment. The `FleetMembers`
+/// discard hook queues `MemberOf` removals before this observer queues the refresh.
+pub(crate) fn remove_task_force_marker(
+    removed: On<Remove<TaskForceId>>,
+    roster: Option<Res<FleetRoster>>,
+    turn: Option<Res<TurnState>>,
+    map: Option<ResMut<MapMgr>>,
+    mut forces: Query<(&Owner, &SeaZone, &mut OrderMarker)>,
+    mut commands: Commands,
+) {
+    let (Some(_), Some(turn), Some(mut map)) = (roster, turn, map) else {
+        return;
+    };
+    if let Ok((&Owner(nation), &SeaZone(zone), mut marker)) = forces.get_mut(removed.entity)
+        && nation == turn.active_nation
+    {
+        destroy_order_marker(&mut marker, &mut map);
+        commands.trigger(RefreshZoneFocus { zone, nation });
+    }
+}
+
+#[derive(Event)]
+pub(crate) struct RefreshZoneFocus {
+    zone: OceanZoneId,
+    nation: NationId,
+}
+
+pub(crate) fn show_zone_focus(
+    event: On<RefreshZoneFocus>,
+    mut map: ResMut<MapMgr>,
+    ocean: Res<Ocean>,
+    loose: LooseShips,
+) {
+    refresh_zone_focus(event.zone, event.nation, &mut map, &ocean, &loose);
 }
 
 pub(crate) fn refresh_zone_focus(
@@ -383,15 +413,8 @@ pub(crate) fn refresh_zone_focus(
 }
 
 /// `TTaskForce::DestroyIngot` (0x005564f0).
-pub(crate) fn destroy_order_marker(
-    force: Entity,
-    map: &mut MapMgr,
-    markers: &mut Query<&mut OrderMarker>,
-) {
-    if let Ok(mut marker) = markers.get_mut(force)
-        && let Some(tile) = marker.0
-    {
-        marker.0 = None;
+fn destroy_order_marker(marker: &mut OrderMarker, map: &mut MapMgr) {
+    if let Some(tile) = marker.0.take() {
         map[tile].action = None;
     }
 }
@@ -509,7 +532,7 @@ mod tests {
             .entity_mut(force)
             .insert((TaskForceOrder::Marines, TaskForceTarget::Province(province)));
         world
-            .run_system_cached_with(create_order_marker, force)
+            .run_system_cached_with(finalize_queued_order, force)
             .unwrap();
         assert_eq!(world.get(force), Some(&OrderMarker(Some(best))));
         assert_eq!(score(best, &world), 0);
@@ -523,7 +546,7 @@ mod tests {
     fn assembly_and_refill_order_the_live_roster_by_toolbar_slot() {
         let (mut world, old, first, second) = two_selected_frigates();
         let world = &mut world;
-        free_task_force(old, world);
+        world.despawn(old);
         let nation = NationId::new(0);
         let ironclad = ShipRecord {
             ship_type: ShipType::AdvancedIronclad,
@@ -756,7 +779,7 @@ mod tests {
                 }
             },
         );
-        free_task_force(stale, world);
+        world.despawn(stale);
         let tile = TileId::new(1);
         world
             .resource_mut::<Ocean>()

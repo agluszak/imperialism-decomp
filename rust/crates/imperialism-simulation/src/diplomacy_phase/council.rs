@@ -408,7 +408,7 @@ fn council_comparative_power(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::military_cleanup::do_military_cleanup;
+    use crate::military_cleanup::MilitaryCleanup;
     use bevy_ecs::system::RunSystemOnce;
 
     #[test]
@@ -450,7 +450,7 @@ mod tests {
 
         state.turn.economic_turn = 400;
         let world = &mut state.start();
-        do_military_cleanup(world);
+        world.run_schedule(MilitaryCleanup);
 
         assert!(
             world

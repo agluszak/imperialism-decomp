@@ -179,7 +179,7 @@ pub use diplomacy_phase::council::{
 };
 pub use mapped_flavor_text::generate_ethnic_name;
 #[cfg(any(test, feature = "oracle"))]
-pub use military_cleanup::do_military_cleanup;
+pub use military_cleanup::MilitaryCleanup;
 pub use military_phase::nation_is_eligible_for_optional_phase;
 pub use navy_orders::execution::pending_naval_battle;
 pub use navy_orders::map_action::{FocusedFleet, navy_map_action};

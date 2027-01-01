@@ -331,7 +331,7 @@ pub fn advance_season_phase(turn: &mut TurnState) {
 /// Turn-machine case `0x12` reset work, then the strategic map.
 pub fn return_to_map(
     mut turn: ResMut<TurnState>,
-    mut map: ResMut<MapMgr>,
+    map: ResMut<MapMgr>,
     provinces: Res<ProvinceEntities>,
     owners: ProvinceOwners,
     ocean: Res<Ocean>,
@@ -345,7 +345,7 @@ pub fn return_to_map(
     turn.phase = PhaseCode::STRATEGIC_MAP;
     // TMapUberPicture::DoPostCreate refreshes fleets on map entry,
     // including scenario ships placed before the first military phase.
-    update_naval_occupants(&turn, &mut map, &provinces, &owners, &ocean, &ships, &loose);
+    update_naval_occupants(turn.into(), map, provinces, owners, ocean, ships, loose);
     news.rewards.clear();
     for nation in MajorNationId::all() {
         if !event_eligible(nation.nation(), &nations, &statuses) {
