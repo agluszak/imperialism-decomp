@@ -38,6 +38,12 @@ pub(crate) trait GamePart: Sized {
     fn install(self, world: &mut World);
     fn capture(world: &World) -> Self;
     fn remove(world: &mut World);
+
+    fn take(world: &mut World) -> Self {
+        let part = Self::capture(world);
+        Self::remove(world);
+        part
+    }
 }
 
 /// Global facts are resources.
@@ -52,6 +58,10 @@ impl<T: Clone + Resource> GamePart for T {
 
     fn remove(world: &mut World) {
         world.remove_resource::<T>();
+    }
+
+    fn take(world: &mut World) -> Self {
+        world.remove_resource().expect("the world runs a game")
     }
 }
 
@@ -77,6 +87,13 @@ macro_rules! game_snapshot {
             pub fn capture(world: &World) -> Self {
                 Self {
                     $($field: <$ty>::capture(world),)*
+                }
+            }
+
+            /// Ends the game that is running in `world` and returns it.
+            pub(crate) fn take(world: &mut World) -> Self {
+                Self {
+                    $($field: <$ty>::take(world),)*
                 }
             }
 
@@ -132,20 +149,25 @@ impl GameSnapshot {
         self
     }
 
+    /// This game in a world of its own, ready for the player's commands.
+    pub fn start(self) -> World {
+        let mut app = bevy_app::App::empty();
+        app.add_plugins(crate::SimulationPlugin);
+        self.install(app.world_mut());
+        std::mem::take(app.world_mut())
+    }
+
     /// Runs an operation that needs a world on this game.
     pub fn run<R>(&mut self, operation: impl FnOnce(&mut World) -> R) -> R {
-        let mut world = World::new();
-        self.clone().install(&mut world);
+        let mut world = self.clone().start();
         let result = operation(&mut world);
-        *self = Self::capture(&world);
+        *self = Self::take(&mut world);
         result
     }
 
     /// Runs a rule that only reads parts of a world on this game.
     pub fn read<Marker, F: Access<Marker>>(&self, body: F) -> F::Out {
-        let mut world = World::new();
-        self.clone().install(&mut world);
-        world.access(body)
+        self.clone().start().access(body)
     }
 
     /// Runs a rule that borrows parts of a world on this game.

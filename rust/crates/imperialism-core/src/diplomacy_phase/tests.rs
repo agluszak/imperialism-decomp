@@ -57,7 +57,7 @@ fn secondary_army_contributes_to_both_ratios_even_without_opposing_forces() {
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
              military_units: Res<MilitaryUnits>,
-             navy: Navy| army_ratio_with_secondary(
+             navy: FightingShips| army_ratio_with_secondary(
                 major(0),
                 nation(1),
                 nation(7),
@@ -78,7 +78,7 @@ fn secondary_army_contributes_to_both_ratios_even_without_opposing_forces() {
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
              military_units: Res<MilitaryUnits>,
-             navy: Navy| navy_ratio_with_secondary(
+             navy: FightingShips| navy_ratio_with_secondary(
                 major(0),
                 nation(1),
                 nation(7),
@@ -124,7 +124,7 @@ fn peace_threat_counts_other_enemies_on_the_opposing_side() {
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
              military_units: Res<MilitaryUnits>,
-             navy: Navy| peace_threat(
+             navy: FightingShips| peace_threat(
                 major(0),
                 major(1),
                 &map,
@@ -159,7 +159,7 @@ fn peace_threat_counts_other_enemies_on_the_opposing_side() {
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
              military_units: Res<MilitaryUnits>,
-             navy: Navy| peace_threat(
+             navy: FightingShips| peace_threat(
                 major(0),
                 major(1),
                 &map,
@@ -179,7 +179,7 @@ fn peace_threat_counts_other_enemies_on_the_opposing_side() {
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
              military_units: Res<MilitaryUnits>,
-             navy: Navy| peace_threat(
+             navy: FightingShips| peace_threat(
                 major(1),
                 major(0),
                 &map,
@@ -672,7 +672,8 @@ fn grant_to_a_peer_transfers_treasury_and_raises_embassy_standing() {
          mut nations: ResMut<Nations>,
          mut military_units: ResMut<MilitaryUnits>,
          mut civilian_units: ResMut<CivilianUnits>,
-         navy: Navy,
+         navy: FightingShips,
+         landings: Landings,
          mut pending: ResMut<PendingWorkState>,
          mut continuation: ResMut<TurnContinuation>| {
             do_diplomacy(
@@ -687,6 +688,7 @@ fn grant_to_a_peer_transfers_treasury_and_raises_embassy_standing() {
                 &mut military_units,
                 &mut civilian_units,
                 &navy,
+                &landings,
                 &mut pending,
                 &mut continuation,
             )
@@ -749,7 +751,8 @@ fn consulate_policy_sets_symmetric_mission_level_and_news() {
          mut nations: ResMut<Nations>,
          mut military_units: ResMut<MilitaryUnits>,
          mut civilian_units: ResMut<CivilianUnits>,
-         navy: Navy,
+         navy: FightingShips,
+         landings: Landings,
          mut pending: ResMut<PendingWorkState>,
          mut continuation: ResMut<TurnContinuation>| {
             do_diplomacy(
@@ -764,6 +767,7 @@ fn consulate_policy_sets_symmetric_mission_level_and_news() {
                 &mut military_units,
                 &mut civilian_units,
                 &navy,
+                &landings,
                 &mut pending,
                 &mut continuation,
             )
@@ -827,7 +831,8 @@ fn minor_non_aggression_pact_is_accepted_immediately() {
          mut nations: ResMut<Nations>,
          mut military_units: ResMut<MilitaryUnits>,
          mut civilian_units: ResMut<CivilianUnits>,
-         navy: Navy,
+         navy: FightingShips,
+         landings: Landings,
          mut pending: ResMut<PendingWorkState>,
          mut continuation: ResMut<TurnContinuation>| {
             do_diplomacy(
@@ -842,6 +847,7 @@ fn minor_non_aggression_pact_is_accepted_immediately() {
                 &mut military_units,
                 &mut civilian_units,
                 &navy,
+                &landings,
                 &mut pending,
                 &mut continuation,
             )
@@ -890,7 +896,8 @@ fn loaded_proposal_queue_keeps_its_full_cursor_until_the_next_letter() {
          mut nations: ResMut<Nations>,
          mut military_units: ResMut<MilitaryUnits>,
          mut civilian_units: ResMut<CivilianUnits>,
-         navy: Navy,
+         navy: FightingShips,
+         landings: Landings,
          mut pending: ResMut<PendingWorkState>,
          mut continuation: ResMut<TurnContinuation>| {
             do_diplomacy(
@@ -905,6 +912,7 @@ fn loaded_proposal_queue_keeps_its_full_cursor_until_the_next_letter() {
                 &mut military_units,
                 &mut civilian_units,
                 &navy,
+                &landings,
                 &mut pending,
                 &mut continuation,
             )
@@ -928,7 +936,8 @@ fn loaded_proposal_queue_keeps_its_full_cursor_until_the_next_letter() {
              mut nations: ResMut<Nations>,
              mut military_units: ResMut<MilitaryUnits>,
              mut civilian_units: ResMut<CivilianUnits>,
-             navy: Navy,
+             navy: FightingShips,
+             landings: Landings,
              mut pending: ResMut<PendingWorkState>,
              mut continuation: ResMut<TurnContinuation>| {
                 resolve_diplomacy_prompt(
@@ -943,6 +952,7 @@ fn loaded_proposal_queue_keeps_its_full_cursor_until_the_next_letter() {
                     &mut military_units,
                     &mut civilian_units,
                     &navy,
+                    &landings,
                     &mut pending,
                     &mut continuation,
                 )
@@ -989,7 +999,8 @@ fn cooldown_rejects_human_letters_before_policy_matching_but_ai_still_replies() 
          mut nations: ResMut<Nations>,
          mut military_units: ResMut<MilitaryUnits>,
          mut civilian_units: ResMut<CivilianUnits>,
-         navy: Navy,
+         navy: FightingShips,
+         landings: Landings,
          mut pending: ResMut<PendingWorkState>| {
             reply_to_diplomacy_offers_from(
                 0,
@@ -1004,6 +1015,7 @@ fn cooldown_rejects_human_letters_before_policy_matching_but_ai_still_replies() 
                 &mut military_units,
                 &mut civilian_units,
                 &navy,
+                &landings,
                 &mut pending,
             )
         },
@@ -1048,7 +1060,8 @@ fn human_offer_stops_for_a_reply_and_accepting_forms_the_alliance() {
          mut nations: ResMut<Nations>,
          mut military_units: ResMut<MilitaryUnits>,
          mut civilian_units: ResMut<CivilianUnits>,
-         navy: Navy,
+         navy: FightingShips,
+         landings: Landings,
          mut pending: ResMut<PendingWorkState>,
          mut continuation: ResMut<TurnContinuation>| {
             do_diplomacy(
@@ -1063,6 +1076,7 @@ fn human_offer_stops_for_a_reply_and_accepting_forms_the_alliance() {
                 &mut military_units,
                 &mut civilian_units,
                 &navy,
+                &landings,
                 &mut pending,
                 &mut continuation,
             )
@@ -1091,7 +1105,8 @@ fn human_offer_stops_for_a_reply_and_accepting_forms_the_alliance() {
          mut nations: ResMut<Nations>,
          mut military_units: ResMut<MilitaryUnits>,
          mut civilian_units: ResMut<CivilianUnits>,
-         navy: Navy,
+         navy: FightingShips,
+         landings: Landings,
          mut pending: ResMut<PendingWorkState>,
          mut continuation: ResMut<TurnContinuation>| {
             resolve_diplomacy_prompt(
@@ -1106,6 +1121,7 @@ fn human_offer_stops_for_a_reply_and_accepting_forms_the_alliance() {
                 &mut military_units,
                 &mut civilian_units,
                 &navy,
+                &landings,
                 &mut pending,
                 &mut continuation,
             )
@@ -1141,7 +1157,8 @@ fn declare_war_processes_one_transition_and_posts_declare_war_news() {
          mut nations: ResMut<Nations>,
          mut military_units: ResMut<MilitaryUnits>,
          mut civilian_units: ResMut<CivilianUnits>,
-         navy: Navy,
+         navy: FightingShips,
+         landings: Landings,
          mut pending: ResMut<PendingWorkState>,
          mut continuation: ResMut<TurnContinuation>| {
             do_diplomacy(
@@ -1156,6 +1173,7 @@ fn declare_war_processes_one_transition_and_posts_declare_war_news() {
                 &mut military_units,
                 &mut civilian_units,
                 &navy,
+                &landings,
                 &mut pending,
                 &mut continuation,
             )
@@ -1231,7 +1249,8 @@ fn accepted_join_empire_makes_the_subject_a_colony() {
          mut nations: ResMut<Nations>,
          mut military_units: ResMut<MilitaryUnits>,
          mut civilian_units: ResMut<CivilianUnits>,
-         navy: Navy,
+         navy: FightingShips,
+         landings: Landings,
          mut pending: ResMut<PendingWorkState>,
          mut continuation: ResMut<TurnContinuation>| {
             do_diplomacy(
@@ -1246,6 +1265,7 @@ fn accepted_join_empire_makes_the_subject_a_colony() {
                 &mut military_units,
                 &mut civilian_units,
                 &navy,
+                &landings,
                 &mut pending,
                 &mut continuation,
             )
@@ -1303,7 +1323,8 @@ fn accepted_great_power_join_empire_is_a_colony_not_a_protectorate() {
          mut nations: ResMut<Nations>,
          mut military_units: ResMut<MilitaryUnits>,
          mut civilian_units: ResMut<CivilianUnits>,
-         navy: Navy,
+         navy: FightingShips,
+         landings: Landings,
          mut pending: ResMut<PendingWorkState>,
          mut continuation: ResMut<TurnContinuation>| {
             do_diplomacy(
@@ -1318,6 +1339,7 @@ fn accepted_great_power_join_empire_is_a_colony_not_a_protectorate() {
                 &mut military_units,
                 &mut civilian_units,
                 &navy,
+                &landings,
                 &mut pending,
                 &mut continuation,
             )
@@ -1338,7 +1360,8 @@ fn accepted_great_power_join_empire_is_a_colony_not_a_protectorate() {
          mut nations: ResMut<Nations>,
          mut military_units: ResMut<MilitaryUnits>,
          mut civilian_units: ResMut<CivilianUnits>,
-         navy: Navy,
+         navy: FightingShips,
+         landings: Landings,
          mut pending: ResMut<PendingWorkState>,
          mut continuation: ResMut<TurnContinuation>| {
             resolve_diplomacy_prompt(
@@ -1353,6 +1376,7 @@ fn accepted_great_power_join_empire_is_a_colony_not_a_protectorate() {
                 &mut military_units,
                 &mut civilian_units,
                 &navy,
+                &landings,
                 &mut pending,
                 &mut continuation,
             )
@@ -1409,7 +1433,8 @@ fn war_penalty_adjusts_independent_third_parties() {
          mut nations: ResMut<Nations>,
          mut military_units: ResMut<MilitaryUnits>,
          mut civilian_units: ResMut<CivilianUnits>,
-         navy: Navy,
+         navy: FightingShips,
+         landings: Landings,
          mut pending: ResMut<PendingWorkState>,
          mut continuation: ResMut<TurnContinuation>| {
             do_diplomacy(
@@ -1424,6 +1449,7 @@ fn war_penalty_adjusts_independent_third_parties() {
                 &mut military_units,
                 &mut civilian_units,
                 &navy,
+                &landings,
                 &mut pending,
                 &mut continuation,
             )
@@ -1463,7 +1489,8 @@ fn declaring_war_on_an_independent_minor_stops_for_the_favorite_human() {
          mut nations: ResMut<Nations>,
          mut military_units: ResMut<MilitaryUnits>,
          mut civilian_units: ResMut<CivilianUnits>,
-         navy: Navy,
+         navy: FightingShips,
+         landings: Landings,
          mut pending: ResMut<PendingWorkState>,
          mut continuation: ResMut<TurnContinuation>| {
             do_diplomacy(
@@ -1478,6 +1505,7 @@ fn declaring_war_on_an_independent_minor_stops_for_the_favorite_human() {
                 &mut military_units,
                 &mut civilian_units,
                 &navy,
+                &landings,
                 &mut pending,
                 &mut continuation,
             )
@@ -1509,7 +1537,8 @@ fn declaring_war_on_an_independent_minor_stops_for_the_favorite_human() {
          mut nations: ResMut<Nations>,
          mut military_units: ResMut<MilitaryUnits>,
          mut civilian_units: ResMut<CivilianUnits>,
-         navy: Navy,
+         navy: FightingShips,
+         landings: Landings,
          mut pending: ResMut<PendingWorkState>,
          mut continuation: ResMut<TurnContinuation>| {
             resolve_diplomacy_prompt(
@@ -1524,6 +1553,7 @@ fn declaring_war_on_an_independent_minor_stops_for_the_favorite_human() {
                 &mut military_units,
                 &mut civilian_units,
                 &navy,
+                &landings,
                 &mut pending,
                 &mut continuation,
             )
@@ -1608,7 +1638,8 @@ fn ai_posts_a_non_aggression_pact_to_a_peaceful_embassy_minor() {
          mut nations: ResMut<Nations>,
          mut military_units: ResMut<MilitaryUnits>,
          mut civilian_units: ResMut<CivilianUnits>,
-         navy: Navy,
+         navy: FightingShips,
+         landings: Landings,
          mut pending: ResMut<PendingWorkState>,
          mut continuation: ResMut<TurnContinuation>| {
             do_diplomacy(
@@ -1623,6 +1654,7 @@ fn ai_posts_a_non_aggression_pact_to_a_peaceful_embassy_minor() {
                 &mut military_units,
                 &mut civilian_units,
                 &navy,
+                &landings,
                 &mut pending,
                 &mut continuation,
             )
@@ -1794,7 +1826,8 @@ fn colony_annex_clears_boycotted_companies_and_deports_civilians() {
          mut nations: ResMut<Nations>,
          mut military_units: ResMut<MilitaryUnits>,
          mut civilian_units: ResMut<CivilianUnits>,
-         navy: Navy,
+         navy: FightingShips,
+         landings: Landings,
          mut pending: ResMut<PendingWorkState>,
          mut continuation: ResMut<TurnContinuation>| {
             do_diplomacy(
@@ -1809,6 +1842,7 @@ fn colony_annex_clears_boycotted_companies_and_deports_civilians() {
                 &mut military_units,
                 &mut civilian_units,
                 &navy,
+                &landings,
                 &mut pending,
                 &mut continuation,
             )
@@ -1882,7 +1916,8 @@ fn declaring_war_marks_the_target_first_port_zone_as_a_candidate() {
          mut nations: ResMut<Nations>,
          mut military_units: ResMut<MilitaryUnits>,
          mut civilian_units: ResMut<CivilianUnits>,
-         navy: Navy,
+         navy: FightingShips,
+         landings: Landings,
          mut pending: ResMut<PendingWorkState>,
          mut continuation: ResMut<TurnContinuation>| {
             do_diplomacy(
@@ -1897,6 +1932,7 @@ fn declaring_war_marks_the_target_first_port_zone_as_a_candidate() {
                 &mut military_units,
                 &mut civilian_units,
                 &navy,
+                &landings,
                 &mut pending,
                 &mut continuation,
             )
@@ -1961,7 +1997,8 @@ fn ai_accepts_peace_when_the_enemy_capitol_is_safe() {
          mut nations: ResMut<Nations>,
          mut military_units: ResMut<MilitaryUnits>,
          mut civilian_units: ResMut<CivilianUnits>,
-         navy: Navy,
+         navy: FightingShips,
+         landings: Landings,
          mut pending: ResMut<PendingWorkState>,
          mut continuation: ResMut<TurnContinuation>| {
             do_diplomacy(
@@ -1976,6 +2013,7 @@ fn ai_accepts_peace_when_the_enemy_capitol_is_safe() {
                 &mut military_units,
                 &mut civilian_units,
                 &navy,
+                &landings,
                 &mut pending,
                 &mut continuation,
             )
@@ -2005,7 +2043,8 @@ fn ai_rejects_peace_when_its_own_fleet_dominates() {
          mut nations: ResMut<Nations>,
          mut military_units: ResMut<MilitaryUnits>,
          mut civilian_units: ResMut<CivilianUnits>,
-         navy: Navy,
+         navy: FightingShips,
+         landings: Landings,
          mut pending: ResMut<PendingWorkState>,
          mut continuation: ResMut<TurnContinuation>| {
             do_diplomacy(
@@ -2020,6 +2059,7 @@ fn ai_rejects_peace_when_its_own_fleet_dominates() {
                 &mut military_units,
                 &mut civilian_units,
                 &navy,
+                &landings,
                 &mut pending,
                 &mut continuation,
             )
@@ -2069,7 +2109,8 @@ fn ai_rejects_peace_when_the_enemy_capitol_is_threatened() {
          mut nations: ResMut<Nations>,
          mut military_units: ResMut<MilitaryUnits>,
          mut civilian_units: ResMut<CivilianUnits>,
-         navy: Navy,
+         navy: FightingShips,
+         landings: Landings,
          mut pending: ResMut<PendingWorkState>,
          mut continuation: ResMut<TurnContinuation>| {
             do_diplomacy(
@@ -2084,6 +2125,7 @@ fn ai_rejects_peace_when_the_enemy_capitol_is_threatened() {
                 &mut military_units,
                 &mut civilian_units,
                 &navy,
+                &landings,
                 &mut pending,
                 &mut continuation,
             )

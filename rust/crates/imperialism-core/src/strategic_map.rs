@@ -8,7 +8,7 @@ use crate::civilian_work::{
 };
 use crate::navy_orders::map_action::{apply_navy_map_action, navy_map_action};
 use crate::*;
-use bevy_ecs::prelude::{Res, ResMut, World};
+use bevy_ecs::prelude::*;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StrategicMapAction {
@@ -30,7 +30,7 @@ pub enum StrategicMapClick {
     SpyReport(ProvinceId),
     Garrison(ProvinceId),
     FleetReport(FleetReportKind),
-    Roster(TaskForceId),
+    Roster(Entity),
     Marched,
     ArmyOrderRejected(ArmyOrderIssue),
     CivilianOrderRejected(CivilianUnitId, CivilianOrderRejection),
@@ -59,7 +59,8 @@ pub fn strategic_map_action(
     nations: &Nations,
     military_units: &MilitaryUnits,
     civilian_units: &CivilianUnits,
-    navy_state: &Navy,
+    forces: &Query<FocusedFleet, With<TaskForceId>>,
+    ships: &Query<(&ShipType, &JoinsOrder)>,
 ) -> StrategicMapAction {
     use StrategicMapAction as Action;
     let nation = turn.active_nation;
@@ -93,7 +94,8 @@ pub fn strategic_map_action(
         map,
         ocean,
         diplomacy,
-        navy_state,
+        forces,
+        ships,
     );
     if navy != NavyMapAction::None {
         return Action::Navy(navy);
@@ -144,7 +146,8 @@ pub(crate) fn resolve_strategic_click(
          nations: Res<Nations>,
          military_units: Res<MilitaryUnits>,
          civilian_units: Res<CivilianUnits>,
-         navy: Navy| {
+         forces: Query<FocusedFleet, With<TaskForceId>>,
+         ships: Query<(&ShipType, &JoinsOrder)>| {
             strategic_map_action(
                 selection,
                 tile,
@@ -156,7 +159,8 @@ pub(crate) fn resolve_strategic_click(
                 &nations,
                 &military_units,
                 &civilian_units,
-                &navy,
+                &forces,
+                &ships,
             )
         },
     ) {
@@ -166,7 +170,8 @@ pub(crate) fn resolve_strategic_click(
              diplomacy: Res<DiplomacyState>,
              mut nations: ResMut<Nations>,
              mut military_units: ResMut<MilitaryUnits>,
-             navy: Navy| {
+             landings: Landings,
+             patrols: SeaPatrols| {
                 apply_army_map_action(
                     selection.army(),
                     tile,
@@ -176,7 +181,8 @@ pub(crate) fn resolve_strategic_click(
                     &diplomacy,
                     &mut nations,
                     &mut military_units,
-                    &navy,
+                    &landings,
+                    &patrols,
                 )
             },
         ),

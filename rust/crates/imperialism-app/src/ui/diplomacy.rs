@@ -13,7 +13,7 @@ use super::input::{
 use super::linger::{Minister, MinisterHeading, bind_linger_dialog, open_linger_dialog};
 use super::retail::resources::ResourceKindRetailResources;
 use super::retail::{RetailTextAssets, SceneParts, absolute_node};
-use super::session::{Fleet, TurnResponse, game_or_view_changed, next_prompt};
+use super::session::{TurnResponse, game_or_view_changed, next_prompt};
 use super::window::DialogChoice;
 use super::{RetailUiAssets, format_currency, generated};
 use crate::media::{ButtonClickSound, RetailAudioAssets};
@@ -301,9 +301,13 @@ impl Plugin for DiplomacyPlugin {
                                 DiplomacyState,
                                 Nations,
                                 MilitaryUnits,
-                                Fleet,
+                                FleetRoster,
                             ),
-                            Changed<DiplomacyScreen>,
+                            Or<(
+                                Changed<DiplomacyScreen>,
+                                Changed<Strength>,
+                                Changed<Experience>,
+                            )>,
                         >,
                     ),
                 layout_diplomacy_panel_text,

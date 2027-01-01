@@ -5,7 +5,7 @@ use bevy::ecs::query::QueryFilter;
 use bevy::ecs::system::{ReadOnlySystemParam, StaticSystemParam, SystemParam, SystemParamItem};
 use bevy::prelude::*;
 use imperialism_core::{
-    GameData, GameSnapshot, MajorNationId, NavyChanges, PhaseCode, TileId, TurnAnswer, TurnState,
+    GameData, GameSnapshot, MajorNationId, MapMgr, PhaseCode, TileId, TurnAnswer, TurnState,
     TurnStop, begin_campaign, capital_selection_view_origin,
 };
 use imperialism_formats::{CityWindowLayout, HelpIndex, LoadedGame};
@@ -34,11 +34,6 @@ pub(super) fn clock_seed() -> u32 {
 /// The save format deliberately omits them.
 #[derive(Resource)]
 pub(crate) struct GameCatalog(pub GameData);
-
-/// Whether one of the parts `R` of the game changed.
-pub(super) fn game_changed<R: GameParts>(game: StaticSystemParam<R::Param>) -> bool {
-    R::changed(&game)
-}
 
 /// Redraw condition for a view of the game: one of the parts `R` that it shows
 /// changed, or a view matches `F`. Bevy evaluates it every frame, even when
@@ -71,17 +66,6 @@ impl<R: Resource> GamePart for R {
 
     fn changed(part: &SystemParamItem<Self::Param>) -> bool {
         part.as_ref().is_some_and(|part| part.is_changed())
-    }
-}
-
-/// Ships, admirals and task forces.
-pub(super) struct Fleet;
-
-impl GamePart for Fleet {
-    type Param = NavyChanges<'static, 'static>;
-
-    fn changed(navy: &SystemParamItem<Self::Param>) -> bool {
-        navy.is_changed()
     }
 }
 
@@ -231,6 +215,20 @@ impl TurnResponse<'_, '_> {
     }
 }
 
+fn start_campaign(world: &mut World) {
+    let options = world.resource::<GamePreferences>().turn_options();
+    let stop = begin_campaign(options, world);
+    if stop == TurnStop::CapitalSite {
+        let nation = MajorNationId::from_nation(world.resource::<TurnState>().active_nation)
+            .expect("a new game starts with the human major nation");
+        let origin = capital_selection_view_origin(world.resource::<MapMgr>(), nation);
+        world.insert_resource(StrategicView::Detailed { origin });
+    }
+    world
+        .run_system_cached_with(present_stop, stop)
+        .expect("navigation needs only resources");
+}
+
 /// Only the first answer reaches the stop that the current screen shows.
 fn answer_turn(In(answer): In<TurnAnswer>, world: &mut World) {
     if !matches!(
@@ -255,7 +253,6 @@ pub(super) fn present_stop(In(stop): In<TurnStop>, mut navigation: TurnNavigatio
 #[derive(SystemParam)]
 pub(super) struct TurnNavigation<'w, 's> {
     commands: Commands<'w, 's>,
-    preferences: Res<'w, GamePreferences>,
     pub(super) next: ResMut<'w, NextState<AppState>>,
 }
 
@@ -268,17 +265,9 @@ impl TurnNavigation<'_, '_> {
 
     pub(super) fn start_game(&mut self, mut game: GameSnapshot, catalog: &GameCatalog) {
         game.data = catalog.0.clone();
-        let nation = MajorNationId::from_nation(game.turn.active_nation)
-            .expect("a new game starts with the human major nation");
-        let stop = game.run(|world| begin_campaign(self.preferences.turn_options(), world));
-        let origin = if stop == TurnStop::CapitalSite {
-            capital_selection_view_origin(&game.map, nation)
-        } else {
-            TileId::new(1)
-        };
-        self.present(stop);
         self.commands
-            .run_system_cached_with(new_session, (game, origin));
+            .run_system_cached_with(new_session, (game, TileId::new(1)));
+        self.commands.run_system_cached(start_campaign);
     }
 
     /// Answer the stop that the current screen shows, and go to the next one.

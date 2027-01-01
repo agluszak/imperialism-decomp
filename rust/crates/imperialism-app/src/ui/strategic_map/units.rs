@@ -218,7 +218,7 @@ pub(super) fn sync_strategic_units(
     technology: Res<TechnologyState>,
     military_units: Res<MilitaryUnits>,
     civilian_units: Res<CivilianUnits>,
-    navy: Navy,
+    zones: Query<&SeaZone, With<TaskForceId>>,
     camera: Res<StrategicView>,
     selection: Option<Single<&MapSelection>>,
     mut assets: RetailUiAssets,
@@ -260,7 +260,7 @@ pub(super) fn sync_strategic_units(
         }
         // Only new sprites are appended, always in tile order. A hash table's
         // iteration order must never determine civilian animation RNG draws.
-        for (unit, position) in projection.visible(&turn, &map, &ocean, &military_units, &navy) {
+        for (unit, position) in projection.visible(&turn, &map, &ocean, &military_units, &zones) {
             if let Some(child) = existing.get_mut(&unit).and_then(Vec::pop) {
                 let (_, mut node) = units.get_mut(child).expect("live map sprite");
                 node.set_if_neq(unit.node(position));
@@ -685,10 +685,10 @@ impl<'a> UnitProjection<'a> {
         map: &'s MapMgr,
         ocean: &'s Ocean,
         military_units: &'s MilitaryUnits,
-        navy: &'s Navy,
+        zones: &'s Query<&SeaZone, With<TaskForceId>>,
     ) -> impl Iterator<Item = (ProjectedUnit, IVec2)> + 's {
         let selected_navy_tile = self.selection.navy().and_then(|focus| {
-            let zone = focus.zone(navy)?;
+            let zone = focus.zone(zones)?;
             ocean.zones.get(usize::from(zone.get()))?.zone().active_tile
         });
         let mut armies = None;
@@ -981,9 +981,9 @@ mod tests {
              ocean: Res<Ocean>,
              military_units: Res<MilitaryUnits>,
              civilian_units: Res<CivilianUnits>,
-             navy: Navy| {
+             zones: Query<&SeaZone, With<TaskForceId>>| {
                 UnitProjection::new(origin, selection, &turn, &map, &civilian_units)
-                    .visible(&turn, &map, &ocean, &military_units, &navy)
+                    .visible(&turn, &map, &ocean, &military_units, &zones)
                     .collect()
             },
         )

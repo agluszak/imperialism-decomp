@@ -8,9 +8,9 @@ use crate::transport::allocate_transport_needs;
 use crate::{
     CivilianLocation, CivilianUnitKind, CivilianUnitState, CivilianUnits, Difficulty,
     DiplomacyState, MajorNationId, MapMgr, MilitaryOrderCode, MilitaryUnitKind, MilitaryUnitState,
-    MilitaryUnitTable, MilitaryUnits, MinorNationId, NationId, Nations, NavalAggression, Navy,
-    Ocean, OceanZoneId, PendingActionKind, PendingWorkState, ProducedUnit, ProvinceId, RngState,
-    ShipRecord, ShipSelection, ShipType, TileFlags, TileId, TileOwnerTag, TurnState,
+    MilitaryUnitTable, MilitaryUnits, MinorNationId, NationId, Nations, NavalAggression, Ocean,
+    OceanZoneId, PendingActionKind, PendingWorkState, ProducedUnit, ProvinceId, RngState,
+    SeaPatrols, ShipRecord, ShipSelection, ShipType, TileFlags, TileId, TileOwnerTag, TurnState,
     UnitIdAllocator, WorldAccess,
 };
 #[cfg(test)]
@@ -151,8 +151,8 @@ pub fn finalize_home_city_setup(nation: MajorNationId, world: &mut World) {
          map: Res<MapMgr>,
          diplomacy: Res<DiplomacyState>,
          mut nations: ResMut<Nations>,
-         navy: Navy| {
-            rebuild_nation_resource_yields(nation, &turn, &map, &diplomacy, &mut nations, &navy);
+         patrols: SeaPatrols| {
+            rebuild_nation_resource_yields(nation, &turn, &map, &diplomacy, &mut nations, &patrols);
             allocate_transport_needs(nation, &mut nations);
         },
     );

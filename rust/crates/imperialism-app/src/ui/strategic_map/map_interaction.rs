@@ -219,10 +219,10 @@ impl MapInteraction<'_, '_> {
         ocean: &Ocean,
         nations: &Nations,
         civilian_units: &CivilianUnits,
-        navy: &Navy,
+        zones: &Query<&SeaZone, With<TaskForceId>>,
     ) {
         self.show(next, map);
-        self.center_selection(turn, map, ocean, nations, civilian_units, navy);
+        self.center_selection(turn, map, ocean, nations, civilian_units, zones);
     }
 
     /// The order cycle leaves the camera alone when no unit is left.
@@ -235,11 +235,11 @@ impl MapInteraction<'_, '_> {
         ocean: &Ocean,
         nations: &Nations,
         civilian_units: &CivilianUnits,
-        navy: &Navy,
+        zones: &Query<&SeaZone, With<TaskForceId>>,
     ) {
         self.show(next, map);
         if next != StrategicSelection::None {
-            self.center_selection(turn, map, ocean, nations, civilian_units, navy);
+            self.center_selection(turn, map, ocean, nations, civilian_units, zones);
         }
         if let Some(completion) = completion {
             crate::ui::turn_messages::queue_completion(commands, completion);
@@ -253,7 +253,7 @@ impl MapInteraction<'_, '_> {
         ocean: &Ocean,
         nations: &Nations,
         civilian_units: &CivilianUnits,
-        navy: &Navy,
+        zones: &Query<&SeaZone, With<TaskForceId>>,
     ) {
         let tile = match self.selection.0 {
             StrategicSelection::Civilian(unit) => unit
@@ -261,7 +261,7 @@ impl MapInteraction<'_, '_> {
                 .and_then(|unit| unit.location().tile()),
             StrategicSelection::Army(province) => map.provinces[province].city_tile(),
             StrategicSelection::Navy(focus) => focus
-                .and_then(|focus| focus.zone(navy))
+                .and_then(|focus| focus.zone(zones))
                 .and_then(|zone| navy_zone_center_tile(zone, ocean)),
             StrategicSelection::None => {
                 representative_tile_for_nation(turn.active_nation, map, nations)
@@ -312,7 +312,7 @@ pub(super) fn show_next_centered(
     ocean: Res<Ocean>,
     nations: Res<Nations>,
     civilian_units: Res<CivilianUnits>,
-    navy: Navy,
+    zones: Query<&SeaZone, With<TaskForceId>>,
 ) {
     map.show_centered(
         next,
@@ -321,7 +321,7 @@ pub(super) fn show_next_centered(
         &ocean,
         &nations,
         &civilian_units,
-        &navy,
+        &zones,
     );
 }
 
@@ -334,7 +334,7 @@ pub(in crate::ui) fn show_next_cycle(
     ocean: Res<Ocean>,
     nations: Res<Nations>,
     civilian_units: Res<CivilianUnits>,
-    navy: Navy,
+    zones: Query<&SeaZone, With<TaskForceId>>,
 ) {
     map.show_cycle(
         &mut commands,
@@ -344,7 +344,7 @@ pub(in crate::ui) fn show_next_cycle(
         &ocean,
         &nations,
         &civilian_units,
-        &navy,
+        &zones,
     );
 }
 
@@ -463,7 +463,7 @@ mod tests {
              ocean: Res<Ocean>,
              nations: Res<Nations>,
              civilian_units: Res<CivilianUnits>,
-             navy: Navy| {
+             zones: Query<&SeaZone, With<TaskForceId>>| {
                 map.show_centered(
                     StrategicSelection::Navy(Some(NavyFocus::Zone(zone))),
                     &turn,
@@ -471,7 +471,7 @@ mod tests {
                     &ocean,
                     &nations,
                     &civilian_units,
-                    &navy,
+                    &zones,
                 )
             },
         );

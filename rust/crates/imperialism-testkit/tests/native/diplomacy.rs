@@ -90,7 +90,8 @@ native!(
              mut nations: ResMut<Nations>,
              mut military_units: ResMut<MilitaryUnits>,
              mut civilian_units: ResMut<CivilianUnits>,
-             navy: Navy,
+             navy: FightingShips,
+             landings: Landings,
              mut pending: ResMut<PendingWorkState>,
              mut continuation: ResMut<TurnContinuation>| {
                 do_diplomacy(
@@ -105,6 +106,7 @@ native!(
                     &mut military_units,
                     &mut civilian_units,
                     &navy,
+                    &landings,
                     &mut pending,
                     &mut continuation,
                 )

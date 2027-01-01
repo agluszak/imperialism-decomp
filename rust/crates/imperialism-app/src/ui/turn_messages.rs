@@ -14,8 +14,8 @@ use crate::ui::generated;
 use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
 use imperialism_core::{
-    CityGap, CivilianCompletion, DebtNotice, Difficulty, LandSale, MapMgr, MilitaryUnitKind,
-    MilitaryUnits, Nations, Navy, NewsState, Ocean, PendingWorkState, ProducedUnit,
+    CityGap, CivilianCompletion, DebtNotice, Difficulty, FightingShips, LandSale, MapMgr,
+    MilitaryUnitKind, MilitaryUnits, Nations, NewsState, Ocean, PendingWorkState, ProducedUnit,
     TechnologyState, TurnAdvice, TurnAlert, TurnAnswer, TurnContinuation, TurnState, TurnSummary,
     city_advice, current_debt_notice, newspaper_advice, newspaper_messages_due,
 };
@@ -138,7 +138,7 @@ fn queue_city_advice(
     technology: Res<TechnologyState>,
     nations: Res<Nations>,
     military_units: Res<MilitaryUnits>,
-    navy: Navy,
+    navy: FightingShips,
     preferences: Res<GamePreferences>,
     mut last_shown: ResMut<LastCityAdvice>,
 ) {

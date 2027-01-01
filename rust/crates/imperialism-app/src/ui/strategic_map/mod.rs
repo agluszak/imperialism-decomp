@@ -1,7 +1,7 @@
 use super::retail::absolute_node;
 use super::retail::raster::{IndexedRasterExt, ShownPicture, draw_map_image, indexed_picture};
 use crate::RetailAssetsResource;
-use crate::ui::session::{Fleet, GameParts};
+use crate::ui::session::GameParts;
 use bevy::ecs::system::StaticSystemParam;
 use bevy::ecs::{schedule::ScheduleConfigs, system::ScheduleSystem};
 use bevy::prelude::*;
@@ -190,8 +190,9 @@ pub(super) fn project_map_layers() -> ScheduleConfigs<ScheduleSystem> {
                 TechnologyState,
                 MilitaryUnits,
                 CivilianUnits,
-                Fleet,
             )>
+                // The focused fleet decides which zone marker is highlighted.
+                .or_eager(any_match_filter::<Changed<SeaZone>>)
                 .or_eager(any_match_filter::<Changed<MapSelection>>)
                 .or_eager(any_match_filter::<Added<StrategicBaseTerrainCanvas>>),
         ),

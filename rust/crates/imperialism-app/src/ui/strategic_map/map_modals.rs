@@ -4,7 +4,6 @@ mod civilians;
 mod garrison;
 mod roster;
 
-use crate::ui::session::{GameParts, game_changed};
 use crate::ui::strategic_map::map_interaction::{order_from_map, show_next, show_next_cycle};
 use roster::{StrengthBar, spawn_strength_bar};
 
@@ -85,11 +84,13 @@ pub(super) fn register(app: &mut App) {
 
 // Rows display live orders and membership. A portrait press can change
 // the displayed frame without changing the game, including on release.
-fn roster_changed<R: GameParts + 'static, Line: Component>() -> impl SystemCondition<()> {
+fn roster_changed<Line: Component, M: 'static>(
+    shown: impl SystemCondition<M>,
+) -> impl SystemCondition<()> {
     in_state(AppState::StrategicMap)
         .and_then(any_with_component::<Line>)
         .and_then(
-            game_changed::<R>
+            shown
                 .or_eager(any_match_filter::<Added<Line>>)
                 .or_eager(any_match_filter::<Added<Pressed>>)
                 .or_eager(any_component_removed::<Pressed>),
@@ -255,7 +256,7 @@ fn show_engineer_order(
     technology: Res<TechnologyState>,
     nations: Res<Nations>,
     civilian_units: Res<CivilianUnits>,
-    navy: Navy,
+    zones: Query<&SeaZone, With<TaskForceId>>,
     mut commands: Commands,
     assets: Res<crate::RetailAssetsResource>,
     mut audio: RetailAudioAssets,
@@ -271,7 +272,7 @@ fn show_engineer_order(
                 &ocean,
                 &nations,
                 &civilian_units,
-                &navy,
+                &zones,
             );
         }
         Err(CivilianOrderRejection::InsufficientFunds) => {
@@ -300,7 +301,7 @@ fn bind_engineer_dialog(
     diplomacy: Res<DiplomacyState>,
     nations: Res<Nations>,
     civilian_units: Res<CivilianUnits>,
-    navy: Navy,
+    patrols: SeaPatrols,
 ) {
     let scene = scenes.of(root);
 
@@ -323,7 +324,7 @@ fn bind_engineer_dialog(
         &diplomacy,
         &nations,
         &civilian_units,
-        &navy,
+        &patrols,
     );
     let tile = civilian_units
         .get(&unit)
@@ -574,7 +575,7 @@ fn show_purchase(
     ocean: Res<Ocean>,
     nations: Res<Nations>,
     civilian_units: Res<CivilianUnits>,
-    navy: Navy,
+    zones: Query<&SeaZone, With<TaskForceId>>,
     mut commands: Commands,
     mut audio: RetailAudioAssets,
 ) {
@@ -587,7 +588,7 @@ fn show_purchase(
         &ocean,
         &nations,
         &civilian_units,
-        &navy,
+        &zones,
     );
 }
 
@@ -753,19 +754,23 @@ fn bind_army_report(
     bind_close_buttons(&mut commands, root, scene.okay, Some(scene.canc));
 }
 
-fn bind_fleet_report(
-    In((root, kind)): In<(Entity, FleetReportKind)>,
+fn bind_fleet_report(In((root, kind)): In<(Entity, FleetReportKind)>, world: &mut World) {
+    let report = world
+        .run_system_cached_with(fleet_report_model, kind)
+        .expect("a game is running");
+    world
+        .run_system_cached_with(show_fleet_report, (root, report))
+        .expect("the report scene is bound");
+}
+
+fn show_fleet_report(
+    In((root, report)): In<(Entity, Option<FleetReportModel>)>,
     mut commands: Commands,
     friendly: SceneParts<generated::Mapview9474>,
     enemy: SceneParts<generated::Mapview9475>,
     assets: RetailTextAssets,
-    turn: Res<TurnState>,
-    map: Res<MapMgr>,
-    ocean: Res<Ocean>,
-    nations: Res<Nations>,
-    navy: Navy,
 ) {
-    let Some(model) = fleet_report_model(kind, &turn, &map, &ocean, &nations, &navy) else {
+    let Some(model) = report else {
         commands.entity(root).try_despawn();
         return;
     };
@@ -1237,6 +1242,7 @@ fn invasion_marker_uses_the_beachhead_report_and_target_city() -> anyhow::Result
         .unwrap();
     let mut app = test_support::retail_app(AppState::StrategicMap)?;
     insert_game_session_world(app.world_mut(), parts.with_loaded_stacks());
+    let force = test_support::task_force(force, app.world());
     spawn_fleet_report(
         &mut app.world_mut().commands(),
         FleetReportKind::Invasion { zone, force },

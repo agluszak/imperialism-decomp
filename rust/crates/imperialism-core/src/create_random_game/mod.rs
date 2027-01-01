@@ -167,8 +167,6 @@ pub fn create_random_game(
         human_nation,
         difficulty,
     );
-    state.run(grant_minor_starting_units);
-    state.run(queue_initial_map_missions);
     for story in [Technology::HighPressureSteamEngine, Technology::SeedDrill] {
         state
             .pending
@@ -177,7 +175,10 @@ pub fn create_random_game(
                 story_code: story as i32,
             });
     }
-    state
+    let mut world = state.start();
+    grant_minor_starting_units(&mut world);
+    queue_initial_map_missions(&mut world);
+    GameSnapshot::take(&mut world)
 }
 
 /// Builds the retail scenario-start boundary on the fixed map, then executes `sN.scn`.
@@ -260,9 +261,10 @@ pub fn create_scenario_game(
     }
 
     // The scenario script assigns militia to the defenses queued at startup.
-    state.run(queue_initial_map_missions);
-    state.run(|world| apply_scenario_script(instructions, world));
-    state
+    let mut world = state.start();
+    queue_initial_map_missions(&mut world);
+    apply_scenario_script(instructions, &mut world);
+    GameSnapshot::take(&mut world)
 }
 
 /// Both starts reach capital selection with an ordered province roster and

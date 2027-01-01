@@ -1,37 +1,44 @@
 //! Resolve naval map interactions in the same priority order for hover and click.
 
 use super::*;
+use crate::components::Owner;
 use crate::diplomacy_phase::war_stamp_stale;
 use crate::navy_orders::player::{
     demand_task_force_for_zone, navy_province_is_valid_target, navy_zone_is_valid_target,
     submit_navy_order, zone_for_sea_tile,
 };
 use crate::navy_orders::roster::fill_task_force_from_loose_ships;
-use bevy_ecs::prelude::{Res, World};
 
 /// An empty zone can remain focused after its force is released. While a force
 /// is selected, its live location determines the map context.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NavyFocus {
     Zone(OceanZoneId),
-    Force(TaskForceId),
+    Force(Entity),
 }
 
 impl NavyFocus {
-    pub const fn force(self) -> Option<TaskForceId> {
+    pub const fn force(self) -> Option<Entity> {
         match self {
             Self::Zone(_) => None,
             Self::Force(force) => Some(force),
         }
     }
 
-    pub fn zone(self, navy: &Navy) -> Option<OceanZoneId> {
+    pub fn zone(self, forces: &Query<&SeaZone, With<TaskForceId>>) -> Option<OceanZoneId> {
         match self {
             Self::Zone(zone) => Some(zone),
-            Self::Force(force) => Some(navy.find_task_force(force)?.location),
+            Self::Force(force) => Some(forces.get(force).ok()?.0),
         }
     }
 }
+
+/// What decides where a selected fleet can sail.
+pub type FocusedFleet = (
+    &'static Owner,
+    &'static SeaZone,
+    Option<&'static FleetMembers>,
+);
 
 /// The roster points to an existing order or focuses a fleet for new orders.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -66,18 +73,15 @@ pub(crate) fn focus_navy_zone(zone: OceanZoneId, world: &mut World) -> NavyFocus
 /// Switching zones releases its ships but keeps its aggression setting.
 fn switch_navy_zone(focus: Option<NavyFocus>, zone: OceanZoneId, world: &mut World) -> NavyFocus {
     let nation = world.resource::<TurnState>().active_nation;
-    if let Some(NavyFocus::Force(id)) = focus
-        && let Some(location) = world.access(|navy: Navy| {
-            navy.find_task_force(id)
-                .filter(|force| force.nation == nation && force.order == TaskForceOrder::None)
-                .map(|force| force.location)
-        })
+    if let Some(NavyFocus::Force(force)) = focus
+        && world.get::<Owner>(force) == Some(&Owner(nation))
+        && world.get::<TaskForceOrder>(force) == Some(&TaskForceOrder::None)
     {
-        if location != zone {
-            crate::navy::empty_task_force_into(id, zone, world);
+        if world.get::<SeaZone>(force) != Some(&SeaZone(zone)) {
+            crate::navy::empty_task_force_into(force, zone, world);
         }
-        fill_task_force_from_loose_ships(zone, nation, Some(id), world);
-        return NavyFocus::Force(id);
+        fill_task_force_from_loose_ships(zone, nation, Some(force), world);
+        return NavyFocus::Force(force);
     }
     focus_navy_zone(zone, world)
 }
@@ -86,27 +90,24 @@ fn switch_navy_zone(focus: Option<NavyFocus>, zone: OceanZoneId, world: &mut Wor
 /// Only uncommitted ships can be assembled for orders.
 pub(crate) fn select_navy_roster_ship(
     current: Option<NavyFocus>,
-    ship: ShipId,
+    ship: Entity,
     world: &mut World,
 ) -> Option<NavyRosterTarget> {
-    let (focus, zone) = match world.access(|turn: Res<TurnState>, navy: Navy| {
-        let entry = navy.find_ship(ship)?;
-        if entry.nation != turn.active_nation {
-            return None;
+    let player = Owner(world.resource::<TurnState>().active_nation);
+    if world.get::<ShipId>(ship).is_none() || world.get::<Owner>(ship) != Some(&player) {
+        return None;
+    }
+    let (focus, place) = match world.get::<MemberOf>(ship).map(MemberOf::get) {
+        None => (current, ship),
+        Some(force) if world.get::<TaskForceOrder>(force) == Some(&TaskForceOrder::None) => {
+            (Some(NavyFocus::Force(force)), force)
         }
-        let Some(id) = navy.task_force_of_ship(ship) else {
-            return Some(Ok((current, entry.location)));
-        };
-        let force = navy.task_force(id);
-        Some(if force.order == TaskForceOrder::None {
-            Ok((Some(NavyFocus::Force(id)), force.location))
-        } else {
-            Err(force.order_marker)
-        })
-    })? {
-        Ok(uncommitted) => uncommitted,
-        Err(marker) => return Some(NavyRosterTarget::Order(marker)),
+        Some(force) => {
+            let marker = world.get::<OrderMarker>(force).expect("the force exists");
+            return Some(NavyRosterTarget::Order(marker.0));
+        }
     };
+    let zone = world.get::<SeaZone>(place).expect("a fleet has a zone").0;
     Some(NavyRosterTarget::Focus(switch_navy_zone(
         focus, zone, world,
     )))
@@ -121,7 +122,8 @@ pub fn navy_map_action(
     map: &MapMgr,
     ocean: &Ocean,
     diplomacy: &DiplomacyState,
-    navy: &Navy,
+    forces: &Query<FocusedFleet, With<TaskForceId>>,
+    ships: &Query<(&ShipType, &JoinsOrder)>,
 ) -> NavyMapAction {
     use NavyMapAction as Action;
 
@@ -134,7 +136,11 @@ pub fn navy_map_action(
         Some(14..=21) => {
             let zone = zone_for_sea_tile(tile, map, ocean);
             // Retail also requests the roster cursor when both zones are absent.
-            return if zone == focus.and_then(|focus| focus.zone(navy)) {
+            let focused = focus.and_then(|focus| match focus {
+                NavyFocus::Zone(zone) => Some(zone),
+                NavyFocus::Force(force) => Some(forces.get(force).ok()?.1.0),
+            });
+            return if zone == focused {
                 Action::Roster
             } else {
                 Action::SelectZone(zone)
@@ -146,15 +152,16 @@ pub fn navy_map_action(
     let Some(force) = focus.and_then(NavyFocus::force) else {
         return Action::None;
     };
-    let Some(entry) = navy.find_task_force(force) else {
+    let Ok((owner, &SeaZone(location), members)) = forces.get(force) else {
         return Action::Blocked;
     };
+    let range = members.and_then(|members| slowest_selected_speed(members, ships));
     if record.terrain != TerrainKind::Water {
         return match record.province {
             Some(province)
-                if navy_province_is_valid_target(force, province, map, navy)
-                    && map.provinces[province].owner().is_some_and(|owner| {
-                        war_stamp_stale(entry.nation, owner, turn, diplomacy)
+                if navy_province_is_valid_target(range, province, map)
+                    && map.provinces[province].owner().is_some_and(|target| {
+                        war_stamp_stale(owner.0, target, turn, diplomacy)
                     }) =>
             {
                 Action::Marines(province)
@@ -166,17 +173,17 @@ pub fn navy_map_action(
     let Some(zone) = zone_for_sea_tile(tile, map, ocean) else {
         return Action::Blocked;
     };
-    if !navy_zone_is_valid_target(force, zone, ocean, navy) {
+    if !navy_zone_is_valid_target(location, range, zone, ocean) {
         return Action::Blocked;
     }
     let ZoneKind::PortZone(port) = &ocean.zones[usize::from(zone.get())] else {
-        return if zone == entry.location {
+        return if zone == location {
             Action::Blocked
         } else {
             Action::SailToSea(zone)
         };
     };
-    if zone == entry.location {
+    if zone == location {
         return Action::Patrol;
     }
     let player = turn.active_nation;
@@ -186,7 +193,7 @@ pub fn navy_map_action(
     {
         Some(owner) if owner == player => Action::SailToPort(zone),
         Some(owner)
-            if port.zone.primary_neighbors.first() == Some(&entry.location)
+            if port.zone.primary_neighbors.first() == Some(&location)
                 && war_stamp_stale(owner, player, turn, diplomacy) =>
         {
             Action::Blockade(zone)
@@ -213,20 +220,21 @@ pub(crate) fn apply_navy_map_action(
         }
         Action::SelectZone(None) => return Click::StaleMarker,
         Action::Roster => {
-            return world.access(|navy: Navy| {
-                force
-                    .filter(|&id| navy.find_task_force(id).is_some())
-                    .map_or(Click::StaleMarker, Click::Roster)
-            });
+            return force
+                .filter(|&force| world.get::<TaskForceId>(force).is_some())
+                .map_or(Click::StaleMarker, Click::Roster);
         }
         Action::InspectForce => {
-            return world.access(|navy: Navy| {
-                navy.task_forces()
-                    .rev()
-                    .find(|(_, entry)| entry.order_marker == Some(tile))
-                    .map(|(id, _)| Click::FleetReport(FleetReportKind::Friendly(id)))
-                    .unwrap_or(Click::StaleMarker)
-            });
+            return world.access(
+                |roster: Res<FleetRoster>, markers: Query<(Entity, &OrderMarker)>| {
+                    markers
+                        .iter_many(roster.task_forces().rev())
+                        .flatten()
+                        .find(|(_, marker)| marker.0 == Some(tile))
+                        .map(|(force, _)| Click::FleetReport(FleetReportKind::Friendly(force)))
+                        .unwrap_or(Click::StaleMarker)
+                },
+            );
         }
         Action::Intelligence(nation) => {
             let Some(zone) = world.access(|map: Res<MapMgr>, ocean: Res<Ocean>| {
@@ -236,15 +244,20 @@ pub(crate) fn apply_navy_map_action(
             };
             // GetMapContextActionCode counts all forces of this nation, including
             // those outside the clicked zone. Resolve it on click, never on hover.
-            if let Some(force) = world.access(|map: Res<MapMgr>, navy: Navy| {
-                let index = map[tile].invasion_force_index?;
-                navy.task_forces()
-                    .rev()
-                    .filter(|(_, entry)| entry.nation == nation)
-                    .nth(usize::from(index))
-                    .filter(|(_, entry)| matches!(entry.target, TaskForceTarget::Province(_)))
-                    .map(|(force, _)| force)
-            }) {
+            if let Some(force) = world.access(
+                |map: Res<MapMgr>,
+                 roster: Res<FleetRoster>,
+                 forces: Query<(Entity, &Owner, &TaskForceTarget)>| {
+                    let index = map[tile].invasion_force_index?;
+                    forces
+                        .iter_many(roster.task_forces().rev())
+                        .flatten()
+                        .filter(|(_, owner, _)| owner.0 == nation)
+                        .nth(usize::from(index))
+                        .filter(|(.., target)| matches!(target, TaskForceTarget::Province(_)))
+                        .map(|(force, ..)| force)
+                },
+            ) {
                 return Click::FleetReport(FleetReportKind::Invasion { zone, force });
             }
             return Click::FleetReport(FleetReportKind::Intelligence { zone, nation });

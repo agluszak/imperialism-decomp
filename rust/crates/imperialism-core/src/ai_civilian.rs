@@ -46,7 +46,7 @@ pub(crate) fn process_ai_civilian_orders(nation: MajorNationId, world: &mut Worl
          technology: Res<TechnologyState>,
          diplomacy: Res<DiplomacyState>,
          mut nations: ResMut<Nations>,
-         navy: Navy| {
+         patrols: SeaPatrols| {
             create_sea_distance_map(
                 nation,
                 &owned_tiles,
@@ -55,7 +55,7 @@ pub(crate) fn process_ai_civilian_orders(nation: MajorNationId, world: &mut Worl
                 &technology,
                 &diplomacy,
                 &mut nations,
-                &navy,
+                &patrols,
             )
         },
     );
@@ -64,7 +64,7 @@ pub(crate) fn process_ai_civilian_orders(nation: MajorNationId, world: &mut Worl
          map: Res<MapMgr>,
          technology: Res<TechnologyState>,
          diplomacy: Res<DiplomacyState>,
-         navy: Navy| {
+         patrols: SeaPatrols| {
             build_frog_city_distance_map(
                 nation,
                 &owned_tiles,
@@ -72,7 +72,7 @@ pub(crate) fn process_ai_civilian_orders(nation: MajorNationId, world: &mut Worl
                 &map,
                 &technology,
                 &diplomacy,
-                &navy,
+                &patrols,
             )
         },
     );
@@ -86,7 +86,7 @@ pub(crate) fn process_ai_civilian_orders(nation: MajorNationId, world: &mut Worl
          mut nations: ResMut<Nations>,
          military_units: Res<MilitaryUnits>,
          mut civilian_units: ResMut<CivilianUnits>,
-         navy: Navy| {
+         landings: Landings| {
             seek_resources(
                 nation,
                 &owned_tiles,
@@ -138,7 +138,7 @@ pub(crate) fn process_ai_civilian_orders(nation: MajorNationId, world: &mut Worl
                     &nations,
                     &military_units,
                     &mut civilian_units,
-                    &navy,
+                    &landings,
                 ),
                 Some(target) if !tile_owned_by(target, nation, &map) => {
                     nations.majors[&nation]
@@ -215,10 +215,10 @@ fn create_sea_distance_map(
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
     nations: &mut Nations,
-    navy: &Navy,
+    patrols: &SeaPatrols,
 ) -> Vec<i8> {
     let access = technology.primary_civilian_distance_terrain(nation);
-    let transport = apply_town_transport_links(nation, turn, map, diplomacy, nations, navy)
+    let transport = apply_town_transport_links(nation, turn, map, diplomacy, nations, patrols)
         .unwrap_or_else(|| vec![0; STRATEGIC_TILE_COUNT]);
     expand_distance_map(
         owned_tiles,
@@ -235,7 +235,7 @@ fn build_frog_city_distance_map(
     map: &MapMgr,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
-    navy: &Navy,
+    patrols: &SeaPatrols,
 ) -> Vec<i8> {
     let access = technology.secondary_civilian_distance_terrain(nation);
     expand_distance_map(
@@ -244,7 +244,9 @@ fn build_frog_city_distance_map(
         |tile| {
             map[tile].region.is_none()
                 && access.allows(map[tile].terrain)
-                && has_reachable_sea_outside_beginning_turn_mask(tile, turn, map, diplomacy, navy)
+                && has_reachable_sea_outside_beginning_turn_mask(
+                    tile, turn, map, diplomacy, patrols,
+                )
         },
         map,
     )
@@ -587,7 +589,7 @@ fn dispatch_builders(
     nations: &Nations,
     military_units: &MilitaryUnits,
     civilian_units: &mut CivilianUnits,
-    navy: &Navy,
+    landings: &Landings,
 ) {
     let Some(engineer) = civilian_units.iter().find_map(|(&id, unit)| {
         (unit.nation == nation.nation()
@@ -604,7 +606,7 @@ fn dispatch_builders(
         diplomacy,
         nations,
         military_units,
-        navy,
+        landings,
     ) else {
         return;
     };
@@ -638,7 +640,7 @@ fn best_fort_province(
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    landings: &Landings,
 ) -> Option<ProvinceId> {
     if nations.major(nation).economy.diplomacy_eligible {
         return None;
@@ -659,7 +661,7 @@ fn best_fort_province(
             development_pressure = expansion + average;
             if at_war {
                 development_pressure +=
-                    cross_nation_support_score(province, map, diplomacy, military_units, navy)
+                    cross_nation_support_score(province, map, diplomacy, military_units, landings)
                         * 0.8;
             }
         }

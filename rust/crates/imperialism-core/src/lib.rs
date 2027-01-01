@@ -54,6 +54,7 @@ mod recruitment;
 mod resources;
 mod rng;
 mod scenario;
+mod simulation;
 mod strategic_map;
 mod strategic_orders;
 mod tables;
@@ -160,6 +161,7 @@ pub use market::{
     TradeCommodityTable, TradeDealBookEntry, TradeMarketRow, TradeMarketState,
     TradePartnerCommodity, TradePartnerCommodityTable,
 };
+pub use military::Landings;
 pub use military::{
     ArmyMissionState, AttackMissionState, MissionData, MissionState, NavalAggression,
     NavyMissionSelection, NavyMissionState, ObjectIdAllocator, ShipSelection, TaskForceOrder,
@@ -170,16 +172,19 @@ pub use military_reports::{
     FleetAuthority, FleetReportKind, FleetReportModel, FriendlyFleetReport, GarrisonModel,
     GarrisonRow, GarrisonUpgrade, NavyRosterKind, NavyRosterRow, army_report_model,
     army_roster_model, dismiss_garrison_units, fleet_report_model, garrison_dismissals,
-    garrison_model, navy_roster_rows, rename_garrison_unit, rename_task_force_ship,
-    toggle_garrison_unit_ready, upgrade_army_roster_unit, upgrade_garrison_unit,
+    garrison_model, navy_roster_rows, rename_garrison_unit, toggle_garrison_unit_ready,
+    upgrade_army_roster_unit, upgrade_garrison_unit,
 };
 pub use nation_economy::{
     ForeignTradeBid, ForeignTradeState, GreatPowerState, MinorTradeState, MinorTradeThresholds,
 };
 pub use nations::{AutoGreatPowerState, MajorNation, MinorNation, NationCommonState, Nations};
+pub(crate) use navy::FightingShip;
 pub use navy::{
-    Admiral, AdmiralRecord, InvalidNavy, Navy, NavyChanges, NavyMut, NavyRecord, Ship, ShipRecord,
-    TaskForce, TaskForceRecord,
+    AdmiralRecord, Defeated, FightingShips, Flagship, FleetMembers, FleetRoster, InvalidNavy,
+    JoinsOrder, Leads, LedBy, LooseShips, MemberOf, NavyRecord, OrderMarker, RenameShip,
+    SeaPatrols, SeaZone, SelectToolbarClass, SetAggression, ShipRecord, TaskForceRecord,
+    ToggleShip,
 };
 pub(crate) use navy_orders::NavyRosterTarget;
 pub use navy_orders::{
@@ -214,6 +219,7 @@ pub use random_map_terrain::{
     RandomSetupPreviewError, generate_random_map, generate_random_setup_preview,
     generate_random_setup_preview_with_clock_seed,
 };
+pub use simulation::SimulationPlugin;
 
 pub use city::buildings::{
     can_afford_power_plant_upgrade, facility_expansion, order_power_plant_upgrade,
@@ -234,15 +240,13 @@ pub use mapped_flavor_text::generate_ethnic_name;
 pub use military_cleanup::do_military_cleanup;
 pub use military_phase::{do_military, nation_is_eligible_for_optional_phase};
 pub use navy_orders::execution::pending_naval_battle;
-pub use navy_orders::map_action::navy_map_action;
+pub use navy_orders::map_action::{FocusedFleet, navy_map_action};
 pub use navy_orders::naval_battle::{
     apply_navy_action, ensure_navy_battle, navy_battle, set_navy_targeting, synchronize_navy_battle,
 };
 pub use navy_orders::player::{
-    cancel_task_force, demand_task_force_for_zone, navy_province_is_valid_target,
-    navy_toolbar_class_ship_type, navy_toolbar_counts, navy_zone_is_valid_target,
-    next_navy_order_zone, select_task_force_toolbar_class, set_task_force_aggression,
-    set_task_force_ship_selected, submit_navy_order, toggle_task_force_ship, zone_for_sea_tile,
+    cancel_task_force, demand_task_force_for_zone, navy_toolbar_class_ship_type,
+    navy_toolbar_counts, next_navy_order_zone, submit_navy_order, zone_for_sea_tile,
 };
 pub use recruitment::{
     finalize_home_city_setup, grant_opening_civilians_for_nation, produce_civilian_recruits,

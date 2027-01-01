@@ -156,7 +156,7 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
                  map: Res<MapMgr>,
                  diplomacy: Res<DiplomacyState>,
                  mut nations: ResMut<Nations>,
-                 navy: Navy| {
+                 patrols: SeaPatrols| {
                     nations.city_mut(*nation).population.set_population(
                         *unskilled,
                         *skilled,
@@ -168,7 +168,7 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
                         &map,
                         &diplomacy,
                         &mut nations,
-                        &navy,
+                        &patrols,
                     );
                 },
             );
@@ -417,7 +417,7 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
              map: Res<MapMgr>,
              diplomacy: Res<DiplomacyState>,
              mut nations: ResMut<Nations>,
-             navy: Navy| {
+             patrols: SeaPatrols| {
                 apply_scenario_need_target(
                     *nation,
                     *resource,
@@ -426,7 +426,7 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
                     &map,
                     &diplomacy,
                     &mut nations,
-                    &navy,
+                    &patrols,
                 )
             },
         ),
@@ -436,14 +436,14 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
                  map: Res<MapMgr>,
                  diplomacy: Res<DiplomacyState>,
                  mut nations: ResMut<Nations>,
-                 navy: Navy| {
+                 patrols: SeaPatrols| {
                     rebuild_nation_resource_yields(
                         *nation,
                         &turn,
                         &map,
                         &diplomacy,
                         &mut nations,
-                        &navy,
+                        &patrols,
                     )
                 },
             );
@@ -473,11 +473,11 @@ fn apply_scenario_need_target(
     map: &MapMgr,
     diplomacy: &DiplomacyState,
     nations: &mut Nations,
-    navy: &Navy,
+    patrols: &SeaPatrols,
 ) {
     let current = nations.major(nation).economy.need_current_by_type[resource];
     if current < value {
-        rebuild_nation_resource_yields(nation, turn, map, diplomacy, nations, navy);
+        rebuild_nation_resource_yields(nation, turn, map, diplomacy, nations, patrols);
     }
     if matches!(resource, ResourceKind::Cotton | ResourceKind::Livestock) {
         let mapped = if resource == ResourceKind::Cotton {

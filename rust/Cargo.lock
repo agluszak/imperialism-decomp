@@ -3136,6 +3136,7 @@ dependencies = [
 name = "imperialism-core"
 version = "0.1.0"
 dependencies = [
+ "bevy_app",
  "bevy_ecs",
  "bitflags 2.13.3",
  "enum-map",

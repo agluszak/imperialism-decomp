@@ -75,7 +75,7 @@ pub(super) fn process_one_queued_war(
     nations: &mut Nations,
     military_units: &mut MilitaryUnits,
     civilian_units: &mut CivilianUnits,
-    navy: &Navy,
+    navy: &FightingShips,
     pending: &mut PendingWorkState,
 ) -> TurnContinuation {
     let Some(pair) = pending.war_transitions.first().copied() else {
@@ -176,7 +176,7 @@ pub(super) fn continue_war_reactions(
     nations: &mut Nations,
     military_units: &mut MilitaryUnits,
     civilian_units: &mut CivilianUnits,
-    navy: &Navy,
+    navy: &FightingShips,
     pending: &mut PendingWorkState,
 ) -> TurnContinuation {
     if MajorNationId::from_nation(second).is_none() {
@@ -421,7 +421,7 @@ pub(super) fn ai_handle_minor_war(
     nations: &mut Nations,
     military_units: &mut MilitaryUnits,
     civilian_units: &mut CivilianUnits,
-    navy: &Navy,
+    navy: &FightingShips,
     pending: &mut PendingWorkState,
 ) {
     let mut beatable = [false; MAJOR_NATION_COUNT];
@@ -541,7 +541,7 @@ pub(super) fn ai_handle_role_swap(
     nations: &mut Nations,
     military_units: &mut MilitaryUnits,
     civilian_units: &mut CivilianUnits,
-    navy: &Navy,
+    navy: &FightingShips,
     pending: &mut PendingWorkState,
 ) {
     let already = if swap {
@@ -682,7 +682,8 @@ pub(super) fn evaluate_join_war(
     nations: &mut Nations,
     military_units: &mut MilitaryUnits,
     civilian_units: &mut CivilianUnits,
-    navy: &Navy,
+    navy: &FightingShips,
+    landings: &Landings,
     pending: &mut PendingWorkState,
 ) -> bool {
     let Some(target_major) = MajorNationId::from_nation(target) else {
@@ -697,6 +698,7 @@ pub(super) fn evaluate_join_war(
         nations,
         military_units,
         navy,
+        landings,
     ) {
         return false;
     }

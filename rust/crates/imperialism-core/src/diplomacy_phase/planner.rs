@@ -21,7 +21,7 @@ pub(super) fn set_ai_diplomacy_policies(
     nations: &mut Nations,
     military_units: &mut MilitaryUnits,
     civilian_units: &mut CivilianUnits,
-    navy: &Navy,
+    navy: &FightingShips,
     pending: &mut PendingWorkState,
 ) {
     if turn.economic_turn == 2 {
@@ -194,7 +194,7 @@ pub(super) fn do_propose_treaties(
     nations: &mut Nations,
     military_units: &mut MilitaryUnits,
     civilian_units: &mut CivilianUnits,
-    navy_state: &Navy,
+    navy_state: &FightingShips,
     pending: &mut PendingWorkState,
 ) {
     for minor in MinorNationId::all().map(MinorNationId::nation) {
@@ -515,7 +515,7 @@ pub(super) fn do_select_enemy(
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
     pending: &mut PendingWorkState,
 ) {
     for target in majors() {

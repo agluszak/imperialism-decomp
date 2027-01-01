@@ -340,7 +340,7 @@ fn on_exit_scenario_setup(
 mod tests {
     use super::super::satellite_preview::{OWNER_MAP_HEIGHT, OWNER_MAP_WIDTH};
     use super::*;
-    use imperialism_core::{GameSnapshot, TurnState};
+    use imperialism_core::TurnState;
     fn scenario_app() -> anyhow::Result<App> {
         let mut app = crate::ui::test_support::retail_app(AppState::ScenarioSetup)?;
         let names = app
@@ -581,8 +581,8 @@ mod tests {
             app.world_mut().trigger(Activate { entity });
         }
         app.world_mut().flush();
-        let game = GameSnapshot::capture(app.world());
-        assert_eq!(game.map.tiles.as_ptr(), tile_storage);
+        let map = app.world().resource::<imperialism_core::MapMgr>();
+        assert_eq!(map.tiles.as_ptr(), tile_storage);
         app.update();
         assert_ne!(
             *app.world().resource::<State<AppState>>().get(),

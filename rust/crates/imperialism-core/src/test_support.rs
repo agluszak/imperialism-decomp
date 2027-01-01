@@ -5,6 +5,7 @@
 //! full struct literals.
 
 use crate::*;
+use bevy_ecs::prelude::{Entity, World};
 use indexmap::IndexMap;
 use std::sync::LazyLock;
 
@@ -71,6 +72,23 @@ pub(crate) fn random_game_names() -> RandomGameNames {
         zone_headline_templates: (0..24).map(|status| format!("S{status} [1]")).collect(),
         fallback_ocean_names: (0..37).map(|index| format!("Ocean{index}")).collect(),
     }
+}
+
+/// The ship or task force that a saved game calls by this number.
+pub(crate) fn ship(id: ShipId, world: &World) -> Entity {
+    let roster = world.resource::<FleetRoster>();
+    roster.ship(id).expect("the game has the ship")
+}
+
+pub(crate) fn force(id: TaskForceId, world: &World) -> Entity {
+    let roster = world.resource::<FleetRoster>();
+    roster.task_force(id).expect("the game has the force")
+}
+
+pub(crate) fn add_ship(game: &mut GameSnapshot, ship: ShipRecord) -> ShipId {
+    let id = game.object_ids.ship();
+    game.navy.insert_ship(id, ship);
+    id
 }
 
 /// A minimal city with a small three-band population and no stock.

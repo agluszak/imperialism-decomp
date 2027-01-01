@@ -7,6 +7,7 @@
 use crate::combat_moves::{
     do_combat_moves, enter_land_battle, resume_combat_moves, take_land_battle_continuation,
 };
+use crate::components::{Experience, Owner, Strength};
 use crate::diplomacy_phase::scores::{
     army_ratio_with_secondary, navy_ratio_with_secondary, peace_threat,
 };
@@ -15,11 +16,12 @@ use crate::navy_orders::player::coastal_tile_score;
 use crate::navy_orders::zone_hop_distances_from;
 use crate::tactical_battle::{army_battle_differential_snapshot, start_army_battle};
 use crate::{
-    ArmyAction, ArmyActionRejection, CombatMovesContinuation, DiplomacyState, GameSnapshot,
-    MajorNationId, MapMgr, MilitaryUnitId, MilitaryUnits, Missions, Nations, Navy, Ocean, RngState,
-    TacticalHex, TaskForceId, TechnologyState, TradeMarketState, TurnState,
+    ArmyAction, ArmyActionRejection, CombatMovesContinuation, DiplomacyState, FightingShips,
+    FleetMembers, FleetRoster, GameSnapshot, JoinsOrder, MajorNationId, MapMgr, MilitaryUnitId,
+    MilitaryUnits, Missions, Nations, Ocean, OceanZoneId, ProvinceId, RngState, SeaZone, ShipId,
+    ShipType, TacticalHex, TaskForceId, TechnologyState, TradeMarketState, TurnState,
 };
-use bevy_ecs::prelude::{Res, ResMut};
+use bevy_ecs::prelude::{Query, Res, ResMut};
 use serde::{Deserialize, Serialize};
 
 pub use crate::random_map::{
@@ -50,7 +52,7 @@ pub fn diplomacy_ally_scores(
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
              military_units: Res<MilitaryUnits>,
-             navy: Navy| {
+             navy: FightingShips| {
                 army_ratio_with_secondary(
                     nation,
                     target.nation(),
@@ -70,7 +72,7 @@ pub fn diplomacy_ally_scores(
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
              military_units: Res<MilitaryUnits>,
-             navy: Navy| {
+             navy: FightingShips| {
                 navy_ratio_with_secondary(
                     nation,
                     target.nation(),
@@ -90,7 +92,7 @@ pub fn diplomacy_ally_scores(
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
              military_units: Res<MilitaryUnits>,
-             navy: Navy| {
+             navy: FightingShips| {
                 peace_threat(
                     nation,
                     target,
@@ -217,15 +219,53 @@ pub struct NavyTacticalInitSnapshot {
     pub side1_tiles: Vec<i32>,
 }
 
+/// Where the force can go with the ships that join its next order.
+fn sailing_range(state: &GameSnapshot, force: TaskForceId) -> (OceanZoneId, Option<i32>) {
+    state.read(
+        |roster: Res<FleetRoster>,
+         forces: Query<(&SeaZone, &FleetMembers)>,
+         ships: Query<(&ShipType, &JoinsOrder)>| {
+            let force = roster.task_force(force).expect("the force exists");
+            let (zone, members) = forces.get(force).expect("the force has ships");
+            (
+                zone.0,
+                crate::navy_orders::slowest_selected_speed(members, &ships),
+            )
+        },
+    )
+}
+
+pub fn navy_zone_is_valid_target(
+    state: &GameSnapshot,
+    force: TaskForceId,
+    zone: OceanZoneId,
+) -> bool {
+    let (from, range) = sailing_range(state, force);
+    crate::navy_orders::player::navy_zone_is_valid_target(from, range, zone, &state.ocean)
+}
+
+pub fn navy_province_is_valid_target(
+    state: &GameSnapshot,
+    force: TaskForceId,
+    province: ProvinceId,
+) -> bool {
+    let (_, range) = sailing_range(state, force);
+    crate::navy_orders::player::navy_province_is_valid_target(range, province, &state.map)
+}
+
 pub fn navy_tactical_init_snapshot(
     state: &mut GameSnapshot,
     our: TaskForceId,
     enemy: TaskForceId,
 ) -> NavyTacticalInitSnapshot {
     state.access(
-        |turn: Res<TurnState>, mut rng: ResMut<RngState>, navy: Navy| {
+        |turn: Res<TurnState>,
+         mut rng: ResMut<RngState>,
+         roster: Res<FleetRoster>,
+         forces: Query<(&Owner, Option<&FleetMembers>)>,
+         ships: Query<(&ShipId, &ShipType, &Strength, &Experience)>| {
             crate::navy_orders::naval_battle::navy_tactical_init_snapshot(
-                our, enemy, &turn, &mut rng, &navy,
+                our, enemy, &turn, &mut rng, &roster, &forces, &ships,
             )
         },
     )
@@ -240,7 +280,8 @@ pub fn reassess_control_sea_missions(state: &mut GameSnapshot) {
          diplomacy: Res<DiplomacyState>,
          nations: Res<Nations>,
          military_units: Res<MilitaryUnits>,
-         navy: Navy,
+         navy: FightingShips,
+         roster: Res<FleetRoster>,
          mut missions: ResMut<Missions>| {
             crate::military_cleanup::reassess_control_sea_missions(
                 &turn,
@@ -251,6 +292,7 @@ pub fn reassess_control_sea_missions(state: &mut GameSnapshot) {
                 &nations,
                 &military_units,
                 &navy,
+                &roster,
                 &mut missions,
             )
         },
@@ -293,7 +335,7 @@ pub fn recompute_nation_order_priority_metrics(state: &GameSnapshot) -> NationOr
          diplomacy: Res<DiplomacyState>,
          nations: Res<Nations>,
          military_units: Res<MilitaryUnits>,
-         navy: Navy,
+         navy: FightingShips,
          missions: Res<Missions>| {
             crate::military_cleanup::recompute_nation_order_priority_metrics(
                 &map,
@@ -328,7 +370,8 @@ pub fn plan_ai_military_development(
          technology: Res<TechnologyState>,
          mut nations: ResMut<Nations>,
          military_units: Res<MilitaryUnits>,
-         navy: Navy,
+         navy: FightingShips,
+         roster: Res<FleetRoster>,
          missions: Res<Missions>| {
             crate::military_cleanup::plan_ai_military_development(
                 nation,
@@ -338,6 +381,7 @@ pub fn plan_ai_military_development(
                 &mut nations,
                 &military_units,
                 &navy,
+                &roster,
                 &missions,
             )
         },

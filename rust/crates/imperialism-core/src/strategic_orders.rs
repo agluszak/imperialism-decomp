@@ -15,7 +15,7 @@ use crate::navy_orders::player::{cancel_task_force, drop_task_force_ships, free_
 use crate::order_cycle::{cycle_strategic_selection, release_navy_focus};
 use crate::strategic_map::resolve_strategic_click;
 use crate::*;
-use bevy_ecs::prelude::{Res, ResMut, World};
+use bevy_ecs::prelude::*;
 
 /// Leaving a fleet for another target releases its temporary force.
 fn change_strategic_selection(
@@ -100,7 +100,7 @@ pub fn select_civilian_on_tile(
 /// where a ship with orders is. Also returns that order's marker.
 pub fn select_roster_ship(
     selection: StrategicSelection,
-    ship: ShipId,
+    ship: Entity,
     world: &mut World,
 ) -> Result<(StrategicSelection, Option<TileId>), OrderRefused> {
     let (next, marker) =
@@ -244,10 +244,10 @@ pub fn recall_civilian(
 /// Cancel a fleet's orders and select the zone it was in.
 pub fn recall_fleet(
     selection: StrategicSelection,
-    force: TaskForceId,
+    force: Entity,
     world: &mut World,
 ) -> StrategicSelection {
-    let zone = world.access(|navy: Navy| NavyFocus::Force(force).zone(&navy));
+    let zone = world.get::<SeaZone>(force).map(|zone| zone.0);
     cancel_task_force(force, world);
     change_strategic_selection(
         selection,
@@ -278,12 +278,14 @@ pub fn wake_civilians(selection: StrategicSelection, world: &mut World) -> Optio
 
 /// Cancel every fleet. A selected one leaves its zone selected.
 pub fn free_player_ships(selection: StrategicSelection, world: &mut World) -> StrategicSelection {
-    let next = world.access(|navy: Navy| match selection.navy() {
-        Some(focus @ NavyFocus::Force(_)) => {
-            StrategicSelection::Navy(focus.zone(&navy).map(NavyFocus::Zone))
-        }
-        _ => selection,
-    });
+    let next = world.access(
+        |zones: Query<&SeaZone, With<TaskForceId>>| match selection.navy() {
+            Some(focus @ NavyFocus::Force(_)) => {
+                StrategicSelection::Navy(focus.zone(&zones).map(NavyFocus::Zone))
+            }
+            _ => selection,
+        },
+    );
     free_ships_of(world.resource::<TurnState>().active_nation, world);
     next
 }
@@ -310,79 +312,61 @@ mod tests {
             None,
         );
         let tile = TileId::new(1);
-        let miner = game.unit_ids.next_civilian();
-        game.run(|world| {
-            insert_civilian_unit(
-                miner,
-                CivilianUnitState::idle(
-                    nation,
-                    CivilianUnitKind::Miner,
-                    CivilianLocation::OnMap(tile),
-                ),
-                world,
-            )
-        });
-        let (selection, _) =
-            game.run(|world| cycle_strategic_selection(StrategicSelection::None, world));
+        let world = &mut game.start();
+        let miner = world.resource_mut::<UnitIdAllocator>().next_civilian();
+        insert_civilian_unit(
+            miner,
+            CivilianUnitState::idle(
+                nation,
+                CivilianUnitKind::Miner,
+                CivilianLocation::OnMap(tile),
+            ),
+            world,
+        );
+        let (selection, _) = cycle_strategic_selection(StrategicSelection::None, world);
         assert_eq!(selection, Civilian(Some(miner)));
-        let (selection, _) = game
-            .run(|world| finish_civilian(selection, CivilianIdleOrderMode::Done, world))
-            .unwrap();
+        let (selection, _) =
+            finish_civilian(selection, CivilianIdleOrderMode::Done, world).unwrap();
         assert_eq!(selection, Army(province));
 
-        let zone = OceanZoneId::new(game.ocean.zones.len() as u16);
-        game.ocean.zones.push(ZoneKind::Zone(Zone::default()));
-        let ship = game.run(|world| {
-            insert_ship(
-                ShipRecord {
-                    ship_type: ShipType::Frigate,
-                    location: zone,
-                    aggression: NavalAggression::Balanced,
-                    nation,
-                    name: String::new(),
-                    strength: 900,
-                    experience: 0,
-                    selection: ShipSelection::Available,
-                },
-                world,
-            )
-        });
+        let mut ocean = world.resource_mut::<Ocean>();
+        let zone = OceanZoneId::new(ocean.zones.len() as u16);
+        ocean.zones.push(ZoneKind::Zone(Zone::default()));
+        let ship = insert_ship(
+            ShipRecord {
+                ship_type: ShipType::Frigate,
+                location: zone,
+                aggression: NavalAggression::Balanced,
+                nation,
+                name: String::new(),
+                strength: 900,
+                experience: 0,
+                selection: ShipSelection::Available,
+            },
+            world,
+        );
         // The roster assembles a temporary fleet. Leaving it frees the ship.
-        let (fleet, marker) = game
-            .run(|world| select_roster_ship(selection, ship, world))
-            .unwrap();
+        let (fleet, marker) = select_roster_ship(selection, ship, world).unwrap();
         let force = fleet.navy_force().expect("a temporary fleet");
         assert_eq!(marker, None);
-        assert_eq!(
-            game.run(|world| select_army(fleet, province, world)),
-            Army(province)
-        );
-        assert!(!game.navy.task_forces().any(|(id, _)| id == force));
+        assert_eq!(select_army(fleet, province, world), Army(province));
+        assert!(world.get_entity(force).is_err());
 
-        let (fleet, _) = game
-            .run(|world| select_roster_ship(Army(province), ship, world))
-            .unwrap();
+        let (fleet, _) = select_roster_ship(Army(province), ship, world).unwrap();
         assert_eq!(
-            game.run(|world| free_player_ships(fleet, world)),
+            free_player_ships(fleet, world),
             Navy(Some(NavyFocus::Zone(zone)))
         );
-        assert_eq!(game.navy.task_forces().len(), 0);
+        assert_eq!(world.resource::<FleetRoster>().task_forces().count(), 0);
 
         // Waking units moves on only when nothing is selected.
-        assert_eq!(
-            game.run(|world| wake_civilians(Army(province), world)),
-            None
-        );
-        let (selection, _) = game
-            .run(|world| wake_civilians(StrategicSelection::None, world))
-            .unwrap();
+        assert_eq!(wake_civilians(Army(province), world), None);
+        let (selection, _) = wake_civilians(StrategicSelection::None, world).unwrap();
         assert_eq!(selection, Civilian(Some(miner)));
-        let (selection, _) = game
-            .run(|world| disband_civilian(selection, miner, world))
-            .unwrap();
+        let (selection, _) = disband_civilian(selection, miner, world).unwrap();
         assert_eq!(selection, Army(province));
         assert_eq!(
-            game.run(|world| finish_civilian(selection, CivilianIdleOrderMode::Done, world)),
+            finish_civilian(selection, CivilianIdleOrderMode::Done, world),
             Err(OrderRefused)
         );
     }

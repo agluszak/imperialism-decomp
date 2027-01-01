@@ -2,12 +2,14 @@
 //!
 //! Every ship, admiral and task force is an entity. A ship sails in at most one
 //! force, which lists its ships in retail's toolbar order, and an admiral
-//! commands at most one ship. [`Navy`] reads the fleet and [`NavyMut`] changes
-//! its facts. The functions here change who belongs where, and keep every
-//! flagship a member of its force.
+//! commands at most one ship. Rules query the components they use. The functions
+//! here change who belongs where, and keep every flagship a member of its force.
 
+mod commands;
 mod record;
 
+pub(crate) use commands::observe as observe_commands;
+pub use commands::{RenameShip, SelectToolbarClass, SetAggression, ToggleShip};
 pub use record::{AdmiralRecord, InvalidNavy, NavyRecord, ShipRecord, TaskForceRecord};
 
 use crate::components::{Experience, Owner, Strength, UnitName};
@@ -17,7 +19,6 @@ use crate::{
     TaskForceId, TaskForceOrder, TaskForceTarget, TileId, WorldAccess,
 };
 use bevy_ecs::prelude::*;
-use bevy_ecs::query::QueryData;
 use bevy_ecs::system::SystemParam;
 use indexmap::IndexMap;
 
@@ -29,6 +30,12 @@ pub struct SeaZone(pub OceanZoneId);
 #[derive(Component)]
 #[relationship(relationship_target = FleetMembers)]
 pub struct MemberOf(Entity);
+
+impl MemberOf {
+    pub fn get(&self) -> Entity {
+        self.0
+    }
+}
 
 /// The ships of a task force in toolbar order. A force without ships has none.
 #[derive(Component)]
@@ -51,7 +58,7 @@ pub struct LedBy(Vec<Entity>);
 
 /// The ship that leads a task force. Battle damage does not replace it.
 #[derive(Clone, Copy, Component, Debug, Eq, PartialEq)]
-pub struct Flagship(Option<Entity>);
+pub struct Flagship(pub(crate) Option<Entity>);
 
 /// Whether a task force lost a battle this turn.
 #[derive(Clone, Copy, Component, Debug, Eq, PartialEq)]
@@ -61,6 +68,57 @@ pub struct Defeated(pub bool);
 #[derive(Clone, Copy, Component, Debug, Eq, PartialEq)]
 pub struct OrderMarker(pub Option<TileId>);
 
+/// What a ship counts for in a fight, and where.
+pub(crate) type FightingShip<'a> = (
+    &'a Owner,
+    &'a SeaZone,
+    &'a ShipType,
+    &'a Strength,
+    &'a Experience,
+);
+
+/// Rules that add up whole fleets use this query. A sum does not depend on order.
+pub type FightingShips<'w, 's> = Query<'w, 's, FightingShip<'static>>;
+
+/// Ships that sail in no force.
+pub type LooseShips<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static Owner,
+        &'static SeaZone,
+        &'static ShipSelection,
+    ),
+    (With<ShipId>, Without<MemberOf>),
+>;
+
+/// The fleets that keep a sea open for their own side and closed for others.
+#[derive(SystemParam)]
+pub struct SeaPatrols<'w, 's> {
+    ships: Query<'w, 's, (&'static Owner, &'static SeaZone, &'static MemberOf)>,
+    forces: Query<'w, 's, (&'static TaskForceOrder, &'static Defeated)>,
+}
+
+impl SeaPatrols<'_, '_> {
+    /// Bit mask of the nations with an undefeated patrol in the zone.
+    pub(crate) fn nations_in(&self, zone: OceanZoneId) -> u32 {
+        self.ships
+            .iter()
+            .filter(|(_, location, member)| {
+                location.0 == zone
+                    && self
+                        .forces
+                        .get(member.get())
+                        .is_ok_and(|(order, defeated)| {
+                            !defeated.0
+                                && matches!(order, TaskForceOrder::Patrol | TaskForceOrder::Transit)
+                        })
+            })
+            .fold(0, |nations, (owner, ..)| nations | 1 << owner.0.get())
+    }
+}
+
 /// Every ship, admiral and task force in the order it was created.
 #[derive(Default, Resource)]
 pub struct FleetRoster {
@@ -69,262 +127,36 @@ pub struct FleetRoster {
     task_forces: IndexMap<TaskForceId, Entity>,
 }
 
-#[derive(QueryData)]
-#[query_data(mutable)]
-pub struct ShipParts {
-    id: &'static ShipId,
-    pub(crate) ship_type: &'static ShipType,
-    owner: &'static Owner,
-    pub(crate) name: &'static mut UnitName,
-    pub(crate) zone: &'static mut SeaZone,
-    member_of: Option<&'static MemberOf>,
-    led_by: Option<&'static LedBy>,
-    pub(crate) joins_order: &'static mut JoinsOrder,
-    pub(crate) aggression: &'static mut NavalAggression,
-    pub(crate) strength: &'static mut Strength,
-    pub(crate) experience: &'static mut Experience,
-    pub(crate) selection: &'static mut ShipSelection,
-}
-
-#[derive(QueryData)]
-#[query_data(mutable)]
-pub struct AdmiralParts {
-    id: &'static AdmiralId,
-    owner: &'static Owner,
-    name: &'static UnitName,
-    leads: Option<&'static Leads>,
-    pub(crate) experience: &'static mut Experience,
-}
-
-#[derive(QueryData)]
-#[query_data(mutable)]
-pub struct TaskForceParts {
-    id: &'static TaskForceId,
-    owner: &'static Owner,
-    zone: &'static SeaZone,
-    members: Option<&'static FleetMembers>,
-    flagship: &'static mut Flagship,
-    pub(crate) aggression: &'static mut NavalAggression,
-    pub(crate) order: &'static mut TaskForceOrder,
-    pub(crate) target: &'static mut TaskForceTarget,
-    pub(crate) defeated: &'static mut Defeated,
-    pub(crate) order_marker: &'static mut OrderMarker,
-}
-
-/// What the rules read about one ship.
-#[derive(Clone, Copy, Debug)]
-pub struct Ship<'a> {
-    pub id: ShipId,
-    pub ship_type: ShipType,
-    pub location: OceanZoneId,
-    pub aggression: NavalAggression,
-    pub nation: NationId,
-    pub name: &'a str,
-    pub strength: i16,
-    pub experience: i16,
-    pub selection: ShipSelection,
-}
-
-/// What the rules read about one admiral.
-#[derive(Clone, Copy, Debug)]
-pub struct Admiral<'a> {
-    pub id: AdmiralId,
-    pub nation: NationId,
-    pub name: &'a str,
-    pub experience: i16,
-    pub ship: Option<ShipId>,
-}
-
-/// What the rules read about one task force.
-#[derive(Clone, Copy)]
-pub struct TaskForce<'a> {
-    pub id: TaskForceId,
-    pub aggression: NavalAggression,
-    pub order: TaskForceOrder,
-    pub target: TaskForceTarget,
-    pub location: OceanZoneId,
-    pub nation: NationId,
-    pub defeated: bool,
-    pub order_marker: Option<TileId>,
-    pub flagship: Option<ShipId>,
-    entity: Entity,
-    members: &'a [Entity],
-    navy: &'a Navy<'a, 'a>,
-}
-
-impl<'a> TaskForce<'a> {
-    /// Whether this ship joins the next order, or `None` if it left the force.
-    pub fn ship_selected(&self, ship: ShipId) -> Option<bool> {
-        self.ships()
-            .find_map(|(id, selected)| (id == ship).then_some(selected))
+impl FleetRoster {
+    /// Missions still name ships and forces by identifier.
+    /// The ship that saves and captures call by this number.
+    pub fn ship(&self, id: ShipId) -> Option<Entity> {
+        self.ships.get(&id).copied()
     }
 
-    pub fn ships(&self) -> impl ExactSizeIterator<Item = (ShipId, bool)> + use<'a> {
-        let navy = self.navy;
-        self.members.iter().map(|&ship| {
-            let ship = navy.ships.get(ship).expect("a member is a ship");
-            (*ship.id, ship.joins_order.0)
-        })
+    pub fn task_force(&self, id: TaskForceId) -> Option<Entity> {
+        self.task_forces.get(&id).copied()
     }
 
-    pub(crate) fn ship_ids(&self) -> impl ExactSizeIterator<Item = ShipId> + use<'a> {
-        self.ships().map(|(ship, _)| ship)
+    pub(crate) fn task_force_ids(&self) -> impl Iterator<Item = TaskForceId> + '_ {
+        self.task_forces.keys().copied()
     }
 
-    pub(crate) fn selected_ships(&self) -> impl Iterator<Item = ShipId> + use<'a> {
-        self.ships()
-            .filter_map(|(ship, selected)| selected.then_some(ship))
+    pub(crate) fn ships_by_id(&self) -> impl Iterator<Item = (ShipId, Entity)> + '_ {
+        self.ships.iter().map(|(&id, &ship)| (id, ship))
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
-        self.members.is_empty()
-    }
-}
-
-/// Ships share some components with admirals and task forces.
-type OnlyShips = (Without<AdmiralId>, Without<TaskForceId>);
-
-/// Reads the fleet.
-#[derive(SystemParam)]
-pub struct Navy<'w, 's> {
-    roster: Res<'w, FleetRoster>,
-    ships: Query<'w, 's, ShipPartsReadOnly, OnlyShips>,
-    admirals: Query<'w, 's, AdmiralPartsReadOnly>,
-    task_forces: Query<'w, 's, TaskForcePartsReadOnly>,
-}
-
-impl Navy<'_, '_> {
-    /// Ships are listed in creation order. Retail visits the newest first.
-    pub fn ships(&self) -> impl DoubleEndedIterator<Item = (ShipId, Ship<'_>)> + ExactSizeIterator {
-        self.roster
-            .ships
-            .iter()
-            .map(|(&id, &entity)| (id, self.ship_at(entity)))
+    /// Ships in creation order. Retail visits the newest first.
+    pub fn ships(&self) -> impl DoubleEndedIterator<Item = Entity> + '_ {
+        self.ships.values().copied()
     }
 
-    fn ship_at(&self, entity: Entity) -> Ship<'_> {
-        let ship = self.ships.get(entity).expect("the roster lists ships");
-        Ship {
-            id: *ship.id,
-            ship_type: *ship.ship_type,
-            location: ship.zone.0,
-            aggression: *ship.aggression,
-            nation: ship.owner.0,
-            name: &ship.name.0,
-            strength: ship.strength.0,
-            experience: ship.experience.0,
-            selection: *ship.selection,
-        }
+    pub fn admirals(&self) -> impl DoubleEndedIterator<Item = Entity> + '_ {
+        self.admirals.values().copied()
     }
 
-    pub fn find_ship(&self, id: ShipId) -> Option<Ship<'_>> {
-        let entity = *self.roster.ships.get(&id)?;
-        Some(self.ship_at(entity))
-    }
-
-    /// A ship known to exist.
-    pub fn ship(&self, id: ShipId) -> Ship<'_> {
-        self.find_ship(id).expect("the ship exists")
-    }
-
-    pub fn admirals(
-        &self,
-    ) -> impl DoubleEndedIterator<Item = (AdmiralId, Admiral<'_>)> + ExactSizeIterator {
-        self.roster
-            .admirals
-            .iter()
-            .map(|(&id, &entity)| (id, self.admiral_at(entity)))
-    }
-
-    fn admiral_at(&self, entity: Entity) -> Admiral<'_> {
-        let admiral = self
-            .admirals
-            .get(entity)
-            .expect("the roster lists admirals");
-        Admiral {
-            id: *admiral.id,
-            nation: admiral.owner.0,
-            name: &admiral.name.0,
-            experience: admiral.experience.0,
-            ship: admiral.leads.map(|ship| self.ship_at(ship.0).id),
-        }
-    }
-
-    pub(crate) fn admiral_assigned_to(&self, ship: ShipId) -> Option<Admiral<'_>> {
-        let ship = self.ships.get(*self.roster.ships.get(&ship)?).ok()?;
-        let leader = *ship.led_by?.0.first()?;
-        Some(self.admiral_at(leader))
-    }
-
-    pub fn task_forces(
-        &self,
-    ) -> impl DoubleEndedIterator<Item = (TaskForceId, TaskForce<'_>)> + ExactSizeIterator {
-        self.roster
-            .task_forces
-            .iter()
-            .map(|(&id, &entity)| (id, self.task_force_at(entity)))
-    }
-
-    fn task_force_at(&self, entity: Entity) -> TaskForce<'_> {
-        let force = self
-            .task_forces
-            .get(entity)
-            .expect("the roster lists task forces");
-        TaskForce {
-            id: *force.id,
-            aggression: *force.aggression,
-            order: *force.order,
-            target: *force.target,
-            location: force.zone.0,
-            nation: force.owner.0,
-            defeated: force.defeated.0,
-            order_marker: force.order_marker.0,
-            flagship: force.flagship.0.map(|ship| self.ship_at(ship).id),
-            entity,
-            members: force.members.map_or(&[], |members| &members.0),
-            navy: self,
-        }
-    }
-
-    /// The forces that exist now, for passes that can release them as they go.
-    pub(crate) fn task_force_ids(&self) -> Vec<TaskForceId> {
-        self.roster.task_forces.keys().copied().collect()
-    }
-
-    pub fn find_task_force(&self, id: TaskForceId) -> Option<TaskForce<'_>> {
-        let entity = *self.roster.task_forces.get(&id)?;
-        Some(self.task_force_at(entity))
-    }
-
-    /// A task force known to exist.
-    pub fn task_force(&self, id: TaskForceId) -> TaskForce<'_> {
-        self.find_task_force(id).expect("the task force exists")
-    }
-
-    pub(crate) fn task_force_of_ship(&self, ship: ShipId) -> Option<TaskForceId> {
-        let ship = self.ships.get(*self.roster.ships.get(&ship)?).ok()?;
-        let force = self.task_forces.get(ship.member_of?.0).ok()?;
-        Some(*force.id)
-    }
-
-    pub(crate) fn ship_rank(&self, id: ShipId) -> impl Ord + use<> {
-        let ship = self.ship(id);
-        finest(
-            self.admiral_assigned_to(id)
-                .map(|admiral| admiral.experience),
-            ship.ship_type,
-            ship.experience,
-            ship.strength,
-        )
-    }
-
-    fn flagship_rank(&self, id: ShipId) -> impl Ord + use<> {
-        // Keep the creation-order tie break independent of toolbar ordering.
-        (self.ship_rank(id), id)
-    }
-
-    fn toolbar_class(&self, id: ShipId) -> impl Ord + use<> {
-        NAVY_DESCRIPTORS[self.ship(id).ship_type].toolbar_class
+    pub fn task_forces(&self) -> impl DoubleEndedIterator<Item = Entity> + '_ {
+        self.task_forces.values().copied()
     }
 }
 
@@ -344,173 +176,100 @@ fn finest(
     )
 }
 
-/// Changes facts about existing ships and task forces.
+/// Ranks ships for command of a force and for an admiral's next posting.
 #[derive(SystemParam)]
-pub struct NavyMut<'w, 's> {
-    roster: Res<'w, FleetRoster>,
-    ships: Query<'w, 's, ShipParts, OnlyShips>,
-    admirals: Query<'w, 's, AdmiralParts>,
-    task_forces: Query<'w, 's, TaskForceParts>,
+pub struct Finest<'w, 's> {
+    ships: Query<
+        'w,
+        's,
+        (
+            &'static ShipId,
+            &'static ShipType,
+            &'static Experience,
+            &'static Strength,
+            Option<&'static LedBy>,
+        ),
+    >,
+    admirals: Query<'w, 's, &'static Experience, With<AdmiralId>>,
 }
 
-impl<'s> NavyMut<'_, 's> {
-    pub fn as_readonly(&self) -> Navy<'_, 's> {
-        Navy {
-            roster: Res::clone(&self.roster),
-            ships: self.ships.as_readonly(),
-            admirals: self.admirals.as_readonly(),
-            task_forces: self.task_forces.as_readonly(),
-        }
+impl Finest<'_, '_> {
+    pub(crate) fn rank(&self, ship: Entity) -> impl Ord + use<> {
+        let (_, &ship_type, experience, strength, led_by) =
+            self.ships.get(ship).expect("the link leads to a ship");
+        let admiral = led_by
+            .and_then(|admirals| admirals.iter().next())
+            .and_then(|admiral| self.admirals.get(admiral).ok());
+        finest(
+            admiral.map(|experience| experience.0),
+            ship_type,
+            experience.0,
+            strength.0,
+        )
     }
 
-    pub(crate) fn find_ship_mut(&mut self, id: ShipId) -> Option<ShipPartsItem<'_, 's>> {
-        self.ships.get_mut(*self.roster.ships.get(&id)?).ok()
-    }
-
-    pub(crate) fn ship_mut(&mut self, id: ShipId) -> ShipPartsItem<'_, 's> {
-        self.find_ship_mut(id).expect("the ship exists")
-    }
-
-    pub(crate) fn find_task_force_mut(
-        &mut self,
-        id: TaskForceId,
-    ) -> Option<TaskForcePartsItem<'_, 's>> {
-        self.task_forces
-            .get_mut(*self.roster.task_forces.get(&id)?)
-            .ok()
-    }
-
-    pub(crate) fn task_force_mut(&mut self, id: TaskForceId) -> TaskForcePartsItem<'_, 's> {
-        self.find_task_force_mut(id).expect("the task force exists")
-    }
-
-    /// Choose which ships of a force join its next order.
-    pub(crate) fn select_ships(
-        &mut self,
-        id: TaskForceId,
-        mut select: impl FnMut(Ship<'_>) -> bool,
-    ) {
-        for ship in self.members(id) {
-            let selected = select(self.as_readonly().ship(ship));
-            self.ship_mut(ship).joins_order.0 = selected;
-        }
-    }
-
-    /// Change whether one ship joins the next order. Selecting a reserved ship
-    /// frees it. Returns `None` if the ship left the force.
-    pub(crate) fn update_ship_selection(
-        &mut self,
-        id: TaskForceId,
-        ship: ShipId,
-        update: impl FnOnce(bool) -> bool,
-    ) -> Option<bool> {
-        let selected = update(
-            self.as_readonly()
-                .find_task_force(id)?
-                .ship_selected(ship)?,
-        );
-        let mut ship = self.ship_mut(ship);
-        ship.joins_order.0 = selected;
-        if selected {
-            *ship.selection = ShipSelection::Available;
-        }
-        Some(selected)
-    }
-
-    /// Mark every force ready to fight again.
-    pub(crate) fn clear_defeats(&mut self) {
-        for mut force in &mut self.task_forces {
-            force.defeated.0 = false;
-        }
-    }
-
-    pub(crate) fn elect_flagship(&mut self, id: TaskForceId) {
-        let navy = self.as_readonly();
-        let Some(force) = navy.find_task_force(id) else {
-            return;
-        };
-        let flagship = force
-            .ship_ids()
-            .max_by_key(|&ship| navy.flagship_rank(ship))
-            .map(|ship| self.roster.ships[&ship]);
-        self.task_force_mut(id).flagship.0 = flagship;
-    }
-
-    /// The flagship's admiral takes the full award. The ships share theirs.
-    pub(crate) fn award_experience(&mut self, id: TaskForceId, points: i32) {
-        let members = self.members(id);
-        if members.is_empty() {
-            return;
-        }
-        let navy = self.as_readonly();
-        let leader = navy
-            .task_force(id)
-            .flagship
-            .and_then(|flagship| navy.admiral_assigned_to(flagship))
-            .map(|admiral| self.roster.admirals[&admiral.id]);
-        if let Some(leader) = leader
-            && let Ok(mut admiral) = self.admirals.get_mut(leader)
-        {
-            admiral.experience.0 = admiral.experience.0.wrapping_add(points as i16).min(499);
-        }
-        let gain = (points * 3 / members.len() as i32) as i16;
-        for ship in members {
-            let mut ship = self.ship_mut(ship);
-            ship.experience.0 = ship.experience.0.wrapping_add(gain).min(499);
-        }
-    }
-
-    fn members(&self, id: TaskForceId) -> Vec<ShipId> {
-        self.as_readonly().task_force(id).ship_ids().collect()
+    /// Keep the creation-order tie break independent of toolbar ordering.
+    fn flagship_rank(&self, ship: Entity) -> impl Ord + use<> {
+        let id = *self.ships.get(ship).expect("the link leads to a ship").0;
+        (self.rank(ship), id)
     }
 }
 
-/// Tells a view whether the fleet changed since the view last looked.
-#[derive(SystemParam)]
-pub struct NavyChanges<'w, 's> {
-    roster: Option<Res<'w, FleetRoster>>,
-    ships: Query<'w, 's, (), (With<ShipId>, ShipChanged)>,
-    admirals: Query<'w, 's, (), (With<AdmiralId>, AdmiralChanged)>,
-    task_forces: Query<'w, 's, (), (With<TaskForceId>, TaskForceChanged)>,
+pub(crate) fn elect_flagship(
+    In(force): In<Entity>,
+    finest: Finest,
+    mut forces: Query<(Option<&FleetMembers>, &mut Flagship)>,
+) {
+    let Ok((members, mut flagship)) = forces.get_mut(force) else {
+        return;
+    };
+    let elected = members
+        .into_iter()
+        .flat_map(FleetMembers::iter)
+        .max_by_key(|&ship| finest.flagship_rank(ship));
+    flagship.set_if_neq(Flagship(elected));
 }
 
-type ShipChanged = Or<(
-    Changed<UnitName>,
-    Changed<SeaZone>,
-    Changed<MemberOf>,
-    Changed<JoinsOrder>,
-    Changed<NavalAggression>,
-    Changed<Strength>,
-    Changed<Experience>,
-    Changed<ShipSelection>,
-)>;
-
-type AdmiralChanged = Or<(Changed<Leads>, Changed<Experience>)>;
-
-type TaskForceChanged = Or<(
-    Changed<SeaZone>,
-    Changed<FleetMembers>,
-    Changed<Flagship>,
-    Changed<NavalAggression>,
-    Changed<TaskForceOrder>,
-    Changed<TaskForceTarget>,
-    Changed<Defeated>,
-    Changed<OrderMarker>,
-)>;
-
-impl NavyChanges<'_, '_> {
-    pub fn is_changed(&self) -> bool {
-        // Whatever comes or goes changes the roster.
-        self.roster
-            .as_ref()
-            .is_some_and(|roster| roster.is_changed())
-            || !self.ships.is_empty()
-            || !self.admirals.is_empty()
-            || !self.task_forces.is_empty()
+/// The flagship's admiral takes the full award. The ships share theirs.
+pub(crate) fn award_experience(
+    In((force, points)): In<(Entity, i32)>,
+    forces: Query<(&FleetMembers, &Flagship)>,
+    leaders: Query<&LedBy>,
+    mut experience: Query<&mut Experience>,
+) {
+    let Ok((members, flagship)) = forces.get(force) else {
+        return;
+    };
+    let mut award = |entity: Entity, points: i16| {
+        if let Ok(mut experience) = experience.get_mut(entity) {
+            experience.0 = experience.0.wrapping_add(points).min(499);
+        }
+    };
+    let leader = flagship
+        .0
+        .and_then(|ship| leaders.get(ship).ok())
+        .and_then(|admirals| admirals.iter().next());
+    if let Some(leader) = leader {
+        award(leader, points as i16);
+    }
+    let gain = (points * 3 / members.len() as i32) as i16;
+    for ship in members.iter() {
+        award(ship, gain);
     }
 }
 
-pub(crate) fn insert_ship(id: ShipId, ship: ShipRecord, world: &mut World) {
+/// Run one of the systems above now.
+fn apply<I: Send + 'static, M: 'static>(
+    system: impl IntoSystem<In<I>, (), M> + 'static,
+    input: I,
+    world: &mut World,
+) {
+    world
+        .run_system_cached_with(system, input)
+        .expect("the world runs a game");
+}
+
+pub(crate) fn insert_ship(id: ShipId, ship: ShipRecord, world: &mut World) -> Entity {
     let entity = world
         .spawn((
             id,
@@ -526,57 +285,64 @@ pub(crate) fn insert_ship(id: ShipId, ship: ShipRecord, world: &mut World) {
         ))
         .id();
     world.resource_mut::<FleetRoster>().ships.insert(id, entity);
+    entity
 }
 
 /// Take a ship out of its force and leave its admiral ashore.
-pub(crate) fn remove_ship(ship: ShipId, world: &mut World) {
+pub(crate) fn remove_ship(ship: Entity, world: &mut World) {
     detach_ship(ship, world);
-    if let Some(entity) = world
-        .resource_mut::<FleetRoster>()
-        .ships
-        .shift_remove(&ship)
-    {
-        world.despawn(entity);
-    }
+    let id = *world.get::<ShipId>(ship).expect("the ship exists");
+    world.resource_mut::<FleetRoster>().ships.shift_remove(&id);
+    world.despawn(ship);
 }
 
-pub(crate) fn insert_admiral(id: AdmiralId, admiral: AdmiralRecord, world: &mut World) {
-    let ship = admiral
-        .ship
-        .map(|ship| world.resource::<FleetRoster>().ships[&ship]);
-    let mut entity = world.spawn((
-        id,
-        Owner(admiral.nation),
-        UnitName(admiral.name),
-        Experience(admiral.experience),
-    ));
+fn insert_admiral(id: AdmiralId, admiral: AdmiralRecord, world: &mut World) {
+    let roster = world.resource::<FleetRoster>();
+    let ship = admiral.ship.map(|ship| roster.ships[&ship]);
+    let entity = hire_admiral(id, admiral.nation, admiral.name, ship, world);
+    world
+        .entity_mut(entity)
+        .insert(Experience(admiral.experience));
+}
+
+pub(crate) fn hire_admiral(
+    id: AdmiralId,
+    nation: NationId,
+    name: String,
+    ship: Option<Entity>,
+    world: &mut World,
+) -> Entity {
+    let mut admiral = world.spawn((id, Owner(nation), UnitName(name), Experience(0)));
     if let Some(ship) = ship {
-        entity.insert(Leads(ship));
+        admiral.insert(Leads(ship));
     }
-    let entity = entity.id();
+    let admiral = admiral.id();
     world
         .resource_mut::<FleetRoster>()
         .admirals
-        .insert(id, entity);
+        .insert(id, admiral);
+    admiral
 }
 
 /// Move an admiral to the nation's finest ship without one. The admiral retires
 /// when there is no such ship.
-pub(crate) fn reassign_admiral(id: AdmiralId, world: &mut World) {
-    let (admiral, replacement) = world.access(|navy: Navy| {
-        let admiral = navy.roster.admirals[&id];
-        let nation = navy.admiral_at(admiral).nation;
-        let replacement = navy
-            .ships()
-            .rev()
-            .filter_map(|(id, ship)| {
-                (ship.nation == nation && navy.admiral_assigned_to(id).is_none()).then_some(id)
-            })
-            .max_by_key(|&ship| navy.flagship_rank(ship))
-            .map(|ship| (navy.roster.ships[&ship], navy.task_force_of_ship(ship)));
-        (admiral, replacement)
-    });
+pub(crate) fn reassign_admiral(admiral: Entity, world: &mut World) {
+    let nation = *world.get::<Owner>(admiral).expect("the admiral exists");
+    let replacement = world.access(
+        |roster: Res<FleetRoster>,
+         free: Query<&Owner, (With<ShipId>, Without<LedBy>)>,
+         forces: Query<&MemberOf>,
+         finest: Finest| {
+            roster
+                .ships()
+                .rev()
+                .filter(|&ship| free.get(ship) == Ok(&nation))
+                .max_by_key(|&ship| finest.flagship_rank(ship))
+                .map(|ship| (ship, forces.get(ship).ok().map(MemberOf::get)))
+        },
+    );
     let Some((ship, force)) = replacement else {
+        let id = *world.get::<AdmiralId>(admiral).expect("the admiral exists");
         world
             .resource_mut::<FleetRoster>()
             .admirals
@@ -586,7 +352,7 @@ pub(crate) fn reassign_admiral(id: AdmiralId, world: &mut World) {
     };
     world.entity_mut(admiral).insert(Leads(ship));
     if let Some(force) = force {
-        world.access(|mut navy: NavyMut| navy.elect_flagship(force));
+        apply(elect_flagship, force, world);
     }
 }
 
@@ -595,30 +361,36 @@ pub(crate) fn create_task_force(
     id: TaskForceId,
     location: OceanZoneId,
     nation: NationId,
-    ship: ShipId,
+    ship: Entity,
     world: &mut World,
-) {
+) -> Entity {
     detach_ship(ship, world);
-    insert_task_force(
-        id,
-        TaskForceRecord {
+    let force = world
+        .spawn((
+            id,
+            Owner(nation),
+            SeaZone(location),
+            Flagship(Some(ship)),
             // `TTaskForce(TZone*, short)` seeds aggression at 1, then
             // `DemocraticallyDetermineAggressionLevel` may overwrite it.
-            aggression: NavalAggression::Balanced,
-            order: TaskForceOrder::None,
-            target: TaskForceTarget::None,
-            location,
-            nation,
-            defeated: false,
-            order_marker: None,
-            flagship: Some(ship),
-            ships: [(ship, true)].into_iter().collect(),
-        },
-        world,
-    );
+            NavalAggression::Balanced,
+            TaskForceOrder::None,
+            TaskForceTarget::None,
+            Defeated(false),
+            OrderMarker(None),
+        ))
+        .id();
+    world
+        .entity_mut(ship)
+        .insert((MemberOf(force), JoinsOrder(true)));
+    world
+        .resource_mut::<FleetRoster>()
+        .task_forces
+        .insert(id, force);
+    force
 }
 
-/// Add a force of loose ships that has already elected its flagship.
+/// Load a force of loose ships that has already elected its flagship.
 fn insert_task_force(id: TaskForceId, force: TaskForceRecord, world: &mut World) {
     let roster = world.resource::<FleetRoster>();
     assert!(
@@ -657,19 +429,17 @@ fn insert_task_force(id: TaskForceId, force: TaskForceRecord, world: &mut World)
 
 /// End a task force. Its ships become loose. The caller settles the force's
 /// marker and mission.
-pub(crate) fn release_task_force(id: TaskForceId, world: &mut World) {
-    if let Some(entity) = world
+pub(crate) fn release_task_force(force: Entity, world: &mut World) {
+    let id = *world.get::<TaskForceId>(force).expect("the force exists");
+    world
         .resource_mut::<FleetRoster>()
         .task_forces
-        .shift_remove(&id)
-    {
-        world.despawn(entity);
-    }
+        .shift_remove(&id);
+    world.despawn(force);
 }
 
 /// Release the ships but keep the force, ready to assemble in another zone.
-pub(crate) fn empty_task_force_into(id: TaskForceId, zone: OceanZoneId, world: &mut World) {
-    let force = world.resource::<FleetRoster>().task_forces[&id];
+pub(crate) fn empty_task_force_into(force: Entity, zone: OceanZoneId, world: &mut World) {
     world
         .entity_mut(force)
         .detach_all_related::<MemberOf>()
@@ -679,77 +449,72 @@ pub(crate) fn empty_task_force_into(id: TaskForceId, zone: OceanZoneId, world: &
 /// `TTaskForce::Add` inserts before the first ship of equal or higher toolbar
 /// class. The roster, order execution and save writer all walk this same
 /// sequence. The ship stays where it is if the force is gone.
-pub(crate) fn assign_ship(ship: ShipId, id: TaskForceId, world: &mut World) {
-    let joins = world.access(|navy: Navy| {
-        navy.task_force_of_ship(ship) != Some(id) && navy.find_task_force(id).is_some()
-    });
-    if !joins {
+pub(crate) fn assign_ship(ship: Entity, force: Entity, world: &mut World) {
+    let joined = world.get::<MemberOf>(ship).map(|member| member.0);
+    if joined == Some(force) || world.get::<TaskForceId>(force).is_none() {
         return;
     }
     detach_ship(ship, world);
-    let (force, entity, index, flagship) = world.access(|navy: Navy| {
-        let force = navy.task_force(id);
-        let incoming = navy.toolbar_class(ship);
-        let index = force
-            .ship_ids()
-            .position(|id| navy.toolbar_class(id) >= incoming)
-            .unwrap_or(force.members.len());
-        let flagship = force
-            .flagship
-            .into_iter()
-            .chain([ship])
-            .max_by_key(|&id| navy.flagship_rank(id))
-            .map(|ship| navy.roster.ships[&ship]);
-        (force.entity, navy.roster.ships[&ship], index, flagship)
-    });
-    world.entity_mut(entity).insert(JoinsOrder(true));
+    let (index, flagship) = world.access(
+        |forces: Query<(Option<&FleetMembers>, &Flagship)>,
+         types: Query<&ShipType>,
+         finest: Finest| {
+            let class = |ship| {
+                let ship_type = *types.get(ship).expect("the link leads to a ship");
+                NAVY_DESCRIPTORS[ship_type].toolbar_class
+            };
+            let (members, flagship) = forces.get(force).expect("the force exists");
+            let members = members.map_or(&[][..], |members| &members.0);
+            let index = members
+                .iter()
+                .position(|&member| class(member) >= class(ship))
+                .unwrap_or(members.len());
+            let flagship = flagship
+                .0
+                .into_iter()
+                .chain([ship])
+                .max_by_key(|&ship| finest.flagship_rank(ship));
+            (index, flagship)
+        },
+    );
+    world.entity_mut(ship).insert(JoinsOrder(true));
     world
         .entity_mut(force)
-        .insert_related::<MemberOf>(index, &[entity])
+        .insert_related::<MemberOf>(index, &[ship])
         .insert(Flagship(flagship));
 }
 
 /// Take a ship out of its force, which elects another flagship if it has to.
-fn detach_ship(ship: ShipId, world: &mut World) {
-    let Some((entity, force, led)) = world.access(|navy: Navy| {
-        let force = navy.task_force(navy.task_force_of_ship(ship)?);
-        Some((
-            navy.roster.ships[&ship],
-            force.id,
-            force.flagship == Some(ship),
-        ))
-    }) else {
+pub(crate) fn detach_ship(ship: Entity, world: &mut World) {
+    let Some(MemberOf(force)) = world.entity_mut(ship).take::<MemberOf>() else {
         return;
     };
-    world.entity_mut(entity).remove::<MemberOf>();
-    if led {
-        world.access(|mut navy: NavyMut| navy.elect_flagship(force));
+    if world.get::<Flagship>(force) == Some(&Flagship(Some(ship))) {
+        apply(elect_flagship, force, world);
     }
 }
 
 /// `TTaskForce::FreeAvailables`.
-pub(crate) fn detach_unselected_ships(id: TaskForceId, world: &mut World) {
-    let Some(leaving) = world.access(|navy: Navy| {
-        let force = navy.find_task_force(id)?;
-        let unselected = force.ships().filter(|&(_, selected)| !selected);
-        Some(
-            unselected
-                .map(|(ship, _)| navy.roster.ships[&ship])
-                .collect::<Vec<_>>(),
-        )
-    }) else {
-        return;
-    };
+pub(crate) fn detach_unselected_ships(force: Entity, world: &mut World) {
+    let leaving = world.access(|forces: Query<&FleetMembers>, ships: Query<&JoinsOrder>| {
+        forces
+            .get(force)
+            .into_iter()
+            .flat_map(FleetMembers::iter)
+            .filter(|&ship| ships.get(ship) == Ok(&JoinsOrder(false)))
+            .collect::<Vec<_>>()
+    });
     for ship in leaving {
         world.entity_mut(ship).remove::<MemberOf>();
     }
-    world.access(|mut navy: NavyMut| navy.elect_flagship(id));
+    apply(elect_flagship, force, world);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::game::GamePart;
+    use crate::test_support::{force as force_entity, ship as ship_entity};
     use std::collections::HashSet;
 
     const NATION: NationId = NationId::new(0);
@@ -830,18 +595,21 @@ mod tests {
         assert_eq!(NavyRecord::capture(&copy), navy);
     }
 
-    fn force_of(ship: ShipId, world: &mut World) -> Option<TaskForceId> {
-        world.access(|navy: Navy| navy.task_force_of_ship(ship))
+    fn force_of(ship: ShipId, world: &World) -> Option<TaskForceId> {
+        NavyRecord::capture(world).task_force_of_ship(ship)
     }
 
-    fn flagship(force: TaskForceId, world: &mut World) -> Option<ShipId> {
-        world.access(|navy: Navy| navy.task_force(force).flagship)
+    fn flagship(force: TaskForceId, world: &World) -> Option<ShipId> {
+        NavyRecord::capture(world)[force].flagship
     }
 
     #[test]
     fn every_operation_keeps_membership_flagships_and_admirals_consistent() {
         let admiral = admiral(LINER);
-        let commander = admiral.0;
+        let commander_entity = |world: &World| {
+            let mut admirals = world.resource::<FleetRoster>().admirals();
+            admirals.next().expect("one admiral")
+        };
         let mut world = World::new();
         NavyRecord::from_parts(ships(), [admiral], [(FIRST, force([FRIGATE]))])
             .unwrap()
@@ -852,54 +620,60 @@ mod tests {
         };
 
         run(&|world| {
-            assign_ship(LINER, FIRST, world);
+            assign_ship(ship_entity(LINER, world), force_entity(FIRST, world), world);
             assert_eq!(flagship(FIRST, world), Some(LINER));
         });
         run(&|world| {
             // A ship sent to a force that is gone stays where it was.
-            assign_ship(LINER, SECOND, world);
+            let gone = world.spawn_empty().id();
+            assign_ship(ship_entity(LINER, world), gone, world);
+            world.despawn(gone);
             assert_eq!(force_of(LINER, world), Some(FIRST));
         });
         run(&|world| {
             // A transfer leaves the old force with a flagship of its own.
-            create_task_force(SECOND, ZONE, NATION, LINER, world);
+            create_task_force(SECOND, ZONE, NATION, ship_entity(LINER, world), world);
             assert_eq!(force_of(LINER, world), Some(SECOND));
             assert_eq!(flagship(FIRST, world), Some(FRIGATE));
         });
         run(&|world| {
-            remove_ship(LINER, world);
+            remove_ship(ship_entity(LINER, world), world);
             assert_eq!(flagship(SECOND, world), None);
         });
         run(&|world| {
             // The force follows its new admiral.
-            assign_ship(SPARE, FIRST, world);
-            reassign_admiral(commander, world);
+            assign_ship(ship_entity(SPARE, world), force_entity(FIRST, world), world);
+            reassign_admiral(commander_entity(world), world);
             let flagship = flagship(FIRST, world).unwrap();
-            world.access(|navy: Navy| assert!(navy.admiral_assigned_to(flagship).is_some()));
+            assert!(world.get::<LedBy>(ship_entity(flagship, world)).is_some());
         });
         run(&|world| {
             let flagship = flagship(FIRST, world).unwrap();
-            world.access(|mut navy: NavyMut| {
-                navy.update_ship_selection(FIRST, flagship, |_| false);
-            });
-            detach_unselected_ships(FIRST, world);
-            world.access(|navy: Navy| assert_eq!(navy.task_force(FIRST).ships().len(), 1));
+            world
+                .entity_mut(ship_entity(flagship, world))
+                .insert(JoinsOrder(false));
+            detach_unselected_ships(force_entity(FIRST, world), world);
+            assert_eq!(NavyRecord::capture(world)[FIRST].ships().len(), 1);
             assert_eq!(force_of(flagship, world), None);
         });
         run(&|world| {
-            empty_task_force_into(FIRST, ZONE, world);
+            empty_task_force_into(force_entity(FIRST, world), ZONE, world);
             assert_eq!(force_of(FRIGATE, world), None);
         });
         run(&|world| {
-            assign_ship(FRIGATE, FIRST, world);
-            release_task_force(FIRST, world);
+            assign_ship(
+                ship_entity(FRIGATE, world),
+                force_entity(FIRST, world),
+                world,
+            );
+            release_task_force(force_entity(FIRST, world), world);
             assert_eq!(force_of(FRIGATE, world), None);
         });
         run(&|world| {
-            remove_ship(FRIGATE, world);
-            remove_ship(SPARE, world);
-            reassign_admiral(commander, world);
-            world.access(|navy: Navy| assert_eq!(navy.admirals().len(), 0));
+            remove_ship(ship_entity(FRIGATE, world), world);
+            remove_ship(ship_entity(SPARE, world), world);
+            reassign_admiral(commander_entity(world), world);
+            assert_eq!(NavyRecord::capture(world).admirals().len(), 0);
         });
         NavyRecord::remove(&mut world);
         assert_eq!(world.query::<&Owner>().iter(&world).count(), 0);

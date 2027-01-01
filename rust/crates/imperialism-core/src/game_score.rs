@@ -48,7 +48,7 @@ pub fn generate_game_score(
     diplomacy_state: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy_state: &Navy,
+    navy_state: &FightingShips,
 ) -> GameScore {
     let major = &nations.majors[&nation];
     let labor = i32::from(major.city.population.baseline_labor.strength());
@@ -126,7 +126,7 @@ pub fn generate_game_score(
 mod tests {
     use crate::game_score::generate_game_score;
     use crate::{
-        DiplomacyState, MajorNationId, MilitaryUnits, Nations, Navy, TurnState,
+        DiplomacyState, FightingShips, MajorNationId, MilitaryUnits, Nations, TurnState,
         test_support::game_state,
     };
     use bevy_ecs::prelude::Res;
@@ -145,7 +145,7 @@ mod tests {
                  diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
                  military_units: Res<MilitaryUnits>,
-                 navy: Navy| generate_game_score(
+                 navy: FightingShips| generate_game_score(
                     player,
                     &turn,
                     &diplomacy,

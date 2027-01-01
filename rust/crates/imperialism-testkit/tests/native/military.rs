@@ -30,7 +30,7 @@ native!(
 
 native!(military_maintenance, |state, case: NationCase| {
     state.access(
-        |mut nations: ResMut<Nations>, military_units: Res<MilitaryUnits>, navy: Navy| {
+        |mut nations: ResMut<Nations>, military_units: Res<MilitaryUnits>, navy: FightingShips| {
             pay_for_military(case.nation, &mut nations, &military_units, &navy)
         },
     );

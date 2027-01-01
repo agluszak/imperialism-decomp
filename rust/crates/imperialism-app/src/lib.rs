@@ -97,6 +97,7 @@ fn add_game_plugins(app: &mut App) {
             TabNavigationPlugin,
             ui::RetailUiPlugin,
             ui::RetailViewportPlugin,
+            imperialism_core::SimulationPlugin,
             ui::GameSessionPlugin,
             ui::MainMenuPlugin,
             ui::LoadSavePlugin,

@@ -9,6 +9,7 @@ use crate::battle_report::battle_reports_pending;
 use crate::city::production::api::{city_order_limit, city_order_quantity};
 use crate::city_transport_phase::liquidate_stock_to_cover_deficit;
 use crate::civilian_work::remove_civilians_where;
+use crate::components::Owner;
 use crate::diplomacy_phase::relationships::set_nation_pair_relationship;
 use crate::diplomacy_phase::war::stop_being_enemies_with;
 use crate::diplomacy_phase::{event_eligible, is_auto};
@@ -17,7 +18,7 @@ use crate::military::{
 };
 use crate::navy_orders::execution::update_naval_occupants;
 use crate::*;
-use bevy_ecs::prelude::{Res, ResMut, World};
+use bevy_ecs::prelude::*;
 use enum_map::EnumMap;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -292,21 +293,22 @@ pub fn advance_season_phase(turn: &mut TurnState) {
 
 /// Turn-machine case `0x12` reset work, then the strategic map.
 pub fn return_to_map(
-    turn: &mut TurnState,
-    map: &mut MapMgr,
-    ocean: &Ocean,
-    nations: &Nations,
-    navy: &Navy,
-    news: &mut NewsState,
-    pending: &mut PendingWorkState,
+    mut turn: ResMut<TurnState>,
+    mut map: ResMut<MapMgr>,
+    ocean: Res<Ocean>,
+    nations: Res<Nations>,
+    ships: Query<(&Owner, &SeaZone), With<ShipId>>,
+    loose: LooseShips,
+    mut news: ResMut<NewsState>,
+    mut pending: ResMut<PendingWorkState>,
 ) {
     turn.phase = PhaseCode::STRATEGIC_MAP;
     // TMapUberPicture::DoPostCreate refreshes fleets on map entry,
     // including scenario ships placed before the first military phase.
-    update_naval_occupants(turn, map, ocean, navy);
+    update_naval_occupants(&turn, &mut map, &ocean, &ships, &loose);
     news.rewards.clear();
     for nation in MajorNationId::all() {
-        if !event_eligible(nation.nation(), nations) {
+        if !event_eligible(nation.nation(), &nations) {
             continue;
         }
         pending.nations[nation].turn_events.clear();
@@ -324,7 +326,8 @@ pub fn show_turn_alerts(
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
+    landings: &Landings,
 ) -> Vec<TurnAlert> {
     if !turn_alerts_enabled {
         return Vec::new();
@@ -344,7 +347,7 @@ pub fn show_turn_alerts(
 
     turn.last_turn_alert_tick = tick;
     let mut alerts = Vec::new();
-    if land_capitol_threatened(nation, map, diplomacy, nations, military_units, navy) {
+    if land_capitol_threatened(nation, map, diplomacy, nations, military_units, landings) {
         alerts.push(TurnAlert::LandCapitolThreatened);
     }
     if navy_capitol_threatened(nation, map, ocean, technology, diplomacy, navy) {
@@ -691,7 +694,8 @@ mod tests {
                      diplomacy: Res<DiplomacyState>,
                      nations: Res<Nations>,
                      military_units: Res<MilitaryUnits>,
-                     navy: Navy| show_turn_alerts(
+                     navy: FightingShips,
+                     landings: Landings| show_turn_alerts(
                         true,
                         &mut turn,
                         &map,
@@ -700,7 +704,8 @@ mod tests {
                         &diplomacy,
                         &nations,
                         &military_units,
-                        &navy
+                        &navy,
+                        &landings
                     )
                 )
                 .is_empty()
@@ -723,7 +728,8 @@ mod tests {
                  diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
                  military_units: Res<MilitaryUnits>,
-                 navy: Navy| show_turn_alerts(
+                 navy: FightingShips,
+                 landings: Landings| show_turn_alerts(
                     true,
                     &mut turn,
                     &map,
@@ -732,7 +738,8 @@ mod tests {
                     &diplomacy,
                     &nations,
                     &military_units,
-                    &navy
+                    &navy,
+                    &landings
                 )
             ),
             vec![
@@ -751,7 +758,8 @@ mod tests {
                      diplomacy: Res<DiplomacyState>,
                      nations: Res<Nations>,
                      military_units: Res<MilitaryUnits>,
-                     navy: Navy| show_turn_alerts(
+                     navy: FightingShips,
+                     landings: Landings| show_turn_alerts(
                         true,
                         &mut turn,
                         &map,
@@ -760,7 +768,8 @@ mod tests {
                         &diplomacy,
                         &nations,
                         &military_units,
-                        &navy
+                        &navy,
+                        &landings
                     )
                 )
                 .is_empty()
@@ -782,7 +791,8 @@ mod tests {
                      diplomacy: Res<DiplomacyState>,
                      nations: Res<Nations>,
                      military_units: Res<MilitaryUnits>,
-                     navy: Navy| show_turn_alerts(
+                     navy: FightingShips,
+                     landings: Landings| show_turn_alerts(
                         false,
                         &mut turn,
                         &map,
@@ -791,7 +801,8 @@ mod tests {
                         &diplomacy,
                         &nations,
                         &military_units,
-                        &navy
+                        &navy,
+                        &landings
                     )
                 )
                 .is_empty()
@@ -809,7 +820,8 @@ mod tests {
                      diplomacy: Res<DiplomacyState>,
                      nations: Res<Nations>,
                      military_units: Res<MilitaryUnits>,
-                     navy: Navy| show_turn_alerts(
+                     navy: FightingShips,
+                     landings: Landings| show_turn_alerts(
                         true,
                         &mut turn,
                         &map,
@@ -818,7 +830,8 @@ mod tests {
                         &diplomacy,
                         &nations,
                         &military_units,
-                        &navy
+                        &navy,
+                        &landings
                     )
                 )
                 .is_empty()
@@ -931,25 +944,11 @@ mod tests {
                 class: "TTurnStartEvent".into(),
                 tag: 1,
             });
-        state.access(
-            |mut turn: ResMut<TurnState>,
-             mut map: ResMut<MapMgr>,
-             ocean: Res<Ocean>,
-             nations: Res<Nations>,
-             navy: Navy,
-             mut news: ResMut<NewsState>,
-             mut pending: ResMut<PendingWorkState>| {
-                return_to_map(
-                    &mut turn,
-                    &mut map,
-                    &ocean,
-                    &nations,
-                    &navy,
-                    &mut news,
-                    &mut pending,
-                )
-            },
-        );
+        state.run(|world| {
+            world
+                .run_system_cached(return_to_map)
+                .expect("the world runs a game")
+        });
         assert_eq!(state.turn.phase, PhaseCode::STRATEGIC_MAP);
         assert!(state.pending.nations[nation].turn_events.is_empty());
         assert!(state.pending.nations[nation].turn_start_events.is_empty());
@@ -1003,7 +1002,8 @@ mod tests {
              mut nations: ResMut<Nations>,
              mut military_units: ResMut<MilitaryUnits>,
              mut civilian_units: ResMut<CivilianUnits>,
-             navy: Navy,
+             navy: FightingShips,
+             landings: Landings,
              mut pending: ResMut<PendingWorkState>,
              mut continuation: ResMut<TurnContinuation>| {
                 do_diplomacy(
@@ -1018,6 +1018,7 @@ mod tests {
                     &mut military_units,
                     &mut civilian_units,
                     &navy,
+                    &landings,
                     &mut pending,
                     &mut continuation,
                 )
@@ -1051,7 +1052,8 @@ mod tests {
              mut nations: ResMut<Nations>,
              mut military_units: ResMut<MilitaryUnits>,
              mut civilian_units: ResMut<CivilianUnits>,
-             navy: Navy,
+             navy: FightingShips,
+             landings: Landings,
              mut pending: ResMut<PendingWorkState>,
              mut continuation: ResMut<TurnContinuation>| {
                 do_diplomacy(
@@ -1066,6 +1068,7 @@ mod tests {
                     &mut military_units,
                     &mut civilian_units,
                     &navy,
+                    &landings,
                     &mut pending,
                     &mut continuation,
                 )

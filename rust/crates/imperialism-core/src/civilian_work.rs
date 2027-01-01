@@ -475,13 +475,13 @@ pub fn engineer_construction_previews(
     diplomacy: &DiplomacyState,
     nations: &Nations,
     civilian_units: &CivilianUnits,
-    navy: &Navy,
+    patrols: &SeaPatrols,
 ) -> Vec<(EngineerConstructionOption, ResourceTable<i16>)> {
     let Some((origin, nation)) = construction_engineer(unit, civilian_units) else {
         return Vec::new();
     };
     let owner = Some(TileOwnerTag::from_nation(nation.nation()));
-    let connected = resource_connection_map(nation, turn, map_state, diplomacy, nations, navy);
+    let connected = resource_connection_map(nation, turn, map_state, diplomacy, nations, patrols);
     let mut depot = ResourceTable::<i16>::default();
     let mut port = ResourceTable::<i16>::default();
     for id in map_state
@@ -1421,8 +1421,8 @@ fn complete_depot_construction(id: CivilianUnitId, world: &mut World) {
          map: Res<MapMgr>,
          diplomacy: Res<DiplomacyState>,
          mut nations: ResMut<Nations>,
-         navy: Navy| {
-            apply_town_transport_links(nation, &turn, &map, &diplomacy, &mut nations, &navy)
+         patrols: SeaPatrols| {
+            apply_town_transport_links(nation, &turn, &map, &diplomacy, &mut nations, &patrols)
         },
     );
 }
@@ -1441,8 +1441,8 @@ fn complete_port_construction(id: CivilianUnitId, world: &mut World) {
          map: Res<MapMgr>,
          diplomacy: Res<DiplomacyState>,
          mut nations: ResMut<Nations>,
-         navy: Navy| {
-            apply_town_transport_links(nation, &turn, &map, &diplomacy, &mut nations, &navy)
+         patrols: SeaPatrols| {
+            apply_town_transport_links(nation, &turn, &map, &diplomacy, &mut nations, &patrols)
         },
     );
 }
@@ -1818,6 +1818,7 @@ mod tests {
     use crate::test_support::OPTIONS;
     use crate::turn_advice::pending_land_sales;
     use crate::turn_flow::{advance_turn, answer, current_town_naming};
+    use bevy_ecs::prelude::{Query, With};
 
     #[test]
     fn only_development_includes_extractive_specialists() {
@@ -1952,7 +1953,8 @@ mod tests {
                  nations: Res<Nations>,
                  military_units: Res<MilitaryUnits>,
                  civilian_units: Res<CivilianUnits>,
-                 navy: Navy| strategic_map_action(
+                 forces: Query<FocusedFleet, With<TaskForceId>>,
+                 ships: Query<(&ShipType, &JoinsOrder)>| strategic_map_action(
                     civilian,
                     tile,
                     &turn,
@@ -1963,7 +1965,8 @@ mod tests {
                     &nations,
                     &military_units,
                     &civilian_units,
-                    &navy
+                    &forces,
+                    &ships
                 )
             ),
             Action::Army(ArmyMapCursorState::MarchOverlay)
@@ -1984,7 +1987,8 @@ mod tests {
                  nations: Res<Nations>,
                  military_units: Res<MilitaryUnits>,
                  civilian_units: Res<CivilianUnits>,
-                 navy: Navy| strategic_map_action(
+                 forces: Query<FocusedFleet, With<TaskForceId>>,
+                 ships: Query<(&ShipType, &JoinsOrder)>| strategic_map_action(
                     civilian,
                     tile,
                     &turn,
@@ -1995,7 +1999,8 @@ mod tests {
                     &nations,
                     &military_units,
                     &civilian_units,
-                    &navy
+                    &forces,
+                    &ships
                 )
             ),
             Action::Navy(NavyMapAction::InspectForce)
@@ -2014,7 +2019,8 @@ mod tests {
                  nations: Res<Nations>,
                  military_units: Res<MilitaryUnits>,
                  civilian_units: Res<CivilianUnits>,
-                 navy: Navy| strategic_map_action(
+                 forces: Query<FocusedFleet, With<TaskForceId>>,
+                 ships: Query<(&ShipType, &JoinsOrder)>| strategic_map_action(
                     army,
                     tile,
                     &turn,
@@ -2025,7 +2031,8 @@ mod tests {
                     &nations,
                     &military_units,
                     &civilian_units,
-                    &navy
+                    &forces,
+                    &ships
                 )
             ),
             Action::Civilian(CivilianTileAction::SelectUnit(unit))
@@ -2701,7 +2708,7 @@ mod tests {
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
              civilian_units: Res<CivilianUnits>,
-             navy: Navy| {
+             patrols: SeaPatrols| {
                 engineer_construction_previews(
                     unit,
                     &turn,
@@ -2710,7 +2717,7 @@ mod tests {
                     &diplomacy,
                     &nations,
                     &civilian_units,
-                    &navy,
+                    &patrols,
                 )
             },
         );

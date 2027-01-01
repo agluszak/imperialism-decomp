@@ -158,7 +158,8 @@ native!(army_click_hostile, |state, case: ArmyTargetCase| {
                  mut map: ResMut<MapMgr>,
                  diplomacy: Res<DiplomacyState>,
                  mut military_units: ResMut<MilitaryUnits>,
-                 navy: Navy| {
+                 landings: Landings,
+                 patrols: SeaPatrols| {
                     issue_army_hostile_order(
                         arg0,
                         case.province,
@@ -167,7 +168,8 @@ native!(army_click_hostile, |state, case: ArmyTargetCase| {
                         &mut map,
                         &diplomacy,
                         &mut military_units,
-                        &navy,
+                        &landings,
+                        &patrols,
                     )
                 },
             )

@@ -3,7 +3,7 @@
 use crate::civilian_phase::has_reachable_sea_outside_beginning_turn_mask;
 use crate::combat_moves::{normalized_province_owner, stationed_chain_ids};
 use crate::diplomacy_phase::{at_war, event_eligible, status_of};
-use crate::military::{invasion_capacity, province_has_port};
+use crate::military::province_has_port;
 use crate::technology::upgrade_type;
 use crate::*;
 
@@ -332,7 +332,8 @@ pub(crate) fn apply_army_map_action(
     diplomacy: &DiplomacyState,
     nations: &mut Nations,
     military_units: &mut MilitaryUnits,
-    navy: &Navy,
+    landings: &Landings,
+    patrols: &SeaPatrols,
 ) -> StrategicMapClick {
     let nation = turn.active_nation;
     if cursor == ArmyMapCursorState::MarchOverlay {
@@ -367,7 +368,8 @@ pub(crate) fn apply_army_map_action(
             map,
             diplomacy,
             military_units,
-            navy,
+            landings,
+            patrols,
         ),
         _ => return StrategicMapClick::Ignored,
     };
@@ -527,7 +529,8 @@ pub fn issue_army_hostile_order(
     map: &mut MapMgr,
     diplomacy: &DiplomacyState,
     military_units: &mut MilitaryUnits,
-    navy: &Navy,
+    landings: &Landings,
+    patrols: &SeaPatrols,
 ) -> ArmyOrderIssue {
     let cost = idle_movable_arms_cost(from, military_units);
     if cost == 0 {
@@ -537,11 +540,11 @@ pub fn issue_army_hostile_order(
         if !province_has_port(from, map) {
             return ArmyOrderIssue::NoPort;
         }
-        if !province_has_linked_sea_access(from, turn, map, diplomacy, navy) {
+        if !province_has_linked_sea_access(from, turn, map, diplomacy, patrols) {
             return ArmyOrderIssue::NoSeaAccess;
         }
         let reinforcement = non_adjacent_redeploy_arms_to(nation, to, map, military_units);
-        let capacity = invasion_capacity(nation, to, navy);
+        let capacity = landings.capacity(nation, to);
         if cost + reinforcement > capacity {
             return ArmyOrderIssue::InsufficientSealift {
                 capacity,
@@ -709,7 +712,7 @@ fn province_has_linked_sea_access(
     turn: &TurnState,
     map: &MapMgr,
     diplomacy: &DiplomacyState,
-    navy: &Navy,
+    patrols: &SeaPatrols,
 ) -> bool {
     map.provinces[province].linked_tiles.iter().any(|&tile| {
         map[tile].flags.contains(TileFlags::PORT)
@@ -717,7 +720,7 @@ fn province_has_linked_sea_access(
                 .owner_nation
                 .and_then(TileOwnerTag::nation)
                 .is_some()
-            && has_reachable_sea_outside_beginning_turn_mask(tile, turn, map, diplomacy, navy)
+            && has_reachable_sea_outside_beginning_turn_mask(tile, turn, map, diplomacy, patrols)
     })
 }
 

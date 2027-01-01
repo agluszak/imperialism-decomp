@@ -1,11 +1,11 @@
-use bevy_ecs::prelude::Res;
+use bevy_ecs::prelude::{Query, Res, With};
 use imperialism_core::{
-    CouncilDecision, CouncilStage, Difficulty, DiplomacyState, EliminationOutcome, GameSnapshot,
-    MajorNationId, MapMgr, MapTopology, NationId, NavalBattleAction, Navy, Ocean, PhaseCode,
-    ProvinceId, RandomGameNames, RetailCrtRng, ScenarioMapId, TurnAnswer, TurnOptions, TurnState,
-    TurnStop, ZoneKind, adjust_army_availability, advance_turn, answer,
-    apply_army_province_selection, apply_navy_action, army_action_at, begin_campaign,
-    change_province_owner, click_strategic_map, council_stage, create_random_game,
+    CouncilDecision, CouncilStage, Difficulty, DiplomacyState, EliminationOutcome, FocusedFleet,
+    GameSnapshot, JoinsOrder, MajorNationId, MapMgr, MapTopology, NationId, NavalBattleAction,
+    Ocean, PhaseCode, ProvinceId, RandomGameNames, RetailCrtRng, ScenarioMapId, ShipType,
+    TaskForceId, TurnAnswer, TurnOptions, TurnState, TurnStop, ZoneKind, adjust_army_availability,
+    advance_turn, answer, apply_army_province_selection, apply_navy_action, army_action_at,
+    begin_campaign, change_province_owner, click_strategic_map, council_stage, create_random_game,
     create_scenario_game, do_elimination_phase, generate_random_setup_preview_with_clock_seed,
     navy_map_action, pending_land_battle, synchronize_army_battle,
 };
@@ -162,14 +162,16 @@ fn military_tutorial_starts_with_defense_missions_and_visible_fleets() -> anyhow
              map: Res<MapMgr>,
              ocean: Res<Ocean>,
              diplomacy: Res<DiplomacyState>,
-             navy: Navy| navy_map_action(
+             forces: Query<FocusedFleet, With<TaskForceId>>,
+             ships: Query<(&ShipType, &JoinsOrder)>| navy_map_action(
                 TileId::new(2340),
                 None,
                 &turn,
                 &map,
                 &ocean,
                 &diplomacy,
-                &navy
+                &forces,
+                &ships
             )
         ),
         NavyMapAction::SelectZone(Some(OceanZoneId::new(65)))
@@ -181,14 +183,16 @@ fn military_tutorial_starts_with_defense_missions_and_visible_fleets() -> anyhow
                  map: Res<MapMgr>,
                  ocean: Res<Ocean>,
                  diplomacy: Res<DiplomacyState>,
-                 navy: Navy| navy_map_action(
+                 forces: Query<FocusedFleet, With<TaskForceId>>,
+                 ships: Query<(&ShipType, &JoinsOrder)>| navy_map_action(
                     TileId::new(tile),
                     None,
                     &turn,
                     &map,
                     &ocean,
                     &diplomacy,
-                    &navy
+                    &forces,
+                    &ships
                 )
             ),
             NavyMapAction::Intelligence(NationId::new(nation))

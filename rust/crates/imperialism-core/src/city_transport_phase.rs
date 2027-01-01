@@ -299,8 +299,8 @@ fn resolve_province_yields_and_city_output(
          technology: Res<TechnologyState>,
          diplomacy: Res<DiplomacyState>,
          mut nations: ResMut<Nations>,
-         navy: Navy| {
-            rebuild_nation_resource_yields(nation, &turn, &map, &diplomacy, &mut nations, &navy);
+         patrols: SeaPatrols| {
+            rebuild_nation_resource_yields(nation, &turn, &map, &diplomacy, &mut nations, &patrols);
             advance_owned_region_development_counters_and_handle_events(
                 nation,
                 &turn,

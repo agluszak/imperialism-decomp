@@ -483,14 +483,14 @@ mod tests {
              map: Res<MapMgr>,
              diplomacy: Res<DiplomacyState>,
              mut nations: ResMut<Nations>,
-             navy: Navy| {
+             patrols: SeaPatrols| {
                 rebuild_nation_resource_yields(
                     MajorNationId::new(6),
                     &turn,
                     &map,
                     &diplomacy,
                     &mut nations,
-                    &navy,
+                    &patrols,
                 )
             },
         );

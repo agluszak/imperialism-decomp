@@ -11,8 +11,8 @@ use crate::media::RetailAudioAssets;
 use bevy::prelude::*;
 use bevy::ui_widgets::ScrollArea;
 use imperialism_core::{
-    DiplomacyState, MajorNationId, MapMgr, MilitaryUnits, Nations, Navy, NewsArgument, NewsPage,
-    NewsState, Ocean, PendingWorkState, TradeMarketState, TurnAnswer, TurnState,
+    DiplomacyState, FightingShips, MajorNationId, MapMgr, MilitaryUnits, Nations, NewsArgument,
+    NewsPage, NewsState, Ocean, PendingWorkState, TradeMarketState, TurnAnswer, TurnState,
     newspaper_commodity_power, newspaper_military_power, pending_land_sales,
 };
 use imperialism_formats::{RetailTextStylePreset, SoundId};
@@ -48,7 +48,7 @@ fn bind_newspaper(
     diplomacy: Res<DiplomacyState>,
     nations: Res<Nations>,
     military_units: Res<MilitaryUnits>,
-    navy: Navy,
+    navy: FightingShips,
     news: Res<NewsState>,
 ) {
     let (root, scene) = *scene;
@@ -99,7 +99,7 @@ fn seasonal_summary(
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> String {
     let season = (turn.economic_turn % 4) as u16;
     let value = match season {

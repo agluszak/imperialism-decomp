@@ -122,7 +122,8 @@ impl Plugin for NavalBattlePlugin {
 fn synchronize_interactive_navy_battle(
     mut commands: Commands,
     nations: Res<Nations>,
-    navy: Navy,
+    roster: Res<FleetRoster>,
+    owners: Query<&Owner, With<TaskForceId>>,
     continuation: Res<TurnContinuation>,
     mut field: Single<&mut NavalBattlefield>,
     mut captions: Query<&mut Text>,
@@ -136,7 +137,7 @@ fn synchronize_interactive_navy_battle(
     commands.entity(field.surface).despawn_children();
     field.viewport.origin = IVec2::ZERO;
     captions.get_mut(field.caption).expect("caption").0 =
-        navy_battle_caption(pending, &nations, &navy);
+        navy_battle_caption(pending, &nations, &roster, &owners);
     commands.queue(|world: &mut World| {
         let options = world.resource::<GamePreferences>().turn_options();
         let completion = imperialism_core::synchronize_navy_battle(options, world);
@@ -518,19 +519,19 @@ fn scroll_naval_battle(
     }
 }
 
-fn navy_battle_caption(battle: &PendingNavalBattle, nations: &Nations, navy: &Navy) -> String {
-    let attacker_nation = navy
-        .find_task_force(battle.attacker)
-        .map(|force| force.nation);
-    let defender_nation = navy
-        .find_task_force(battle.defender)
-        .map(|force| force.nation);
-    let attacker = attacker_nation
-        .and_then(|nation| nations.display_name(nation))
-        .unwrap_or("");
-    let defender = defender_nation
-        .and_then(|nation| nations.display_name(nation))
-        .unwrap_or("");
+fn navy_battle_caption(
+    battle: &PendingNavalBattle,
+    nations: &Nations,
+    roster: &FleetRoster,
+    owners: &Query<&Owner, With<TaskForceId>>,
+) -> String {
+    let [attacker, defender] = [battle.attacker, battle.defender].map(|force| {
+        roster
+            .task_force(force)
+            .and_then(|force| owners.get(force).ok())
+            .and_then(|owner| nations.display_name(owner.0))
+            .unwrap_or("")
+    });
     format!("{attacker} engages {defender}")
 }
 
@@ -859,9 +860,13 @@ mod tests {
         let expected_caption = {
             let session = GameSnapshot::capture(app.world());
             let pending = pending_naval_battle(&session.continuation).expect("pending encounter");
-            session.read(|nations: Res<Nations>, navy: Navy| {
-                navy_battle_caption(pending, &nations, &navy)
-            })
+            session.read(
+                |nations: Res<Nations>,
+                 roster: Res<FleetRoster>,
+                 owners: Query<&Owner, With<TaskForceId>>| {
+                    navy_battle_caption(pending, &nations, &roster, &owners)
+                },
+            )
         };
         assert_eq!(caption(&mut app), expected_caption);
     }

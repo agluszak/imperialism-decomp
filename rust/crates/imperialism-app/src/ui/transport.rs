@@ -142,10 +142,10 @@ fn prepare_transport(
     map: Res<MapMgr>,
     diplomacy: Res<DiplomacyState>,
     mut nations: ResMut<Nations>,
-    navy: Navy,
+    patrols: SeaPatrols,
 ) {
     let nation = turn.active_major_nation();
-    rebuild_nation_resource_yields(nation, &turn, &map, &diplomacy, &mut nations, &navy);
+    rebuild_nation_resource_yields(nation, &turn, &map, &diplomacy, &mut nations, &patrols);
 }
 
 fn render_transport(

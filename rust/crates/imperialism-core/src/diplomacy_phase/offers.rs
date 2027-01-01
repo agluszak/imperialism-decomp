@@ -306,7 +306,8 @@ pub(super) fn reply_to_diplomacy_offers_from(
     nations: &mut Nations,
     military_units: &mut MilitaryUnits,
     civilian_units: &mut CivilianUnits,
-    navy: &Navy,
+    navy: &FightingShips,
+    landings: &Landings,
     pending: &mut PendingWorkState,
 ) -> TurnContinuation {
     for nation in MajorNationId::all().skip(usize::from(start_nation)) {
@@ -334,6 +335,7 @@ pub(super) fn reply_to_diplomacy_offers_from(
                 military_units,
                 civilian_units,
                 navy,
+                landings,
                 pending,
             ) else {
                 return TurnContinuation::DiplomacyOffer { nation, index };
@@ -384,7 +386,8 @@ fn automatic_reply(
     nations: &mut Nations,
     military_units: &mut MilitaryUnits,
     civilian_units: &mut CivilianUnits,
-    navy: &Navy,
+    navy: &FightingShips,
+    landings: &Landings,
     pending: &mut PendingWorkState,
 ) -> Option<bool> {
     let DiplomacyProposal { source, policy } = proposal;
@@ -436,6 +439,7 @@ fn automatic_reply(
                 military_units,
                 civilian_units,
                 navy,
+                landings,
                 pending,
             );
             if join {

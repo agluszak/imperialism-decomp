@@ -45,7 +45,8 @@ native!(turn_alerts_skip_first_economic_turn, |state, (): ()| {
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
              military_units: Res<MilitaryUnits>,
-             navy: Navy| {
+             navy: FightingShips,
+             landings: Landings| {
                 show_turn_alerts(
                     true,
                     &mut turn,
@@ -56,6 +57,7 @@ native!(turn_alerts_skip_first_economic_turn, |state, (): ()| {
                     &nations,
                     &military_units,
                     &navy,
+                    &landings,
                 )
             },
         )
@@ -72,7 +74,8 @@ native!(turn_alerts_later_turn, |state, (): ()| {
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
              military_units: Res<MilitaryUnits>,
-             navy: Navy| {
+             navy: FightingShips,
+             landings: Landings| {
                 show_turn_alerts(
                     true,
                     &mut turn,
@@ -83,6 +86,7 @@ native!(turn_alerts_later_turn, |state, (): ()| {
                     &nations,
                     &military_units,
                     &navy,
+                    &landings,
                 )
             },
         )
@@ -107,25 +111,11 @@ native!(quarter_gate_off_decade, |state, (): ()| {
 });
 
 native!(return_to_map_clears_notice_queues, |state, (): ()| {
-    state.access(
-        |mut turn: ResMut<TurnState>,
-         mut map: ResMut<MapMgr>,
-         ocean: Res<Ocean>,
-         nations: Res<Nations>,
-         navy: Navy,
-         mut news: ResMut<NewsState>,
-         mut pending: ResMut<PendingWorkState>| {
-            return_to_map(
-                &mut turn,
-                &mut map,
-                &ocean,
-                &nations,
-                &navy,
-                &mut news,
-                &mut pending,
-            )
-        },
-    );
+    state.run(|world| {
+        world
+            .run_system_cached(return_to_map)
+            .expect("the world runs a game")
+    });
 });
 
 native!(

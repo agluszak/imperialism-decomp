@@ -96,7 +96,7 @@ pub fn city_advice(
     technology: &TechnologyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> Option<TurnAdvice> {
     use CityGap::*;
     if turn.turn_cooldown_defer_counter > 0 {
@@ -174,7 +174,7 @@ pub(crate) fn choose_newspaper_advice(
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
     nations: &Nations,
-    navy: &Navy,
+    navy: &FightingShips,
     pending: &PendingWorkState,
 ) -> Vec<TurnAdvice> {
     if alerts && turn.turn_cooldown_defer_counter < 1 {
@@ -202,7 +202,7 @@ fn check_other_turn_start_warnings(
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
     nations: &Nations,
-    navy: &Navy,
+    navy: &FightingShips,
     pending: &PendingWorkState,
 ) -> Vec<TurnAdvice> {
     let mut messages = Vec::new();
@@ -269,7 +269,7 @@ fn wartime_advice(
     ocean: &Ocean,
     diplomacy: &DiplomacyState,
     nations: &Nations,
-    navy: &Navy,
+    navy: &FightingShips,
 ) {
     let nation = player.nation();
     if !MajorNationId::all()

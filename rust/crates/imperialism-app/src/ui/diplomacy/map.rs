@@ -434,7 +434,7 @@ pub(super) fn diplomacy_information(
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> (String, String, [String; 3], [String; 3]) {
     let get = |offset| assets.get_string(0x2733, offset);
     let plain = |name| {

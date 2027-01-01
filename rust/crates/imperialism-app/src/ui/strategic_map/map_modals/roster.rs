@@ -5,15 +5,14 @@ use crate::ui::generated;
 use crate::ui::hover_help::HoverHelpText;
 use crate::ui::retail::SceneParts;
 use crate::ui::retail::resources::SHIP_ROSTER_ATLAS;
-use crate::ui::session::Fleet;
 use crate::ui::strategic_map::map_interaction::{order_from_map, show_next_centered};
 use bevy::text::FontSource;
 use imperialism_formats::resolve_retail_text_style;
 
 #[derive(Component)]
 struct ShipLine {
-    force: TaskForceId,
-    ship: ShipId,
+    force: Entity,
+    ship: Entity,
     name: Entity,
     portrait: Entity,
 }
@@ -21,7 +20,10 @@ struct ShipLine {
 pub(super) fn register(app: &mut App) {
     app.add_systems(
         Update,
-        project_ships.run_if(roster_changed::<(Fleet,), ShipLine>()),
+        project_ships.run_if(roster_changed::<ShipLine, _>(
+            any_match_filter::<Or<(Changed<UnitName>, Changed<JoinsOrder>, Changed<MemberOf>)>>
+                .or_eager(any_component_removed::<MemberOf>),
+        )),
     );
 }
 
@@ -184,16 +186,23 @@ pub(super) fn bind_army_roster(
     roster.bind(&mut commands, root, scene, &assets);
 }
 
-pub(super) fn bind_navy_roster(
-    In((root, kind)): In<(Entity, NavyRosterKind)>,
+pub(super) fn bind_navy_roster(In((root, kind)): In<(Entity, NavyRosterKind)>, world: &mut World) {
+    let rows = world
+        .run_system_cached_with(navy_roster_rows, kind)
+        .expect("a game is running");
+    world
+        .run_system_cached_with(show_navy_roster, (root, kind, rows))
+        .expect("the roster scene is bound");
+}
+
+fn show_navy_roster(
+    In((root, kind, rows)): In<(Entity, NavyRosterKind, Vec<NavyRosterRow>)>,
     mut commands: Commands,
     scenes: SceneParts<generated::Mapview3500>,
     mut assets: RetailUiAssets,
     fonts: Res<Assets<Font>>,
     turn: Res<TurnState>,
-    ocean: Res<Ocean>,
     technology: Res<TechnologyState>,
-    navy: Navy,
 ) {
     let scene = scenes.of(root);
 
@@ -206,9 +215,10 @@ pub(super) fn bind_navy_roster(
         spawn_roster_title(&mut commands, scene.dlog, &assets, 0x2746, 0xc);
     }
     let width = widths(&assets, &fonts, SHIP_NAME);
-    for row in navy_roster_rows(kind, &turn, &ocean, &navy) {
+    for row in rows {
         let parent = roster.spawn_row_container(&mut commands);
         let max = ship_capabilities(row.ship_type).stock_capacity;
+        let strength = row.strength;
         let view = match kind {
             NavyRosterKind::Nation => {
                 bind_mini_ship(
@@ -228,7 +238,7 @@ pub(super) fn bind_navy_roster(
                 StrengthBar::TaskForce
             }
         };
-        spawn_strength_bar(&mut commands, parent, &mut assets, row.strength, max, view);
+        spawn_strength_bar(&mut commands, parent, &mut assets, strength, max, view);
     }
     roster.bind(&mut commands, root, scene, &assets);
 }
@@ -241,7 +251,7 @@ fn show_roster_ship(
     ocean: Res<Ocean>,
     nations: Res<Nations>,
     civilian_units: Res<CivilianUnits>,
-    navy: Navy,
+    zones: Query<&SeaZone, With<TaskForceId>>,
 ) {
     if next == StrategicSelection::None {
         map.show(next, &map_state);
@@ -256,7 +266,7 @@ fn show_roster_ship(
             &ocean,
             &nations,
             &civilian_units,
-            &navy,
+            &zones,
         );
     }
 }
@@ -266,7 +276,7 @@ fn bind_mini_ship(
     root: Entity,
     parent: Entity,
     assets: &mut RetailUiAssets,
-    row: NavyRosterRow<'_>,
+    row: NavyRosterRow,
     width: &impl Fn(char) -> f32,
     turn: &TurnState,
     technology: &TechnologyState,
@@ -326,8 +336,8 @@ fn bind_ship(
     root: Entity,
     parent: Entity,
     assets: &mut RetailUiAssets,
-    force: TaskForceId,
-    row: NavyRosterRow<'_>,
+    force: Entity,
+    row: NavyRosterRow,
 ) {
     let ship = row.ship;
     let portrait = commands
@@ -342,8 +352,8 @@ fn bind_ship(
         root,
         parent,
         portrait,
-        move |_: On<ScreenAction>, mut navy: NavyMut| {
-            let _ = toggle_task_force_ship(force, ship, &mut navy);
+        move |_: On<ScreenAction>, mut commands: Commands| {
+            commands.trigger(ToggleShip { ship, force });
         },
     );
     if let Some(admiral) = row.admiral {
@@ -379,7 +389,7 @@ fn bind_ship(
         root,
         parent,
         rename,
-        garrison::NameTarget::Ship(force, ship),
+        garrison::NameTarget::Ship { force, ship },
     );
     commands.entity(parent).insert(ShipLine {
         force,
@@ -390,30 +400,27 @@ fn bind_ship(
 }
 
 fn project_ships(
-    navy: Navy,
+    ships: Query<(&ShipType, &UnitName, &JoinsOrder, Option<&MemberOf>)>,
     assets: Res<crate::RetailAssetsResource>,
     lines: Query<&ShipLine>,
     mut texts: Query<&mut Text>,
     mut icons: Query<(&mut ImageNode, Has<Pressed>)>,
 ) {
     for line in &lines {
-        let Some(ship) = navy.find_ship(line.ship) else {
+        let Ok((&ship_type, name, joins, member)) = ships.get(line.ship) else {
             continue;
         };
-        let selected = navy
-            .find_task_force(line.force)
-            .and_then(|force| force.ship_selected(line.ship))
-            .unwrap_or(false);
+        let selected = joins.0 && member.is_some_and(|member| member.get() == line.force);
         let (image, pressed) = icons.get_mut(line.portrait).expect("ship portrait");
-        let x = f32::from(ship.ship_type.roster_ship_offset(selected || pressed));
+        let x = f32::from(ship_type.roster_ship_offset(selected || pressed));
         image
             .map_unchanged(|node| &mut node.rect)
             .set_if_neq(Some(Rect::new(x, 0., x + 80., 44.)));
-        let kind = navy_roster_type_label(&assets, ship.ship_type);
+        let kind = navy_roster_type_label(&assets, ship_type);
         texts
             .get_mut(line.name)
             .expect("ship name")
-            .set_if_neq(Text::new(format!("{kind}{}", ship.name)));
+            .set_if_neq(Text::new(format!("{kind}{}", name.0)));
     }
 }
 
@@ -483,14 +490,14 @@ mod tests {
     }
 
     fn open_national_book_at(app: &mut App, ship: ShipId) -> Entity {
-        let index =
-            app.world_mut()
-                .access(|turn: Res<TurnState>, ocean: Res<Ocean>, navy: Navy| {
-                    imperialism_core::navy_roster_rows(NavyRosterKind::Nation, &turn, &ocean, &navy)
-                        .iter()
-                        .position(|row| row.ship == ship)
-                        .unwrap()
-                });
+        let ship = test_support::ship(ship, app.world());
+        let index = app
+            .world_mut()
+            .run_system_cached_with(navy_roster_rows, NavyRosterKind::Nation)
+            .unwrap()
+            .iter()
+            .position(|row| row.ship == ship)
+            .unwrap();
         spawn_navy_roster(&mut app.world_mut().commands(), NavyRosterKind::Nation);
         app.world_mut().flush();
         app.update();
@@ -511,11 +518,13 @@ mod tests {
         for cancel_before_activation in [false, true] {
             let entity = open_national_book_at(&mut app, ship);
             if cancel_before_activation {
+                let force = test_support::task_force(force, app.world());
                 cancel_task_force(force, app.world_mut());
             }
             activate(&mut app, entity);
             let selection = app.world().get::<MapSelection>(map_root).unwrap().0;
             let selected = selection.navy_force().expect("ship assembled for orders");
+            let selected = *app.world().get::<TaskForceId>(selected).unwrap();
             let game = GameSnapshot::capture(app.world());
             assert_eq!(selected != force, cancel_before_activation);
             let fleet = &game.navy[selected];
@@ -566,6 +575,7 @@ mod tests {
         activate(&mut app, row);
         let selection = app.world().get::<MapSelection>(map_root).unwrap();
         let editable = selection.navy_force().expect("loose ship selected");
+        let editable = *app.world().get::<TaskForceId>(editable).unwrap();
         let game = GameSnapshot::capture(app.world());
         assert_ne!(editable, force);
         assert_eq!(game.navy[editable].ship_selected(loose), Some(true));
@@ -604,9 +614,10 @@ mod tests {
         insert_game_session_world(app.world_mut(), parts.with_loaded_stacks());
         super::super::register(&mut app);
         app.update();
+        let force_entity = test_support::task_force(force, app.world());
         spawn_navy_roster(
             &mut app.world_mut().commands(),
-            NavyRosterKind::TaskForce(force),
+            NavyRosterKind::TaskForce(force_entity),
         );
         app.world_mut().flush();
         app.update();
@@ -666,8 +677,11 @@ mod tests {
         assert_eq!(test_support::game_ticks(app.world_mut()), game_tick);
 
         // Selection may have changed since the observer was bound.
-        app.world_mut()
-            .access(|mut navy: NavyMut| set_task_force_ship_selected(force, ship, true, &mut navy));
+        let ship_entity = test_support::ship(ship, app.world());
+        app.world_mut().trigger(ToggleShip {
+            ship: ship_entity,
+            force: force_entity,
+        });
         for expected in [false, true, false] {
             activate(&mut app, portrait);
             assert_eq!(

@@ -37,7 +37,8 @@ fn visits_accumulate_once_and_suppress_only_their_own_warnings() {
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
              military_units: Res<MilitaryUnits>,
-             navy: Navy| show_turn_alerts(
+             navy: FightingShips,
+             landings: Landings| show_turn_alerts(
                 true,
                 &mut turn,
                 &map,
@@ -46,7 +47,8 @@ fn visits_accumulate_once_and_suppress_only_their_own_warnings() {
                 &diplomacy,
                 &nations,
                 &military_units,
-                &navy
+                &navy,
+                &landings
             )
         ),
         vec![TurnAlert::Starvation]
@@ -84,7 +86,8 @@ fn voluntary_diplomacy_updates_effort_across_seasons_but_incoming_offers_do_not(
                  diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
                  military_units: Res<MilitaryUnits>,
-                 navy: Navy| show_turn_alerts(
+                 navy: FightingShips,
+                 landings: Landings| show_turn_alerts(
                     true,
                     &mut turn,
                     &map,
@@ -93,7 +96,8 @@ fn voluntary_diplomacy_updates_effort_across_seasons_but_incoming_offers_do_not(
                     &diplomacy,
                     &nations,
                     &military_units,
-                    &navy
+                    &navy,
+                    &landings
                 )
             )
             .iter()
@@ -133,7 +137,8 @@ fn treasury_prompts_use_the_signed_effort_difference_and_inclusive_cash_boundary
                  diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
                  military_units: Res<MilitaryUnits>,
-                 navy: Navy| {
+                 navy: FightingShips,
+                 landings: Landings| {
                     show_turn_alerts(
                         true,
                         &mut turn,
@@ -144,6 +149,7 @@ fn treasury_prompts_use_the_signed_effort_difference_and_inclusive_cash_boundary
                         &nations,
                         &military_units,
                         &navy,
+                        &landings,
                     )
                 },
             )
@@ -213,7 +219,7 @@ fn city_compares_eligible_leaders_in_slot_order_without_rolling_ties() {
                  technology: Res<TechnologyState>,
                  nations: Res<Nations>,
                  military_units: Res<MilitaryUnits>,
-                 navy: crate::Navy| city_advice(
+                 navy: crate::FightingShips| city_advice(
                     &turn,
                     &technology,
                     &nations,
@@ -232,7 +238,7 @@ fn city_compares_eligible_leaders_in_slot_order_without_rolling_ties() {
                  technology: Res<TechnologyState>,
                  nations: Res<Nations>,
                  military_units: Res<MilitaryUnits>,
-                 navy: crate::Navy| city_advice(
+                 navy: crate::FightingShips| city_advice(
                     &turn,
                     &technology,
                     &nations,
@@ -250,7 +256,7 @@ fn city_compares_eligible_leaders_in_slot_order_without_rolling_ties() {
              technology: Res<TechnologyState>,
              nations: Res<Nations>,
              military_units: Res<MilitaryUnits>,
-             navy: crate::Navy| city_advice(
+             navy: crate::FightingShips| city_advice(
                 &turn,
                 &technology,
                 &nations,
@@ -271,7 +277,7 @@ fn city_compares_eligible_leaders_in_slot_order_without_rolling_ties() {
              technology: Res<TechnologyState>,
              nations: Res<Nations>,
              military_units: Res<MilitaryUnits>,
-             navy: crate::Navy| city_advice(
+             navy: crate::FightingShips| city_advice(
                 &turn,
                 &technology,
                 &nations,
@@ -309,7 +315,7 @@ fn oil_requires_a_global_unlock_then_distinguishes_absent_and_undersized_refiner
                  technology: Res<TechnologyState>,
                  nations: Res<Nations>,
                  military_units: Res<MilitaryUnits>,
-                 navy: crate::Navy| city_advice(
+                 navy: crate::FightingShips| city_advice(
                     &turn,
                     &technology,
                     &nations,
@@ -346,7 +352,7 @@ fn capability_reminder_checks_the_latest_unlock_every_fifth_turn() {
                  technology: Res<TechnologyState>,
                  diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
-                 navy: Navy,
+                 navy: FightingShips,
                  pending: Res<PendingWorkState>| choose_newspaper_advice(
                     true,
                     &turn,
@@ -389,7 +395,7 @@ fn the_ministers_draw_from_the_random_stream_only_when_alerts_are_enabled() {
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
-             navy: Navy,
+             navy: FightingShips,
              pending: Res<PendingWorkState>| choose_newspaper_advice(
                 false,
                 &turn,
@@ -414,7 +420,7 @@ fn the_ministers_draw_from_the_random_stream_only_when_alerts_are_enabled() {
          technology: Res<TechnologyState>,
          diplomacy: Res<DiplomacyState>,
          nations: Res<Nations>,
-         navy: Navy,
+         navy: FightingShips,
          pending: Res<PendingWorkState>| {
             choose_newspaper_advice(
                 true,
@@ -470,7 +476,7 @@ fn newspaper_orders_reports_and_suppresses_reminders_after_two_warnings() {
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
-             navy: Navy,
+             navy: FightingShips,
              pending: Res<PendingWorkState>| choose_newspaper_advice(
                 true,
                 &turn,
@@ -497,7 +503,7 @@ fn newspaper_orders_reports_and_suppresses_reminders_after_two_warnings() {
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
-             navy: Navy,
+             navy: FightingShips,
              pending: Res<PendingWorkState>| choose_newspaper_advice(
                 true,
                 &turn,
@@ -534,7 +540,7 @@ fn newspaper_orders_reports_and_suppresses_reminders_after_two_warnings() {
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
-             navy: Navy,
+             navy: FightingShips,
              pending: Res<PendingWorkState>| choose_newspaper_advice(
                 true,
                 &turn,
@@ -563,7 +569,7 @@ fn newspaper_orders_reports_and_suppresses_reminders_after_two_warnings() {
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
-             navy: Navy,
+             navy: FightingShips,
              pending: Res<PendingWorkState>| choose_newspaper_advice(
                 true,
                 &turn,
@@ -605,7 +611,7 @@ fn military_comparisons_use_the_nations_army_and_navy_separately() {
              technology: Res<TechnologyState>,
              nations: Res<Nations>,
              military_units: Res<MilitaryUnits>,
-             navy: crate::Navy| city_advice(
+             navy: crate::FightingShips| city_advice(
                 &turn,
                 &technology,
                 &nations,
@@ -625,7 +631,7 @@ fn military_comparisons_use_the_nations_army_and_navy_separately() {
              technology: Res<TechnologyState>,
              nations: Res<Nations>,
              military_units: Res<MilitaryUnits>,
-             navy: crate::Navy| city_advice(
+             navy: crate::FightingShips| city_advice(
                 &turn,
                 &technology,
                 &nations,
@@ -642,7 +648,7 @@ fn military_comparisons_use_the_nations_army_and_navy_separately() {
              technology: Res<TechnologyState>,
              nations: Res<Nations>,
              military_units: Res<MilitaryUnits>,
-             navy: crate::Navy| city_advice(
+             navy: crate::FightingShips| city_advice(
                 &turn,
                 &technology,
                 &nations,
@@ -693,7 +699,7 @@ fn wartime_reports_list_only_exposed_places_and_do_not_count_toward_reminder_lim
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
-             navy: Navy,
+             navy: FightingShips,
              pending: Res<PendingWorkState>| choose_newspaper_advice(
                 true,
                 &turn,
@@ -720,7 +726,7 @@ fn wartime_reports_list_only_exposed_places_and_do_not_count_toward_reminder_lim
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
-             navy: Navy,
+             navy: FightingShips,
              pending: Res<PendingWorkState>| choose_newspaper_advice(
                 true,
                 &turn,

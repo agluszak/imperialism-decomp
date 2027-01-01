@@ -52,7 +52,7 @@ pub fn newspaper_military_power(
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> i32 {
     council_comparative_power(diplomacy, nations, military_units, navy)[nation].military
 }
@@ -63,7 +63,7 @@ pub fn newspaper_commodity_power(
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> i32 {
     council_comparative_power(diplomacy, nations, military_units, navy)[nation].commodity
 }
@@ -106,7 +106,7 @@ pub(crate) fn rebuild_council_ballot(
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) {
     let force_full_clear = kind == CouncilKind::Final;
     if diplomacy.influence_thresholds.as_array()[0] == 0 {
@@ -292,7 +292,7 @@ fn council_comparative_power(
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> MajorNationTable<CouncilPower> {
     let mut rows: MajorNationTable<CouncilPower> = MajorNationTable::default();
     let mut territory: MajorNationTable<i32> = MajorNationTable::default();
@@ -310,11 +310,10 @@ fn council_comparative_power(
             })
             .sum::<i32>()
             + navy
-                .ships()
-                .map(|(_, ship)| ship)
-                .filter(|ship| ship.nation == nation.nation())
-                .map(|ship| {
-                    NAVY_POWER_WEIGHT[ship.ship_type] * (i32::from(ship.experience) / 100 + 10) / 10
+                .iter()
+                .filter(|(owner, ..)| owner.0 == nation.nation())
+                .map(|(_, _, &ship_type, _, experience)| {
+                    NAVY_POWER_WEIGHT[ship_type] * (i32::from(experience.0) / 100 + 10) / 10
                 })
                 .sum::<i32>()
             + 500;
@@ -369,7 +368,7 @@ mod tests {
              mut diplomacy: ResMut<DiplomacyState>,
              mut nations: ResMut<Nations>,
              military_units: Res<MilitaryUnits>,
-             navy: Navy| {
+             navy: FightingShips| {
                 rebuild_council_ballot(
                     CouncilKind::Regular,
                     &map,
@@ -392,7 +391,7 @@ mod tests {
              mut diplomacy: ResMut<DiplomacyState>,
              mut nations: ResMut<Nations>,
              military_units: Res<MilitaryUnits>,
-             navy: Navy| {
+             navy: FightingShips| {
                 rebuild_council_ballot(
                     CouncilKind::Regular,
                     &map,

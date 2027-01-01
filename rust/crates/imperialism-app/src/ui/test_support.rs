@@ -7,9 +7,10 @@ use bevy::input::keyboard::{Key, KeyCode, KeyboardInput};
 use bevy::input_focus::FocusedInput;
 use bevy::prelude::{App, Children, Entity, Resource, With, World};
 use imperialism_core::{
-    BattleReports, CivilianUnits, DiplomacyState, GameSnapshot, MapMgr, MilitaryUnits, Missions,
-    Nations, Ocean, Owner, PendingWorkState, RetailCrtRng, RetailLcg, RngState, TechnologyState,
-    TileId, TradeMarketState, TurnContinuation, TurnOptions, TurnState,
+    BattleReports, CivilianUnits, DiplomacyState, FleetRoster, GameSnapshot, MapMgr, MilitaryUnits,
+    Missions, Nations, Ocean, Owner, PendingWorkState, RetailCrtRng, RetailLcg, RngState, ShipId,
+    SimulationPlugin, TaskForceId, TechnologyState, TileId, TradeMarketState, TurnContinuation,
+    TurnOptions, TurnState,
 };
 use imperialism_formats::{LegacySaveV62, RetailAssets};
 use std::sync::LazyLock;
@@ -202,11 +203,22 @@ pub fn retail_app(initial: crate::AppState) -> anyhow::Result<bevy::prelude::App
         .insert_resource(retail_fonts)
         .init_resource::<ui::GamePreferences>()
         .add_plugins((
+            SimulationPlugin,
             ui::UiWindowPlugin,
             ui::RetailUiPlugin,
             crate::media::ImperialismMediaPlugin,
         ));
     Ok(app)
+}
+
+pub(crate) fn ship(id: ShipId, world: &World) -> Entity {
+    let roster = world.resource::<FleetRoster>();
+    roster.ship(id).expect("the game has the ship")
+}
+
+pub(crate) fn task_force(id: TaskForceId, world: &World) -> Entity {
+    let roster = world.resource::<FleetRoster>();
+    roster.task_force(id).expect("the game has the force")
 }
 
 /// Run Bevy visibility propagation in a headless app without a renderer.

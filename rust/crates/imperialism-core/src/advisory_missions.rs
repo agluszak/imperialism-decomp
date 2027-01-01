@@ -111,7 +111,7 @@ pub(crate) fn select_and_queue_advisory_map_missions_for(nation: MajorNationId, 
          diplomacy: Res<DiplomacyState>,
          mut nations: ResMut<Nations>,
          military_units: Res<MilitaryUnits>,
-         navy: Navy| {
+         navy: FightingShips| {
             for province in ProvinceId::all() {
                 if province_target(nation, province, &nations) != Some(AiTargetState::Candidate) {
                     continue;
@@ -224,7 +224,7 @@ pub(crate) fn select_and_queue_advisory_map_missions_for(nation: MajorNationId, 
         }) {
             continue;
         }
-        let mask = world.access(|navy: Navy| zone_nation_key_mask(zone, &navy));
+        let mask = world.access(|navy: FightingShips| zone_nation_key_mask(zone, &navy));
         for other in MajorNationId::all() {
             if other == nation {
                 continue;
@@ -564,7 +564,7 @@ fn advisory_province_score(
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> f32 {
     let Some(owner) = map.provinces[province].owner() else {
         return 0.0;
@@ -611,7 +611,7 @@ fn navy_power_factor(
     technology: &TechnologyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> f32 {
     force_ratio_factor(
         selected,
@@ -656,7 +656,12 @@ fn province_strength_factor(
         / (node - -100.0)
 }
 
-fn navy_zone_factor(zone: OceanZoneId, selected: NationId, ocean: &Ocean, navy: &Navy) -> f32 {
+fn navy_zone_factor(
+    zone: OceanZoneId,
+    selected: NationId,
+    ocean: &Ocean,
+    navy: &FightingShips,
+) -> f32 {
     let Some(major) = MajorNationId::from_nation(selected) else {
         return 0.0;
     };
@@ -705,7 +710,7 @@ fn map_action_context_score(
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> f32 {
     let active: Vec<NationId> = NationId::all()
         .filter(|&slot| nations.majors[&nation].economy.candidate_nation_flags[slot] != 0)
@@ -778,23 +783,21 @@ fn sum_weighted_neighbor_scores(
         .sum()
 }
 
-fn navy_priority_in_zone(nation: MajorNationId, zone: OceanZoneId, navy: &Navy) -> i32 {
-    navy.ships()
-        .map(|(_, ship)| ship)
-        .filter(|ship| ship.nation == nation.nation() && ship.location == zone)
+fn navy_priority_in_zone(nation: MajorNationId, zone: OceanZoneId, navy: &FightingShips) -> i32 {
+    navy.iter()
+        .filter(|(owner, location, ..)| owner.0 == nation.nation() && location.0 == zone)
         .map(ship_studliness)
         .sum()
 }
 
-fn navy_priority_total(nation: MajorNationId, navy: &Navy) -> i32 {
-    navy.ships()
-        .map(|(_, ship)| ship)
-        .filter(|ship| ship.nation == nation.nation())
+fn navy_priority_total(nation: MajorNationId, navy: &FightingShips) -> i32 {
+    navy.iter()
+        .filter(|(owner, ..)| owner.0 == nation.nation())
         .map(ship_studliness)
         .sum()
 }
 
-fn zone_count_with_nation_bit(nation: MajorNationId, ocean: &Ocean, navy: &Navy) -> i32 {
+fn zone_count_with_nation_bit(nation: MajorNationId, ocean: &Ocean, navy: &FightingShips) -> i32 {
     let bit = 1u16 << nation.get();
     ocean
         .zones
@@ -806,11 +809,11 @@ fn zone_count_with_nation_bit(nation: MajorNationId, ocean: &Ocean, navy: &Navy)
         .count() as i32
 }
 
-pub(crate) fn zone_nation_key_mask(zone: OceanZoneId, navy: &Navy) -> u16 {
+pub(crate) fn zone_nation_key_mask(zone: OceanZoneId, navy: &FightingShips) -> u16 {
     let mut mask = 0u16;
-    for (_, ship) in navy.ships() {
-        if ship.location == zone {
-            mask |= 1 << ship.nation.get();
+    for (owner, location, ..) in navy {
+        if location.0 == zone {
+            mask |= 1 << owner.0.get();
         }
     }
     mask
@@ -1048,17 +1051,16 @@ fn insert_scored<T>(list: &mut Vec<(i16, T)>, candidate: (i16, T), rng: &mut Rng
     list.push(candidate);
 }
 
-fn ship_studliness(ship: Ship<'_>) -> i32 {
-    let desc = crate::navy_orders::NAVY_DESCRIPTORS[ship.ship_type];
+fn ship_studliness((_, _, &ship_type, strength, experience): FightingShip<'_>) -> i32 {
+    let desc = crate::navy_orders::NAVY_DESCRIPTORS[ship_type];
     let task_force = desc.task_force_weight;
     if task_force == 0 {
         return 0;
     }
-    let quantity_term = i32::from(ship.experience) / 100;
+    let quantity_term = i32::from(experience.0) / 100;
     let navy_term = (quantity_term + desc.navy_priority_weight * 10 + 5) / 10;
     let resolve_term = (quantity_term + desc.resolve_weight * 10 + 5) / 10;
-    ((navy_term + desc.calculate_weight) * 100 + resolve_term + i32::from(ship.strength))
-        / task_force
+    ((navy_term + desc.calculate_weight) * 100 + resolve_term + i32::from(strength.0)) / task_force
 }
 
 fn empty_army() -> ArmyMissionState {

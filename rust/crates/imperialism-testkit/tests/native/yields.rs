@@ -3,7 +3,7 @@
 use super::NationCase;
 use bevy_ecs::prelude::{Res, ResMut};
 use imperialism_core::{
-    DiplomacyState, MapMgr, Nations, Navy, TurnState, rebuild_nation_resource_yields,
+    DiplomacyState, MapMgr, Nations, SeaPatrols, TurnState, rebuild_nation_resource_yields,
 };
 
 native!(
@@ -18,14 +18,14 @@ native!(
              map: Res<MapMgr>,
              diplomacy: Res<DiplomacyState>,
              mut nations: ResMut<Nations>,
-             navy: Navy| {
+             patrols: SeaPatrols| {
                 rebuild_nation_resource_yields(
                     case.nation,
                     &turn,
                     &map,
                     &diplomacy,
                     &mut nations,
-                    &navy,
+                    &patrols,
                 )
             },
         );

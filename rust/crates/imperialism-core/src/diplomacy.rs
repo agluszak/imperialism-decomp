@@ -1009,7 +1009,7 @@ pub fn diplomacy_military_power_band(
     nation: MajorNationId,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> u8 {
     let scores = MajorNationId::all()
         .filter(|&candidate| nation_is_eligible_for_optional_phase(candidate.nation(), nations))

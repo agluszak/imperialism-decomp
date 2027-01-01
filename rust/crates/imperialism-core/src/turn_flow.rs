@@ -22,9 +22,9 @@ use crate::turn_tail::{
 };
 use crate::{
     BattleReports, CivilianUnits, DebtNotice, Difficulty, DiplomacyState, DiplomacyWarJoinPrompt,
-    EliminationOutcome, GameData, MajorNationId, MapMgr, MilitaryUnits, NationId, Nations, Navy,
-    NewsState, Ocean, PendingWorkState, QuarterGateResult, RngState, Technology, TechnologyState,
-    TradeMarketState, TurnAdvice, WorldAccess,
+    EliminationOutcome, FightingShips, GameData, Landings, MajorNationId, MapMgr, MilitaryUnits,
+    NationId, Nations, NewsState, Ocean, PendingWorkState, QuarterGateResult, RngState, Technology,
+    TechnologyState, TradeMarketState, TurnAdvice, WorldAccess,
 };
 use bevy_ecs::prelude::{Res, ResMut, Resource, World};
 use enum_map::{Enum, EnumMap};
@@ -477,7 +477,8 @@ pub fn answer(
                  diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
                  military_units: Res<MilitaryUnits>,
-                 navy: Navy| {
+                 navy: FightingShips,
+                 landings: Landings| {
                     show_turn_alerts(
                         options.alerts,
                         &mut turn,
@@ -488,6 +489,7 @@ pub fn answer(
                         &nations,
                         &military_units,
                         &navy,
+                        &landings,
                     )
                 },
             );
@@ -525,7 +527,8 @@ pub fn answer(
              mut nations: ResMut<Nations>,
              mut military_units: ResMut<MilitaryUnits>,
              mut civilian_units: ResMut<CivilianUnits>,
-             navy: Navy,
+             navy: FightingShips,
+             landings: Landings,
              mut pending: ResMut<PendingWorkState>,
              mut continuation: ResMut<TurnContinuation>| {
                 resolve_diplomacy_prompt(
@@ -540,6 +543,7 @@ pub fn answer(
                     &mut military_units,
                     &mut civilian_units,
                     &navy,
+                    &landings,
                     &mut pending,
                     &mut continuation,
                 )
@@ -596,27 +600,16 @@ pub fn answer(
             *world.resource_mut::<TurnContinuation>() = Pending::None;
         }
         (Answer::CloseNewspaper, Pending::Newspaper { .. }) => {
+            *world.resource_mut::<TurnContinuation>() = Pending::None;
+            world
+                .run_system_cached(return_to_map)
+                .expect("the world runs a game");
             world.access(
                 |mut turn: ResMut<TurnState>,
-                 mut map: ResMut<MapMgr>,
-                 ocean: Res<Ocean>,
+
                  mut rng: ResMut<RngState>,
-                 nations: Res<Nations>,
-                 mut civilian_units: ResMut<CivilianUnits>,
-                 navy: Navy,
-                 mut news: ResMut<NewsState>,
-                 mut pending: ResMut<PendingWorkState>,
-                 mut continuation: ResMut<TurnContinuation>| {
-                    *continuation = Pending::None;
-                    return_to_map(
-                        &mut turn,
-                        &mut map,
-                        &ocean,
-                        &nations,
-                        &navy,
-                        &mut news,
-                        &mut pending,
-                    );
+
+                 mut civilian_units: ResMut<CivilianUnits>| {
                     if let Some((unit, _)) =
                         first_idle_civilian(turn.active_nation, &civilian_units)
                     {
@@ -846,7 +839,8 @@ pub fn advance_turn(options: TurnOptions, world: &mut World) -> TurnStop {
                      mut nations: ResMut<Nations>,
                      mut military_units: ResMut<MilitaryUnits>,
                      mut civilian_units: ResMut<CivilianUnits>,
-                     navy: Navy,
+                     navy: FightingShips,
+                     landings: Landings,
                      mut pending: ResMut<PendingWorkState>,
                      mut continuation_state: ResMut<TurnContinuation>| {
                         turn.phase = PhaseCode::TRADE;
@@ -862,6 +856,7 @@ pub fn advance_turn(options: TurnOptions, world: &mut World) -> TurnStop {
                             &mut military_units,
                             &mut civilian_units,
                             &navy,
+                            &landings,
                             &mut pending,
                             &mut continuation_state,
                         );
@@ -1006,7 +1001,7 @@ pub fn advance_turn(options: TurnOptions, world: &mut World) -> TurnStop {
                      technology: Res<TechnologyState>,
                      diplomacy: Res<DiplomacyState>,
                      mut nations: ResMut<Nations>,
-                     navy: Navy,
+                     navy: FightingShips,
                      mut news: ResMut<NewsState>,
                      mut pending: ResMut<PendingWorkState>,
                      battle_reports: Res<BattleReports>,
@@ -1047,25 +1042,9 @@ pub fn advance_turn(options: TurnOptions, world: &mut World) -> TurnStop {
                 );
             }
             PhaseCode::RETURN_TO_MAP => {
-                world.access(
-                    |mut turn: ResMut<TurnState>,
-                     mut map: ResMut<MapMgr>,
-                     ocean: Res<Ocean>,
-                     nations: Res<Nations>,
-                     navy: Navy,
-                     mut news: ResMut<NewsState>,
-                     mut pending: ResMut<PendingWorkState>| {
-                        return_to_map(
-                            &mut turn,
-                            &mut map,
-                            &ocean,
-                            &nations,
-                            &navy,
-                            &mut news,
-                            &mut pending,
-                        )
-                    },
-                );
+                world
+                    .run_system_cached(return_to_map)
+                    .expect("the world runs a game");
             }
             phase => panic!("unsupported internal turn phase {phase:?}"),
         }

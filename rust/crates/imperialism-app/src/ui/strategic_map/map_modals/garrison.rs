@@ -17,7 +17,7 @@ struct UnitLine {
 #[derive(Clone, Copy)]
 pub(super) enum NameTarget {
     Unit(MilitaryUnitId),
-    Ship(TaskForceId, ShipId),
+    Ship { force: Entity, ship: Entity },
 }
 
 pub(super) fn bind_rename_button(
@@ -47,7 +47,9 @@ pub(super) fn bind_rename_button(
 pub(super) fn register(app: &mut App) {
     app.add_systems(
         Update,
-        project_units.run_if(roster_changed::<(MilitaryUnits,), UnitLine>()),
+        project_units.run_if(roster_changed::<UnitLine, _>(
+            resource_exists_and_changed::<MilitaryUnits>,
+        )),
     );
 }
 
@@ -387,13 +389,13 @@ fn bind_rename(
     mut commands: Commands,
     scenes: SceneParts<generated::Mapview3508>,
     military_units: Res<MilitaryUnits>,
-    navy: Navy,
+    names: Query<&UnitName>,
     assets: RetailTextAssets,
 ) {
     let scene = scenes.of(root);
     let (title, limit, current) = match target {
         NameTarget::Unit(id) => (1, 24, military_units.get(&id).map(|unit| unit.name())),
-        NameTarget::Ship(_, ship) => (5, 16, navy.find_ship(ship).map(|ship| ship.name)),
+        NameTarget::Ship { ship, .. } => (5, 16, names.get(ship).ok().map(|name| name.0.as_str())),
     };
     let Some(current) = current else {
         commands.entity(root).despawn();
@@ -421,16 +423,20 @@ fn bind_rename(
               fields: Query<&EditableText>,
               turn: Res<TurnState>,
               mut military_units: ResMut<MilitaryUnits>,
-              mut navy: NavyMut| {
+              mut commands: Commands| {
             let value = fields.get(name).expect("unit name").value().to_string();
-            let _ = match target {
+            match target {
                 NameTarget::Unit(id) => {
-                    rename_garrison_unit(id, &value, &turn, &mut military_units)
+                    let _ = rename_garrison_unit(id, &value, &turn, &mut military_units);
                 }
-                NameTarget::Ship(force, ship) => {
-                    rename_task_force_ship(force, ship, &value, &turn, &mut navy)
+                NameTarget::Ship { force, ship } => {
+                    commands.trigger(RenameShip {
+                        ship,
+                        force,
+                        name: value,
+                    });
                 }
-            };
+            }
         },
     );
     bind_close_buttons(&mut commands, root, okay, Some(cancel));

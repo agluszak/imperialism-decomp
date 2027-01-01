@@ -73,7 +73,8 @@ pub fn do_diplomacy(
     nations: &mut Nations,
     military_units: &mut MilitaryUnits,
     civilian_units: &mut CivilianUnits,
-    navy: &Navy,
+    navy: &FightingShips,
+    landings: &Landings,
     pending: &mut PendingWorkState,
     continuation: &mut TurnContinuation,
 ) {
@@ -112,6 +113,7 @@ pub fn do_diplomacy(
         military_units,
         civilian_units,
         navy,
+        landings,
         pending,
     );
 }
@@ -148,7 +150,8 @@ pub(crate) fn resolve_diplomacy_prompt(
     nations: &mut Nations,
     military_units: &mut MilitaryUnits,
     civilian_units: &mut CivilianUnits,
-    navy: &Navy,
+    navy: &FightingShips,
+    landings: &Landings,
     pending: &mut PendingWorkState,
     continuation: &mut TurnContinuation,
 ) {
@@ -182,6 +185,7 @@ pub(crate) fn resolve_diplomacy_prompt(
                 military_units,
                 civilian_units,
                 navy,
+                landings,
                 pending,
             )
         }
@@ -231,7 +235,7 @@ fn apply_diplomacy_inter_nation_states(
     nations: &mut Nations,
     military_units: &mut MilitaryUnits,
     civilian_units: &mut CivilianUnits,
-    navy: &Navy,
+    navy: &FightingShips,
     pending: &mut PendingWorkState,
 ) {
     for nation in MajorNationId::all().rev() {
