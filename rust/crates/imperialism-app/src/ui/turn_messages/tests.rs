@@ -3,8 +3,8 @@ use bevy::ecs::system::RunSystemOnce;
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Activate;
 use imperialism_model::{
-    CivilianUnitKind, GameSnapshot, MajorNationId, ManagementScreen, MinorNationId, NationEntities,
-    PhaseCode, ResourceKind, ShipType, TileId, TurnContinuation, TurnStartEvent, TurnState,
+    CivilianUnitKind, GameSnapshot, MajorNationId, ManagementScreen, MinorNationId, PhaseCode,
+    ResourceKind, ShipType, TileId, TurnContinuation, TurnStartEvent, TurnState,
 };
 use imperialism_simulation::StartGame;
 use imperialism_simulation::{advance_turn, pending_land_sales};
@@ -12,7 +12,7 @@ use indexmap::IndexMap;
 
 use super::*;
 use imperialism_model::{CountryName, NationRecords};
-use imperialism_simulation::{NationAccess, WorldAccess};
+use imperialism_simulation::NationAccess;
 
 fn entry(unit: ProducedUnit, count: i16) -> TurnSummary {
     TurnSummary {
@@ -244,14 +244,12 @@ fn land_sales_cross_the_newspaper_boundary_once_and_center_each_tile() -> anyhow
         );
         let session = GameSnapshot::capture(app.world());
         assert_eq!(
-            app.world_mut().access(
-                |turn: Res<TurnState>,
-                 pending: Res<PendingWorkState>,
-                 nations: Res<NationEntities>,
-                 statuses: Query<&CountryStatus>| {
-                    pending_land_sales(&turn, &nations, &statuses, &pending).count()
-                }
-            ),
+            pending_land_sales(
+                app.world().resource(),
+                Some(app.world().nation(player)),
+                app.world().resource(),
+            )
+            .count(),
             0
         );
         let map = app.world().resource::<StrategicView>();
@@ -301,7 +299,9 @@ fn a_later_game_waits_for_the_last_turn_with_city_advice() {
     world.init_resource::<LastCityAdvice>();
     let mut advised = |turn| {
         ui::insert_game_session_world(&mut world, outpaced_transport(turn).0);
-        world.run_system_once(queue_city_advice).unwrap();
+        world
+            .run_system_once(city_advice.pipe(queue_city_advice))
+            .unwrap();
         let mut queues = world.query_filtered::<Entity, With<PendingTurnMessages>>();
         let queue = queues.iter(&world).next();
         queue.is_some_and(|queue| world.despawn(queue))

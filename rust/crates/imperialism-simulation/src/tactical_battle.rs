@@ -66,24 +66,22 @@ pub(crate) fn army_battle_differential_snapshot(
     })
 }
 
-/// Retail's tactical-battle preference and participant watch flags decide
-/// before a battle starts.
-pub(crate) fn next_land_battle_is_unwatched(
-    tactical_battles: bool,
-    nations: &NationEntities,
-    eligible: &Query<&DiplomacyEligible>,
-    continuation_state: &TurnContinuation,
-) -> bool {
-    let TurnContinuation::LandBattle(continuation) = continuation_state else {
-        return false;
-    };
-    let battle = &continuation.battle;
-    continuation.army_battle.is_none()
-        && !(tactical_battles
-            && [battle.attacker_nation, battle.defender_nation]
-                .into_iter()
-                .filter_map(MajorNationId::from_nation)
-                .any(|nation| nations.read(nation, eligible).0))
+/// A battle can take a province and create another encounter. Check the
+/// participants again after each settlement, never taking over a live battle.
+pub(crate) fn fight_unwatched_battles(world: &mut World) {
+    while let TurnContinuation::LandBattle(next) = world.resource::<TurnContinuation>() {
+        let battle = &next.battle;
+        if next.army_battle.is_some()
+            || world.resource::<TurnOptions>().tactical_battles
+                && [battle.attacker_nation, battle.defender_nation]
+                    .into_iter()
+                    .filter_map(MajorNationId::from_nation)
+                    .any(|nation| world.nation::<DiplomacyEligible>(nation).0)
+        {
+            break;
+        }
+        fight_land_battle(world);
+    }
 }
 
 pub(crate) fn start_army_battle(

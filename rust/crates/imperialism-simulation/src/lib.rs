@@ -132,6 +132,7 @@ pub use military_reports::{
     GarrisonRow, GarrisonUpgrade, NavyRosterKind, NavyRosterRow, army_report_model,
     army_roster_model, fleet_report_model, garrison_dismissals, garrison_model, navy_roster_rows,
 };
+#[cfg(test)]
 pub(crate) use nations::remove_major;
 pub use nations::{NationAccess, towns_of};
 pub(crate) use navy::FightingShip;
@@ -241,13 +242,14 @@ pub use turn_advice::{
 pub use turn_flow::{
     CinematicKind, CouncilDecision, InvalidTurnAnswer, TurnAnswer, TurnOptions, advance_turn,
     answer, begin_campaign, council_stage, current_debt_notice, current_technology_report,
-    current_town_naming, opening_cinematic_movie, reset_turn_flags,
+    current_town_naming, opening_cinematic_movie,
 };
 pub use turn_schedule::{AdvanceTurn, TurnSet};
+#[cfg(feature = "oracle")]
+pub use turn_tail::update_great_power_pressure;
 pub use turn_tail::{
-    EliminationOutcome, QuarterGateResult, advance_season_phase, diplomacy_offer_gate,
-    do_elimination_phase, do_great_power_pressure_phase, quarter_gate, return_to_map,
-    show_turn_alerts, update_great_power_pressure,
+    QuarterGateResult, advance_season_phase, diplomacy_offer_gate, do_great_power_pressure_phase,
+    quarter_gate, return_to_map, show_turn_alerts,
 };
 pub use units::{
     StrategicCombatClass, StrategicCombatClassTable, deserialize_army_category_table,

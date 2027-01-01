@@ -15,14 +15,13 @@ use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
 use imperialism_formats::SoundId;
 use imperialism_model::{
-    CityGap, CivilianCompletion, CountryName, CountryStatus, DebtNotice, Difficulty, LandSale,
-    MapMgr, MilitaryUnitKind, NationCapacities, NationEntities, NewsState, Ocean, PendingWorkState,
-    ProducedUnit, Production, ProvinceEntities, ProvinceName, TechnologyState, TurnAdvice,
-    TurnAlert, TurnContinuation, TurnState, TurnSummary, Workforce,
+    CityGap, CivilianCompletion, CountryName, DebtNotice, Difficulty, LandSale, MapMgr,
+    MilitaryUnitKind, NationCapacities, NationEntities, NewsState, Ocean, PendingWorkState,
+    ProducedUnit, ProvinceEntities, ProvinceName, TurnAdvice, TurnAlert, TurnContinuation,
+    TurnState, TurnSummary,
 };
 use imperialism_simulation::{
-    FightingShips, FightingUnits, TurnAnswer, city_advice, current_debt_notice, newspaper_advice,
-    newspaper_messages_due,
+    TurnAnswer, city_advice, current_debt_notice, newspaper_advice, newspaper_messages_due,
 };
 use std::collections::VecDeque;
 use std::fmt::Write;
@@ -33,7 +32,7 @@ impl Plugin for TurnMessagesPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<LastCityAdvice>()
             .add_systems(OnEnter(AppState::Newspaper), queue_newspaper)
-            .add_systems(OnEnter(AppState::City), queue_city_advice)
+            .add_systems(OnEnter(AppState::City), city_advice.pipe(queue_city_advice))
             .add_systems(OnEnter(AppState::DebtNotice), show_debt_notice)
             .add_systems(
                 Update,
@@ -137,33 +136,16 @@ pub(super) fn queue_land_sales(commands: &mut Commands, sales: impl Iterator<Ite
 struct LastCityAdvice(i32);
 
 fn queue_city_advice(
+    In(message): In<Option<TurnAdvice>>,
     mut commands: Commands,
     turn: Res<TurnState>,
-    technology: Res<TechnologyState>,
-    nations: Res<NationEntities>,
-    statuses: Query<&CountryStatus>,
-    capacities: Query<&NationCapacities>,
-    production: Query<&Production>,
-    workforces: Query<&Workforce>,
-    units: FightingUnits,
-    navy: FightingShips,
     preferences: Res<GamePreferences>,
     mut last_shown: ResMut<LastCityAdvice>,
 ) {
     let tick = turn.economic_turn;
     if preferences.turn_alerts_enabled()
         && last_shown.0 < tick
-        && let Some(message) = city_advice(
-            &turn,
-            &technology,
-            &nations,
-            &statuses,
-            &capacities,
-            &production,
-            &workforces,
-            &units,
-            &navy,
-        )
+        && let Some(message) = message
     {
         last_shown.0 = tick;
         PendingTurnMessages {

@@ -267,11 +267,36 @@ The Rust port still assigns free ships to the first eligible fleet in queue
 order. Retail's general ship fitness and reassessment loop, beachhead transport
 requirements and scattered-ship pressure need separate parity cases.
 
+### Turn execution
+
+[AdvanceGlobalTurnStateMachine](../../decomp/src/game/ui_screens/TSimMgr.cpp)
+writes the next phase before opening a view. In
+[AdvanceTurn](../crates/imperialism-simulation/src/turn_schedule.rs) the
+phase check runs once for the group. A continuation blocks later groups.
+The saved phase and continuation are sufficient to resume after a reload.
+
+1. Town naming visits nation slots and each power's town list in order.
+   Calculate resources and draw one suggestion on opening a dialog. Naming
+   one town may expose another before military orders start.
+2. Battle reports precede eliminations. Process empty major slots first,
+   then landless minors in slot order. Finish notifications and removals
+   before counting survivors. An eliminated player loses even if just one
+   eligible power remains.
+3. After city production, check human accounts from slot six down to zero.
+   Post the deal book before applying sales and interest. Acknowledging a
+   debt report consumes one notice. A bankruptcy opens the loss movie.
+4. The council can redirect the next phase to victory or defeat. Only the
+   season step decrements a positive cooldown and advances the tick.
+5. Assemble newspaper pages before player rewards, acknowledge status flags
+   after the rewards, then choose advice. Diplomatic ties may draw even if
+   the winner gets no message. Publish the entire issue before suspending.
+   Closing it runs the map step, including the idle civilian selection and
+   the playlist draw when music is enabled.
+
 ### Remaining work
 
 | Process | Design decision to verify against retail |
 | --- | --- |
-| Turn execution | Make the schedule express dependencies between operations. Test each suspension and resumption against uninterrupted play. |
 | Cleanup | Remove `WorldAccess`, obsolete entry points and redundant lookup methods as the operations using them disappear. |
 
 For review, identify deleted orchestration and dependencies, the populations

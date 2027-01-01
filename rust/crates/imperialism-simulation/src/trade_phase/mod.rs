@@ -441,7 +441,7 @@ mod tests {
         player.economy.ledger.remembered_trade_offers_by_resource[ResourceKind::Coal] = -1;
 
         let world = &mut state.start();
-        assert_eq!(do_elimination_phase(world), EliminationOutcome::Continue);
+        world.run_schedule(RetailStep::Elimination);
         assert!(!world.resource::<NationEntities>().contains(eliminated));
         let Some(offer) = begin_trade_phase(world) else {
             panic!("expected the minor's coal offer");

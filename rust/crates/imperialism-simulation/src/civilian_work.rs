@@ -5,7 +5,6 @@ use crate::civilian_phase::{
 };
 use crate::civilians::{civilians_on_tile, dismiss_civilian, move_civilian_to, tile_of};
 use crate::military_phase::eligible_great_power;
-use crate::nations::town_at;
 use crate::ocean::ensure_port_zone_for_tile;
 use crate::*;
 use bevy_ecs::prelude::*;
@@ -1583,18 +1582,48 @@ pub(crate) fn build_town(tile: TileId, nation: MajorNationId, site: TownSite, wo
     }
 }
 
-/// Retail `TNewTownView::StuffValues` calls `TTown::CalculateRawResources`
-/// before presenting the variable list of resource bars.
+/// The naming view computes resources and draws a suggestion only when
+/// presented. Retail visits powers in slot order and their towns in list order.
+pub(crate) fn begin_town_naming(
+    map: Res<MapMgr>,
+    provinces: Res<ProvinceEntities>,
+    development: Query<&Development>,
+    mut rng: ResMut<SimulationRng>,
+    nations: Res<NationEntities>,
+    powers: Query<(&NationId, &Towns)>,
+    mut towns: Query<(&TownTile, &mut TownState)>,
+    mut continuation: ResMut<TurnContinuation>,
+) {
+    for (&id, roster) in powers.iter_many(nations.in_slot_order()).matched() {
+        let mut towns = towns.iter_many_mut(roster.iter()).matched();
+        while let Some((&TownTile(tile), mut town)) = towns.fetch_next() {
+            if !town.needs_naming {
+                continue;
+            }
+            let nation = MajorNationId::from_nation(id).expect("only great powers have towns");
+            town.resource_yield_by_type =
+                new_town_raw_resources(tile, id, &map, &provinces, &development, town.enabled != 0);
+            *continuation = TurnContinuation::TownNaming(TownNaming {
+                nation,
+                tile,
+                suggestion: (rng.next_crt_rand() % 8 + 1) as u8,
+            });
+            return;
+        }
+    }
+}
+
+/// `TNewTownView::StuffValues` includes local resources and city development.
 fn new_town_raw_resources(
     town_tile: TileId,
-    nation: MajorNationId,
+    nation: NationId,
     map: &MapMgr,
     provinces: &ProvinceEntities,
     development: &Query<&Development>,
     enabled: bool,
 ) -> ResourceTable<i16> {
     let town_region = map[town_tile].region;
-    let owner = Some(TileOwnerTag::from_nation(nation.nation()));
+    let owner = Some(TileOwnerTag::from_nation(nation));
     let mut yields = ResourceTable::default();
     for tile_id in map
         .geometry()
@@ -1632,50 +1661,27 @@ fn new_town_raw_resources(
     yields
 }
 
-/// Retail `TNewTownView::StuffValues` computes raw resources when the naming
-/// view is presented, not when `TTown` is constructed. Then
-/// `TTownNameDialog::DoPostCreate` selects one of eight STR# 7250 entries.
-pub(crate) fn begin_town_naming(
-    map: &MapMgr,
-    provinces: &ProvinceEntities,
-    development: &Query<&Development>,
-    rng: &mut SimulationRng,
-    nations: &NationEntities,
-    towns: &Query<&Towns>,
-    town_tiles: &Query<&TownTile>,
-    town_states: &mut Query<&mut TownState>,
-) -> Option<TownNaming> {
-    let (nation, tile, town) = nations
-        .majors()
-        .flat_map(|nation| {
-            towns_of(nation, nations, towns, town_tiles)
-                .into_iter()
-                .map(move |(tile, town)| (nation, tile, town))
-        })
-        .find(|&(.., town)| town_states.get(town).is_ok_and(|town| town.needs_naming))?;
-    let mut town = town_states.get_mut(town).expect("listed just now");
-    town.resource_yield_by_type =
-        new_town_raw_resources(tile, nation, map, provinces, development, town.enabled != 0);
-    Some(TownNaming {
-        nation,
-        tile,
-        suggestion: (rng.next_crt_rand() % 8 + 1) as u8,
-    })
-}
+#[derive(Event)]
+pub(crate) struct NameTown(pub String);
 
 pub(crate) fn name_town(
-    naming: TownNaming,
-    name: String,
-    nations: &NationEntities,
-    towns: &Query<&Towns>,
-    town_tiles: &Query<&TownTile>,
-    town_states: &mut Query<&mut TownState>,
+    mut name: On<NameTown>,
+    mut continuation: ResMut<TurnContinuation>,
+    mut towns: Query<(&TownTile, &TownOf, &mut TownState)>,
+    owners: Query<&NationId>,
 ) {
-    let town = town_at(naming.tile, naming.nation, nations, towns, town_tiles)
+    let TurnContinuation::TownNaming(naming) = *continuation else {
+        return;
+    };
+    let (_, _, mut town) = towns
+        .iter_mut()
+        .find(|(tile, owner, _)| {
+            tile.0 == naming.tile && owners.get(owner.0) == Ok(&naming.nation.nation())
+        })
         .expect("the town being named remains present");
-    let mut town = town_states.get_mut(town).expect("a town has its state");
-    town.name = name;
+    town.name = std::mem::take(&mut name.0);
     town.needs_naming = false;
+    *continuation = TurnContinuation::None;
 }
 
 fn flood_fill_region_marker(
@@ -2758,15 +2764,13 @@ mod tests {
         assert_eq!(world.get::<TownState>(before).unwrap().enabled, 0);
     }
 
-    fn available_land_sales(world: &mut World) -> Vec<LandSale> {
-        world.access(
-            |turn: Res<TurnState>,
-             nations: Res<NationEntities>,
-             statuses: Query<&CountryStatus>,
-             pending: Res<PendingWorkState>| {
-                pending_land_sales(&turn, &nations, &statuses, &pending).collect::<Vec<_>>()
-            },
-        )
+    fn available_land_sales(world: &World) -> Vec<LandSale> {
+        let turn = world.resource::<TurnState>();
+        let status = world
+            .resource::<NationEntities>()
+            .nation(turn.active_nation)
+            .and_then(|entity| world.get(entity));
+        pending_land_sales(turn, status, world.resource()).collect()
     }
 
     #[test]

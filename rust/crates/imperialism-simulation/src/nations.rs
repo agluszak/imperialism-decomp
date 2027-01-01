@@ -36,6 +36,7 @@ pub(crate) fn town_at(
 }
 
 /// Despawning a great power also removes its linked towns.
+#[cfg(test)]
 pub(crate) fn remove_major(nation: MajorNationId, world: &mut World) {
     let mut nations = world.resource_mut::<NationEntities>();
     let country = nations.nations[nation.nation()].take();

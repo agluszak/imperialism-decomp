@@ -1,4 +1,4 @@
-use bevy_ecs::prelude::Query;
+use bevy_ecs::prelude::{Query, Res, ResMut};
 use imperialism_model::*;
 use std::collections::BTreeMap;
 
@@ -138,14 +138,14 @@ pub fn can_reopen_newspaper(turn: &TurnState, news: &NewsState) -> bool {
 /// Mirrors `TNewsMgr::StartNewsPhase`. Consume the queue once, then draw
 /// battle reports and features in live nation order using the shared RNG.
 pub fn construct_newspaper_pages(
-    turn: &TurnState,
-    rng: &mut SimulationRng,
-    nations: &NationEntities,
-    eligible: &Query<&DiplomacyEligible>,
-    news: &mut NewsState,
-    pending: &mut PendingWorkState,
-    battle_reports: &BattleReports,
-    data: &GameData,
+    turn: Res<TurnState>,
+    mut rng: ResMut<SimulationRng>,
+    nations: Res<NationEntities>,
+    eligible: Query<&DiplomacyEligible>,
+    mut news: ResMut<NewsState>,
+    mut pending: ResMut<PendingWorkState>,
+    battle_reports: Res<BattleReports>,
+    data: Res<GameData>,
 ) {
     let templates = &data.news;
     let mut events = IssueEvents::default();
@@ -155,7 +155,10 @@ pub fn construct_newspaper_pages(
 
     let active = MajorNationId::from_nation(turn.active_nation);
     news.pages = MajorNationTable::from_fn(|nation| {
-        if active != Some(nation) && !(nations.contains(nation) && nations.read(nation, eligible).0)
+        if active != Some(nation)
+            && !nations
+                .get(nation, &eligible)
+                .is_some_and(|eligible| eligible.0)
         {
             return None;
         }
@@ -171,11 +174,11 @@ pub fn construct_newspaper_pages(
         page.extend(events.world.iter().cloned());
         page.fill_features(
             nation,
-            nations,
+            &nations,
             turn.economic_turn,
             templates.story_ids(),
             news.last_used_turn_by_nation_and_template[nation].as_mut(),
-            rng,
+            &mut rng,
         );
         page.finish()
     });

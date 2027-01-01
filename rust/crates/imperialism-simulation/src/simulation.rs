@@ -1,7 +1,7 @@
 //! The simulation as a plugin, for the graphical app and for headless runs.
 
 use bevy_app::{App, Plugin};
-use bevy_ecs::prelude::World;
+use bevy_ecs::prelude::{IntoSystem, World};
 use imperialism_model::*;
 
 /// Installs the systems that carry out the player's commands and the schedule
@@ -22,7 +22,12 @@ impl Plugin for SimulationPlugin {
             .add_schedule(crate::turn_schedule::advance_turn_schedule());
         #[cfg(any(test, feature = "oracle"))]
         register_retail_steps(app);
-        app.add_observer(crate::missions::retire_mission)
+        app.add_observer(crate::civilian_work::name_town)
+            .add_observer(
+                crate::turn_tail::notify_nation_eliminated
+                    .pipe(crate::turn_tail::remove_major_nation),
+            )
+            .add_observer(crate::missions::retire_mission)
             .add_observer(crate::advisory_missions::plan_missions)
             .add_observer(crate::military_phase::issue_orders)
             .add_observer(crate::military_phase::order_army)
@@ -43,6 +48,8 @@ pub enum RetailStep {
     Military,
     MilitaryCleanup,
     City,
+    Elimination,
+    ReturnToMap,
     AdvisoryMissions,
     ArmyMovement,
     HomeFleets,
@@ -66,6 +73,8 @@ fn register_retail_steps(app: &mut App) {
             crate::military_cleanup::military_cleanup_phase(),
         )
         .add_systems(City, crate::city_transport_phase::city_phase())
+        .add_systems(Elimination, crate::turn_tail::elimination_phase())
+        .add_systems(ReturnToMap, crate::turn_tail::return_to_map_phase())
         .add_systems(
             HomeFleets,
             crate::navy_orders::assessment::review_home_fleets,

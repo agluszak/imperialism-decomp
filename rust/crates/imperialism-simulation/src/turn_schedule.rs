@@ -1,25 +1,25 @@
-//! The schedule that resolves a turn. Every phase is a system that runs when
-//! the saved phase is its own. A decision that the player has to make stops
-//! the phases after it, and the next run starts from the phase that is due.
+//! Advance from the saved phase until a gameplay system requests a decision.
+//! A phase shares one run condition so posting its successor cannot cancel
+//! the rest of its systems.
 
 use crate::city_site::name_capitals;
 use crate::city_transport_phase::city_phase;
 use crate::civilian_work::{begin_town_naming, civilian_phase};
 use crate::combat_moves::{do_combat_moves, enter_land_battle};
-use crate::diplomacy_phase::{do_diplomacy, event_eligible};
+use crate::diplomacy_phase::do_diplomacy;
 use crate::military_cleanup::military_cleanup_phase;
 use crate::military_phase::military_phase;
 use crate::news::construct_newspaper_pages;
 use crate::pending::{dispatch_pending_status_prompts, mark_all_pending_status_flags_handled};
 use crate::recruitment::finalize_home_city_setup;
-use crate::tactical_battle::{fight_land_battle, next_land_battle_is_unwatched};
+use crate::tactical_battle::fight_unwatched_battles;
 use crate::technology::{apply_technology_advances_phase, consume_interactive_technology_unlock};
 use crate::trade_phase::{prepare::prepare_opening_trade, trade_phase};
-use crate::turn_advice::choose_newspaper_advice;
-use crate::turn_flow::request_diplomacy_music;
+use crate::turn_advice::{diplomatic_advice, present_newspaper};
+use crate::turn_flow::{enter_strategic_map, request_diplomacy_music};
 use crate::turn_tail::{
-    advance_season_phase, diplomacy_offer_gate, do_elimination_phase,
-    do_great_power_pressure_phase, quarter_gate, return_to_map,
+    advance_season_phase, diplomacy_offer_gate, do_great_power_pressure_phase, elimination_phase,
+    quarter_gate, return_to_map_phase,
 };
 use crate::*;
 use bevy_ecs::prelude::*;
@@ -92,7 +92,7 @@ pub(crate) fn advance_turn_schedule() -> Schedule {
     schedule.add_systems((
         (
             fight_unwatched_battles,
-            ask_for_town_name.run_if(nothing_to_decide),
+            begin_town_naming.run_if(nothing_to_decide),
             (
                 finish_home_cities,
                 name_capitals.run_if(|turn: Res<TurnState>| turn.scenario_map.is_none()),
@@ -107,7 +107,7 @@ pub(crate) fn advance_turn_schedule() -> Schedule {
         phase(PhaseCode::TRADE, PhaseCode::CIVILIANS, trade_phase()).in_set(Trade),
         (
             phase(PhaseCode::CIVILIANS, PhaseCode::MILITARY, civilian_phase()),
-            ask_for_town_name.run_if(nothing_to_decide),
+            begin_town_naming.run_if(nothing_to_decide),
         )
             .chain()
             .in_set(Civilians),
@@ -130,12 +130,12 @@ pub(crate) fn advance_turn_schedule() -> Schedule {
             phase(
                 PhaseCode::DIPLOMACY_OFFER,
                 PhaseCode::ELIMINATION,
-                show_battle_reports,
+                stop_at(TurnContinuation::PostCombatReports).run_if(diplomacy_offer_gate),
             ),
         )
             .chain()
             .in_set(Military),
-        elimination
+        elimination_phase()
             .run_if(is_due(PhaseCode::ELIMINATION))
             .in_set(Elimination),
         (
@@ -147,12 +147,12 @@ pub(crate) fn advance_turn_schedule() -> Schedule {
             phase(
                 PhaseCode::GREAT_POWER_PRESSURE,
                 PhaseCode::DEAL_BOOK,
-                great_power_pressure,
+                do_great_power_pressure_phase.pipe(report_debt),
             ),
             phase(
                 PhaseCode::DEAL_BOOK,
                 PhaseCode::QUARTER_GATE,
-                open_deal_book,
+                open_deal_book.run_if(active_nation_eligible),
             ),
         )
             .chain()
@@ -181,9 +181,17 @@ pub(crate) fn advance_turn_schedule() -> Schedule {
             phase(
                 PhaseCode::NEWSPAPER,
                 PhaseCode::RETURN_TO_MAP,
-                (print_newspaper, ask_ministers).chain(),
+                (
+                    construct_newspaper_pages,
+                    dispatch_pending_status_prompts,
+                    mark_all_pending_status_flags_handled,
+                    diplomatic_advice.pipe(present_newspaper),
+                )
+                    .chain(),
             ),
-            return_to_map.run_if(is_due(PhaseCode::RETURN_TO_MAP)),
+            (return_to_map_phase(), enter_strategic_map)
+                .chain()
+                .run_if(is_due(PhaseCode::RETURN_TO_MAP)),
         )
             .chain()
             .in_set(Newspaper),
@@ -193,50 +201,6 @@ pub(crate) fn advance_turn_schedule() -> Schedule {
 
 fn stop_at(stop: TurnContinuation) -> impl FnMut(ResMut<TurnContinuation>) {
     move |mut continuation| *continuation = stop.clone()
-}
-
-/// Land battles that the player does not watch are fought on the way.
-fn fight_unwatched_battles(world: &mut World) {
-    while world.access(
-        |options: Res<TurnOptions>,
-         nations: Res<NationEntities>,
-         eligible: Query<&DiplomacyEligible>,
-         continuation: Res<TurnContinuation>| {
-            next_land_battle_is_unwatched(
-                options.tactical_battles,
-                &nations,
-                &eligible,
-                &continuation,
-            )
-        },
-    ) {
-        fight_land_battle(world);
-    }
-}
-
-fn ask_for_town_name(
-    map: Res<MapMgr>,
-    provinces: Res<ProvinceEntities>,
-    development: Query<&Development>,
-    mut rng: ResMut<SimulationRng>,
-    nations: Res<NationEntities>,
-    towns: Query<&Towns>,
-    town_tiles: Query<&TownTile>,
-    mut town_states: Query<&mut TownState>,
-    mut continuation: ResMut<TurnContinuation>,
-) {
-    if let Some(naming) = begin_town_naming(
-        &map,
-        &provinces,
-        &development,
-        &mut rng,
-        &nations,
-        &towns,
-        &town_tiles,
-        &mut town_states,
-    ) {
-        *continuation = TurnContinuation::TownNaming(naming);
-    }
 }
 
 fn finish_home_cities(world: &mut World) {
@@ -251,68 +215,30 @@ fn combat_moves(world: &mut World) {
     }
 }
 
-fn show_battle_reports(
-    turn: Res<TurnState>,
-    nations: Res<NationEntities>,
-    statuses: Query<&CountryStatus>,
-    battle_reports: Res<BattleReports>,
+fn report_debt(
+    In(notices): In<std::collections::VecDeque<DebtNotice>>,
     mut continuation: ResMut<TurnContinuation>,
 ) {
-    if diplomacy_offer_gate(&turn, &nations, &statuses, &battle_reports) {
-        *continuation = TurnContinuation::PostCombatReports;
-    }
-}
-
-fn elimination(world: &mut World) {
-    let stop = match do_elimination_phase(world) {
-        EliminationOutcome::Continue => return,
-        EliminationOutcome::PlayerEliminated => TurnContinuation::PlayerEliminated,
-        EliminationOutcome::Victory => TurnContinuation::Victory,
-    };
-    *world.resource_mut::<TurnContinuation>() = stop;
-}
-
-fn great_power_pressure(
-    turn: Res<TurnState>,
-    market: Res<TradeMarket>,
-    nations: Res<NationEntities>,
-    mut treasuries: Query<&mut Treasury>,
-    needs: Query<&TransportNeeds>,
-    aid: Query<&AidAllocation>,
-    mut credits: Query<&mut Credit>,
-    budgets: Query<&BudgetPool>,
-    autos: Query<&AutoGreatPowerState>,
-    mut stockpiles: Query<&mut Stockpile>,
-    mut continuation: ResMut<TurnContinuation>,
-) {
-    let notices = do_great_power_pressure_phase(
-        &turn,
-        &market,
-        &nations,
-        &mut treasuries,
-        &needs,
-        &aid,
-        &mut credits,
-        &budgets,
-        &autos,
-        &mut stockpiles,
-    );
     if !notices.is_empty() {
         *continuation = TurnContinuation::DebtNotices(notices);
     }
 }
 
+fn active_nation_eligible(
+    turn: Res<TurnState>,
+    nations: Res<NationEntities>,
+    statuses: Query<&CountryStatus>,
+) -> bool {
+    crate::diplomacy_phase::event_eligible(turn.active_nation, &nations, &statuses)
+}
+
 fn open_deal_book(
     mut turn: ResMut<TurnState>,
     mut rng: ResMut<SimulationRng>,
-    nations: Res<NationEntities>,
-    statuses: Query<&CountryStatus>,
     mut continuation: ResMut<TurnContinuation>,
 ) {
-    if event_eligible(turn.active_nation, &nations, &statuses) {
-        request_diplomacy_music(&mut turn, &mut rng);
-        *continuation = TurnContinuation::DealBook;
-    }
+    request_diplomacy_music(&mut turn, &mut rng);
+    *continuation = TurnContinuation::DealBook;
 }
 
 fn call_council(
@@ -329,80 +255,4 @@ pub(crate) fn report_next_technology(world: &mut World) {
     *world.resource_mut::<TurnContinuation>() = consume_interactive_technology_unlock(world)
         .map(TurnContinuation::TechnologyReport)
         .unwrap_or_default();
-}
-
-/// Writes the pages about the last turn and the prompts that go with them.
-fn print_newspaper(
-    mut turn: ResMut<TurnState>,
-    mut rng: ResMut<SimulationRng>,
-    technology: Res<TechnologyState>,
-    nations: Res<NationEntities>,
-    statuses: Query<&CountryStatus>,
-    eligible: Query<&DiplomacyEligible>,
-    mut pending_actions: Query<&mut PendingActions>,
-    mut stockpiles: Query<&mut Stockpile>,
-    mut news: ResMut<NewsState>,
-    mut pending: ResMut<PendingWorkState>,
-    battle_reports: Res<BattleReports>,
-    data: Res<GameData>,
-) {
-    construct_newspaper_pages(
-        &turn,
-        &mut rng,
-        &nations,
-        &eligible,
-        &mut news,
-        &mut pending,
-        &battle_reports,
-        &data,
-    );
-    dispatch_pending_status_prompts(
-        &mut turn,
-        &technology,
-        &nations,
-        &pending_actions.as_readonly(),
-        &mut stockpiles,
-        &mut news,
-    );
-    mark_all_pending_status_flags_handled(&technology, &nations, &statuses, &mut pending_actions);
-}
-
-fn ask_ministers(
-    (options, turn): (Res<TurnOptions>, Res<TurnState>),
-    map: Res<MapMgr>,
-    (provinces, owners): (Res<ProvinceEntities>, ProvinceOwners),
-    ocean: Res<Ocean>,
-    mut rng: ResMut<SimulationRng>,
-    technology: Res<TechnologyState>,
-    diplomacy: Res<DiplomacyState>,
-    nations: Res<NationEntities>,
-    statuses: Query<&CountryStatus>,
-    trade_policies: Query<&TradePolicies>,
-    (towns, town_tiles, town_states): (Query<&Towns>, Query<&TownTile>, Query<&TownState>),
-    conditions: Query<&CityCondition>,
-    navy: FightingShips,
-    pending: Res<PendingWorkState>,
-    mut continuation: ResMut<TurnContinuation>,
-) {
-    let advice = choose_newspaper_advice(
-        options.alerts,
-        &turn,
-        &map,
-        &provinces,
-        &owners,
-        &ocean,
-        &mut rng,
-        &technology,
-        &diplomacy,
-        &nations,
-        &statuses,
-        &trade_policies,
-        &towns,
-        &town_tiles,
-        &town_states,
-        &conditions,
-        &navy,
-        &pending,
-    );
-    *continuation = TurnContinuation::Newspaper { advice };
 }

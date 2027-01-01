@@ -9,12 +9,12 @@ use imperialism_model::{
 };
 use imperialism_simulation::StartGame;
 use imperialism_simulation::{
-    ArmyOrders, CouncilDecision, EliminationOutcome, FocusedFleet, NationAccess, ProvinceOwners,
-    StandingOrders, TurnAnswer, TurnOptions, WorldAccess, advance_turn, answer,
-    apply_army_province_selection, apply_navy_action, army_action_at, army_toolbar_counts,
-    begin_campaign, change_province_owner, click_strategic_map, council_stage, create_random_game,
-    create_scenario_game, do_elimination_phase, generate_random_setup_preview_with_clock_seed,
-    navy_map_action, pending_land_battle, synchronize_army_battle,
+    ArmyOrders, CouncilDecision, FocusedFleet, NationAccess, ProvinceOwners, StandingOrders,
+    TurnAnswer, TurnOptions, WorldAccess, advance_turn, answer, apply_army_province_selection,
+    apply_navy_action, army_action_at, army_toolbar_counts, begin_campaign, change_province_owner,
+    click_strategic_map, council_stage, create_random_game, create_scenario_game,
+    generate_random_setup_preview_with_clock_seed, navy_map_action, pending_land_battle,
+    synchronize_army_battle,
 };
 use std::sync::LazyLock;
 
@@ -323,9 +323,9 @@ fn campaign_continues_for_forty_years_after_a_major_power_is_eliminated() -> any
     for province in provinces {
         change_province_owner(province, player.nation(), world);
     }
-    assert_eq!(do_elimination_phase(world), EliminationOutcome::Continue);
-    assert!(!world.resource::<NationEntities>().contains(eliminated));
+    world.resource_mut::<TurnState>().phase = PhaseCode::ELIMINATION;
     let stop = advance_turn(OPTIONS, world);
+    assert!(!world.resource::<NationEntities>().contains(eliminated));
     return_to_orders(world, stop);
     advance_seasons(world, player, 160);
     assert!(!world.resource::<NationEntities>().contains(eliminated));

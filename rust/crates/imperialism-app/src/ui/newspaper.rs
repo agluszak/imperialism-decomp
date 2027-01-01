@@ -301,7 +301,11 @@ fn close_newspaper(
     if player_map(&turn_state).is_none() {
         super::turn_messages::queue_land_sales(
             &mut commands,
-            pending_land_sales(&turn_state, &nations, &statuses, &pending),
+            pending_land_sales(
+                &turn_state,
+                nations.get(turn_state.active_nation, &statuses),
+                &pending,
+            ),
         );
     }
     turn.close_report(TurnAnswer::CloseNewspaper);

@@ -1,49 +1,6 @@
 use super::*;
 use crate::StartGame;
-use crate::WorldAccess;
-
-use crate::battle_report::{ReportedUnits, append_land_battle_report};
-
 use crate::test_support::game_state;
-
-use bevy_ecs::prelude::{Res, ResMut, World};
-
-use imperialism_model::{
-    BattleReports, DiplomacyEligible, GameData, GameSnapshot, InterNationNewsKind,
-    LandBattleOutcome, MajorNationId, NEWS_TEMPLATE_COUNT, NationEntities, NationId, NationTable,
-    NewsArgument, NewsState, PendingNewspaperEvent, PendingWorkState, PhaseCode, ProvinceId,
-    ResourceKind, SimulationRng, TurnState, nation_mask_arg,
-};
-
-fn can_reopen_newspaper(world: &mut World) -> bool {
-    world.access(|turn: Res<TurnState>, news: Res<NewsState>| {
-        super::can_reopen_newspaper(&turn, &news)
-    })
-}
-
-fn construct_newspaper_pages(world: &mut World) {
-    world.access(
-        |turn: Res<TurnState>,
-         mut rng: ResMut<SimulationRng>,
-         nations: Res<NationEntities>,
-         eligible: Query<&DiplomacyEligible>,
-         mut news: ResMut<NewsState>,
-         mut pending: ResMut<PendingWorkState>,
-         battle_reports: Res<BattleReports>,
-         data: Res<GameData>| {
-            super::construct_newspaper_pages(
-                &turn,
-                &mut rng,
-                &nations,
-                &eligible,
-                &mut news,
-                &mut pending,
-                &battle_reports,
-                &data,
-            )
-        },
-    )
-}
 
 const READER: MajorNationId = MajorNationId::new(0);
 
@@ -71,7 +28,7 @@ fn no_possible_filler_or_repeat_preserves_events_without_drawing() {
         let before = game.rng;
 
         let world = &mut game.start();
-        construct_newspaper_pages(world);
+        world.run_system_cached(construct_newspaper_pages).unwrap();
 
         let page = world.resource::<NewsState>().pages[READER]
             .as_ref()
@@ -104,7 +61,7 @@ fn a_repeat_counts_as_a_miss_even_outside_its_decade() {
     }
 
     let world = &mut game.start();
-    construct_newspaper_pages(world);
+    world.run_system_cached(construct_newspaper_pages).unwrap();
 
     assert!(world.resource::<NewsState>().pages[READER].is_none());
     assert_eq!(*world.resource::<SimulationRng>(), expected);
@@ -120,7 +77,7 @@ fn duplicate_features_keep_separate_history_and_retail_tie_order() {
     game.rng.seed_crt(1);
 
     let world = &mut game.start();
-    construct_newspaper_pages(world);
+    world.run_system_cached(construct_newspaper_pages).unwrap();
 
     let page = world.resource::<NewsState>().pages[READER]
         .as_ref()
@@ -165,7 +122,7 @@ fn events_fill_the_grid_by_priority_then_queue_order_before_any_filler_draws() {
     let before = game.rng;
 
     let world = &mut game.start();
-    construct_newspaper_pages(world);
+    world.run_system_cached(construct_newspaper_pages).unwrap();
 
     let page = world.resource::<NewsState>().pages[READER]
         .as_ref()
@@ -204,7 +161,7 @@ fn foreign_story_naming_only_the_reader_skips_the_rest_of_its_kind() {
     state.turn.active_nation = reader.nation();
     state.data = GameData::from_news_story_ids(vec![-128, -129]);
     let world = &mut state.start();
-    construct_newspaper_pages(world);
+    world.run_system_cached(construct_newspaper_pages).unwrap();
     let page = world.resource::<NewsState>().pages[reader]
         .as_ref()
         .unwrap();
@@ -242,7 +199,7 @@ fn world_misc_event_occupies_the_first_slot_on_every_human_page() {
         });
     state.data = filler_catalog();
     let world = &mut state.start();
-    construct_newspaper_pages(world);
+    world.run_system_cached(construct_newspaper_pages).unwrap();
 
     let page = world.resource::<NewsState>().pages[MajorNationId::new(0)]
         .as_ref()
@@ -267,7 +224,7 @@ fn features_draw_only_present_companions_and_stop_at_the_last_power() {
     game.turn.economic_turn = 5;
     game.data = filler_catalog();
     let world = &mut game.start();
-    construct_newspaper_pages(world);
+    world.run_system_cached(construct_newspaper_pages).unwrap();
     let page = world.resource::<NewsState>().pages[player]
         .as_ref()
         .unwrap();
@@ -276,7 +233,7 @@ fn features_draw_only_present_companions_and_stop_at_the_last_power() {
     }
     crate::nations::remove_major(other, world);
     let rng = *world.resource::<SimulationRng>();
-    construct_newspaper_pages(world);
+    world.run_system_cached(construct_newspaper_pages).unwrap();
     assert_eq!(*world.resource::<SimulationRng>(), rng);
     assert!(world.resource::<NewsState>().pages[player].is_none());
 }
@@ -298,7 +255,7 @@ fn shortage_story_preserves_the_resource_and_affected_countries() {
     ids[0] = -0x15;
     game.data = GameData::from_news_story_ids(ids);
     let world = &mut game.start();
-    construct_newspaper_pages(world);
+    world.run_system_cached(construct_newspaper_pages).unwrap();
     let page = world.resource::<NewsState>().pages[player]
         .as_ref()
         .unwrap();
@@ -329,13 +286,13 @@ fn newspaper_construction_does_not_own_the_turn_phase() {
         });
     state.data = filler_catalog();
     let world = &mut state.start();
-    assert!(!can_reopen_newspaper(world));
-    construct_newspaper_pages(world);
+    assert!(!can_reopen_newspaper(world.resource(), world.resource()));
+    world.run_system_cached(construct_newspaper_pages).unwrap();
     assert_eq!(
         world.resource::<TurnState>().phase,
         PhaseCode::RETURN_TO_MAP
     );
-    assert!(can_reopen_newspaper(world));
+    assert!(can_reopen_newspaper(world.resource(), world.resource()));
     assert!(
         world
             .resource::<PendingWorkState>()
@@ -345,30 +302,31 @@ fn newspaper_construction_does_not_own_the_turn_phase() {
     assert!(world.resource::<NewsState>().pages[MajorNationId::new(0)].is_some());
 }
 
+fn battle_report() -> BattleReport {
+    BattleReport {
+        participant: Some(BattleReportSideSlot::Right),
+        displayed_side: BattleReportSideSlot::Left,
+        kind: BattleReportKind::Land(ProvinceId::new(4), LandBattleOutcome::Fought),
+        sides: BattleReportSideTable::from_array([1, 2].map(|id| BattleReportSide {
+            nation: NationId::new(id),
+            children: Vec::new(),
+            task_force_order: None,
+            caption: None,
+        })),
+    }
+}
+
 #[test]
 fn newspaper_uses_battle_location_participants_and_report_variant() {
-    let world = &mut game_state().start();
-    world.access(
-        |units: ReportedUnits, mut battle_reports: ResMut<BattleReports>| {
-            append_land_battle_report(
-                LandBattleOutcome::Fought,
-                ProvinceId::new(4),
-                NationId::new(1),
-                NationId::new(2),
-                &[],
-                &[],
-                false,
-                &units,
-                &mut battle_reports,
-            )
-        },
-    );
+    let mut game = game_state();
+    game.battle_reports.push(battle_report());
     let mut ids = vec![1; NEWS_TEMPLATE_COUNT];
     ids[0] = -1003;
     ids[1] = -0x19;
-    *world.resource_mut::<GameData>() = GameData::from_news_story_ids(ids);
+    game.data = GameData::from_news_story_ids(ids);
+    let world = &mut game.start();
 
-    construct_newspaper_pages(world);
+    world.run_system_cached(construct_newspaper_pages).unwrap();
 
     let story = world.resource::<NewsState>().pages[MajorNationId::new(0)]
         .as_ref()
@@ -393,25 +351,11 @@ fn newspaper_uses_battle_location_participants_and_report_variant() {
 
 #[test]
 fn the_battle_draw_depends_on_space_even_when_its_template_is_missing() {
-    let world = &mut one_reader(vec![-0x14]).start();
-    world.access(
-        |units: ReportedUnits, mut battle_reports: ResMut<BattleReports>| {
-            append_land_battle_report(
-                LandBattleOutcome::Fought,
-                ProvinceId::new(4),
-                NationId::new(1),
-                NationId::new(2),
-                &[],
-                &[],
-                false,
-                &units,
-                &mut battle_reports,
-            )
-        },
-    );
+    let mut game = one_reader(vec![-0x14]);
+    game.battle_reports.push(battle_report());
     let mut affected_nations = NationTable::default();
     affected_nations[NationId::new(2)] = true;
-    world.resource_mut::<PendingWorkState>().newspaper_events = vec![
+    game.pending.newspaper_events = vec![
         PendingNewspaperEvent::Shortage {
             subject: READER,
             affected_nations,
@@ -419,8 +363,9 @@ fn the_battle_draw_depends_on_space_even_when_its_template_is_missing() {
         };
         9
     ];
-    let mut expected = *world.resource::<SimulationRng>();
-    construct_newspaper_pages(world);
+    let mut expected = game.rng;
+    let world = &mut game.start();
+    world.run_system_cached(construct_newspaper_pages).unwrap();
     let page = world.resource::<NewsState>().pages[READER]
         .as_ref()
         .unwrap();
@@ -430,7 +375,7 @@ fn the_battle_draw_depends_on_space_even_when_its_template_is_missing() {
     // With no shortages in the next issue, a report is drawn before the
     // missing text row is discovered. The empty page replaces the old one.
     expected.next_crt_rand();
-    construct_newspaper_pages(world);
+    world.run_system_cached(construct_newspaper_pages).unwrap();
     assert!(world.resource::<NewsState>().pages[READER].is_none());
     assert_eq!(*world.resource::<SimulationRng>(), expected);
 }
@@ -445,7 +390,7 @@ fn invalid_miscellaneous_codes_do_not_suppress_valid_events() {
         })
         .into();
     let world = &mut game.start();
-    construct_newspaper_pages(world);
+    world.run_system_cached(construct_newspaper_pages).unwrap();
     let page = world.resource::<NewsState>().pages[READER]
         .as_ref()
         .unwrap();

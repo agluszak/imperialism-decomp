@@ -3,8 +3,8 @@
 use super::{NationCase, NewspaperCase};
 use bevy_ecs::prelude::{Query, Res, ResMut};
 use imperialism_model::{
-    BattleReports, CountryStatus, DiplomacyEligible, GameData, NationEntities, NewsState,
-    PendingWorkState, SimulationRng, TechnologyState, Treasury, TurnState,
+    CountryStatus, DiplomacyEligible, GameData, NationEntities, PendingWorkState, TechnologyState,
+    Treasury, TurnState,
 };
 use imperialism_simulation::{
     WorldAccess, acknowledge_technology_unlock, construct_newspaper_pages,
@@ -59,26 +59,6 @@ native!(
     ],
     |world, case: NewspaperCase| {
         *world.resource_mut::<GameData>() = GameData::from_news_story_ids(case.story_ids);
-        world.access(
-            |turn: Res<TurnState>,
-             mut rng: ResMut<SimulationRng>,
-             nations: Res<NationEntities>,
-             eligible: Query<&DiplomacyEligible>,
-             mut news: ResMut<NewsState>,
-             mut pending: ResMut<PendingWorkState>,
-             battle_reports: Res<BattleReports>,
-             data: Res<GameData>| {
-                construct_newspaper_pages(
-                    &turn,
-                    &mut rng,
-                    &nations,
-                    &eligible,
-                    &mut news,
-                    &mut pending,
-                    &battle_reports,
-                    &data,
-                )
-            },
-        );
+        world.run_system_cached(construct_newspaper_pages).unwrap();
     }
 );
