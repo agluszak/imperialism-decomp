@@ -67,7 +67,6 @@ impl OceanRaster {
         assets: &OceanRenderAssets,
         turn: &TurnState,
         map: &MapMgr,
-        provinces: &Provinces,
         ocean: &Ocean,
         technology: &TechnologyState,
         military_units: &MilitaryUnits,
@@ -83,7 +82,6 @@ impl OceanRaster {
             projection,
             assets,
             map,
-            provinces,
             military_units,
             civilian_units,
         );
@@ -248,7 +246,6 @@ fn draw_unit_overlays(
     projection: &OceanProjection,
     assets: &OceanRenderAssets,
     map: &MapMgr,
-    provinces: &Provinces,
     military_units: &MilitaryUnits,
     civilian_units: &CivilianUnits,
 ) {
@@ -267,15 +264,15 @@ fn draw_unit_overlays(
     }
 
     let mut drawn_provinces = ProvinceTable::<bool>::default();
-    for unit in military_units.iter() {
-        let Some(province) = unit.stationed_province else {
+    for (_, unit) in military_units.entries() {
+        let Some(province) = unit.stationed_province() else {
             continue;
         };
         if drawn_provinces[province] {
             continue;
         }
         drawn_provinces[province] = true;
-        let Some(tile) = provinces.province(province).city_tile else {
+        let Some(tile) = map.provinces[province].city_tile() else {
             continue;
         };
         let Some(origin) = projection.tile_origin(tile) else {
@@ -541,7 +538,7 @@ mod tests {
         let tiles = TileId::all()
             .map(|tile| parts.map[tile])
             .collect::<Vec<_>>();
-        parts.map = MapMgr::new(MapTopology::Bounded, tiles);
+        parts.map = MapMgr::from_parts(MapTopology::Bounded, tiles, parts.map.provinces.clone());
     }
 
     #[test]

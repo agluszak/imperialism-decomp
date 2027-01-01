@@ -22,9 +22,9 @@ use crate::turn_tail::{
 };
 use crate::{
     BattleReports, CivilianUnits, DebtNotice, Difficulty, DiplomacyState, DiplomacyWarJoinPrompt,
-    EliminationOutcome, GameData, MajorNationId, MapMgr, MilitaryUnits, MilitaryUnitsMut, NationId,
-    Nations, Navy, NewsState, Ocean, PendingWorkState, Provinces, ProvincesMut, QuarterGateResult,
-    RngState, Technology, TechnologyState, TradeMarketState, TurnAdvice, WorldAccess,
+    EliminationOutcome, FightingShips, GameData, Landings, MajorNationId, MapMgr, MilitaryUnits,
+    NationId, Nations, NewsState, Ocean, PendingWorkState, QuarterGateResult, RngState, Technology,
+    TechnologyState, TradeMarketState, TurnAdvice, WorldAccess,
 };
 use bevy_ecs::prelude::{Res, ResMut, Resource, World};
 use enum_map::{Enum, EnumMap};
@@ -472,24 +472,24 @@ pub fn answer(
             let alerts = world.access(
                 |mut turn: ResMut<TurnState>,
                  map: Res<MapMgr>,
-                 provinces: Provinces,
                  ocean: Res<Ocean>,
                  technology: Res<TechnologyState>,
                  diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
-                 military_units: MilitaryUnits,
-                 navy: Navy| {
+                 military_units: Res<MilitaryUnits>,
+                 navy: FightingShips,
+                 landings: Landings| {
                     show_turn_alerts(
                         options.alerts,
                         &mut turn,
                         &map,
-                        &provinces,
                         &ocean,
                         &technology,
                         &diplomacy,
                         &nations,
                         &military_units,
                         &navy,
+                        &landings,
                     )
                 },
             );
@@ -520,22 +520,21 @@ pub fn answer(
         ) => world.access(
             |mut turn: ResMut<TurnState>,
              mut map: ResMut<MapMgr>,
-             provinces: Provinces,
              ocean: Res<Ocean>,
              mut rng: ResMut<RngState>,
              technology: Res<TechnologyState>,
              mut diplomacy: ResMut<DiplomacyState>,
              mut nations: ResMut<Nations>,
-             mut military_units: MilitaryUnitsMut,
+             mut military_units: ResMut<MilitaryUnits>,
              mut civilian_units: ResMut<CivilianUnits>,
-             navy: Navy,
+             navy: FightingShips,
+             landings: Landings,
              mut pending: ResMut<PendingWorkState>,
              mut continuation: ResMut<TurnContinuation>| {
                 resolve_diplomacy_prompt(
                     accept,
                     &mut turn,
                     &mut map,
-                    &provinces,
                     &ocean,
                     &mut rng,
                     &technology,
@@ -544,6 +543,7 @@ pub fn answer(
                     &mut military_units,
                     &mut civilian_units,
                     &navy,
+                    &landings,
                     &mut pending,
                     &mut continuation,
                 )
@@ -600,29 +600,16 @@ pub fn answer(
             *world.resource_mut::<TurnContinuation>() = Pending::None;
         }
         (Answer::CloseNewspaper, Pending::Newspaper { .. }) => {
+            *world.resource_mut::<TurnContinuation>() = Pending::None;
+            world
+                .run_system_cached(return_to_map)
+                .expect("the world runs a game");
             world.access(
                 |mut turn: ResMut<TurnState>,
-                 mut map: ResMut<MapMgr>,
-                 provinces: Provinces,
-                 ocean: Res<Ocean>,
+
                  mut rng: ResMut<RngState>,
-                 nations: Res<Nations>,
-                 mut civilian_units: ResMut<CivilianUnits>,
-                 navy: Navy,
-                 mut news: ResMut<NewsState>,
-                 mut pending: ResMut<PendingWorkState>,
-                 mut continuation: ResMut<TurnContinuation>| {
-                    *continuation = Pending::None;
-                    return_to_map(
-                        &mut turn,
-                        &mut map,
-                        &provinces,
-                        &ocean,
-                        &nations,
-                        &navy,
-                        &mut news,
-                        &mut pending,
-                    );
+
+                 mut civilian_units: ResMut<CivilianUnits>| {
                     if let Some((unit, _)) =
                         first_idle_civilian(turn.active_nation, &civilian_units)
                     {
@@ -799,11 +786,8 @@ pub fn advance_turn(options: TurnOptions, world: &mut World) -> TurnStop {
             return stop;
         }
         if let Some(naming) = world.access(
-            |map: Res<MapMgr>,
-             provinces: Provinces,
-             mut rng: ResMut<RngState>,
-             mut nations: ResMut<Nations>| {
-                begin_town_naming(&map, &provinces, &mut rng, &mut nations)
+            |map: Res<MapMgr>, mut rng: ResMut<RngState>, mut nations: ResMut<Nations>| {
+                begin_town_naming(&map, &mut rng, &mut nations)
             },
         ) {
             *world.resource_mut::<TurnContinuation>() = TurnContinuation::TownNaming(naming);
@@ -817,8 +801,7 @@ pub fn advance_turn(options: TurnOptions, world: &mut World) -> TurnStop {
                 }
                 world.access(
                     |mut turn: ResMut<TurnState>,
-                     map: Res<MapMgr>,
-                     mut provinces: ProvincesMut,
+                     mut map: ResMut<MapMgr>,
                      mut rng: ResMut<RngState>,
                      market: Res<TradeMarketState>,
                      technology: Res<TechnologyState>,
@@ -826,7 +809,7 @@ pub fn advance_turn(options: TurnOptions, world: &mut World) -> TurnStop {
                      mut nations: ResMut<Nations>,
                      data: Res<GameData>| {
                         if turn.scenario_map.is_none() {
-                            name_capitals(&map, &mut provinces, &nations, &data);
+                            name_capitals(&mut map, &nations, &data);
                         }
                         if let Some(active) = MajorNationId::from_nation(turn.active_nation) {
                             reset_capital_trade_ledger(active, &mut nations);
@@ -848,23 +831,22 @@ pub fn advance_turn(options: TurnOptions, world: &mut World) -> TurnStop {
                 world.access(
                     |mut turn: ResMut<TurnState>,
                      mut map: ResMut<MapMgr>,
-                     provinces: Provinces,
                      ocean: Res<Ocean>,
                      mut rng: ResMut<RngState>,
                      market: Res<TradeMarketState>,
                      technology: Res<TechnologyState>,
                      mut diplomacy: ResMut<DiplomacyState>,
                      mut nations: ResMut<Nations>,
-                     mut military_units: MilitaryUnitsMut,
+                     mut military_units: ResMut<MilitaryUnits>,
                      mut civilian_units: ResMut<CivilianUnits>,
-                     navy: Navy,
+                     navy: FightingShips,
+                     landings: Landings,
                      mut pending: ResMut<PendingWorkState>,
                      mut continuation_state: ResMut<TurnContinuation>| {
                         turn.phase = PhaseCode::TRADE;
                         do_diplomacy(
                             &mut turn,
                             &mut map,
-                            &provinces,
                             &ocean,
                             &mut rng,
                             &market,
@@ -874,6 +856,7 @@ pub fn advance_turn(options: TurnOptions, world: &mut World) -> TurnStop {
                             &mut military_units,
                             &mut civilian_units,
                             &navy,
+                            &landings,
                             &mut pending,
                             &mut continuation_state,
                         );
@@ -884,14 +867,13 @@ pub fn advance_turn(options: TurnOptions, world: &mut World) -> TurnStop {
                 world.access(
                     |mut turn: ResMut<TurnState>,
                      mut map: ResMut<MapMgr>,
-                     provinces: Provinces,
                      ocean: Res<Ocean>,
                      mut rng: ResMut<RngState>,
                      mut market: ResMut<TradeMarketState>,
                      technology: Res<TechnologyState>,
                      mut diplomacy: ResMut<DiplomacyState>,
                      mut nations: ResMut<Nations>,
-                     mut military_units: MilitaryUnitsMut,
+                     mut military_units: ResMut<MilitaryUnits>,
                      mut civilian_units: ResMut<CivilianUnits>,
                      mut pending: ResMut<PendingWorkState>,
                      mut continuation_state: ResMut<TurnContinuation>| {
@@ -899,7 +881,6 @@ pub fn advance_turn(options: TurnOptions, world: &mut World) -> TurnStop {
                         begin_trade_phase(
                             &turn,
                             &mut map,
-                            &provinces,
                             &ocean,
                             &mut rng,
                             &mut market,
@@ -1015,13 +996,12 @@ pub fn advance_turn(options: TurnOptions, world: &mut World) -> TurnStop {
                 world.access(
                     |mut turn: ResMut<TurnState>,
                      map: Res<MapMgr>,
-                     provinces: Provinces,
                      ocean: Res<Ocean>,
                      mut rng: ResMut<RngState>,
                      technology: Res<TechnologyState>,
                      diplomacy: Res<DiplomacyState>,
                      mut nations: ResMut<Nations>,
-                     navy: Navy,
+                     navy: FightingShips,
                      mut news: ResMut<NewsState>,
                      mut pending: ResMut<PendingWorkState>,
                      battle_reports: Res<BattleReports>,
@@ -1049,7 +1029,6 @@ pub fn advance_turn(options: TurnOptions, world: &mut World) -> TurnStop {
                                 options.alerts,
                                 &turn,
                                 &map,
-                                &provinces,
                                 &ocean,
                                 &mut rng,
                                 &technology,
@@ -1063,27 +1042,9 @@ pub fn advance_turn(options: TurnOptions, world: &mut World) -> TurnStop {
                 );
             }
             PhaseCode::RETURN_TO_MAP => {
-                world.access(
-                    |mut turn: ResMut<TurnState>,
-                     mut map: ResMut<MapMgr>,
-                     provinces: Provinces,
-                     ocean: Res<Ocean>,
-                     nations: Res<Nations>,
-                     navy: Navy,
-                     mut news: ResMut<NewsState>,
-                     mut pending: ResMut<PendingWorkState>| {
-                        return_to_map(
-                            &mut turn,
-                            &mut map,
-                            &provinces,
-                            &ocean,
-                            &nations,
-                            &navy,
-                            &mut news,
-                            &mut pending,
-                        )
-                    },
-                );
+                world
+                    .run_system_cached(return_to_map)
+                    .expect("the world runs a game");
             }
             phase => panic!("unsupported internal turn phase {phase:?}"),
         }
@@ -1140,15 +1101,12 @@ mod tests {
         request_diplomacy_music, reset_turn_flags,
     };
     use crate::{
-        AutoGreatPowerState, BattleReports, CinematicKind, CivilianUnits, CouncilDecision,
-        CouncilStage, DebtNotice, DiplomacyPhaseResult, DiplomacyPolicy, DiplomacyState,
-        DiplomaticRelationship, GameSnapshot, InvalidTurnAnswer, LandBattleOutcome, MajorNationId,
-        MapMgr, MilitaryUnits, MilitaryUnitsMut, NationId, Nations, Ocean, PendingWorkState,
-        PhaseCode, ProvinceId, Provinces, ResourceKind, RngState, ShipType, TechnologyState,
-        TileId, TileOwnerTag, TradeCommodity, TradeMarketState, TradeProgress, TurnAnswer,
-        TurnContinuation, TurnState, TurnStop,
+        AutoGreatPowerState, CinematicKind, CouncilDecision, CouncilStage, DebtNotice,
+        DiplomacyPhaseResult, DiplomacyPolicy, DiplomaticRelationship, GameSnapshot,
+        InvalidTurnAnswer, LandBattleOutcome, MajorNationId, NationId, PhaseCode, ProvinceId,
+        ResourceKind, ShipType, TileId, TileOwnerTag, TradeCommodity, TradeProgress, TurnAnswer,
+        TurnContinuation, TurnStop,
     };
-    use bevy_ecs::prelude::{Res, ResMut};
 
     fn seed_town_tiles(state: &mut crate::GameSnapshot) {
         for major_id in MajorNationId::all() {
@@ -1171,7 +1129,7 @@ mod tests {
                 nation,
                 crate::ProvinceId::new(u16::from(major_id.get())),
             );
-            state.provinces[crate::ProvinceId::new(u16::from(major_id.get()))].region_class =
+            state.map.provinces[crate::ProvinceId::new(u16::from(major_id.get()))].region_class =
                 Some(0);
             state.map[tile].owner_nation = Some(TileOwnerTag::from_nation(nation));
         }
@@ -1586,36 +1544,19 @@ mod tests {
         state.nations.majors[&seller]
             .economy
             .remembered_trade_offers_by_resource[ResourceKind::Clothing] = 4;
-        let TradeProgress::Offer(_) = state.access(
-            |turn: Res<TurnState>,
-             mut map: ResMut<MapMgr>,
-             provinces: Provinces,
-             ocean: Res<Ocean>,
-             mut rng: ResMut<RngState>,
-             mut market: ResMut<TradeMarketState>,
-             technology: Res<TechnologyState>,
-             mut diplomacy: ResMut<DiplomacyState>,
-             mut nations: ResMut<Nations>,
-             mut military_units: MilitaryUnitsMut,
-             mut civilian_units: ResMut<CivilianUnits>,
-             mut pending: ResMut<PendingWorkState>,
-             mut continuation: ResMut<TurnContinuation>| {
-                begin_trade_phase(
-                    &turn,
-                    &mut map,
-                    &provinces,
-                    &ocean,
-                    &mut rng,
-                    &mut market,
-                    &technology,
-                    &mut diplomacy,
-                    &mut nations,
-                    &mut military_units,
-                    &mut civilian_units,
-                    &mut pending,
-                    &mut continuation,
-                )
-            },
+        let TradeProgress::Offer(_) = begin_trade_phase(
+            &state.turn,
+            &mut state.map,
+            &state.ocean,
+            &mut state.rng,
+            &mut state.market,
+            &state.technology,
+            &mut state.diplomacy,
+            &mut state.nations,
+            &mut state.military_units,
+            &mut state.civilian_units,
+            &mut state.pending,
+            &mut state.continuation,
         ) else {
             panic!("game_state clothing-offer fixture must produce a pending trade offer");
         };
@@ -1748,20 +1689,16 @@ mod tests {
     fn post_combat_diplomacy_is_an_explicit_turn_stop() {
         let mut state = game_state();
         seed_town_tiles(&mut state);
-        state.access(
-            |military_units: MilitaryUnits, mut battle_reports: ResMut<BattleReports>| {
-                append_land_battle_report(
-                    LandBattleOutcome::Fought,
-                    ProvinceId::new(0),
-                    NationId::new(0),
-                    NationId::new(1),
-                    &[],
-                    &[],
-                    true,
-                    &military_units,
-                    &mut battle_reports,
-                )
-            },
+        append_land_battle_report(
+            LandBattleOutcome::Fought,
+            ProvinceId::new(0),
+            NationId::new(0),
+            NationId::new(1),
+            &[],
+            &[],
+            true,
+            &state.military_units,
+            &mut state.battle_reports,
         );
         state.turn.phase = crate::PhaseCode::DIPLOMACY_OFFER;
         assert_eq!(
@@ -2133,20 +2070,16 @@ mod tests {
     fn reports_pending_follows_the_battle_report_collection() {
         let mut state = game_state();
         assert!(!battle_reports_pending(&state.battle_reports));
-        state.access(
-            |military_units: MilitaryUnits, mut battle_reports: ResMut<BattleReports>| {
-                append_land_battle_report(
-                    LandBattleOutcome::Fought,
-                    ProvinceId::new(0),
-                    NationId::new(0),
-                    NationId::new(1),
-                    &[],
-                    &[],
-                    true,
-                    &military_units,
-                    &mut battle_reports,
-                )
-            },
+        append_land_battle_report(
+            LandBattleOutcome::Fought,
+            ProvinceId::new(0),
+            NationId::new(0),
+            NationId::new(1),
+            &[],
+            &[],
+            true,
+            &state.military_units,
+            &mut state.battle_reports,
         );
         assert!(battle_reports_pending(&state.battle_reports));
     }

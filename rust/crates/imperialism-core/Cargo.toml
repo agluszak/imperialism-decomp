@@ -13,6 +13,7 @@ workspace = true
 oracle = []
 
 [dependencies]
+bevy_app.workspace = true
 bevy_ecs.workspace = true
 bitflags.workspace = true
 enum-map.workspace = true

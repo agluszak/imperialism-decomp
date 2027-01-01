@@ -1,6 +1,6 @@
 use crate::diplomacy_phase::council::council_comparative_power;
 use crate::diplomacy_phase::event_eligible;
-use crate::{DiplomacyState, MajorNationId, MilitaryUnits, Nations, Navy};
+use crate::{DiplomacyState, FightingShips, MajorNationId, MilitaryUnits, Nations};
 
 /// The ten national comparisons in the Status window, in tab order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -39,7 +39,7 @@ pub fn status_chart(
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> Vec<(MajorNationId, i32)> {
     use StatusMetric::*;
 
@@ -129,8 +129,8 @@ mod tests {
             game.read(
                 |diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
-                 military_units: MilitaryUnits,
-                 navy: Navy| {
+                 military_units: Res<MilitaryUnits>,
+                 navy: FightingShips| {
                     status_chart(metric, &diplomacy, &nations, &military_units, &navy)
                 },
             )
@@ -157,8 +157,8 @@ mod tests {
             game.read(
                 |diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
-                 military_units: MilitaryUnits,
-                 navy: Navy| status_chart(
+                 military_units: Res<MilitaryUnits>,
+                 navy: FightingShips| status_chart(
                     StatusMetric::Industry,
                     &diplomacy,
                     &nations,
@@ -181,8 +181,8 @@ mod tests {
             game.read(
                 |diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
-                 military_units: MilitaryUnits,
-                 navy: Navy| status_chart(
+                 military_units: Res<MilitaryUnits>,
+                 navy: FightingShips| status_chart(
                     StatusMetric::DiplomaticStrength,
                     &diplomacy,
                     &nations,
@@ -197,8 +197,8 @@ mod tests {
             game.read(
                 |diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
-                 military_units: MilitaryUnits,
-                 navy: Navy| status_chart(
+                 military_units: Res<MilitaryUnits>,
+                 navy: FightingShips| status_chart(
                     StatusMetric::CouncilProjection,
                     &diplomacy,
                     &nations,

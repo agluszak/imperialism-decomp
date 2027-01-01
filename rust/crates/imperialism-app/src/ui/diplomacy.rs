@@ -13,7 +13,7 @@ use super::input::{
 use super::linger::{Minister, MinisterHeading, bind_linger_dialog, open_linger_dialog};
 use super::retail::resources::ResourceKindRetailResources;
 use super::retail::{RetailTextAssets, SceneParts, absolute_node};
-use super::session::{Army, Fleet, TurnResponse, game_or_view_changed, next_prompt};
+use super::session::{TurnResponse, game_or_view_changed, next_prompt};
 use super::window::DialogChoice;
 use super::{RetailUiAssets, format_currency, generated};
 use crate::media::{ButtonClickSound, RetailAudioAssets};
@@ -300,10 +300,14 @@ impl Plugin for DiplomacyPlugin {
                                 TechnologyState,
                                 DiplomacyState,
                                 Nations,
-                                Army,
-                                Fleet,
+                                MilitaryUnits,
+                                FleetRoster,
                             ),
-                            Changed<DiplomacyScreen>,
+                            Or<(
+                                Changed<DiplomacyScreen>,
+                                Changed<Strength>,
+                                Changed<Experience>,
+                            )>,
                         >,
                     ),
                 layout_diplomacy_panel_text,
@@ -345,7 +349,6 @@ fn bind_diplomacy_screen(
     scene: Single<(Entity, &generated::Diplo2008), Added<generated::Diplo2008>>,
     mut assets: RetailUiAssets,
     map: Res<MapMgr>,
-    provinces: Provinces,
     diplomacy: Res<DiplomacyState>,
     nations: Res<Nations>,
     pending: Res<PendingWorkState>,
@@ -359,7 +362,6 @@ fn bind_diplomacy_screen(
         scene,
         &mut assets,
         &map,
-        &provinces,
         &diplomacy,
         &nations,
         &pending,
@@ -375,7 +377,6 @@ fn bind_diplomacy_controls(
     scene: &generated::Diplo2008,
     assets: &mut RetailUiAssets,
     map: &MapMgr,
-    provinces: &Provinces,
     diplomacy: &DiplomacyState,
     nations: &Nations,
     pending: &PendingWorkState,
@@ -444,7 +445,7 @@ fn bind_diplomacy_controls(
         }
     }
 
-    let vote_layer = bind_diplomacy_map(commands, main, assets, map, provinces, diplomacy, nations);
+    let vote_layer = bind_diplomacy_map(commands, main, assets, map, diplomacy, nations);
     let map_keys = enum_map! {
         DiplomacyInformationOverlay::Owner => assets.picture(PictureId::new(0x1393)),
         DiplomacyInformationOverlay::RelationshipType => assets.picture(PictureId::new(0x1395)),

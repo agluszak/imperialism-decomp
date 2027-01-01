@@ -77,13 +77,12 @@ fn spawn_battle_report(mut commands: Commands) {
 
 fn prepare_battle_report(
     map: Res<MapMgr>,
-    provinces: Provinces,
     ocean: Res<Ocean>,
     mut nations: ResMut<Nations>,
     mut battle_reports: ResMut<BattleReports>,
     assets: super::retail::RetailTextAssets,
 ) {
-    remember_overlay_anchors(&map, &provinces, &mut nations);
+    remember_overlay_anchors(&map, &mut nations);
     // Every surviving player with reports visits this screen before the
     // newspaper autosave. Reopening the book preserves the original captions.
     capture_battle_report_captions(
@@ -98,7 +97,6 @@ fn bind_battle_report(
     mut assets: super::RetailUiAssets,
     turn: Res<TurnState>,
     map: Res<MapMgr>,
-    provinces: Provinces,
     ocean: Res<Ocean>,
     nations: Res<Nations>,
     battle_reports: Res<BattleReports>,
@@ -111,7 +109,6 @@ fn bind_battle_report(
         main,
         &turn,
         &map,
-        &provinces,
         &ocean,
         &nations,
         &battle_reports,
@@ -161,7 +158,6 @@ fn render_battle_report(
     mut commands: Commands,
     turn: Res<TurnState>,
     map: Res<MapMgr>,
-    provinces: Provinces,
     ocean: Res<Ocean>,
     nations: Res<Nations>,
     battle_reports: Res<BattleReports>,
@@ -193,7 +189,7 @@ fn render_battle_report(
     set_text(scene.resu, assets.get_string(group, index));
     set_text(
         scene.loca,
-        battle_report_location_text(&assets, report.kind, &provinces, &ocean, &nations),
+        battle_report_location_text(&assets, report.kind, &map, &ocean, &nations),
     );
     for (name, overlay, flag, slot) in [
         (scene.fadm, scene.fshp, scene.fflg, participant),
@@ -231,7 +227,7 @@ fn battle_report_zone_name(zone: OceanZoneId, ocean: &Ocean) -> &str {
 fn battle_report_location_text(
     assets: &RetailAssetsResource,
     kind: BattleReportKind,
-    provinces: &Provinces,
+    map: &MapMgr,
     ocean: &Ocean,
     nations: &Nations,
 ) -> String {
@@ -240,15 +236,15 @@ fn battle_report_location_text(
             battle_report_zone_name(zone, ocean).to_owned()
         }
         BattleReportKind::Land(id, _) => {
-            let province = &provinces.province(id);
+            let province = &map.provinces[id];
             // TBattleReportView uses the current province owner. The retail
             // template has annotated fields such as "[1: provinceName]".
             let owner = province
-                .owner
+                .owner()
                 .and_then(|nation| nations.display_name(nation))
                 .map(|name| assets.assets().language().plain_country_name(name))
                 .unwrap_or_default();
-            assets.fill_brackets(&assets.get_string(0x273d, 7), &[province.name, owner]) + " "
+            assets.fill_brackets(&assets.get_string(0x273d, 7), &[&province.name, owner]) + " "
         }
     }
 }

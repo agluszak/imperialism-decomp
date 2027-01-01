@@ -1,7 +1,7 @@
 //! Naval orders, targeting and tactical deployment.
 
 use super::EmptyCase;
-use bevy_ecs::prelude::Res;
+use bevy_ecs::prelude::*;
 use imperialism_core::*;
 use serde::{Deserialize, Serialize};
 
@@ -80,6 +80,11 @@ struct NavyProvinceTargetCase {
     province: ProvinceId,
 }
 
+fn first_entity(world: &World) -> Entity {
+    let mut forces = world.resource::<FleetRoster>().task_forces();
+    forces.next().expect("a committed task force")
+}
+
 fn first_task_force(state: &GameSnapshot) -> TaskForceId {
     state
         .navy
@@ -91,10 +96,11 @@ fn first_task_force(state: &GameSnapshot) -> TaskForceId {
 
 native!(navy_submit_order, |state, case: NavyZoneCase| {
     let nation = state.turn.active_nation;
-    let force = state
-        .run(|world| demand_task_force_for_zone(case.zone, nation, world))
-        .expect("loose ships must create a task force");
-    assert!(state.run(|world| submit_navy_order(force, NavyOrder::Evade, world)));
+    assert!(state.run(|world| {
+        let force = demand_task_force_for_zone(case.zone, nation, world)
+            .expect("loose ships must create a task force");
+        submit_navy_order(force, NavyOrder::Evade, world)
+    }));
 });
 
 fn toolbar(counts: NavyToolbarCounts) -> NavyToolbarResult {
@@ -105,44 +111,39 @@ fn toolbar(counts: NavyToolbarCounts) -> NavyToolbarResult {
 }
 
 native!(navy_toolbar_counts, |state, _: NavyZoneCase| {
-    toolbar({
-        let arg0 = Some(first_task_force(state));
-        state.read(|navy: Navy| imperialism_core::navy_toolbar_counts(arg0, &navy))
-    })
+    toolbar(state.run(|world| {
+        let force = first_entity(world);
+        world.access(
+            |forces: Query<&FleetMembers>, ships: Query<(&ShipType, &JoinsOrder)>| {
+                imperialism_core::navy_toolbar_counts(Some(force), &forces, &ships)
+            },
+        )
+    }))
 });
 
 native!(navy_select_ship, |state, case: NavySelectCase| {
-    let _ = {
-        let arg0 = first_task_force(state);
-        state.access(|mut navy: NavyMut| {
-            select_task_force_toolbar_class(
-                arg0,
-                NavyToolbarClass::from_retail(case.class)
-                    .expect("native navy toolbar fixture class is in 0..=3"),
-                case.selecting,
-                &mut navy,
-            )
-        })
-    };
+    state.run(|world| {
+        world.trigger(SelectToolbarClass {
+            force: first_entity(world),
+            class: NavyToolbarClass::from_retail(case.class)
+                .expect("native navy toolbar fixture class is in 0..=3"),
+            selected: case.selecting,
+        });
+    });
 });
 
 native!(navy_set_aggression, |state, case: NavyAggressionCase| {
-    let _ = {
-        let arg0 = first_task_force(state);
-        state.access(|mut navy: NavyMut| {
-            set_task_force_aggression(
-                arg0,
-                NavalAggression::from_retail(case.aggression)
-                    .expect("native navy aggression fixture is in 0..=2"),
-                &mut navy,
-            )
-        })
-    };
+    state.run(|world| {
+        world.trigger(SetAggression {
+            force: first_entity(world),
+            aggression: NavalAggression::from_retail(case.aggression)
+                .expect("native navy aggression fixture is in 0..=2"),
+        });
+    });
 });
 
 native!(navy_cancel_order, |state, _: NavyZoneCase| {
-    let force = first_task_force(state);
-    state.run(|world| cancel_task_force(force, world));
+    state.run(|world| cancel_task_force(first_entity(world), world));
 });
 
 native!(navy_zone_target, |state, case: NavyZoneTargetCase| {
@@ -153,13 +154,9 @@ native!(navy_zone_target, |state, case: NavyZoneTargetCase| {
         .map(|(id, active)| (u8::from(active), state.navy[id].ship_type.retail()))
         .unzip();
     NavyZoneTargetResult {
-        legal: state.read(|ocean: Res<Ocean>, navy: Navy| {
-            navy_zone_is_valid_target(force, case.zone, &ocean, &navy)
-        }),
+        legal: differential::navy_zone_is_valid_target(state, force, case.zone),
         illegal: case.other != case.zone
-            && state.read(|ocean: Res<Ocean>, navy: Navy| {
-                navy_zone_is_valid_target(force, case.other, &ocean, &navy)
-            }),
+            && differential::navy_zone_is_valid_target(state, force, case.other),
         actives,
         child_types,
         distance: differential::zone_distance(state, case.zone, case.other),
@@ -172,24 +169,18 @@ native!(navy_zone_target, |state, case: NavyZoneTargetCase| {
 native!(
     navy_province_target,
     |state, case: NavyProvinceTargetCase| {
-        {
-            let arg0 = first_task_force(state);
-            state.read(|provinces: Provinces, navy: Navy| {
-                navy_province_is_valid_target(arg0, case.province, &provinces, &navy)
-            })
-        }
+        let force = first_task_force(state);
+        differential::navy_province_is_valid_target(state, force, case.province)
     }
 );
 
 native!(navy_selection_cycling, |state, case: NavyZoneCase| {
-    {
-        let arg0 = state.turn.active_nation;
-        state.read(|ocean: Res<Ocean>, navy: Navy| {
-            next_navy_order_zone(arg0, Some(case.zone), &ocean, &navy)
+    let nation = state.turn.active_nation;
+    state
+        .read(|ocean: Res<Ocean>, loose: LooseShips| {
+            next_navy_order_zone(nation, Some(case.zone), &ocean, &loose)
         })
-    }
-    .map(|zone| i32::from(zone.get()))
-    .unwrap_or(-1)
+        .map_or(-1, |zone| i32::from(zone.get()))
 });
 
 fn two_ship_force(state: &GameSnapshot, nation: NationId, order: TaskForceOrder) -> TaskForceId {

@@ -41,7 +41,6 @@ impl Battle {
     pub(super) fn init(
         turn: &TurnState,
         map: &MapMgr,
-        provinces: &Provinces,
         rng: &mut RngState,
         nations: &Nations,
         military_units: &MilitaryUnits,
@@ -51,8 +50,8 @@ impl Battle {
             panic!("army battle requires a pending land battle");
         };
         let battle = &continuation.battle;
-        let fort_level = provinces.province(battle.province).fort_level;
-        let composition = classify_city_gate_terrain(battle.province, map, provinces);
+        let fort_level = map.provinces[battle.province].fort_level();
+        let composition = classify_city_gate_terrain(battle.province, map);
 
         let empty_side = |nation: NationId, retreat_toward_north: bool| Side {
             ready: false,
@@ -111,7 +110,7 @@ impl Battle {
             (BattleSide::Defender, &battle.defender_units),
         ] {
             for &source in ids {
-                if let Some(unit) = military_units.get(source) {
+                if let Some(unit) = military_units.get(&source) {
                     let initiative_roll = rng.next_crt_rand() as i16;
                     this.push_unit(unit, source, side, initiative_roll);
                 }
@@ -131,7 +130,7 @@ impl Battle {
 
     fn push_unit(
         &mut self,
-        unit: MilitaryUnit<'_>,
+        unit: &MilitaryUnitState,
         source: MilitaryUnitId,
         side: BattleSide,
         initiative_roll: i16,
@@ -461,9 +460,9 @@ impl Battle {
     }
 }
 
-fn classify_city_gate_terrain(province: ProvinceId, map: &MapMgr, provinces: &Provinces) -> i32 {
-    let city = provinces.province(province);
-    if let Some(tile) = city.city_tile
+fn classify_city_gate_terrain(province: ProvinceId, map: &MapMgr) -> i32 {
+    let city = &map.provinces[province];
+    if let Some(tile) = city.city_tile()
         && map[tile].flags.has_base_transport()
     {
         return 3;
@@ -471,7 +470,7 @@ fn classify_city_gate_terrain(province: ProvinceId, map: &MapMgr, provinces: &Pr
     let mut tally_a = 0;
     let mut tally_b = 0;
     let mut tally_c = 0;
-    for &tile in city.linked_tiles {
+    for &tile in &city.linked_tiles {
         let gate = i32::from(map[tile].gate);
         if !(1..=15).contains(&gate) {
             continue;

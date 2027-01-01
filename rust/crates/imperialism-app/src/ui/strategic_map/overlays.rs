@@ -73,7 +73,6 @@ pub(super) fn compose_strategic_improvements(
     surface: &mut IndexedPicture,
     turn: &TurnState,
     map: &MapMgr,
-    provinces: &Provinces,
     nations: &Nations,
 ) {
     let tile_state = map[tile];
@@ -82,7 +81,7 @@ pub(super) fn compose_strategic_improvements(
 
     if city_or_town
         && city_overlay_visible
-        && let Some(offset) = city_marker_offset(tile, map, provinces)
+        && let Some(offset) = city_marker_offset(tile, map)
     {
         blit_improvement_sprite(&sprites.improvements, offset, surface);
     }
@@ -97,7 +96,7 @@ pub(super) fn compose_strategic_improvements(
 
     if !city_or_town {
         compose_strategic_resource_indicators(tile, sprites, surface, turn, map);
-    } else if let Some(offset) = fort_marker_offset(tile, map, provinces) {
+    } else if let Some(offset) = fort_marker_offset(tile, map) {
         blit_improvement_sprite(&sprites.improvements, offset, surface);
     }
 }
@@ -200,7 +199,7 @@ pub(super) fn compose_strategic_survey_feedback(
     );
 }
 
-pub(super) fn city_marker_offset(tile: TileId, map: &MapMgr, provinces: &Provinces) -> Option<u16> {
+pub(super) fn city_marker_offset(tile: TileId, map: &MapMgr) -> Option<u16> {
     let tile_state = map[tile];
     let flags = tile_state.flags.bits();
     let minor_sprites = tile_state
@@ -213,7 +212,7 @@ pub(super) fn city_marker_offset(tile: TileId, map: &MapMgr, provinces: &Provinc
         if flags & 2 != 0 {
             let stage = tile_state
                 .province
-                .map(|province| provinces.province(province).development_stage)
+                .map(|province| map.provinces[province].development_stage())
                 .unwrap_or(ProvinceDevelopmentStage::None);
             return match stage {
                 ProvinceDevelopmentStage::None => Some(0x700),
@@ -246,10 +245,10 @@ pub(super) fn transport_marker_offset(flags: u16, linked: bool) -> Option<u16> {
     }
 }
 
-fn fort_marker_offset(tile: TileId, map: &MapMgr, provinces: &Provinces) -> Option<u16> {
+fn fort_marker_offset(tile: TileId, map: &MapMgr) -> Option<u16> {
     let fort_level = map[tile]
         .province
-        .map(|province| provinces.province(province).fort_level)
+        .map(|province| map.provinces[province].fort_level())
         .unwrap_or(FortLevel::None);
     let picture = match fort_level {
         FortLevel::None => return None,

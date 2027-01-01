@@ -21,9 +21,15 @@ result that the C++ parity tests compare stay the same after each stage.
 - Components hold facts about one entity. States that exclude each other, such as a
   unit's order, stay one enum. Relationships between entities use Bevy relationships
   where both directions are needed.
-- Rules are systems, or functions that take exactly the state they use. The UI submits
-  an intent and does not know which state a rule writes.
-- Screens redraw when the state they show changes.
+- Rules are systems, or functions that take queries of exactly the components they use.
+  No type stands for "all ships" or "all units", and no rule copies a whole object to
+  read one fact about it.
+- Entities refer to each other by `Entity`. A roster of entities records retail order.
+  It is not a way to look objects up.
+- A player command is an event. `SimulationPlugin` observes it, validates it and applies
+  it in one system. The UI submits the intent and does not know which state a rule writes.
+- Screens redraw when the components and resources they show change, using Bevy's own
+  filters and conditions.
 - The simulation runs without the app. Headless tests, the parity tests and the app run
   the same systems and schedules.
 
@@ -33,8 +39,8 @@ result that the C++ parity tests compare stay the same after each stage.
   copies, shadow entities or adapters between two models.
 - Query order is never gameplay order. Anything ordered in retail has an explicit order:
   a roster of entities, a dense array or a sort key.
-- `Entity` values never leave the world. Saves, captures and tests use the stable game
-  identifiers. Loading spawns everything first and resolves references second.
+- `Entity` values never leave the world. The stable game identifiers appear only in
+  saves, captures and tests. Loading spawns everything first and resolves references second.
 - A rule validates before it writes. Work that has to happen together is one function
   or one exclusive system, not a chain of observers.
 - The simulation runs single threaded, in a declared order.

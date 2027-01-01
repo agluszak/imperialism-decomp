@@ -3,6 +3,7 @@
 use crate::advisory_missions::zone_nation_key_mask;
 use crate::diplomacy_phase::at_war;
 use crate::*;
+use bevy_ecs::prelude::*;
 use enum_map::{Enum, EnumMap};
 
 const UNREACHED: i16 = 0x29a;
@@ -195,7 +196,7 @@ pub(crate) fn navy_category_baselines(
 }
 
 pub(crate) fn ship_priority_contribution(
-    ship: Ship<'_>,
+    (_, _, &ship_type, strength, experience): FightingShip<'_>,
     category: NavyPriorityComponent,
     baselines: &NavyPriorityTable<i32>,
 ) -> i32 {
@@ -203,24 +204,23 @@ pub(crate) fn ship_priority_contribution(
     if divisor == 0 {
         return 0;
     }
-    let descriptor = NAVY_DESCRIPTORS[ship.ship_type];
+    let descriptor = NAVY_DESCRIPTORS[ship_type];
     match category {
         NavyPriorityComponent::Resolve => {
-            let quantity_term =
-                i32::from(ship.experience / 100) + descriptor.resolve_weight * 10 + 5;
+            let quantity_term = i32::from(experience.0 / 100) + descriptor.resolve_weight * 10 + 5;
             let weight = descriptor.calculate_weight;
             (quantity_term / 10 * weight * weight * 100) / divisor
         }
         NavyPriorityComponent::Strength => {
             let weight = descriptor.calculate_weight;
-            (weight * i32::from(ship.strength) * 10000) / (descriptor.task_force_weight * divisor)
+            (weight * i32::from(strength.0) * 10000) / (descriptor.task_force_weight * divisor)
         }
         NavyPriorityComponent::Descriptor => (descriptor.descriptor_weight * 100) / divisor,
         NavyPriorityComponent::Industry => {
-            if ship.strength < 1 {
+            if strength.0 < 1 {
                 0
             } else {
-                (i32::from(INDUSTRY_COST[ship.ship_type]) * 100) / divisor
+                (i32::from(INDUSTRY_COST[ship_type]) * 100) / divisor
             }
         }
     }
@@ -247,11 +247,15 @@ pub use naval_battle::{
 pub use player::{NavyOrder, NavyToolbarCounts};
 
 /// The slowest selected ship sets the range for map orders, movement and escape.
-fn slowest_selected_speed(force: TaskForce<'_>, navy: &Navy) -> Option<i32> {
-    force
-        .ships()
-        .filter(|&(_, selected)| selected)
-        .map(|(id, _)| descriptor_weight(navy.ship(id).ship_type))
+pub(crate) fn slowest_selected_speed(
+    members: &FleetMembers,
+    ships: &Query<(&ShipType, &JoinsOrder)>,
+) -> Option<i32> {
+    ships
+        .iter_many(members.iter())
+        .flatten()
+        .filter(|(_, joins)| joins.0)
+        .map(|(&ship_type, _)| descriptor_weight(ship_type))
         .min()
 }
 
@@ -286,7 +290,7 @@ fn safest_nearby_zone(
     map: &MapMgr,
     ocean: &Ocean,
     diplomacy: &DiplomacyState,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> Option<OceanZoneId> {
     let mut best = None;
     let mut best_wars = -1_i32;
@@ -356,27 +360,28 @@ fn hop_distance(distances: &[i16], zone: OceanZoneId) -> i16 {
 }
 
 /// `TShip::GetTurnDistanceTo` rounds partial turns up.
-pub(crate) fn ship_turn_distance(ship: Ship<'_>, distances: &[i16]) -> i16 {
-    let speed = descriptor_weight(ship.ship_type) as i16;
+pub(crate) fn ship_turn_distance(ship_type: ShipType, zone: OceanZoneId, distances: &[i16]) -> i16 {
+    let speed = descriptor_weight(ship_type) as i16;
     if speed == 0 {
         return UNREACHED;
     }
-    (hop_distance(distances, ship.location) + speed - 1) / speed
+    (hop_distance(distances, zone) + speed - 1) / speed
 }
 
 /// `AddShipToCategoryVector` uses integer division for the first three
 /// categories. Industry retains its distance weight even on damaged ships.
 pub(crate) fn accumulate_ship_categories(
-    ship: Ship<'_>,
+    ship: FightingShip<'_>,
     vector: &mut NavyPriorityTable<f32>,
     baselines: &NavyPriorityTable<i32>,
     weight: f32,
 ) {
-    let cap = ship_stock_cap(ship.ship_type);
+    let (_, _, &ship_type, strength, _) = ship;
+    let cap = ship_stock_cap(ship_type);
     if cap == 0 {
         return;
     }
-    let strength_scale = f32::from(ship.strength / cap) * weight;
+    let strength_scale = f32::from(strength.0 / cap) * weight;
     for component in NavyPriorityComponent::ALL {
         let score = ship_priority_contribution(ship, component, baselines) as f32;
         vector[component] += match component {
@@ -389,9 +394,9 @@ pub(crate) fn accumulate_ship_categories(
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::military::{insert_ship, navy_capitol_threatened};
+    use crate::military::navy_capitol_threatened;
     use crate::navy_orders::assessment::navy_zone_similarity_score;
-    use crate::test_support::game_state;
+    use crate::test_support::{add_ship, game_state};
     use bevy_ecs::prelude::Res;
 
     pub(super) fn frigate(
@@ -468,22 +473,21 @@ pub(super) mod tests {
         ]);
         let baselines = navy_category_baselines(&enabled);
         let mut state = game_state();
-        let id = state.run(|world| {
-            insert_ship(
-                frigate(
-                    NationId::new(0),
-                    OceanZoneId::new(0),
-                    NavalAggression::Cautious,
-                ),
-                world,
-            )
-        });
-        state.read(|navy: Navy| {
+        let id = add_ship(
+            &mut state,
+            frigate(
+                NationId::new(0),
+                OceanZoneId::new(0),
+                NavalAggression::Cautious,
+            ),
+        );
+        state.read(|roster: Res<FleetRoster>, navy: FightingShips| {
+            let ship = navy.get(roster.ship(id).unwrap()).unwrap();
             for component in [
                 NavyPriorityComponent::Resolve,
                 NavyPriorityComponent::Descriptor,
             ] {
-                assert!(ship_priority_contribution(navy.ship(id), component, &baselines) > 0);
+                assert!(ship_priority_contribution(ship, component, &baselines) > 0);
             }
         });
     }
@@ -492,21 +496,14 @@ pub(super) mod tests {
     fn damaged_ship_contributes_only_distance_weighted_industry() {
         let mut state = game_state();
         let zone = OceanZoneId::new(0);
-        let id = state.run(|world| {
-            insert_ship(
-                frigate(NationId::new(0), zone, NavalAggression::Cautious),
-                world,
-            )
-        });
+        let id = add_ship(
+            &mut state,
+            frigate(NationId::new(0), zone, NavalAggression::Cautious),
+        );
         assert_eq!(
-            state.read(
-                |technology: Res<TechnologyState>, navy: Navy| navy_zone_similarity_score(
-                    zone,
-                    |_| true,
-                    &technology,
-                    &navy
-                )
-            ),
+            state.read(|technology: Res<TechnologyState>, navy: FightingShips| {
+                navy_zone_similarity_score(zone, |_| true, &technology, &navy)
+            }),
             153.4
         );
         let ship = &mut state.navy[id];
@@ -514,22 +511,18 @@ pub(super) mod tests {
         ship.strength = 1600;
         let baselines = navy_category_baselines(&state.technology.industry_enabled_by_slot);
         let mut vector = NavyPriorityTable::default();
-        state.read(|navy: Navy| {
-            let ship = navy.ship(id);
-            assert_eq!(ship_turn_distance(ship, &[2]), 1);
-            assert_eq!(ship_turn_distance(ship, &[3]), 2);
+        state.read(|roster: Res<FleetRoster>, navy: FightingShips| {
+            let ship = navy.get(roster.ship(id).unwrap()).unwrap();
+            let (_, zone, &ship_type, ..) = ship;
+            assert_eq!(ship_turn_distance(ship_type, zone.0, &[2]), 1);
+            assert_eq!(ship_turn_distance(ship_type, zone.0, &[3]), 2);
             accumulate_ship_categories(ship, &mut vector, &baselines, 0.8);
         });
         assert_eq!(*vector.as_array(), [0.0, 0.0, 0.0, 100.0]);
         assert_eq!(
-            state.read(
-                |technology: Res<TechnologyState>, navy: Navy| navy_zone_similarity_score(
-                    zone,
-                    |_| true,
-                    &technology,
-                    &navy
-                )
-            ),
+            state.read(|technology: Res<TechnologyState>, navy: FightingShips| {
+                navy_zone_similarity_score(zone, |_| true, &technology, &navy)
+            }),
             0.0
         );
     }
@@ -551,7 +544,7 @@ pub(super) mod tests {
              ocean: Res<Ocean>,
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
-             navy: Navy| navy_capitol_threatened(
+             navy: FightingShips| navy_capitol_threatened(
                 MajorNationId::new(0),
                 &map,
                 &ocean,
@@ -575,7 +568,7 @@ pub(super) mod tests {
              ocean: Res<Ocean>,
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
-             navy: Navy| navy_capitol_threatened(
+             navy: FightingShips| navy_capitol_threatened(
                 MajorNationId::new(0),
                 &map,
                 &ocean,

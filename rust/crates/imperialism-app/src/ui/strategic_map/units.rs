@@ -214,12 +214,11 @@ pub(super) fn sync_strategic_units(
     mut commands: Commands,
     turn: Res<TurnState>,
     map: Res<MapMgr>,
-    provinces: Provinces,
     ocean: Res<Ocean>,
     technology: Res<TechnologyState>,
-    military_units: MilitaryUnits,
+    military_units: Res<MilitaryUnits>,
     civilian_units: Res<CivilianUnits>,
-    navy: Navy,
+    zones: Query<&SeaZone, With<TaskForceId>>,
     camera: Res<StrategicView>,
     selection: Option<Single<&MapSelection>>,
     mut assets: RetailUiAssets,
@@ -261,9 +260,7 @@ pub(super) fn sync_strategic_units(
         }
         // Only new sprites are appended, always in tile order. A hash table's
         // iteration order must never determine civilian animation RNG draws.
-        for (unit, position) in
-            projection.visible(&turn, &map, &provinces, &ocean, &military_units, &navy)
-        {
+        for (unit, position) in projection.visible(&turn, &map, &ocean, &military_units, &zones) {
             if let Some(child) = existing.get_mut(&unit).and_then(Vec::pop) {
                 let (_, mut node) = units.get_mut(child).expect("live map sprite");
                 node.set_if_neq(unit.node(position));
@@ -686,13 +683,12 @@ impl<'a> UnitProjection<'a> {
         &'s self,
         turn: &'s TurnState,
         map: &'s MapMgr,
-        provinces: &'s Provinces,
         ocean: &'s Ocean,
         military_units: &'s MilitaryUnits,
-        navy: &'s Navy,
+        zones: &'s Query<&SeaZone, With<TaskForceId>>,
     ) -> impl Iterator<Item = (ProjectedUnit, IVec2)> + 's {
         let selected_navy_tile = self.selection.navy().and_then(|focus| {
-            let zone = focus.zone(navy)?;
+            let zone = focus.zone(zones)?;
             ocean.zones.get(usize::from(zone.get()))?.zone().active_tile
         });
         let mut armies = None;
@@ -704,7 +700,6 @@ impl<'a> UnitProjection<'a> {
                     self.selection.army(),
                     &mut armies,
                     map,
-                    provinces,
                     military_units,
                 ),
                 naval_marker_on_tile(tile, selected_navy_tile, map),
@@ -790,7 +785,6 @@ fn army_badge_on_tile(
     selected: Option<ProvinceId>,
     armies: &mut Option<ProvinceTable<Option<u16>>>,
     map: &MapMgr,
-    provinces: &Provinces,
     military_units: &MilitaryUnits,
 ) -> Option<ProjectedUnit> {
     let tile_state = map[tile];
@@ -806,10 +800,10 @@ fn army_badge_on_tile(
     // province from one containing only garrison fillers (badge zero).
     let displayed = armies.get_or_insert_with(|| {
         let mut counts = ProvinceTable::<Option<u16>>::default();
-        for unit in military_units.iter() {
-            if let Some(province) = unit.stationed_province {
+        for (_, unit) in military_units.entries() {
+            if let Some(province) = unit.stationed_province() {
                 let total = counts[province].get_or_insert(0);
-                if !garrison_filler(unit.unit_type) {
+                if !garrison_filler(unit.unit_type()) {
                     *total += 1;
                 }
             }
@@ -821,7 +815,7 @@ fn army_badge_on_tile(
         sprite: StrategicUnitSprite::Army {
             bucket: army_count_bucket(displayed),
             owner_slot: owner_flag_slot(tile_state.owner_nation),
-            fort_level: provinces.province(province).fort_level.retail() as u8,
+            fort_level: map.provinces[province].fort_level().retail() as u8,
             order_marker: u8::try_from(tile_state.per_tile_visited).unwrap_or(0),
             selected: selected == Some(province),
         },
@@ -984,13 +978,12 @@ mod tests {
         game.read(
             |turn: Res<TurnState>,
              map: Res<MapMgr>,
-             provinces: Provinces,
              ocean: Res<Ocean>,
-             military_units: MilitaryUnits,
+             military_units: Res<MilitaryUnits>,
              civilian_units: Res<CivilianUnits>,
-             navy: Navy| {
+             zones: Query<&SeaZone, With<TaskForceId>>| {
                 UnitProjection::new(origin, selection, &turn, &map, &civilian_units)
-                    .visible(&turn, &map, &provinces, &ocean, &military_units, &navy)
+                    .visible(&turn, &map, &ocean, &military_units, &zones)
                     .collect()
             },
         )
@@ -1202,8 +1195,8 @@ mod tests {
             .military_units
             .entries()
             .find_map(|(_, unit)| {
-                let province = unit.stationed_province?;
-                let tile = game.provinces[province].city_tile?;
+                let province = unit.stationed_province()?;
+                let tile = game.map.provinces[province].city_tile()?;
                 let (row, column) = game.map.geometry().row_column(tile);
                 ((18..=41).contains(&row) && (10..=97).contains(&column))
                     .then_some((province, tile))
@@ -1465,9 +1458,9 @@ mod tests {
             .military_units
             .entries()
             .find_map(|(_, unit)| {
-                unit.stationed_province.and_then(|province| {
-                    state.provinces[province]
-                        .city_tile
+                unit.stationed_province().and_then(|province| {
+                    state.map.provinces[province]
+                        .city_tile()
                         .map(|tile| (province, tile))
                 })
             })
@@ -1652,7 +1645,7 @@ mod tests {
         let province = parts
             .military_units
             .values()
-            .find_map(|unit| unit.stationed_province)
+            .find_map(|unit| unit.stationed_province())
             .unwrap();
         let [origin, next, first, second] =
             [10, 11, 12, 13].map(|column| parts.map.geometry().tile(12, column).unwrap());
@@ -1708,7 +1701,7 @@ mod tests {
         let tile = parts
             .military_units
             .values()
-            .find_map(|unit| parts.provinces[unit.stationed_province?].city_tile)
+            .find_map(|unit| parts.map.provinces[unit.stationed_province()?].city_tile())
             .expect("fixture contains a garrison");
         let origin = parts.map.viewport_origin_centered_on(tile);
         let mut app = ui::test_support::retail_app(AppState::StrategicMap)?;
@@ -1726,10 +1719,7 @@ mod tests {
                 .any(|unit| matches!(unit.identity, StrategicUnitIdentity::Army(_)))
         };
         assert!(shows_an_army(&mut app));
-        app.world_mut()
-            .query::<&mut StationedIn>()
-            .iter_mut(app.world_mut())
-            .for_each(|mut station| station.0 = None);
+        app.world_mut().insert_resource(MilitaryUnits::default());
         assert!(!shows_an_army(&mut app));
         Ok(())
     }
@@ -2235,8 +2225,8 @@ mod tests {
             .military_units
             .entries()
             .find_map(|(_, unit)| {
-                unit.stationed_province
-                    .and_then(|province| state.provinces[province].city_tile)
+                unit.stationed_province()
+                    .and_then(|province| state.map.provinces[province].city_tile())
             })
             .expect("opening save has a stationed army");
         let army_origin = state.map.viewport_origin_centered_on(army_tile);

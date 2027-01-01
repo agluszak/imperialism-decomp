@@ -32,23 +32,23 @@ fn visits_accumulate_once_and_suppress_only_their_own_warnings() {
         game.access(
             |mut turn: ResMut<TurnState>,
              map: Res<MapMgr>,
-             provinces: Provinces,
              ocean: Res<Ocean>,
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
-             military_units: MilitaryUnits,
-             navy: Navy| show_turn_alerts(
+             military_units: Res<MilitaryUnits>,
+             navy: FightingShips,
+             landings: Landings| show_turn_alerts(
                 true,
                 &mut turn,
                 &map,
-                &provinces,
                 &ocean,
                 &technology,
                 &diplomacy,
                 &nations,
                 &military_units,
-                &navy
+                &navy,
+                &landings
             )
         ),
         vec![TurnAlert::Starvation]
@@ -81,23 +81,23 @@ fn voluntary_diplomacy_updates_effort_across_seasons_but_incoming_offers_do_not(
             .access(
                 |mut turn: ResMut<TurnState>,
                  map: Res<MapMgr>,
-                 provinces: Provinces,
                  ocean: Res<Ocean>,
                  technology: Res<TechnologyState>,
                  diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
-                 military_units: MilitaryUnits,
-                 navy: Navy| show_turn_alerts(
+                 military_units: Res<MilitaryUnits>,
+                 navy: FightingShips,
+                 landings: Landings| show_turn_alerts(
                     true,
                     &mut turn,
                     &map,
-                    &provinces,
                     &ocean,
                     &technology,
                     &diplomacy,
                     &nations,
                     &military_units,
-                    &navy
+                    &navy,
+                    &landings
                 )
             )
             .iter()
@@ -132,24 +132,24 @@ fn treasury_prompts_use_the_signed_effort_difference_and_inclusive_cash_boundary
             .access(
                 |mut turn: ResMut<TurnState>,
                  map: Res<MapMgr>,
-                 provinces: Provinces,
                  ocean: Res<Ocean>,
                  technology: Res<TechnologyState>,
                  diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
-                 military_units: MilitaryUnits,
-                 navy: Navy| {
+                 military_units: Res<MilitaryUnits>,
+                 navy: FightingShips,
+                 landings: Landings| {
                     show_turn_alerts(
                         true,
                         &mut turn,
                         &map,
-                        &provinces,
                         &ocean,
                         &technology,
                         &diplomacy,
                         &nations,
                         &military_units,
                         &navy,
+                        &landings,
                     )
                 },
             )
@@ -218,8 +218,8 @@ fn city_compares_eligible_leaders_in_slot_order_without_rolling_ties() {
                 |turn: Res<TurnState>,
                  technology: Res<TechnologyState>,
                  nations: Res<Nations>,
-                 military_units: MilitaryUnits,
-                 navy: crate::Navy| city_advice(
+                 military_units: Res<MilitaryUnits>,
+                 navy: crate::FightingShips| city_advice(
                     &turn,
                     &technology,
                     &nations,
@@ -237,8 +237,8 @@ fn city_compares_eligible_leaders_in_slot_order_without_rolling_ties() {
                 |turn: Res<TurnState>,
                  technology: Res<TechnologyState>,
                  nations: Res<Nations>,
-                 military_units: MilitaryUnits,
-                 navy: crate::Navy| city_advice(
+                 military_units: Res<MilitaryUnits>,
+                 navy: crate::FightingShips| city_advice(
                     &turn,
                     &technology,
                     &nations,
@@ -255,8 +255,8 @@ fn city_compares_eligible_leaders_in_slot_order_without_rolling_ties() {
             |turn: Res<TurnState>,
              technology: Res<TechnologyState>,
              nations: Res<Nations>,
-             military_units: MilitaryUnits,
-             navy: crate::Navy| city_advice(
+             military_units: Res<MilitaryUnits>,
+             navy: crate::FightingShips| city_advice(
                 &turn,
                 &technology,
                 &nations,
@@ -276,8 +276,8 @@ fn city_compares_eligible_leaders_in_slot_order_without_rolling_ties() {
             |turn: Res<TurnState>,
              technology: Res<TechnologyState>,
              nations: Res<Nations>,
-             military_units: MilitaryUnits,
-             navy: crate::Navy| city_advice(
+             military_units: Res<MilitaryUnits>,
+             navy: crate::FightingShips| city_advice(
                 &turn,
                 &technology,
                 &nations,
@@ -314,8 +314,8 @@ fn oil_requires_a_global_unlock_then_distinguishes_absent_and_undersized_refiner
                 |turn: Res<TurnState>,
                  technology: Res<TechnologyState>,
                  nations: Res<Nations>,
-                 military_units: MilitaryUnits,
-                 navy: crate::Navy| city_advice(
+                 military_units: Res<MilitaryUnits>,
+                 navy: crate::FightingShips| city_advice(
                     &turn,
                     &technology,
                     &nations,
@@ -347,18 +347,16 @@ fn capability_reminder_checks_the_latest_unlock_every_fifth_turn() {
             game.access(
                 |turn: Res<TurnState>,
                  map: Res<MapMgr>,
-                 provinces: Provinces,
                  ocean: Res<Ocean>,
                  mut rng: ResMut<RngState>,
                  technology: Res<TechnologyState>,
                  diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
-                 navy: Navy,
+                 navy: FightingShips,
                  pending: Res<PendingWorkState>| choose_newspaper_advice(
                     true,
                     &turn,
                     &map,
-                    &provinces,
                     &ocean,
                     &mut rng,
                     &technology,
@@ -392,18 +390,16 @@ fn the_ministers_draw_from_the_random_stream_only_when_alerts_are_enabled() {
         game.access(
             |turn: Res<TurnState>,
              map: Res<MapMgr>,
-             provinces: Provinces,
              ocean: Res<Ocean>,
              mut rng: ResMut<RngState>,
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
-             navy: Navy,
+             navy: FightingShips,
              pending: Res<PendingWorkState>| choose_newspaper_advice(
                 false,
                 &turn,
                 &map,
-                &provinces,
                 &ocean,
                 &mut rng,
                 &technology,
@@ -419,19 +415,17 @@ fn the_ministers_draw_from_the_random_stream_only_when_alerts_are_enabled() {
     game.access(
         |turn: Res<TurnState>,
          map: Res<MapMgr>,
-         provinces: Provinces,
          ocean: Res<Ocean>,
          mut rng: ResMut<RngState>,
          technology: Res<TechnologyState>,
          diplomacy: Res<DiplomacyState>,
          nations: Res<Nations>,
-         navy: Navy,
+         navy: FightingShips,
          pending: Res<PendingWorkState>| {
             choose_newspaper_advice(
                 true,
                 &turn,
                 &map,
-                &provinces,
                 &ocean,
                 &mut rng,
                 &technology,
@@ -477,18 +471,16 @@ fn newspaper_orders_reports_and_suppresses_reminders_after_two_warnings() {
         game.access(
             |turn: Res<TurnState>,
              map: Res<MapMgr>,
-             provinces: Provinces,
              ocean: Res<Ocean>,
              mut rng: ResMut<RngState>,
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
-             navy: Navy,
+             navy: FightingShips,
              pending: Res<PendingWorkState>| choose_newspaper_advice(
                 true,
                 &turn,
                 &map,
-                &provinces,
                 &ocean,
                 &mut rng,
                 &technology,
@@ -506,18 +498,16 @@ fn newspaper_orders_reports_and_suppresses_reminders_after_two_warnings() {
         game.access(
             |turn: Res<TurnState>,
              map: Res<MapMgr>,
-             provinces: Provinces,
              ocean: Res<Ocean>,
              mut rng: ResMut<RngState>,
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
-             navy: Navy,
+             navy: FightingShips,
              pending: Res<PendingWorkState>| choose_newspaper_advice(
                 true,
                 &turn,
                 &map,
-                &provinces,
                 &ocean,
                 &mut rng,
                 &technology,
@@ -545,18 +535,16 @@ fn newspaper_orders_reports_and_suppresses_reminders_after_two_warnings() {
         game.access(
             |turn: Res<TurnState>,
              map: Res<MapMgr>,
-             provinces: Provinces,
              ocean: Res<Ocean>,
              mut rng: ResMut<RngState>,
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
-             navy: Navy,
+             navy: FightingShips,
              pending: Res<PendingWorkState>| choose_newspaper_advice(
                 true,
                 &turn,
                 &map,
-                &provinces,
                 &ocean,
                 &mut rng,
                 &technology,
@@ -576,18 +564,16 @@ fn newspaper_orders_reports_and_suppresses_reminders_after_two_warnings() {
         game.access(
             |turn: Res<TurnState>,
              map: Res<MapMgr>,
-             provinces: Provinces,
              ocean: Res<Ocean>,
              mut rng: ResMut<RngState>,
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
-             navy: Navy,
+             navy: FightingShips,
              pending: Res<PendingWorkState>| choose_newspaper_advice(
                 true,
                 &turn,
                 &map,
-                &provinces,
                 &ocean,
                 &mut rng,
                 &technology,
@@ -624,8 +610,8 @@ fn military_comparisons_use_the_nations_army_and_navy_separately() {
             |turn: Res<TurnState>,
              technology: Res<TechnologyState>,
              nations: Res<Nations>,
-             military_units: MilitaryUnits,
-             navy: crate::Navy| city_advice(
+             military_units: Res<MilitaryUnits>,
+             navy: crate::FightingShips| city_advice(
                 &turn,
                 &technology,
                 &nations,
@@ -644,8 +630,8 @@ fn military_comparisons_use_the_nations_army_and_navy_separately() {
             |turn: Res<TurnState>,
              technology: Res<TechnologyState>,
              nations: Res<Nations>,
-             military_units: MilitaryUnits,
-             navy: crate::Navy| city_advice(
+             military_units: Res<MilitaryUnits>,
+             navy: crate::FightingShips| city_advice(
                 &turn,
                 &technology,
                 &nations,
@@ -661,8 +647,8 @@ fn military_comparisons_use_the_nations_army_and_navy_separately() {
             |turn: Res<TurnState>,
              technology: Res<TechnologyState>,
              nations: Res<Nations>,
-             military_units: MilitaryUnits,
-             navy: crate::Navy| city_advice(
+             military_units: Res<MilitaryUnits>,
+             navy: crate::FightingShips| city_advice(
                 &turn,
                 &technology,
                 &nations,
@@ -687,7 +673,7 @@ fn wartime_reports_list_only_exposed_places_and_do_not_count_toward_reminder_lim
     let tile = TileId::new(1);
     let province = ProvinceId::new(1);
     game.map[tile].province = Some(province);
-    game.provinces[province].owner = Some(PLAYER.nation());
+    game.map.provinces[province].set_owner(Some(PLAYER.nation()));
     let town = &mut game.nations.major_mut(PLAYER).towns[&tile];
     town.enabled = 1;
     town.transport_linked = false;
@@ -708,18 +694,16 @@ fn wartime_reports_list_only_exposed_places_and_do_not_count_toward_reminder_lim
         game.access(
             |turn: Res<TurnState>,
              map: Res<MapMgr>,
-             provinces: Provinces,
              ocean: Res<Ocean>,
              mut rng: ResMut<RngState>,
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
-             navy: Navy,
+             navy: FightingShips,
              pending: Res<PendingWorkState>| choose_newspaper_advice(
                 true,
                 &turn,
                 &map,
-                &provinces,
                 &ocean,
                 &mut rng,
                 &technology,
@@ -737,18 +721,16 @@ fn wartime_reports_list_only_exposed_places_and_do_not_count_toward_reminder_lim
         game.access(
             |turn: Res<TurnState>,
              map: Res<MapMgr>,
-             provinces: Provinces,
              ocean: Res<Ocean>,
              mut rng: ResMut<RngState>,
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
-             navy: Navy,
+             navy: FightingShips,
              pending: Res<PendingWorkState>| choose_newspaper_advice(
                 true,
                 &turn,
                 &map,
-                &provinces,
                 &ocean,
                 &mut rng,
                 &technology,

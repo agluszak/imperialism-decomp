@@ -1,7 +1,7 @@
 //! Native transition differentials for recruitment, maintenance, and military phases.
 
 use super::{EmptyCase, NationCase};
-use bevy_ecs::prelude::ResMut;
+use bevy_ecs::prelude::{Res, ResMut};
 use imperialism_core::differential;
 use imperialism_core::*;
 use serde::{Deserialize, Serialize};
@@ -30,7 +30,7 @@ native!(
 
 native!(military_maintenance, |state, case: NationCase| {
     state.access(
-        |mut nations: ResMut<Nations>, military_units: MilitaryUnits, navy: Navy| {
+        |mut nations: ResMut<Nations>, military_units: Res<MilitaryUnits>, navy: FightingShips| {
             pay_for_military(case.nation, &mut nations, &military_units, &navy)
         },
     );

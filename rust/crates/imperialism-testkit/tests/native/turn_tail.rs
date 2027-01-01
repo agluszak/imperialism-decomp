@@ -40,24 +40,24 @@ native!(turn_alerts_skip_first_economic_turn, |state, (): ()| {
         .access(
             |mut turn: ResMut<TurnState>,
              map: Res<MapMgr>,
-             provinces: Provinces,
              ocean: Res<Ocean>,
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
-             military_units: MilitaryUnits,
-             navy: Navy| {
+             military_units: Res<MilitaryUnits>,
+             navy: FightingShips,
+             landings: Landings| {
                 show_turn_alerts(
                     true,
                     &mut turn,
                     &map,
-                    &provinces,
                     &ocean,
                     &technology,
                     &diplomacy,
                     &nations,
                     &military_units,
                     &navy,
+                    &landings,
                 )
             },
         )
@@ -69,24 +69,24 @@ native!(turn_alerts_later_turn, |state, (): ()| {
         .access(
             |mut turn: ResMut<TurnState>,
              map: Res<MapMgr>,
-             provinces: Provinces,
              ocean: Res<Ocean>,
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
              nations: Res<Nations>,
-             military_units: MilitaryUnits,
-             navy: Navy| {
+             military_units: Res<MilitaryUnits>,
+             navy: FightingShips,
+             landings: Landings| {
                 show_turn_alerts(
                     true,
                     &mut turn,
                     &map,
-                    &provinces,
                     &ocean,
                     &technology,
                     &diplomacy,
                     &nations,
                     &military_units,
                     &navy,
+                    &landings,
                 )
             },
         )
@@ -111,27 +111,11 @@ native!(quarter_gate_off_decade, |state, (): ()| {
 });
 
 native!(return_to_map_clears_notice_queues, |state, (): ()| {
-    state.access(
-        |mut turn: ResMut<TurnState>,
-         mut map: ResMut<MapMgr>,
-         provinces: Provinces,
-         ocean: Res<Ocean>,
-         nations: Res<Nations>,
-         navy: Navy,
-         mut news: ResMut<NewsState>,
-         mut pending: ResMut<PendingWorkState>| {
-            return_to_map(
-                &mut turn,
-                &mut map,
-                &provinces,
-                &ocean,
-                &nations,
-                &navy,
-                &mut news,
-                &mut pending,
-            )
-        },
-    );
+    state.run(|world| {
+        world
+            .run_system_cached(return_to_map)
+            .expect("the world runs a game")
+    });
 });
 
 native!(

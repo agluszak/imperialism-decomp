@@ -577,21 +577,12 @@ pub(crate) fn start_army_battle(
     interactive: bool,
     turn: &TurnState,
     map: &MapMgr,
-    provinces: &Provinces,
     rng: &mut RngState,
     nations: &Nations,
     military_units: &MilitaryUnits,
     continuation_state: &mut TurnContinuation,
 ) {
-    let mut inner = Battle::init(
-        turn,
-        map,
-        provinces,
-        rng,
-        nations,
-        military_units,
-        continuation_state,
-    );
+    let mut inner = Battle::init(turn, map, rng, nations, military_units, continuation_state);
     if !interactive {
         for side in inner.sides.values_mut() {
             side.auto_play = true;
@@ -616,10 +607,9 @@ pub(crate) fn fight_land_battle(world: &mut World) {
     world.access(
         |turn: Res<TurnState>,
          map: Res<MapMgr>,
-         provinces: Provinces,
          mut rng_state: ResMut<RngState>,
          nations: Res<Nations>,
-         military_units: MilitaryUnits,
+         military_units: Res<MilitaryUnits>,
          mut continuation: ResMut<TurnContinuation>| {
             if let Some((battle, rng)) = army_battle_mut(&mut rng_state, &mut continuation) {
                 if !battle.live {
@@ -633,7 +623,6 @@ pub(crate) fn fight_land_battle(world: &mut World) {
                     false,
                     &turn,
                     &map,
-                    &provinces,
                     &mut rng_state,
                     &nations,
                     &military_units,
@@ -656,28 +645,34 @@ fn complete_army_battle(world: &mut World) {
         .as_deref()
         .expect("finished battle");
     let attacker_won = battle.inner.outcome == BattleOutcome::AttackerWon;
-    let destroyed = world.access(|mut military_units: MilitaryUnitsMut| {
+    let destroyed = world.access(|mut military_units: ResMut<MilitaryUnits>| {
         battle.inner.apply_changes(&mut military_units)
     });
     // The report includes casualties. The next stack must not encounter them.
     world.access(
-        |provinces: Provinces,
+        |map: Res<MapMgr>,
          mut rng: ResMut<RngState>,
-         mut military_units: MilitaryUnitsMut,
-         mut missions: MissionsMut,
+         mut military_units: ResMut<MilitaryUnits>,
+         mut missions: ResMut<Missions>,
          mut battle_reports: ResMut<BattleReports>| {
             resolve_land_battle(
                 &mut continuation,
                 attacker_won,
-                &provinces,
+                &map,
                 &mut rng,
                 &mut military_units,
                 &mut missions,
                 &mut battle_reports,
             );
+            if !destroyed.is_empty() {
+                remove_military_units_where(
+                    |id, _| destroyed.contains(&id),
+                    &mut military_units,
+                    &mut missions,
+                );
+            }
         },
     );
-    remove_military_units_where(|unit| destroyed.contains(&unit.id), world);
     resume_after_land_battle(continuation, world);
 }
 
@@ -727,16 +722,14 @@ pub fn synchronize_army_battle(
     world.access(
         |turn: Res<TurnState>,
          map: Res<MapMgr>,
-         provinces: Provinces,
          mut rng: ResMut<RngState>,
          nations: Res<Nations>,
-         military_units: MilitaryUnits,
+         military_units: Res<MilitaryUnits>,
          mut continuation: ResMut<TurnContinuation>| {
             start_army_battle(
                 true,
                 &turn,
                 &map,
-                &provinces,
                 &mut rng,
                 &nations,
                 &military_units,
@@ -1060,7 +1053,7 @@ impl Battle {
 
     fn apply_changes(
         &self,
-        military_units: &mut MilitaryUnitsMut,
+        military_units: &mut MilitaryUnits,
     ) -> indexmap::IndexSet<MilitaryUnitId> {
         let mut destroyed = indexmap::IndexSet::new();
         for side in [BattleSide::Attacker, BattleSide::Defender] {
@@ -1068,7 +1061,7 @@ impl Battle {
             for &idx in army.units.iter().chain(&army.reserves) {
                 let unit = &self.units[idx];
                 let strength = unit.strength as i16;
-                military_units.unit_mut(unit.source).strength.0 = strength;
+                military_units[&unit.source].strength = strength;
                 if strength == 0 {
                     destroyed.insert(unit.source);
                 }

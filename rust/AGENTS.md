@@ -5,12 +5,14 @@ ABI layout and compiler control flow as evidence when designing semantic Rust ty
 
 ## Ownership
 
-- `imperialism-core` owns deterministic gameplay state, rules, sequencing and mutation. It uses
-  `bevy_ecs` to store state and must not depend on the rest of Bevy. Rules name the state they
-  read and write; only an operation that creates, removes or relinks entities, or that can reach
-  the whole game, takes `&mut World`. Game order comes from a roster or a sort key, never from a
-  query. Records such as `NavyRecord` are the only form that leaves the world. Immutable
-  simulation catalogs are the `GameData` resource, which saves exclude.
+- `imperialism-core` owns deterministic gameplay state, rules, sequencing and mutation. It may
+  depend on `bevy_ecs` and `bevy_app`, not on the rest of Bevy. Rules are systems, or functions
+  that take queries of exactly the components they use; no type stands for every object of a kind.
+  Only an operation that creates, removes or relinks entities, or that can reach the whole game,
+  takes `&mut World`. Objects refer to each other by `Entity`; serialized identifiers are for
+  saves, captures and tests. Game order comes from a roster or a sort key, never from a query. A
+  player command is an event that `SimulationPlugin` observes. Immutable simulation catalogs are
+  the `GameData` resource, which saves exclude.
 - `imperialism-formats` owns retail file decoding and representation quirks. Keep opaque values
   there until their gameplay meaning is known.
 - `imperialism-app` owns Bevy presentation, input, media, screen routing and lifecycle. Project

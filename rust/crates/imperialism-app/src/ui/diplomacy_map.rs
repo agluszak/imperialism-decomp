@@ -88,12 +88,8 @@ fn label_colors(nation: NationId, status: CountryStatus) -> (u8, u8) {
 }
 
 /// Retail keeps the first anchor it computes for each country in the save.
-pub(super) fn prepare_map_labels(
-    map: Res<MapMgr>,
-    provinces: Provinces,
-    mut nations: ResMut<Nations>,
-) {
-    remember_overlay_anchors(&map, &provinces, &mut nations);
+pub(super) fn prepare_map_labels(map: Res<MapMgr>, mut nations: ResMut<Nations>) {
+    remember_overlay_anchors(&map, &mut nations);
 }
 
 pub fn spawn_diplomacy_nation_labels(

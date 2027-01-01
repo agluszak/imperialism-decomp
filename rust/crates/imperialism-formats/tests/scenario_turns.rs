@@ -1,11 +1,11 @@
-use bevy_ecs::prelude::Res;
+use bevy_ecs::prelude::{Query, Res, With};
 use imperialism_core::{
-    CouncilDecision, CouncilStage, Difficulty, DiplomacyState, EliminationOutcome, GameSnapshot,
-    MajorNationId, MapMgr, MapTopology, MilitaryUnitsMut, NationId, NavalBattleAction, Navy, Ocean,
-    PhaseCode, ProvinceId, Provinces, RandomGameNames, RetailCrtRng, ScenarioMapId, TurnAnswer,
-    TurnOptions, TurnState, TurnStop, ZoneKind, adjust_army_availability, advance_turn, answer,
-    apply_army_province_selection, apply_navy_action, army_action_at, begin_campaign,
-    change_province_owner, click_strategic_map, council_stage, create_random_game,
+    CouncilDecision, CouncilStage, Difficulty, DiplomacyState, EliminationOutcome, FocusedFleet,
+    GameSnapshot, JoinsOrder, MajorNationId, MapMgr, MapTopology, NationId, NavalBattleAction,
+    Ocean, PhaseCode, ProvinceId, RandomGameNames, RetailCrtRng, ScenarioMapId, ShipType,
+    TaskForceId, TurnAnswer, TurnOptions, TurnState, TurnStop, ZoneKind, adjust_army_availability,
+    advance_turn, answer, apply_army_province_selection, apply_navy_action, army_action_at,
+    begin_campaign, change_province_owner, click_strategic_map, council_stage, create_random_game,
     create_scenario_game, do_elimination_phase, generate_random_setup_preview_with_clock_seed,
     navy_map_action, pending_land_battle, synchronize_army_battle,
 };
@@ -43,7 +43,7 @@ fn all_playable_scenario_nations_advance_at_least_four_seasons() -> anyhow::Resu
     let mut active_art = 0;
     for info in scenarios {
         assert!(MajorNationId::all().any(|nation| info.difficulty_by_nation[nation].is_some()));
-        let (map, provinces) = assets.scenario_map(info.scenario)?;
+        let map = assets.scenario_map(info.scenario)?;
         let instructions = assets.scenario_script(info.scenario)?;
         let art = match info.scenario.index() {
             0 | 13 | 14 => 1,
@@ -63,7 +63,6 @@ fn all_playable_scenario_nations_advance_at_least_four_seasons() -> anyhow::Resu
             eprintln!("{} / nation {}", info.title, nation.get());
             let mut game = create_scenario_game(
                 map.clone(),
-                provinces.clone(),
                 info.scenario,
                 &instructions,
                 nation,
@@ -107,11 +106,11 @@ fn enter_scenario(game: &mut GameSnapshot, scenario: ScenarioMapId) {
         assert_eq!(game.ocean.routes.len(), 68);
     }
     let names: Vec<_> = ProvinceId::all()
-        .map(|id| game.provinces[id].name.clone())
+        .map(|id| game.map.provinces[id].name.clone())
         .collect();
     let stop = game.run(|world| begin_campaign(OPTIONS, world));
     for (id, name) in ProvinceId::all().zip(names) {
-        assert_eq!(game.provinces[id].name, name, "{scenario:?} {id:?}");
+        assert_eq!(game.map.provinces[id].name, name, "{scenario:?} {id:?}");
     }
     return_to_orders(game, stop);
 }
@@ -124,10 +123,8 @@ fn military_tutorial() -> anyhow::Result<(GameSnapshot, MajorNationId)> {
         .into_iter()
         .find(|info| info.scenario == scenario)
         .expect("Tutorial Two: Military Units");
-    let (map, provinces) = ASSETS.scenario_map(scenario)?;
     let mut game = create_scenario_game(
-        map,
-        provinces,
+        ASSETS.scenario_map(scenario)?,
         scenario,
         &ASSETS.scenario_script(scenario)?,
         player,
@@ -163,18 +160,18 @@ fn military_tutorial_starts_with_defense_missions_and_visible_fleets() -> anyhow
         game.read(
             |turn: Res<TurnState>,
              map: Res<MapMgr>,
-             provinces: Provinces,
              ocean: Res<Ocean>,
              diplomacy: Res<DiplomacyState>,
-             navy: Navy| navy_map_action(
+             forces: Query<FocusedFleet, With<TaskForceId>>,
+             ships: Query<(&ShipType, &JoinsOrder)>| navy_map_action(
                 TileId::new(2340),
                 None,
                 &turn,
                 &map,
-                &provinces,
                 &ocean,
                 &diplomacy,
-                &navy
+                &forces,
+                &ships
             )
         ),
         NavyMapAction::SelectZone(Some(OceanZoneId::new(65)))
@@ -184,18 +181,18 @@ fn military_tutorial_starts_with_defense_missions_and_visible_fleets() -> anyhow
             game.read(
                 |turn: Res<TurnState>,
                  map: Res<MapMgr>,
-                 provinces: Provinces,
                  ocean: Res<Ocean>,
                  diplomacy: Res<DiplomacyState>,
-                 navy: Navy| navy_map_action(
+                 forces: Query<FocusedFleet, With<TaskForceId>>,
+                 ships: Query<(&ShipType, &JoinsOrder)>| navy_map_action(
                     TileId::new(tile),
                     None,
                     &turn,
                     &map,
-                    &provinces,
                     &ocean,
                     &diplomacy,
-                    &navy
+                    &forces,
+                    &ships
                 )
             ),
             NavyMapAction::Intelligence(NationId::new(nation))
@@ -224,18 +221,14 @@ fn military_tutorial_resumes_campaign_after_manual_battle() -> anyhow::Result<()
     // Wake both regulars in the starting garrison and attack the adjacent province.
     let origin = ProvinceId::new(26);
     let target = ProvinceId::new(27);
-    game.access(|mut military_units: MilitaryUnitsMut| {
-        apply_army_province_selection(Some(origin), &mut military_units)
-    });
+    apply_army_province_selection(Some(origin), &mut game.military_units);
     for count in 1..=2 {
         assert_eq!(
-            game.access(
-                |mut military_units: MilitaryUnitsMut| adjust_army_availability(
-                    origin,
-                    ArmyUnitCategory::LineInfantry,
-                    ArmyAvailabilityChange::Increase,
-                    &mut military_units
-                )
+            adjust_army_availability(
+                origin,
+                ArmyUnitCategory::LineInfantry,
+                ArmyAvailabilityChange::Increase,
+                &mut game.military_units
             ),
             count
         );
@@ -299,7 +292,7 @@ fn military_tutorial_resumes_campaign_after_manual_battle() -> anyhow::Result<()
     assert!(reports.next().is_none());
     return_to_orders(&mut game, result.stop);
     assert_eq!(game.turn.economic_turn, start + 1);
-    assert_eq!(game.provinces[target].owner, Some(defender));
+    assert_eq!(game.map.provinces[target].owner(), Some(defender));
     advance_seasons(&mut game, player, 20);
     Ok(())
 }

@@ -1,6 +1,5 @@
 use super::*;
 use crate::ui::retail::SceneParts;
-use crate::ui::session::Army;
 use crate::ui::{GamePreferences, generated, hover_help::HoverHelpText};
 use bevy::input_focus::AutoFocus;
 use bevy::text::EditableText;
@@ -18,7 +17,7 @@ struct UnitLine {
 #[derive(Clone, Copy)]
 pub(super) enum NameTarget {
     Unit(MilitaryUnitId),
-    Ship(TaskForceId, ShipId),
+    Ship { force: Entity, ship: Entity },
 }
 
 pub(super) fn bind_rename_button(
@@ -48,7 +47,9 @@ pub(super) fn bind_rename_button(
 pub(super) fn register(app: &mut App) {
     app.add_systems(
         Update,
-        project_units.run_if(roster_changed::<(Army,), UnitLine>()),
+        project_units.run_if(roster_changed::<UnitLine, _>(
+            resource_exists_and_changed::<MilitaryUnits>,
+        )),
     );
 }
 
@@ -57,12 +58,12 @@ pub(super) fn bind_garrison(
     mut commands: Commands,
     scenes: SceneParts<generated::Mapview3500>,
     mut assets: RetailUiAssets,
-    provinces: Provinces,
+    map: Res<MapMgr>,
     technology: Res<TechnologyState>,
-    military_units: MilitaryUnits,
+    military_units: Res<MilitaryUnits>,
 ) {
     let scene = scenes.of(root);
-    let model = garrison_model(province, &provinces, &technology, &military_units);
+    let model = garrison_model(province, &map, &technology, &military_units);
     let mut roster = RosterBuilder::new(scene, GARRISON_LAYOUT);
     for row in model.units {
         let parent = roster.spawn_row_container(&mut commands);
@@ -75,7 +76,8 @@ pub(super) fn bind_garrison(
               turn: Res<TurnState>,
               map: Res<MapMgr>,
               nations: Res<Nations>,
-              military_units: MilitaryUnits,
+              mut military_units: ResMut<MilitaryUnits>,
+              mut missions: ResMut<Missions>,
               prefs: Res<GamePreferences>| {
             if garrison_dismissals(province, &turn, &military_units)
                 .next()
@@ -97,7 +99,8 @@ pub(super) fn bind_garrison(
                     &turn,
                     &map,
                     &nations,
-                    &military_units,
+                    &mut military_units,
+                    &mut missions,
                 );
             }
         },
@@ -110,18 +113,19 @@ fn dismiss_units(
     turn: &TurnState,
     map: &MapMgr,
     nations: &Nations,
-    military_units: &MilitaryUnits,
+    military_units: &mut MilitaryUnits,
+    missions: &mut Missions,
 ) {
     // TGarrisonView::Close changes the minister portrait only when this specific
     // unit is actually dismissed in the capital, including with alerts disabled.
     let player = turn.active_nation;
     if nations.display_name(player) == Some("Frog")
         && capitol_province(player, map, nations) == Some(province)
-        && garrison_dismissals(province, turn, military_units).any(|unit| unit.name == "Snidely")
+        && garrison_dismissals(province, turn, military_units).any(|unit| unit.name() == "Snidely")
     {
         commands.insert_resource(crate::ui::linger::AlternateInteriorMinister);
     }
-    commands.queue(move |world: &mut World| dismiss_garrison_units(province, world));
+    dismiss_garrison_units(province, turn, military_units, missions);
 }
 
 // TArmyUnitLine::InstallViews creates the controls for each stationed unit.
@@ -155,7 +159,7 @@ fn bind_unit(
             portrait,
             move |press: On<ScreenAction>,
                   turn: Res<TurnState>,
-                  mut military_units: MilitaryUnitsMut| {
+                  mut military_units: ResMut<MilitaryUnits>| {
                 let _ = toggle_garrison_unit_ready(unit, press.ctrl, &turn, &mut military_units);
             },
         );
@@ -295,10 +299,10 @@ pub(super) fn spawn_upgrade(
         button,
         move |_: On<ScreenAction>,
               turn: Res<TurnState>,
-              provinces: Provinces,
+              map: Res<MapMgr>,
               technology: Res<TechnologyState>,
               mut nations: ResMut<Nations>,
-              mut military_units: MilitaryUnitsMut,
+              mut military_units: ResMut<MilitaryUnits>,
               mut commands: Commands,
               assets: Res<crate::RetailAssetsResource>,
               mut lines: Query<&mut UnitLine>| {
@@ -313,7 +317,7 @@ pub(super) fn spawn_upgrade(
                 ArmyBook::National => upgrade_army_roster_unit(
                     unit,
                     &turn,
-                    &provinces,
+                    &map,
                     &technology,
                     &mut nations,
                     &mut military_units,
@@ -323,9 +327,9 @@ pub(super) fn spawn_upgrade(
                 // TArmyUnitView resets the checked frame to +64 on upgrade.
                 // Subsequent checkbox transitions still move by frameWidth (63).
                 if let Ok(mut line) = lines.get_mut(parent)
-                    && let Some(upgraded) = military_units.get(unit)
-                    && upgraded.order.code == MilitaryOrderCode::Idle
-                    && upgraded.unit_type.tactical_category() != ArmyUnitCategory::Garrison
+                    && let Some(upgraded) = military_units.get(&unit)
+                    && upgraded.order().code == MilitaryOrderCode::Idle
+                    && upgraded.unit_type().tactical_category() != ArmyUnitCategory::Garrison
                 {
                     line.portrait_bias = 1.;
                 }
@@ -343,26 +347,29 @@ pub(super) fn spawn_upgrade(
 }
 
 fn project_units(
-    military_units: MilitaryUnits,
+    military_units: Res<MilitaryUnits>,
     assets: Res<crate::RetailAssetsResource>,
-    lines: Query<&UnitLine>,
+    lines: Query<Ref<UnitLine>>,
     mut texts: Query<&mut Text>,
     mut icons: Query<(&mut ImageNode, Has<Pressed>)>,
 ) {
     for line in &lines {
-        let Some(unit) = military_units.get(line.unit) else {
+        let Some(unit) = military_units.get(&line.unit) else {
             continue;
         };
         let (image, pressed) = icons.get_mut(line.portrait).expect("garrison portrait");
-        let checked = unit.order.code == MilitaryOrderCode::Idle
-            && unit.unit_type.tactical_category() != ArmyUnitCategory::Garrison;
-        let x = f32::from(unit.unit_type.retail()) * 128.
+        let checked = unit.order().code == MilitaryOrderCode::Idle
+            && unit.unit_type().tactical_category() != ArmyUnitCategory::Garrison;
+        let x = f32::from(unit.unit_type().retail()) * 128.
             + line.portrait_bias
             + if checked || pressed { 63. } else { 0. };
         image
             .map_unchanged(|node| &mut node.rect)
             .set_if_neq(Some(Rect::new(x, 0., x + 63., 48.)));
-        let order = match unit.order.code {
+        if !line.is_added() && !military_units.is_changed() {
+            continue;
+        }
+        let order = match unit.order().code {
             MilitaryOrderCode::Dismiss => assets.get_string(0x2746, 7),
             code => assets.get_string(0x272c, code as u16),
         };
@@ -373,7 +380,7 @@ fn project_units(
         texts
             .get_mut(line.name)
             .unwrap()
-            .set_if_neq(Text::new(unit.name));
+            .set_if_neq(Text::new(unit.name()));
     }
 }
 
@@ -381,14 +388,14 @@ fn bind_rename(
     In((root, target)): In<(Entity, NameTarget)>,
     mut commands: Commands,
     scenes: SceneParts<generated::Mapview3508>,
-    military_units: MilitaryUnits,
-    navy: Navy,
+    military_units: Res<MilitaryUnits>,
+    names: Query<&UnitName>,
     assets: RetailTextAssets,
 ) {
     let scene = scenes.of(root);
     let (title, limit, current) = match target {
-        NameTarget::Unit(id) => (1, 24, military_units.get(id).map(|unit| unit.name)),
-        NameTarget::Ship(_, ship) => (5, 16, navy.find_ship(ship).map(|ship| ship.name)),
+        NameTarget::Unit(id) => (1, 24, military_units.get(&id).map(|unit| unit.name())),
+        NameTarget::Ship { ship, .. } => (5, 16, names.get(ship).ok().map(|name| name.0.as_str())),
     };
     let Some(current) = current else {
         commands.entity(root).despawn();
@@ -415,17 +422,21 @@ fn bind_rename(
         move |_: On<DialogChoice>,
               fields: Query<&EditableText>,
               turn: Res<TurnState>,
-              mut military_units: MilitaryUnitsMut,
-              mut navy: NavyMut| {
+              mut military_units: ResMut<MilitaryUnits>,
+              mut commands: Commands| {
             let value = fields.get(name).expect("unit name").value().to_string();
-            let _ = match target {
+            match target {
                 NameTarget::Unit(id) => {
-                    rename_garrison_unit(id, &value, &turn, &mut military_units)
+                    let _ = rename_garrison_unit(id, &value, &turn, &mut military_units);
                 }
-                NameTarget::Ship(force, ship) => {
-                    rename_task_force_ship(force, ship, &value, &turn, &mut navy)
+                NameTarget::Ship { force, ship } => {
+                    commands.trigger(RenameShip {
+                        ship,
+                        force,
+                        name: value,
+                    });
                 }
-            };
+            }
         },
     );
     bind_close_buttons(&mut commands, root, okay, Some(cancel));
@@ -446,14 +457,16 @@ fn bind_dismissal(
               turn: Res<TurnState>,
               map: Res<MapMgr>,
               nations: Res<Nations>,
-              military_units: MilitaryUnits| {
+              mut military_units: ResMut<MilitaryUnits>,
+              mut missions: ResMut<Missions>| {
             dismiss_units(
                 &mut commands,
                 province,
                 &turn,
                 &map,
                 &nations,
-                &military_units,
+                &mut military_units,
+                &mut missions,
             );
         },
     );
@@ -496,7 +509,7 @@ mod tests {
         let mut parts = test_support::beginning_of_game_parts();
         let nation = parts.turn.active_nation;
         let province = ProvinceId::all()
-            .find(|&p| parts.provinces[p].owner == Some(nation))
+            .find(|&p| parts.map.provinces[p].owner() == Some(nation))
             .unwrap();
         let next = parts.unit_ids.current() + 1;
         parts.unit_ids = UnitIdAllocator::from_retail(next);
@@ -506,20 +519,20 @@ mod tests {
         let id = MilitaryUnitId::from_serialized(next);
         parts.military_units.insert(
             id,
-            MilitaryUnitRecord {
+            MilitaryUnitState::new(
                 nation,
-                unit_type: MilitaryUnitKind::Scouts,
-                stationed_province: Some(province),
-                order: MilitaryOrder::at(MilitaryOrderCode::Idle, Some(province)),
-                owner_nation: nation,
-                roster_id: 0,
-                registered: true,
-                name: "Scouts".to_string(),
-                strength: 500,
-                era: MilitaryEra::First,
-                experience: 150,
-                battle_flags: 0,
-            },
+                MilitaryUnitKind::Scouts,
+                Some(province),
+                MilitaryOrder::at(MilitaryOrderCode::Idle, Some(province)),
+                nation,
+                0,
+                true,
+                "Scouts".to_string(),
+                500,
+                MilitaryEra::First,
+                150,
+                0,
+            ),
         );
         ui::insert_game_session_world(app.world_mut(), parts.with_loaded_stacks());
         app.init_resource::<ButtonInput<KeyCode>>();
@@ -560,7 +573,7 @@ mod tests {
                 .military_units
                 .get(&id)
                 .unwrap()
-                .order
+                .order()
                 .code,
             MilitaryOrderCode::Idle
         );
@@ -575,7 +588,7 @@ mod tests {
                 .military_units
                 .get(&id)
                 .unwrap()
-                .unit_type,
+                .unit_type(),
             MilitaryUnitKind::Scouts
         );
 
@@ -600,7 +613,7 @@ mod tests {
                 .military_units
                 .get(&id)
                 .unwrap()
-                .order
+                .order()
                 .code,
             MilitaryOrderCode::Latr
         );
@@ -621,13 +634,15 @@ mod tests {
             .release(KeyCode::ControlLeft);
         app.world_mut().flush();
         app.update();
-        assert!(GameSnapshot::capture(app.world()).read(
-            |turn: Res<TurnState>, military_units: MilitaryUnits| {
-                garrison_dismissals(province, &turn, &military_units)
-                    .next()
-                    .is_some()
-            }
-        ));
+        assert!(
+            imperialism_core::garrison_dismissals(
+                province,
+                &GameSnapshot::capture(app.world()).turn,
+                &GameSnapshot::capture(app.world()).military_units
+            )
+            .next()
+            .is_some()
+        );
         for keep in [true, false] {
             let close = garrison_okay(&mut app);
             activate(&mut app, close);

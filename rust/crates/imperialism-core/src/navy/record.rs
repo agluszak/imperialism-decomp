@@ -280,45 +280,74 @@ impl GamePart for NavyRecord {
         }
         let ship_id = |entity| *read::<&ShipId>(world, entity);
         let roster = world.resource::<FleetRoster>();
+        type Ship = (
+            &'static ShipType,
+            &'static SeaZone,
+            &'static NavalAggression,
+            &'static Owner,
+            &'static UnitName,
+            &'static Strength,
+            &'static Experience,
+            &'static ShipSelection,
+        );
         let ships = roster.ships.iter().map(|(&id, &entity)| {
-            let ship = read::<ShipPartsReadOnly>(world, entity);
+            let (ship_type, zone, aggression, owner, name, strength, experience, selection) =
+                read::<Ship>(world, entity);
             let record = ShipRecord {
-                ship_type: *ship.ship_type,
-                location: ship.zone.0,
-                aggression: *ship.aggression,
-                nation: ship.owner.0,
-                name: ship.name.0.clone(),
-                strength: ship.strength.0,
-                experience: ship.experience.0,
-                selection: *ship.selection,
+                ship_type: *ship_type,
+                location: zone.0,
+                aggression: *aggression,
+                nation: owner.0,
+                name: name.0.clone(),
+                strength: strength.0,
+                experience: experience.0,
+                selection: *selection,
             };
             (id, record)
         });
+        type Admiral = (
+            &'static Owner,
+            &'static UnitName,
+            &'static Experience,
+            Option<&'static Leads>,
+        );
         let admirals = roster.admirals.iter().map(|(&id, &entity)| {
-            let admiral = read::<AdmiralPartsReadOnly>(world, entity);
+            let (owner, name, experience, leads) = read::<Admiral>(world, entity);
             let record = AdmiralRecord {
-                nation: admiral.owner.0,
-                name: admiral.name.0.clone(),
-                experience: admiral.experience.0,
-                ship: admiral.leads.map(|ship| ship_id(ship.0)),
+                nation: owner.0,
+                name: name.0.clone(),
+                experience: experience.0,
+                ship: leads.map(|ship| ship_id(ship.0)),
             };
             (id, record)
         });
+        type TaskForce = (
+            &'static NavalAggression,
+            &'static TaskForceOrder,
+            &'static TaskForceTarget,
+            &'static SeaZone,
+            &'static Owner,
+            &'static Defeated,
+            &'static OrderMarker,
+            &'static Flagship,
+            Option<&'static FleetMembers>,
+        );
         let task_forces = roster.task_forces.iter().map(|(&id, &entity)| {
-            let force = read::<TaskForcePartsReadOnly>(world, entity);
-            let members = force.members.map_or(&[][..], |members| &members.0);
+            let (aggression, order, target, zone, owner, defeated, marker, flagship, members) =
+                read::<TaskForce>(world, entity);
             let record = TaskForceRecord {
-                aggression: *force.aggression,
-                order: *force.order,
-                target: *force.target,
-                location: force.zone.0,
-                nation: force.owner.0,
-                defeated: force.defeated.0,
-                order_marker: force.order_marker.0,
-                flagship: force.flagship.0.map(ship_id),
+                aggression: *aggression,
+                order: *order,
+                target: *target,
+                location: zone.0,
+                nation: owner.0,
+                defeated: defeated.0,
+                order_marker: marker.0,
+                flagship: flagship.0.map(ship_id),
                 ships: members
-                    .iter()
-                    .map(|&ship| (ship_id(ship), read::<&JoinsOrder>(world, ship).0))
+                    .into_iter()
+                    .flat_map(FleetMembers::iter)
+                    .map(|ship| (ship_id(ship), read::<&JoinsOrder>(world, ship).0))
                     .collect(),
             };
             (id, record)

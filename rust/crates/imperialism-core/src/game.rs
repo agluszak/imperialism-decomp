@@ -39,7 +39,6 @@ pub(crate) trait GamePart: Sized {
     fn capture(world: &World) -> Self;
     fn remove(world: &mut World);
 
-    /// Moves the part out of the world.
     fn take(world: &mut World) -> Self {
         let part = Self::capture(world);
         Self::remove(world);
@@ -62,7 +61,7 @@ impl<T: Clone + Resource> GamePart for T {
     }
 
     fn take(world: &mut World) -> Self {
-        world.remove_resource::<T>().expect("the world runs a game")
+        world.remove_resource().expect("the world runs a game")
     }
 }
 
@@ -91,15 +90,11 @@ macro_rules! game_snapshot {
                 }
             }
 
-            /// Sets this game up further with an operation that needs a world.
-            pub fn set_up<R>(self, operation: impl FnOnce(&mut World) -> R) -> (Self, R) {
-                let mut world = World::new();
-                self.install(&mut world);
-                let result = operation(&mut world);
-                let game = Self {
-                    $($field: <$ty>::take(&mut world),)*
-                };
-                (game, result)
+            /// Ends the game that is running in `world` and returns it.
+            pub(crate) fn take(world: &mut World) -> Self {
+                Self {
+                    $($field: <$ty>::take(world),)*
+                }
             }
 
             /// Ends the game that is running in `world`.
@@ -114,18 +109,17 @@ game_snapshot! {
     turn: TurnState,
     unit_ids: UnitIdAllocator,
     map: MapMgr,
-    provinces: ProvinceRecords,
     ocean: Ocean,
     rng: RngState,
     market: TradeMarketState,
     technology: TechnologyState,
     diplomacy: DiplomacyState,
     nations: Nations,
-    military_units: MilitaryUnitRecords,
+    military_units: MilitaryUnits,
     civilian_units: CivilianUnits,
     object_ids: ObjectIdAllocator,
     navy: NavyRecord,
-    missions: MissionRecords,
+    missions: Missions,
     news: NewsState,
     pending: PendingWorkState,
     /// `TArmyMgr::mapContextActionRecordList04`. Marker fields are omitted from `.imp`.
@@ -155,20 +149,25 @@ impl GameSnapshot {
         self
     }
 
+    /// This game in a world of its own, ready for the player's commands.
+    pub fn start(self) -> World {
+        let mut app = bevy_app::App::empty();
+        app.add_plugins(crate::SimulationPlugin);
+        self.install(app.world_mut());
+        std::mem::take(app.world_mut())
+    }
+
     /// Runs an operation that needs a world on this game.
     pub fn run<R>(&mut self, operation: impl FnOnce(&mut World) -> R) -> R {
-        let mut world = World::new();
-        self.clone().install(&mut world);
+        let mut world = self.clone().start();
         let result = operation(&mut world);
-        *self = Self::capture(&world);
+        *self = Self::take(&mut world);
         result
     }
 
     /// Runs a rule that only reads parts of a world on this game.
     pub fn read<Marker, F: Access<Marker>>(&self, body: F) -> F::Out {
-        let mut world = World::new();
-        self.clone().install(&mut world);
-        world.access(body)
+        self.clone().start().access(body)
     }
 
     /// Runs a rule that borrows parts of a world on this game.
@@ -233,8 +232,18 @@ macro_rules! object_table {
 }
 
 object_table! {
+    /// Every military unit, in the order they were raised.
+    MilitaryUnits: MilitaryUnitId => MilitaryUnitState
+}
+
+object_table! {
     /// Every civilian, in the order they were hired.
     CivilianUnits: CivilianUnitId => CivilianUnitState
+}
+
+object_table! {
+    /// Every mission of the computer players, in the order they were planned.
+    Missions: MissionId => MissionState
 }
 
 /// A player order that the game declines without a reason to show, such as one

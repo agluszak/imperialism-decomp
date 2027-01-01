@@ -145,7 +145,7 @@ impl LegacyCountryBase {
     fn military_unit_states(
         &self,
         nation: NationId,
-    ) -> LoadResult<Vec<(MilitaryUnitId, MilitaryUnitRecord)>> {
+    ) -> LoadResult<Vec<(MilitaryUnitId, MilitaryUnitState)>> {
         self.military_units
             .iter()
             .map(|unit| {
@@ -160,20 +160,20 @@ impl LegacyCountryBase {
                     target: optional_province_id(unit.order_target)?,
                     code: MilitaryOrderCode::try_from(unit.order).map_err(InvalidRecord)?,
                 };
-                let state = MilitaryUnitRecord {
+                let state = MilitaryUnitState::new(
                     nation,
                     unit_type,
-                    stationed_province: optional_province_id(unit.stationed_province)?,
+                    optional_province_id(unit.stationed_province)?,
                     order,
-                    owner_nation: nation_id_from_retail_i16(unit.owner_nation)?,
-                    roster_id: unit.roster_id,
-                    registered: unit.registered != 0,
-                    name: unit.name.clone(),
-                    strength: unit.strength,
-                    era: MilitaryEra::from_retail(unit.era).ok_or(InvalidRecord("military era"))?,
-                    experience: unit.experience,
-                    battle_flags: unit.battle_flags,
-                };
+                    nation_id_from_retail_i16(unit.owner_nation)?,
+                    unit.roster_id,
+                    unit.registered != 0,
+                    unit.name.clone(),
+                    unit.strength,
+                    MilitaryEra::from_retail(unit.era).ok_or(InvalidRecord("military era"))?,
+                    unit.experience,
+                    unit.battle_flags,
+                );
                 Ok((id, state))
             })
             .collect()
@@ -219,7 +219,7 @@ impl LegacyMission {
         military_units: &[LegacyMilitaryUnit],
         ship_ids: &[ShipId],
         zones: usize,
-    ) -> LoadResult<MissionRecord> {
+    ) -> LoadResult<MissionState> {
         use LegacyMissionPayload as Payload;
 
         let navy_state = |navy| navy_mission_state(navy, ship_ids, zones);
@@ -248,7 +248,7 @@ impl LegacyMission {
                     .ok_or(InvalidRecord("blockade mission port zone"))?,
             },
         };
-        Ok(MissionRecord {
+        Ok(MissionState {
             nation,
             data,
             path_nation: optional_nation_id(self.path_marker)?,
@@ -640,12 +640,13 @@ impl LegacyMapState {
     }
 
     fn map_mgr(&self) -> LoadResult<MapMgr> {
-        let mut map = MapMgr::new(
+        let mut map = MapMgr::from_parts(
             self.topology(),
             self.tiles
                 .iter()
                 .map(LegacyTerrainTile::tile_state)
                 .collect::<LoadResult<Vec<_>>>()?,
+            province_table(&self.provinces)?,
         );
         map.map_data_ready = self.map_data_ready != 0;
         map.city_score_total = self.city_score_total;
@@ -657,7 +658,7 @@ impl LegacyMapState {
 
 pub(super) fn province_table(
     provinces: &[LegacyProvince],
-) -> LoadResult<ProvinceTable<ProvinceRecord>> {
+) -> LoadResult<ProvinceTable<ProvinceState>> {
     let provinces = provinces
         .iter()
         .map(province_state)
@@ -841,9 +842,9 @@ impl LegacySaveV62 {
         let admirals = admiral_states(&self.navy, &ship_ids, &mut object_ids)?;
 
         let mut minors = IndexMap::new();
-        let mut military_units = MilitaryUnitRecords::default();
+        let mut military_units = MilitaryUnits::default();
         let mut civilian_units = CivilianUnits::default();
-        let mut missions = MissionRecords::default();
+        let mut missions = Missions::default();
         let mut pending = PendingWorkState::default();
         let mut task_forces = IndexMap::new();
         for (index, force) in self.navy.task_forces.iter().enumerate().rev() {
@@ -993,7 +994,6 @@ impl LegacySaveV62 {
             ),
             unit_ids: UnitIdAllocator::from_retail(persistent_unit_id_counter),
             map,
-            provinces: province_table(&self.map.provinces)?,
             ocean,
             rng,
             market: self.market.clone(),
@@ -1426,7 +1426,7 @@ fn owned_region_id_from_retail(value: i32) -> LoadResult<ProvinceId> {
         .ok_or(InvalidRecord("province ID"))
 }
 
-fn province_state(province: &LegacyProvince) -> LoadResult<ProvinceRecord> {
+fn province_state(province: &LegacyProvince) -> LoadResult<ProvinceState> {
     let count = province.adjacent_region_count as usize;
     let adjacency = province
         .adjacent_region_ids
@@ -1475,28 +1475,27 @@ fn province_state(province: &LegacyProvince) -> LoadResult<ProvinceRecord> {
         province.explored_by_nation_mask & (1 << nation.get()) != 0
     });
 
-    Ok(ProvinceRecord {
-        owner: optional_owner(province.owner_nation)?,
-        former_owner: optional_owner(province.former_owner_nation)?,
-        development_stage: ProvinceDevelopmentStage::from_retail(province.development_stage)
+    Ok(ProvinceState::new(
+        optional_owner(province.owner_nation)?,
+        optional_owner(province.former_owner_nation)?,
+        ProvinceDevelopmentStage::from_retail(province.development_stage)
             .ok_or(InvalidRecord("province development stage"))?,
         adjacency,
         adjacency_anchor_tiles,
         region_class,
-        fort_level: FortLevel::from_retail(province.fort_level)
-            .ok_or(InvalidRecord("province fort level"))?,
-        city_tile: optional_tile_id(i32::from(province.city_tile))?,
-        last_turn_tick: province.last_turn_tick,
-        secondary_neighbor_tile: optional_tile_id(i32::from(province.secondary_neighbor_tile))?,
-        primary_neighbor_tile: optional_tile_id(i32::from(province.primary_neighbor_tile))?,
+        FortLevel::from_retail(province.fort_level).ok_or(InvalidRecord("province fort level"))?,
+        optional_tile_id(i32::from(province.city_tile))?,
+        province.last_turn_tick,
+        optional_tile_id(i32::from(province.secondary_neighbor_tile))?,
+        optional_tile_id(i32::from(province.primary_neighbor_tile))?,
         linked_tiles,
         resource_development_by_type,
         explored_by_majors,
-        city_score: province.city_score,
-        navy_order_reachable: province.navy_order_reachable != 0,
-        resource_presence_mask: province.resource_presence_mask,
-        name: province.name.clone(),
-    })
+        province.city_score,
+        province.navy_order_reachable != 0,
+        province.resource_presence_mask,
+        province.name.clone(),
+    ))
 }
 
 fn country_common(country: &LegacyCountryBase) -> LoadResult<NationCommonState> {

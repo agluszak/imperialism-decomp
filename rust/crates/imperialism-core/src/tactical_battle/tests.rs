@@ -158,9 +158,7 @@ fn late_game_units_keep_retail_weights_in_garrisons_and_battles() {
         let projection = battle.units[index].projection();
 
         assert_eq!(kind.class_weights().components(), expected);
-        let scores = state.read(|military_units: MilitaryUnits| {
-            stationed_unit_scores(ProvinceId::new(province), &military_units)
-        });
+        let scores = stationed_unit_scores(ProvinceId::new(province), &state.military_units);
         assert_eq!(scores.components(), expected.map(f32::from));
         assert_eq!(projection.components(), expected.map(f32::from));
     }
@@ -265,24 +263,13 @@ fn target_cycle_changes_game_state_and_resumes_on_the_next_enemy() {
         state.run(|world| advance_turn(OPTIONS, world)),
         crate::TurnStop::LandBattle
     );
-    let mut inner = state.access(
-        |turn: Res<TurnState>,
-         map: Res<MapMgr>,
-         provinces: Provinces,
-         mut rng: ResMut<RngState>,
-         nations: Res<Nations>,
-         military_units: MilitaryUnits,
-         continuation: Res<TurnContinuation>| {
-            Battle::init(
-                &turn,
-                &map,
-                &provinces,
-                &mut rng,
-                &nations,
-                &military_units,
-                &continuation,
-            )
-        },
+    let mut inner = Battle::init(
+        &state.turn,
+        &state.map,
+        &mut state.rng,
+        &state.nations,
+        &state.military_units,
+        &state.continuation,
     );
     let attacker = inner.sides[BattleSide::Attacker].units[0];
     let first = inner.sides[BattleSide::Defender].units[0];
@@ -332,24 +319,13 @@ fn target_cycle_changes_game_state_and_resumes_on_the_next_enemy() {
 fn refreshing_unchanged_strategy_does_not_change_saved_battle_after_damage() {
     let (mut state, _, _) = pending_regulars_vs_militia();
     let mut battle = ArmyBattle {
-        inner: state.access(
-            |turn: Res<TurnState>,
-             map: Res<MapMgr>,
-             provinces: Provinces,
-             mut rng: ResMut<RngState>,
-             nations: Res<Nations>,
-             military_units: MilitaryUnits,
-             continuation: Res<TurnContinuation>| {
-                Battle::init(
-                    &turn,
-                    &map,
-                    &provinces,
-                    &mut rng,
-                    &nations,
-                    &military_units,
-                    &continuation,
-                )
-            },
+        inner: Battle::init(
+            &state.turn,
+            &state.map,
+            &mut state.rng,
+            &state.nations,
+            &state.military_units,
+            &state.continuation,
         ),
     };
     let defender = BattleSide::Defender;
@@ -370,24 +346,13 @@ fn refreshing_unchanged_strategy_does_not_change_saved_battle_after_damage() {
 fn battle_rejects_ambiguous_source_unit_references() {
     let (mut state, _, _) = pending_regulars_vs_militia();
     let mut battle = ArmyBattle {
-        inner: state.access(
-            |turn: Res<TurnState>,
-             map: Res<MapMgr>,
-             provinces: Provinces,
-             mut rng: ResMut<RngState>,
-             nations: Res<Nations>,
-             military_units: MilitaryUnits,
-             continuation: Res<TurnContinuation>| {
-                Battle::init(
-                    &turn,
-                    &map,
-                    &provinces,
-                    &mut rng,
-                    &nations,
-                    &military_units,
-                    &continuation,
-                )
-            },
+        inner: Battle::init(
+            &state.turn,
+            &state.map,
+            &mut state.rng,
+            &state.nations,
+            &state.military_units,
+            &state.continuation,
         ),
     };
     battle.inner.units[1].source = battle.inner.units[0].source;
@@ -400,24 +365,13 @@ fn battle_rejects_ambiguous_source_unit_references() {
 fn battle_rejects_an_unknown_saved_attack_target() {
     let (mut state, _, _) = pending_regulars_vs_militia();
     let mut battle = ArmyBattle {
-        inner: state.access(
-            |turn: Res<TurnState>,
-             map: Res<MapMgr>,
-             provinces: Provinces,
-             mut rng: ResMut<RngState>,
-             nations: Res<Nations>,
-             military_units: MilitaryUnits,
-             continuation: Res<TurnContinuation>| {
-                Battle::init(
-                    &turn,
-                    &map,
-                    &provinces,
-                    &mut rng,
-                    &nations,
-                    &military_units,
-                    &continuation,
-                )
-            },
+        inner: Battle::init(
+            &state.turn,
+            &state.map,
+            &mut state.rng,
+            &state.nations,
+            &state.military_units,
+            &state.continuation,
         ),
     };
     battle.inner.units[0].attack_target = Some(MilitaryUnitId::from_serialized(999));
@@ -924,25 +878,14 @@ fn live_and_auto_commit_casualties_before_the_next_stack_attacks_the_same_provin
     );
 
     // Give both routes the same terminal position.
-    state.access(
-        |turn: Res<TurnState>,
-         map: Res<MapMgr>,
-         provinces: Provinces,
-         mut rng: ResMut<RngState>,
-         nations: Res<Nations>,
-         military_units: MilitaryUnits,
-         mut continuation: ResMut<TurnContinuation>| {
-            start_army_battle(
-                false,
-                &turn,
-                &map,
-                &provinces,
-                &mut rng,
-                &nations,
-                &military_units,
-                &mut continuation,
-            )
-        },
+    start_army_battle(
+        false,
+        &state.turn,
+        &state.map,
+        &mut state.rng,
+        &state.nations,
+        &state.military_units,
+        &mut state.continuation,
     );
     let (battle, _) =
         army_battle_mut(&mut state.rng, &mut state.continuation).expect("started battle");

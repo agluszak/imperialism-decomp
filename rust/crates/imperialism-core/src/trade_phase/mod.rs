@@ -175,14 +175,13 @@ pub fn take_first_category_deals(continuation: &mut TurnContinuation) -> Vec<Ran
 pub fn begin_trade_phase(
     turn: &TurnState,
     map: &mut MapMgr,
-    provinces: &Provinces,
     ocean: &Ocean,
     rng: &mut RngState,
     market: &mut TradeMarketState,
     technology: &TechnologyState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnitsMut,
+    military_units: &mut MilitaryUnits,
     civilian_units: &mut CivilianUnits,
     pending: &mut PendingWorkState,
     continuation: &mut TurnContinuation,
@@ -190,7 +189,6 @@ pub fn begin_trade_phase(
     select_priority_nations_for_minor_relations(
         turn,
         map,
-        provinces,
         ocean,
         rng,
         diplomacy,
@@ -668,7 +666,6 @@ mod tests {
     use crate::trade_phase::ai_replies::ai_reply_to_trade_offer;
     use crate::trade_phase::bids::assign_fallback_trade_offers;
     use crate::turn_tail::do_elimination_phase;
-    use bevy_ecs::prelude::{Res, ResMut};
 
     #[test]
     fn oil_drilling_inserts_a_subsidy_roll_before_horses() {
@@ -860,67 +857,35 @@ mod tests {
         assert_eq!(state.nations.independent_major_count(), 6);
         assert_eq!(colony.nations.independent_major_count(), 6);
         assert_eq!(
-            state.access(
-                |turn: Res<TurnState>,
-                 mut map: ResMut<MapMgr>,
-                 provinces: Provinces,
-                 ocean: Res<Ocean>,
-                 mut rng: ResMut<RngState>,
-                 mut market: ResMut<TradeMarketState>,
-                 technology: Res<TechnologyState>,
-                 mut diplomacy: ResMut<DiplomacyState>,
-                 mut nations: ResMut<Nations>,
-                 mut military_units: MilitaryUnitsMut,
-                 mut civilian_units: ResMut<CivilianUnits>,
-                 mut pending: ResMut<PendingWorkState>,
-                 mut continuation: ResMut<TurnContinuation>| begin_trade_phase(
-                    &turn,
-                    &mut map,
-                    &provinces,
-                    &ocean,
-                    &mut rng,
-                    &mut market,
-                    &technology,
-                    &mut diplomacy,
-                    &mut nations,
-                    &mut military_units,
-                    &mut civilian_units,
-                    &mut pending,
-                    &mut continuation
-                )
+            begin_trade_phase(
+                &state.turn,
+                &mut state.map,
+                &state.ocean,
+                &mut state.rng,
+                &mut state.market,
+                &state.technology,
+                &mut state.diplomacy,
+                &mut state.nations,
+                &mut state.military_units,
+                &mut state.civilian_units,
+                &mut state.pending,
+                &mut state.continuation
             ),
             TradeProgress::Complete
         );
-        let TradeProgress::Offer(offer) = colony.access(
-            |turn: Res<TurnState>,
-             mut map: ResMut<MapMgr>,
-             provinces: Provinces,
-             ocean: Res<Ocean>,
-             mut rng: ResMut<RngState>,
-             mut market: ResMut<TradeMarketState>,
-             technology: Res<TechnologyState>,
-             mut diplomacy: ResMut<DiplomacyState>,
-             mut nations: ResMut<Nations>,
-             mut military_units: MilitaryUnitsMut,
-             mut civilian_units: ResMut<CivilianUnits>,
-             mut pending: ResMut<PendingWorkState>,
-             mut continuation: ResMut<TurnContinuation>| {
-                begin_trade_phase(
-                    &turn,
-                    &mut map,
-                    &provinces,
-                    &ocean,
-                    &mut rng,
-                    &mut market,
-                    &technology,
-                    &mut diplomacy,
-                    &mut nations,
-                    &mut military_units,
-                    &mut civilian_units,
-                    &mut pending,
-                    &mut continuation,
-                )
-            },
+        let TradeProgress::Offer(offer) = begin_trade_phase(
+            &colony.turn,
+            &mut colony.map,
+            &colony.ocean,
+            &mut colony.rng,
+            &mut colony.market,
+            &colony.technology,
+            &mut colony.diplomacy,
+            &mut colony.nations,
+            &mut colony.military_units,
+            &mut colony.civilian_units,
+            &mut colony.pending,
+            &mut colony.continuation,
         ) else {
             panic!("colony should offer clothing");
         };
@@ -972,36 +937,19 @@ mod tests {
     #[test]
     fn begin_trade_phase_interrupts_for_a_human_buyer() {
         let mut state = human_clothing_offer_state();
-        let progress = state.access(
-            |turn: Res<TurnState>,
-             mut map: ResMut<MapMgr>,
-             provinces: Provinces,
-             ocean: Res<Ocean>,
-             mut rng: ResMut<RngState>,
-             mut market: ResMut<TradeMarketState>,
-             technology: Res<TechnologyState>,
-             mut diplomacy: ResMut<DiplomacyState>,
-             mut nations: ResMut<Nations>,
-             mut military_units: MilitaryUnitsMut,
-             mut civilian_units: ResMut<CivilianUnits>,
-             mut pending: ResMut<PendingWorkState>,
-             mut continuation: ResMut<TurnContinuation>| {
-                begin_trade_phase(
-                    &turn,
-                    &mut map,
-                    &provinces,
-                    &ocean,
-                    &mut rng,
-                    &mut market,
-                    &technology,
-                    &mut diplomacy,
-                    &mut nations,
-                    &mut military_units,
-                    &mut civilian_units,
-                    &mut pending,
-                    &mut continuation,
-                )
-            },
+        let progress = begin_trade_phase(
+            &state.turn,
+            &mut state.map,
+            &state.ocean,
+            &mut state.rng,
+            &mut state.market,
+            &state.technology,
+            &mut state.diplomacy,
+            &mut state.nations,
+            &mut state.military_units,
+            &mut state.civilian_units,
+            &mut state.pending,
+            &mut state.continuation,
         );
         let TradeProgress::Offer(offer) = progress else {
             panic!("human buyer must be interrupted by the Offer Sheet, got {progress:?}");
@@ -1022,36 +970,19 @@ mod tests {
     #[test]
     fn pending_offer_book_preserves_ranked_bidders_and_the_trade_cursor() {
         let mut state = human_clothing_offer_state();
-        let TradeProgress::Offer(offer) = state.access(
-            |turn: Res<TurnState>,
-             mut map: ResMut<MapMgr>,
-             provinces: Provinces,
-             ocean: Res<Ocean>,
-             mut rng: ResMut<RngState>,
-             mut market: ResMut<TradeMarketState>,
-             technology: Res<TechnologyState>,
-             mut diplomacy: ResMut<DiplomacyState>,
-             mut nations: ResMut<Nations>,
-             mut military_units: MilitaryUnitsMut,
-             mut civilian_units: ResMut<CivilianUnits>,
-             mut pending: ResMut<PendingWorkState>,
-             mut continuation: ResMut<TurnContinuation>| {
-                begin_trade_phase(
-                    &turn,
-                    &mut map,
-                    &provinces,
-                    &ocean,
-                    &mut rng,
-                    &mut market,
-                    &technology,
-                    &mut diplomacy,
-                    &mut nations,
-                    &mut military_units,
-                    &mut civilian_units,
-                    &mut pending,
-                    &mut continuation,
-                )
-            },
+        let TradeProgress::Offer(offer) = begin_trade_phase(
+            &state.turn,
+            &mut state.map,
+            &state.ocean,
+            &mut state.rng,
+            &mut state.market,
+            &state.technology,
+            &mut state.diplomacy,
+            &mut state.nations,
+            &mut state.military_units,
+            &mut state.civilian_units,
+            &mut state.pending,
+            &mut state.continuation,
         ) else {
             panic!("expected an offer");
         };
@@ -1096,34 +1027,19 @@ mod tests {
     fn offer_sheet_projection_retains_ranked_deals_and_only_removes_the_session() {
         let mut state = human_clothing_offer_state();
         assert!(matches!(
-            state.access(
-                |turn: Res<TurnState>,
-                 mut map: ResMut<MapMgr>,
-                 provinces: Provinces,
-                 ocean: Res<Ocean>,
-                 mut rng: ResMut<RngState>,
-                 mut market: ResMut<TradeMarketState>,
-                 technology: Res<TechnologyState>,
-                 mut diplomacy: ResMut<DiplomacyState>,
-                 mut nations: ResMut<Nations>,
-                 mut military_units: MilitaryUnitsMut,
-                 mut civilian_units: ResMut<CivilianUnits>,
-                 mut pending: ResMut<PendingWorkState>,
-                 mut continuation: ResMut<TurnContinuation>| begin_trade_phase(
-                    &turn,
-                    &mut map,
-                    &provinces,
-                    &ocean,
-                    &mut rng,
-                    &mut market,
-                    &technology,
-                    &mut diplomacy,
-                    &mut nations,
-                    &mut military_units,
-                    &mut civilian_units,
-                    &mut pending,
-                    &mut continuation
-                )
+            begin_trade_phase(
+                &state.turn,
+                &mut state.map,
+                &state.ocean,
+                &mut state.rng,
+                &mut state.market,
+                &state.technology,
+                &mut state.diplomacy,
+                &mut state.nations,
+                &mut state.military_units,
+                &mut state.civilian_units,
+                &mut state.pending,
+                &mut state.continuation
             ),
             TradeProgress::Offer(_)
         ));
@@ -1141,36 +1057,19 @@ mod tests {
     fn trade_skips_eliminated_nations_during_setup_and_settlement() {
         let mut state = human_clothing_offer_state();
         state.nations.remove_major(MajorNationId::new(6));
-        let TradeProgress::Offer(offer) = state.access(
-            |turn: Res<TurnState>,
-             mut map: ResMut<MapMgr>,
-             provinces: Provinces,
-             ocean: Res<Ocean>,
-             mut rng: ResMut<RngState>,
-             mut market: ResMut<TradeMarketState>,
-             technology: Res<TechnologyState>,
-             mut diplomacy: ResMut<DiplomacyState>,
-             mut nations: ResMut<Nations>,
-             mut military_units: MilitaryUnitsMut,
-             mut civilian_units: ResMut<CivilianUnits>,
-             mut pending: ResMut<PendingWorkState>,
-             mut continuation: ResMut<TurnContinuation>| {
-                begin_trade_phase(
-                    &turn,
-                    &mut map,
-                    &provinces,
-                    &ocean,
-                    &mut rng,
-                    &mut market,
-                    &technology,
-                    &mut diplomacy,
-                    &mut nations,
-                    &mut military_units,
-                    &mut civilian_units,
-                    &mut pending,
-                    &mut continuation,
-                )
-            },
+        let TradeProgress::Offer(offer) = begin_trade_phase(
+            &state.turn,
+            &mut state.map,
+            &state.ocean,
+            &mut state.rng,
+            &mut state.market,
+            &state.technology,
+            &mut state.diplomacy,
+            &mut state.nations,
+            &mut state.military_units,
+            &mut state.civilian_units,
+            &mut state.pending,
+            &mut state.continuation,
         ) else {
             panic!("expected clothing offer");
         };
@@ -1234,36 +1133,19 @@ mod tests {
             EliminationOutcome::Continue
         );
         assert!(!state.nations.major_is_present(eliminated));
-        let TradeProgress::Offer(offer) = state.access(
-            |turn: Res<TurnState>,
-             mut map: ResMut<MapMgr>,
-             provinces: Provinces,
-             ocean: Res<Ocean>,
-             mut rng: ResMut<RngState>,
-             mut market: ResMut<TradeMarketState>,
-             technology: Res<TechnologyState>,
-             mut diplomacy: ResMut<DiplomacyState>,
-             mut nations: ResMut<Nations>,
-             mut military_units: MilitaryUnitsMut,
-             mut civilian_units: ResMut<CivilianUnits>,
-             mut pending: ResMut<PendingWorkState>,
-             mut continuation: ResMut<TurnContinuation>| {
-                begin_trade_phase(
-                    &turn,
-                    &mut map,
-                    &provinces,
-                    &ocean,
-                    &mut rng,
-                    &mut market,
-                    &technology,
-                    &mut diplomacy,
-                    &mut nations,
-                    &mut military_units,
-                    &mut civilian_units,
-                    &mut pending,
-                    &mut continuation,
-                )
-            },
+        let TradeProgress::Offer(offer) = begin_trade_phase(
+            &state.turn,
+            &mut state.map,
+            &state.ocean,
+            &mut state.rng,
+            &mut state.market,
+            &state.technology,
+            &mut state.diplomacy,
+            &mut state.nations,
+            &mut state.military_units,
+            &mut state.civilian_units,
+            &mut state.pending,
+            &mut state.continuation,
         ) else {
             panic!("expected the minor's coal offer");
         };
@@ -1302,36 +1184,19 @@ mod tests {
     #[test]
     fn rejecting_a_human_offer_resumes_and_can_complete() {
         let mut state = human_clothing_offer_state();
-        let TradeProgress::Offer(_) = state.access(
-            |turn: Res<TurnState>,
-             mut map: ResMut<MapMgr>,
-             provinces: Provinces,
-             ocean: Res<Ocean>,
-             mut rng: ResMut<RngState>,
-             mut market: ResMut<TradeMarketState>,
-             technology: Res<TechnologyState>,
-             mut diplomacy: ResMut<DiplomacyState>,
-             mut nations: ResMut<Nations>,
-             mut military_units: MilitaryUnitsMut,
-             mut civilian_units: ResMut<CivilianUnits>,
-             mut pending: ResMut<PendingWorkState>,
-             mut continuation: ResMut<TurnContinuation>| {
-                begin_trade_phase(
-                    &turn,
-                    &mut map,
-                    &provinces,
-                    &ocean,
-                    &mut rng,
-                    &mut market,
-                    &technology,
-                    &mut diplomacy,
-                    &mut nations,
-                    &mut military_units,
-                    &mut civilian_units,
-                    &mut pending,
-                    &mut continuation,
-                )
-            },
+        let TradeProgress::Offer(_) = begin_trade_phase(
+            &state.turn,
+            &mut state.map,
+            &state.ocean,
+            &mut state.rng,
+            &mut state.market,
+            &state.technology,
+            &mut state.diplomacy,
+            &mut state.nations,
+            &mut state.military_units,
+            &mut state.civilian_units,
+            &mut state.pending,
+            &mut state.continuation,
         ) else {
             panic!("expected a pending human offer");
         };
@@ -1364,36 +1229,19 @@ mod tests {
     #[test]
     fn accepting_the_posed_amount_settles_then_completes() {
         let mut state = human_clothing_offer_state();
-        let TradeProgress::Offer(offer) = state.access(
-            |turn: Res<TurnState>,
-             mut map: ResMut<MapMgr>,
-             provinces: Provinces,
-             ocean: Res<Ocean>,
-             mut rng: ResMut<RngState>,
-             mut market: ResMut<TradeMarketState>,
-             technology: Res<TechnologyState>,
-             mut diplomacy: ResMut<DiplomacyState>,
-             mut nations: ResMut<Nations>,
-             mut military_units: MilitaryUnitsMut,
-             mut civilian_units: ResMut<CivilianUnits>,
-             mut pending: ResMut<PendingWorkState>,
-             mut continuation: ResMut<TurnContinuation>| {
-                begin_trade_phase(
-                    &turn,
-                    &mut map,
-                    &provinces,
-                    &ocean,
-                    &mut rng,
-                    &mut market,
-                    &technology,
-                    &mut diplomacy,
-                    &mut nations,
-                    &mut military_units,
-                    &mut civilian_units,
-                    &mut pending,
-                    &mut continuation,
-                )
-            },
+        let TradeProgress::Offer(offer) = begin_trade_phase(
+            &state.turn,
+            &mut state.map,
+            &state.ocean,
+            &mut state.rng,
+            &mut state.market,
+            &state.technology,
+            &mut state.diplomacy,
+            &mut state.nations,
+            &mut state.military_units,
+            &mut state.civilian_units,
+            &mut state.pending,
+            &mut state.continuation,
         ) else {
             panic!("expected a pending human offer");
         };

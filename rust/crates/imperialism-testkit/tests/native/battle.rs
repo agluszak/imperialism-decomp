@@ -47,7 +47,7 @@ fn combat_moves_result(state: &GameSnapshot, battles: Vec<PendingLandBattle>) ->
         .entries()
         .map(|(id, unit)| MilitaryUnitPosition {
             id,
-            tile: province_index(unit.stationed_province),
+            tile: province_index(unit.stationed_province()),
         })
         .collect();
     CombatMovesResult { battles, units }

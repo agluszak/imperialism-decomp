@@ -257,7 +257,7 @@ pub(crate) fn process_ai_city_orders(
     turn: &TurnState,
     technology: &TechnologyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnitsMut,
+    military_units: &mut MilitaryUnits,
 ) {
     let recruitment_allowed = nations.city(nation).population.count >= 7;
     if !recruitment_allowed {
@@ -363,7 +363,7 @@ fn process_ai_development_requests(
     recruitment_allowed: bool,
     technology: &TechnologyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnitsMut,
+    military_units: &mut MilitaryUnits,
 ) {
     let requests = std::mem::take(
         &mut nations
@@ -427,29 +427,29 @@ fn attempt_ai_unit_upgrade(
     requested: MilitaryUnitKind,
     technology: &TechnologyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnitsMut,
+    military_units: &mut MilitaryUnits,
 ) -> bool {
     use crate::tactical_tables::AI_CLASS;
     // g_cityActionCapabilityGroupBySlot uses the same five families as combat scoring.
     let mut fallback = None;
     let mut exact = None;
-    for unit in military_units.iter() {
-        if unit.nation != nation.nation() {
+    for (id, unit) in military_units.entries() {
+        if unit.nation() != nation.nation() {
             continue;
         }
-        let Some(upgrade) = upgrade_type(nation, unit.unit_type, technology) else {
+        let Some(upgrade) = upgrade_type(nation, unit.unit_type(), technology) else {
             continue;
         };
         if upgrade == requested {
-            exact = Some((unit.id, upgrade));
+            exact = Some((id, upgrade));
             break;
         }
         if fallback.is_none()
             && AI_CLASS[requested] != TacticalCombatClass::Support
-            && !unit.unit_type.is_militia_category()
-            && AI_CLASS[unit.unit_type] == AI_CLASS[requested]
+            && !unit.unit_type().is_militia_category()
+            && AI_CLASS[unit.unit_type()] == AI_CLASS[requested]
         {
-            fallback = Some((unit.id, upgrade));
+            fallback = Some((id, upgrade));
         }
     }
     let Some((id, candidate)) = exact.or(fallback) else {

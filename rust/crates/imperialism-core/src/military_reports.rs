@@ -4,10 +4,12 @@
 
 use crate::army_orders::stationed_units;
 use crate::combat_moves::{StationedUnits, normalized_province_owner, stationed_chain_ids};
-use crate::military::{remove_military_units_where, ships_in_zone_for_nation};
+use crate::components::{Owner, Strength, UnitName};
+use crate::military::remove_military_units_where;
+use crate::navy::Finest;
 use crate::technology::{upgrade_military_unit, upgrade_type};
 use crate::*;
-use bevy_ecs::prelude::World;
+use bevy_ecs::prelude::*;
 
 /// `TArmyInfoView::StuffValues` for a province's stationed units.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -64,15 +66,9 @@ pub struct ArmyRosterModel {
 /// Friendly inspect vs foreign intelligence (`InspectTaskForceDialog` / `NavalIntelligenceDialog`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FleetReportKind {
-    Friendly(TaskForceId),
-    Intelligence {
-        zone: OceanZoneId,
-        nation: NationId,
-    },
-    Invasion {
-        zone: OceanZoneId,
-        force: TaskForceId,
-    },
+    Friendly(Entity),
+    Intelligence { zone: OceanZoneId, nation: NationId },
+    Invasion { zone: OceanZoneId, force: Entity },
 }
 
 /// Admiral/ship attribution used by fleet reports and intelligence source lines.
@@ -85,7 +81,7 @@ pub struct FleetAuthority {
 /// `TMapUberPicture::InspectTaskForceDialog`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FriendlyFleetReport {
-    pub force: TaskForceId,
+    pub force: Entity,
     pub zone: OceanZoneId,
     pub zone_name: String,
     pub authority: FleetAuthority,
@@ -122,26 +118,26 @@ pub enum FleetReportModel {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NavyRosterKind {
     Nation,
-    TaskForce(TaskForceId),
+    TaskForce(Entity),
 }
 
-/// One `TMiniShipLine` / `TShipLine`, borrowing live names for the roster.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct NavyRosterRow<'a> {
-    pub ship: ShipId,
+/// One `TMiniShipLine` / `TShipLine`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NavyRosterRow {
+    pub ship: Entity,
     pub order: TaskForceOrder,
-    pub name: &'a str,
+    pub name: String,
     pub ship_type: ShipType,
-    pub zone_name: &'a str,
+    pub zone_name: String,
     pub selected: bool,
     pub strength: i16,
-    pub admiral: Option<&'a str>,
+    pub admiral: Option<String>,
 }
 
-impl MilitaryUnit<'_> {
+impl MilitaryUnitState {
     fn marked_for_dismissal(&self, nation: NationId, province: ProvinceId) -> bool {
-        self.owner_nation == nation
-            && self.stationed_province == Some(province)
+        self.owner_nation() == nation
+            && self.stationed_province() == Some(province)
             && self.order.code == MilitaryOrderCode::Dismiss
     }
 }
@@ -150,13 +146,13 @@ impl MilitaryUnit<'_> {
 pub fn army_report_model(
     province: ProvinceId,
     turn: &TurnState,
-    provinces: &Provinces,
+    map: &MapMgr,
     nations: &Nations,
     military_units: &MilitaryUnits,
 ) -> ArmyReportModel {
     let mut counts = ArmyCategoryTable::<i32>::default();
     for unit in stationed_units(province, military_units) {
-        counts[unit.unit_type.tactical_category()] += 1;
+        counts[unit.unit_type().tactical_category()] += 1;
     }
     let composition = ArmyUnitCategory::all()
         .filter_map(|category| {
@@ -166,19 +162,19 @@ pub fn army_report_model(
         .collect();
     ArmyReportModel {
         province,
-        city_name: province_display_name(province, provinces),
-        owned_by_viewer: normalized_province_owner(province, provinces, nations)
+        city_name: province_display_name(province, map),
+        owned_by_viewer: normalized_province_owner(province, map, nations)
             == Some(turn.active_nation),
         composition,
     }
 }
 
 fn army_upgrade_cost(
-    unit: MilitaryUnit<'_>,
+    unit: &MilitaryUnitState,
     technology: &TechnologyState,
 ) -> Option<GarrisonUpgrade> {
-    let owner = MajorNationId::from_nation(unit.owner_nation)?;
-    let candidate = upgrade_type(owner, unit.unit_type, technology)?;
+    let owner = MajorNationId::from_nation(unit.owner_nation())?;
+    let candidate = upgrade_type(owner, unit.unit_type(), technology)?;
     let (arms, cash, fuel) = crate::technology::upgrade_resource_costs(candidate);
     Some(GarrisonUpgrade { arms, cash, fuel })
 }
@@ -186,31 +182,31 @@ fn army_upgrade_cost(
 /// Stationed units excluding those already on a redeploy order.
 pub fn garrison_model(
     province: ProvinceId,
-    provinces: &Provinces,
+    map: &MapMgr,
     technology: &TechnologyState,
     military_units: &MilitaryUnits,
 ) -> GarrisonModel {
     let units = stationed_chain_ids(military_units, province)
         .into_iter()
         .filter_map(|id| {
-            let unit = military_units.unit(id);
+            let unit = &military_units[&id];
             let order = unit.order.code;
             if order == MilitaryOrderCode::Redeploy {
                 return None;
             }
             Some(GarrisonRow {
                 unit: id,
-                kind: unit.unit_type,
-                militia: unit.unit_type.tactical_category() == ArmyUnitCategory::Garrison,
-                strength: unit.strength,
-                experience: unit.experience,
+                kind: unit.unit_type(),
+                militia: unit.unit_type().tactical_category() == ArmyUnitCategory::Garrison,
+                strength: unit.strength(),
+                experience: unit.experience(),
                 upgrade: army_upgrade_cost(unit, technology),
             })
         })
         .collect();
     GarrisonModel {
         province,
-        city_name: province_display_name(province, provinces),
+        city_name: province_display_name(province, map),
         units,
     }
 }
@@ -218,7 +214,7 @@ pub fn garrison_model(
 /// Every unit stationed in a province owned by the active nation.
 pub fn army_roster_model(
     turn: &TurnState,
-    provinces: &Provinces,
+    map: &MapMgr,
     technology: &TechnologyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
@@ -228,19 +224,17 @@ pub fn army_roster_model(
     let mut units = Vec::new();
     for province in ProvinceId::all() {
         let chain = stationed.in_province(province);
-        if chain.is_empty()
-            || normalized_province_owner(province, provinces, nations) != Some(nation)
-        {
+        if chain.is_empty() || normalized_province_owner(province, map, nations) != Some(nation) {
             continue;
         }
         for &id in chain {
-            let unit = military_units.unit(id);
+            let unit = &military_units[&id];
             units.push(ArmyRosterRow {
                 unit: id,
-                name: unit.name.to_owned(),
+                name: unit.name().to_owned(),
                 province,
-                city_name: province_display_name(province, provinces),
-                strength: unit.strength,
+                city_name: province_display_name(province, map),
+                strength: unit.strength(),
                 upgrade: army_upgrade_cost(unit, technology),
             });
         }
@@ -248,70 +242,200 @@ pub fn army_roster_model(
     ArmyRosterModel { units }
 }
 
+type FleetOrders = (
+    &'static Owner,
+    &'static SeaZone,
+    &'static TaskForceOrder,
+    &'static TaskForceTarget,
+    &'static NavalAggression,
+    &'static Flagship,
+    Option<&'static FleetMembers>,
+);
+
 /// Friendly task-force inspect or foreign-zone intelligence.
 pub fn fleet_report_model(
-    kind: FleetReportKind,
-    turn: &TurnState,
-    provinces: &Provinces,
-    ocean: &Ocean,
-    nations: &Nations,
-    navy: &Navy,
+    In(kind): In<FleetReportKind>,
+    turn: Res<TurnState>,
+    map: Res<MapMgr>,
+    ocean: Res<Ocean>,
+    nations: Res<Nations>,
+    roster: Res<FleetRoster>,
+    forces: Query<FleetOrders>,
+    ships: Query<(Entity, &Owner, &SeaZone), With<ShipId>>,
+    ship_types: Query<&ShipType>,
+    names: Query<(&UnitName, Option<&LedBy>)>,
+    finest: Finest,
 ) -> Option<FleetReportModel> {
+    let observed = |zone: OceanZoneId, nation: NationId| {
+        ships
+            .iter_many(roster.ships().rev())
+            .flatten()
+            .filter(|(_, owner, location)| location.0 == zone && owner.0 == nation)
+            .map(|(ship, ..)| ship)
+            .collect::<Vec<_>>()
+    };
+    let composition = |ships: Vec<Entity>| {
+        let mut counts = ShipTypeTable::<i32>::default();
+        for &ship_type in ship_types.iter_many(ships).flatten() {
+            counts[ship_type] += 1;
+        }
+        (0..ShipType::LENGTH)
+            .filter_map(|index| {
+                let kind = ShipType::from_index(index as u8)?;
+                let count = counts[kind];
+                (count != 0).then_some((kind, count))
+            })
+            .collect()
+    };
+    let name = |ship| names.get(ship).ok().map(|(name, _)| name.0.clone());
+    let authority = |flagship: Option<Entity>| FleetAuthority {
+        admiral: flagship
+            .and_then(|ship| names.get(ship).ok()?.1?.iter().next())
+            .and_then(name),
+        ship: flagship.and_then(name),
+    };
+    let intelligence = |zone, nation, source, ships| {
+        FleetReportModel::Intelligence(EnemyFleetReport {
+            nation,
+            nation_name: nations.display_name(nation).unwrap_or("").to_owned(),
+            zone,
+            zone_name: zone_display_name(zone, &ocean).to_owned(),
+            source,
+            composition: composition(ships),
+        })
+    };
+    let members = |members: Option<&FleetMembers>| {
+        members
+            .into_iter()
+            .flat_map(FleetMembers::iter)
+            .collect::<Vec<_>>()
+    };
     match kind {
         FleetReportKind::Friendly(force) => {
-            friendly_fleet_report(force, provinces, ocean, navy).map(FleetReportModel::Friendly)
+            let (_, zone, &order, &target, &aggression, flagship, ships) =
+                forces.get(force).ok()?;
+            let target_name = match (order, target) {
+                (
+                    TaskForceOrder::Sail | TaskForceOrder::Blockade,
+                    TaskForceTarget::Zone(target),
+                ) => Some(zone_display_name(target, &ocean).to_owned()),
+                (TaskForceOrder::Patrol, _) => Some(zone_display_name(zone.0, &ocean).to_owned()),
+                (TaskForceOrder::Marines, TaskForceTarget::Province(province)) => {
+                    Some(province_display_name(province, &map))
+                }
+                _ => None,
+            };
+            Some(FleetReportModel::Friendly(FriendlyFleetReport {
+                force,
+                zone: zone.0,
+                zone_name: zone_display_name(zone.0, &ocean).to_owned(),
+                authority: authority(flagship.0),
+                composition: composition(members(ships)),
+                order,
+                target_name,
+                aggression,
+            }))
         }
         FleetReportKind::Intelligence { zone, nation } => {
-            let ships = ships_in_zone_for_nation(zone, nation, navy);
-            Some(enemy_fleet_report(
+            // TZone::GetNavalAuthority compares the current leader to each
+            // incoming candidate. The last equal ship in the list wins.
+            let observer = observed(zone, turn.active_nation)
+                .into_iter()
+                .max_by_key(|&ship| finest.rank(ship));
+            Some(intelligence(
                 zone,
                 nation,
-                EnemyFleetSource::Observation(observing_authority(zone, turn, navy)),
-                ships,
-                ocean,
-                nations,
-                navy,
+                EnemyFleetSource::Observation(authority(observer)),
+                observed(zone, nation),
             ))
         }
         FleetReportKind::Invasion { zone, force } => {
-            let entry = navy.find_task_force(force)?;
-            let TaskForceTarget::Province(target) = entry.target else {
+            let (owner, _, _, &target, _, _, ships) = forces.get(force).ok()?;
+            let TaskForceTarget::Province(target) = target else {
                 return None;
             };
             let source = EnemyFleetSource::Invasion {
-                target_city: province_display_name(target, provinces),
+                target_city: province_display_name(target, &map),
             };
-            Some(enemy_fleet_report(
-                zone,
-                entry.nation,
-                source,
-                entry.ships().map(|(id, _)| id),
-                ocean,
-                nations,
-                navy,
-            ))
+            Some(intelligence(zone, owner.0, source, members(ships)))
         }
     }
 }
 
+type ListedShip = (
+    Entity,
+    &'static Owner,
+    &'static SeaZone,
+    &'static ShipType,
+    &'static UnitName,
+    &'static Strength,
+    &'static JoinsOrder,
+    Option<&'static MemberOf>,
+    Option<&'static LedBy>,
+);
+
 /// Nation-wide navy book or the selected task force's ship list.
-pub fn navy_roster_rows<'a>(
-    kind: NavyRosterKind,
-    turn: &'a TurnState,
-    ocean: &'a Ocean,
-    navy: &'a Navy,
-) -> Vec<NavyRosterRow<'a>> {
-    match kind {
-        NavyRosterKind::Nation => nation_navy_roster_rows(turn, ocean, navy),
-        NavyRosterKind::TaskForce(force) => task_force_navy_roster_rows(force, ocean, navy),
-    }
+pub fn navy_roster_rows(
+    In(kind): In<NavyRosterKind>,
+    turn: Res<TurnState>,
+    ocean: Res<Ocean>,
+    roster: Res<FleetRoster>,
+    forces: Query<(&TaskForceOrder, Option<&FleetMembers>)>,
+    ships: Query<ListedShip>,
+    admirals: Query<&UnitName, With<AdmiralId>>,
+) -> Vec<NavyRosterRow> {
+    let listed: Vec<Entity> = match kind {
+        NavyRosterKind::Nation => {
+            let mut listed: Vec<_> = ships
+                .iter_many(roster.ships().rev())
+                .flatten()
+                .filter(|(_, owner, ..)| owner.0 == turn.active_nation)
+                .map(|(ship, _, zone, ..)| (zone.0, ship))
+                .collect();
+            listed.sort_by_key(|&(zone, _)| std::cmp::Reverse(zone));
+            listed.into_iter().map(|(_, ship)| ship).collect()
+        }
+        NavyRosterKind::TaskForce(force) => forces
+            .get(force)
+            .ok()
+            .and_then(|(_, members)| members)
+            .into_iter()
+            .flat_map(FleetMembers::iter)
+            .collect(),
+    };
+    ships
+        .iter_many(listed)
+        .flatten()
+        .map(
+            |(ship, _, zone, &ship_type, name, strength, joins, member, led_by)| NavyRosterRow {
+                ship,
+                order: member
+                    .and_then(|member| forces.get(member.get()).ok())
+                    .map_or(TaskForceOrder::None, |(&order, _)| order),
+                name: name.0.clone(),
+                ship_type,
+                zone_name: zone_display_name(zone.0, &ocean).to_owned(),
+                selected: kind != NavyRosterKind::Nation && joins.0,
+                strength: strength.0,
+                admiral: led_by
+                    .and_then(|admirals| admirals.iter().next())
+                    .and_then(|admiral| admirals.get(admiral).ok())
+                    .map(|name| name.0.clone()),
+            },
+        )
+        .collect()
 }
 
-/// Whether the player can give this unit orders in its garrison.
-fn is_in_garrison(unit: &MilitaryUnit<'_>, turn: &TurnState) -> bool {
-    unit.owner_nation == turn.active_nation
-        && unit.stationed_province.is_some()
-        && unit.order.code != MilitaryOrderCode::Redeploy
+fn garrison_unit<'a>(
+    id: MilitaryUnitId,
+    turn: &'a TurnState,
+    military_units: &'a MilitaryUnits,
+) -> Option<&'a MilitaryUnitState> {
+    military_units.get(&id).filter(|unit| {
+        unit.owner_nation() == turn.active_nation
+            && unit.stationed_province().is_some()
+            && unit.order.code != MilitaryOrderCode::Redeploy
+    })
 }
 
 /// TArmyUnitView::DoEvent. Ctrl marks a unit for dismissal. An ordinary
@@ -320,15 +444,12 @@ pub fn toggle_garrison_unit_ready(
     id: MilitaryUnitId,
     dismiss: bool,
     turn: &TurnState,
-    military_units: &mut MilitaryUnitsMut,
+    military_units: &mut MilitaryUnits,
 ) -> Result<(), OrderRefused> {
-    let Some(unit) = military_units
-        .get(id)
-        .filter(|unit| is_in_garrison(unit, turn))
-    else {
+    let Some(unit) = garrison_unit(id, turn, military_units) else {
         return Err(OrderRefused);
     };
-    if unit.unit_type.tactical_category() == ArmyUnitCategory::Garrison {
+    if unit.unit_type().tactical_category() == ArmyUnitCategory::Garrison {
         return Err(OrderRefused);
     }
     let next = if dismiss {
@@ -341,7 +462,7 @@ pub fn toggle_garrison_unit_ready(
     if unit.order.code == next {
         return Err(OrderRefused);
     }
-    military_units.unit_mut(id).order.set(next, None);
+    military_units[&id].order.set(next, None);
     Ok(())
 }
 
@@ -349,16 +470,12 @@ pub fn rename_garrison_unit(
     id: MilitaryUnitId,
     name: &str,
     turn: &TurnState,
-    military_units: &mut MilitaryUnitsMut,
+    military_units: &mut MilitaryUnits,
 ) -> Result<(), OrderRefused> {
-    if military_units
-        .get(id)
-        .filter(|unit| is_in_garrison(unit, turn))
-        .is_none()
-    {
+    if garrison_unit(id, turn, military_units).is_none() {
         return Err(OrderRefused);
     }
-    military_units.unit_mut(id).name.0 = name.chars().take(24).collect();
+    military_units[&id].name = name.chars().take(24).collect();
     Ok(())
 }
 
@@ -366,22 +483,22 @@ pub fn rename_garrison_unit(
 pub fn upgrade_army_roster_unit(
     id: MilitaryUnitId,
     turn: &TurnState,
-    provinces: &Provinces,
+    map: &MapMgr,
     technology: &TechnologyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnitsMut,
+    military_units: &mut MilitaryUnits,
 ) -> Result<(), OrderRefused> {
-    let Some(unit) = military_units.get(id) else {
+    let Some(unit) = military_units.get(&id) else {
         return Err(OrderRefused);
     };
-    let Some(province) = unit.stationed_province else {
+    let Some(province) = unit.stationed_province() else {
         return Err(OrderRefused);
     };
     let Some(nation) = MajorNationId::from_nation(turn.active_nation) else {
         return Err(OrderRefused);
     };
-    if unit.owner_nation != nation.nation()
-        || normalized_province_owner(province, provinces, nations) != Some(nation.nation())
+    if unit.owner_nation() != nation.nation()
+        || normalized_province_owner(province, map, nations) != Some(nation.nation())
     {
         return Err(OrderRefused);
     }
@@ -390,39 +507,15 @@ pub fn upgrade_army_roster_unit(
         .ok_or(OrderRefused)
 }
 
-/// TShipView::RenameShip accepts only the confirmed text of the 16-character
-/// MapView 3508 field. A stale dialog cannot rename a ship that left its force.
-pub fn rename_task_force_ship(
-    force: TaskForceId,
-    ship: ShipId,
-    name: &str,
-    turn: &TurnState,
-    navy: &mut NavyMut,
-) -> Result<(), OrderRefused> {
-    let nation = turn.active_nation;
-    let navy_state = navy.as_readonly();
-    if navy_state
-        .find_task_force(force)
-        .is_some_and(|force| force.nation == nation && force.ship_selected(ship).is_some())
-        && navy_state.ship(ship).nation == nation
-    {
-        navy.ship_mut(ship).name.0 = name.chars().take(16).collect();
-        return Ok(());
-    }
-    Err(OrderRefused)
-}
-
 pub fn upgrade_garrison_unit(
     id: MilitaryUnitId,
     turn: &TurnState,
     technology: &TechnologyState,
     nations: &mut Nations,
-    military_units: &mut MilitaryUnitsMut,
+    military_units: &mut MilitaryUnits,
 ) -> Result<(), OrderRefused> {
-    let Some(nation) = military_units
-        .get(id)
-        .filter(|unit| is_in_garrison(unit, turn))
-        .and_then(|unit| MajorNationId::from_nation(unit.owner_nation))
+    let Some(nation) = garrison_unit(id, turn, military_units)
+        .and_then(|unit| MajorNationId::from_nation(unit.owner_nation()))
     else {
         return Err(OrderRefused);
     };
@@ -435,172 +528,29 @@ pub fn garrison_dismissals<'a>(
     province: ProvinceId,
     turn: &'a TurnState,
     military_units: &'a MilitaryUnits,
-) -> impl Iterator<Item = MilitaryUnit<'a>> {
+) -> impl Iterator<Item = &'a MilitaryUnitState> {
     military_units
-        .iter()
+        .values()
         .filter(move |unit| unit.marked_for_dismissal(turn.active_nation, province))
 }
 
 /// TGarrisonView::Close removes marked troops from the roster and their missions.
-pub fn dismiss_garrison_units(province: ProvinceId, world: &mut World) {
-    let nation = world.resource::<TurnState>().active_nation;
-    remove_military_units_where(|unit| unit.marked_for_dismissal(nation, province), world);
-}
-
-fn friendly_fleet_report(
-    force: TaskForceId,
-    provinces: &Provinces,
-    ocean: &Ocean,
-    navy: &Navy,
-) -> Option<FriendlyFleetReport> {
-    let entry = navy.find_task_force(force)?;
-    let zone = entry.location;
-    let order = entry.order;
-    let aggression = entry.aggression;
-    let target_name = match (order, entry.target) {
-        (TaskForceOrder::Sail | TaskForceOrder::Blockade, TaskForceTarget::Zone(target)) => {
-            Some(zone_display_name(target, ocean).to_owned())
-        }
-        (TaskForceOrder::Patrol, _) => Some(zone_display_name(zone, ocean).to_owned()),
-        (TaskForceOrder::Marines, TaskForceTarget::Province(province)) => {
-            Some(province_display_name(province, provinces))
-        }
-        _ => None,
-    };
-    let composition = ship_composition(entry.ships().map(|(id, _)| id), navy);
-    Some(FriendlyFleetReport {
-        force,
-        zone,
-        zone_name: zone_display_name(zone, ocean).to_owned(),
-        authority: flagship_authority(entry.flagship, navy),
-        composition,
-        order,
-        target_name,
-        aggression,
-    })
-}
-
-fn enemy_fleet_report(
-    zone: OceanZoneId,
-    nation: NationId,
-    source: EnemyFleetSource,
-    ships: impl Iterator<Item = ShipId>,
-    ocean: &Ocean,
-    nations: &Nations,
-    navy: &Navy,
-) -> FleetReportModel {
-    FleetReportModel::Intelligence(EnemyFleetReport {
-        nation,
-        nation_name: nations.display_name(nation).unwrap_or("").to_owned(),
-        zone,
-        zone_name: zone_display_name(zone, ocean).to_owned(),
-        source,
-        composition: ship_composition(ships, navy),
-    })
-}
-
-fn nation_navy_roster_rows<'a>(
-    turn: &'a TurnState,
-    ocean: &'a Ocean,
-    navy: &'a Navy,
-) -> Vec<NavyRosterRow<'a>> {
+pub fn dismiss_garrison_units(
+    province: ProvinceId,
+    turn: &TurnState,
+    military_units: &mut MilitaryUnits,
+    missions: &mut Missions,
+) {
     let nation = turn.active_nation;
-    let mut rows = Vec::new();
-    for zone in (0..ocean.zones.len())
-        .rev()
-        .map(|index| OceanZoneId::new(index as u16))
-    {
-        for (id, ship) in navy.ships().rev() {
-            if ship.location != zone || ship.nation != nation {
-                continue;
-            }
-            rows.push(navy_roster_row(id, ship, false, ocean, navy));
-        }
-    }
-    rows
+    remove_military_units_where(
+        |_, unit| unit.marked_for_dismissal(nation, province),
+        military_units,
+        missions,
+    );
 }
 
-fn task_force_navy_roster_rows<'a>(
-    force: TaskForceId,
-    ocean: &'a Ocean,
-    navy: &'a Navy,
-) -> Vec<NavyRosterRow<'a>> {
-    let Some(entry) = navy.find_task_force(force) else {
-        return Vec::new();
-    };
-    entry
-        .ships()
-        .filter_map(|(id, selected)| {
-            let ship = navy.find_ship(id)?;
-            Some(navy_roster_row(id, ship, selected, ocean, navy))
-        })
-        .collect()
-}
-
-fn navy_roster_row<'a>(
-    id: ShipId,
-    ship: Ship<'a>,
-    selected: bool,
-    ocean: &'a Ocean,
-    navy: &'a Navy,
-) -> NavyRosterRow<'a> {
-    NavyRosterRow {
-        ship: id,
-        order: navy
-            .task_force_of_ship(id)
-            .and_then(|force| navy.find_task_force(force))
-            .map_or(TaskForceOrder::None, |force| force.order),
-        name: ship.name,
-        ship_type: ship.ship_type,
-        zone_name: zone_display_name(ship.location, ocean),
-        selected,
-        strength: ship.strength,
-        admiral: navy.admiral_assigned_to(id).map(|admiral| admiral.name),
-    }
-}
-
-fn flagship_authority(flagship: Option<ShipId>, navy: &Navy) -> FleetAuthority {
-    let Some(ship) = flagship.and_then(|id| navy.find_ship(id)) else {
-        return FleetAuthority {
-            admiral: None,
-            ship: None,
-        };
-    };
-    FleetAuthority {
-        admiral: flagship.and_then(|id| {
-            navy.admiral_assigned_to(id)
-                .map(|admiral| admiral.name.to_owned())
-        }),
-        ship: Some(ship.name.to_owned()),
-    }
-}
-
-fn observing_authority(zone: OceanZoneId, turn: &TurnState, navy: &Navy) -> FleetAuthority {
-    // TZone::GetNavalAuthority compares the current leader to each
-    // incoming candidate. The last equal ship in the list wins.
-    let ship = ships_in_zone_for_nation(zone, turn.active_nation, navy)
-        .max_by_key(|&id| navy.ship_rank(id));
-    flagship_authority(ship, navy)
-}
-
-fn ship_composition(ships: impl Iterator<Item = ShipId>, navy: &Navy) -> Vec<(ShipType, i32)> {
-    let mut counts = ShipTypeTable::<i32>::default();
-    for id in ships {
-        if let Some(ship) = navy.find_ship(id) {
-            counts[ship.ship_type] += 1;
-        }
-    }
-    (0..ShipType::LENGTH)
-        .filter_map(|index| {
-            let kind = ShipType::from_index(index as u8)?;
-            let count = counts[kind];
-            (count != 0).then_some((kind, count))
-        })
-        .collect()
-}
-
-fn province_display_name(province: ProvinceId, provinces: &Provinces) -> String {
-    provinces.province(province).name.to_owned()
+fn province_display_name(province: ProvinceId, map: &MapMgr) -> String {
+    map.provinces[province].name.clone()
 }
 
 fn zone_display_name(zone: OceanZoneId, ocean: &Ocean) -> &str {
@@ -614,9 +564,7 @@ fn zone_display_name(zone: OceanZoneId, ocean: &Ocean) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::military::insert_ship;
     use crate::test_support::game_state;
-    use bevy_ecs::prelude::{Res, ResMut};
     use indexmap::IndexMap;
 
     fn place_unit(
@@ -630,28 +578,28 @@ mod tests {
         let nation = state.turn.active_nation;
         state.military_units.insert(
             id,
-            MilitaryUnitRecord {
+            MilitaryUnitState::new(
                 nation,
-                unit_type: kind,
-                stationed_province: Some(province),
-                order: MilitaryOrder::at(order, None),
-                owner_nation: nation,
-                roster_id: 0,
-                registered: true,
-                name: name.to_owned(),
-                strength: 0x1f4,
-                era: MilitaryEra::First,
-                experience: 0,
-                battle_flags: 0,
-            },
+                kind,
+                Some(province),
+                MilitaryOrder::at(order, None),
+                nation,
+                0,
+                true,
+                name.to_owned(),
+                0x1f4,
+                MilitaryEra::First,
+                0,
+                0,
+            ),
         );
         id
     }
 
     fn own(state: &mut GameSnapshot, province: ProvinceId) {
         let nation = state.turn.active_nation;
-        state.provinces[province].owner = Some(nation);
-        state.provinces[province].name = format!("City{}", province.get());
+        state.map.provinces[province].set_owner(Some(nation));
+        state.map.provinces[province].name = format!("City{}", province.get());
     }
 
     fn add_zone(state: &mut GameSnapshot, name: &str) -> OceanZoneId {
@@ -675,21 +623,26 @@ mod tests {
         nation: NationId,
         name: &str,
     ) -> ShipId {
-        state.run(|world| {
-            insert_ship(
-                ShipRecord {
-                    ship_type,
-                    location,
-                    aggression: NavalAggression::Cautious,
-                    nation,
-                    name: name.to_owned(),
-                    strength: 900,
-                    experience: 0,
-                    selection: ShipSelection::Available,
-                },
-                world,
-            )
-        })
+        crate::test_support::add_ship(
+            state,
+            ShipRecord {
+                ship_type,
+                location,
+                aggression: NavalAggression::Cautious,
+                nation,
+                name: name.to_owned(),
+                strength: 900,
+                experience: 0,
+                selection: ShipSelection::Available,
+            },
+        )
+    }
+
+    fn fleet_report(kind: FleetReportKind, world: &mut World) -> FleetReportModel {
+        world
+            .run_system_cached_with(fleet_report_model, kind)
+            .unwrap()
+            .expect("the fleet exists")
     }
 
     #[test]
@@ -718,13 +671,12 @@ mod tests {
             MilitaryOrderCode::Sleep,
             "2nd",
         );
-        let report = state.read(
-            |turn: Res<TurnState>,
-             provinces: Provinces,
-             nations: Res<Nations>,
-             military_units: MilitaryUnits| {
-                army_report_model(province, &turn, &provinces, &nations, &military_units)
-            },
+        let report = army_report_model(
+            province,
+            &state.turn,
+            &state.map,
+            &state.nations,
+            &state.military_units,
         );
         assert_eq!(report.city_name, "City3");
         assert!(report.owned_by_viewer);
@@ -763,12 +715,11 @@ mod tests {
             MilitaryOrderCode::Idle,
             "Watch",
         );
-        let model = state.read(
-            |provinces: Provinces,
-             technology: Res<TechnologyState>,
-             military_units: MilitaryUnits| {
-                garrison_model(province, &provinces, &technology, &military_units)
-            },
+        let model = garrison_model(
+            province,
+            &state.map,
+            &state.technology,
+            &state.military_units,
         );
         assert_eq!(
             model
@@ -784,25 +735,14 @@ mod tests {
             [(militia, true, true), (idle, false, true)]
         );
         assert!(
-            state
-                .access(
-                    |turn: Res<TurnState>, mut military_units: MilitaryUnitsMut| {
-                        toggle_garrison_unit_ready(idle, false, &turn, &mut military_units)
-                    }
-                )
-                .is_ok()
+            toggle_garrison_unit_ready(idle, false, &state.turn, &mut state.military_units).is_ok()
         );
         assert_eq!(
             state.military_units.get(&idle).map(|unit| unit.order.code),
             Some(MilitaryOrderCode::Latr)
         );
         assert!(
-            state
-                .access(
-                    |turn: Res<TurnState>, mut military_units: MilitaryUnitsMut| {
-                        toggle_garrison_unit_ready(militia, false, &turn, &mut military_units)
-                    }
-                )
+            toggle_garrison_unit_ready(militia, false, &state.turn, &mut state.military_units)
                 .is_err()
         );
         assert_eq!(
@@ -832,76 +772,51 @@ mod tests {
         let enemy = add(MilitaryUnitKind::Regulars, here, MilitaryOrderCode::Idle);
         game.military_units[&enemy].owner_nation = NationId::new(1);
         for id in [first, second, militia, out, other, enemy] {
-            let _ = game.access(
-                |turn: Res<TurnState>, mut military_units: MilitaryUnitsMut| {
-                    toggle_garrison_unit_ready(id, true, &turn, &mut military_units)
-                },
-            );
+            let _ = toggle_garrison_unit_ready(id, true, &game.turn, &mut game.military_units);
         }
         assert_eq!(
-            game.read(
-                |turn: Res<TurnState>, military_units: MilitaryUnits| garrison_dismissals(
-                    here,
-                    &turn,
-                    &military_units
-                )
-                .count()
-            ),
+            garrison_dismissals(here, &game.turn, &game.military_units).count(),
             2
         );
         assert_eq!(
-            game.military_units.get(&first).unwrap().order.code as i32,
+            game.military_units.get(&first).unwrap().order().code as i32,
             14
         );
         assert!(
-            game.access(
-                |turn: Res<TurnState>, mut military_units: MilitaryUnitsMut| {
-                    toggle_garrison_unit_ready(second, false, &turn, &mut military_units)
-                }
-            )
-            .is_ok()
+            toggle_garrison_unit_ready(second, false, &game.turn, &mut game.military_units).is_ok()
         );
         assert_eq!(
-            game.military_units.get(&second).unwrap().order.code,
+            game.military_units.get(&second).unwrap().order().code,
             MilitaryOrderCode::Idle
         );
-        game.run(|world| dismiss_garrison_units(here, world));
+        dismiss_garrison_units(
+            here,
+            &game.turn,
+            &mut game.military_units,
+            &mut game.missions,
+        );
         assert!(game.military_units.get(&first).is_none());
         assert_eq!(
-            game.read(
-                |turn: Res<TurnState>, military_units: MilitaryUnits| garrison_dismissals(
-                    here,
-                    &turn,
-                    &military_units
-                )
-                .count()
-            ),
+            garrison_dismissals(here, &game.turn, &game.military_units).count(),
             0
         );
         assert_eq!(
-            game.read(
-                |turn: Res<TurnState>, military_units: MilitaryUnits| garrison_dismissals(
-                    there,
-                    &turn,
-                    &military_units
-                )
-                .count()
-            ),
+            garrison_dismissals(there, &game.turn, &game.military_units).count(),
             1
         );
         for id in [second, militia, out, other, enemy] {
             assert!(game.military_units.get(&id).is_some());
         }
         assert_eq!(
-            game.military_units.get(&militia).unwrap().order.code,
+            game.military_units.get(&militia).unwrap().order().code,
             MilitaryOrderCode::Idle
         );
         assert_eq!(
-            game.military_units.get(&out).unwrap().order.code,
+            game.military_units.get(&out).unwrap().order().code,
             MilitaryOrderCode::Redeploy
         );
         assert_eq!(
-            game.military_units.get(&enemy).unwrap().order.code,
+            game.military_units.get(&enemy).unwrap().order().code,
             MilitaryOrderCode::Idle
         );
     }
@@ -919,28 +834,19 @@ mod tests {
             "Scouts",
         );
         assert!(
-            game.access(
-                |turn: Res<TurnState>, mut military_units: MilitaryUnitsMut| rename_garrison_unit(
-                    id,
-                    "Armoured reconnaissance group",
-                    &turn,
-                    &mut military_units
-                )
+            rename_garrison_unit(
+                id,
+                "Armoured reconnaissance group",
+                &game.turn,
+                &mut game.military_units
             )
             .is_ok()
         );
-        let name = game.military_units.get(&id).unwrap().name.to_owned();
+        let name = game.military_units.get(&id).unwrap().name().to_owned();
         assert_eq!(name.chars().count(), 24);
         game.technology.military_unit_ability_active_by_nation[nation]
             [MilitaryUnitKind::MechanizedInfantry] = true;
-        let price = game
-            .read(
-                |provinces: Provinces,
-                 technology: Res<TechnologyState>,
-                 military_units: MilitaryUnits| {
-                    garrison_model(province, &provinces, &technology, &military_units)
-                },
-            )
+        let price = garrison_model(province, &game.map, &game.technology, &game.military_units)
             .units[0]
             .upgrade
             .unwrap();
@@ -951,56 +857,41 @@ mod tests {
         power.city.stockpile[ResourceKind::Fuel] = price.fuel - 1;
         let before = game.clone();
         assert!(
-            game.access(
-                |turn: Res<TurnState>,
-                 technology: Res<TechnologyState>,
-                 mut nations: ResMut<Nations>,
-                 mut military_units: MilitaryUnitsMut| upgrade_garrison_unit(
-                    id,
-                    &turn,
-                    &technology,
-                    &mut nations,
-                    &mut military_units
-                )
+            upgrade_garrison_unit(
+                id,
+                &game.turn,
+                &game.technology,
+                &mut game.nations,
+                &mut game.military_units
             )
             .is_err()
         );
         assert_eq!(game, before);
         game.nations.city_mut(nation).stockpile[ResourceKind::Fuel] = price.fuel;
         assert!(
-            game.access(
-                |turn: Res<TurnState>,
-                 technology: Res<TechnologyState>,
-                 mut nations: ResMut<Nations>,
-                 mut military_units: MilitaryUnitsMut| upgrade_garrison_unit(
-                    id,
-                    &turn,
-                    &technology,
-                    &mut nations,
-                    &mut military_units
-                )
+            upgrade_garrison_unit(
+                id,
+                &game.turn,
+                &game.technology,
+                &mut game.nations,
+                &mut game.military_units
             )
             .is_ok()
         );
         let unit = game.military_units.get(&id).unwrap();
-        assert_eq!(unit.unit_type, MilitaryUnitKind::MechanizedInfantry);
-        assert_eq!(unit.name, name);
+        assert_eq!(unit.unit_type(), MilitaryUnitKind::MechanizedInfantry);
+        assert_eq!(unit.name(), name);
         let power = game.nations.major(nation);
         assert_eq!(power.common.treasury, 5000 - i32::from(price.cash));
         assert_eq!(power.city.stockpile[ResourceKind::Arms], 0);
         assert_eq!(power.city.stockpile[ResourceKind::Fuel], 0);
         assert!(
-            game.access(
-                |turn: Res<TurnState>,
-                 technology: Res<TechnologyState>,
-                 mut nations: ResMut<Nations>,
-                 mut military_units: MilitaryUnitsMut| upgrade_garrison_unit(
-                    id,
-                    &turn,
-                    &technology,
-                    &mut nations,
-                    &mut military_units
-                )
+            upgrade_garrison_unit(
+                id,
+                &game.turn,
+                &game.technology,
+                &mut game.nations,
+                &mut game.military_units
             )
             .is_err()
         );
@@ -1022,45 +913,28 @@ mod tests {
         game.technology.military_unit_ability_active_by_nation[nation]
             [MilitaryUnitKind::MechanizedInfantry] = true;
         assert!(
-            game.read(
-                |provinces: Provinces,
-                 technology: Res<TechnologyState>,
-                 military_units: MilitaryUnits| garrison_model(
-                    home,
-                    &provinces,
-                    &technology,
-                    &military_units
-                )
-            )
-            .units
-            .is_empty()
+            garrison_model(home, &game.map, &game.technology, &game.military_units)
+                .units
+                .is_empty()
         );
         assert!(
-            game.access(
-                |turn: Res<TurnState>,
-                 technology: Res<TechnologyState>,
-                 mut nations: ResMut<Nations>,
-                 mut military_units: MilitaryUnitsMut| upgrade_garrison_unit(
-                    id,
-                    &turn,
-                    &technology,
-                    &mut nations,
-                    &mut military_units
-                )
+            upgrade_garrison_unit(
+                id,
+                &game.turn,
+                &game.technology,
+                &mut game.nations,
+                &mut game.military_units
             )
             .is_err()
         );
-        let cost = game
-            .read(
-                |turn: Res<TurnState>,
-                 provinces: Provinces,
-                 technology: Res<TechnologyState>,
-                 nations: Res<Nations>,
-                 military_units: MilitaryUnits| {
-                    army_roster_model(&turn, &provinces, &technology, &nations, &military_units)
-                },
-            )
-            .units[0]
+        let cost = army_roster_model(
+            &game.turn,
+            &game.map,
+            &game.technology,
+            &game.nations,
+            &game.military_units,
+        )
+        .units[0]
             .upgrade
             .unwrap();
         let power = game.nations.major_mut(nation);
@@ -1068,42 +942,30 @@ mod tests {
         power.city.stockpile[ResourceKind::Arms] = cost.arms;
         power.city.stockpile[ResourceKind::Fuel] = cost.fuel;
         assert!(
-            game.access(
-                |turn: Res<TurnState>,
-                 provinces: Provinces,
-                 technology: Res<TechnologyState>,
-                 mut nations: ResMut<Nations>,
-                 mut military_units: MilitaryUnitsMut| upgrade_army_roster_unit(
-                    id,
-                    &turn,
-                    &provinces,
-                    &technology,
-                    &mut nations,
-                    &mut military_units
-                )
+            upgrade_army_roster_unit(
+                id,
+                &game.turn,
+                &game.map,
+                &game.technology,
+                &mut game.nations,
+                &mut game.military_units
             )
             .is_ok()
         );
         let upgraded = game.military_units.get(&id).unwrap();
-        assert_eq!(upgraded.unit_type, MilitaryUnitKind::MechanizedInfantry);
-        assert_eq!(upgraded.order.code, MilitaryOrderCode::Redeploy);
+        assert_eq!(upgraded.unit_type(), MilitaryUnitKind::MechanizedInfantry);
+        assert_eq!(upgraded.order().code, MilitaryOrderCode::Redeploy);
         assert_eq!(
             game.nations.major(nation).common.treasury,
             5000 - i32::from(cost.cash)
         );
         assert!(
-            game.read(
-                |turn: Res<TurnState>,
-                 provinces: Provinces,
-                 technology: Res<TechnologyState>,
-                 nations: Res<Nations>,
-                 military_units: MilitaryUnits| army_roster_model(
-                    &turn,
-                    &provinces,
-                    &technology,
-                    &nations,
-                    &military_units
-                )
+            army_roster_model(
+                &game.turn,
+                &game.map,
+                &game.technology,
+                &game.nations,
+                &game.military_units
             )
             .units[0]
                 .upgrade
@@ -1118,7 +980,7 @@ mod tests {
         let second = ProvinceId::new(5);
         own(&mut state, second);
         own(&mut state, first);
-        state.provinces[ProvinceId::new(2)].owner = Some(NationId::new(1));
+        state.map.provinces[ProvinceId::new(2)].set_owner(Some(NationId::new(1)));
         place_unit(
             &mut state,
             MilitaryUnitKind::Regulars,
@@ -1140,14 +1002,12 @@ mod tests {
             MilitaryOrderCode::Idle,
             "Foreign",
         );
-        let roster = state.read(
-            |turn: Res<TurnState>,
-             provinces: Provinces,
-             technology: Res<TechnologyState>,
-             nations: Res<Nations>,
-             military_units: MilitaryUnits| {
-                army_roster_model(&turn, &provinces, &technology, &nations, &military_units)
-            },
+        let roster = army_roster_model(
+            &state.turn,
+            &state.map,
+            &state.technology,
+            &state.nations,
+            &state.military_units,
         );
         assert_eq!(
             roster
@@ -1177,29 +1037,25 @@ mod tests {
         let newer = add(second, MilitaryUnitKind::Regulars, "Newer");
 
         let garrison = |province| {
-            state
-                .read(
-                    |provinces: Provinces,
-                     technology: Res<TechnologyState>,
-                     military_units: MilitaryUnits| {
-                        garrison_model(province, &provinces, &technology, &military_units)
-                    },
-                )
-                .units
-                .into_iter()
-                .map(|row| row.unit)
-                .collect::<Vec<_>>()
+            garrison_model(
+                province,
+                &state.map,
+                &state.technology,
+                &state.military_units,
+            )
+            .units
+            .into_iter()
+            .map(|row| row.unit)
+            .collect::<Vec<_>>()
         };
         assert_eq!(garrison(first), [militia, rifles, regulars, cavalry]);
         assert_eq!(garrison(second), [newer, other]);
-        let roster = state.read(
-            |turn: Res<TurnState>,
-             provinces: Provinces,
-             technology: Res<TechnologyState>,
-             nations: Res<Nations>,
-             military_units: MilitaryUnits| {
-                army_roster_model(&turn, &provinces, &technology, &nations, &military_units)
-            },
+        let roster = army_roster_model(
+            &state.turn,
+            &state.map,
+            &state.technology,
+            &state.nations,
+            &state.military_units,
         );
         assert_eq!(
             roster.units.iter().map(|row| row.unit).collect::<Vec<_>>(),
@@ -1215,9 +1071,16 @@ mod tests {
         let first = add_ship(&mut state, ShipType::Frigate, zone, nation, "First");
         let second = add_ship(&mut state, ShipType::Frigate, zone, nation, "Second");
         let leader = |game: &mut GameSnapshot| {
-            game.read(|turn: Res<TurnState>, navy: Navy| observing_authority(zone, &turn, &navy))
-                .ship
-                .unwrap()
+            let kind = FleetReportKind::Intelligence { zone, nation };
+            let FleetReportModel::Intelligence(report) =
+                game.run(|world| fleet_report(kind, world))
+            else {
+                panic!("expected an intelligence report");
+            };
+            let EnemyFleetSource::Observation(authority) = report.source else {
+                panic!("expected an observation");
+            };
+            authority.ship.unwrap()
         };
         assert_eq!(leader(&mut state), "First");
         state.navy[first].strength -= 1;
@@ -1267,25 +1130,10 @@ mod tests {
                 ),
             )
             .unwrap();
-        let FleetReportModel::Friendly(report) = state
-            .read(
-                |turn: Res<TurnState>,
-                 provinces: Provinces,
-                 ocean: Res<Ocean>,
-                 nations: Res<Nations>,
-                 navy: Navy| {
-                    fleet_report_model(
-                        FleetReportKind::Friendly(force),
-                        &turn,
-                        &provinces,
-                        &ocean,
-                        &nations,
-                        &navy,
-                    )
-                },
-            )
-            .expect("friendly force")
-        else {
+        let FleetReportModel::Friendly(report) = state.run(|world| {
+            let force = crate::test_support::force(force, world);
+            fleet_report(FleetReportKind::Friendly(force), world)
+        }) else {
             panic!("expected friendly report");
         };
         assert_eq!(report.zone_name, "Home Sea");
@@ -1313,13 +1161,15 @@ mod tests {
             NationId::new(1),
             "Foreign",
         );
-        state.read(|turn: Res<TurnState>, ocean: Res<Ocean>, navy: Navy| {
-            let roster = navy_roster_rows(NavyRosterKind::Nation, &turn, &ocean, &navy);
-            assert_eq!(
-                roster.iter().map(|row| row.name).collect::<Vec<_>>(),
-                ["New", "Nearer", "Old"]
-            );
+        let roster = state.run(|world| {
+            world
+                .run_system_cached_with(navy_roster_rows, NavyRosterKind::Nation)
+                .unwrap()
         });
+        assert_eq!(
+            roster.iter().map(|row| &row.name[..]).collect::<Vec<_>>(),
+            ["New", "Nearer", "Old"]
+        );
     }
 
     #[test]
@@ -1349,58 +1199,18 @@ mod tests {
                 ),
             )
             .unwrap();
-        state.read(|turn: Res<TurnState>, ocean: Res<Ocean>, navy: Navy| {
-            let roster = navy_roster_rows(NavyRosterKind::TaskForce(force), &turn, &ocean, &navy);
-            assert_eq!(
-                roster
-                    .iter()
-                    .map(|row| (row.name, row.selected))
-                    .collect::<Vec<_>>(),
-                [("A", true), ("B", false)]
-            );
+        let roster = state.run(|world| {
+            let force = crate::test_support::force(force, world);
+            world
+                .run_system_cached_with(navy_roster_rows, NavyRosterKind::TaskForce(force))
+                .unwrap()
         });
-
-        let other = add_ship(&mut state, ShipType::Raider, zone, nation, "Other");
-        assert!(
-            state
-                .access(
-                    |turn: Res<TurnState>, mut navy: NavyMut| rename_task_force_ship(
-                        force, other, "Stale", &turn, &mut navy
-                    )
-                )
-                .is_err()
+        assert_eq!(
+            roster
+                .iter()
+                .map(|row| (&row.name[..], row.selected))
+                .collect::<Vec<_>>(),
+            [("A", true), ("B", false)]
         );
-        assert_eq!(state.navy[other].name, "Other");
-        assert!(
-            state
-                .access(
-                    |turn: Res<TurnState>, mut navy: NavyMut| rename_task_force_ship(
-                        force,
-                        first,
-                        "Étoile du matin des mers",
-                        &turn,
-                        &mut navy
-                    )
-                )
-                .is_ok()
-        );
-        state.read(|turn: Res<TurnState>, ocean: Res<Ocean>, navy: Navy| {
-            let roster = navy_roster_rows(NavyRosterKind::TaskForce(force), &turn, &ocean, &navy);
-            assert_eq!(roster[0].name, "Étoile du matin ");
-            assert!(roster[0].selected);
-            assert_eq!(roster[1].name, "B");
-            assert!(!roster[1].selected);
-        });
-        state.turn.active_nation = NationId::new(1);
-        assert!(
-            state
-                .access(
-                    |turn: Res<TurnState>, mut navy: NavyMut| rename_task_force_ship(
-                        force, second, "Foreign", &turn, &mut navy
-                    )
-                )
-                .is_err()
-        );
-        assert_eq!(state.navy[second].name, "B");
     }
 }

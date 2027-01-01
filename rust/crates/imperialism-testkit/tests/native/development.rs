@@ -1,7 +1,6 @@
 //! Civilian work and the tiles affected by each order.
 
 use super::province_index;
-use bevy_ecs::prelude::{Res, ResMut};
 use imperialism_core::*;
 use serde::{Deserialize, Serialize};
 
@@ -98,69 +97,39 @@ native!(completed_rail_section, |state, case: EngineerCase| {
 });
 
 native!(issued_depot, |state, case: EngineerCase| {
-    state
-        .access(
-            |map: Res<MapMgr>,
-             provinces: Provinces,
-             technology: Res<TechnologyState>,
-             mut nations: ResMut<Nations>,
-             mut civilian_units: ResMut<CivilianUnits>| {
-                queue_engineer_construction(
-                    case.civilian,
-                    EngineerConstructionChoice::Depot,
-                    &map,
-                    &provinces,
-                    &technology,
-                    &mut nations,
-                    &mut civilian_units,
-                )
-            },
-        )
-        .is_ok()
+    queue_engineer_construction(
+        case.civilian,
+        EngineerConstructionChoice::Depot,
+        &state.map,
+        &state.technology,
+        &mut state.nations,
+        &mut state.civilian_units,
+    )
+    .is_ok()
 });
 
 native!(issued_port, |state, case: EngineerCase| {
-    state
-        .access(
-            |map: Res<MapMgr>,
-             provinces: Provinces,
-             technology: Res<TechnologyState>,
-             mut nations: ResMut<Nations>,
-             mut civilian_units: ResMut<CivilianUnits>| {
-                queue_engineer_construction(
-                    case.civilian,
-                    EngineerConstructionChoice::Port,
-                    &map,
-                    &provinces,
-                    &technology,
-                    &mut nations,
-                    &mut civilian_units,
-                )
-            },
-        )
-        .is_ok()
+    queue_engineer_construction(
+        case.civilian,
+        EngineerConstructionChoice::Port,
+        &state.map,
+        &state.technology,
+        &mut state.nations,
+        &mut state.civilian_units,
+    )
+    .is_ok()
 });
 
 native!(issued_fort, |state, case: EngineerCase| {
-    state
-        .access(
-            |map: Res<MapMgr>,
-             provinces: Provinces,
-             technology: Res<TechnologyState>,
-             mut nations: ResMut<Nations>,
-             mut civilian_units: ResMut<CivilianUnits>| {
-                queue_engineer_construction(
-                    case.civilian,
-                    EngineerConstructionChoice::Fort,
-                    &map,
-                    &provinces,
-                    &technology,
-                    &mut nations,
-                    &mut civilian_units,
-                )
-            },
-        )
-        .is_ok()
+    queue_engineer_construction(
+        case.civilian,
+        EngineerConstructionChoice::Fort,
+        &state.map,
+        &state.technology,
+        &mut state.nations,
+        &mut state.civilian_units,
+    )
+    .is_ok()
 });
 
 native!(issued_rail_section, |state, case: IssuedRailSectionCase| {

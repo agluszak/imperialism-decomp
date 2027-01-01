@@ -9,7 +9,6 @@ pub(super) fn bind_deployment_choice(
     mut assets: RetailUiAssets,
     turn: Res<TurnState>,
     map_state: Res<MapMgr>,
-    provinces: Provinces,
     nations: Res<Nations>,
     continuation: Res<TurnContinuation>,
 ) {
@@ -23,7 +22,7 @@ pub(super) fn bind_deployment_choice(
             assets.picture(tactical_coat_picture(nation)),
         ));
     }
-    let province = &provinces.province(pending.province);
+    let province = &map_state.provinces[pending.province];
     let (index, enemy) = if pending.attacker_nation == turn.active_nation {
         (0xc, pending.defender_nation)
     } else {
@@ -32,7 +31,7 @@ pub(super) fn bind_deployment_choice(
     let text = assets.fill_brackets(
         &assets.get_string(0x273d, index),
         &[
-            province.name,
+            &province.name,
             nations.display_name(enemy).unwrap_or_default(),
         ],
     );
@@ -66,7 +65,7 @@ pub(super) fn bind_deployment_choice(
         .insert(ImageNode::new(assets.add_image(image)))
         .entry::<Node>()
         .and_modify(|mut node| node.overflow = Overflow::clip());
-    if let Some(tile) = province.city_tile {
+    if let Some(tile) = province.city_tile() {
         // TMapPreviewView::Draw places the fifth marker in overlay strip 3
         // over the province's city on the staggered satellite raster.
         let (row, column) = map_state.geometry().row_column(tile);

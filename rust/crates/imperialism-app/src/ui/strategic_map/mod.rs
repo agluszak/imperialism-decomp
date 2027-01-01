@@ -1,7 +1,7 @@
 use super::retail::absolute_node;
 use super::retail::raster::{IndexedRasterExt, ShownPicture, draw_map_image, indexed_picture};
 use crate::RetailAssetsResource;
-use crate::ui::session::{Army, Fleet, GameParts, Territory};
+use crate::ui::session::GameParts;
 use bevy::ecs::system::StaticSystemParam;
 use bevy::ecs::{schedule::ScheduleConfigs, system::ScheduleSystem};
 use bevy::prelude::*;
@@ -178,7 +178,7 @@ pub(super) fn bind_map_layers(
 pub(super) fn project_map_layers() -> ScheduleConfigs<ScheduleSystem> {
     (
         sync_strategic_base_terrain.run_if(
-            view_or_game_changed::<(TurnState, MapMgr, Territory, Nations, CivilianUnits)>
+            view_or_game_changed::<(TurnState, MapMgr, Nations, CivilianUnits)>
                 .or_eager(any_match_filter::<Changed<MapSelection>>)
                 .or_eager(any_match_filter::<Added<StrategicBaseTerrainCanvas>>),
         ),
@@ -186,13 +186,13 @@ pub(super) fn project_map_layers() -> ScheduleConfigs<ScheduleSystem> {
             view_or_game_changed::<(
                 TurnState,
                 MapMgr,
-                Territory,
                 Ocean,
                 TechnologyState,
-                Army,
+                MilitaryUnits,
                 CivilianUnits,
-                Fleet,
             )>
+                // The focused fleet decides which zone marker is highlighted.
+                .or_eager(any_match_filter::<Changed<SeaZone>>)
                 .or_eager(any_match_filter::<Changed<MapSelection>>)
                 .or_eager(any_match_filter::<Added<StrategicBaseTerrainCanvas>>),
         ),
@@ -245,7 +245,6 @@ fn sync_strategic_base_terrain(
     mut commands: Commands,
     turn: Res<TurnState>,
     map: Res<MapMgr>,
-    provinces: Provinces,
     nations: Res<Nations>,
     civilian_units: Res<CivilianUnits>,
     camera: Res<StrategicView>,
@@ -266,15 +265,7 @@ fn sync_strategic_base_terrain(
         show_cities: selection.is_some(),
         selected: selection.and_then(|selection| selection.civilian()),
     };
-    view.paint(
-        &art,
-        &mut scratch.0,
-        &turn,
-        &map,
-        &provinces,
-        &nations,
-        &civilian_units,
-    );
+    view.paint(&art, &mut scratch.0, &turn, &map, &nations, &civilian_units);
     if !canvas.shown.replace(&scratch.0) {
         return;
     }
@@ -375,7 +366,6 @@ impl TerrainView {
         picture: &mut IndexedPicture,
         turn: &TurnState,
         map: &MapMgr,
-        provinces: &Provinces,
         nations: &Nations,
         civilian_units: &CivilianUnits,
     ) {
@@ -393,7 +383,6 @@ impl TerrainView {
                 &mut tile,
                 turn,
                 map,
-                provinces,
                 nations,
                 civilian_units,
             );
@@ -408,7 +397,6 @@ impl TerrainView {
         picture: &mut IndexedPicture,
         turn: &TurnState,
         map: &MapMgr,
-        provinces: &Provinces,
         nations: &Nations,
         civilian_units: &CivilianUnits,
     ) {
@@ -418,16 +406,7 @@ impl TerrainView {
             compose_strategic_borders(tile, picture, map);
         }
         compose_strategic_railways(&map[tile], &art.river_masks, picture);
-        compose_strategic_improvements(
-            tile,
-            self.show_cities,
-            art,
-            picture,
-            turn,
-            map,
-            provinces,
-            nations,
-        );
+        compose_strategic_improvements(tile, self.show_cities, art, picture, turn, map, nations);
         overlays::compose_strategic_survey_feedback(
             tile,
             self.selected,
@@ -449,7 +428,6 @@ fn compose_strategic_tile(
     art: &StrategicTerrainArt,
     turn: &TurnState,
     map: &MapMgr,
-    provinces: &Provinces,
     nations: &Nations,
     civilian_units: &CivilianUnits,
 ) -> IndexedPicture {
@@ -459,16 +437,7 @@ fn compose_strategic_tile(
         selected,
         show_cities: true,
     }
-    .paint_tile(
-        tile,
-        art,
-        &mut surface,
-        turn,
-        map,
-        provinces,
-        nations,
-        civilian_units,
-    );
+    .paint_tile(tile, art, &mut surface, turn, map, nations, civilian_units);
     surface
 }
 

@@ -3,7 +3,7 @@
 use crate::map_geometry::civilian_sea_scan_neighbor;
 use crate::military::capitol_province;
 use crate::{
-    Difficulty, GameData, HexDirection, MajorNationId, MapMgr, Nations, ProvincesMut, ResourceKind,
+    Difficulty, GameData, HexDirection, MajorNationId, MapMgr, Nations, ResourceKind,
     ResourceTable, TechnologyState, TerrainKind, TileFlags, TileId, TileOwnerTag, all_resources,
 };
 
@@ -188,19 +188,13 @@ pub(crate) fn keep_home_city(nation: MajorNationId, nations: &mut Nations) {
 
 /// `TSimMgr::NameCapitals` (0x581c00) renames the province at each country's
 /// home tile. The great power's separate FrogCity town keeps its own name.
-pub(crate) fn name_capitals(
-    map: &MapMgr,
-    provinces: &mut ProvincesMut,
-    nations: &Nations,
-    data: &GameData,
-) {
+pub(crate) fn name_capitals(map: &mut MapMgr, nations: &Nations, data: &GameData) {
     let Some((prefix, suffix)) = data.capital_name_affixes.as_deref() else {
         return;
     };
     for (nation, country) in nations.common_states() {
         if let Some(province) = capitol_province(nation, map, nations) {
-            provinces.province_mut(province).name.0 =
-                format!("{prefix}{}{suffix}", country.display_name);
+            map.provinces[province].name = format!("{prefix}{}{suffix}", country.display_name);
         }
     }
 }
@@ -295,18 +289,13 @@ mod tests {
             state.map[TileId::new(home)].province = Some(ProvinceId::new(province));
         }
         for province in ProvinceId::all().take(7) {
-            state.provinces[province].name = "Kept".to_owned();
+            state.map.provinces[province].name = "Kept".to_owned();
         }
         let rng = state.rng;
-        state.access(
-            |map: ResMut<MapMgr>,
-             mut provinces: ProvincesMut,
-             nations: Res<Nations>,
-             data: Res<GameData>| name_capitals(&map, &mut provinces, &nations, &data),
-        );
+        name_capitals(&mut state.map, &state.nations, &state.data);
         let names = ProvinceId::all()
             .take(7)
-            .map(|id| state.provinces[id].name.as_str())
+            .map(|id| state.map.provinces[id].name.as_str())
             .collect::<Vec<_>>();
         assert_eq!(
             names,
@@ -368,7 +357,7 @@ mod tests {
             .run(|world| answer(TurnAnswer::CapitalSite(site), OPTIONS, world))
             .unwrap();
         let province = state.map[tile].province.unwrap();
-        assert_eq!(state.provinces[province].name, "Capital of Testland!");
+        assert_eq!(state.map.provinces[province].name, "Capital of Testland!");
 
         assert!(matches!(
             (stop, state.turn.phase),
@@ -388,7 +377,7 @@ mod tests {
         );
         assert!(state.map[tile].flags.is_city());
         if let Some(province) = state.map[tile].province
-            && let Some(capital) = state.provinces[province].city_tile
+            && let Some(capital) = state.map.provinces[province].city_tile()
             && state.map[capital].flags.has_base_transport()
         {
             assert!(
@@ -421,7 +410,7 @@ mod tests {
             state
                 .military_units
                 .entries()
-                .any(|(_, unit)| unit.nation == MajorNationId::new(6).nation()),
+                .any(|(_, unit)| unit.nation() == MajorNationId::new(6).nation()),
             "SetHomeCityTileAndDisplayName runs InitialMilitia for the confirmed capital"
         );
         assert!(
@@ -467,7 +456,7 @@ mod tests {
             GameData::from_news_story_ids(story_ids).with_capital_name_affixes("", " City");
         let stop = state.run(|world| begin_campaign(OPTIONS, world));
         let province = state.map[home].province.unwrap();
-        assert_eq!(state.provinces[province].name, "Testland City");
+        assert_eq!(state.map.provinces[province].name, "Testland City");
         assert!(matches!(
             (stop, state.turn.phase),
             (
@@ -486,24 +475,22 @@ mod tests {
             state
                 .military_units
                 .entries()
-                .any(|(_, unit)| unit.nation == MajorNationId::new(6).nation()),
+                .any(|(_, unit)| unit.nation() == MajorNationId::new(6).nation()),
             "SetHomeCityTileAndDisplayName runs InitialMilitia for the Easy-path capital"
         );
         state.access(
             |turn: Res<TurnState>,
              map: Res<MapMgr>,
-             provinces: Provinces,
              diplomacy: Res<DiplomacyState>,
              mut nations: ResMut<Nations>,
-             navy: Navy| {
+             patrols: SeaPatrols| {
                 rebuild_nation_resource_yields(
                     MajorNationId::new(6),
                     &turn,
                     &map,
-                    &provinces,
                     &diplomacy,
                     &mut nations,
-                    &navy,
+                    &patrols,
                 )
             },
         );

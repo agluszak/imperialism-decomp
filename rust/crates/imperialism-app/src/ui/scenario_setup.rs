@@ -12,7 +12,7 @@ use bevy::ui::InteractionDisabled;
 #[cfg(test)]
 use bevy::ui_widgets::Activate;
 use bevy::ui_widgets::Button;
-use imperialism_core::{MapMgr, ProvinceRecords, create_scenario_game};
+use imperialism_core::{MapMgr, create_scenario_game};
 use imperialism_formats::{RetailTextStylePreset, ScenarioInfo};
 
 // TTextList draws only complete 16-pixel rows in Startup 1503's list.
@@ -41,7 +41,6 @@ struct ScenarioChoice {
 /// into the game, and the chooser drops the other visited scenarios on exit.
 struct LoadedScenario {
     map: MapMgr,
-    provinces: ProvinceRecords,
     preview: SetupMap,
 }
 
@@ -51,16 +50,12 @@ impl ScenarioChoice {
         if let Some(loaded) = &mut self.loaded {
             loaded.preview.select(nation);
         } else {
-            let (map, provinces) = retail
+            let map = retail
                 .assets()
                 .scenario_map(self.info.scenario)
                 .expect("installed scenario map");
             let preview = SetupMap::new(|tile| map[tile].owner_nation, nation);
-            self.loaded = Some(LoadedScenario {
-                map,
-                provinces,
-                preview,
-            });
+            self.loaded = Some(LoadedScenario { map, preview });
         }
     }
 }
@@ -313,11 +308,7 @@ fn on_start_scenario(
 ) {
     let index = view.selected;
     let choice = &mut view.choices[index];
-    let LoadedScenario {
-        map,
-        provinces,
-        preview,
-    } = choice.loaded.take().expect("selected scenario");
+    let LoadedScenario { map, preview } = choice.loaded.take().expect("selected scenario");
     let nation = preview.nation();
     let difficulty = choice.info.difficulty_by_nation[nation]
         .expect("scenario chooser only permits available nations");
@@ -328,7 +319,6 @@ fn on_start_scenario(
         .expect("installed scenario script");
     let game = create_scenario_game(
         map,
-        provinces,
         scenario,
         &instructions,
         nation,

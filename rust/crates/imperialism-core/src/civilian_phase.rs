@@ -30,12 +30,11 @@ pub fn rebuild_nation_resource_yields(
     nation: MajorNationId,
     turn: &TurnState,
     map: &MapMgr,
-    provinces: &Provinces,
     diplomacy: &DiplomacyState,
     nations: &mut Nations,
-    navy: &Navy,
+    patrols: &SeaPatrols,
 ) {
-    let mut influence = apply_town_transport_links(nation, turn, map, diplomacy, nations, navy)
+    let mut influence = apply_town_transport_links(nation, turn, map, diplomacy, nations, patrols)
         .expect("resource-yield rebuild requires the nation's home town marker");
     // A reachable rail tile can lie outside every town's production radius.
     influence.fill(0);
@@ -61,7 +60,7 @@ pub fn rebuild_nation_resource_yields(
             continue;
         }
 
-        collect_land_resources(tile_id, &mut current, map, provinces);
+        collect_land_resources(tile_id, &mut current, map);
         if tile.river().is_some() && level == 2 {
             current[ResourceKind::Fish] = current[ResourceKind::Fish].wrapping_add(1);
         }
@@ -93,9 +92,9 @@ pub(crate) fn resource_connection_map(
     map: &MapMgr,
     diplomacy: &DiplomacyState,
     nations: &Nations,
-    navy: &Navy,
+    patrols: &SeaPatrols,
 ) -> Option<Vec<u8>> {
-    let network = transport_network(nation, turn, map, diplomacy, nations, navy)?;
+    let network = transport_network(nation, turn, map, diplomacy, nations, patrols)?;
     let mut coverage = vec![0; STRATEGIC_TILE_COUNT];
     fill_resource_coverage(
         nation,
@@ -136,7 +135,6 @@ pub(crate) fn collect_land_resources(
     tile_id: TileId,
     current: &mut ResourceTable<i16>,
     map: &MapMgr,
-    provinces: &Provinces,
 ) {
     let tile = &map[tile_id];
     for resource in tile.edge_resources.into_iter().flatten() {
@@ -145,11 +143,11 @@ pub(crate) fn collect_land_resources(
     }
 
     if let Some(province) = tile.province
-        && provinces.province(province).city_tile == Some(tile_id)
+        && map.provinces[province].city_tile() == Some(tile_id)
     {
         for resource in ResourceKind::CITY_PRODUCTION {
             current[resource] = current[resource]
-                .wrapping_add(provinces.province(province).resource_development_by_type[resource]);
+                .wrapping_add(map.provinces[province].resource_development_by_type()[resource]);
         }
     }
 }
@@ -170,9 +168,9 @@ pub(crate) fn apply_town_transport_links(
     map: &MapMgr,
     diplomacy: &DiplomacyState,
     nations: &mut Nations,
-    navy: &Navy,
+    patrols: &SeaPatrols,
 ) -> Option<Vec<u8>> {
-    let network = transport_network(nation, turn, map, diplomacy, nations, navy)?;
+    let network = transport_network(nation, turn, map, diplomacy, nations, patrols)?;
     for (&tile, town) in &mut nations.major_mut(nation).towns {
         town.transport_linked = network.links(tile, town);
     }
@@ -186,7 +184,7 @@ fn transport_network(
     map: &MapMgr,
     diplomacy: &DiplomacyState,
     nations: &Nations,
-    navy: &Navy,
+    patrols: &SeaPatrols,
 ) -> Option<TransportNetwork> {
     let major = nations.major(nation);
     let home_tile = major.common.home_tile?;
@@ -196,7 +194,9 @@ fn transport_network(
         .iter()
         .filter_map(|(&tile, town)| {
             (town.enabled != 0
-                && has_reachable_sea_outside_beginning_turn_mask(tile, turn, map, diplomacy, navy))
+                && has_reachable_sea_outside_beginning_turn_mask(
+                    tile, turn, map, diplomacy, patrols,
+                ))
             .then_some(tile)
         })
         .collect();
@@ -267,7 +267,7 @@ pub(crate) fn has_reachable_sea_outside_beginning_turn_mask(
     turn: &TurnState,
     map: &MapMgr,
     diplomacy: &DiplomacyState,
-    navy: &Navy,
+    patrols: &SeaPatrols,
 ) -> bool {
     let origin_nation = map[tile]
         .owner_nation
@@ -282,7 +282,7 @@ pub(crate) fn has_reachable_sea_outside_beginning_turn_mask(
                 turn,
                 map,
                 diplomacy,
-                navy,
+                patrols,
             );
         }
     }
@@ -292,7 +292,7 @@ pub(crate) fn has_reachable_sea_outside_beginning_turn_mask(
     let sea_tile = map
         .trace_terrain_flow_to_nearest_sea_tile(tile)
         .expect("a boundary-safe retail terrain flow must terminate at sea");
-    sea_zone_allows_port_access(sea_tile, origin_nation, turn, map, diplomacy, navy)
+    sea_zone_allows_port_access(sea_tile, origin_nation, turn, map, diplomacy, patrols)
 }
 
 /// `TZone::HasDiplomaticallyRelatedNationInActiveType3Or4OrderMask`.
@@ -302,32 +302,13 @@ fn sea_zone_allows_port_access(
     turn_state: &TurnState,
     map: &MapMgr,
     diplomacy: &DiplomacyState,
-    navy: &Navy,
+    patrols: &SeaPatrols,
 ) -> bool {
     let zone = map[sea_tile]
         .owner_nation
         .and_then(TileOwnerTag::ocean_zone)
         .expect("reachable sea tile must name a base ocean zone");
-    let mut active_nations = 0_u32;
-    for (ship_id, ship) in navy.ships() {
-        if ship.location != zone {
-            continue;
-        }
-        let Some(task_force) = navy.task_force_of_ship(ship_id) else {
-            continue;
-        };
-        let Some(task_force) = navy.find_task_force(task_force) else {
-            continue;
-        };
-        if !task_force.defeated
-            && matches!(
-                task_force.order,
-                TaskForceOrder::Patrol | TaskForceOrder::Transit
-            )
-        {
-            active_nations |= 1_u32 << ship.nation.get();
-        }
-    }
+    let active_nations = patrols.nations_in(zone);
 
     let origin_bit = 1_u32 << origin_nation.get();
     if active_nations & origin_bit != 0 {
@@ -397,18 +378,16 @@ mod tests {
         state.access(
             |turn: Res<TurnState>,
              map: Res<MapMgr>,
-             provinces: Provinces,
              diplomacy: Res<DiplomacyState>,
              mut nations: ResMut<Nations>,
-             navy: Navy| {
+             patrols: SeaPatrols| {
                 rebuild_nation_resource_yields(
                     nation,
                     &turn,
                     &map,
-                    &provinces,
                     &diplomacy,
                     &mut nations,
-                    &navy,
+                    &patrols,
                 )
             },
         );
@@ -455,18 +434,16 @@ mod tests {
         game.access(
             |turn: Res<TurnState>,
              map: Res<MapMgr>,
-             provinces: Provinces,
              diplomacy: Res<DiplomacyState>,
              mut nations: ResMut<Nations>,
-             navy: Navy| {
+             patrols: SeaPatrols| {
                 rebuild_nation_resource_yields(
                     nation,
                     &turn,
                     &map,
-                    &provinces,
                     &diplomacy,
                     &mut nations,
-                    &navy,
+                    &patrols,
                 )
             },
         );
@@ -486,8 +463,8 @@ mod tests {
                  map: Res<MapMgr>,
                  diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
-                 navy: Navy| {
-                    resource_connection_map(nation, &turn, &map, &diplomacy, &nations, &navy)
+                 patrols: SeaPatrols| {
+                    resource_connection_map(nation, &turn, &map, &diplomacy, &nations, &patrols)
                 },
             )
             .unwrap();
@@ -498,18 +475,16 @@ mod tests {
         game.access(
             |turn: Res<TurnState>,
              map: Res<MapMgr>,
-             provinces: Provinces,
              diplomacy: Res<DiplomacyState>,
              mut nations: ResMut<Nations>,
-             navy: Navy| {
+             patrols: SeaPatrols| {
                 rebuild_nation_resource_yields(
                     nation,
                     &turn,
                     &map,
-                    &provinces,
                     &diplomacy,
                     &mut nations,
-                    &navy,
+                    &patrols,
                 )
             },
         );
@@ -554,14 +529,14 @@ mod tests {
                      map: Res<MapMgr>,
                      diplomacy: Res<DiplomacyState>,
                      mut nations: ResMut<Nations>,
-                     navy: Navy| {
+                     patrols: SeaPatrols| {
                         apply_town_transport_links(
                             nation,
                             &turn,
                             &map,
                             &diplomacy,
                             &mut nations,
-                            &navy,
+                            &patrols,
                         )
                     },
                 )
@@ -623,23 +598,38 @@ mod tests {
             .unwrap();
 
         assert!(!state.read(
-            |turn: Res<TurnState>, map: Res<MapMgr>, diplomacy: Res<DiplomacyState>, navy: Navy| {
-                has_reachable_sea_outside_beginning_turn_mask(home, &turn, &map, &diplomacy, &navy)
+            |turn: Res<TurnState>,
+             map: Res<MapMgr>,
+             diplomacy: Res<DiplomacyState>,
+             patrols: SeaPatrols| {
+                has_reachable_sea_outside_beginning_turn_mask(
+                    home, &turn, &map, &diplomacy, &patrols,
+                )
             }
         ));
 
         state.diplomacy.relationship_turns[hostile][origin] = Some(10);
         assert!(state.read(
-            |turn: Res<TurnState>, map: Res<MapMgr>, diplomacy: Res<DiplomacyState>, navy: Navy| {
-                has_reachable_sea_outside_beginning_turn_mask(home, &turn, &map, &diplomacy, &navy)
+            |turn: Res<TurnState>,
+             map: Res<MapMgr>,
+             diplomacy: Res<DiplomacyState>,
+             patrols: SeaPatrols| {
+                has_reachable_sea_outside_beginning_turn_mask(
+                    home, &turn, &map, &diplomacy, &patrols,
+                )
             }
         ));
 
         state.diplomacy.relationship_turns[hostile][origin] = Some(9);
         state.navy[TaskForceId::new(0)].defeated = true;
         assert!(state.read(
-            |turn: Res<TurnState>, map: Res<MapMgr>, diplomacy: Res<DiplomacyState>, navy: Navy| {
-                has_reachable_sea_outside_beginning_turn_mask(home, &turn, &map, &diplomacy, &navy)
+            |turn: Res<TurnState>,
+             map: Res<MapMgr>,
+             diplomacy: Res<DiplomacyState>,
+             patrols: SeaPatrols| {
+                has_reachable_sea_outside_beginning_turn_mask(
+                    home, &turn, &map, &diplomacy, &patrols,
+                )
             }
         ));
     }

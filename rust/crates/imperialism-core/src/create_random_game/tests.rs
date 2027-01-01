@@ -1,5 +1,4 @@
 use super::*;
-
 use crate::test_support::normal_start;
 
 #[test]
@@ -12,19 +11,11 @@ fn ocean_fallback_uses_language_pack_grammar_only_for_generated_names() {
         ..Zone::default()
     })];
     let tag = b"Planet";
-    generate_zone_display_names(
-        &mut zones,
-        &game.map,
-        &game.provinces,
-        tag,
-        1,
-        false,
-        &names,
-    );
+    generate_zone_display_names(&mut zones, &game.map, tag, 1, false, &names);
     let mut rng = RetailLcg::from_state(hash_retail_scenario_tag(tag) as u32);
     let expected = generate_ethnic_name(&mut rng, names.name_nation);
     assert_eq!(zones[0].zone().display_name, format!("S0 {expected}"));
-    generate_zone_display_names(&mut zones, &game.map, &game.provinces, tag, 1, true, &names);
+    generate_zone_display_names(&mut zones, &game.map, tag, 1, true, &names);
     assert!(zones[0].zone().display_name.starts_with("S0 Ocean"));
 }
 
@@ -212,13 +203,12 @@ fn fallback_capital_stamps_the_province_anchor_state() {
     let tile = TileId::new(0);
     let province = ProvinceId::new(0);
     let mut world = crate::test_support::game_state().map;
-    let mut provinces = ProvinceRecords::default();
     world[tile].gate = 1;
     world[tile].province = Some(province);
-    provinces[province].linked_tiles.push(tile);
-    assign_province_fallback_capitals(&mut world, &mut provinces, &mut RetailLcg::from_state(1));
+    world.provinces[province].linked_tiles.push(tile);
+    assign_province_fallback_capitals(&mut world, &mut RetailLcg::from_state(1));
 
-    assert_eq!(provinces[province].city_tile, Some(tile));
+    assert_eq!(world.provinces[province].city_tile(), Some(tile));
     assert_eq!(world[tile].flags, TileFlags::PROVINCE_ANCHOR_STATE);
 }
 
@@ -229,22 +219,21 @@ fn reanchoring_resets_the_old_tile_and_only_clears_sibling_city_markers() {
     let new_tile = TileId::new(1);
     let sibling = TileId::new(2);
     let mut world = crate::test_support::game_state().map;
-    let mut provinces = ProvinceRecords::default();
     for tile in [old_tile, new_tile, sibling] {
         world[tile].gate = 1;
         world[tile].province = Some(province);
-        provinces[province].linked_tiles.push(tile);
+        world.provinces[province].linked_tiles.push(tile);
     }
     world[old_tile].flags = TileFlags::PLACED_CITY_STATE;
     let sibling_flags = TileFlags::PLACED_CITY_STATE | TileFlags::PROVINCE_CAPITAL_FORTIFICATION;
     world[sibling].flags = sibling_flags;
-    provinces[province].city_tile = Some(old_tile);
+    world.provinces[province].replace_city_tile(old_tile);
 
-    set_region_tile_subtype_and_refresh_neighbor_flags(&mut world, &mut provinces, new_tile);
+    set_region_tile_subtype_and_refresh_neighbor_flags(&mut world, new_tile);
 
     assert_eq!(world[old_tile].flags, TileFlags::empty());
     assert_eq!(world[new_tile].flags, TileFlags::PROVINCE_ANCHOR_STATE);
-    assert_eq!(provinces[province].city_tile, Some(new_tile));
+    assert_eq!(world.provinces[province].city_tile(), Some(new_tile));
     let mut expected_sibling_flags = sibling_flags;
     expected_sibling_flags.clear_city_marker();
     assert_eq!(world[sibling].flags, expected_sibling_flags);
@@ -259,13 +248,13 @@ fn minor_home_garrison_preserves_the_base_state_and_marks_the_capital() {
     state.turn.difficulty = Difficulty::Normal;
     state.map[tile].gate = 1;
     state.map[tile].province = Some(province);
-    state.provinces[province].linked_tiles.push(tile);
+    state.map.provinces[province].linked_tiles.push(tile);
     state
         .nations
         .minors
         .insert(minor, minor_nation(minor, String::new(), vec![province]));
 
-    reset_tile_to_base_transport_flag(&mut state.map, &mut state.provinces, tile);
+    reset_tile_to_base_transport_flag(&mut state.map, tile);
     assert_eq!(state.map[tile].flags, TileFlags::MINOR_HOME_STATE);
     state.nations.minors[&minor].common.home_tile = Some(tile);
     state.map.scenario_tag = "+".to_owned(); // Bonus Regulars apply to majors only.
@@ -276,19 +265,19 @@ fn minor_home_garrison_preserves_the_base_state_and_marks_the_capital() {
     assert_eq!(
         units
             .values()
-            .map(|unit| unit.unit_type)
+            .map(MilitaryUnitState::unit_type)
             .collect::<Vec<_>>(),
         [
             Regulars, Regulars, Artillery, Minutemen, Minutemen, Minutemen, Regulars, Regulars
         ]
     );
     let last = units.last().unwrap().1;
-    assert_eq!(last.name, "4th Regulars");
-    assert_eq!(last.roster_id, 8);
+    assert_eq!(last.name(), "4th Regulars");
+    assert_eq!(last.roster_id(), 8);
     let common = &state.nations.minors[&minor].common;
     assert_eq!(common.unit_name_counter, 1);
     assert_eq!(common.unit_name_ordinal_by_type[Regulars], 1);
-    assert_eq!(state.provinces[province].fort_level, FortLevel::One);
+    assert_eq!(state.map.provinces[province].fort_level(), FortLevel::One);
     assert_eq!(
         state.map[tile].flags,
         TileFlags::MINOR_HOME_STATE | TileFlags::PROVINCE_CAPITAL_FORTIFICATION
@@ -326,7 +315,7 @@ fn normal_random_start_reaches_capital_selection() {
         state
             .military_units
             .values()
-            .all(|unit| unit.nation.get() >= MinorNationId::FIRST),
+            .all(|unit| unit.nation().get() >= MinorNationId::FIRST),
         "pre-capital military units are minor-owned only"
     );
     assert!(

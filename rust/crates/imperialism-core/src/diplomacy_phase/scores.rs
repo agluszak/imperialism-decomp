@@ -10,7 +10,7 @@ pub(super) fn passes_alliance_strength(
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy_state: &Navy,
+    navy_state: &FightingShips,
 ) -> bool {
     if has_alliance_guard(target, nation.nation(), diplomacy) {
         return false;
@@ -53,14 +53,14 @@ pub(super) fn passes_alliance_strength(
 pub(crate) fn peace_threat(
     nation: MajorNationId,
     target: MajorNationId,
-    provinces: &Provinces,
+    map: &MapMgr,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> f32 {
-    let land = are_nations_border_linked(nation.nation(), target.nation(), provinces, nations);
+    let land = are_nations_border_linked(nation.nation(), target.nation(), map, nations);
     let force = |major| {
         if land {
             military_power(major, nations, military_units)
@@ -86,14 +86,14 @@ pub(super) fn deserves_to_be_enemy(
     nation: MajorNationId,
     target: MajorNationId,
     turn: &TurnState,
-    provinces: &Provinces,
+    map: &MapMgr,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> bool {
-    if !are_nations_border_linked(nation.nation(), target.nation(), provinces, nations) {
+    if !are_nations_border_linked(nation.nation(), target.nation(), map, nations) {
         if enemy_navy_threshold(turn.difficulty) >= navy_arms(nation.nation(), navy) {
             return false;
         }
@@ -155,7 +155,7 @@ pub(super) fn allied_forces(
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy_state: &Navy,
+    navy_state: &FightingShips,
 ) -> (f32, f32) {
     let mut army = 0.0;
     let mut navy = 0.0;
@@ -176,7 +176,7 @@ pub(super) fn allied_army(
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> f32 {
     allied_forces(nation, technology, diplomacy, nations, military_units, navy).0
 }
@@ -187,7 +187,7 @@ pub(super) fn allied_navy(
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> f32 {
     allied_forces(nation, technology, diplomacy, nations, military_units, navy).1
 }
@@ -209,7 +209,7 @@ pub(super) fn army_ratio(
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> f32 {
     ratio(
         military_power(nation, nations, military_units),
@@ -225,7 +225,7 @@ pub(super) fn navy_ratio(
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> f32 {
     ratio(
         naval_force(nation, technology, nations, military_units, navy),
@@ -259,7 +259,7 @@ pub(super) fn army_standing_ratio(
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> f32 {
     standing_ratio(
         nation,
@@ -280,7 +280,7 @@ pub(super) fn navy_standing_ratio(
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> f32 {
     standing_ratio(
         nation,
@@ -296,13 +296,13 @@ pub(super) fn navy_standing_ratio(
 pub(super) fn target_force(
     target: MajorNationId,
     linked: NationId,
-    provinces: &Provinces,
+    map: &MapMgr,
     technology: &TechnologyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> f32 {
-    if are_nations_border_linked(target.nation(), linked, provinces, nations) {
+    if are_nations_border_linked(target.nation(), linked, map, nations) {
         military_power(target, nations, military_units)
     } else {
         naval_force(target, technology, nations, military_units, navy)
@@ -313,12 +313,12 @@ pub(crate) fn army_ratio_with_secondary(
     nation: MajorNationId,
     target: NationId,
     secondary: NationId,
-    provinces: &Provinces,
+    map: &MapMgr,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> f32 {
     let force = military_power(nation, nations, military_units)
         + army_unit_power(secondary, military_units) as f32;
@@ -330,7 +330,7 @@ pub(crate) fn army_ratio_with_secondary(
         target_force(
             target,
             secondary,
-            provinces,
+            map,
             technology,
             nations,
             military_units,
@@ -344,12 +344,12 @@ pub(crate) fn navy_ratio_with_secondary(
     nation: MajorNationId,
     target: NationId,
     secondary: NationId,
-    provinces: &Provinces,
+    map: &MapMgr,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> f32 {
     let force = naval_force(nation, technology, nations, military_units, navy)
         + army_unit_power(secondary, military_units) as f32;
@@ -361,7 +361,7 @@ pub(crate) fn navy_ratio_with_secondary(
         target_force(
             target,
             secondary,
-            provinces,
+            map,
             technology,
             nations,
             military_units,
@@ -377,12 +377,12 @@ pub(super) fn standing_pair(
     partner: NationId,
     self_score: f32,
     ally: f32,
-    provinces: &Provinces,
+    map: &MapMgr,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> f32 {
     let Some(target_major) = MajorNationId::from_nation(target) else {
         return self_score;
@@ -393,7 +393,7 @@ pub(super) fn standing_pair(
         + target_force(
             target_major,
             partner,
-            provinces,
+            map,
             technology,
             nations,
             military_units,
@@ -411,12 +411,12 @@ pub(super) fn army_standing_pair(
     nation: MajorNationId,
     target: NationId,
     partner: NationId,
-    provinces: &Provinces,
+    map: &MapMgr,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> f32 {
     standing_pair(
         nation,
@@ -424,7 +424,7 @@ pub(super) fn army_standing_pair(
         partner,
         military_power(nation, nations, military_units),
         allied_army_of(target, technology, diplomacy, nations, military_units, navy),
-        provinces,
+        map,
         technology,
         diplomacy,
         nations,
@@ -437,12 +437,12 @@ pub(super) fn navy_standing_pair(
     nation: MajorNationId,
     target: NationId,
     partner: NationId,
-    provinces: &Provinces,
+    map: &MapMgr,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> f32 {
     standing_pair(
         nation,
@@ -450,7 +450,7 @@ pub(super) fn navy_standing_pair(
         partner,
         naval_force(nation, technology, nations, military_units, navy),
         allied_navy_of(target, technology, diplomacy, nations, military_units, navy),
-        provinces,
+        map,
         technology,
         diplomacy,
         nations,
@@ -465,7 +465,7 @@ pub(super) fn allied_army_of(
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> f32 {
     MajorNationId::from_nation(nation).map_or(0.0, |major| {
         allied_army(major, technology, diplomacy, nations, military_units, navy)
@@ -478,7 +478,7 @@ pub(super) fn allied_navy_of(
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> f32 {
     MajorNationId::from_nation(nation).map_or(0.0, |major| {
         allied_navy(major, technology, diplomacy, nations, military_units, navy)
@@ -522,7 +522,7 @@ pub(super) fn army_pair_ratio(
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> f32 {
     let (opponent, partner) = pair_nations(a, b, swap);
     pair_ratio(
@@ -550,7 +550,7 @@ pub(super) fn navy_pair_ratio(
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> f32 {
     let (opponent, partner) = pair_nations(a, b, swap);
     pair_ratio(
@@ -578,7 +578,7 @@ pub(super) fn army_pair_standing(
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> f32 {
     pair_standing(
         nation,
@@ -603,7 +603,7 @@ pub(super) fn navy_pair_standing(
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> f32 {
     pair_standing(
         nation,
@@ -629,7 +629,7 @@ pub(super) fn pair_standing(
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy_state: &Navy,
+    navy_state: &FightingShips,
 ) -> f32 {
     let (opponent, partner) = pair_nations(a, b, swap);
     let self_score = if navy {

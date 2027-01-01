@@ -9,7 +9,7 @@ use crate::ui::game_shell::{bind_game_status_display, bind_management_control, b
 use crate::ui::hover_help::HoverHelpText;
 use crate::ui::input::{ScreenAction, bind_screen_action, screen_accepts_input};
 use crate::ui::linger::spawn_text_notice;
-use crate::ui::session::{Army, Fleet, Territory, TurnResponse, game_or_view_changed};
+use crate::ui::session::{TurnResponse, game_or_view_changed};
 use crate::ui::strategic_map::map_interaction::show_next_cycle;
 use crate::ui::widgets::RetailPictureSwap;
 use crate::ui::{RetailUiAssets, generated};
@@ -19,8 +19,8 @@ use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Activate;
 use bevy::window::PrimaryWindow;
 use imperialism_core::{
-    CivilianUnits, DiplomacyState, ManagementScreen, MapMgr, Nations, Ocean, TechnologyState,
-    TurnAnswer, TurnState,
+    CivilianUnits, DiplomacyState, FleetMembers, JoinsOrder, ManagementScreen, MapMgr,
+    MilitaryUnits, Nations, NavalAggression, Ocean, TechnologyState, TurnAnswer, TurnState,
 };
 use imperialism_formats::PictureId;
 
@@ -59,15 +59,18 @@ impl Plugin for StrategicMapPlugin {
                             (
                                 TurnState,
                                 MapMgr,
-                                Territory,
                                 TechnologyState,
                                 DiplomacyState,
                                 Nations,
-                                Army,
+                                MilitaryUnits,
                                 CivilianUnits,
-                                Fleet,
                             ),
-                            Changed<MapSelection>,
+                            Or<(
+                                Changed<MapSelection>,
+                                Changed<FleetMembers>,
+                                Changed<JoinsOrder>,
+                                Changed<NavalAggression>,
+                            )>,
                         >,
                     ),
                 ),
@@ -86,10 +89,9 @@ impl Plugin for StrategicMapPlugin {
                             view_or_game_changed::<(
                                 TurnState,
                                 MapMgr,
-                                Territory,
                                 Ocean,
                                 TechnologyState,
-                                Army,
+                                MilitaryUnits,
                                 CivilianUnits,
                             )>
                                 .or_eager(any_match_filter::<Changed<super::MapHover>>),
@@ -300,30 +302,30 @@ mod tests {
         let nation = parts.turn.active_nation;
         let province = ProvinceId::all()
             .find(|&id| {
-                let city = &parts.provinces[id];
-                city.owner == Some(nation) && city.city_tile.is_some()
+                let city = &parts.map.provinces[id];
+                city.owner() == Some(nation) && city.city_tile().is_some()
             })
             .unwrap();
         let id = MilitaryUnitId::from_serialized(parts.unit_ids.current() + 1);
         parts.military_units.insert(
             id,
-            MilitaryUnitRecord {
+            MilitaryUnitState::new(
                 nation,
-                unit_type: MilitaryUnitKind::Regulars,
-                stationed_province: Some(province),
-                order: MilitaryOrder::at(MilitaryOrderCode::Latr, Some(province)),
-                owner_nation: nation,
-                roster_id: 0,
-                registered: true,
-                name: String::new(),
-                strength: 400,
-                era: MilitaryEra::First,
-                experience: 0,
-                battle_flags: 0,
-            },
+                MilitaryUnitKind::Regulars,
+                Some(province),
+                MilitaryOrder::at(MilitaryOrderCode::Latr, Some(province)),
+                nation,
+                0,
+                true,
+                String::new(),
+                400,
+                MilitaryEra::First,
+                0,
+                0,
+            ),
         );
         let game = parts.with_loaded_stacks();
-        let city = game.provinces[province].city_tile.unwrap();
+        let city = game.map.provinces[province].city_tile().unwrap();
         let origin = game.map.viewport_origin_centered_on(city);
         let mut world = World::new();
         insert_game_session_world(&mut world, game);
@@ -337,20 +339,13 @@ mod tests {
         );
         assert_eq!(map.detailed_origin(&game.map), origin);
         assert_eq!(
-            {
-                let arg0 = game.turn.active_nation;
-                game.read(
-                    |provinces: Provinces, nations: Res<Nations>, military_units: MilitaryUnits| {
-                        find_next_selectable_army_province(
-                            arg0,
-                            None,
-                            &provinces,
-                            &nations,
-                            &military_units,
-                        )
-                    },
-                )
-            },
+            find_next_selectable_army_province(
+                game.turn.active_nation,
+                None,
+                &game.map,
+                &game.nations,
+                &game.military_units
+            ),
             Some(province)
         );
     }

@@ -14,7 +14,7 @@ use bevy::input_focus::FocusedInput;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use imperialism_core::{
-    CivilianUnits, MapMgr, Nations, Navy, NavyRosterKind, Ocean, Provinces, TileId, TurnState,
+    CivilianUnits, MapMgr, Nations, NavyRosterKind, Ocean, SeaZone, TaskForceId, TileId, TurnState,
     representative_tile_for_nation,
 };
 
@@ -79,11 +79,10 @@ fn apply_shortcut(
     mut commands: Commands,
     turn: Res<TurnState>,
     map_state: Res<MapMgr>,
-    provinces: Provinces,
     ocean: Res<Ocean>,
     nations: Res<Nations>,
     civilian_units: Res<CivilianUnits>,
-    navy: Navy,
+    zones: Query<&SeaZone, With<TaskForceId>>,
     mut map: MapInteraction,
 ) {
     match *shortcut {
@@ -106,18 +105,12 @@ fn apply_shortcut(
             );
         }
         MapShortcut::CenterTile(tile) => map.center_on(tile, &map_state),
-        MapShortcut::CenterSelection => map.center_selection(
-            &turn,
-            &map_state,
-            &provinces,
-            &ocean,
-            &nations,
-            &civilian_units,
-            &navy,
-        ),
+        MapShortcut::CenterSelection => {
+            map.center_selection(&turn, &map_state, &ocean, &nations, &civilian_units, &zones)
+        }
         MapShortcut::CenterHome => {
             if let Some(tile) =
-                representative_tile_for_nation(turn.active_nation, &map_state, &provinces, &nations)
+                representative_tile_for_nation(turn.active_nation, &map_state, &nations)
             {
                 map.center_on(tile, &map_state);
             }

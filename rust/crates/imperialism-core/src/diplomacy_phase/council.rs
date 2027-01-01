@@ -52,7 +52,7 @@ pub fn newspaper_military_power(
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> i32 {
     council_comparative_power(diplomacy, nations, military_units, navy)[nation].military
 }
@@ -63,7 +63,7 @@ pub fn newspaper_commodity_power(
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> i32 {
     council_comparative_power(diplomacy, nations, military_units, navy)[nation].commodity
 }
@@ -71,7 +71,7 @@ pub fn newspaper_commodity_power(
 /// Votes for the chairman and counterpart in `TCouncilView::DisplayStats`:
 /// candidates' provinces, their colonies, other powers, then other minors.
 pub fn council_vote_counts(
-    provinces: &Provinces,
+    map: &MapMgr,
     diplomacy: &DiplomacyState,
     nations: &Nations,
 ) -> [[i16; 4]; 2] {
@@ -85,7 +85,7 @@ pub fn council_vote_counts(
         let Some(vote) = diplomacy.influence_sides[province] else {
             continue;
         };
-        let category = match provinces.province(province).owner {
+        let category = match map.provinces[province].owner() {
             Some(owner) if candidates.contains(&owner) => 0,
             Some(owner) if owner.get() >= MinorNationId::FIRST => match status_of(owner, nations) {
                 CountryStatus::ColonyOf(master) if candidates.contains(&master) => 1,
@@ -102,17 +102,16 @@ pub fn council_vote_counts(
 pub(crate) fn rebuild_council_ballot(
     kind: CouncilKind,
     map: &MapMgr,
-    provinces: &Provinces,
     rng: &mut RngState,
     diplomacy: &mut DiplomacyState,
     nations: &mut Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) {
     let force_full_clear = kind == CouncilKind::Final;
     if diplomacy.influence_thresholds.as_array()[0] == 0 {
         for province in ProvinceId::all() {
-            let Some(former) = provinces.province(province).former_owner else {
+            let Some(former) = map.provinces[province].former_owner() else {
                 continue;
             };
             let mut threshold = if MajorNationId::from_nation(former).is_some() {
@@ -192,7 +191,7 @@ pub(crate) fn rebuild_council_ballot(
     let mut vote_residual: ProvinceTable<Option<i16>> = ProvinceTable::default();
     let mut max_residual = 0;
     for province in ProvinceId::all() {
-        let Some(owner) = provinces.province(province).owner else {
+        let Some(owner) = map.provinces[province].owner() else {
             continue;
         };
         owned += 1;
@@ -210,9 +209,8 @@ pub(crate) fn rebuild_council_ballot(
             // Only provinces originally held by minors use diplomatic
             // influence and the linked-tile bonuses. A missing former
             // owner compares below the first minor in the signed field.
-            let former_minor = provinces
-                .province(province)
-                .former_owner
+            let former_minor = map.provinces[province]
+                .former_owner()
                 .is_some_and(|former| former.get() >= MinorNationId::FIRST);
             let (mut chairman_score, mut counterpart_score) = if !former_minor {
                 (
@@ -223,7 +221,7 @@ pub(crate) fn rebuild_council_ballot(
                 (chairman_side[owner], counterpart_side[owner])
             };
             if former_minor && owner.get() >= MinorNationId::FIRST {
-                for &tile in provinces.province(province).linked_tiles {
+                for &tile in &map.provinces[province].linked_tiles {
                     if map[tile].secondary_owner_nation == Some(chairman) {
                         chairman_score += 2;
                     } else if map[tile].secondary_owner_nation == Some(counterpart) {
@@ -294,7 +292,7 @@ fn council_comparative_power(
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> MajorNationTable<CouncilPower> {
     let mut rows: MajorNationTable<CouncilPower> = MajorNationTable::default();
     let mut territory: MajorNationTable<i32> = MajorNationTable::default();
@@ -305,18 +303,17 @@ fn council_comparative_power(
             continue;
         }
         rows[nation].military = military_units
-            .iter()
+            .values()
             .filter(|unit| unit.nation == nation.nation() && !unit.unit_type.is_militia_category())
             .map(|unit| {
                 ARMY_POWER_WEIGHT[unit.unit_type] * (i32::from(unit.experience) / 100 + 10) / 10
             })
             .sum::<i32>()
             + navy
-                .ships()
-                .map(|(_, ship)| ship)
-                .filter(|ship| ship.nation == nation.nation())
-                .map(|ship| {
-                    NAVY_POWER_WEIGHT[ship.ship_type] * (i32::from(ship.experience) / 100 + 10) / 10
+                .iter()
+                .filter(|(owner, ..)| owner.0 == nation.nation())
+                .map(|(_, _, &ship_type, _, experience)| {
+                    NAVY_POWER_WEIGHT[ship_type] * (i32::from(experience.0) / 100 + 10) / 10
                 })
                 .sum::<i32>()
             + 500;
@@ -367,16 +364,14 @@ mod tests {
         let mut empty = state.clone();
         empty.access(
             |map: Res<MapMgr>,
-             provinces: Provinces,
              mut rng: ResMut<RngState>,
              mut diplomacy: ResMut<DiplomacyState>,
              mut nations: ResMut<Nations>,
-             military_units: MilitaryUnits,
-             navy: Navy| {
+             military_units: Res<MilitaryUnits>,
+             navy: FightingShips| {
                 rebuild_council_ballot(
                     CouncilKind::Regular,
                     &map,
-                    &provinces,
                     &mut rng,
                     &mut diplomacy,
                     &mut nations,
@@ -388,20 +383,18 @@ mod tests {
 
         // A high threshold leaves only the nominees' own provinces voting.
         for (index, nation) in MajorNationId::all().enumerate() {
-            state.provinces[ProvinceId::new(index as u16)].owner = Some(nation.nation());
+            state.map.provinces[ProvinceId::new(index as u16)].set_owner(Some(nation.nation()));
         }
         state.access(
             |map: Res<MapMgr>,
-             provinces: Provinces,
              mut rng: ResMut<RngState>,
              mut diplomacy: ResMut<DiplomacyState>,
              mut nations: ResMut<Nations>,
-             military_units: MilitaryUnits,
-             navy: Navy| {
+             military_units: Res<MilitaryUnits>,
+             navy: FightingShips| {
                 rebuild_council_ballot(
                     CouncilKind::Regular,
                     &map,
-                    &provinces,
                     &mut rng,
                     &mut diplomacy,
                     &mut nations,

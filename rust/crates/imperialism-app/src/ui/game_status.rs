@@ -13,8 +13,8 @@ use bevy::ui::InteractionDisabled;
 #[cfg(test)]
 use bevy::ui_widgets::Activate;
 use imperialism_core::{
-    DiplomacyState, MajorNationTable, MilitaryUnits, Nations, Navy, StatusMetric, TurnState,
-    status_chart,
+    DiplomacyState, FightingShips, MajorNationTable, MilitaryUnits, Nations, StatusMetric,
+    TurnState, status_chart,
 };
 use imperialism_formats::{PictureId, RetailTextStylePreset, SoundId};
 
@@ -51,8 +51,8 @@ fn bind(
     mut assets: RetailUiAssets,
     diplomacy: Res<DiplomacyState>,
     nations: Res<Nations>,
-    military_units: MilitaryUnits,
-    navy: Navy,
+    military_units: Res<MilitaryUnits>,
+    navy: FightingShips,
     mut images: Query<&mut ImageNode>,
 ) {
     let (root, scene) = *scene;
@@ -131,7 +131,7 @@ fn spawn_rows(
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
-    navy: &Navy,
+    navy: &FightingShips,
 ) -> MajorNationTable<Option<StatusRow>> {
     let mut rows = MajorNationTable::default();
     let (font, layout, height, _) = assets.text_style(RetailTextStylePreset::built(12, 0));
@@ -213,8 +213,8 @@ fn select_tab(
     mut nodes: Query<&mut Node>,
     diplomacy: Res<DiplomacyState>,
     nations: Res<Nations>,
-    military_units: MilitaryUnits,
-    navy: Navy,
+    military_units: Res<MilitaryUnits>,
+    navy: FightingShips,
     mut audio: RetailAudioAssets,
     mut commands: Commands,
 ) {
@@ -308,8 +308,8 @@ mod tests {
             let ranked = game.read(
                 |diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
-                 military_units: MilitaryUnits,
-                 navy: Navy| {
+                 military_units: Res<MilitaryUnits>,
+                 navy: FightingShips| {
                     status_chart(metric, &diplomacy, &nations, &military_units, &navy)
                 },
             );

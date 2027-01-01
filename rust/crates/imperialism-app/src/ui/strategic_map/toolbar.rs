@@ -11,8 +11,8 @@ use crate::ui::widgets::{NumberedArrowParts, PlacardParts};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use imperialism_core::{
-    CivilianUnits, DiplomacyState, MapMgr, MilitaryUnits, Nations, Navy, Provinces,
-    StrategicSelection, TechnologyState, TurnState,
+    CivilianUnits, DiplomacyState, FleetMembers, JoinsOrder, MapMgr, MilitaryUnits, Nations,
+    NavalAggression, ShipType, StrategicSelection, TaskForceId, TechnologyState, TurnState,
 };
 use imperialism_formats::PictureId;
 
@@ -44,13 +44,14 @@ pub(super) fn sync_toolbars(
     mut commands: Commands,
     turn: Res<TurnState>,
     map: Res<MapMgr>,
-    provinces: Provinces,
     technology: Res<TechnologyState>,
     diplomacy: Res<DiplomacyState>,
     nations: Res<Nations>,
-    military_units: MilitaryUnits,
+    military_units: Res<MilitaryUnits>,
     civilian_units: Res<CivilianUnits>,
-    navy: Navy,
+    forces: Query<&FleetMembers>,
+    ships: Query<(&ShipType, &JoinsOrder)>,
+    aggression: Query<&NavalAggression, With<TaskForceId>>,
     toolbar: Single<(&MapSelection, &mut MapToolbars)>,
     mut pages: Query<&mut Node>,
     mut widgets: ToolbarWidgets,
@@ -64,7 +65,6 @@ pub(super) fn sync_toolbars(
                 unit,
                 &turn,
                 &map,
-                &provinces,
                 &technology,
                 &diplomacy,
                 &nations,
@@ -84,7 +84,9 @@ pub(super) fn sync_toolbars(
                 &mut widgets,
                 selection.navy_force(),
                 &technology,
-                &navy,
+                &forces,
+                &ships,
+                &aggression,
             );
             Some(views.navy.page)
         }
@@ -246,7 +248,7 @@ mod tests {
         let province = game
             .military_units
             .entries()
-            .find_map(|(_, unit)| unit.stationed_province)
+            .find_map(|(_, unit)| unit.stationed_province())
             .unwrap();
         insert_game_session_world(app.world_mut(), game);
         app.init_resource::<ButtonInput<KeyCode>>()

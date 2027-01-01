@@ -13,7 +13,6 @@ use crate::media::RetailAudioAssets;
 use crate::ui::cursor::RequestedCursor;
 use crate::ui::input::ctrl_held;
 use crate::ui::strategic_map::map_interaction::order_from_map;
-use bevy::ecs::system::SystemParam;
 use bevy::picking::events::PointerPress;
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
@@ -143,11 +142,10 @@ fn show_click(
     mut commands: Commands,
     turn: Res<TurnState>,
     map_state: Res<MapMgr>,
-    provinces: Provinces,
     ocean: Res<Ocean>,
     nations: Res<Nations>,
     civilian_units: Res<CivilianUnits>,
-    navy: Navy,
+    zones: Query<&SeaZone, With<TaskForceId>>,
     mut map: MapInteraction,
     mut audio: RetailAudioAssets,
 ) {
@@ -171,11 +169,10 @@ fn show_click(
             selection,
             &turn,
             &map_state,
-            &provinces,
             &ocean,
             &nations,
             &civilian_units,
-            &navy,
+            &zones,
         ),
         Click::Garrison(province) => spawn_garrison(&mut commands, province),
         Click::SpyReport(province) => spawn_army_report(&mut commands, province),
@@ -206,11 +203,10 @@ fn show_click(
                 (selection, completion),
                 &turn,
                 &map_state,
-                &provinces,
                 &ocean,
                 &nations,
                 &civilian_units,
-                &navy,
+                &zones,
             );
         }
     }
@@ -248,41 +244,21 @@ pub(in crate::ui) const fn completion_sound(completion: CivilianCompletion) -> O
     }
 }
 
-/// The game state that decides what the map cursor offers.
-#[derive(SystemParam)]
-pub(super) struct PointedGame<'w, 's> {
-    turn: Res<'w, TurnState>,
-    map: Res<'w, MapMgr>,
-    provinces: Provinces<'w, 's>,
-    province_changes: ProvinceChanges<'w, 's>,
-    ocean: Res<'w, Ocean>,
-    technology: Res<'w, TechnologyState>,
-    diplomacy: Res<'w, DiplomacyState>,
-    nations: Res<'w, Nations>,
-    military_units: MilitaryUnits<'w, 's>,
-    army_changes: MilitaryUnitChanges<'w, 's>,
-    civilian_units: Res<'w, CivilianUnits>,
-    navy: Navy<'w, 's>,
-    navy_changes: NavyChanges<'w, 's>,
-}
-
-impl PointedGame<'_, '_> {
-    fn is_changed(&self) -> bool {
-        self.turn.is_changed()
-            || self.map.is_changed()
-            || self.province_changes.is_changed()
-            || self.ocean.is_changed()
-            || self.technology.is_changed()
-            || self.diplomacy.is_changed()
-            || self.nations.is_changed()
-            || self.army_changes.is_changed()
-            || self.civilian_units.is_changed()
-            || self.navy_changes.is_changed()
-    }
-}
+/// What decides where the selected fleet can sail.
+type FleetChanged = Or<(Changed<SeaZone>, Changed<FleetMembers>, Changed<JoinsOrder>)>;
 
 pub(super) fn sync_strategic_map_cursor(
-    game: PointedGame,
+    turn: Res<TurnState>,
+    map: Res<MapMgr>,
+    ocean: Res<Ocean>,
+    technology: Res<TechnologyState>,
+    diplomacy: Res<DiplomacyState>,
+    nations: Res<Nations>,
+    military_units: Res<MilitaryUnits>,
+    civilian_units: Res<CivilianUnits>,
+    forces: Query<FocusedFleet, With<TaskForceId>>,
+    ships: Query<(&ShipType, &JoinsOrder)>,
+    fleets_changed: Query<(), FleetChanged>,
     camera: Res<StrategicView>,
     selection: Single<(Ref<MapSelection>, &mut RequestedCursor)>,
     canvases: Query<(&Visibility, Ref<RelativeCursorPosition>), MapCanvas>,
@@ -298,27 +274,38 @@ pub(super) fn sync_strategic_map_cursor(
     else {
         return;
     };
-    if !cursor.is_changed() && !game.is_changed() && !camera.is_changed() && !selection.is_changed()
+    if !cursor.is_changed()
+        && !(turn.is_changed()
+            || map.is_changed()
+            || ocean.is_changed()
+            || technology.is_changed()
+            || diplomacy.is_changed()
+            || nations.is_changed()
+            || military_units.is_changed()
+            || civilian_units.is_changed()
+            || !fleets_changed.is_empty())
+        && !camera.is_changed()
+        && !selection.is_changed()
     {
         return;
     }
     let tile = cursor
         .normalized
         .filter(|_| cursor.cursor_over())
-        .and_then(|pos| camera.tile_at(pos, &game.map));
+        .and_then(|pos| camera.tile_at(pos, &map));
     let (token, highlight) = map_hover(
         selection.0,
         tile,
-        &game.turn,
-        &game.map,
-        &game.provinces,
-        &game.ocean,
-        &game.technology,
-        &game.diplomacy,
-        &game.nations,
-        &game.military_units,
-        &game.civilian_units,
-        &game.navy,
+        &turn,
+        &map,
+        &ocean,
+        &technology,
+        &diplomacy,
+        &nations,
+        &military_units,
+        &civilian_units,
+        &forces,
+        &ships,
     );
     overlay.set_if_neq(MapHover(highlight));
     requested.set_if_neq(match token {
@@ -332,14 +319,14 @@ fn map_hover(
     tile: Option<TileId>,
     turn: &TurnState,
     map: &MapMgr,
-    provinces: &Provinces,
     ocean: &Ocean,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
     nations: &Nations,
     military_units: &MilitaryUnits,
     civilian_units: &CivilianUnits,
-    navy: &Navy,
+    forces: &Query<FocusedFleet, With<TaskForceId>>,
+    ships: &Query<(&ShipType, &JoinsOrder)>,
 ) -> (u16, Option<TileHighlight>) {
     let Some(tile) = tile else { return (0, None) };
     match strategic_map_action(
@@ -347,14 +334,14 @@ fn map_hover(
         tile,
         turn,
         map,
-        provinces,
         ocean,
         technology,
         diplomacy,
         nations,
         military_units,
         civilian_units,
-        navy,
+        forces,
+        ships,
     ) {
         StrategicMapAction::Army(action) => (army_cursor_token(action), None),
         StrategicMapAction::Navy(action) => (navy_cursor_token(action), None),
@@ -467,27 +454,27 @@ mod tests {
                 game.read(
                     |turn: Res<TurnState>,
                      map: Res<MapMgr>,
-                     provinces: Provinces,
                      ocean: Res<Ocean>,
                      technology: Res<TechnologyState>,
                      diplomacy: Res<DiplomacyState>,
                      nations: Res<Nations>,
-                     military_units: MilitaryUnits,
+                     military_units: Res<MilitaryUnits>,
                      civilian_units: Res<CivilianUnits>,
-                     navy: Navy| {
+                     forces: Query<FocusedFleet, With<TaskForceId>>,
+                     ships: Query<(&ShipType, &JoinsOrder)>| {
                         strategic_map_action(
                             StrategicSelection::None,
                             tile,
                             &turn,
                             &map,
-                            &provinces,
                             &ocean,
                             &technology,
                             &diplomacy,
                             &nations,
                             &military_units,
                             &civilian_units,
-                            &navy,
+                            &forces,
+                            &ships,
                         )
                     },
                 ) == StrategicMapAction::Army(ArmyMapCursorState::SelectProvince)
@@ -498,26 +485,26 @@ mod tests {
             game.read(
                 |turn: Res<TurnState>,
                  map: Res<MapMgr>,
-                 provinces: Provinces,
                  ocean: Res<Ocean>,
                  technology: Res<TechnologyState>,
                  diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
-                 military_units: MilitaryUnits,
+                 military_units: Res<MilitaryUnits>,
                  civilian_units: Res<CivilianUnits>,
-                 navy: Navy| map_hover(
+                 forces: Query<FocusedFleet, With<TaskForceId>>,
+                 ships: Query<(&ShipType, &JoinsOrder)>| map_hover(
                     StrategicSelection::None,
                     Some(tile),
                     &turn,
                     &map,
-                    &provinces,
                     &ocean,
                     &technology,
                     &diplomacy,
                     &nations,
                     &military_units,
                     &civilian_units,
-                    &navy
+                    &forces,
+                    &ships
                 )
             ),
             (1000, None)
@@ -532,26 +519,26 @@ mod tests {
             game.read(
                 |turn: Res<TurnState>,
                  map: Res<MapMgr>,
-                 provinces: Provinces,
                  ocean: Res<Ocean>,
                  technology: Res<TechnologyState>,
                  diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
-                 military_units: MilitaryUnits,
+                 military_units: Res<MilitaryUnits>,
                  civilian_units: Res<CivilianUnits>,
-                 navy: Navy| map_hover(
+                 forces: Query<FocusedFleet, With<TaskForceId>>,
+                 ships: Query<(&ShipType, &JoinsOrder)>| map_hover(
                     selection,
                     Some(tile),
                     &turn,
                     &map,
-                    &provinces,
                     &ocean,
                     &technology,
                     &diplomacy,
                     &nations,
                     &military_units,
                     &civilian_units,
-                    &navy
+                    &forces,
+                    &ships
                 )
             ),
             (1011, None)
@@ -594,50 +581,39 @@ mod tests {
         let target = |action| {
             TileId::all()
                 .find(|&tile| {
-                    game.read(
-                        |map: Res<MapMgr>,
-                         provinces: Provinces,
-                         technology: Res<TechnologyState>,
-                         diplomacy: Res<DiplomacyState>,
-                         nations: Res<Nations>,
-                         civilian_units: Res<CivilianUnits>| {
-                            civilian_tile_action(
-                                worker,
-                                tile,
-                                &map,
-                                &provinces,
-                                &technology,
-                                &diplomacy,
-                                &nations,
-                                &civilian_units,
-                            )
-                        },
+                    civilian_tile_action(
+                        worker,
+                        tile,
+                        &game.map,
+                        &game.technology,
+                        &game.diplomacy,
+                        &game.nations,
+                        &game.civilian_units,
                     ) == action
                         && game
                             .read(
                                 |turn: Res<TurnState>,
                                  map: Res<MapMgr>,
-                                 provinces: Provinces,
                                  ocean: Res<Ocean>,
                                  technology: Res<TechnologyState>,
                                  diplomacy: Res<DiplomacyState>,
                                  nations: Res<Nations>,
-                                 military_units: MilitaryUnits,
+                                 military_units: Res<MilitaryUnits>,
                                  civilian_units: Res<CivilianUnits>,
-                                 navy: Navy| {
+                                 forces: Query<FocusedFleet, With<TaskForceId>>,
+ ships: Query<(&ShipType, &JoinsOrder)>| {
                                     map_hover(
                                         selection,
                                         Some(tile),
                                         &turn,
                                         &map,
-                                        &provinces,
                                         &ocean,
                                         &technology,
                                         &diplomacy,
                                         &nations,
                                         &military_units,
                                         &civilian_units,
-                                        &navy,
+                                        &forces, &ships,
                                     )
                                 },
                             )
@@ -690,66 +666,52 @@ mod tests {
         let tile = TileId::all()
             .find(|&tile| {
                 game.map[tile].province.is_some()
-                    && game.read(
-                        |map: Res<MapMgr>,
-                         provinces: Provinces,
-                         diplomacy: Res<DiplomacyState>,
-                         nations: Res<Nations>,
-                         military_units: MilitaryUnits,
-                         civilian_units: Res<CivilianUnits>| {
-                            army_map_cursor_state(
-                                nation,
-                                None,
-                                tile,
-                                0,
-                                false,
-                                &map,
-                                &provinces,
-                                &diplomacy,
-                                &nations,
-                                &military_units,
-                                &civilian_units,
-                            )
-                        },
+                    && army_map_cursor_state(
+                        nation,
+                        None,
+                        tile,
+                        0,
+                        false,
+                        &game.map,
+                        &game.diplomacy,
+                        &game.nations,
+                        &game.military_units,
+                        &game.civilian_units,
                     ) == ArmyMapCursorState::SpyReport
             })
             .expect("foreign city");
-        let city = {
-            let arg0 = game.map[tile].province.unwrap();
-            game.read(
-                |turn: Res<TurnState>,
-                 provinces: Provinces,
-                 nations: Res<Nations>,
-                 military_units: MilitaryUnits| {
-                    army_report_model(arg0, &turn, &provinces, &nations, &military_units)
-                },
-            )
-        }
+        let city = army_report_model(
+            game.map[tile].province.unwrap(),
+            &game.turn,
+            &game.map,
+            &game.nations,
+            &game.military_units,
+        )
         .city_name;
         assert_eq!(
             game.read(
                 |turn: Res<TurnState>,
                  map: Res<MapMgr>,
-                 provinces: Provinces,
                  ocean: Res<Ocean>,
                  technology: Res<TechnologyState>,
                  diplomacy: Res<DiplomacyState>,
                  nations: Res<Nations>,
-                 military_units: MilitaryUnits,
+                 military_units: Res<MilitaryUnits>,
                  civilian_units: Res<CivilianUnits>,
-                 navy: Navy| map_hover(
+                 forces: Query<FocusedFleet, With<TaskForceId>>,
+                 ships: Query<(&ShipType, &JoinsOrder)>| map_hover(
                     StrategicSelection::Civilian(None),
                     Some(tile),
                     &turn,
                     &map,
-                    &provinces,
                     &ocean,
                     &technology,
                     &diplomacy,
                     &nations,
                     &military_units,
                     &civilian_units,
-                    &navy
+                    &forces,
+                    &ships
                 )
             ),
             (1010, None)
@@ -877,8 +839,11 @@ mod tests {
     #[test]
     fn switching_to_land_orders_releases_the_temporary_fleet() {
         let (mut game, _, force, ship) = two_frigates_in_player_port();
-        let fleet = StrategicSelection::Navy(Some(NavyFocus::Force(force)));
-        let army = game.run(|world| select_army(fleet, ProvinceId::new(1), world));
+        let army = game.run(|world| {
+            let force = test_support::task_force(force, world);
+            let fleet = StrategicSelection::Navy(Some(NavyFocus::Force(force)));
+            select_army(fleet, ProvinceId::new(1), world)
+        });
         assert!(!game.navy.task_forces().any(|(id, _)| id == force));
         assert!(game.navy.ships().any(|(id, _)| id == ship));
         assert_eq!(army, StrategicSelection::Army(ProvinceId::new(1)));
@@ -928,19 +893,19 @@ mod tests {
                 navy_cursor_token(game.read(
                     |turn: Res<TurnState>,
                      map: Res<MapMgr>,
-                     provinces: Provinces,
                      ocean: Res<Ocean>,
                      diplomacy: Res<DiplomacyState>,
-                     navy: Navy| {
+                     forces: Query<FocusedFleet, With<TaskForceId>>,
+                     ships: Query<(&ShipType, &JoinsOrder)>| {
                         navy_map_action(
                             tile,
                             selected.map(NavyFocus::Zone),
                             &turn,
                             &map,
-                            &provinces,
                             &ocean,
                             &diplomacy,
-                            &navy,
+                            &forces,
+                            &ships,
                         )
                     },
                 ))
@@ -977,73 +942,74 @@ mod tests {
 
     #[test]
     fn navy_mission_flow_selects_a_map_target_without_mission_buttons() {
-        let (state, zone, force, first) = two_frigates_in_player_port();
-        let mut session = state;
+        let (state, zone, force_id, first) = two_frigates_in_player_port();
+        let mut game = state.start();
+        let force = test_support::task_force(force_id, &game);
+        let first_ship = test_support::ship(first, &game);
         let mut world = World::new();
         let mut state = super::super::map_interaction::test_map(&mut world);
         let mut map = state.get_mut(&mut world).unwrap();
         let fleet = StrategicSelection::Navy(Some(NavyFocus::Force(force)));
-        session.read(
+        game.access(
             |turn: Res<TurnState>,
              map_state: Res<MapMgr>,
-             provinces: Provinces,
              ocean: Res<Ocean>,
              nations: Res<Nations>,
              civilian_units: Res<CivilianUnits>,
-             navy: Navy| {
+             zones: Query<&SeaZone, With<TaskForceId>>| {
                 map.show_centered(
                     fleet,
                     &turn,
                     &map_state,
-                    &provinces,
                     &ocean,
                     &nations,
                     &civilian_units,
-                    &navy,
-                )
+                    &zones,
+                );
+                assert_eq!(map.selection.navy().unwrap().zone(&zones), Some(zone));
             },
         );
         assert_eq!(map.selection.navy_force(), Some(force));
-        assert_eq!(
-            session.read(|navy: Navy| map.selection.navy().unwrap().zone(&navy)),
-            Some(zone)
-        );
         let center =
-            super::super::map_interaction::navy_zone_center_tile(zone, &session.ocean).unwrap();
+            super::super::map_interaction::navy_zone_center_tile(zone, game.resource()).unwrap();
+        let map_state = game.resource::<MapMgr>();
         assert_eq!(
-            map.view.detailed_origin(&session.map),
-            session.map.viewport_origin_centered_on(center)
+            map.view.detailed_origin(map_state),
+            map_state.viewport_origin_centered_on(center)
         );
 
-        session.access(|mut navy: NavyMut| {
-            set_task_force_ship_selected(force, first, false, &mut navy)
+        game.trigger(ToggleShip {
+            ship: first_ship,
+            force,
+        });
+        let counts = game.access(
+            |forces: Query<&FleetMembers>, ships: Query<(&ShipType, &JoinsOrder)>| {
+                navy_toolbar_counts(Some(force), &forces, &ships)
+            },
+        );
+        assert_eq!(counts.selected[NavyToolbarClass::Class1], 1);
+
+        game.trigger(SetAggression {
+            force,
+            aggression: NavalAggression::Aggressive,
         });
         assert_eq!(
-            session
-                .read(|navy: Navy| navy_toolbar_counts(Some(force), &navy))
-                .selected[NavyToolbarClass::Class1],
-            1
+            game.get::<NavalAggression>(force),
+            Some(&NavalAggression::Aggressive)
         );
 
-        session
-            .access(|mut navy: NavyMut| {
-                set_task_force_aggression(force, NavalAggression::Aggressive, &mut navy)
-            })
-            .unwrap();
-        assert_eq!(session.navy[force].aggression, NavalAggression::Aggressive);
-
         let focus = map.selection.navy();
-        let (tile, destination) = session
-            .read(
+        let (tile, destination) = game
+            .access(
                 |turn: Res<TurnState>,
                  map: Res<MapMgr>,
-                 provinces: Provinces,
                  ocean: Res<Ocean>,
                  diplomacy: Res<DiplomacyState>,
-                 navy: Navy| {
+                 forces: Query<FocusedFleet, With<TaskForceId>>,
+                 ships: Query<(&ShipType, &JoinsOrder)>| {
                     TileId::all().find_map(|tile| {
                         match navy_map_action(
-                            tile, focus, &turn, &map, &provinces, &ocean, &diplomacy, &navy,
+                            tile, focus, &turn, &map, &ocean, &diplomacy, &forces, &ships,
                         ) {
                             NavyMapAction::SailToSea(target) => Some((tile, target)),
                             _ => None,
@@ -1053,12 +1019,11 @@ mod tests {
             )
             .expect("selected frigates can reach open sea");
         assert_eq!(
-            session
-                .run(|world| click_strategic_map(map.selection.0, tile, world))
-                .click,
+            click_strategic_map(map.selection.0, tile, &mut game).click,
             StrategicMapClick::OrdersIssued
         );
-        let fleet = &session.navy[force];
+        let game = GameSnapshot::capture(&game);
+        let fleet = &game.navy[force_id];
         assert_eq!(fleet.order, TaskForceOrder::Sail);
         assert_eq!(fleet.target, TaskForceTarget::Zone(destination));
         assert!(fleet.ships().all(|(id, _)| id != first));

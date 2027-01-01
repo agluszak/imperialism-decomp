@@ -10,7 +10,7 @@ use super::retail::{RetailUiAssets, absolute_node};
 use bevy::prelude::*;
 use imperialism_core::{
     DiplomacyState, MajorNationId, MajorNationTable, MapMgr, NationId, NationTable, Nations,
-    ProvinceId, Provinces, TileId, TurnState,
+    ProvinceId, TileId, TurnState,
 };
 use imperialism_formats::{IndexedPicture, PictureId};
 
@@ -76,7 +76,6 @@ pub(super) fn spawn_council_map(
     visible_tier: Option<i16>,
     turn: &TurnState,
     map_state: &MapMgr,
-    provinces: &Provinces,
     diplomacy: &DiplomacyState,
     nations: &Nations,
 ) {
@@ -100,15 +99,7 @@ pub(super) fn spawn_council_map(
     let countries = NationId::all().filter(|&nation| origins[nation].is_some());
     spawn_diplomacy_nation_labels(commands, assets, map, countries, map_state, nations);
 
-    spawn_vote_flags(
-        commands,
-        assets,
-        map,
-        visible_tier,
-        map_state,
-        provinces,
-        diplomacy,
-    );
+    spawn_vote_flags(commands, assets, map, visible_tier, map_state, diplomacy);
 }
 
 // DrawVoteNuggets follows DrawNames on both the live ballot and the
@@ -119,7 +110,6 @@ pub(super) fn spawn_vote_flags(
     map: Entity,
     visible_tier: Option<i16>,
     map_state: &MapMgr,
-    provinces: &Provinces,
     diplomacy_state: &DiplomacyState,
 ) {
     if !diplomacy_state
@@ -137,8 +127,8 @@ pub(super) fn spawn_vote_flags(
         let Some(side) = diplomacy.influence_sides[province] else {
             continue;
         };
-        let region = &provinces.province(province);
-        let (Some(_), Some(city)) = (region.owner, region.city_tile) else {
+        let region = &map_state.provinces[province];
+        let (Some(_), Some(city)) = (region.owner(), region.city_tile()) else {
             continue;
         };
         let tier = diplomacy.council_vote_tiers[province];
