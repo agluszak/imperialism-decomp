@@ -15,8 +15,9 @@ use bevy::ui::{InteractionDisabled, RelativeCursorPosition};
 #[cfg(test)]
 use bevy::ui_widgets::Activate;
 use bevy::ui_widgets::Button as UiButton;
-use imperialism_core::*;
 use imperialism_formats::*;
+use imperialism_model::*;
+use imperialism_simulation::*;
 
 mod pages;
 #[cfg(test)]
@@ -127,7 +128,7 @@ fn bind_deal_book(
     scene: Single<(Entity, &generated::Flagview8800), Added<generated::Flagview8800>>,
     mut assets: RetailUiAssets,
     turn: Res<TurnState>,
-    market: Res<TradeMarketState>,
+    market: Res<TradeMarket>,
     technology: Res<TechnologyState>,
     nations: Res<NationEntities>,
     names: Query<&CountryName>,
@@ -185,7 +186,7 @@ pub(super) fn bind_offer_book(
     scene: &generated::Flagview8500,
     assets: &mut RetailUiAssets,
     turn: &TurnState,
-    market: &TradeMarketState,
+    market: &TradeMarket,
     technology: &TechnologyState,
     nations: &NationEntities,
     names: &Query<&CountryName>,
@@ -245,7 +246,7 @@ fn bind_book(
     controls: DealBookControls,
     assets: &mut RetailUiAssets,
     turn: &TurnState,
-    market: &TradeMarketState,
+    market: &TradeMarket,
     technology: &TechnologyState,
     nations: &NationEntities,
     names: &Query<&CountryName>,
@@ -480,7 +481,7 @@ fn bind_section(
     mut commands: Commands,
     mut assets: RetailUiAssets,
     turn: Res<TurnState>,
-    market: Res<TradeMarketState>,
+    market: Res<TradeMarket>,
     technology: Res<TechnologyState>,
     nations: Res<NationEntities>,
     names: Query<&CountryName>,

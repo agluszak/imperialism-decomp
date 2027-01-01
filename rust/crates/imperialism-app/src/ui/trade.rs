@@ -15,8 +15,9 @@ use bevy::prelude::*;
 use bevy::text::LineHeight;
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Button as UiButton;
-use imperialism_core::*;
 use imperialism_formats::*;
+use imperialism_model::*;
+use imperialism_simulation::*;
 
 /// All rows except Clothing share one set of retail tab pictures.
 struct TradeCardPictures {
@@ -100,7 +101,7 @@ fn bind_trade_screen(
     scene: Single<(Entity, &generated::Trade2009), Added<generated::Trade2009>>,
     amount_bars: Query<&AmountBarParts>,
     turn: Res<TurnState>,
-    market: Res<TradeMarketState>,
+    market: Res<TradeMarket>,
     technology: Res<TechnologyState>,
     nations: Res<NationEntities>,
     _statuses: Query<&CountryStatus>,
@@ -286,7 +287,7 @@ fn spawn_trade_row_text(
 
 fn render_trade(
     turn: Res<TurnState>,
-    market: Res<TradeMarketState>,
+    market: Res<TradeMarket>,
     technology: Res<TechnologyState>,
     nations: Res<NationEntities>,
     capacities: Query<&NationCapacities>,

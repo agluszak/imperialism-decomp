@@ -154,7 +154,9 @@ fn show_army_roster(
             move |_: On<DialogChoice>, mut commands: Commands| {
                 order_from_map(
                     &mut commands,
-                    move |from, world| Some(imperialism_core::select_army(from, province, world)),
+                    move |from, world| {
+                        Some(imperialism_simulation::select_army(from, province, world))
+                    },
                     show_next_centered,
                 );
             },
@@ -286,7 +288,9 @@ fn bind_mini_ship(
             // this book is open, so resolve its current orders on activation.
             order_from_map(
                 &mut commands,
-                move |from, world| imperialism_core::select_roster_ship(from, ship, world).ok(),
+                move |from, world| {
+                    imperialism_simulation::select_roster_ship(from, ship, world).ok()
+                },
                 show_roster_ship,
             );
         },

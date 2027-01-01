@@ -1,0 +1,33 @@
+//! The simulation as a plugin, for the graphical app and for headless runs.
+
+use bevy_app::{App, Plugin};
+use bevy_ecs::prelude::World;
+use imperialism_model::*;
+
+/// Installs the systems that carry out the player's commands and the schedule
+/// that resolves a turn.
+pub struct SimulationPlugin;
+
+impl Plugin for SimulationPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_schedule(crate::turn_schedule::advance_turn_schedule());
+        crate::army::observe_commands(app.world_mut());
+        crate::navy::observe_commands(app.world_mut());
+        crate::player::observe_commands(app.world_mut());
+    }
+}
+
+/// Runs a game without the app.
+pub trait StartGame {
+    /// This game in a world of its own, ready for the player's commands.
+    fn start(self) -> World;
+}
+
+impl StartGame for GameSnapshot {
+    fn start(self) -> World {
+        let mut app = App::empty();
+        app.add_plugins(SimulationPlugin);
+        self.install(app.world_mut());
+        std::mem::take(app.world_mut())
+    }
+}

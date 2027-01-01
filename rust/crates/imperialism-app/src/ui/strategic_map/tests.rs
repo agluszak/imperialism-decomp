@@ -20,10 +20,11 @@ use crate::ui::test_support::{
     strategic_map_beginning_context,
 };
 use bevy::picking::pointer::PointerButton;
-use imperialism_core::{
+use imperialism_model::{
     GameSnapshot, MapMgr, MapTopology, NationId, STRATEGIC_TILE_COUNT, TerrainKind, TileId,
     TileOwnerTag, TileRendering, TileState,
 };
+use imperialism_simulation::StartGame;
 
 pub(super) fn render_terrain(
     world: &mut World,

@@ -15,8 +15,9 @@ use crate::{AppState, RetailAssetsResource};
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 use bevy::ui::RelativeCursorPosition;
-use imperialism_core::*;
 use imperialism_formats::{PictureId, RetailTextStylePreset, StringGroup, StringResourceId};
+use imperialism_model::*;
+use imperialism_simulation::*;
 
 const PLACE_CITY_STRING_GROUP: u16 = 0x273f;
 const BAD_CITY_SITE_STRINGS: StringGroup = StringGroup::new(0x273b);

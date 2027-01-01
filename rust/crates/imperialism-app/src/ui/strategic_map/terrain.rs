@@ -1,6 +1,6 @@
 use bevy::prelude::IVec2;
-use imperialism_core::*;
 use imperialism_formats::*;
+use imperialism_model::*;
 
 use crate::ui::retail::raster::IndexedRasterExt;
 

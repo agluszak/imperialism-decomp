@@ -3,8 +3,8 @@
 use super::ViewportPixels;
 use super::map_projection::{OCEAN_CELL_SIZE, OceanCell, OceanProjection, ProjectedTile};
 use bevy::prelude::{IRect, IVec2};
-use imperialism_core::*;
 use imperialism_formats::{IndexedPicture, PictureId};
+use imperialism_model::*;
 use std::collections::HashSet;
 
 use crate::ui::retail::raster::IndexedRasterExt;

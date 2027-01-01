@@ -16,8 +16,9 @@ use crate::ui::window::{
 };
 use bevy::prelude::*;
 use bevy::ui_widgets::Button;
-use imperialism_core::*;
 use imperialism_formats::{RetailTextStylePreset, SoundId};
+use imperialism_model::*;
+use imperialism_simulation::*;
 
 const TOPIC_COUNT: usize = 12;
 

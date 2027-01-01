@@ -13,10 +13,11 @@ use bevy::input::{
 use bevy::input_focus::FocusedInput;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use imperialism_core::{
-    CivilianLocation, HomeTile, MapMgr, NationEntities, NavyRosterKind, Ocean, SeaZone,
-    TaskForceId, TileId, TurnState, representative_tile_for_nation,
+use imperialism_model::{
+    CivilianLocation, HomeTile, MapMgr, NationEntities, Ocean, SeaZone, TaskForceId, TileId,
+    TurnState,
 };
+use imperialism_simulation::{NavyRosterKind, representative_tile_for_nation};
 
 pub(super) fn register(app: &mut App) {
     app.add_observer(
@@ -94,14 +95,14 @@ fn apply_shortcut(
         MapShortcut::WakeArmies => {
             order_from_map(
                 &mut commands,
-                imperialism_core::wake_armies,
+                imperialism_simulation::wake_armies,
                 show_next_cycle,
             );
         }
         MapShortcut::WakeCivilians => {
             order_from_map(
                 &mut commands,
-                imperialism_core::wake_civilians,
+                imperialism_simulation::wake_civilians,
                 show_next_cycle,
             );
         }
@@ -119,7 +120,7 @@ fn apply_shortcut(
         MapShortcut::FreeShips => {
             order_from_map(
                 &mut commands,
-                |from, world| Some(imperialism_core::free_player_ships(from, world)),
+                |from, world| Some(imperialism_simulation::free_player_ships(from, world)),
                 show_next,
             );
         }
@@ -134,7 +135,7 @@ mod tests {
     use crate::RetailAssetsResource;
     use crate::ui::test_support::key_event;
     use crate::ui::{self, test_support, window::ModalWindow};
-    use imperialism_core::StrategicSelection;
+    use imperialism_simulation::StrategicSelection;
 
     fn press(app: &mut App, window: Entity, key_code: KeyCode, letter: &str) {
         app.world_mut().trigger(key_event(window, key_code, letter));

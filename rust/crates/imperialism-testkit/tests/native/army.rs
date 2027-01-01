@@ -2,7 +2,8 @@
 
 use super::province_index;
 use bevy_ecs::prelude::{Query, Res, ResMut};
-use imperialism_core::*;
+use imperialism_model::*;
+use imperialism_simulation::*;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize)]
@@ -26,7 +27,11 @@ native!(army_toolbar_counts, |world, case: ArmyProvinceCase| {
         |provinces: Res<ProvinceEntities>,
          technology: Res<TechnologyState>,
          units: StandingOrders| {
-            imperialism_core::army_toolbar_counts(provinces[case.province], &technology, &units)
+            imperialism_simulation::army_toolbar_counts(
+                provinces[case.province],
+                &technology,
+                &units,
+            )
         },
     );
     ArmyToolbarResult {
@@ -61,7 +66,7 @@ native!(army_select_category, |world, case: ArmyCategoryCase| {
                 change: ArmyAvailabilityChange::Decrease,
             });
             let counts = world.access(|technology: Res<TechnologyState>, units: StandingOrders| {
-                imperialism_core::army_toolbar_counts(province, &technology, &units)
+                imperialism_simulation::army_toolbar_counts(province, &technology, &units)
             });
             counts.available[case.category] as i16
         },

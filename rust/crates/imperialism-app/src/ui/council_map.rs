@@ -8,12 +8,13 @@ use super::retail::palette::view_mgr_color;
 use super::retail::raster::{IndexedRasterExt, indexed_picture};
 use super::retail::{RetailUiAssets, absolute_node};
 use bevy::prelude::*;
-use imperialism_core::{
-    CountryName, CountryStatus, DiplomacyState, MajorNationId, MajorNationTable, MapMgr,
-    NationEntities, NationId, NationTable, OverlayAnchor, ProvinceEntities, ProvinceId,
-    ProvinceOwners, TileId, TurnState,
-};
 use imperialism_formats::{IndexedPicture, PictureId};
+use imperialism_model::{
+    CountryName, CountryStatus, DiplomacyState, MajorNationId, MajorNationTable, MapMgr,
+    NationEntities, NationId, NationTable, OverlayAnchor, ProvinceEntities, ProvinceId, TileId,
+    TurnState,
+};
+use imperialism_simulation::ProvinceOwners;
 
 const TRANSPARENT: u8 = 0x10;
 const WHITE: u8 = 0x13;

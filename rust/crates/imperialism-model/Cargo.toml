@@ -1,0 +1,19 @@
+[package]
+name = "imperialism-model"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bevy_ecs.workspace = true
+bitflags.workspace = true
+enum-map.workspace = true
+indexmap.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

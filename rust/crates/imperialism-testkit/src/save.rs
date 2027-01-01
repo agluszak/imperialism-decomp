@@ -1,12 +1,12 @@
 //! Restore the runtime-only overlay on a retail-format save.
 
 use anyhow::{Context, Result};
-use imperialism_core::{
+use imperialism_formats::LegacySaveV62;
+use imperialism_model::{
     Difficulty, GameSnapshot, MajorNationId, NationId, NewsState, PendingWorkState, PhaseCode,
-    ProvinceTable, RngState, ScenarioMapId, Technology, TurnContinuation, TurnState,
+    ProvinceTable, ScenarioMapId, SimulationRng, Technology, TurnContinuation, TurnState,
     UnitIdAllocator,
 };
-use imperialism_formats::LegacySaveV62;
 use serde::Deserialize;
 use serde::de::Error;
 
@@ -22,7 +22,7 @@ struct SaveBackedCapture {
 struct EphemeralGameState {
     turn: NativeTurnState,
     unit_ids: UnitIdAllocator,
-    rng: RngState,
+    rng: SimulationRng,
     news: NewsState,
     pending: PendingWorkState,
     #[serde(default)]
@@ -91,14 +91,14 @@ impl RuntimeRun {
             .map(GameSnapshot::with_loaded_stacks)
     }
 
-    pub(crate) fn save_backed_parts(&self, name: &str) -> Result<imperialism_core::GameSnapshot> {
+    pub(crate) fn save_backed_parts(&self, name: &str) -> Result<imperialism_model::GameSnapshot> {
         let capture: SaveBackedCapture = self.capture(name)?;
         let bytes = self.read_save(name, &capture.save)?;
         restore(&bytes, capture.ephemeral).with_context(|| format!("restoring {name} state"))
     }
 }
 
-fn restore(bytes: &[u8], ephemeral: EphemeralGameState) -> Result<imperialism_core::GameSnapshot> {
+fn restore(bytes: &[u8], ephemeral: EphemeralGameState) -> Result<imperialism_model::GameSnapshot> {
     let save = LegacySaveV62::parse(bytes)?;
     let mut parts = save.game_state_parts(ephemeral.rng)?;
     // CaptureTurn omits the scenario's asset set, which is stored in the save.

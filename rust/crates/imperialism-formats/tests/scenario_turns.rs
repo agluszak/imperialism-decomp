@@ -1,18 +1,21 @@
 use bevy_ecs::prelude::{Entity, Query, Res, With, World};
-use imperialism_core::{
-    ArmyOrders, ArmyUnitCategory, BattleReports, CouncilDecision, CouncilStage, CountryName,
-    Difficulty, DiplomacyState, EliminationOutcome, FocusedFleet, GameSnapshot, Holdings,
-    JoinsOrder, MajorNationId, MapMgr, MapTopology, NationAccess, NationEntities, NationId,
-    NavalBattleAction, Ocean, PhaseCode, ProvinceEntities, ProvinceId, ProvinceName, ProvinceOwner,
-    ProvinceOwners, RandomGameNames, RetailCrtRng, ScenarioMapId, ShipType, StandingOrders,
-    TaskForceId, TechnologyState, TurnAnswer, TurnOptions, TurnState, TurnStop, WorldAccess,
-    ZoneKind, advance_turn, answer, apply_army_province_selection, apply_navy_action,
-    army_action_at, army_toolbar_counts, begin_campaign, change_province_owner,
-    click_strategic_map, council_stage, create_random_game, create_scenario_game,
-    do_elimination_phase, generate_random_setup_preview_with_clock_seed, navy_map_action,
-    pending_land_battle, synchronize_army_battle,
-};
 use imperialism_formats::RetailAssets;
+use imperialism_model::{
+    ArmyUnitCategory, BattleReports, CouncilStage, CountryName, Difficulty, DiplomacyState,
+    GameSnapshot, Holdings, JoinsOrder, MajorNationId, MapMgr, MapTopology, NationEntities,
+    NationId, NavalBattleAction, Ocean, PhaseCode, ProvinceEntities, ProvinceId, ProvinceName,
+    ProvinceOwner, RandomGameNames, RetailCrtRng, ScenarioMapId, ShipType, TaskForceId,
+    TechnologyState, TurnState, TurnStop, ZoneKind,
+};
+use imperialism_simulation::StartGame;
+use imperialism_simulation::{
+    ArmyOrders, CouncilDecision, EliminationOutcome, FocusedFleet, NationAccess, ProvinceOwners,
+    StandingOrders, TurnAnswer, TurnOptions, WorldAccess, advance_turn, answer,
+    apply_army_province_selection, apply_navy_action, army_action_at, army_toolbar_counts,
+    begin_campaign, change_province_owner, click_strategic_map, council_stage, create_random_game,
+    create_scenario_game, do_elimination_phase, generate_random_setup_preview_with_clock_seed,
+    navy_map_action, pending_land_battle, synchronize_army_battle,
+};
 use std::sync::LazyLock;
 
 const OPTIONS: TurnOptions = TurnOptions {
@@ -144,7 +147,8 @@ fn military_tutorial() -> anyhow::Result<(World, MajorNationId)> {
 #[test]
 #[ignore = "requires IMPERIALISM_RETAIL_DIR with the military tutorial"]
 fn military_tutorial_starts_with_defense_missions_and_visible_fleets() -> anyhow::Result<()> {
-    use imperialism_core::{MissionData, NavyMapAction, OceanZoneId, TileId};
+    use imperialism_model::{MissionData, OceanZoneId, TileId};
+    use imperialism_simulation::NavyMapAction;
 
     let (mut world, player) = military_tutorial()?;
     let world = &mut world;
@@ -203,10 +207,11 @@ fn military_tutorial_starts_with_defense_missions_and_visible_fleets() -> anyhow
 #[test]
 #[ignore = "requires IMPERIALISM_RETAIL_DIR with the military tutorial"]
 fn military_tutorial_resumes_campaign_after_manual_battle() -> anyhow::Result<()> {
-    use imperialism_core::{
-        AdjustAvailability, ArmyAction, ArmyAvailabilityChange, BattleReportKind,
-        BattleReportSideSlot, LandBattleOutcome, StrategicMapClick, StrategicSelection,
-        TacticalHex, TileId,
+    use imperialism_model::{
+        ArmyAction, BattleReportKind, BattleReportSideSlot, LandBattleOutcome, TacticalHex, TileId,
+    };
+    use imperialism_simulation::{
+        AdjustAvailability, ArmyAvailabilityChange, StrategicMapClick, StrategicSelection,
     };
 
     let (mut world, player) = military_tutorial()?;
@@ -385,7 +390,7 @@ fn return_to_orders(world: &mut World, mut stop: TurnStop) {
                 world.resource::<TurnState>().economic_turn
             ),
         };
-        stop = imperialism_core::answer(answer, OPTIONS, world).unwrap();
+        stop = imperialism_simulation::answer(answer, OPTIONS, world).unwrap();
     }
     panic!("failed to reach player orders from {stop:?}");
 }

@@ -34,8 +34,9 @@ use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 use bevy::ui::{InteractionDisabled, RelativeCursorPosition};
 use bevy::ui_widgets::Activate;
-use imperialism_core::*;
 use imperialism_formats::{PictureId, RetailTextStylePreset, SoundId};
+use imperialism_model::*;
+use imperialism_simulation::*;
 use projection::{
     animate_land_battle_selection, position_outline, project_land_battle, spawn_hex_outline,
 };
@@ -230,7 +231,7 @@ fn synchronize_interactive_army_battle(
     }
     commands.queue(|world: &mut World| {
         let options = world.resource::<super::GamePreferences>().turn_options();
-        if let Some(progress) = imperialism_core::synchronize_army_battle(options, world) {
+        if let Some(progress) = imperialism_simulation::synchronize_army_battle(options, world) {
             world
                 .run_system_cached_with(show_next_land_battle, progress)
                 .expect("the battlefield is open");
@@ -862,7 +863,7 @@ fn order_land_battle(
 
 fn control_land_battle(commands: &mut Commands, control: ArmyBattleControl) {
     order_land_battle(commands, move |options, world| {
-        imperialism_core::apply_army_control(control, options, world).ok()
+        imperialism_simulation::apply_army_control(control, options, world).ok()
     });
 }
 
@@ -917,7 +918,7 @@ struct LandBattleTarget {
 fn apply_land_battle_target(click: On<LandBattleTarget>, mut commands: Commands) {
     let target = click.target;
     order_land_battle(&mut commands, move |options, world| {
-        let (_, progress) = imperialism_core::army_action_at(target, options, world).ok()?;
+        let (_, progress) = imperialism_simulation::army_action_at(target, options, world).ok()?;
         Some(progress)
     });
 }
@@ -926,7 +927,7 @@ fn cycle_land_battle_target(
     _: On<ScreenAction>,
     mut commands: Commands,
     turn: Res<TurnState>,
-    mut rng: ResMut<RngState>,
+    mut rng: ResMut<SimulationRng>,
     mut continuation: ResMut<TurnContinuation>,
     mut field: Single<&mut LandBattlefield>,
     mut audio: crate::media::RetailAudioAssets,

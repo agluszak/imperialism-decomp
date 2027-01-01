@@ -16,11 +16,11 @@ use bevy::prelude::*;
 use bevy::ui::{Checked, InteractionDisabled};
 use bevy::ui_widgets::Activate;
 use bevy::window::PrimaryWindow;
-use imperialism_core::{
-    CountryStatus, ManagementScreen, NationEntities, StrategicSelection, Treasury, TurnState,
-    VisitScreen, nation_is_eligible_for_optional_phase,
-};
 use imperialism_formats::SoundId;
+use imperialism_model::{CountryStatus, ManagementScreen, NationEntities, Treasury, TurnState};
+use imperialism_simulation::{
+    StrategicSelection, VisitScreen, nation_is_eligible_for_optional_phase,
+};
 
 #[derive(Component)]
 pub(crate) struct GameStatusView {
@@ -51,7 +51,7 @@ impl Plugin for GameShellPlugin {
                        mut commands: Commands| {
                     // TViewMgr::DispatchTurnEvent plays these only for optional
                     // visits, never for a diplomatic response during turn processing.
-                    if turn.phase() == imperialism_core::PhaseCode::STRATEGIC_MAP
+                    if turn.phase() == imperialism_model::PhaseCode::STRATEGIC_MAP
                         && let Some(id) = sound
                     {
                         audio.play(&mut commands, SoundId::new(id));

@@ -8,8 +8,9 @@
 use super::retail::RetailTextAssets;
 use super::retail::raster::{IndexedRasterExt, indexed_picture};
 use bevy::prelude::*;
-use imperialism_core::*;
 use imperialism_formats::{IndexedPicture, RetailTextStylePreset};
+use imperialism_model::*;
+use imperialism_simulation::*;
 
 pub const DIPLOMACY_MAP_WIDTH: i32 = 540;
 pub const DIPLOMACY_MAP_HEIGHT: i32 = 300;

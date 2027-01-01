@@ -10,12 +10,13 @@ use crate::ui::retail::RetailUiAssets;
 use crate::ui::widgets::{NumberedArrowParts, PlacardParts};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use imperialism_core::{
-    CurrentWork, DiplomacyState, FleetMembers, Fortification, Holdings, JoinsOrder, MapMgr,
-    NationEntities, NavalAggression, ProvinceEntities, ShipType, StandingCivilians, StandingOrders,
-    StrategicSelection, TaskForceId, TechnologyState, TownState, TownTile, Towns, TurnState,
-};
 use imperialism_formats::PictureId;
+use imperialism_model::{
+    CurrentWork, DiplomacyState, FleetMembers, Fortification, Holdings, JoinsOrder, MapMgr,
+    NationEntities, NavalAggression, ProvinceEntities, ShipType, StandingCivilians, TaskForceId,
+    TechnologyState, TownState, TownTile, Towns, TurnState,
+};
+use imperialism_simulation::{StandingOrders, StrategicSelection};
 
 #[derive(Component)]
 pub(super) struct MapToolbars {
@@ -207,14 +208,14 @@ mod tests {
     use crate::ui::{insert_game_session_world, test_support};
     use bevy::ecs::system::RunSystemOnce;
     use bevy::window::PrimaryWindow;
-    use imperialism_core::{GameSnapshot, MapMgr};
+    use imperialism_model::{GameSnapshot, MapMgr};
 
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn toolbar_actions_require_a_live_selection_and_an_open_input_window() -> anyhow::Result<()> {
         use super::super::StrategicView;
         use bevy::ui_widgets::Activate;
-        use imperialism_core::TurnAlert;
+        use imperialism_model::TurnAlert;
 
         let mut app = test_support::retail_app(AppState::StrategicMap)?;
         insert_game_session_world(app.world_mut(), test_support::beginning_of_game());

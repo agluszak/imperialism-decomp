@@ -1,5 +1,5 @@
-use imperialism_core::*;
 use imperialism_formats::IndexedPicture;
+use imperialism_model::*;
 
 use crate::ui::retail::palette::major_nation_palette;
 use crate::ui::retail::raster::IndexedRasterExt;

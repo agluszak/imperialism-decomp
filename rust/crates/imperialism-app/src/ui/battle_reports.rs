@@ -14,8 +14,9 @@ use crate::{AppState, RetailAssetsResource};
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
-use imperialism_core::*;
 use imperialism_formats::{PictureId, RetailTextStylePreset};
+use imperialism_model::*;
+use imperialism_simulation::*;
 
 mod caption;
 mod detail;

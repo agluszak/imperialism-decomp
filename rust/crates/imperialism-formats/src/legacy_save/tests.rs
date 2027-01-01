@@ -7,7 +7,9 @@ use super::write::{write_city_tasks, write_city_transport_requests, write_navy_m
 use super::*;
 use crate::legacy_stream::{LegacyStream, LegacyWriter};
 use bevy_ecs::prelude::{Query, Res, World};
-use imperialism_core::*;
+use imperialism_model::*;
+use imperialism_simulation::StartGame;
+use imperialism_simulation::*;
 
 fn parse_fixture(bytes: &[u8]) -> LegacySaveV62 {
     LegacySaveV62::parse(bytes).expect("complete retail save fixture")
@@ -57,8 +59,8 @@ const TECH_UNIVERSITY_AVAILABILITY_ROW_SIZE: usize = 9;
 const TECH_FINAL_REQUIREMENT_LEVELS_OFFSET_V62: usize = 0x636;
 const TECH_REQUIREMENT_LEVELS_ROW_SIZE: usize = RESOURCE_KIND_COUNT * std::mem::size_of::<i16>();
 
-fn game_context() -> RngState {
-    RngState {
+fn game_context() -> SimulationRng {
+    SimulationRng {
         crt_rand: RetailCrtRng::from_state(1),
         map_generation: RetailLcg::from_state(0),
         zone_status: RetailLcg::from_state(3_916_827_792),

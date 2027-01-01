@@ -1,4 +1,4 @@
-use imperialism_core::*;
+use imperialism_model::*;
 use std::fmt::Display;
 
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -2,7 +2,8 @@
 
 use super::NationCase;
 use bevy_ecs::prelude::*;
-use imperialism_core::*;
+use imperialism_model::*;
+use imperialism_simulation::*;
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -109,7 +110,7 @@ native!(recall_trade_bids, |world, case: NationCase| {
          mut ledgers: Query<&mut TradeLedger>,
          mut aid: Query<&mut AidAllocation>,
          stockpiles: Query<&Stockpile>| {
-            imperialism_core::recall_trade_bids(
+            imperialism_simulation::recall_trade_bids(
                 case.nation,
                 &nations,
                 &mut ledgers,
@@ -150,8 +151,8 @@ native!(
     |world, case: NationCase| {
         world.access(
             |turn: Res<TurnState>,
-             mut rng: ResMut<RngState>,
-             market: Res<TradeMarketState>,
+             mut rng: ResMut<SimulationRng>,
+             market: Res<TradeMarket>,
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
              nations: Res<NationEntities>,
@@ -243,8 +244,8 @@ native!(
         let mut progress = begin_trade_phase(world);
         while let TradeProgress::Offer(offer) = progress {
             progress = world.access(
-                |mut rng: ResMut<RngState>,
-                 mut market: ResMut<TradeMarketState>,
+                |mut rng: ResMut<SimulationRng>,
+                 mut market: ResMut<TradeMarket>,
                  technology: Res<TechnologyState>,
                  mut diplomacy: ResMut<DiplomacyState>,
                  nations: Res<NationEntities>,

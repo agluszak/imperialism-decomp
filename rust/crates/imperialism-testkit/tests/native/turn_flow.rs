@@ -2,9 +2,9 @@
 
 use super::{NewspaperCase, turn_options};
 use bevy_ecs::prelude::World;
-use imperialism_core::{
-    GameData, NationId, PhaseCode, RngState, TurnAnswer, TurnState, TurnStop, advance_turn,
-    differential, pending_trade_offer, pending_trade_offer_cursor,
+use imperialism_model::{GameData, NationId, PhaseCode, SimulationRng, TurnState, TurnStop};
+use imperialism_simulation::{
+    TurnAnswer, advance_turn, differential, pending_trade_offer, pending_trade_offer_cursor,
 };
 use serde::{Deserialize, Serialize};
 
@@ -80,15 +80,18 @@ fn play_turns(
     let mut result = ConsecutiveTurnSequenceResult::default();
     let mut options = turn_options(world);
     for _ in 0..count {
-        let mut stop = imperialism_core::answer(TurnAnswer::EndOrders, options, world).unwrap();
+        let mut stop =
+            imperialism_simulation::answer(TurnAnswer::EndOrders, options, world).unwrap();
         loop {
             stop = match stop {
-                TurnStop::DiplomacyOffer | TurnStop::DiplomacyWarJoin => imperialism_core::answer(
-                    TurnAnswer::Diplomacy { accept: false },
-                    options,
-                    world,
-                )
-                .unwrap(),
+                TurnStop::DiplomacyOffer | TurnStop::DiplomacyWarJoin => {
+                    imperialism_simulation::answer(
+                        TurnAnswer::Diplomacy { accept: false },
+                        options,
+                        world,
+                    )
+                    .unwrap()
+                }
                 _ => break,
             };
         }
@@ -97,36 +100,38 @@ fn play_turns(
                 quantity: 0,
                 stop_buying: false,
             };
-            stop = imperialism_core::answer(answer, options, world).unwrap();
+            stop = imperialism_simulation::answer(answer, options, world).unwrap();
         }
         // The native runner dismisses synchronous minister dialogs inline.
         while stop == TurnStop::DebtNotice {
-            stop = imperialism_core::answer(TurnAnswer::AcknowledgeDebt, options, world).unwrap();
+            stop = imperialism_simulation::answer(TurnAnswer::AcknowledgeDebt, options, world)
+                .unwrap();
         }
         assert_eq!(stop, TurnStop::DealBook);
         result.stops.push(stop_name(stop));
         result
             .rng_states
-            .push(world.resource::<RngState>().crt_rand.state());
+            .push(world.resource::<SimulationRng>().crt_rand.state());
 
-        stop = imperialism_core::answer(TurnAnswer::CloseDealBook, options, world).unwrap();
+        stop = imperialism_simulation::answer(TurnAnswer::CloseDealBook, options, world).unwrap();
         while stop == TurnStop::TechnologyAdvance {
-            stop = imperialism_core::answer(TurnAnswer::AcknowledgeTechnology, options, world)
-                .unwrap();
+            stop =
+                imperialism_simulation::answer(TurnAnswer::AcknowledgeTechnology, options, world)
+                    .unwrap();
         }
         assert_eq!(stop, TurnStop::Newspaper);
         result.stops.push(stop_name(stop));
         result
             .rng_states
-            .push(world.resource::<RngState>().crt_rand.state());
+            .push(world.resource::<SimulationRng>().crt_rand.state());
 
         options.music = true;
-        stop = imperialism_core::answer(TurnAnswer::CloseNewspaper, options, world).unwrap();
+        stop = imperialism_simulation::answer(TurnAnswer::CloseNewspaper, options, world).unwrap();
         assert_eq!(stop, TurnStop::PlayerOrders);
         result.stops.push(stop_name(stop));
         result
             .rng_states
-            .push(world.resource::<RngState>().crt_rand.state());
+            .push(world.resource::<SimulationRng>().crt_rand.state());
         result
             .economic_turns
             .push(world.resource::<TurnState>().economic_turn);

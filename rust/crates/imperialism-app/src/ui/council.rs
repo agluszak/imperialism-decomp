@@ -17,12 +17,14 @@ use crate::AppState;
 use crate::media::RetailAudioAssets;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
-use imperialism_core::{
-    CouncilDecision, CouncilStage, CountryName, CountryStatus, DiplomacyState, MajorNationId,
-    MapMgr, NationEntities, OverlayAnchor, ProvinceEntities, ProvinceOwners, TurnAnswer,
-    TurnContinuation, TurnState, council_stage, council_vote_counts,
-};
 use imperialism_formats::{PictureId, RetailTextStylePreset, SoundId};
+use imperialism_model::{
+    CouncilStage, CountryName, CountryStatus, DiplomacyState, MajorNationId, MapMgr,
+    NationEntities, OverlayAnchor, ProvinceEntities, TurnContinuation, TurnState,
+};
+use imperialism_simulation::{
+    CouncilDecision, ProvinceOwners, TurnAnswer, council_stage, council_vote_counts,
+};
 
 pub(super) fn register(app: &mut App) {
     app.add_systems(
@@ -385,7 +387,7 @@ mod tests {
     use super::*;
     use crate::ui::{self, test_support, window::ModalWindow};
     use bevy::ui_widgets::Activate;
-    use imperialism_core::{GameSnapshot, TurnContinuation};
+    use imperialism_model::{GameSnapshot, TurnContinuation};
     use std::time::Duration;
 
     #[test]
@@ -393,7 +395,7 @@ mod tests {
     fn retail_council_reveals_votes_before_offering_the_player_victory() -> anyhow::Result<()> {
         use crate::ui::council_map::BallotFlag;
         use bevy::time::TimeUpdateStrategy;
-        use imperialism_core::ProvinceId;
+        use imperialism_model::ProvinceId;
 
         let mut parts = test_support::beginning_of_game_parts();
         let player = MajorNationId::from_nation(parts.turn.active_nation).unwrap();
@@ -489,7 +491,7 @@ mod tests {
             let mut parts = test_support::beginning_of_game_parts();
             parts.continuation = TurnContinuation::CouncilOfGovernors(stage);
             let mut app = App::new();
-            app.add_plugins(imperialism_core::SimulationPlugin);
+            app.add_plugins(imperialism_simulation::SimulationPlugin);
             app.init_resource::<ButtonInput<KeyCode>>();
             app.add_plugins((
                 MinimalPlugins,

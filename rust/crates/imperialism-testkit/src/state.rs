@@ -1,10 +1,8 @@
 //! Semantic comparison of a reconstructed save with the state after a Rust operation.
 
 use anyhow::{Context, Result, ensure};
-use imperialism_core::{
-    GameSnapshot, MajorNationId, MissionData, NationId, NationTable, ShipId,
-    differential::mission_rosters,
-};
+use imperialism_model::{GameSnapshot, MajorNationId, MissionData, NationId, NationTable, ShipId};
+use imperialism_simulation::differential::mission_rosters;
 use serde::Serialize;
 use serde_json::{Value, to_value};
 use std::collections::HashMap;
@@ -264,18 +262,20 @@ fn project_objects(game: &GameSnapshot, state: &mut Value) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use imperialism_core::{
-        GameData, GameSnapshot, NavyMissionSelection, NavyMissionState, NavyRecord, RetailCrtRng,
-        RetailLcg, RngState, ShipRecord,
-    };
     use imperialism_formats::LegacySaveV62;
+    use imperialism_model::{
+        GameData, GameSnapshot, NavyMissionSelection, NavyMissionState, NavyRecord, RetailCrtRng,
+        RetailLcg, ShipRecord, SimulationRng,
+    };
 
     fn load(bytes: &[u8]) -> Result<GameSnapshot> {
-        Ok(LegacySaveV62::parse(bytes)?.game_state_parts(RngState {
-            crt_rand: RetailCrtRng::from_state(1),
-            map_generation: RetailLcg::from_state(2),
-            zone_status: RetailLcg::from_state(3),
-        })?)
+        Ok(
+            LegacySaveV62::parse(bytes)?.game_state_parts(SimulationRng {
+                crt_rand: RetailCrtRng::from_state(1),
+                map_generation: RetailLcg::from_state(2),
+                zone_status: RetailLcg::from_state(3),
+            })?,
+        )
     }
 
     const START: &[u8] = include_bytes!("../../../../fixtures/retail/beginning_of_game.imp");
@@ -315,7 +315,7 @@ mod tests {
     fn compares_a_suspended_turn_even_with_identical_saves() -> Result<()> {
         let mut parts = load(START)?;
         let expected = parts.clone().with_loaded_stacks();
-        parts.continuation = imperialism_core::TurnContinuation::DealBook;
+        parts.continuation = imperialism_model::TurnContinuation::DealBook;
         let error = assert_game_state_eq(&expected, &parts.with_loaded_stacks()).unwrap_err();
         assert!(error.to_string().contains("continuation"), "{error}");
         Ok(())
@@ -350,7 +350,7 @@ mod tests {
 
     #[test]
     fn only_a_new_town_without_yields_can_have_an_uninitialized_city_flag() -> Result<()> {
-        use imperialism_core::{MajorNationTable, NationRecords, ResourceKind};
+        use imperialism_model::{MajorNationTable, NationRecords, ResourceKind};
 
         let parts = load(START)?;
         let game = |created_turn, amount, flag| {

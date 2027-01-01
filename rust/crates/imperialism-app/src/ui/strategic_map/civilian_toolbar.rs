@@ -11,8 +11,9 @@ use crate::ui::retail::resources::CivilianUnitKindRetailResources;
 use crate::ui::strategic_map::map_interaction::{order_from_map, show_next_cycle};
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
-use imperialism_core::*;
 use imperialism_formats::*;
+use imperialism_model::*;
+use imperialism_simulation::*;
 
 const CIVILIAN_LEGEND_GROUP: u16 = 0x272d;
 const RESOURCE_ICON_ATLAS: PictureId = PictureId::new(750);
@@ -99,7 +100,9 @@ pub(super) fn bind_civilian_toolbar(
             move |_: On<ScreenAction>, mut commands: Commands| {
                 order_from_map(
                     &mut commands,
-                    move |from, world| imperialism_core::finish_civilian(from, mode, world).ok(),
+                    move |from, world| {
+                        imperialism_simulation::finish_civilian(from, mode, world).ok()
+                    },
                     show_next_cycle,
                 );
             },

@@ -2,7 +2,7 @@
 
 use super::model::LegacyFixedRecordList;
 use crate::legacy_stream::{LegacyStream, LegacyWriter};
-use imperialism_core::{CivilianCompletion, NationId};
+use imperialism_model::{CivilianCompletion, NationId};
 
 const RECORD_SIZE: u16 = 14;
 
@@ -253,7 +253,7 @@ mod tests {
     #[test]
     fn completion_thresholds_resume_from_saved_signed_counts() {
         use CivilianCompletion::*;
-        use imperialism_core::CivilianUnitKind::{Farmer, Miner};
+        use imperialism_model::CivilianUnitKind::{Farmer, Miner};
         let mut index = HelpIndex::default();
         for (event, due) in [
             (Rail, false),

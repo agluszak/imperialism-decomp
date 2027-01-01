@@ -59,8 +59,8 @@ screen tree.
 
 ## State and rendering
 
-The game in progress is a set of core resources, such as `Nations`, `MapMgr` and
-`TurnState`, and of entities with core components, such as ships, military units and
+The game in progress is a set of simulation resources, such as `NationEntities`, `MapMgr` and
+`TurnState`, and of entities with simulation components, such as ships, military units and
 provinces. Do not mirror gameplay into UI components. Camera, selection, window
 positions and other presentation state have a distinct screen-local
 resource/component owner. Hover, press, focus and slider state belong to the widget.
@@ -71,7 +71,7 @@ others. A view redraws when what it shows changes: name the resources in
 conditions for the components.
 
 An input handler triggers the command event for an order, such as `RenameUnit`, and
-does not write the game itself. Commands that the core still offers as functions take
+does not write the game itself. Commands that the simulation still offers as functions take
 the resources they write as `ResMut`. Taking one mutably counts as a change, so only a
 handler that may write should do it, and a system that builds or binds a view never
 does. If entry to a screen must first change the game, do it in a separate system
@@ -94,7 +94,7 @@ Give state the lifetime of its owner:
 - The process owns preferences, the catalog, retail assets, audio, and the few
   values retail itself never resets. Say so on the type, as `LastCityAdvice`
   and `AlternateInteriorMinister` do.
-- A game owns the core resources, `StrategicView`, `CityWindows` and `Briefings`.
+- A game owns the simulation resources, `StrategicView`, `CityWindows` and `Briefings`.
   `install_session` replaces all of them. Entering the main menu ends them,
   after the last screen has closed.
 - A screen owns its entities, with their view components, and any resource it
@@ -124,7 +124,7 @@ Open a dialog with `open_dialog` or `open_linger_dialog`. They spawn the modal
 and run its binder, so a dialog cannot appear with unbound controls.
 
 Screens read the game to render, including after orders issued
-outside a button handler. On entering Trade, core refreshes capacity before
+outside a button handler. On entering Trade, the simulation refreshes capacity before
 recalling orders. Its borrowed `TradeBoard` shares one bid count across
 the rows of a render. Each edit checks the live ledger again, so a sale
 quantity event cannot replace a newer bid.
@@ -192,7 +192,7 @@ arrow while a modal covers the view, then resumes the underlying request.
 Despawning the view releases its cursor even when the pointer never moves.
 
 In tactical battles, follow a change of selection or position when the
-core applies an action. This preserves manual pans across unrelated
+the simulation applies an action. This preserves manual pans across unrelated
 updates. Resolve a click using the displayed surface offset because a
 previous order may have requested a pan in the same frame. A rejected
 deployment can skip redraw. A live attack or move can refresh reachability
@@ -231,9 +231,9 @@ the minimap observes the camera, game and local drag.
 
 Route toolbar actions through `bind_screen_action` and check the active
 selection before applying an order. Two activations may arrive before the
-visible command page catches up. Pass the current selection to the core for
+visible command page catches up. Pass the current selection to the simulation for
 subsequent cycles and tile actions.
-The core chooses the next unit and consumes its completion once. Bevy centers
+The simulation chooses the next unit and consumes its completion once. Bevy centers
 the camera, plays cues and displays the returned message. A normal press
 resolves the live tile again using the same priority rules as hover.
 

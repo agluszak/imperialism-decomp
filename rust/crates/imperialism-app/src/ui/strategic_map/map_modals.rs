@@ -29,8 +29,9 @@ use bevy::ui::{InteractionDisabled, Pressed};
 use bevy::ui_widgets::Activate;
 use bevy::ui_widgets::Button;
 use enum_map::Enum;
-use imperialism_core::*;
 use imperialism_formats::{PictureId, RetailTextStylePreset, SoundId};
+use imperialism_model::*;
+use imperialism_simulation::*;
 
 // A page turn hides the row immediately, before Bevy propagates visibility
 // to its children. Recheck both when applying queued actions in command order.
@@ -232,7 +233,7 @@ fn bind_disband_dialog(
         .observe(move |_: On<DialogChoice>, mut commands: Commands| {
             order_from_map(
                 &mut commands,
-                move |from, world| imperialism_core::disband_civilian(from, unit, world).ok(),
+                move |from, world| imperialism_simulation::disband_civilian(from, unit, world).ok(),
                 show_next_cycle,
             );
         });
@@ -368,7 +369,7 @@ fn bind_engineer_dialog(
                 order_from_map(
                     &mut commands,
                     move |from, world| {
-                        let order = imperialism_core::order_engineer_construction(
+                        let order = imperialism_simulation::order_engineer_construction(
                             from, unit, choice, world,
                         );
                         Some((unit, choice, order))
@@ -618,7 +619,7 @@ fn bind_purchase_dialog(
     map: Res<MapMgr>,
     provinces: Res<ProvinceEntities>,
     names: Query<&ProvinceName>,
-    market: Res<TradeMarketState>,
+    market: Res<TradeMarket>,
     nations: Res<NationEntities>,
     treasuries: Query<&Treasury>,
     credits: Query<&Credit>,
@@ -652,7 +653,8 @@ fn bind_purchase_dialog(
                 order_from_map(
                     &mut commands,
                     move |from, world| {
-                        imperialism_core::order_developer_purchase(from, unit, tile, world).ok()
+                        imperialism_simulation::order_developer_purchase(from, unit, tile, world)
+                            .ok()
                     },
                     show_purchase,
                 );
@@ -874,7 +876,7 @@ fn bind_friendly_fleet_report(
         .observe(move |_: On<DialogChoice>, mut commands: Commands| {
             order_from_map(
                 &mut commands,
-                move |from, world| Some(imperialism_core::recall_fleet(from, force, world)),
+                move |from, world| Some(imperialism_simulation::recall_fleet(from, force, world)),
                 show_next,
             );
         });

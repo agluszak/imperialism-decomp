@@ -2,8 +2,8 @@
 
 use anyhow::Context;
 use clap::Parser;
-use imperialism_core::{RetailCrtRng, RetailLcg, RngState};
 use imperialism_formats::{RetailAssets, load_game_from_bytes};
+use imperialism_model::{RetailCrtRng, RetailLcg, SimulationRng};
 use std::path::PathBuf;
 
 #[derive(Debug, Parser)]
@@ -35,7 +35,7 @@ fn main() -> anyhow::Result<()> {
                 .with_context(|| format!("failed to read retail save {}", path.display()))?;
             Some(load_game_from_bytes(
                 &bytes,
-                RngState {
+                SimulationRng {
                     crt_rand: RetailCrtRng::from_state(context[0]),
                     map_generation: RetailLcg::from_state(context[1]),
                     zone_status: RetailLcg::from_state(context[2]),

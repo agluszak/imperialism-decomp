@@ -15,7 +15,8 @@ enum-map.workspace = true
 gstreamer = "0.25"
 gstreamer-app = "0.25"
 gstreamer-video = "0.25"
-imperialism-core = { path = "../imperialism-core" }
+imperialism-model = { path = "../imperialism-model" }
+imperialism-simulation = { path = "../imperialism-simulation" }
 imperialism-formats = { path = "../imperialism-formats" }
 thiserror.workspace = true
 

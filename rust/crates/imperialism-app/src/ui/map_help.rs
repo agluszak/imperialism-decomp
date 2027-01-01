@@ -6,8 +6,9 @@ use super::{GamePreferences, RetailUiAssets, generated};
 use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
 use bevy::ui_widgets::Button as UiButton;
-use imperialism_core::{CouncilStage, MajorNationId, TurnContinuation, TurnState, council_stage};
 use imperialism_formats::{HelpIndex, HelpSet, PictureId, RetailTextStylePreset};
+use imperialism_model::{CouncilStage, MajorNationId, TurnContinuation, TurnState};
+use imperialism_simulation::council_stage;
 
 const LINK_BLUE: Color = Color::srgb(0.05, 0.08, 0.65);
 
@@ -419,7 +420,7 @@ mod tests {
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn automatic_help_opens_once_on_entry_and_respects_the_preference() -> anyhow::Result<()> {
         use crate::ui::{insert_game_session_world, test_support};
-        use imperialism_core::Difficulty;
+        use imperialism_model::Difficulty;
         let mut app = test_support::retail_app(AppState::StrategicMap)?;
         let mut parts = test_support::beginning_of_game_parts();
         parts.turn.economic_turn = 8;

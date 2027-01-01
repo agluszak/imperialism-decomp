@@ -18,12 +18,13 @@ use bevy::ui::InteractionDisabled;
 #[cfg(test)]
 use bevy::ui_widgets::Activate;
 use bevy::window::PrimaryWindow;
-use imperialism_core::{
+use imperialism_formats::PictureId;
+use imperialism_model::{
     CountryName, CountryStatus, DiplomacyState, FleetMembers, Fortification, Holdings, JoinsOrder,
     ManagementScreen, MapMgr, NationEntities, NavalAggression, Ocean, OverlayAnchor,
-    TechnologyState, TownState, TurnAnswer, TurnState,
+    TechnologyState, TownState, TurnState,
 };
-use imperialism_formats::PictureId;
+use imperialism_simulation::TurnAnswer;
 
 pub(crate) struct StrategicMapPlugin;
 
@@ -169,7 +170,7 @@ fn enter_strategic_map_view(world: &mut World) {
     let origin = world
         .resource::<StrategicView>()
         .detailed_origin(world.resource::<MapMgr>());
-    let cycle = imperialism_core::enter_terrain_map(world);
+    let cycle = imperialism_simulation::enter_terrain_map(world);
     world
         .resource_mut::<StrategicView>()
         .set_if_neq(StrategicView::Detailed { origin });
@@ -305,11 +306,14 @@ mod tests {
     use crate::ui::test_support::OPTIONS;
     use crate::ui::{insert_game_session_world, test_support::beginning_of_game};
     use bevy::ecs::system::RunSystemOnce;
-    use imperialism_core::{GameSnapshot, NationId, answer, resume_retail_save_on_strategic_map};
+    use imperialism_model::{GameSnapshot, NationId, resume_retail_save_on_strategic_map};
+    use imperialism_simulation::StartGame;
+    use imperialism_simulation::answer;
 
     #[test]
     fn map_entry_skips_unavailable_civilians_and_centers_the_first_army() {
-        use imperialism_core::*;
+        use imperialism_model::*;
+        use imperialism_simulation::*;
         let mut parts = crate::ui::test_support::beginning_of_game_parts();
         parts.civilian_units.clear();
         let nation = parts.turn.active_nation;
@@ -471,7 +475,7 @@ mod tests {
     #[test]
     fn end_turn_only_accepts_one_activation_before_the_screen_changes() {
         let mut app = App::new();
-        app.add_plugins(imperialism_core::SimulationPlugin);
+        app.add_plugins(imperialism_simulation::SimulationPlugin);
         app.init_resource::<ButtonInput<KeyCode>>();
         app.insert_resource(State::new(AppState::StrategicMap))
             .init_resource::<NextState<AppState>>()
@@ -496,7 +500,7 @@ mod tests {
     #[test]
     fn double_activation_cannot_skip_alerts_before_the_first_dialog_opens() {
         use crate::ui::{GamePreferences, test_support};
-        use imperialism_core::{GameSnapshot, TurnStop};
+        use imperialism_model::{GameSnapshot, TurnStop};
 
         let mut parts = test_support::beginning_of_game_parts();
         parts.turn.economic_turn = 3;
@@ -505,7 +509,7 @@ mod tests {
         let mut expected = parts.with_loaded_stacks();
         resume_retail_save_on_strategic_map(&mut expected.turn);
         let mut app = App::new();
-        app.add_plugins(imperialism_core::SimulationPlugin);
+        app.add_plugins(imperialism_simulation::SimulationPlugin);
         app.init_resource::<ButtonInput<KeyCode>>();
         app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
             .insert_state(AppState::StrategicMap)
@@ -532,7 +536,7 @@ mod tests {
     #[test]
     fn loaded_report_captions_survive_a_resave_and_expire_with_their_reports() {
         use crate::ui::{GamePreferences, test_support};
-        use imperialism_core::{
+        use imperialism_model::{
             BattleReport, BattleReportCaption, BattleReportKind, BattleReportSide,
             BattleReportSideSlot, BattleReportSideTable, GameSnapshot, LandBattleOutcome,
             ProvinceId,
@@ -569,7 +573,7 @@ mod tests {
         assert_eq!(&loaded.game.battle_reports, &game.battle_reports);
 
         let mut app = App::new();
-        app.add_plugins(imperialism_core::SimulationPlugin);
+        app.add_plugins(imperialism_simulation::SimulationPlugin);
         app.init_resource::<ButtonInput<KeyCode>>();
         app.insert_resource(State::new(AppState::StrategicMap))
             .init_resource::<NextState<AppState>>()

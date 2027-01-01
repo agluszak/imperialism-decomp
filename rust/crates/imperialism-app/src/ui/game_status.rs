@@ -12,12 +12,13 @@ use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 #[cfg(test)]
 use bevy::ui_widgets::Activate;
-use imperialism_core::{
-    AidAllocation, CityOrders, CountryName, CountryStatus, DiplomacyState, FightingShips,
-    FightingUnits, Holdings, MajorNationTable, NationCapacities, NationEntities, Production,
-    StatusMetric, TradeLedger, TurnState, Workforce, status_chart,
-};
 use imperialism_formats::{PictureId, RetailTextStylePreset, SoundId};
+use imperialism_model::{
+    AidAllocation, CityOrders, CountryName, CountryStatus, DiplomacyState, Holdings,
+    MajorNationTable, NationCapacities, NationEntities, Production, TradeLedger, TurnState,
+    Workforce,
+};
+use imperialism_simulation::{FightingShips, FightingUnits, StatusMetric, status_chart};
 
 #[derive(Component)]
 struct StatusChart {
@@ -335,7 +336,9 @@ fn close(_: On<ScreenAction>, turn: Res<TurnState>, mut next: ResMut<NextState<A
 mod tests {
     use super::*;
     use crate::ui::{self, test_support};
-    use imperialism_core::{GameSnapshot, WorldAccess, resume_retail_save_on_strategic_map};
+    use imperialism_model::{GameSnapshot, resume_retail_save_on_strategic_map};
+    use imperialism_simulation::StartGame;
+    use imperialism_simulation::WorldAccess;
 
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]

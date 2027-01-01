@@ -2,7 +2,8 @@
 
 use super::EmptyCase;
 use bevy_ecs::prelude::*;
-use imperialism_core::*;
+use imperialism_model::*;
+use imperialism_simulation::*;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize)]
@@ -120,7 +121,7 @@ native!(navy_toolbar_counts, |world, _: NavyZoneCase| {
         let force = first_entity(world);
         world.access(
             |forces: Query<&FleetMembers>, ships: Query<(&ShipType, &JoinsOrder)>| {
-                imperialism_core::navy_toolbar_counts(Some(force), &forces, &ships)
+                imperialism_simulation::navy_toolbar_counts(Some(force), &forces, &ships)
             },
         )
     })

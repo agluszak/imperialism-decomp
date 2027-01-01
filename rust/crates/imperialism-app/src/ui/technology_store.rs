@@ -16,11 +16,12 @@ use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Button;
-use imperialism_core::{
-    CountryStatus, ManagementScreen, NationEntities, ResearchRefused, Technology, TechnologyOffer,
-    TechnologyResearchRejection, TechnologyState, ToggleResearch, TurnState,
-};
 use imperialism_formats::{PictureId, RetailTextStylePreset};
+use imperialism_model::{
+    CountryStatus, ManagementScreen, NationEntities, Technology, TechnologyOffer, TechnologyState,
+    TurnState,
+};
+use imperialism_simulation::{ResearchRefused, TechnologyResearchRejection, ToggleResearch};
 
 const TECHNOLOGIES_PER_PAGE: usize = 6;
 
@@ -325,14 +326,18 @@ fn on_technology_help(_activate: On<ScreenAction>, mut commands: Commands) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use imperialism_core::{Credit, Treasury};
-    use imperialism_core::{NationRecords, WorldAccess, toggle_technology_research};
+    use imperialism_model::NationRecords;
+    use imperialism_model::{Credit, Treasury};
+    use imperialism_simulation::StartGame;
+    use imperialism_simulation::{WorldAccess, toggle_technology_research};
 
     use crate::ui::{self, test_support, window::ModalWindow};
     use bevy::ecs::system::RunSystemOnce;
     use bevy::ui::Pressed;
     use bevy::ui_widgets::Activate;
-    use imperialism_core::{GameSnapshot, MajorNationId, NationEntities, TechnologyResearchStatus};
+    use imperialism_model::{
+        GameSnapshot, MajorNationId, NationEntities, TechnologyResearchStatus,
+    };
 
     fn store_app(game: &GameSnapshot) -> anyhow::Result<App> {
         let mut app = test_support::retail_app(AppState::TechnologyStore)?;

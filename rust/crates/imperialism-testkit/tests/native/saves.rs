@@ -1,9 +1,10 @@
 use bevy_ecs::prelude::Res;
-use imperialism_core::{
-    CivilianPlaces, CurrentWork, GameSnapshot, TurnState, WorldAccess, activate_civilian_selection,
-    first_idle_civilian,
-};
 use imperialism_formats::LegacySaveV62;
+use imperialism_model::{CurrentWork, GameSnapshot, TurnState};
+use imperialism_simulation::StartGame;
+use imperialism_simulation::{
+    CivilianPlaces, WorldAccess, activate_civilian_selection, first_idle_civilian,
+};
 use imperialism_testkit::{assert_game_state_eq, run_runtime};
 
 fn compare_load(scenario: &str, bytes: &[u8]) -> anyhow::Result<()> {

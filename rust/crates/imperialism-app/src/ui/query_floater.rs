@@ -6,11 +6,11 @@ use super::window::{bind_modal_keys, bind_window_action, open_dialog};
 use crate::AppState;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
-use imperialism_core::{
-    BattleReports, CountryStatus, NationEntities, NewsState, TurnState, can_reopen_newspaper,
-    has_battles_involving, nation_is_eligible_for_optional_phase,
-};
 use imperialism_formats::RetailTextStylePreset;
+use imperialism_model::{BattleReports, CountryStatus, NationEntities, NewsState, TurnState};
+use imperialism_simulation::{
+    can_reopen_newspaper, has_battles_involving, nation_is_eligible_for_optional_phase,
+};
 
 pub(crate) fn bind_query_floater_control(commands: &mut Commands, query: Entity) {
     commands.entity(query).remove::<InteractionDisabled>();
@@ -171,7 +171,7 @@ mod tests {
     use crate::ui::window::ModalWindow;
     use crate::ui::{self, test_support};
     use bevy::ui_widgets::Activate;
-    use imperialism_core::GameSnapshot;
+    use imperialism_model::GameSnapshot;
 
     fn open_menu(game: GameSnapshot) -> anyhow::Result<App> {
         let mut app = test_support::retail_app(AppState::StrategicMap)?;

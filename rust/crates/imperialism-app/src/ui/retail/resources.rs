@@ -1,12 +1,13 @@
-//! Shared, reusable mappings from `imperialism-core` semantic values to typed
+//! Shared, reusable mappings from `imperialism-model` semantic values to typed
 //! retail resource identities. Screen-specific resource choices stay local to
 //! their modules. Loading stays in `RetailUiAssets` / `RetailAssets`.
 
-use imperialism_core::{
-    CityFacilitySlot, CivilianUnitKind, CivilianUnitTable, EngineerConstructionChoice, FortLevel,
-    MilitaryUnitKind, ResourceKind, ShipType, ShipTypeTable, Technology, TechnologyTable,
-};
 use imperialism_formats::{PictureId, SoundId, StringGroup, StringResourceId};
+use imperialism_model::{
+    CityFacilitySlot, CivilianUnitKind, CivilianUnitTable, FortLevel, MilitaryUnitKind,
+    ResourceKind, ShipType, ShipTypeTable, Technology, TechnologyTable,
+};
+use imperialism_simulation::EngineerConstructionChoice;
 
 const CITY_BUILDING_NAMES: StringGroup = StringGroup::new(0x2719);
 const CITY_CONSTRUCTION_HEADLINE_GROUP_BASE: u16 = 0x2422;

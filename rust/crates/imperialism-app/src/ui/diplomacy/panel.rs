@@ -323,7 +323,7 @@ pub(super) fn layout_diplomacy_panel_text(
 
 pub(super) fn sync_diplomacy_panel_text(
     turn: Res<TurnState>,
-    market: Res<TradeMarketState>,
+    market: Res<TradeMarket>,
     technology: Res<TechnologyState>,
     diplomacy: Res<DiplomacyState>,
     nations: Res<NationEntities>,

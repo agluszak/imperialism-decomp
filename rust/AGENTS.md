@@ -5,7 +5,9 @@ ABI layout and compiler control flow as evidence when designing semantic Rust ty
 
 ## Ownership
 
-- `imperialism-core` owns deterministic gameplay state, rules, sequencing and mutation. It may
+- `imperialism-model` owns gameplay state: components, relationships, resources, identifiers, and
+  calculations on them that need no rule outside the value. Of Bevy it uses only `bevy_ecs`.
+- `imperialism-simulation` owns deterministic rules, sequencing and mutation, on the model. It may
   depend on `bevy_ecs` and `bevy_app`, not on the rest of Bevy. Rules are systems, or functions
   that take queries of exactly the components they use; no type stands for every object of a kind.
   Only an operation that creates, removes or relinks entities, or that can reach the whole game,
@@ -22,11 +24,11 @@ ABI layout and compiler control flow as evidence when designing semantic Rust ty
 - `imperialism-testkit` owns access to the C++ oracle in a separate process and compares semantic
   results.
 
-[The ECS migration plan](docs/ecs-migration.md) describes where simulation state is moving.
+[The ECS migration](docs/ecs-migration.md) explains how simulation state is represented.
 
 ## Fidelity
 
-- Use direct typed core operations in production. Preserve stable identity, iteration order, RNG
+- Use direct typed simulation operations in production. Preserve stable identity, iteration order, RNG
   state and consumption, ordered effects, results and rejection behavior across supported games.
 - A test starts a game with `GameSnapshot::start` and works on that world with the real systems and
   queries. `GameSnapshot` is for loading, saving and whole-game comparisons, not for running rules.

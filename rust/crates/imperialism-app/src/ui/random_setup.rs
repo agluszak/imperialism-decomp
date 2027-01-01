@@ -17,7 +17,8 @@ use bevy::prelude::*;
 use bevy::text::{EditableText, TextCursorStyle};
 use bevy::ui::{Checked, InteractionDisabled};
 use bevy::ui_widgets::{RadioButton, SelectAllOnFocus, radio_self_update};
-use imperialism_core::*;
+use imperialism_model::*;
+use imperialism_simulation::*;
 
 const PLANET_SEED_MAX_CHARS: usize = 32;
 /// Retail country-name edit limit used by Random Setup (`coun`).

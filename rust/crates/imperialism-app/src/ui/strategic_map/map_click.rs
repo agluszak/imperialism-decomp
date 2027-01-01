@@ -17,8 +17,9 @@ use bevy::picking::events::PointerPress;
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 use bevy::ui::RelativeCursorPosition;
-use imperialism_core::*;
 use imperialism_formats::SoundId;
+use imperialism_model::*;
+use imperialism_simulation::*;
 
 const CIVILIAN_SELECTED_SOUND: SoundId = SoundId::new(0x2338);
 
@@ -130,7 +131,7 @@ pub(super) fn select_map_tile(event: On<SelectMapTile>, mut commands: Commands) 
             Some((
                 from,
                 tile,
-                imperialism_core::click_strategic_map(from, tile, world),
+                imperialism_simulation::click_strategic_map(from, tile, world),
             ))
         },
         show_click,

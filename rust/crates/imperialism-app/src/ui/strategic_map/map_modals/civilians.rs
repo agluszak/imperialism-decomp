@@ -80,7 +80,8 @@ pub(super) fn bind_civilian_ledger(
                 order_from_map(
                     &mut commands,
                     move |from, world| {
-                        let next = imperialism_core::select_civilian_on_tile(from, tile, world);
+                        let next =
+                            imperialism_simulation::select_civilian_on_tile(from, tile, world);
                         Some((tile, next.ok()))
                     },
                     show_civilian,
@@ -159,7 +160,7 @@ pub(super) fn bind_civilian_report(
         .observe(move |_: On<DialogChoice>, mut commands: Commands| {
             order_from_map(
                 &mut commands,
-                move |from, world| imperialism_core::recall_civilian(from, unit, world).ok(),
+                move |from, world| imperialism_simulation::recall_civilian(from, unit, world).ok(),
                 show_next,
             );
         });

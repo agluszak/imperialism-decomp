@@ -2,7 +2,8 @@
 
 use super::NationCase;
 use bevy_ecs::prelude::{Query, Res, World};
-use imperialism_core::*;
+use imperialism_model::*;
+use imperialism_simulation::*;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize)]

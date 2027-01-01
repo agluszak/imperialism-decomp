@@ -10,9 +10,12 @@ use crate::ui::strategic_map::map_interaction::{order_from_map, show_next_cycle}
 use bevy::prelude::*;
 use bevy::ui::Checked;
 use enum_map::EnumMap;
-use imperialism_core::{
-    FleetMembers, JoinsOrder, NavalAggression, NavyRosterKind, NavyToolbarClass,
-    SelectToolbarClass, SetAggression, ShipType, StrategicSelection, TaskForceId, TechnologyState,
+use imperialism_model::{
+    FleetMembers, JoinsOrder, NavalAggression, NavyToolbarClass, ShipType, TaskForceId,
+    TechnologyState,
+};
+use imperialism_simulation::{
+    NavyRosterKind, SelectToolbarClass, SetAggression, StrategicSelection,
     navy_toolbar_class_ship_type, navy_toolbar_counts,
 };
 
@@ -87,7 +90,7 @@ pub(super) fn bind_navy_toolbar(
                 order_from_map(
                     &mut commands,
                     move |from, world| {
-                        imperialism_core::finish_fleet(from, reserve_extra, world).ok()
+                        imperialism_simulation::finish_fleet(from, reserve_extra, world).ok()
                     },
                     show_next_cycle,
                 );
@@ -172,7 +175,8 @@ mod tests {
 
     use bevy::ui_widgets::Activate;
     use bevy::window::PrimaryWindow;
-    use imperialism_core::*;
+    use imperialism_model::*;
+    use imperialism_simulation::*;
     use indexmap::IndexMap;
 
     fn two_forces() -> (GameSnapshot, TaskForceId, TaskForceId) {

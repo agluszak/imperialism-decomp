@@ -20,8 +20,9 @@ use bevy::prelude::*;
 use bevy::ui::{Checked, InteractionDisabled, RelativeCursorPosition};
 #[cfg(test)]
 use bevy::ui_widgets::{Activate, ValueChange};
-use imperialism_core::*;
 use imperialism_formats::*;
+use imperialism_model::*;
+use imperialism_simulation::*;
 use std::time::Duration;
 
 mod building_layout_generated;

@@ -3,7 +3,8 @@
 #![forbid(unsafe_code)]
 
 use bevy_ecs::world::World;
-use imperialism_core::{MajorNationId, TurnOptions, TurnState};
+use imperialism_model::{MajorNationId, TurnState};
+use imperialism_simulation::TurnOptions;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -20,7 +21,7 @@ struct NewspaperCase {
     story_ids: Vec<i32>,
 }
 
-fn province_index(province: Option<imperialism_core::ProvinceId>) -> i32 {
+fn province_index(province: Option<imperialism_model::ProvinceId>) -> i32 {
     province.map_or(-1, |id| i32::from(id.get()))
 }
 

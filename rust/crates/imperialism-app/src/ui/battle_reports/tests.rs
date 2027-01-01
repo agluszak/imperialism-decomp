@@ -5,7 +5,8 @@ use super::*;
 use crate::ui::test_support::{self, beginning_of_game};
 use crate::ui::window::ModalWindow;
 use bevy::ui_widgets::Activate;
-use imperialism_core::GameSnapshot;
+use imperialism_model::GameSnapshot;
+use imperialism_simulation::StartGame;
 
 #[test]
 fn stock_bar_source_switches_strips_and_caps_width() {

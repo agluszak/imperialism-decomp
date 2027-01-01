@@ -1,6 +1,7 @@
 //! Native transition differentials for ownership phase boundaries.
 
-use imperialism_core::*;
+use imperialism_model::*;
+use imperialism_simulation::*;
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]

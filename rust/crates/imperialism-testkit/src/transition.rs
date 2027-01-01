@@ -2,7 +2,8 @@
 
 use anyhow::{Context, Result};
 use bevy_ecs::world::World;
-use imperialism_core::GameSnapshot;
+use imperialism_model::GameSnapshot;
+use imperialism_simulation::StartGame;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -81,8 +82,9 @@ fn compare_post_state(mut native: GameSnapshot, actual: &GameSnapshot) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
-    use imperialism_core::{
-        DiplomacyState, NewsState, PROVINCE_COUNT, PendingWorkState, PhaseCode, RngState, TurnState,
+    use imperialism_model::{
+        DiplomacyState, NewsState, PROVINCE_COUNT, PendingWorkState, PhaseCode, SimulationRng,
+        TurnState,
     };
     use serde_json::json;
     use std::fs;
@@ -140,7 +142,7 @@ mod tests {
     }
 
     fn draw(world: &mut World, count: usize) -> Vec<i32> {
-        let mut rng = world.resource_mut::<RngState>();
+        let mut rng = world.resource_mut::<SimulationRng>();
         (0..count).map(|_| rng.next_crt_rand()).collect()
     }
 
@@ -161,8 +163,8 @@ mod tests {
                     .as_array(),
                 tiers.as_slice()
             );
-            assert_eq!(world.resource::<RngState>().map_generation.state(), 2);
-            assert_eq!(world.resource::<RngState>().zone_status.state(), 3);
+            assert_eq!(world.resource::<SimulationRng>().map_generation.state(), 2);
+            assert_eq!(world.resource::<SimulationRng>().zone_status.state(), 3);
             draw(world, count)
         })
     }
@@ -186,9 +188,9 @@ mod tests {
 
     #[test]
     fn only_pending_localization_is_excluded_from_combat_replay() -> Result<()> {
-        use imperialism_core::{
+        use imperialism_model::BattleReportSideSlot::{Left, Right};
+        use imperialism_model::{
             BattleReport, BattleReportCaption, BattleReportKind, BattleReportSide,
-            BattleReportSideSlot::{Left, Right},
             BattleReportSideTable, NationId, OceanZoneId, TaskForceOrder,
         };
 
@@ -233,7 +235,7 @@ mod tests {
         after.turn.selected_asset_set += 1;
         let bytes = LegacySaveV62::from_game_state(
             &after.with_loaded_stacks(),
-            imperialism_core::TileId::new(0),
+            imperialism_model::TileId::new(0),
             &Default::default(),
             &Default::default(),
             Default::default(),

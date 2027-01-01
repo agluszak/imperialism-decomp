@@ -4,7 +4,8 @@ use crate::ui::test_support::{self, OPTIONS, beginning_of_game_parts};
 use crate::ui::window::ModalWindow;
 use bevy::ecs::system::RunSystemOnce;
 use bevy::state::app::StatesPlugin;
-use imperialism_core::GameSnapshot;
+use imperialism_model::GameSnapshot;
+use imperialism_simulation::StartGame;
 use std::time::Duration;
 
 fn idle_unit(unit: &MilitaryUnitRecord) -> MilitaryUnitRecord {
@@ -174,7 +175,7 @@ fn battle_fixture(reports: BattleReports, reinforcement: Option<MilitaryUnitKind
 
 fn test_app(state: GameSnapshot) -> App {
     let mut app = App::new();
-    app.add_plugins(imperialism_core::SimulationPlugin);
+    app.add_plugins(imperialism_simulation::SimulationPlugin);
     state.install(app.world_mut());
     let mut preferences = crate::ui::preferences::GamePreferences::default();
     preferences.set_tactical_battles_enabled(true);
@@ -402,7 +403,7 @@ fn resume_battle(world: &mut World) {
     let options = world
         .resource::<super::super::GamePreferences>()
         .turn_options();
-    let stop = imperialism_core::advance_turn(options, world);
+    let stop = imperialism_simulation::advance_turn(options, world);
     world
         .run_system_cached_with(super::super::session::present_stop, stop)
         .unwrap();
@@ -430,7 +431,7 @@ fn resuming_an_offer_routes_only_watched_battles_to_tactics() {
         (true, AppState::LandBattle, &game),
     ] {
         let mut app = App::new();
-        app.add_plugins(imperialism_core::SimulationPlugin);
+        app.add_plugins(imperialism_simulation::SimulationPlugin);
         let mut preferences = crate::ui::GamePreferences::default();
         preferences.set_tactical_battles_enabled(enabled);
         app.add_plugins((MinimalPlugins, StatesPlugin))
@@ -786,7 +787,7 @@ fn deployed_units_show_their_own_flag_and_bars_at_their_feet() {
     app.update();
     let mut units = app.world_mut().query::<(&LandBattleUnit, &Children)>();
     let world = app.world();
-    let battle = imperialism_core::army_battle(world.resource()).unwrap();
+    let battle = imperialism_simulation::army_battle(world.resource()).unwrap();
     let mut sides = [false; 2];
     for (parts, children) in units.iter(world) {
         let unit = battle.unit(parts.id).unwrap();
@@ -1029,10 +1030,12 @@ fn deployment_choice_preserves_manual_placement_or_deploys_without_surrendering_
                 .unwrap();
             click_hex(&mut app, hex);
             assert!(
-                imperialism_core::army_battle(&GameSnapshot::capture(app.world()).continuation)
-                    .unwrap()
-                    .unit_at(hex)
-                    .is_some()
+                imperialism_simulation::army_battle(
+                    &GameSnapshot::capture(app.world()).continuation
+                )
+                .unwrap()
+                .unit_at(hex)
+                .is_some()
             );
         }
     }
@@ -1126,7 +1129,8 @@ fn retail_result_shows_both_sides_before_the_next_battle() -> anyhow::Result<()>
         test_support::scene_in::<generated::Tactical3865>(app.world_mut(), deployment).pmap;
     assert!(app.world().get::<ImageNode>(preview).is_some());
     assert!(
-        imperialism_core::army_battle(&GameSnapshot::capture(app.world()).continuation).is_some()
+        imperialism_simulation::army_battle(&GameSnapshot::capture(app.world()).continuation)
+            .is_some()
     );
     Ok(())
 }
@@ -1187,10 +1191,11 @@ fn battlefield_hit_places_the_selected_unit_even_after_the_cursor_leaves() {
             .next()
             .expect("attacker has a deployment hex");
     click_hex(&mut app, destination);
-    let after = imperialism_core::army_battle(&GameSnapshot::capture(app.world()).continuation)
-        .and_then(|battle| battle.unit(unit_id))
-        .and_then(|unit| unit.hex)
-        .expect("unit still on the grid");
+    let after =
+        imperialism_simulation::army_battle(&GameSnapshot::capture(app.world()).continuation)
+            .and_then(|battle| battle.unit(unit_id))
+            .and_then(|unit| unit.hex)
+            .expect("unit still on the grid");
     assert_eq!(after, destination);
 }
 
@@ -1208,9 +1213,10 @@ fn cycling_units_reparents_the_same_selection_outline() {
             .single(app.world())
             .unwrap();
         let unit = app.world().get::<LandBattleUnit>(parent.parent()).unwrap();
-        let selected =
-            imperialism_core::selected_army_unit(&GameSnapshot::capture(app.world()).continuation)
-                .unwrap();
+        let selected = imperialism_simulation::selected_army_unit(
+            &GameSnapshot::capture(app.world()).continuation,
+        )
+        .unwrap();
         assert_eq!(unit.id, selected.id);
         (outline, unit.id)
     };
@@ -1395,7 +1401,7 @@ fn movement_reuses_the_unit_and_projects_the_current_reachability() {
         .single(app.world())
         .unwrap()
         .pieces;
-    let reachable = imperialism_core::selected_army_unit_reachable_hexes(
+    let reachable = imperialism_simulation::selected_army_unit_reachable_hexes(
         app.world().resource(),
         app.world().resource(),
     );

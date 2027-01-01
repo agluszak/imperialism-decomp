@@ -14,8 +14,9 @@ use crate::ui::retail::raster::{IndexedRasterExt, indexed_picture};
 use crate::ui::retail::resources::CivilianUnitKindRetailResources;
 use bevy::prelude::*;
 use enum_map::Enum;
-use imperialism_core::*;
 use imperialism_formats::*;
+use imperialism_model::*;
+use imperialism_simulation::*;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::time::Duration;
@@ -363,7 +364,7 @@ pub(super) fn animate_strategic_selection(
 pub(super) fn animate_civilian_work(
     time: Res<Time>,
     mut clock: Local<AnimatorClock>,
-    mut rng: ResMut<RngState>,
+    mut rng: ResMut<SimulationRng>,
     layers: Query<&Children, With<StrategicUnitLayer>>,
     mut units: Query<(&ProjectedUnit, &mut CivilianWorkAnimation)>,
 ) {
@@ -1173,7 +1174,7 @@ mod tests {
                 let animation = world.get::<CivilianWorkAnimation>(worker).unwrap();
                 (animation.step, animation.ticks)
             });
-            let rng = world.resource::<RngState>();
+            let rng = world.resource::<SimulationRng>();
             (steps, rng.crt_rand.state())
         };
         let expected = play(&[16; 36]);

@@ -16,13 +16,13 @@ use bevy::text::{EditableText, EditableTextFilter, LineHeight, TextCursorStyle, 
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button, SelectAllOnFocus, TextInput};
 use bevy::window::PrimaryWindow;
-use imperialism_core::{GameSnapshot, MapMgr, RetailCrtRng, RetailLcg, RngState, TurnState};
 use imperialism_formats::{
     LoadGameError, NUMBERED_SAVE_SLOT_COUNT, OverwritePolicy, PictureId, RetailTextStylePreset,
     SAVE_LABEL_MAX_CHARS, SaveDirectoryListing, SaveFileError, SavePreview, SaveSlot,
     is_save_text_character, list_save_labels, list_save_slots, load_game_from_path,
     retail_save_path, write_game_state, write_save_file,
 };
+use imperialism_model::{GameSnapshot, MapMgr, RetailCrtRng, RetailLcg, SimulationRng, TurnState};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -87,14 +87,14 @@ impl Plugin for LoadSavePlugin {
 /// global seeded by `TSimMgr::ISimMgr` via `srand(time(0))`; the map LCG is BSS-zero
 /// until map generation; the zone LCG starts as `GetTickCountDiv16()`. A later load
 /// leaves whatever the process currently has.
-fn rng_for_load(existing: Option<&RngState>) -> RngState {
+fn rng_for_load(existing: Option<&SimulationRng>) -> SimulationRng {
     if let Some(state) = existing {
         return *state;
     }
     let elapsed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
-    RngState {
+    SimulationRng {
         crt_rand: RetailCrtRng::from_state(elapsed.as_secs() as u32),
         map_generation: RetailLcg::from_state(0),
         zone_status: RetailLcg::from_state((elapsed.as_millis() / 16) as u32),
@@ -517,7 +517,7 @@ fn apply_load(
     commands: &mut Commands,
     save_dir: &Path,
     slot: SaveSlot,
-    existing: Option<&RngState>,
+    existing: Option<&SimulationRng>,
     next_state: &mut NextState<AppState>,
 ) {
     let path = retail_save_path(save_dir, slot);
@@ -581,7 +581,7 @@ fn bind_load_save_notice(
 fn bind_confirm_load(commands: &mut Commands, okay: Entity, slot: SaveSlot) {
     let confirm = move |_: On<DialogChoice>,
                         save_dir: Res<SaveDirectory>,
-                        rng: Res<RngState>,
+                        rng: Res<SimulationRng>,
                         mut next_state: ResMut<NextState<AppState>>,
                         mut commands: Commands| {
         apply_load(
@@ -603,8 +603,10 @@ mod tests {
     use crate::ui::window::ModalWindow;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::input::keyboard::Key;
-    use imperialism_core::{GameData, PhaseCode, advance_turn, can_reopen_newspaper};
     use imperialism_formats::{HelpIndex, load_game_from_bytes, peek_save_header};
+    use imperialism_model::{GameData, PhaseCode};
+    use imperialism_simulation::StartGame;
+    use imperialism_simulation::{advance_turn, can_reopen_newspaper};
 
     fn fixture_state() -> GameSnapshot {
         beginning_of_game()
@@ -614,7 +616,7 @@ mod tests {
         // Retail reconstructs each IUnit before restoring its saved ID.
         let mut parts = crate::ui::test_support::beginning_of_game_parts();
         let count = parts.military_units.len() + parts.civilian_units.len();
-        parts.unit_ids = imperialism_core::UnitIdAllocator::from_retail(
+        parts.unit_ids = imperialism_model::UnitIdAllocator::from_retail(
             parts.unit_ids.current() + i32::try_from(count).unwrap(),
         );
         parts.with_loaded_stacks()
@@ -1132,7 +1134,7 @@ mod tests {
         assert_eq!(loaded.help_index, app.world().resource::<Briefings>().0);
 
         let mut menu = test_app(AppState::MainMenu);
-        let catalog = imperialism_core::GameData::from_news_story_ids(vec![32, 7, 45])
+        let catalog = imperialism_model::GameData::from_news_story_ids(vec![32, 7, 45])
             .with_capital_name_affixes("Capital of ", "");
         menu.insert_resource(crate::ui::GameCatalog(catalog.clone()));
         menu.insert_resource(SaveDirectory(directory.path().to_owned()));
@@ -1188,7 +1190,7 @@ mod tests {
             &(original.clone()),
             "England",
         );
-        let catalog = imperialism_core::GameData::from_news_story_ids(vec![8, 3, 5]);
+        let catalog = imperialism_model::GameData::from_news_story_ids(vec![8, 3, 5]);
         let mut app = test_app(AppState::LoadGame);
         insert_game_session_world(app.world_mut(), original);
         app.insert_resource(crate::ui::GameCatalog(catalog.clone()))
@@ -1255,7 +1257,7 @@ mod tests {
     #[test]
     fn command_line_load_starts_on_the_saved_screen() {
         use crate::ui::GameCatalog;
-        use imperialism_core::{GameData, TurnState};
+        use imperialism_model::{GameData, TurnState};
 
         for (phase, expected) in [
             (PhaseCode::CAPITAL_SELECTION, AppState::CitySite),
@@ -1345,7 +1347,7 @@ mod tests {
     fn only_a_fresh_issue_autosaves_and_main_menu_load_restores_the_catalog() -> anyhow::Result<()>
     {
         use crate::ui;
-        use imperialism_core::{TurnState, TurnStop};
+        use imperialism_model::{TurnState, TurnStop};
 
         let mut app = test_support::retail_app(AppState::Newspaper)?;
         let dir = tempfile::tempdir()?;

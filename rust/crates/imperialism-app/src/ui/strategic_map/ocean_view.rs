@@ -11,8 +11,8 @@ use crate::ui::retail::{RetailTextAssets, absolute_node};
 use bevy::prelude::*;
 use bevy::text::LineHeight;
 use bevy::ui::RelativeCursorPosition;
-use imperialism_core::*;
 use imperialism_formats::*;
+use imperialism_model::*;
 use std::collections::HashSet;
 
 const LAND_POS: Vec2 = Vec2::new(5.0, 0x1b as f32);
@@ -348,6 +348,8 @@ mod tests {
     use crate::ui::test_support::{
         beginning_of_game_parts_with, beginning_of_game_with, strategic_map_beginning_context,
     };
+    use imperialism_simulation::WorldAccess;
+    use imperialism_simulation::{StartGame, StrategicSelection};
 
     fn bind_test_label(app: &mut App, tile: TileId) -> Entity {
         let entity = app
@@ -641,7 +643,7 @@ mod tests {
              nations: Res<NationEntities>,
              homes: Query<&HomeTile>,
              mut anchors: Query<&mut OverlayAnchor>| {
-                imperialism_core::overlay_anchor_for_nation(
+                imperialism_simulation::overlay_anchor_for_nation(
                     nation,
                     &map,
                     &nations,

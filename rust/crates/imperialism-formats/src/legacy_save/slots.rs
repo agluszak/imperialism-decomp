@@ -5,9 +5,9 @@ use super::{
 };
 use crate::legacy_stream::LegacyStream;
 use crate::windows_1252::decode_fixed as fixed_text;
-use imperialism_core::{
-    GameSnapshot, InvalidNavy, MajorNationId, PhaseCode, RngState, STRATEGIC_TILE_COUNT, TileId,
-    resume_retail_save_on_strategic_map,
+use imperialism_model::{
+    GameSnapshot, InvalidNavy, MajorNationId, PhaseCode, STRATEGIC_TILE_COUNT, SimulationRng,
+    TileId, resume_retail_save_on_strategic_map,
 };
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -205,7 +205,7 @@ pub fn write_save_file(
     }
 }
 
-pub fn load_game_from_bytes(bytes: &[u8], rng: RngState) -> Result<LoadedGame, LoadGameError> {
+pub fn load_game_from_bytes(bytes: &[u8], rng: SimulationRng) -> Result<LoadedGame, LoadGameError> {
     let save = LegacySaveV62::parse(bytes)?;
     let parts = save.game_state_parts(rng)?;
     let mut game = parts.with_loaded_stacks();
@@ -239,7 +239,7 @@ pub fn load_game_from_bytes(bytes: &[u8], rng: RngState) -> Result<LoadedGame, L
 
 pub fn load_game_from_path(
     path: impl AsRef<Path>,
-    rng: RngState,
+    rng: SimulationRng,
 ) -> Result<LoadedGame, LoadGameError> {
     let bytes = std::fs::read(path)?;
     load_game_from_bytes(&bytes, rng)
@@ -346,10 +346,10 @@ mod tests {
 
     #[test]
     fn load_game_from_bytes_rejects_invalid_magic_without_parsing() {
-        use imperialism_core::{RetailCrtRng, RetailLcg};
+        use imperialism_model::{RetailCrtRng, RetailLcg};
         let error = load_game_from_bytes(
             &[0; 16],
-            RngState {
+            SimulationRng {
                 crt_rand: RetailCrtRng::from_state(0),
                 map_generation: RetailLcg::from_state(0),
                 zone_status: RetailLcg::from_state(0),
@@ -384,7 +384,7 @@ mod tests {
 
     #[test]
     fn listing_reads_only_the_header_and_preserves_signed_owner_tags() {
-        use imperialism_core::TileOwnerTag;
+        use imperialism_model::TileOwnerTag;
         let mut bytes = vec![0; HEADER_LENGTH + 32];
         bytes[HEADER_OWNERS_OFFSET] = 3;
         bytes[HEADER_OWNERS_OFFSET + 1] = 0xff;

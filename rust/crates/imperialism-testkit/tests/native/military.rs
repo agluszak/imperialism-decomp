@@ -2,8 +2,9 @@
 
 use super::{EmptyCase, NationCase};
 use bevy_ecs::prelude::{Query, Res};
-use imperialism_core::differential;
-use imperialism_core::*;
+use imperialism_model::*;
+use imperialism_simulation::differential;
+use imperialism_simulation::*;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize)]
@@ -177,7 +178,7 @@ oracle!(military_phase_naval_tier_exhaustion, |name| {
             world.resource::<BattleReports>().len(),
             case.report_count_before
         );
-        assert!(imperialism_core::do_military(world).is_none());
+        assert!(imperialism_simulation::do_military(world).is_none());
         let report = &world.resource::<BattleReports>()[case.report_count_before];
         let winner = report.participant.expect("one force withdrew");
         let after = GameSnapshot::capture(world);

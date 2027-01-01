@@ -8,8 +8,8 @@ use bevy::ui::{InteractionDisabled, UiSystems};
 use bevy::ui_widgets::{
     Activate, Button, ControlOrientation, ScrollArea, Scrollbar, ScrollbarThumb,
 };
-use imperialism_core::{MajorNationId, NationId};
 use imperialism_formats::{PictureId, RetailTextStylePreset};
+use imperialism_model::{MajorNationId, NationId};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Minister {

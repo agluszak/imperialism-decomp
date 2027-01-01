@@ -3125,24 +3125,11 @@ dependencies = [
  "gstreamer",
  "gstreamer-app",
  "gstreamer-video",
- "imperialism-core",
  "imperialism-formats",
+ "imperialism-model",
+ "imperialism-simulation",
  "indexmap",
  "tempfile",
- "thiserror 2.0.27",
-]
-
-[[package]]
-name = "imperialism-core"
-version = "0.1.0"
-dependencies = [
- "bevy_app",
- "bevy_ecs",
- "bitflags 2.13.3",
- "enum-map",
- "indexmap",
- "serde",
- "serde_json",
  "thiserror 2.0.27",
 ]
 
@@ -3153,7 +3140,8 @@ dependencies = [
  "anyhow",
  "bevy_ecs",
  "enum-map",
- "imperialism-core",
+ "imperialism-model",
+ "imperialism-simulation",
  "indexmap",
  "pelite",
  "read-fonts 0.47.0",
@@ -3164,13 +3152,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "imperialism-model"
+version = "0.1.0"
+dependencies = [
+ "bevy_ecs",
+ "bitflags 2.13.3",
+ "enum-map",
+ "indexmap",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.27",
+]
+
+[[package]]
+name = "imperialism-simulation"
+version = "0.1.0"
+dependencies = [
+ "bevy_app",
+ "bevy_ecs",
+ "enum-map",
+ "imperialism-model",
+ "indexmap",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.27",
+]
+
+[[package]]
 name = "imperialism-testkit"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "bevy_ecs",
- "imperialism-core",
  "imperialism-formats",
+ "imperialism-model",
+ "imperialism-simulation",
  "serde",
  "serde_json",
  "tempfile",

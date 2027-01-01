@@ -20,8 +20,9 @@ use bevy::prelude::*;
 use bevy::ui::{InteractionDisabled, RelativeCursorPosition};
 #[cfg(test)]
 use bevy::ui_widgets::Activate;
-use imperialism_core::*;
 use imperialism_formats::PictureId;
+use imperialism_model::*;
+use imperialism_simulation::*;
 use std::collections::HashMap;
 
 const BOARD_WIDTH: i32 = (NavyBattle::tile_stride() * 2 + 1) * TACTICAL_TILE_WIDTH_PX / 2;
@@ -145,7 +146,7 @@ fn synchronize_interactive_navy_battle(
         navy_battle_caption(pending, &nations, &names, &roster, &owners);
     commands.queue(|world: &mut World| {
         let options = world.resource::<GamePreferences>().turn_options();
-        let completion = imperialism_core::synchronize_navy_battle(options, world);
+        let completion = imperialism_simulation::synchronize_navy_battle(options, world);
         show_naval_battle_order(world, None, completion);
     });
 }
@@ -207,12 +208,12 @@ fn order_naval_battle(In(action): In<NavalBattleAction>, world: &mut World) {
         NextState::Unchanged
     );
     let continuation = world.resource::<TurnContinuation>();
-    if transition_pending || imperialism_core::navy_battle(continuation).is_none() {
+    if transition_pending || imperialism_simulation::navy_battle(continuation).is_none() {
         return;
     }
     let previous = selected_tile(continuation);
     let options = world.resource::<GamePreferences>().turn_options();
-    let Ok(progress) = imperialism_core::apply_navy_action(action, options, world) else {
+    let Ok(progress) = imperialism_simulation::apply_navy_action(action, options, world) else {
         return;
     };
     show_naval_battle_order(world, previous, progress.completion);
@@ -674,7 +675,7 @@ mod tests {
 
     fn test_app(state: GameSnapshot) -> App {
         let mut app = App::new();
-        app.add_plugins(imperialism_core::SimulationPlugin);
+        app.add_plugins(imperialism_simulation::SimulationPlugin);
         state.install(app.world_mut());
         app.init_resource::<ButtonInput<KeyCode>>();
         app.add_plugins(MinimalPlugins)
@@ -805,7 +806,7 @@ mod tests {
             px(-viewport.origin.y)
         );
         let reachable =
-            imperialism_core::navy_battle(&GameSnapshot::capture(app.world()).continuation)
+            imperialism_simulation::navy_battle(&GameSnapshot::capture(app.world()).continuation)
                 .unwrap()
                 .selected_reachable_tiles()
                 .collect::<Vec<_>>();
@@ -953,7 +954,7 @@ mod tests {
             unit.ship
         };
         let destination =
-            imperialism_core::navy_battle(&GameSnapshot::capture(app.world()).continuation)
+            imperialism_simulation::navy_battle(&GameSnapshot::capture(app.world()).continuation)
                 .unwrap()
                 .selected_reachable_tiles()
                 .next()
@@ -964,14 +965,15 @@ mod tests {
         field.single_mut(app.world_mut()).unwrap().viewport.origin.y -= TACTICAL_TILE_ROW_HEIGHT_PX;
         app.world_mut().trigger(click);
         app.update();
-        let after = imperialism_core::navy_battle(&GameSnapshot::capture(app.world()).continuation)
-            .and_then(|battle| {
-                battle
-                    .units()
-                    .find(|unit| unit.ship == ship)
-                    .and_then(NavyUnit::tile)
-            })
-            .expect("ship still in the battle");
+        let after =
+            imperialism_simulation::navy_battle(&GameSnapshot::capture(app.world()).continuation)
+                .and_then(|battle| {
+                    battle
+                        .units()
+                        .find(|unit| unit.ship == ship)
+                        .and_then(NavyUnit::tile)
+                })
+                .expect("ship still in the battle");
         assert_eq!(after, destination);
         let entity = app
             .world_mut()
@@ -1119,12 +1121,13 @@ mod tests {
                 Some(&Visibility::Inherited)
             );
         }
-        let tile = imperialism_core::navy_battle(&GameSnapshot::capture(app.world()).continuation)
-            .unwrap()
-            .selected_unit()
-            .unwrap()
-            .tile()
-            .unwrap();
+        let tile =
+            imperialism_simulation::navy_battle(&GameSnapshot::capture(app.world()).continuation)
+                .unwrap()
+                .selected_unit()
+                .unwrap()
+                .tile()
+                .unwrap();
         app.world_mut()
             .run_system_cached_with(show_ship_damage, vec![tile])
             .unwrap();
@@ -1161,11 +1164,12 @@ mod tests {
             .query::<&NavalBattlefield>()
             .single(app.world())
             .map(|field| (field.surface, field.viewport.origin.y))?;
-        let tile = imperialism_core::navy_battle(&GameSnapshot::capture(app.world()).continuation)
-            .unwrap()
-            .selected_reachable_tiles()
-            .next()
-            .unwrap();
+        let tile =
+            imperialism_simulation::navy_battle(&GameSnapshot::capture(app.world()).continuation)
+                .unwrap()
+                .selected_reachable_tiles()
+                .next()
+                .unwrap();
         let tick = test_support::game_ticks(app.world_mut());
         let modal = app.world_mut().spawn(crate::ui::window::ModalWindow).id();
         app.world_mut()
@@ -1191,7 +1195,7 @@ mod tests {
         );
         click_tile(&mut app, tile);
         assert!(
-            imperialism_core::navy_battle(&GameSnapshot::capture(app.world()).continuation)
+            imperialism_simulation::navy_battle(&GameSnapshot::capture(app.world()).continuation)
                 .unwrap()
                 .units()
                 .any(|unit| unit.tile() == Some(tile))
@@ -1214,7 +1218,7 @@ mod tests {
         assert!(GameSnapshot::capture(app.world()) == pending);
         app.update();
         assert!(
-            imperialism_core::navy_battle(&GameSnapshot::capture(app.world()).continuation)
+            imperialism_simulation::navy_battle(&GameSnapshot::capture(app.world()).continuation)
                 .is_some()
         );
     }

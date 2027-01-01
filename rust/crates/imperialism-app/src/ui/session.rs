@@ -3,11 +3,11 @@ use super::strategic_map::StrategicView;
 use crate::AppState;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use imperialism_core::{
-    GameData, GameSnapshot, MajorNationId, MapMgr, PhaseCode, TileId, TurnAnswer, TurnState,
-    TurnStop, begin_campaign, capital_selection_view_origin,
-};
 use imperialism_formats::{CityWindowLayout, HelpIndex, LoadedGame};
+use imperialism_model::{
+    GameData, GameSnapshot, MajorNationId, MapMgr, PhaseCode, TileId, TurnState, TurnStop,
+};
+use imperialism_simulation::{TurnAnswer, begin_campaign, capital_selection_view_origin};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The game ends on reaching the main menu, after its last screen has closed.
@@ -112,7 +112,7 @@ fn new_session(
 ) {
     // TSimMgr::SetDifficultyLevel runs for both random and scenario starts.
     let settings = imperialism_formats::SavedSettings {
-        automatic_help: Some(game.turn.difficulty == imperialism_core::Difficulty::Introductory),
+        automatic_help: Some(game.turn.difficulty == imperialism_model::Difficulty::Introductory),
         language_code: retail.map_or_else(
             || imperialism_formats::SavedSettings::default().language_code,
             |retail| retail.assets().language_code(),
@@ -180,7 +180,7 @@ fn answer_turn(In(answer): In<TurnAnswer>, world: &mut World) {
         return;
     }
     let options = world.resource::<GamePreferences>().turn_options();
-    let stop = imperialism_core::answer(answer, options, world)
+    let stop = imperialism_simulation::answer(answer, options, world)
         .expect("a screen answers the stop it shows");
     world
         .run_system_cached_with(present_stop, stop)
@@ -280,8 +280,8 @@ pub(super) const fn next_prompt(screen: AppState) -> OnTransition<AppState> {
 mod tests {
     use super::super::test_support;
     use super::*;
-    use imperialism_core::CityFacilitySlot;
     use imperialism_formats::{CityWindowPosition, SavedSettings};
+    use imperialism_model::CityFacilitySlot;
 
     fn saved_game(economic_turn: i32, origin: u16) -> LoadedGame {
         let mut parts = test_support::beginning_of_game_parts();

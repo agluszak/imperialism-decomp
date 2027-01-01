@@ -9,7 +9,8 @@ use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 #[cfg(test)]
 use bevy::ui_widgets::Activate;
-use imperialism_core::{TurnContinuation, current_technology_report};
+use imperialism_model::TurnContinuation;
+use imperialism_simulation::current_technology_report;
 
 pub(crate) struct TechnologyAdvancePlugin;
 
@@ -73,7 +74,7 @@ fn render_technology_advance(
 }
 
 fn on_technology_advance_activate(_activate: On<ScreenAction>, turn: TurnResponse) {
-    turn.answer(imperialism_core::TurnAnswer::AcknowledgeTechnology);
+    turn.answer(imperialism_simulation::TurnAnswer::AcknowledgeTechnology);
 }
 
 #[cfg(test)]
@@ -81,10 +82,12 @@ mod tests {
     use super::*;
     use crate::ui::test_support::OPTIONS;
     use crate::ui::{self, test_support};
-    use imperialism_core::{
+    use imperialism_model::{
         GameSnapshot, MajorNationId, Technology, TechnologyResearchStatus, TurnContinuation,
-        answer, resume_retail_save_on_strategic_map,
+        resume_retail_save_on_strategic_map,
     };
+    use imperialism_simulation::StartGame;
+    use imperialism_simulation::answer;
 
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
@@ -115,7 +118,7 @@ mod tests {
                 .string(current.name_string());
             assert!(app.world().get::<Text>(text).unwrap().0.starts_with(&title));
             answer(
-                imperialism_core::TurnAnswer::AcknowledgeTechnology,
+                imperialism_simulation::TurnAnswer::AcknowledgeTechnology,
                 OPTIONS,
                 expected,
             )

@@ -8,8 +8,9 @@ use crate::ui::input::{ScreenAction, bind_screen_action};
 use crate::ui::retail::resources::MilitaryUnitKindRetailResources;
 use crate::ui::strategic_map::map_interaction::{order_from_map, show_next_cycle};
 use bevy::prelude::*;
-use imperialism_core::*;
 use imperialism_formats::*;
+use imperialism_model::*;
+use imperialism_simulation::*;
 
 pub(super) struct ArmyToolbarView {
     pub(super) page: Entity,
@@ -71,7 +72,7 @@ pub(super) fn bind_army_toolbar(
             move |_: On<ScreenAction>, mut commands: Commands| {
                 order_from_map(
                     &mut commands,
-                    move |from, world| imperialism_core::finish_army(from, mode, world).ok(),
+                    move |from, world| imperialism_simulation::finish_army(from, mode, world).ok(),
                     show_next_cycle,
                 );
             },

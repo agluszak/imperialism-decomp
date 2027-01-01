@@ -11,8 +11,8 @@ use bevy::input_focus::tab_navigation::TabIndex;
 use bevy::prelude::*;
 use bevy::text::EditableText;
 use bevy::ui_widgets::SelectAllOnFocus;
-use imperialism_core::*;
 use imperialism_formats::RetailTextStylePreset;
+use imperialism_model::*;
 
 #[derive(Clone, Copy)]
 pub(super) enum MapSearch {
@@ -153,6 +153,8 @@ mod tests {
     use super::*;
     use crate::ui::strategic_map::StrategicView;
     use crate::ui::test_support::beginning_of_game_parts;
+    use imperialism_simulation::StartGame;
+    use imperialism_simulation::WorldAccess;
 
     fn find(search: MapSearch, name: &str, world: &mut World) -> Option<TileId> {
         world.access(

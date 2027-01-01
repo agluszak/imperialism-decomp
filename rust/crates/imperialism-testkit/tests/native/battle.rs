@@ -2,7 +2,8 @@
 
 use super::{EmptyCase, province_index, turn_options};
 use bevy_ecs::prelude::World;
-use imperialism_core::*;
+use imperialism_model::*;
+use imperialism_simulation::*;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
@@ -68,7 +69,7 @@ native!(auto_resolve_land_battle, |world, _: EmptyCase| {
     let continuation = do_combat_moves(world).expect("hostile stack creates a battle");
     enter_land_battle(continuation, &mut world.resource_mut());
     let options = turn_options(world);
-    let _ = imperialism_core::auto_resolve_land_battle(options, world);
+    let _ = imperialism_simulation::auto_resolve_land_battle(options, world);
 });
 
 fn enter_battle(world: &mut World) {
@@ -105,7 +106,7 @@ native!(interactive_army_battle_done, |world, _: EmptyCase| {
     finish_action(world);
     let snapshots = vec![initial, snapshot(world)];
     let options = turn_options(world);
-    let _ = imperialism_core::auto_resolve_land_battle(options, world);
+    let _ = imperialism_simulation::auto_resolve_land_battle(options, world);
     InteractiveBattleResult { snapshots }
 });
 
@@ -147,7 +148,7 @@ oracle!(interactive_army_battle_move, |name| {
         }
         assert_ne!(targets.last(), actuals.last());
         let options = turn_options(world);
-        let _ = imperialism_core::auto_resolve_land_battle(options, world);
+        let _ = imperialism_simulation::auto_resolve_land_battle(options, world);
         InteractiveMoveResult {
             targets,
             actuals,
@@ -188,7 +189,7 @@ oracle!(
                             HoverAction::Attack
                         };
                         assert_eq!(
-                            imperialism_core::army_battle(world.resource())
+                            imperialism_simulation::army_battle(world.resource())
                                 .unwrap()
                                 .hover_action(target, world.resource::<TurnState>().active_nation),
                             cursor
@@ -203,7 +204,7 @@ oracle!(
                 snapshots.push(snapshot(world));
             }
             let options = turn_options(world);
-            let _ = imperialism_core::auto_resolve_land_battle(options, world);
+            let _ = imperialism_simulation::auto_resolve_land_battle(options, world);
             InteractiveAttackResult {
                 kinds,
                 targets,

@@ -15,9 +15,9 @@ pub(crate) use scenario_map::decode_scenario_map;
 #[cfg(test)]
 mod tests;
 
-use imperialism_core::{
+use imperialism_model::{
     GameSnapshot, MajorNationId, MajorNationTable, MinorNationId, ProductionTable, TileId,
-    TradeCommodity, TradeMarketState,
+    TradeCommodity, TradeMarket,
 };
 use indexmap::IndexMap;
 use model::{
@@ -61,7 +61,7 @@ pub struct LegacySaveV62 {
     header: LegacySaveHeader,
     simulation: LegacySimulationPrefix,
     animator_idle_frequency: i32,
-    market: TradeMarketState,
+    market: TradeMarket,
     market_history: [model::LegacyFixedRecordList; TRADE_CATEGORY_COUNT],
     diplomacy: LegacyDiplomacyState,
     technology: LegacyTechnologyState,

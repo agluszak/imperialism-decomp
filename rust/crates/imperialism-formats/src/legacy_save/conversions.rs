@@ -1,5 +1,5 @@
 use super::{LoadGameError::InvalidRecord, LoadResult};
-use imperialism_core::*;
+use imperialism_model::*;
 
 pub(super) fn optional_u8(value: i8) -> Option<u8> {
     (value != -1).then_some(value as u8)

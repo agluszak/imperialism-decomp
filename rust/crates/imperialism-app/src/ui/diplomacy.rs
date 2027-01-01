@@ -28,8 +28,9 @@ use bevy::ui::{Checked, InteractionDisabled, RelativeCursorPosition};
 use bevy::ui_widgets::Activate;
 use bevy::window::PrimaryWindow;
 use enum_map::{Enum, EnumMap, enum_map};
-use imperialism_core::*;
 use imperialism_formats::*;
+use imperialism_model::*;
+use imperialism_simulation::*;
 
 mod letter;
 mod map;
@@ -289,7 +290,7 @@ impl Plugin for DiplomacyPlugin {
                 sync_diplomacy_panel_text.run_if(
                     resource_exists_and_changed::<TurnState>
                         .or_eager(resource_exists_and_changed::<MapMgr>)
-                        .or_eager(resource_exists_and_changed::<TradeMarketState>)
+                        .or_eager(resource_exists_and_changed::<TradeMarket>)
                         .or_eager(resource_exists_and_changed::<TechnologyState>)
                         .or_eager(resource_exists_and_changed::<DiplomacyState>)
                         .or_eager(resource_exists_and_changed::<NationEntities>)

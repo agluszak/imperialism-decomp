@@ -15,7 +15,8 @@ use bevy::prelude::*;
 use bevy::text::{EditableText, EditableTextFilter, TextCursorStyle};
 use bevy::ui::{Checked, InteractionDisabled};
 use bevy::ui_widgets::{SelectAllOnFocus, TextInput, checkbox_self_update};
-use imperialism_core::*;
+use imperialism_model::*;
+use imperialism_simulation::*;
 
 const OFFER_STRING_GROUP: u16 = 0x2740;
 
@@ -53,7 +54,7 @@ fn bind_offer_sheet(
     images: Query<&ImageNode>,
     mut assets: RetailUiAssets,
     turn: Res<TurnState>,
-    market: Res<TradeMarketState>,
+    market: Res<TradeMarket>,
     technology: Res<TechnologyState>,
     nations: Res<NationEntities>,
     names: Query<&CountryName>,
@@ -604,7 +605,7 @@ mod tests {
             stop_buying: true,
         };
         let state = &mut state.start();
-        imperialism_core::answer(answer, OPTIONS, state).unwrap();
+        imperialism_simulation::answer(answer, OPTIONS, state).unwrap();
         let game = GameSnapshot::capture(world);
         assert_eq!(
             player_trade_order(buyer, offer.commodity, world),

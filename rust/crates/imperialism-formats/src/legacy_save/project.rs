@@ -3,7 +3,7 @@ use super::PROVINCE_COUNT;
 use super::conversions::*;
 use super::model::*;
 use super::*;
-use imperialism_core::*;
+use imperialism_model::*;
 use indexmap::IndexMap;
 
 /// Like array::map, with the first malformed entry returned to the caller.
@@ -845,7 +845,7 @@ impl LegacySaveV62 {
     }
 
     /// Retail saves omit the RNG streams, so loading preserves the supplied runtime state.
-    pub fn game_state_parts(&self, rng: RngState) -> Result<GameSnapshot, LoadGameError> {
+    pub fn game_state_parts(&self, rng: SimulationRng) -> Result<GameSnapshot, LoadGameError> {
         let difficulty = Difficulty::try_from(self.simulation.difficulty)
             .map_err(|_| LoadGameError::InvalidDifficulty(self.simulation.difficulty))?;
         let mut object_ids = ObjectIdAllocator::default();
@@ -1029,7 +1029,7 @@ impl LegacySaveV62 {
         })
     }
 
-    pub fn game_state(&self, rng: RngState) -> Result<GameSnapshot, LoadGameError> {
+    pub fn game_state(&self, rng: SimulationRng) -> Result<GameSnapshot, LoadGameError> {
         self.game_state_parts(rng)
             .map(GameSnapshot::with_loaded_stacks)
     }
@@ -1369,52 +1369,53 @@ fn interior_civilian_state(
     minister: &LegacyInteriorMinisterState,
 ) -> LoadResult<InteriorCivilianState> {
     // The retail save omits the allocation and temporary stocks. Start with their defaults.
-    let mut state = InteriorCivilianState::default();
-    state.pending_recruitment = match minister.pending_recruitment {
-        -1 => None,
-        value => Some(
-            u8::try_from(value)
-                .ok()
-                .and_then(CivilianUnitKind::from_index)
-                .ok_or(InvalidRecord("pending civilian recruitment kind"))?,
-        ),
-    };
-    state.pending_development_actions = minister
-        .pending_development_actions
-        .iter()
-        .map(|&value| {
-            Ok(match value {
-                0..=29 => PendingDevelopmentAction::LandUnit {
-                    unit_type: MilitaryUnitKind::from_index(value as u8)
-                        .ok_or(InvalidRecord("pending military development action"))?,
-                },
-                30..=43 => PendingDevelopmentAction::Industry {
-                    slot: CityFacilitySlot::from_index((value - 30) as u8)
-                        .ok_or(InvalidRecord("pending industry development action"))?,
-                },
-                _ => return Err(InvalidRecord("pending development action")),
+    Ok(InteriorCivilianState {
+        pending_recruitment: match minister.pending_recruitment {
+            -1 => None,
+            value => Some(
+                u8::try_from(value)
+                    .ok()
+                    .and_then(CivilianUnitKind::from_index)
+                    .ok_or(InvalidRecord("pending civilian recruitment kind"))?,
+            ),
+        },
+        pending_development_actions: minister
+            .pending_development_actions
+            .iter()
+            .map(|&value| {
+                Ok(match value {
+                    0..=29 => PendingDevelopmentAction::LandUnit {
+                        unit_type: MilitaryUnitKind::from_index(value as u8)
+                            .ok_or(InvalidRecord("pending military development action"))?,
+                    },
+                    30..=43 => PendingDevelopmentAction::Industry {
+                        slot: CityFacilitySlot::from_index((value - 30) as u8)
+                            .ok_or(InvalidRecord("pending industry development action"))?,
+                    },
+                    _ => return Err(InvalidRecord("pending development action")),
+                })
             })
-        })
-        .collect::<LoadResult<_>>()?;
-    state.railhead_target = optional_tile_id(i32::from(minister.railhead_target))?;
-    state.resource_order_metrics = minister.resource_order_metrics;
-    state.city_order_demand = AiCityOrderDemand {
-        training: minister.training,
-        military_recruitment: minister.military_recruitment,
-        civilian_recruitment: minister.civilian_recruitment,
-        ships: minister.ships,
-        transport_capacity: minister.transport_capacity,
-        expansions: minister.expansions,
-        population_growth: minister.population_growth,
-    };
-    state.deferred_labor_shortfall = minister.deferred_labor_shortfall;
-    state.production_deficit_by_slot = minister.production_deficit_by_slot;
-    state.temporarily_reserved_ship_arms = minister.temporarily_reserved_ship_arms;
-    state.railhead_priority_by_resource = minister.railhead_priority_by_resource;
-    state.exterior_need_by_resource = minister.exterior_need_by_resource;
-    state.historical_need_by_resource = minister.historical_need_by_resource;
-    state.civilian_order_demand_by_resource = minister.civilian_order_demand_by_resource;
-    Ok(state)
+            .collect::<LoadResult<_>>()?,
+        railhead_target: optional_tile_id(i32::from(minister.railhead_target))?,
+        resource_order_metrics: minister.resource_order_metrics,
+        city_order_demand: AiCityOrderDemand {
+            training: minister.training,
+            military_recruitment: minister.military_recruitment,
+            civilian_recruitment: minister.civilian_recruitment,
+            ships: minister.ships,
+            transport_capacity: minister.transport_capacity,
+            expansions: minister.expansions,
+            population_growth: minister.population_growth,
+        },
+        deferred_labor_shortfall: minister.deferred_labor_shortfall,
+        production_deficit_by_slot: minister.production_deficit_by_slot,
+        temporarily_reserved_ship_arms: minister.temporarily_reserved_ship_arms,
+        railhead_priority_by_resource: minister.railhead_priority_by_resource,
+        exterior_need_by_resource: minister.exterior_need_by_resource,
+        historical_need_by_resource: minister.historical_need_by_resource,
+        civilian_order_demand_by_resource: minister.civilian_order_demand_by_resource,
+        ..InteriorCivilianState::default()
+    })
 }
 
 fn pending_action_from_retail(status: i8, payload: i16) -> PendingActionState {

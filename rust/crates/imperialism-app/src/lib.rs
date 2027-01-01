@@ -7,8 +7,8 @@ mod ui;
 use bevy::input_focus::tab_navigation::TabNavigationPlugin;
 use bevy::prelude::*;
 use bevy::window::WindowPlugin;
-use imperialism_core::RandomGameNames;
 use imperialism_formats::{LoadedGame, RetailAssets};
+use imperialism_model::RandomGameNames;
 use std::path::PathBuf;
 
 pub(crate) use fonts::{RetailFont, RetailFonts};
@@ -97,7 +97,7 @@ fn add_game_plugins(app: &mut App) {
             TabNavigationPlugin,
             ui::RetailUiPlugin,
             ui::RetailViewportPlugin,
-            imperialism_core::SimulationPlugin,
+            imperialism_simulation::SimulationPlugin,
             ui::GameSessionPlugin,
             ui::MainMenuPlugin,
             ui::LoadSavePlugin,

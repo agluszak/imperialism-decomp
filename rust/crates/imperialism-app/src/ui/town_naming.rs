@@ -8,11 +8,9 @@ use bevy::input_focus::AutoFocus;
 use bevy::prelude::*;
 use bevy::text::{EditableText, EditableTextFilter};
 use bevy::ui_widgets::SelectAllOnFocus;
-use imperialism_core::{
-    NationEntities, TownNaming, TownState, TownTile, Towns, TurnAnswer, TurnContinuation,
-    current_town_naming, towns_of,
-};
 use imperialism_formats::{TOWN_NAME_LENGTH, is_save_text_character, normalize_town_name};
+use imperialism_model::{NationEntities, TownNaming, TownState, TownTile, Towns, TurnContinuation};
+use imperialism_simulation::{TurnAnswer, current_town_naming, towns_of};
 
 pub(crate) struct TownNamingPlugin;
 

@@ -1,6 +1,6 @@
 use bevy::prelude::{IRect, IVec2, Query};
-use imperialism_core::*;
 use imperialism_formats::*;
+use imperialism_model::*;
 
 use crate::ui::retail::raster::IndexedRasterExt;
 
@@ -406,6 +406,7 @@ fn blit_resource_overlay(
 mod tests {
     use super::*;
     use bevy::prelude::{Res, World};
+    use imperialism_simulation::WorldAccess;
 
     #[test]
     fn transport_marker_uses_the_no_town_fallback_after_owner_elimination() {

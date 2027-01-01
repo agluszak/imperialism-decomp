@@ -2,7 +2,8 @@
 
 use super::province_index;
 use bevy_ecs::prelude::*;
-use imperialism_core::*;
+use imperialism_model::*;
+use imperialism_simulation::*;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize)]

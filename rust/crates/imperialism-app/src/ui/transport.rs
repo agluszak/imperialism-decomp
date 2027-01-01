@@ -14,8 +14,9 @@ use crate::media::RetailAudioAssets;
 use crate::ui::game_shell::ManagementNav;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
-use imperialism_core::*;
 use imperialism_formats::*;
+use imperialism_model::*;
+use imperialism_simulation::*;
 
 /// One allocation row. Only the precious metals show the value they earn.
 #[derive(Clone, Copy)]

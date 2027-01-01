@@ -9,7 +9,8 @@ use super::*;
 use crate::ui::test_support;
 use crate::ui::test_support::OPTIONS;
 use bevy::ui_widgets::ValueChange;
-use imperialism_core::GameSnapshot;
+use imperialism_model::GameSnapshot;
+use imperialism_simulation::StartGame;
 use indexmap::IndexMap;
 
 #[test]
@@ -229,9 +230,12 @@ fn alliance_offers(count: usize) -> GameSnapshot {
             Some(DiplomacyPolicy::Alliance);
     });
     let state = &mut parts.with_loaded_stacks().start();
-    let TurnStop::DiplomacyOffer =
-        answer(imperialism_core::TurnAnswer::EndOrders, OPTIONS, state).unwrap()
-    else {
+    let TurnStop::DiplomacyOffer = answer(
+        imperialism_simulation::TurnAnswer::EndOrders,
+        OPTIONS,
+        state,
+    )
+    .unwrap() else {
         panic!("alliance offer must stop for the diplomacy-offer dialog");
     };
     GameSnapshot::capture(state)
@@ -264,9 +268,12 @@ fn war_join_state() -> GameSnapshot {
     }
     let state = &mut parts.with_loaded_stacks().start();
     *state.nation_mut::<CountryStatus>(minor) = CountryStatus::Independent;
-    let TurnStop::DiplomacyWarJoin =
-        answer(imperialism_core::TurnAnswer::EndOrders, OPTIONS, state).unwrap()
-    else {
+    let TurnStop::DiplomacyWarJoin = answer(
+        imperialism_simulation::TurnAnswer::EndOrders,
+        OPTIONS,
+        state,
+    )
+    .unwrap() else {
         panic!("declare-war on the favorite's minor must stop for the war-join dialog");
     };
     GameSnapshot::capture(state)
@@ -275,7 +282,7 @@ fn war_join_state() -> GameSnapshot {
 fn dialog_app(state: GameSnapshot) -> (App, Entity, Entity) {
     let screen = DiplomacyScreen::open(&state.turn, &state.pending, &state.continuation);
     let mut app = App::new();
-    app.add_plugins(imperialism_core::SimulationPlugin);
+    app.add_plugins(imperialism_simulation::SimulationPlugin);
     app.init_resource::<ButtonInput<KeyCode>>();
     app.add_plugins(MinimalPlugins)
         .add_plugins(bevy::state::app::StatesPlugin)
@@ -600,7 +607,12 @@ fn loaded_unilateral_order_keeps_an_empty_sheet_and_resumes_at_the_next_offer() 
             .into();
     let state = &mut parts.with_loaded_stacks().start();
     assert_eq!(
-        answer(imperialism_core::TurnAnswer::EndOrders, OPTIONS, state).unwrap(),
+        answer(
+            imperialism_simulation::TurnAnswer::EndOrders,
+            OPTIONS,
+            state
+        )
+        .unwrap(),
         TurnStop::DiplomacyOffer
     );
     let (mut app, _) = diplomacy_app(GameSnapshot::capture(state))?;
@@ -633,7 +645,7 @@ fn only_a_displayed_letter_can_be_answered() -> anyhow::Result<()> {
     let expected = &mut expected.start();
     assert_eq!(
         answer(
-            imperialism_core::TurnAnswer::Diplomacy { accept: true },
+            imperialism_simulation::TurnAnswer::Diplomacy { accept: true },
             OPTIONS,
             expected
         )
@@ -661,7 +673,7 @@ fn only_a_displayed_letter_can_be_answered() -> anyhow::Result<()> {
     assert_eq!((letter.accept, letter.reject), (accept, reject));
     assert_ne!(text.0, first);
     answer(
-        imperialism_core::TurnAnswer::Diplomacy { accept: false },
+        imperialism_simulation::TurnAnswer::Diplomacy { accept: false },
         OPTIONS,
         expected,
     )
@@ -1079,7 +1091,7 @@ fn browse_information_and_council_then_return_to_the_same_offer() -> anyhow::Res
     assert!(GameSnapshot::capture(app.world()) == expected);
     let expected = &mut expected.start();
     answer(
-        imperialism_core::TurnAnswer::Diplomacy { accept: true },
+        imperialism_simulation::TurnAnswer::Diplomacy { accept: true },
         OPTIONS,
         expected,
     )
@@ -1095,7 +1107,7 @@ fn escape_rejects_an_incoming_war_join() -> anyhow::Result<()> {
     let (mut app, window) = diplomacy_app(war_join_state())?;
     let expected = &mut GameSnapshot::capture(app.world()).start();
     answer(
-        imperialism_core::TurnAnswer::Diplomacy { accept: false },
+        imperialism_simulation::TurnAnswer::Diplomacy { accept: false },
         OPTIONS,
         expected,
     )

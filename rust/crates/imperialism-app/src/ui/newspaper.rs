@@ -10,13 +10,16 @@ use crate::AppState;
 use crate::media::RetailAudioAssets;
 use bevy::prelude::*;
 use bevy::ui_widgets::ScrollArea;
-use imperialism_core::{
-    CityOrders, CountryName, CountryStatus, Credit, DiplomacyState, FightingShips, FightingUnits,
-    Holdings, MajorNationId, NationEntities, NewsArgument, NewsPage, NewsState, Ocean,
-    PendingWorkState, ProvinceEntities, ProvinceName, TradeMarketState, TurnAnswer, TurnState,
-    Workforce, newspaper_commodity_power, newspaper_military_power, pending_land_sales,
-};
 use imperialism_formats::{RetailTextStylePreset, SoundId};
+use imperialism_model::{
+    CityOrders, CountryName, CountryStatus, Credit, DiplomacyState, Holdings, MajorNationId,
+    NationEntities, NewsArgument, NewsPage, NewsState, Ocean, PendingWorkState, ProvinceEntities,
+    ProvinceName, TradeMarket, TurnState, Workforce,
+};
+use imperialism_simulation::{
+    FightingShips, FightingUnits, TurnAnswer, newspaper_commodity_power, newspaper_military_power,
+    pending_land_sales,
+};
 use std::borrow::Cow;
 
 pub(crate) struct NewspaperPlugin;
@@ -46,7 +49,7 @@ fn bind_newspaper(
     provinces: Res<ProvinceEntities>,
     province_names: Query<&ProvinceName>,
     ocean: Res<Ocean>,
-    market: Res<TradeMarketState>,
+    market: Res<TradeMarket>,
     diplomacy: Res<DiplomacyState>,
     nations: Res<NationEntities>,
     (names, statuses, holdings, credits): (
@@ -111,7 +114,7 @@ fn seasonal_summary(
     assets: &RetailTextAssets,
     nation: MajorNationId,
     turn: &TurnState,
-    market: &TradeMarketState,
+    market: &TradeMarket,
     diplomacy: &DiplomacyState,
     nations: &NationEntities,
     statuses: &Query<&CountryStatus>,
@@ -312,10 +315,12 @@ mod tests {
         self, game_shell::GameNavigation, input::bind_screen_action, session::Briefings,
         test_support,
     };
-    use imperialism_core::{
+    use imperialism_model::{
         Difficulty, GameSnapshot, NationTable, NewsStory, PhaseCode, ProvinceId, TurnContinuation,
-        TurnReward, TurnState, answer, resume_retail_save_on_strategic_map,
+        TurnReward, TurnState, resume_retail_save_on_strategic_map,
     };
+    use imperialism_simulation::StartGame;
+    use imperialism_simulation::answer;
 
     use bevy::ui_widgets::Activate;
 
@@ -493,7 +498,7 @@ mod tests {
         let expected = &mut expected.start();
         answer(
             TurnAnswer::CloseNewspaper,
-            imperialism_core::TurnOptions { music, ..OPTIONS },
+            imperialism_simulation::TurnOptions { music, ..OPTIONS },
             expected,
         )
         .unwrap();

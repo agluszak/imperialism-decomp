@@ -2,7 +2,8 @@
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use imperialism_core::*;
+use imperialism_model::*;
+use imperialism_simulation::*;
 use std::ops::{BitOr, BitOrAssign};
 
 /// Retail strategic-map edge-scroll bits (`TMapDialog` cursor-edge mask).
@@ -359,10 +360,10 @@ pub(crate) fn detailed_center_tile(origin: TileId, map: &MapMgr) -> TileId {
 pub(crate) fn navy_zone_center_tile(zone: OceanZoneId, ocean: &Ocean) -> Option<TileId> {
     let zone = ocean.zones.get(usize::from(zone.get()))?;
     match zone {
-        imperialism_core::ZoneKind::PortZone(port) => {
+        imperialism_model::ZoneKind::PortZone(port) => {
             port.zone.target_tile.or(Some(port.port_tile))
         }
-        imperialism_core::ZoneKind::Zone(zone) => zone.target_tile.or(zone.active_tile),
+        imperialism_model::ZoneKind::Zone(zone) => zone.target_tile.or(zone.active_tile),
     }
 }
 

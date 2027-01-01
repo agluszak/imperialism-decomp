@@ -1,5 +1,5 @@
 mod language;
-use imperialism_core::{
+use imperialism_model::{
     GameData, MajorNationId, MapMgr, NEWS_TEMPLATE_COUNT, NationId, NationTable, ProvinceRecords,
     RandomGameNames, ScenarioInstruction, ScenarioMapId,
 };

@@ -12,8 +12,9 @@ use bevy::ui::InteractionDisabled;
 #[cfg(test)]
 use bevy::ui_widgets::Activate;
 use bevy::ui_widgets::Button;
-use imperialism_core::{MapMgr, ProvinceRecords, create_scenario_game};
 use imperialism_formats::{RetailTextStylePreset, ScenarioInfo};
+use imperialism_model::{MapMgr, ProvinceRecords};
+use imperialism_simulation::create_scenario_game;
 
 // TTextList draws only complete 16-pixel rows in Startup 1503's list.
 const ROW_HEIGHT: usize = 16;
@@ -350,7 +351,7 @@ fn on_exit_scenario_setup(
 mod tests {
     use super::super::satellite_preview::{OWNER_MAP_HEIGHT, OWNER_MAP_WIDTH};
     use super::*;
-    use imperialism_core::TurnState;
+    use imperialism_model::TurnState;
     fn scenario_app() -> anyhow::Result<App> {
         let mut app = crate::ui::test_support::retail_app(AppState::ScenarioSetup)?;
         let names = app
@@ -591,7 +592,7 @@ mod tests {
             app.world_mut().trigger(Activate { entity });
         }
         app.world_mut().flush();
-        let map = app.world().resource::<imperialism_core::MapMgr>();
+        let map = app.world().resource::<imperialism_model::MapMgr>();
         assert_eq!(map.tiles.as_ptr(), tile_storage);
         app.update();
         assert_ne!(

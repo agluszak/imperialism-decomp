@@ -13,8 +13,8 @@ use bevy::ui_widgets::{
     SliderValue, ValueChange, checkbox_self_update, radio_self_update, slider_self_update,
 };
 use enum_map::{Enum, EnumMap};
-use imperialism_core::{Difficulty, TurnState};
 use imperialism_formats::{SavedSettings, SoundId};
+use imperialism_model::{Difficulty, TurnState};
 use std::fmt::Write;
 use std::path::Path;
 
@@ -209,8 +209,8 @@ impl GamePreferences {
     }
 
     /// The preferences that core reads while it runs a turn.
-    pub(crate) fn turn_options(&self) -> imperialism_core::TurnOptions {
-        imperialism_core::TurnOptions {
+    pub(crate) fn turn_options(&self) -> imperialism_simulation::TurnOptions {
+        imperialism_simulation::TurnOptions {
             alerts: self.turn_alerts_enabled(),
             tactical_battles: self.tactical_battles_enabled(),
             music: self.music_volume() != 0,

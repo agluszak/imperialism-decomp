@@ -45,10 +45,10 @@ impl TacticalViewport {
     }
 
     pub fn navy(origin: IVec2) -> Self {
-        let columns = imperialism_core::NavyBattle::tile_stride();
+        let columns = imperialism_model::NavyBattle::tile_stride();
         Self::new(
             columns,
-            imperialism_core::NavyBattle::tile_count() / columns,
+            imperialism_model::NavyBattle::tile_count() / columns,
             origin,
         )
     }

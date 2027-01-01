@@ -13,14 +13,17 @@ use crate::media::RetailAudioAssets;
 use crate::ui::generated;
 use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
-use imperialism_core::{
-    CityGap, CivilianCompletion, CountryName, CountryStatus, DebtNotice, Difficulty, FightingShips,
-    FightingUnits, LandSale, MapMgr, MilitaryUnitKind, NationCapacities, NationEntities, NewsState,
-    Ocean, PendingWorkState, ProducedUnit, Production, ProvinceEntities, ProvinceName,
-    TechnologyState, TurnAdvice, TurnAlert, TurnAnswer, TurnContinuation, TurnState, TurnSummary,
-    Workforce, city_advice, current_debt_notice, newspaper_advice, newspaper_messages_due,
-};
 use imperialism_formats::SoundId;
+use imperialism_model::{
+    CityGap, CivilianCompletion, CountryName, CountryStatus, DebtNotice, Difficulty, LandSale,
+    MapMgr, MilitaryUnitKind, NationCapacities, NationEntities, NewsState, Ocean, PendingWorkState,
+    ProducedUnit, Production, ProvinceEntities, ProvinceName, TechnologyState, TurnAdvice,
+    TurnAlert, TurnContinuation, TurnState, TurnSummary, Workforce,
+};
+use imperialism_simulation::{
+    FightingShips, FightingUnits, TurnAnswer, city_advice, current_debt_notice, newspaper_advice,
+    newspaper_messages_due,
+};
 use std::collections::VecDeque;
 use std::fmt::Write;
 

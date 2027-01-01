@@ -2,7 +2,8 @@
 
 use super::NationCase;
 use bevy_ecs::prelude::{Query, Res};
-use imperialism_core::*;
+use imperialism_model::*;
+use imperialism_simulation::*;
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -18,7 +19,7 @@ native!(direct_transport, |world, case: DirectTransportCase| {
          mut capacities: Query<&mut NationCapacities>,
          mut needs: Query<&mut TransportNeeds>,
          mut stockpiles: Query<&mut Stockpile>| {
-            imperialism_core::direct_transport(
+            imperialism_simulation::direct_transport(
                 case.nation,
                 case.resource,
                 case.requested,

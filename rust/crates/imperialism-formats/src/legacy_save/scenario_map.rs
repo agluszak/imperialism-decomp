@@ -6,7 +6,7 @@ use super::{
     SCENARIO_NAME_HEADER_BYTES, TERRAIN_TILE_SERIALIZED_SIZE,
 };
 use crate::legacy_stream::LegacyStream;
-use imperialism_core::{
+use imperialism_model::{
     MapMgr, MapTopology, ProvinceId, ProvinceRecords, STRATEGIC_MAP_WIDTH, STRATEGIC_TILE_COUNT,
     TerrainKind, TileId, TileOwnerTag,
 };
@@ -109,7 +109,7 @@ fn assign_sequential_region_classes(map: &mut MapMgr) {
 
 #[test]
 fn scenario_links_replace_stale_records_before_projection() {
-    use imperialism_core::{NationId, ResourceKind};
+    use imperialism_model::{NationId, ResourceKind};
 
     let mut bytes = vec![0; EXPECTED_BYTES];
     let (tiles, records) = bytes.split_at_mut(STRATEGIC_TILE_COUNT * TERRAIN_TILE_SERIALIZED_SIZE);

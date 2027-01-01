@@ -2,7 +2,7 @@ use super::conversions::*;
 use super::model::*;
 use super::*;
 use enum_map::Enum;
-use imperialism_core::*;
+use imperialism_model::*;
 
 impl LegacySaveV62 {
     pub fn from_game_state(
@@ -862,7 +862,7 @@ fn navy_mission_dto(
 
 // A save can be projected back into a game without first calling to_bytes.
 // Narrow the six signed shorts here so both paths see the same market.
-fn saved_market(source: &TradeMarketState) -> TradeMarketState {
+fn saved_market(source: &TradeMarket) -> TradeMarket {
     let mut market = source.clone();
     for row in market.rows.values_mut() {
         for value in [

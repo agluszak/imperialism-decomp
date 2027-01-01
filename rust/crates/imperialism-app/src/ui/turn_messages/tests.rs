@@ -2,15 +2,17 @@ use crate::ui::{self, generated, test_support, window::ModalWindow};
 use bevy::ecs::system::RunSystemOnce;
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Activate;
-use imperialism_core::{
+use imperialism_model::{
     CivilianUnitKind, GameSnapshot, MajorNationId, ManagementScreen, MinorNationId, NationEntities,
     PhaseCode, ResourceKind, ShipType, TileId, TurnContinuation, TurnStartEvent, TurnState,
-    advance_civilian_work, pending_land_sales,
 };
+use imperialism_simulation::StartGame;
+use imperialism_simulation::{advance_civilian_work, pending_land_sales};
 use indexmap::IndexMap;
 
 use super::*;
-use imperialism_core::{CountryName, NationAccess, NationRecords, WorldAccess};
+use imperialism_model::{CountryName, NationRecords};
+use imperialism_simulation::{NationAccess, WorldAccess};
 
 fn entry(unit: ProducedUnit, count: i16) -> TurnSummary {
     TurnSummary {
@@ -355,7 +357,7 @@ fn production_waits_for_earlier_modal_and_award_then_dismisses_once() -> anyhow:
     parts
         .news
         .rewards
-        .push(imperialism_core::TurnReward::RailyardExpansion);
+        .push(imperialism_model::TurnReward::RailyardExpansion);
     parts.pending.nations[nation]
         .turn_summary
         .push(entry(ProducedUnit::Merchant(ShipType::Trader), 2));
@@ -405,7 +407,7 @@ fn production_waits_for_earlier_modal_and_award_then_dismisses_once() -> anyhow:
 #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
 fn cycling_a_finished_engineer_waits_for_the_map_and_shows_the_third_rail_tip_once()
 -> anyhow::Result<()> {
-    use imperialism_core::{
+    use imperialism_model::{
         CivilianLocation, CivilianUnitId, CivilianUnitRecord, CivilianWorkOrder, RailSegment,
     };
     let mut parts = test_support::beginning_of_game_parts();
@@ -439,11 +441,11 @@ fn cycling_a_finished_engineer_waits_for_the_map_and_shows_the_third_rail_tip_on
     app.world_mut().spawn(MapSelection::default());
     app.world_mut()
         .run_system_once(|world: &mut World| {
-            let cycle = imperialism_core::enter_terrain_map(world);
+            let cycle = imperialism_simulation::enter_terrain_map(world);
             world
                 .run_system_cached_with(crate::ui::strategic_map::show_next_cycle, cycle)
                 .unwrap();
-            assert_eq!(imperialism_core::enter_terrain_map(world).1, None);
+            assert_eq!(imperialism_simulation::enter_terrain_map(world).1, None);
         })
         .unwrap();
     let mut history = app.world_mut().resource_mut::<Briefings>();

@@ -6,11 +6,11 @@ use super::retail::{RetailUiAssets, SceneParts};
 use super::window::{bind_modal_keys, dismiss_on_activate, open_dialog};
 use crate::{AppState, media::RetailAudioAssets};
 use bevy::prelude::*;
-use imperialism_core::{
+use imperialism_formats::{PictureId, SoundId};
+use imperialism_model::{
     CountryName, MilitaryUnitKind, NationEntities, ProvinceEntities, ProvinceName, ShipType,
     TurnReward, TurnState,
 };
-use imperialism_formats::{PictureId, SoundId};
 
 pub(super) fn spawn(commands: &mut Commands, reward: TurnReward) {
     open_dialog(
@@ -129,7 +129,7 @@ mod tests {
     use crate::ui::{self, test_support};
     use bevy::ecs::system::RunSystemOnce;
     use bevy::ui_widgets::Activate;
-    use imperialism_core::{GameSnapshot, PhaseCode, ProvinceId, TurnState};
+    use imperialism_model::{GameSnapshot, PhaseCode, ProvinceId, TurnState};
 
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
@@ -172,7 +172,7 @@ mod tests {
             VillageDevelopment(province),
             TownDevelopment(province),
         ];
-        parts.continuation = imperialism_core::TurnContinuation::Newspaper { advice: Vec::new() };
+        parts.continuation = imperialism_model::TurnContinuation::Newspaper { advice: Vec::new() };
         parts.news.rewards.extend(rewards);
         let game = parts.with_loaded_stacks();
         let mut app = test_support::retail_app(AppState::Newspaper)?;

@@ -2,7 +2,8 @@
 
 use super::{EmptyCase, NationCase};
 use bevy_ecs::prelude::{Query, Res, ResMut};
-use imperialism_core::*;
+use imperialism_model::*;
+use imperialism_simulation::*;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
@@ -36,7 +37,7 @@ oracle!(owned_region_development, |name| {
              homes: Query<&HomeTile>,
              mut pending_actions: Query<&mut PendingActions>,
              production: Query<&Production>| {
-                imperialism_core::advance_owned_region_development_counters_and_handle_events(
+                imperialism_simulation::advance_owned_region_development_counters_and_handle_events(
                     case.nation,
                     &turn,
                     &mut map,

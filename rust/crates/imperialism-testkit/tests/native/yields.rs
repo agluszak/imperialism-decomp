@@ -2,11 +2,11 @@
 
 use super::NationCase;
 use bevy_ecs::prelude::{Query, Res};
-use imperialism_core::{
+use imperialism_model::{
     AutoGreatPowerState, Development, DiplomacyState, HomeTile, MapMgr, NationCapacities,
-    NationEntities, ProvinceEntities, SeaPatrols, TownState, TownTile, Towns, TransportNeeds,
-    TurnState, WorldAccess, rebuild_nation_resource_yields,
+    NationEntities, ProvinceEntities, TownState, TownTile, Towns, TransportNeeds, TurnState,
 };
+use imperialism_simulation::{SeaPatrols, WorldAccess, rebuild_nation_resource_yields};
 
 native!(
     [

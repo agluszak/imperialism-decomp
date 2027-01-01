@@ -1,4 +1,4 @@
-use imperialism_core::MajorNationId;
+use imperialism_model::MajorNationId;
 
 pub(in crate::ui) fn major_nation_palette(nation: MajorNationId) -> u8 {
     view_mgr_color(i16::from(nation.get()))

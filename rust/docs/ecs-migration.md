@@ -71,7 +71,8 @@ Each stage is one pull request on top of the previous one.
 7. **Turn schedule.** Turn processing becomes the `AdvanceTurn` schedule, with one system
    for each phase. The saved phase says which one is due, and a pending decision suspends
    the schedule.
-8. **Crates.** The model and the simulation become separate crates.
+8. **Crates.** The model and the simulation become separate crates. `imperialism-formats`
+   needs only the model, and a headless run needs only the simulation.
 
 The order differs from a strictly subsystem-first migration in one way. The mutation
 wrapper and `GameState` go first, because every later stage would otherwise have to

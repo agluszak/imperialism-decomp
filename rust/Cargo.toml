@@ -1,7 +1,8 @@
 [workspace]
 members = [
     "crates/imperialism-app",
-    "crates/imperialism-core",
+    "crates/imperialism-model",
+    "crates/imperialism-simulation",
     "crates/imperialism-formats",
     "crates/imperialism-testkit",
 ]

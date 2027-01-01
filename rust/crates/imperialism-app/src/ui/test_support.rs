@@ -7,17 +7,19 @@ use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyCode, KeyboardInput};
 use bevy::input_focus::FocusedInput;
 use bevy::prelude::{App, Children, Entity, Or, Query, Res, Resource, With, World};
-use imperialism_core::{
-    BattleReports, CityOrderId, CityOrders, CityPhase, CivilianUnitId, Credit, DiplomacyEligible,
+use imperialism_formats::{LegacySaveV62, RetailAssets};
+use imperialism_model::{
+    BattleReports, CityOrders, CityPhase, CivilianUnitId, Credit, DiplomacyEligible,
     DiplomacyState, FleetRoster, GameSnapshot, Holdings, MajorNationId, MapMgr, MilitaryUnitId,
     MissionObjective, MissionRoster, NationCapacities, NationEntities, NationId, Ocean, OrderLimit,
-    Owner, PendingActions, PendingWorkState, PlayerTradeOrder, Production, ProvinceOwner,
-    RetailCrtRng, RetailLcg, RngState, ShipId, SimulationPlugin, Stockpile, TaskForceId,
-    TechnologyState, TileId, TradeCommodity, TradeLedger, TradeMarketState, TransportAllocation,
-    TransportNeeds, TransportRowStatus, Treasury, TurnContinuation, TurnOptions, TurnState,
-    Workforce, WorldAccess,
+    Owner, PendingActions, PendingWorkState, Production, ProvinceOwner, RetailCrtRng, RetailLcg,
+    ShipId, SimulationRng, Stockpile, TaskForceId, TechnologyState, TileId, TradeCommodity,
+    TradeLedger, TradeMarket, TransportAllocation, TransportNeeds, Treasury, TurnContinuation,
+    TurnState, Workforce,
 };
-use imperialism_formats::{LegacySaveV62, RetailAssets};
+use imperialism_simulation::{
+    CityOrderId, PlayerTradeOrder, SimulationPlugin, TransportRowStatus, TurnOptions, WorldAccess,
+};
 use std::sync::LazyLock;
 
 /// The default preferences, with the player's land battles.
@@ -40,8 +42,8 @@ static BEGINNING: LazyLock<(TileId, GameSnapshot)> = LazyLock::new(|| {
     )
 });
 
-pub fn beginning_context() -> RngState {
-    RngState {
+pub fn beginning_context() -> SimulationRng {
+    SimulationRng {
         crt_rand: RetailCrtRng::from_state(1),
         map_generation: RetailLcg::from_state(0),
         zone_status: RetailLcg::from_state(0),
@@ -60,11 +62,11 @@ pub fn beginning_of_game_parts() -> GameSnapshot {
     beginning_of_game_parts_with(beginning_context())
 }
 
-pub fn beginning_of_game_with(rng: RngState) -> GameSnapshot {
+pub fn beginning_of_game_with(rng: SimulationRng) -> GameSnapshot {
     beginning_of_game_parts_with(rng).with_loaded_stacks()
 }
 
-pub fn beginning_of_game_parts_with(rng: RngState) -> GameSnapshot {
+pub fn beginning_of_game_parts_with(rng: SimulationRng) -> GameSnapshot {
     GameSnapshot {
         rng,
         ..BEGINNING.1.clone()
@@ -72,8 +74,8 @@ pub fn beginning_of_game_parts_with(rng: RngState) -> GameSnapshot {
 }
 
 /// Zone-status LCG used by strategic-map presentation tests.
-pub fn strategic_map_beginning_context() -> RngState {
-    RngState {
+pub fn strategic_map_beginning_context() -> SimulationRng {
+    SimulationRng {
         zone_status: RetailLcg::from_state(3_916_827_792),
         ..beginning_context()
     }
@@ -319,7 +321,7 @@ pub fn touch_game(world: &mut World) {
     touch::<TurnState>(world);
     touch::<MapMgr>(world);
     touch::<Ocean>(world);
-    touch::<TradeMarketState>(world);
+    touch::<TradeMarket>(world);
     touch::<TechnologyState>(world);
     touch::<DiplomacyState>(world);
     touch::<NationEntities>(world);
@@ -353,7 +355,7 @@ pub fn game_ticks(world: &mut World) -> ([Tick; 11], Vec<Tick>) {
         tick::<TurnState>(world),
         tick::<MapMgr>(world),
         tick::<Ocean>(world),
-        tick::<TradeMarketState>(world),
+        tick::<TradeMarket>(world),
         tick::<TechnologyState>(world),
         tick::<DiplomacyState>(world),
         tick::<NationEntities>(world),
@@ -384,7 +386,7 @@ pub fn player_trade_order(
 ) -> PlayerTradeOrder {
     world.access(
         |nations: Res<NationEntities>, ledgers: Query<&TradeLedger>| {
-            imperialism_core::player_trade_order(nation, commodity, &nations, &ledgers)
+            imperialism_simulation::player_trade_order(nation, commodity, &nations, &ledgers)
         },
     )
 }
@@ -393,7 +395,7 @@ pub fn player_trade_order(
 pub fn city_order_quantity(nation: MajorNationId, order: CityOrderId, world: &mut World) -> i16 {
     world.access(
         |nations: Res<NationEntities>, city_orders: Query<&CityOrders>| {
-            imperialism_core::city_order_quantity(nation, order, &nations, &city_orders)
+            imperialism_simulation::city_order_quantity(nation, order, &nations, &city_orders)
         },
     )
 }
@@ -414,7 +416,7 @@ pub fn transport_row_status(
          stockpiles: Query<&Stockpile>,
          workforces: Query<&Workforce>,
          city_phases: Query<&CityPhase>| {
-            imperialism_core::transport_row_status(
+            imperialism_simulation::transport_row_status(
                 nation,
                 allocation,
                 &nations,
@@ -439,11 +441,11 @@ pub fn can_afford_developer_tile_purchase(
 ) -> bool {
     world.access(
         |map: Res<MapMgr>,
-         market: Res<TradeMarketState>,
+         market: Res<TradeMarket>,
          nations: Res<NationEntities>,
          treasuries: Query<&Treasury>,
          credits: Query<&Credit>| {
-            imperialism_core::can_afford_developer_tile_purchase(
+            imperialism_simulation::can_afford_developer_tile_purchase(
                 tile,
                 &map,
                 &market,
@@ -470,7 +472,7 @@ pub fn city_order_limit(
          production: Query<&Production>,
          stockpiles: Query<&Stockpile>,
          workforces: Query<&Workforce>| {
-            imperialism_core::city_order_limit(
+            imperialism_simulation::city_order_limit(
                 nation,
                 order,
                 &nations,

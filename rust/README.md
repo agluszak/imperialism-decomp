@@ -3,9 +3,11 @@
 This directory is an independent Cargo workspace and a first-class sibling of the C++
 reconstruction in `../decomp/`. Run Rust commands from this directory.
 
-- `imperialism-core` owns deterministic game state and direct typed rule operations. Of Bevy it
-  uses only `bevy_ecs`. It exposes non-state effects only when a current consumer requires them;
-  there is no universal command bus. State is [moving into ECS](docs/ecs-migration.md) in stages.
+- `imperialism-model` owns game state as [ECS components and resources](docs/ecs-migration.md),
+  with the calculations that need only those values.
+- `imperialism-simulation` owns the rules: systems, the turn schedule, player commands and the AI.
+  `SimulationPlugin` runs with or without the app. It exposes non-state effects only when a
+  current consumer requires them; there is no universal command bus.
 - `imperialism-formats` parses retail files and accesses retail assets directly, including movie
   paths, GOG music-track files, WAVE resources, and the host-frame chrome bitmap.
 - `imperialism-app` is the only crate that depends on the Bevy engine. It owns presentation,
@@ -19,7 +21,7 @@ Evidence classifications are retained: `retail_fixture_oracle` means Rust agrees
 reconstruction from a retail-derived fixture; it is not direct original-executable equivalence.
 `retail_differential` is the classification for behavior checked against the original executable.
 
-Core APIs distinguish malformed external input (`Result`), legal gameplay rejection (a typed outcome
+Simulation APIs distinguish malformed external input (`Result`), legal gameplay rejection (a typed outcome
 or narrow domain error), and broken internal invariants (structure, assertion, or `expect`).
 
 ## Verification

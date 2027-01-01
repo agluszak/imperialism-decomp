@@ -2,13 +2,14 @@
 
 use super::NationCase;
 use bevy_ecs::prelude::{Query, Res, ResMut};
-use imperialism_core::*;
+use imperialism_model::*;
+use imperialism_simulation::*;
 
 native!(great_power_pressure_human_debt, |world, (): ()| {
     world
         .access(
             |turn: Res<TurnState>,
-             market: Res<TradeMarketState>,
+             market: Res<TradeMarket>,
              nations: Res<NationEntities>,
              mut treasuries: Query<&mut Treasury>,
              needs: Query<&TransportNeeds>,
@@ -37,7 +38,7 @@ native!(great_power_pressure_human_debt, |world, (): ()| {
 native!(great_power_pressure_forced_sale, |world, (): ()| {
     let notices = world.access(
         |turn: Res<TurnState>,
-         market: Res<TradeMarketState>,
+         market: Res<TradeMarket>,
          nations: Res<NationEntities>,
          mut treasuries: Query<&mut Treasury>,
          needs: Query<&TransportNeeds>,
@@ -72,7 +73,7 @@ native!(great_power_pressure_forced_sale, |world, (): ()| {
 native!(great_power_pressure_bankruptcy, |world, (): ()| {
     let notices = world.access(
         |turn: Res<TurnState>,
-         market: Res<TradeMarketState>,
+         market: Res<TradeMarket>,
          nations: Res<NationEntities>,
          mut treasuries: Query<&mut Treasury>,
          needs: Query<&TransportNeeds>,
@@ -103,7 +104,7 @@ native!(great_power_pressure_ai_noop, |world, case: NationCase| {
     world
         .access(
             |turn: Res<TurnState>,
-             market: Res<TradeMarketState>,
+             market: Res<TradeMarket>,
              nations: Res<NationEntities>,
              mut treasuries: Query<&mut Treasury>,
              needs: Query<&TransportNeeds>,
@@ -158,7 +159,12 @@ native!(diplomacy_offer_gate, |world, (): ()| {
          nations: Res<NationEntities>,
          statuses: Query<&CountryStatus>,
          battle_reports: Res<BattleReports>| {
-            imperialism_core::diplomacy_offer_gate(&turn, &nations, &statuses, &battle_reports)
+            imperialism_simulation::diplomacy_offer_gate(
+                &turn,
+                &nations,
+                &statuses,
+                &battle_reports,
+            )
         },
     )
 });

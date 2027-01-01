@@ -9,11 +9,12 @@ use crate::ui::load_save::SaveDirectory;
 use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
 use bevy::ui::widget::NodeImageMode;
-use imperialism_core::*;
 use imperialism_formats::{
     MovieId, OverwritePolicy, RetailTextStylePreset, SaveFileError, empty_high_score_table,
     insert_high_score, read_scores_dat, write_save_file, write_scores_dat,
 };
+use imperialism_model::*;
+use imperialism_simulation::*;
 use std::time::Duration;
 
 pub(crate) struct EndgamePlugin;
@@ -414,7 +415,7 @@ mod tests {
             AppState::OpeningCinematic
         );
         assert_eq!(
-            imperialism_core::opening_cinematic_movie(
+            imperialism_simulation::opening_cinematic_movie(
                 &GameSnapshot::capture(app.world()).continuation
             ),
             CinematicKind::Lose

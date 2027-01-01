@@ -11,8 +11,8 @@ use bevy::picking::backend::HitData;
 use bevy::picking::events::{PointerClick, PointerDrag, PointerDragEnd, PointerPress};
 use bevy::prelude::*;
 use bevy::ui::RelativeCursorPosition;
-use imperialism_core::*;
 use imperialism_formats::*;
+use imperialism_model::*;
 
 const FRAME_X: i32 = 4;
 const FRAME_Y: i32 = 0x31;

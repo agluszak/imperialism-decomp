@@ -4,7 +4,7 @@ use super::model::*;
 use super::*;
 use crate::legacy_stream::LegacyStream;
 use crate::windows_1252::decode_fixed as fixed_text;
-use imperialism_core::*;
+use imperialism_model::*;
 
 impl LegacySaveV62 {
     /// Decode a retail save (v35–62) or native capture into the v62 layout.
@@ -30,7 +30,7 @@ impl LegacySaveV62 {
 
         let simulation = read_simulation(&mut stream)?;
         let animator_idle_frequency = stream.read_le_i32();
-        let market = TradeMarketState {
+        let market = TradeMarket {
             rows: TradeCommodityTable::from_fn(|_| read_trade_market_row(&mut stream)),
         };
         let market_history = Field::read(&mut stream);

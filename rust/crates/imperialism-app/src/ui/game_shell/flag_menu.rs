@@ -167,7 +167,7 @@ mod tests {
     use crate::ui::{LoadSavePlugin, SaveDirectory, insert_game_session_world, test_support};
     use bevy::ui_widgets::Activate;
 
-    use imperialism_core::TurnState;
+    use imperialism_model::TurnState;
 
     fn open_menu() -> anyhow::Result<(App, Entity)> {
         let mut app = test_support::retail_app(AppState::StrategicMap)?;

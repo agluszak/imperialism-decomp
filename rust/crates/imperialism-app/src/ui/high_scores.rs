@@ -8,8 +8,8 @@ use super::session::TurnNavigation;
 use crate::AppState;
 use bevy::prelude::*;
 use bevy::ui_widgets::Button;
-use imperialism_core::TurnState;
 use imperialism_formats::{HighScoreTable, RetailTextStylePreset, read_scores_dat};
+use imperialism_model::TurnState;
 use std::path::{Path, PathBuf};
 
 impl SaveDirectory {
@@ -98,7 +98,7 @@ fn close(_: On<ScreenAction>, session: Option<Res<TurnState>>, mut navigation: T
         return;
     }
     if session.is_some() {
-        navigation.answer(imperialism_core::TurnAnswer::CloseHighScores);
+        navigation.answer(imperialism_simulation::TurnAnswer::CloseHighScores);
     } else {
         navigation.next.set(AppState::MainMenu);
     }
@@ -138,10 +138,10 @@ mod tests {
     fn closing_endgame_scores_removes_the_entire_session() {
         use crate::ui::session::{CityWindows, insert_game_session_world};
         use crate::ui::strategic_map::StrategicView;
-        use imperialism_core::TurnContinuation;
+        use imperialism_model::TurnContinuation;
 
         let mut app = App::new();
-        app.add_plugins(imperialism_core::SimulationPlugin);
+        app.add_plugins(imperialism_simulation::SimulationPlugin);
         app.add_plugins((
             MinimalPlugins,
             bevy::state::app::StatesPlugin,

@@ -1,8 +1,8 @@
 //! Retail `TMapPreviewView` owner/satellite-map composition.
 
 use bevy::prelude::*;
-use imperialism_core::*;
 use imperialism_formats::{DibPalette, IndexedPicture};
+use imperialism_model::*;
 
 use super::retail::palette::{major_nation_palette, view_mgr_color};
 use super::retail::raster::{IndexedRasterExt, indexed_picture};
@@ -251,6 +251,7 @@ fn is_selection_maskable(palette: u8) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use imperialism_simulation::GeneratedTerrainTile;
 
     fn tiles(owner: Option<TileOwnerTag>) -> Vec<GeneratedTerrainTile> {
         vec![

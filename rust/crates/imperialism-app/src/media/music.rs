@@ -10,8 +10,8 @@ use bevy::audio::{
     AudioPlayer, AudioSink, AudioSinkPlayback, AudioSource, PlaybackSettings, Volume,
 };
 use bevy::prelude::*;
-use imperialism_core::NationId;
 use imperialism_formats::{MusicTrack, RetailAssets};
+use imperialism_model::NationId;
 use std::collections::HashMap;
 use std::fs;
 
