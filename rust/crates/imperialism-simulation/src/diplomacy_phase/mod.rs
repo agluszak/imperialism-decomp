@@ -511,16 +511,26 @@ pub(crate) fn event_eligible(
     nation_is_eligible_for_optional_phase(nation, nations, statuses)
 }
 
-pub(crate) fn select_priority_nations_for_minor_relations(world: &mut World) {
-    world.access(
-        |mut pending: ResMut<PendingWorkState>, nations: Res<NationEntities>| {
-            for nation in MajorNationId::all() {
-                if nations.contains(nation) {
-                    pending.nations[nation].proposals.clear();
-                }
+pub(crate) fn select_priority_nations_for_minor_relations(
+    turn: Res<TurnState>,
+    mut pending: ResMut<PendingWorkState>,
+    mut diplomacy: ResMut<DiplomacyState>,
+    mut rng: ResMut<SimulationRng>,
+    countries: Query<(&NationId, &CountryStatus, Option<&DiplomacyEligible>)>,
+) {
+    let diplomacy = &mut *diplomacy;
+    let mut contenders = MajorNationTable::default();
+    let mut colonies = MinorNationTable::default();
+    for (&id, status, player) in &countries {
+        if let Some(major) = MajorNationId::from_nation(id) {
+            pending.nations[major].proposals.clear();
+            if crate::military_phase::eligible_great_power(status) {
+                contenders[major] = Some(player.is_some_and(|player| player.0));
             }
-        },
-    );
+        } else if let CountryStatus::ColonyOf(master) = status {
+            colonies[MinorNationId::new(id.get())] = Some(*master);
+        }
+    }
 
     let mut offer_tied = true;
     let mut relation_tied = true;
@@ -533,121 +543,101 @@ pub(crate) fn select_priority_nations_for_minor_relations(world: &mut World) {
         let mut offer_seed = 0_u32;
         let mut relation_seed = 0_u32;
 
-        world.access(
-            |turn: Res<TurnState>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<NationEntities>,
-             statuses: Query<&CountryStatus>| {
-                for major in MajorNationId::all() {
-                    let major_nation = major.nation();
-                    if !event_eligible(major_nation, &nations, &statuses) {
-                        continue;
-                    }
-                    let mission = diplomacy.mission_levels[major_nation][minor_nation];
-                    let standing = diplomacy.standings[minor_nation][major_nation];
-                    let colony_of_major = status_of(minor_nation, &nations, &statuses)
-                        == CountryStatus::ColonyOf(major_nation);
+        for major in MajorNationId::all() {
+            if contenders[major].is_none() {
+                continue;
+            }
+            let major_nation = major.nation();
+            let mission = diplomacy.mission_levels[major_nation][minor_nation];
+            let standing = diplomacy.standings[minor_nation][major_nation];
+            let colony_of_major = colonies[minor] == Some(major_nation);
 
-                    if mission != DiplomaticMissionLevel::None {
-                        if best_offer_score < standing {
-                            offer_tied = false;
+            if mission != DiplomaticMissionLevel::None {
+                if best_offer_score < standing {
+                    offer_tied = false;
+                    best_offer_nation = Some(major);
+                    best_offer_score = standing;
+                } else if standing == best_offer_score {
+                    offer_tied = true;
+                    if colony_of_major {
+                        best_offer_nation = Some(major);
+                        best_offer_score = standing;
+                    } else {
+                        let seed = (i32::from(standing)
+                            + 0x31
+                            + turn.economic_turn
+                            + i32::from(major.get())) as u32;
+                        let seed = if seed == 0 { offer_seed } else { seed };
+                        offer_seed = seed.wrapping_mul(0x015a_4e35).wrapping_add(1);
+                        if offer_seed >> 12 & 1 != 0 {
                             best_offer_nation = Some(major);
                             best_offer_score = standing;
-                        } else if standing == best_offer_score {
-                            offer_tied = true;
-                            if colony_of_major {
-                                best_offer_nation = Some(major);
-                                best_offer_score = standing;
-                            } else {
-                                let seed = (i32::from(standing)
-                                    + 0x31
-                                    + turn.economic_turn
-                                    + i32::from(major.get()))
-                                    as u32;
-                                let seed = if seed == 0 { offer_seed } else { seed };
-                                offer_seed = seed.wrapping_mul(0x015a_4e35).wrapping_add(1);
-                                if offer_seed >> 12 & 1 != 0 {
-                                    best_offer_nation = Some(major);
-                                    best_offer_score = standing;
-                                }
-                            }
-                        }
-                    }
-
-                    let score = if mission == DiplomaticMissionLevel::None {
-                        0
-                    } else {
-                        (200 - i32::from(mission.retail())) * i32::from(standing)
-                    };
-                    if best_relation_score < score {
-                        relation_tied = false;
-                        best_relation_nation = Some(major);
-                        best_relation_score = score;
-                    } else if score == best_relation_score {
-                        relation_tied = true;
-                        if colony_of_major {
-                            best_relation_nation = Some(major);
-                            best_relation_score = score;
-                        } else {
-                            let seed = (i32::from(standing)
-                                + 0x31
-                                + turn.economic_turn
-                                + i32::from(major.get()))
-                                as u32;
-                            let seed = if seed == 0 { relation_seed } else { seed };
-                            relation_seed = seed.wrapping_mul(0x015a_4e35).wrapping_add(1);
-                            if relation_seed >> 12 & 1 != 0 {
-                                // Retail writes the offer winner in this tie branch.
-                                best_offer_nation = Some(major);
-                                best_relation_score = score;
-                            }
                         }
                     }
                 }
-            },
-        );
+            }
 
-        if let Some(best) = best_offer_nation {
-            let prior = world.resource::<DiplomacyState>().special_relation_sources[minor];
-            if world.access(
-                |diplomacy: Res<DiplomacyState>,
-                 nations: Res<NationEntities>,
-                 statuses: Query<&CountryStatus>| {
-                    !offer_tied
-                        && prior != Some(best)
-                        && prior.is_some_and(|prior| {
-                            diplomacy.mission_levels[prior.nation()][minor_nation]
-                                != DiplomaticMissionLevel::None
-                                && event_eligible(prior.nation(), &nations, &statuses)
-                        })
-                },
-            ) {
-                add_diplomacy_notice(prior.unwrap(), minor_nation, 0x13a, world);
+            let score = if mission == DiplomaticMissionLevel::None {
+                0
+            } else {
+                (200 - i32::from(mission.retail())) * i32::from(standing)
+            };
+            if best_relation_score < score {
+                relation_tied = false;
+                best_relation_nation = Some(major);
+                best_relation_score = score;
+            } else if score == best_relation_score {
+                relation_tied = true;
+                if colony_of_major {
+                    best_relation_nation = Some(major);
+                    best_relation_score = score;
+                } else {
+                    let seed =
+                        (i32::from(standing) + 0x31 + turn.economic_turn + i32::from(major.get()))
+                            as u32;
+                    let seed = if seed == 0 { relation_seed } else { seed };
+                    relation_seed = seed.wrapping_mul(0x015a_4e35).wrapping_add(1);
+                    if relation_seed >> 12 & 1 != 0 {
+                        // Retail writes the offer winner in this tie branch.
+                        best_offer_nation = Some(major);
+                        best_relation_score = score;
+                    }
+                }
             }
-            world.access(|mut diplomacy: ResMut<DiplomacyState>| {
-                diplomacy.special_relation_sources[minor] = Some(best);
-            });
         }
-        if let Some(best) = best_relation_nation {
-            let prior = world.resource::<DiplomacyState>().special_relation_targets[minor];
-            if world.access(
-                |diplomacy: Res<DiplomacyState>,
-                 nations: Res<NationEntities>,
-                 statuses: Query<&CountryStatus>| {
-                    !relation_tied
-                        && prior != Some(best)
-                        && prior.is_some_and(|prior| {
-                            diplomacy.mission_levels[prior.nation()][minor_nation]
-                                != DiplomaticMissionLevel::None
-                                && event_eligible(prior.nation(), &nations, &statuses)
-                        })
-                },
-            ) {
-                add_diplomacy_notice(prior.unwrap(), minor_nation, 0x13b, world);
+
+        for (best, tied, prior, code) in [
+            (
+                best_offer_nation,
+                offer_tied,
+                &mut diplomacy.special_relation_sources[minor],
+                0x13a,
+            ),
+            (
+                best_relation_nation,
+                relation_tied,
+                &mut diplomacy.special_relation_targets[minor],
+                0x13b,
+            ),
+        ] {
+            let Some(best) = best else { continue };
+            if let Some(previous) = prior.replace(best)
+                && !tied
+                && previous != best
+                && contenders[previous] == Some(true)
+                && diplomacy.mission_levels[previous.nation()][minor_nation]
+                    != DiplomaticMissionLevel::None
+            {
+                insert_sorted_notice(
+                    previous,
+                    DiplomacyNotice {
+                        source: minor_nation,
+                        code,
+                    },
+                    &mut rng,
+                    &mut pending,
+                );
             }
-            world.access(|mut diplomacy: ResMut<DiplomacyState>| {
-                diplomacy.special_relation_targets[minor] = Some(best);
-            });
         }
     }
 }

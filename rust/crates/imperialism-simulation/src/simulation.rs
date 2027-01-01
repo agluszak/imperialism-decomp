@@ -11,6 +11,9 @@ pub struct SimulationPlugin;
 impl Plugin for SimulationPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<crate::civilian_work::CivilianRosters>()
+            .init_resource::<TradePhase>()
+            .init_resource::<crate::trade_phase::TradeStep>()
+            .add_schedule(crate::trade_phase::resolve_trade_schedule())
             .add_schedule(crate::city_transport_phase::city_turn_schedule())
             .add_schedule(crate::turn_schedule::advance_turn_schedule());
         crate::army::observe_commands(app.world_mut());

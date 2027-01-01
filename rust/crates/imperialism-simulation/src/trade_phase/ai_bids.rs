@@ -1,1030 +1,476 @@
-use super::*;
-use bevy_ecs::prelude::Query;
+//! A foreign minister chooses both sides of one ledger before the next
+//! minister draws. Prices and the capital's stock do not change during bids.
+use super::subsidy_from_stock;
+use bevy_ecs::query::QueryData;
 use imperialism_model::*;
 
-pub(crate) fn set_ai_trade_bids(
-    nation: MajorNationId,
-    turn: &TurnState,
-    rng: &mut SimulationRng,
-    market: &TradeMarket,
-    technology: &TechnologyState,
-    diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-    treasuries: &Query<&Treasury>,
-    ministers: &Query<&Ministers>,
-    foreign_trade: &mut Query<&mut ForeignTradeState>,
-    capacities: &Query<&NationCapacities>,
-    ledgers: &mut Query<&mut TradeLedger>,
-    pending_ships: &mut Query<&mut PendingShip>,
-    stockpiles: &Query<&Stockpile>,
-) {
-    prepare_personality_trade_bids(
-        nation,
-        turn,
-        rng,
-        market,
-        technology,
-        nations,
-        treasuries,
-        ministers,
-        foreign_trade,
-        capacities,
-        ledgers,
-        pending_ships,
-        stockpiles,
-    );
-    let personality = nations.read(nation, ministers).foreign_minister_personality;
-    if personality != ForeignMinisterPersonality::Base {
-        let preferred = nations.read(nation, foreign_trade).preferred_resources;
-        for resource in preferred.into_iter().flatten() {
-            set_trade_potential(
-                nation,
-                resource.resource(),
-                -1,
-                nations,
-                capacities,
-                ledgers,
-            );
-        }
-    }
-    match personality {
-        ForeignMinisterPersonality::Ted => ted_set_trade_bids(
-            nation, market, diplomacy, nations, treasuries, capacities, ledgers, stockpiles,
-        ),
-        ForeignMinisterPersonality::Bill => bill_set_trade_bids(
-            nation, market, diplomacy, nations, treasuries, capacities, ledgers, stockpiles,
-        ),
-        ForeignMinisterPersonality::Diplomat => diplomat_set_trade_bids(
-            nation, market, diplomacy, nations, treasuries, capacities, ledgers, stockpiles,
-        ),
-        ForeignMinisterPersonality::Textile => textile_set_trade_bids(
-            nation, market, diplomacy, nations, treasuries, capacities, ledgers, stockpiles,
-        ),
-        ForeignMinisterPersonality::Trader => trader_set_trade_bids(
-            nation, market, diplomacy, nations, treasuries, capacities, ledgers, stockpiles,
-        ),
-        ForeignMinisterPersonality::Arms => arms_set_trade_bids(
-            nation, market, diplomacy, nations, treasuries, capacities, ledgers, stockpiles,
-        ),
-        ForeignMinisterPersonality::Base => {}
-    }
+const FINISHED_GOODS: [TradeCommodity; 3] = [
+    TradeCommodity::Clothing,
+    TradeCommodity::Furniture,
+    TradeCommodity::Hardware,
+];
+
+#[derive(QueryData)]
+#[query_data(mutable)]
+pub struct MinisterBids {
+    ministers: &'static Ministers,
+    treasury: &'static Treasury,
+    capacities: &'static NationCapacities,
+    stock: &'static Stockpile,
+    trade: &'static mut ForeignTradeState,
+    pending_ship: &'static mut PendingShip,
+    ledger: &'static mut TradeLedger,
 }
 
-pub(super) fn prepare_personality_trade_bids(
-    nation: MajorNationId,
-    turn: &TurnState,
-    rng: &mut SimulationRng,
-    market: &TradeMarket,
-    technology: &TechnologyState,
-    nations: &NationEntities,
-    treasuries: &Query<&Treasury>,
-    ministers: &Query<&Ministers>,
-    foreign_trade: &mut Query<&mut ForeignTradeState>,
-    capacities: &Query<&NationCapacities>,
-    ledgers: &mut Query<&mut TradeLedger>,
-    pending_ships: &mut Query<&mut PendingShip>,
-    stockpiles: &Query<&Stockpile>,
-) {
-    let treasury = nations.read(nation, treasuries).0;
-    {
-        let mut trade = nations.write(nation, foreign_trade);
+impl MinisterBidsItem<'_, '_> {
+    pub(super) fn introductory_orders(&mut self) {
+        for resource in [
+            ResourceKind::Food,
+            ResourceKind::Cotton,
+            ResourceKind::Wool,
+            ResourceKind::Timber,
+        ] {
+            self.ledger
+                .set_item_potential(resource, -1, self.capacities);
+        }
+        self.ledger.remember_trade_bids();
+    }
+
+    pub(super) fn place_bids(
+        &mut self,
+        turn: i32,
+        rng: &mut SimulationRng,
+        market: &TradeMarket,
+        oil: bool,
+        minor_offers_ore: bool,
+        at_war: bool,
+    ) {
+        let trade = &mut *self.trade;
         trade.trade_partner_enabled = TradePartnerCommodityTable::from_array([true; 7]);
         trade.capability_flag_16 = 0;
-        if treasury < 0 {
+        if self.treasury.0 < 0 {
             trade.capability_flag_14 = 1;
         }
-    }
-    let needs_refresh = {
-        let trade = nations.read(nation, foreign_trade);
-        trade.phase_counter >= trade.refresh_interval
-            || we_need_money(nation, nations, capacities, stockpiles)
-    };
-    if needs_refresh {
-        if nations.read(nation, pending_ships).0.is_none() {
-            nations.write(nation, pending_ships).0 =
-                Some(nations.read(nation, foreign_trade).requested_ship);
+        if trade.phase_counter >= trade.refresh_interval
+            || FINISHED_GOODS
+                .into_iter()
+                .any(|good| self.stock[good.resource()] >= self.capacities.trade_offer)
+        {
+            self.pending_ship.0.get_or_insert(trade.requested_ship);
+            trade.phase_counter = 0;
         }
-        nations.write(nation, foreign_trade).phase_counter = 0;
+
+        let personality = self.ministers.foreign_minister_personality;
+        if personality != ForeignMinisterPersonality::Base {
+            trade.preferred_resources = preferred_goods(
+                personality,
+                self.stock,
+                rng,
+                market,
+                oil,
+                turn,
+                minor_offers_ore,
+            );
+        }
+        // The interior minister's priority enters next turn's ranking.
+        rank_priorities(trade);
+        if let Some(bid) = trade.interior_bid {
+            self.ledger
+                .set_item_potential(bid.commodity.resource(), -1, self.capacities);
+            trade.purchase_priority[bid.commodity] = bid.amount;
+        }
+        if personality != ForeignMinisterPersonality::Base {
+            for good in trade.preferred_resources.into_iter().flatten() {
+                self.ledger
+                    .set_item_potential(good.resource(), -1, self.capacities);
+            }
+            self.offer_finished_goods(personality, market);
+            if !at_war {
+                self.offer_arms(personality, market.rows[TradeCommodity::Arms].price);
+            }
+        }
+        self.subsidize(rng, market, oil);
     }
-    set_buy_priorities(
-        nation,
-        turn,
-        rng,
-        market,
-        technology,
-        nations,
-        ministers,
-        foreign_trade,
-        stockpiles,
-    );
-    if let Some(bid) = nations.read(nation, foreign_trade).interior_bid {
-        set_trade_potential(
-            nation,
-            bid.commodity.resource(),
-            -1,
-            nations,
-            capacities,
-            ledgers,
-        );
-        nations.write(nation, foreign_trade).purchase_priority[bid.commodity] = bid.amount;
+
+    fn offer(&mut self, good: TradeCommodity, amount: i16) {
+        self.ledger
+            .set_item_potential(good.resource(), amount, self.capacities);
+    }
+
+    fn offer_finished_goods(
+        &mut self,
+        personality: ForeignMinisterPersonality,
+        market: &TradeMarket,
+    ) {
+        use ForeignMinisterPersonality::*;
+        use TradeCommodity::{Clothing, Furniture, Hardware};
+        let cap = self.capacities.trade_offer;
+        let debt = self.treasury.0 < 0;
+        let stockpile = self.stock;
+        let stock = |good: TradeCommodity| stockpile[good.resource()];
+        match personality {
+            Ted => {
+                let hardware = stock(Hardware);
+                let hold = !debt && cap > hardware && hardware < 10;
+                if !hold {
+                    self.offer(Hardware, hardware);
+                }
+                if hold || cap > cap.min(hardware) * 2 {
+                    self.offer(Clothing, stock(Clothing));
+                    self.offer(Furniture, stock(Furniture));
+                }
+            }
+            Textile => {
+                let clothing = stock(Clothing);
+                if debt || clothing >= cap || (clothing > 4 && market.rows[Clothing].price > 1000) {
+                    self.offer(Clothing, clothing);
+                }
+                if debt || self.ledger.item_potentials[ResourceKind::Clothing] == 0 {
+                    let [first, second] =
+                        if market.rows[Hardware].price > market.rows[Furniture].price {
+                            [Hardware, Furniture]
+                        } else {
+                            [Furniture, Hardware]
+                        };
+                    let budget = cap / 2;
+                    let first_amount = stock(first).min(budget);
+                    self.offer(first, first_amount);
+                    self.offer(second, stock(second).min(budget - first_amount));
+                }
+            }
+            Bill | Diplomat | Trader | Arms => {
+                // In descending price order, an equal price favors the first
+                // finished good in retail's list.
+                let mut goods = FINISHED_GOODS;
+                goods.sort_by_key(|&good| std::cmp::Reverse(market.rows[good].price as i16));
+                if matches!(personality, Bill | Diplomat) {
+                    let target = if debt { cap } else { cap / 2 };
+                    let amounts = round_robin(goods.map(stock), target);
+                    for (good, amount) in goods.into_iter().zip(amounts) {
+                        if amount > 0 {
+                            self.offer(good, amount);
+                        }
+                    }
+                } else {
+                    let mut remaining = match personality {
+                        Arms => cap / 2,
+                        _ if debt => cap,
+                        _ => cap / 4,
+                    };
+                    for good in goods {
+                        if remaining <= 0 {
+                            break;
+                        }
+                        // Traders offer the entire last lot even when it
+                        // exceeds their target. Arms dealers trim the lot.
+                        let amount = if personality == Arms {
+                            stock(good).min(remaining)
+                        } else {
+                            stock(good)
+                        };
+                        self.offer(good, amount);
+                        remaining -= amount;
+                    }
+                }
+            }
+            Base => {}
+        }
+    }
+
+    fn offer_arms(&mut self, personality: ForeignMinisterPersonality, price: i32) {
+        use ForeignMinisterPersonality::*;
+        let stock = self.stock[ResourceKind::Arms];
+        if stock <= 6 {
+            return;
+        }
+        let amount = match personality {
+            Ted | Bill | Textile if price > 1500 => (stock / 10).max(2),
+            Trader | Diplomat if price > 1200 => 2,
+            Arms if self.treasury.0 < 0 => (stock / 10).clamp(2, 10),
+            _ => return,
+        };
+        self.offer(TradeCommodity::Arms, amount);
+    }
+
+    fn subsidize(&mut self, rng: &mut SimulationRng, market: &TradeMarket, oil: bool) {
+        use TradeCommodity::*;
+        // Oil Drilling adds a draw immediately before the final horse roll.
+        for good in [Cotton, Wool, Timber, Coal, Iron, Oil, Horses] {
+            if good == Oil && !oil {
+                continue;
+            }
+            if rng.next_crt_rand() % 100 + 200 < market.rows[good].price {
+                self.offer(good, subsidy_from_stock(self.stock[good.resource()]));
+            }
+        }
     }
 }
 
-pub(super) fn we_need_money(
-    nation: MajorNationId,
-    nations: &NationEntities,
-    capacities: &Query<&NationCapacities>,
-    stockpiles: &Query<&Stockpile>,
-) -> bool {
-    let cap = trade_offer_cap(nation, nations, capacities);
-    [
-        ResourceKind::Clothing,
-        ResourceKind::Furniture,
-        ResourceKind::Hardware,
-    ]
-    .into_iter()
-    .any(|resource| city_stock(nation, resource, nations, stockpiles) >= cap)
+/// Bill and the Diplomat sell one item per nonempty bin in price order.
+/// Batch complete rounds up to the next empty bin, then issue the last
+/// partial round in that same order. Only the final amounts are observed.
+fn round_robin(mut stock: [i16; 3], mut target: i16) -> [i16; 3] {
+    let mut sold = [0; 3];
+    while target > 0 {
+        let active = stock.into_iter().filter(|&amount| amount > 0);
+        let Some(smallest) = active.clone().min() else {
+            break;
+        };
+        let batch = (target / active.count() as i16).clamp(1, smallest);
+        for (available, sold) in stock.iter_mut().zip(&mut sold) {
+            if *available > 0 && target > 0 {
+                *available -= batch;
+                *sold += batch;
+                target -= batch;
+            }
+        }
+    }
+    sold
 }
 
-pub(super) fn set_buy_priorities(
-    nation: MajorNationId,
-    turn: &TurnState,
+/// Keep the four highest ranks. Ties retain insertion order, including
+/// the minister's own choices appended at rank one.
+fn rank_priorities(trade: &mut ForeignTradeState) {
+    let mut best: [Option<(TradeCommodity, i16)>; 4] = [None; 4];
+    let mut insert = |good, rank| {
+        if let Some(index) = best
+            .iter()
+            .position(|&slot| slot.is_none_or(|(_, previous)| rank > previous))
+        {
+            best[index..].rotate_right(1);
+            best[index] = Some((good, rank));
+        }
+    };
+    for good in all_trade_commodities() {
+        let priority = trade.purchase_priority[good];
+        if priority != 0 {
+            insert(good, priority + 1);
+        }
+    }
+    for (index, &choice) in trade.preferred_resources.iter().enumerate() {
+        if let Some(good) = choice
+            && trade.purchase_priority[good] == 0
+            && !trade.preferred_resources[..index].contains(&choice)
+        {
+            insert(good, 1);
+        }
+    }
+    trade.preferred_resources = best.map(|slot| slot.map(|(good, _)| good));
+}
+
+fn preferred_goods(
+    personality: ForeignMinisterPersonality,
+    stockpile: &Stockpile,
     rng: &mut SimulationRng,
     market: &TradeMarket,
-    technology: &TechnologyState,
-    nations: &NationEntities,
-    ministers: &Query<&Ministers>,
-    foreign_trade: &mut Query<&mut ForeignTradeState>,
-    stockpiles: &Query<&Stockpile>,
-) {
-    match nations.read(nation, ministers).foreign_minister_personality {
+    oil: bool,
+    turn: i32,
+    minor_offers_ore: bool,
+) -> [Option<TradeCommodity>; 4] {
+    use TradeCommodity::*;
+    let stock = |good: TradeCommodity| stockpile[good.resource()];
+    let [scarce, other] = if stock(Iron) < stock(Coal) {
+        [Iron, Coal]
+    } else {
+        [Coal, Iron]
+    };
+    let goods = match personality {
         ForeignMinisterPersonality::Ted => {
-            ted_set_buy_priorities(nation, rng, technology, nations, foreign_trade, stockpiles)
+            let fiber = if rng.next_crt_rand() < 0x3ffe {
+                Cotton
+            } else {
+                Wool
+            };
+            if !oil {
+                [scarce, Timber, other, fiber]
+            } else {
+                let [second, rest] = if stock(Oil) < stock(other) {
+                    [Oil, other]
+                } else {
+                    [other, Oil]
+                };
+                let third = if stock(Timber) < stock(rest) {
+                    Timber
+                } else {
+                    rest
+                };
+                [scarce, second, third, fiber]
+            }
         }
-        ForeignMinisterPersonality::Bill => {
-            bill_set_buy_priorities(nation, technology, nations, foreign_trade, stockpiles)
+        ForeignMinisterPersonality::Bill if oil => [scarce, Timber, Oil, other],
+        ForeignMinisterPersonality::Bill => return [Some(scarce), Some(Timber), Some(other), None],
+        ForeignMinisterPersonality::Diplomat if oil => {
+            let fiber = if rng.next_crt_rand() % 2 == 0 {
+                Wool
+            } else {
+                Cotton
+            };
+            let third = if stock(Oil) < stock(other) {
+                Oil
+            } else {
+                other
+            };
+            [Timber, scarce, third, fiber]
         }
-        ForeignMinisterPersonality::Diplomat => diplomat_set_buy_priorities(
-            nation,
-            turn,
-            rng,
-            market,
-            technology,
-            nations,
-            foreign_trade,
-            stockpiles,
-        ),
+        ForeignMinisterPersonality::Diplomat if !minor_offers_ore => {
+            let ore = if rng.next_crt_rand() < 0x3ffe {
+                Coal
+            } else {
+                Iron
+            };
+            [Timber, Cotton, Wool, ore]
+        }
+        ForeignMinisterPersonality::Diplomat if (turn / 4) & 1 != 0 => {
+            let fiber = if market.rows[Cotton].price > market.rows[Wool].price {
+                Cotton
+            } else {
+                Wool
+            };
+            [Timber, scarce, other, fiber]
+        }
+        ForeignMinisterPersonality::Diplomat if stock(Cotton) < stock(Wool) => {
+            [Timber, Cotton, Wool, scarce]
+        }
+        ForeignMinisterPersonality::Diplomat => [Timber, Wool, Cotton, scarce],
+        // Cheapest first inserts a new equal value ahead of existing ones.
+        // Reverse the retail input before a stable ascending sort.
         ForeignMinisterPersonality::Textile => {
-            textile_set_buy_priorities(nation, technology, nations, foreign_trade, stockpiles)
+            let mut inputs = [Coal, Iron, Timber, Oil];
+            let candidates = &mut inputs[..3 + usize::from(oil)];
+            candidates.reverse();
+            candidates.sort_by_key(|&good| stock(good));
+            [Cotton, Wool, candidates[0], candidates[1]]
         }
         ForeignMinisterPersonality::Trader => {
-            trader_set_buy_priorities(nation, market, technology, nations, foreign_trade)
+            let mut inputs = [Cotton, Wool, Timber, Coal, Iron, Oil];
+            let candidates = &mut inputs[..5 + usize::from(oil)];
+            candidates.reverse();
+            candidates.sort_by_key(|&good| {
+                let price = market.rows[good].price as i16;
+                if matches!(good, Coal | Iron | Oil) {
+                    price - 15
+                } else {
+                    price
+                }
+            });
+            [candidates[0], candidates[1], candidates[2], candidates[3]]
         }
+        ForeignMinisterPersonality::Arms if oil => [Oil, Timber, Coal, Iron],
         ForeignMinisterPersonality::Arms => {
-            arms_set_buy_priorities(nation, rng, technology, nations, foreign_trade)
-        }
-        ForeignMinisterPersonality::Base => {}
-    }
-    base_set_buy_priorities(nation, nations, foreign_trade);
-}
-
-pub(super) fn base_set_buy_priorities(
-    nation: MajorNationId,
-    nations: &NationEntities,
-    foreign_trade: &mut Query<&mut ForeignTradeState>,
-) {
-    let mut priorities = Vec::new();
-    for commodity in all_trade_commodities() {
-        let priority = nations.read(nation, foreign_trade).purchase_priority[commodity];
-        if priority != 0 {
-            insert_sorted(
-                &mut priorities,
-                (commodity, priority + 1),
-                compare_commodity_rank,
-            );
-        }
-    }
-    let preferred = nations.read(nation, foreign_trade).preferred_resources;
-    for resource in preferred {
-        if let Some(commodity) = resource
-            && !priorities
-                .iter()
-                .any(|&(existing, _)| existing == commodity)
-        {
-            insert_sorted(&mut priorities, (commodity, 1), compare_commodity_rank);
-        }
-    }
-    for index in 0..4 {
-        let commodity = priorities.get(index).map(|(commodity, _)| *commodity);
-        nations.write(nation, foreign_trade).preferred_resources[index] = commodity;
-    }
-}
-
-pub(crate) fn do_usual_subsidy_rule(
-    nation: MajorNationId,
-    rng: &mut SimulationRng,
-    market: &TradeMarket,
-    technology: &TechnologyState,
-    nations: &NationEntities,
-    capacities: &Query<&NationCapacities>,
-    ledgers: &mut Query<&mut TradeLedger>,
-    stockpiles: &Query<&Stockpile>,
-) {
-    // Oil Drilling adds a draw immediately before the final horse roll.
-    for commodity in [
-        TradeCommodity::Cotton,
-        TradeCommodity::Wool,
-        TradeCommodity::Timber,
-        TradeCommodity::Coal,
-        TradeCommodity::Iron,
-        TradeCommodity::Oil,
-        TradeCommodity::Horses,
-    ] {
-        if commodity == TradeCommodity::Oil && !has_oil(nation, technology) {
-            continue;
-        }
-        let roll = rng.next_crt_rand();
-        let price = market.rows[commodity].price;
-        if roll % 100 + 200 < price {
-            let resource = commodity.resource();
-            set_trade_potential(
-                nation,
-                resource,
-                subsidy_from_stock(city_stock(nation, resource, nations, stockpiles)),
-                nations,
-                capacities,
-                ledgers,
-            );
-        }
-    }
-}
-
-pub(super) fn ted_set_buy_priorities(
-    nation: MajorNationId,
-    rng: &mut SimulationRng,
-    technology: &TechnologyState,
-    nations: &NationEntities,
-    foreign_trade: &mut Query<&mut ForeignTradeState>,
-    stockpiles: &Query<&Stockpile>,
-) {
-    let stock = |resource| city_stock(nation, resource, nations, stockpiles);
-    if !has_oil(nation, technology) {
-        let iron_first = stock(ResourceKind::Iron) < stock(ResourceKind::Coal);
-        let fourth = cotton_or_wool_roll(rng);
-        if iron_first {
-            set_preferred(
-                nation,
-                [
-                    Some(TradeCommodity::Iron),
-                    Some(TradeCommodity::Timber),
-                    Some(TradeCommodity::Coal),
-                    Some(fourth),
-                ],
-                nations,
-                foreign_trade,
-            );
-        } else {
-            set_preferred(
-                nation,
-                [
-                    Some(TradeCommodity::Coal),
-                    Some(TradeCommodity::Timber),
-                    Some(TradeCommodity::Iron),
-                    Some(fourth),
-                ],
-                nations,
-                foreign_trade,
-            );
-        }
-        return;
-    }
-    let mut preferred = [None; 4];
-    if stock(ResourceKind::Iron) < stock(ResourceKind::Coal) {
-        preferred[0] = Some(TradeCommodity::Iron);
-        if stock(ResourceKind::Oil) < stock(ResourceKind::Coal) {
-            preferred[1] = Some(TradeCommodity::Oil);
-            preferred[2] = Some(if stock(ResourceKind::Timber) < stock(ResourceKind::Coal) {
-                TradeCommodity::Timber
+            let fiber = if rng.next_crt_rand() % 2 != 0 {
+                Cotton
             } else {
-                TradeCommodity::Coal
-            });
-        } else {
-            preferred[1] = Some(TradeCommodity::Coal);
-            preferred[2] = Some(if stock(ResourceKind::Oil) > stock(ResourceKind::Timber) {
-                TradeCommodity::Timber
-            } else {
-                TradeCommodity::Oil
-            });
+                Wool
+            };
+            [Timber, Coal, Iron, fiber]
         }
-    } else {
-        preferred[0] = Some(TradeCommodity::Coal);
-        if stock(ResourceKind::Oil) < stock(ResourceKind::Iron) {
-            preferred[1] = Some(TradeCommodity::Oil);
-            preferred[2] = Some(if stock(ResourceKind::Iron) > stock(ResourceKind::Timber) {
-                TradeCommodity::Timber
-            } else {
-                TradeCommodity::Iron
-            });
-        } else {
-            preferred[1] = Some(TradeCommodity::Iron);
-            preferred[2] = Some(if stock(ResourceKind::Oil) > stock(ResourceKind::Timber) {
-                TradeCommodity::Timber
-            } else {
-                TradeCommodity::Oil
-            });
+        ForeignMinisterPersonality::Base => {
+            unreachable!("base ministers keep their own preferences")
         }
-    }
-    preferred[3] = Some(cotton_or_wool_roll(rng));
-    set_preferred(nation, preferred, nations, foreign_trade);
-}
-
-pub(super) fn ted_set_trade_bids(
-    nation: MajorNationId,
-    market: &TradeMarket,
-    diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-    treasuries: &Query<&Treasury>,
-    capacities: &Query<&NationCapacities>,
-    ledgers: &mut Query<&mut TradeLedger>,
-    stockpiles: &Query<&Stockpile>,
-) {
-    let cap = trade_offer_cap(nation, nations, capacities);
-    let hardware = city_stock(nation, ResourceKind::Hardware, nations, stockpiles);
-    if nations.read(nation, treasuries).0 >= 0 && cap > hardware && hardware < 10 {
-        offer_all_stock(
-            nation,
-            ResourceKind::Clothing,
-            nations,
-            capacities,
-            ledgers,
-            stockpiles,
-        );
-        offer_all_stock(
-            nation,
-            ResourceKind::Furniture,
-            nations,
-            capacities,
-            ledgers,
-            stockpiles,
-        );
-    } else {
-        let amount = cap.min(hardware);
-        set_trade_potential(
-            nation,
-            ResourceKind::Hardware,
-            amount,
-            nations,
-            capacities,
-            ledgers,
-        );
-        if cap > amount * 2 {
-            offer_all_stock(
-                nation,
-                ResourceKind::Clothing,
-                nations,
-                capacities,
-                ledgers,
-                stockpiles,
-            );
-            offer_all_stock(
-                nation,
-                ResourceKind::Furniture,
-                nations,
-                capacities,
-                ledgers,
-                stockpiles,
-            );
-        }
-    }
-    ted_style_arms_bid(
-        nation, 1500, market, diplomacy, nations, capacities, ledgers, stockpiles,
-    );
-}
-
-pub(super) fn bill_set_buy_priorities(
-    nation: MajorNationId,
-    technology: &TechnologyState,
-    nations: &NationEntities,
-    foreign_trade: &mut Query<&mut ForeignTradeState>,
-    stockpiles: &Query<&Stockpile>,
-) {
-    let stock = |resource| city_stock(nation, resource, nations, stockpiles);
-    if has_oil(nation, technology) {
-        if stock(ResourceKind::Iron) < stock(ResourceKind::Coal) {
-            set_preferred(
-                nation,
-                [
-                    Some(TradeCommodity::Iron),
-                    Some(TradeCommodity::Timber),
-                    Some(TradeCommodity::Oil),
-                    Some(TradeCommodity::Coal),
-                ],
-                nations,
-                foreign_trade,
-            );
-        } else {
-            set_preferred(
-                nation,
-                [
-                    Some(TradeCommodity::Coal),
-                    Some(TradeCommodity::Timber),
-                    Some(TradeCommodity::Oil),
-                    Some(TradeCommodity::Iron),
-                ],
-                nations,
-                foreign_trade,
-            );
-        }
-    } else if stock(ResourceKind::Iron) < stock(ResourceKind::Coal) {
-        set_preferred(
-            nation,
-            [
-                Some(TradeCommodity::Iron),
-                Some(TradeCommodity::Timber),
-                Some(TradeCommodity::Coal),
-                None,
-            ],
-            nations,
-            foreign_trade,
-        );
-    } else {
-        set_preferred(
-            nation,
-            [
-                Some(TradeCommodity::Coal),
-                Some(TradeCommodity::Timber),
-                Some(TradeCommodity::Iron),
-                None,
-            ],
-            nations,
-            foreign_trade,
-        );
-    }
-}
-
-pub(super) fn bill_set_trade_bids(
-    nation: MajorNationId,
-    market: &TradeMarket,
-    diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-    treasuries: &Query<&Treasury>,
-    capacities: &Query<&NationCapacities>,
-    ledgers: &mut Query<&mut TradeLedger>,
-    stockpiles: &Query<&Stockpile>,
-) {
-    sell_processed_round_robin(
-        nation, true, market, nations, treasuries, capacities, ledgers, stockpiles,
-    );
-    ted_style_arms_bid(
-        nation, 1500, market, diplomacy, nations, capacities, ledgers, stockpiles,
-    );
-}
-
-pub(super) fn diplomat_set_buy_priorities(
-    nation: MajorNationId,
-    turn: &TurnState,
-    rng: &mut SimulationRng,
-    market: &TradeMarket,
-    technology: &TechnologyState,
-    nations: &NationEntities,
-    foreign_trade: &mut Query<&mut ForeignTradeState>,
-    stockpiles: &Query<&Stockpile>,
-) {
-    let iron = city_stock(nation, ResourceKind::Iron, nations, stockpiles);
-    let coal = city_stock(nation, ResourceKind::Coal, nations, stockpiles);
-    let oil = city_stock(nation, ResourceKind::Oil, nations, stockpiles);
-    let cotton = city_stock(nation, ResourceKind::Cotton, nations, stockpiles);
-    let wool = city_stock(nation, ResourceKind::Wool, nations, stockpiles);
-    if has_oil(nation, technology) {
-        let fourth = if rng.next_crt_rand() % 2 == 0 {
-            TradeCommodity::Wool
-        } else {
-            TradeCommodity::Cotton
-        };
-        if iron < coal {
-            set_preferred(
-                nation,
-                [
-                    Some(TradeCommodity::Timber),
-                    Some(TradeCommodity::Iron),
-                    Some(if oil < coal {
-                        TradeCommodity::Oil
-                    } else {
-                        TradeCommodity::Coal
-                    }),
-                    Some(fourth),
-                ],
-                nations,
-                foreign_trade,
-            );
-        } else {
-            set_preferred(
-                nation,
-                [
-                    Some(TradeCommodity::Timber),
-                    Some(TradeCommodity::Coal),
-                    Some(if oil < iron {
-                        TradeCommodity::Oil
-                    } else {
-                        TradeCommodity::Iron
-                    }),
-                    Some(fourth),
-                ],
-                nations,
-                foreign_trade,
-            );
-        }
-        return;
-    }
-
-    let has_trade_candidate = MinorNationId::all().any(|minor| {
-        let nation_id = minor.nation();
-        nation_present(nation_id, nations)
-            && (market.rows[TradeCommodity::Coal].maximum_offer_by_nation[nation_id] != 0
-                || market.rows[TradeCommodity::Iron].maximum_offer_by_nation[nation_id] != 0)
-    });
-    if !has_trade_candidate {
-        let fourth = if rng.next_crt_rand() < 0x3ffe {
-            TradeCommodity::Coal
-        } else {
-            TradeCommodity::Iron
-        };
-        set_preferred(
-            nation,
-            [
-                Some(TradeCommodity::Timber),
-                Some(TradeCommodity::Cotton),
-                Some(TradeCommodity::Wool),
-                Some(fourth),
-            ],
-            nations,
-            foreign_trade,
-        );
-    } else if (turn.economic_turn / 4) & 1 != 0 {
-        let (second, third) = if iron < coal {
-            (TradeCommodity::Iron, TradeCommodity::Coal)
-        } else {
-            (TradeCommodity::Coal, TradeCommodity::Iron)
-        };
-        let fourth = if market.rows[TradeCommodity::Cotton].price
-            > market.rows[TradeCommodity::Wool].price
-        {
-            TradeCommodity::Cotton
-        } else {
-            TradeCommodity::Wool
-        };
-        set_preferred(
-            nation,
-            [
-                Some(TradeCommodity::Timber),
-                Some(second),
-                Some(third),
-                Some(fourth),
-            ],
-            nations,
-            foreign_trade,
-        );
-    } else {
-        let (second, third) = if cotton < wool {
-            (TradeCommodity::Cotton, TradeCommodity::Wool)
-        } else {
-            (TradeCommodity::Wool, TradeCommodity::Cotton)
-        };
-        let fourth = if iron < coal {
-            TradeCommodity::Iron
-        } else {
-            TradeCommodity::Coal
-        };
-        set_preferred(
-            nation,
-            [
-                Some(TradeCommodity::Timber),
-                Some(second),
-                Some(third),
-                Some(fourth),
-            ],
-            nations,
-            foreign_trade,
-        );
-    }
-}
-
-pub(super) fn diplomat_set_trade_bids(
-    nation: MajorNationId,
-    market: &TradeMarket,
-    diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-    treasuries: &Query<&Treasury>,
-    capacities: &Query<&NationCapacities>,
-    ledgers: &mut Query<&mut TradeLedger>,
-    stockpiles: &Query<&Stockpile>,
-) {
-    sell_processed_round_robin(
-        nation, true, market, nations, treasuries, capacities, ledgers, stockpiles,
-    );
-    offer_surplus_arms(
-        nation, market, diplomacy, nations, capacities, ledgers, stockpiles,
-    );
-}
-
-pub(super) fn textile_set_buy_priorities(
-    nation: MajorNationId,
-    technology: &TechnologyState,
-    nations: &NationEntities,
-    foreign_trade: &mut Query<&mut ForeignTradeState>,
-    stockpiles: &Query<&Stockpile>,
-) {
-    let mut prices = Vec::new();
-    for resource in [ResourceKind::Coal, ResourceKind::Iron, ResourceKind::Timber] {
-        insert_sorted(
-            &mut prices,
-            (
-                TradeCommodity::from_resource(resource).expect("textile input is tradable"),
-                city_stock(nation, resource, nations, stockpiles),
-            ),
-            compare_commodity_price,
-        );
-    }
-    if has_oil(nation, technology) {
-        insert_sorted(
-            &mut prices,
-            (
-                TradeCommodity::Oil,
-                city_stock(nation, ResourceKind::Oil, nations, stockpiles),
-            ),
-            compare_commodity_price,
-        );
-    }
-    let third = prices.first().map(|(commodity, _)| *commodity);
-    let fourth = prices.get(1).map(|(commodity, _)| *commodity);
-    set_preferred(
-        nation,
-        [
-            Some(TradeCommodity::Cotton),
-            Some(TradeCommodity::Wool),
-            third,
-            fourth,
-        ],
-        nations,
-        foreign_trade,
-    );
-}
-
-pub(super) fn textile_set_trade_bids(
-    nation: MajorNationId,
-    market: &TradeMarket,
-    diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-    treasuries: &Query<&Treasury>,
-    capacities: &Query<&NationCapacities>,
-    ledgers: &mut Query<&mut TradeLedger>,
-    stockpiles: &Query<&Stockpile>,
-) {
-    let cap = trade_offer_cap(nation, nations, capacities);
-    let clothing = city_stock(nation, ResourceKind::Clothing, nations, stockpiles);
-    if nations.read(nation, treasuries).0 < 0
-        || clothing >= cap
-        || (clothing > 4 && market.rows[TradeCommodity::Clothing].price > 1000)
-    {
-        set_trade_potential(
-            nation,
-            ResourceKind::Clothing,
-            clothing.min(cap),
-            nations,
-            capacities,
-            ledgers,
-        );
-    }
-    if nations.read(nation, treasuries).0 < 0
-        || nations.read(nation, ledgers).item_potentials[ResourceKind::Clothing] == 0
-    {
-        let budget = cap / 2;
-        let (first, second) = if market.rows[TradeCommodity::Hardware].price
-            > market.rows[TradeCommodity::Furniture].price
-        {
-            (ResourceKind::Hardware, ResourceKind::Furniture)
-        } else {
-            (ResourceKind::Furniture, ResourceKind::Hardware)
-        };
-        let first_stock = city_stock(nation, first, nations, stockpiles);
-        let first_amount = first_stock.min(budget);
-        set_trade_potential(nation, first, first_amount, nations, capacities, ledgers);
-        let remaining = budget - first_amount;
-        let second_stock = city_stock(nation, second, nations, stockpiles);
-        set_trade_potential(
-            nation,
-            second,
-            second_stock.min(remaining),
-            nations,
-            capacities,
-            ledgers,
-        );
-    }
-    ted_style_arms_bid(
-        nation, 1500, market, diplomacy, nations, capacities, ledgers, stockpiles,
-    );
-}
-
-pub(super) fn trader_set_buy_priorities(
-    nation: MajorNationId,
-    market: &TradeMarket,
-    technology: &TechnologyState,
-    nations: &NationEntities,
-    foreign_trade: &mut Query<&mut ForeignTradeState>,
-) {
-    let mut prices = Vec::new();
-    for commodity in [
-        TradeCommodity::Cotton,
-        TradeCommodity::Wool,
-        TradeCommodity::Timber,
-        TradeCommodity::Coal,
-        TradeCommodity::Iron,
-    ] {
-        let mut priority = market.rows[commodity].price as i16;
-        if matches!(commodity, TradeCommodity::Coal | TradeCommodity::Iron) {
-            priority -= 15;
-        }
-        insert_sorted(&mut prices, (commodity, priority), compare_commodity_price);
-    }
-    if has_oil(nation, technology) {
-        insert_sorted(
-            &mut prices,
-            (
-                TradeCommodity::Oil,
-                market.rows[TradeCommodity::Oil].price as i16 - 15,
-            ),
-            compare_commodity_price,
-        );
-    }
-    let mut preferred = [None; 4];
-    for (index, &(commodity, _)) in prices.iter().take(4).enumerate() {
-        preferred[index] = Some(commodity);
-    }
-    set_preferred(nation, preferred, nations, foreign_trade);
-}
-
-pub(super) fn trader_set_trade_bids(
-    nation: MajorNationId,
-    market: &TradeMarket,
-    diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-    treasuries: &Query<&Treasury>,
-    capacities: &Query<&NationCapacities>,
-    ledgers: &mut Query<&mut TradeLedger>,
-    stockpiles: &Query<&Stockpile>,
-) {
-    let prices = sorted_processed_prices(market);
-    let divisor = if nations.read(nation, treasuries).0 < 0 {
-        1
-    } else {
-        4
     };
-    let budget = trade_offer_cap(nation, nations, capacities) / divisor;
-    let mut allocated = 0_i16;
-    for resource in prices.into_iter().rev() {
-        if budget <= allocated {
-            break;
-        }
-        let stock = city_stock(nation, resource, nations, stockpiles);
-        set_trade_potential(nation, resource, stock, nations, capacities, ledgers);
-        allocated += stock;
-    }
-    offer_surplus_arms(
-        nation, market, diplomacy, nations, capacities, ledgers, stockpiles,
-    );
+    goods.map(Some)
 }
 
-pub(super) fn arms_set_buy_priorities(
-    nation: MajorNationId,
-    rng: &mut SimulationRng,
-    technology: &TechnologyState,
-    nations: &NationEntities,
-    foreign_trade: &mut Query<&mut ForeignTradeState>,
-) {
-    if has_oil(nation, technology) {
-        set_preferred(
-            nation,
-            [
-                Some(TradeCommodity::Oil),
-                Some(TradeCommodity::Timber),
-                Some(TradeCommodity::Coal),
-                Some(TradeCommodity::Iron),
-            ],
-            nations,
-            foreign_trade,
-        );
-    } else {
-        let fourth = if rng.next_crt_rand() % 2 != 0 {
-            TradeCommodity::Cotton
-        } else {
-            TradeCommodity::Wool
-        };
-        set_preferred(
-            nation,
-            [
-                Some(TradeCommodity::Timber),
-                Some(TradeCommodity::Coal),
-                Some(TradeCommodity::Iron),
-                Some(fourth),
-            ],
-            nations,
-            foreign_trade,
-        );
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::game_state;
+    use crate::trade_phase::prepare::prepare_capital_trade_bids;
+    use crate::{NationAccess, StartGame};
+    use bevy_ecs::system::RunSystemOnce;
 
-pub(super) fn arms_set_trade_bids(
-    nation: MajorNationId,
-    market: &TradeMarket,
-    diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-    treasuries: &Query<&Treasury>,
-    capacities: &Query<&NationCapacities>,
-    ledgers: &mut Query<&mut TradeLedger>,
-    stockpiles: &Query<&Stockpile>,
-) {
-    let prices = sorted_processed_prices(market);
-    let budget = trade_offer_cap(nation, nations, capacities) / 2;
-    let mut allocated = 0_i16;
-    for resource in prices.into_iter().rev() {
-        if allocated >= budget {
-            break;
-        }
-        let stock = city_stock(nation, resource, nations, stockpiles);
-        let amount = stock.min(budget - allocated);
-        set_trade_potential(nation, resource, amount, nations, capacities, ledgers);
-        allocated += amount;
-    }
-    if nations.read(nation, treasuries).0 < 0 && !has_any_war(nation.nation(), diplomacy, nations) {
-        let available = city_stock(nation, ResourceKind::Arms, nations, stockpiles);
-        let mut amount = available / 10;
-        if amount > 10 {
-            amount = 10;
-        }
-        if amount > 2 {
-            set_trade_potential(
-                nation,
-                ResourceKind::Arms,
-                amount,
-                nations,
-                capacities,
-                ledgers,
-            );
-        } else if available > 6 {
-            set_trade_potential(nation, ResourceKind::Arms, 2, nations, capacities, ledgers);
-        }
-    }
-}
-
-pub(super) fn offer_surplus_arms(
-    nation: MajorNationId,
-    market: &TradeMarket,
-    diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-    capacities: &Query<&NationCapacities>,
-    ledgers: &mut Query<&mut TradeLedger>,
-    stockpiles: &Query<&Stockpile>,
-) {
-    if market.rows[TradeCommodity::Arms].price > 1200
-        && city_stock(nation, ResourceKind::Arms, nations, stockpiles) > 6
-        && !has_any_war(nation.nation(), diplomacy, nations)
-    {
-        set_trade_potential(nation, ResourceKind::Arms, 2, nations, capacities, ledgers);
-    }
-}
-
-pub(super) fn sell_processed_round_robin(
-    nation: MajorNationId,
-    half_capacity: bool,
-    market: &TradeMarket,
-    nations: &NationEntities,
-    treasuries: &Query<&Treasury>,
-    capacities: &Query<&NationCapacities>,
-    ledgers: &mut Query<&mut TradeLedger>,
-    stockpiles: &Query<&Stockpile>,
-) {
-    let cap = trade_offer_cap(nation, nations, capacities);
-    let target = if nations.read(nation, treasuries).0 < 0 || !half_capacity {
-        cap
-    } else {
-        cap / 2
-    };
-    let prices = sorted_processed_prices(market);
-    let mut amounts = ResourceTable::<i16>::default();
-    let mut selected_prices = prices.into_iter().rev().cycle();
-    let mut iteration = 0_i32;
-    while target > 0 && iteration < i32::from(target) * 3 {
-        let resource = selected_prices
-            .next()
-            .expect("cycled processed prices are never empty");
-        if amounts[resource] < city_stock(nation, resource, nations, stockpiles) {
-            amounts[resource] += 1;
-            set_trade_potential(
-                nation,
-                resource,
-                amounts[resource],
-                nations,
-                capacities,
-                ledgers,
+    #[test]
+    fn oil_drilling_inserts_a_subsidy_roll_before_horses() {
+        let seller = MajorNationId::new(1);
+        for researched in [false, true] {
+            let mut state = game_state();
+            if researched {
+                state.technology.research_status_by_nation[seller][Technology::OilDrilling] =
+                    TechnologyResearchStatus::Researched;
+            }
+            let major = state.nations.major_mut(seller);
+            major.auto = Some(Default::default());
+            major.economy.capacities.trade_offer = 5;
+            major.city.stockpile[ResourceKind::Oil] = 8;
+            major.city.stockpile[ResourceKind::Horses] = 6;
+            state.market.rows[TradeCommodity::Oil].price = 225;
+            state.market.rows[TradeCommodity::Horses].price = 225;
+            // Draw six is 24 and draw seven is 78 after taking the remainder.
+            state.rng.seed_crt(1);
+            let world = &mut state.start();
+            world
+                .run_system_once_with(prepare_capital_trade_bids, seller)
+                .unwrap();
+            let offers = &world.nation::<TradeLedger>(seller).item_potentials;
+            assert_eq!(offers[ResourceKind::Oil], if researched { 4 } else { 0 });
+            assert_eq!(offers[ResourceKind::Horses], if researched { 0 } else { 3 });
+            assert_eq!(
+                world.resource_mut::<SimulationRng>().next_crt_rand(),
+                if researched { 29358 } else { 11478 }
             );
         }
-        if amounts[ResourceKind::Clothing]
-            + amounts[ResourceKind::Furniture]
-            + amounts[ResourceKind::Hardware]
-            >= target
+    }
+
+    #[test]
+    fn batched_rounds_match_one_at_a_time_even_when_bins_empty_early() {
+        for first in 0..=5 {
+            for second in 0..=5 {
+                for third in 0..=5 {
+                    let stock = [first, second, third];
+                    for target in 0..=16 {
+                        let mut expected = [0; 3];
+                        let mut remaining = target;
+                        for bin in (0..3).cycle().take(target as usize * 3) {
+                            if remaining > 0 && expected[bin] < stock[bin] {
+                                expected[bin] += 1;
+                                remaining -= 1;
+                            }
+                        }
+                        assert_eq!(
+                            round_robin(stock, target),
+                            expected,
+                            "{stock:?} target {target}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn equal_stock_uses_reverse_input_order_but_equal_priorities_keep_insertion_order() {
+        use TradeCommodity::*;
+        let mut game = game_state();
+        let nation = MajorNationId::new(0);
+        let major = game.nations.major_mut(nation);
+        major.auto = Some(Default::default());
+        major.economy.ministers.foreign_minister_personality = ForeignMinisterPersonality::Textile;
+        game.technology.research_status_by_nation[nation][Technology::OilDrilling] =
+            TechnologyResearchStatus::Researched;
+        let world = &mut game.start();
+        world
+            .run_system_once_with(prepare_capital_trade_bids, nation)
+            .unwrap();
+        assert_eq!(
+            world
+                .nation::<ForeignTradeState>(nation)
+                .preferred_resources,
+            [Cotton, Wool, Oil, Timber].map(Some)
+        );
         {
-            break;
+            let mut trade = world.nation_mut::<ForeignTradeState>(nation);
+            trade.purchase_priority[Coal] = 3;
+            trade.purchase_priority[Iron] = 3;
+            trade.purchase_priority[Wool] = 1;
         }
-        iteration += 1;
-    }
-}
-
-pub(super) fn sorted_processed_prices(market: &TradeMarket) -> [ResourceKind; 3] {
-    let mut prices = Vec::new();
-    for resource in [
-        ResourceKind::Clothing,
-        ResourceKind::Furniture,
-        ResourceKind::Hardware,
-    ] {
-        insert_sorted(
-            &mut prices,
-            (
-                resource,
-                market.rows[trade_commodity(resource)].price as i16,
-            ),
-            compare_resource_price,
+        world
+            .run_system_once_with(prepare_capital_trade_bids, nation)
+            .unwrap();
+        assert_eq!(
+            world
+                .nation::<ForeignTradeState>(nation)
+                .preferred_resources,
+            [Coal, Iron, Wool, Cotton].map(Some)
         );
     }
-    [prices[0].0, prices[1].0, prices[2].0]
-}
-
-pub(super) fn ted_style_arms_bid(
-    nation: MajorNationId,
-    threshold: i32,
-    market: &TradeMarket,
-    diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-    capacities: &Query<&NationCapacities>,
-    ledgers: &mut Query<&mut TradeLedger>,
-    stockpiles: &Query<&Stockpile>,
-) {
-    if market.rows[TradeCommodity::Arms].price > threshold
-        && !has_any_war(nation.nation(), diplomacy, nations)
-    {
-        let available = city_stock(nation, ResourceKind::Arms, nations, stockpiles);
-        let amount = available / 10;
-        if amount > 2 {
-            set_trade_potential(
-                nation,
-                ResourceKind::Arms,
-                amount,
-                nations,
-                capacities,
-                ledgers,
-            );
-        } else if available > 6 {
-            set_trade_potential(nation, ResourceKind::Arms, 2, nations, capacities, ledgers);
-        }
-    }
-}
-
-pub(super) fn offer_all_stock(
-    nation: MajorNationId,
-    resource: ResourceKind,
-    nations: &NationEntities,
-    capacities: &Query<&NationCapacities>,
-    ledgers: &mut Query<&mut TradeLedger>,
-    stockpiles: &Query<&Stockpile>,
-) {
-    let stock = city_stock(nation, resource, nations, stockpiles);
-    set_trade_potential(nation, resource, stock, nations, capacities, ledgers);
-}
-
-pub(super) fn cotton_or_wool_roll(rng: &mut SimulationRng) -> TradeCommodity {
-    if rng.next_crt_rand() < 0x3ffe {
-        TradeCommodity::Cotton
-    } else {
-        TradeCommodity::Wool
-    }
-}
-
-pub(super) fn set_preferred(
-    nation: MajorNationId,
-    resources: [Option<TradeCommodity>; 4],
-    nations: &NationEntities,
-    foreign_trade: &mut Query<&mut ForeignTradeState>,
-) {
-    nations.write(nation, foreign_trade).preferred_resources = resources;
-}
-
-fn compare_commodity_rank(a: &(TradeCommodity, i16), b: &(TradeCommodity, i16)) -> i16 {
-    if a.1 <= b.1 { 1 } else { -1 }
-}
-
-fn compare_commodity_price(a: &(TradeCommodity, i16), b: &(TradeCommodity, i16)) -> i16 {
-    if a.1 <= b.1 { -1 } else { 1 }
-}
-
-fn compare_resource_price(a: &(ResourceKind, i16), b: &(ResourceKind, i16)) -> i16 {
-    if a.1 <= b.1 { -1 } else { 1 }
 }

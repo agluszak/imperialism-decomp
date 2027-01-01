@@ -1,6 +1,7 @@
 pub(crate) mod advice;
 pub(crate) mod bids;
 use crate::*;
+use bevy_ecs::prelude::Resource;
 use serde::{Deserialize, Serialize};
 
 pub const DEAL_CATEGORY_ORDER: [TradeCommodity; TradeCommodity::LENGTH] = [
@@ -76,7 +77,7 @@ impl RankedDeal {
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Resource, Serialize)]
 pub struct TradePhase {
     /// Yield from each foreign company's improvements, retained until settlement.
     pub company_yield: MinorNationTable<ResourceTable<MajorNationTable<i16>>>,
@@ -88,15 +89,19 @@ pub struct TradePhase {
 }
 
 impl TradePhase {
-    pub fn insert_deal(&mut self, commodity: TradeCommodity, deal: RankedDeal) {
-        let deals = &mut self.deals[commodity];
-        let rank = deal.rank(commodity);
-        // Retail inserts a new deal before any existing deal with equal rank.
-        let index = deals.partition_point(|other| other.rank(commodity) < rank);
-        deals.insert(index, deal);
+    /// Pairs arrive in seller then buyer slot order. Retail inserts before
+    /// exact ties, so a stable sort of the reverse order gives the same book.
+    pub fn rank_deals(&mut self) {
+        for (commodity, deals) in &mut self.deals {
+            deals.reverse();
+            deals.sort_by_key(|deal| deal.rank(commodity));
+        }
+        self.category_index = 0;
+        self.entry_index = 0;
+        self.skip_empty_categories();
     }
 
-    pub fn skip_empty_categories(&mut self) {
+    fn skip_empty_categories(&mut self) {
         while let Some(&category) = DEAL_CATEGORY_ORDER.get(self.category_index) {
             if self.entry_index < self.deals[category].len() {
                 break;
@@ -145,10 +150,10 @@ mod tests {
         let cheaper = RankedDeal { price: 20, ..deal };
         for commodity in [TradeCommodity::Furniture, TradeCommodity::Cotton] {
             for entry in [deal, tied, cheaper] {
-                phase.insert_deal(commodity, entry);
+                phase.deals[commodity].push(entry);
             }
         }
-        phase.skip_empty_categories();
+        phase.rank_deals();
         let ordered = std::iter::from_fn(|| phase.next_deal()).collect::<Vec<_>>();
         assert_eq!(
             ordered,

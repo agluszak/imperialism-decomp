@@ -88,21 +88,19 @@ native!(
 );
 
 native!(aid_allocation, |world, case: AidAllocationCase| {
-    world.access(
-        |nations: Res<NationEntities>,
-         mut treasuries: Query<&mut Treasury>,
-         mut aid: Query<&mut AidAllocation>| {
-            add_aid_allocation(
-                case.nation,
-                case.minor_nation,
-                case.resource,
-                case.amount,
-                &nations,
-                &mut treasuries,
-                &mut aid,
-            )
-        },
-    );
+    if let Some(entity) = world.resource::<NationEntities>().nation(case.nation) {
+        let (mut treasury, mut aid) = world
+            .query::<(&mut Treasury, &mut AidAllocation)>()
+            .get_mut(world, entity)
+            .unwrap();
+        add_aid_allocation(
+            case.minor_nation,
+            case.resource,
+            case.amount,
+            &mut treasury,
+            &mut aid,
+        );
+    }
 });
 
 native!(

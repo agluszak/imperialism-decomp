@@ -8,11 +8,9 @@ use crate::turn_tail::{return_to_map, show_turn_alerts};
 use crate::{CivilianPlaces, WorldAccess};
 use bevy_ecs::prelude::*;
 use imperialism_model::{
-    AidAllocation, AutoGreatPowerState, BudgetPool, CampaignProgress, CouncilKind, CouncilStage,
-    CountryStatus, CurrentWork, DealBook, DebtNotice, DiplomacyEligible, DiplomacyState,
-    ForeignTradeState, MajorNationId, Ministers, MinorTradeState, NationCapacities, NationEntities,
-    PhaseCode, SimulationRng, Stockpile, Technology, TechnologyState, TownNaming, TownState,
-    TownTile, Towns, TradeLedger, TradeMarket, Treasury, TurnContinuation, TurnState, TurnStop,
+    CampaignProgress, CouncilKind, CouncilStage, CurrentWork, DebtNotice, DiplomacyEligible,
+    DiplomacyState, MajorNationId, NationEntities, PhaseCode, SimulationRng, Technology,
+    TownNaming, TownState, TownTile, Towns, TurnContinuation, TurnState, TurnStop,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -163,59 +161,7 @@ pub fn answer(
                 stop_buying,
             },
             Pending::Trade(_),
-        ) => {
-            world.access(
-                |mut rng: ResMut<SimulationRng>,
-                 mut market: ResMut<TradeMarket>,
-                 technology: Res<TechnologyState>,
-                 mut diplomacy: ResMut<DiplomacyState>,
-                 nations: Res<NationEntities>,
-                 mut treasuries: Query<&mut Treasury>,
-                 mut aid: Query<&mut AidAllocation>,
-                 mut budgets: Query<&mut BudgetPool>,
-                 (statuses, eligible, ministers, mut foreign_trade): (
-                    Query<&CountryStatus>,
-                    Query<&DiplomacyEligible>,
-                    Query<&Ministers>,
-                    Query<&mut ForeignTradeState>,
-                ),
-                 (mut capacities, mut ledgers, mut deal_books, mut autos): (
-                    Query<&mut NationCapacities>,
-                    Query<&mut TradeLedger>,
-                    Query<&mut DealBook>,
-                    Query<&mut AutoGreatPowerState>,
-                ),
-                 (mut minor_trade, mut stockpiles): (
-                    Query<&mut MinorTradeState>,
-                    Query<&mut Stockpile>,
-                ),
-                 mut continuation: ResMut<TurnContinuation>| {
-                    reply_to_trade_offer(
-                        quantity,
-                        stop_buying,
-                        &mut rng,
-                        &mut market,
-                        &technology,
-                        &mut diplomacy,
-                        &nations,
-                        &statuses,
-                        &mut treasuries,
-                        &eligible,
-                        &ministers,
-                        &mut foreign_trade,
-                        &mut capacities,
-                        &mut ledgers,
-                        &mut deal_books,
-                        &mut aid,
-                        &mut budgets,
-                        &mut autos,
-                        &mut minor_trade,
-                        &mut stockpiles,
-                        &mut continuation,
-                    )
-                },
-            );
-        }
+        ) => reply_to_trade_offer(world, quantity, stop_buying),
         // The interrupted case has already applied the sales and interest.
         // Dismiss one report at a time before resuming the saved phase or
         // the loss movie.
@@ -453,81 +399,24 @@ mod tests {
     use crate::diplomacy_phase::diplomacy_phase_result;
     use crate::nations::NationAccess;
     use crate::test_support::{OPTIONS, WITH_ALERTS, WITHOUT_MUSIC, game_state};
-    use crate::trade_phase::{begin_trade_phase, pending_trade_offer, pending_trade_offer_cursor};
+    use crate::trade_phase::{pending_trade_offer, pending_trade_offer_cursor};
     use crate::turn_flow::{
         advance_turn, answer, council_stage, current_debt_notice, opening_cinematic_movie,
         request_diplomacy_music,
     };
     use crate::{
-        CinematicKind, CouncilDecision, DiplomacyPhaseResult, InvalidTurnAnswer, TradeProgress,
-        TurnAnswer, WorldAccess,
+        CinematicKind, CouncilDecision, DiplomacyPhaseResult, InvalidTurnAnswer, TurnAnswer,
+        WorldAccess,
     };
     use bevy_ecs::prelude::ResMut;
     use bevy_ecs::prelude::*;
     use imperialism_model::{
-        AidAllocation, AutoGreatPowerState, BattleReports, BudgetPool, CampaignProgress,
-        CouncilStage, CountryStatus, Credit, DealBook, DebtNotice, DiplomacyEligible,
-        DiplomacyPolicy, DiplomacyState, DiplomaticRelationship, ForeignTradeState, GameSnapshot,
-        LandBattleOutcome, MajorNationId, Ministers, MinorTradeState, NationCapacities,
-        NationEntities, NationId, NewsState, PendingActions, PendingWorkState, PhaseCode,
-        ProvinceId, ResourceKind, ShipType, SimulationRng, Stockpile, TechnologyState, TileId,
-        TileOwnerTag, TradeCommodity, TradeLedger, TradeMarket, Treasury, TurnContinuation,
-        TurnState, TurnStop,
+        AutoGreatPowerState, BattleReports, CampaignProgress, CouncilStage, Credit, DebtNotice,
+        DiplomacyEligible, DiplomacyPolicy, DiplomacyState, DiplomaticRelationship, GameSnapshot,
+        LandBattleOutcome, MajorNationId, NationEntities, NationId, NewsState, PendingActions,
+        PendingWorkState, PhaseCode, ProvinceId, ResourceKind, ShipType, SimulationRng, TileId,
+        TileOwnerTag, TradeCommodity, Treasury, TurnContinuation, TurnState, TurnStop,
     };
-
-    fn reply_to_trade_offer(amount: i16, stop_buying: bool, world: &mut World) -> TradeProgress {
-        world.access(
-            |mut rng: ResMut<SimulationRng>,
-             mut market: ResMut<TradeMarket>,
-             technology: Res<TechnologyState>,
-             mut diplomacy: ResMut<DiplomacyState>,
-             nations: Res<NationEntities>,
-             (statuses, mut treasuries, eligible, ministers): (
-                Query<&CountryStatus>,
-                Query<&mut Treasury>,
-                Query<&DiplomacyEligible>,
-                Query<&Ministers>,
-            ),
-             (mut foreign_trade, mut capacities, mut ledgers, mut deal_books): (
-                Query<&mut ForeignTradeState>,
-                Query<&mut NationCapacities>,
-                Query<&mut TradeLedger>,
-                Query<&mut DealBook>,
-            ),
-             (mut aid, mut budgets, mut autos, mut minor_trade): (
-                Query<&mut AidAllocation>,
-                Query<&mut BudgetPool>,
-                Query<&mut AutoGreatPowerState>,
-                Query<&mut MinorTradeState>,
-            ),
-             mut stockpiles: Query<&mut Stockpile>,
-             mut continuation: ResMut<TurnContinuation>| {
-                crate::trade_phase::reply_to_trade_offer(
-                    amount,
-                    stop_buying,
-                    &mut rng,
-                    &mut market,
-                    &technology,
-                    &mut diplomacy,
-                    &nations,
-                    &statuses,
-                    &mut treasuries,
-                    &eligible,
-                    &ministers,
-                    &mut foreign_trade,
-                    &mut capacities,
-                    &mut ledgers,
-                    &mut deal_books,
-                    &mut aid,
-                    &mut budgets,
-                    &mut autos,
-                    &mut minor_trade,
-                    &mut stockpiles,
-                    &mut continuation,
-                )
-            },
-        )
-    }
 
     fn reset_turn_flags(world: &mut World) {
         world.access(
@@ -992,9 +881,8 @@ mod tests {
             .ledger
             .remembered_trade_offers_by_resource[ResourceKind::Clothing] = 4;
         let world = &mut state.start();
-        let TradeProgress::Offer(_) = begin_trade_phase(world) else {
-            panic!("game_state clothing-offer fixture must produce a pending trade offer");
-        };
+        world.resource_mut::<TurnState>().phase = PhaseCode::TRADE;
+        assert_eq!(advance_turn(OPTIONS, world), TurnStop::TradeOffer);
         let encoded = serde_json::to_vec(&GameSnapshot::capture(world)).expect("serialize");
         let restored: imperialism_model::GameSnapshot =
             serde_json::from_slice(&encoded).expect("deserialize");
@@ -1007,9 +895,13 @@ mod tests {
             pending_trade_offer_cursor(world.resource())
         );
         let restored = &mut restored.start();
+        let buy = TurnAnswer::Trade {
+            quantity: 1,
+            stop_buying: false,
+        };
         assert_eq!(
-            reply_to_trade_offer(1, false, restored),
-            reply_to_trade_offer(1, false, world)
+            answer(buy.clone(), OPTIONS, restored).unwrap(),
+            answer(buy, OPTIONS, world).unwrap()
         );
         assert_eq!(
             GameSnapshot::capture(restored),

@@ -2,6 +2,7 @@
 
 use super::NationCase;
 use bevy_ecs::prelude::*;
+use bevy_ecs::system::RunSystemOnce;
 use imperialism_model::*;
 use imperialism_simulation::*;
 use serde::Deserialize;
@@ -38,30 +39,19 @@ struct TradePolicySetCase {
     policy: TradePolicyScore,
 }
 
+fn settle(world: &mut World, nation: MajorNationId, transactions: Vec<TradeSettlement>) {
+    let entity = world.resource::<NationEntities>().nation(nation).unwrap();
+    let mut accounts = world.query::<TradeAccounts>();
+    let mut account = accounts.get_mut(world, entity).unwrap();
+    for transaction in transactions {
+        account.purchase(transaction.resource, transaction.amount, transaction.price);
+    }
+}
+
 native!(
     major_trade_settlement,
     |world, case: MajorTradeSettlementCase| {
-        for settlement in case.settlements {
-            world.access(
-                |nations: Res<NationEntities>,
-                 mut treasuries: Query<&mut Treasury>,
-                 mut capacities: Query<&mut NationCapacities>,
-                 mut ledgers: Query<&mut TradeLedger>,
-                 mut budgets: Query<&mut BudgetPool>| {
-                    purchase_item(
-                        case.nation,
-                        settlement.resource,
-                        settlement.amount,
-                        settlement.price,
-                        &nations,
-                        &mut treasuries,
-                        &mut capacities,
-                        &mut ledgers,
-                        &mut budgets,
-                    )
-                },
-            );
-        }
+        settle(world, case.nation, case.settlements);
     }
 );
 
@@ -73,27 +63,7 @@ native!(
                 remember_trade_bids(case.nation, &nations, &mut ledgers)
             },
         );
-        for purchase in case.purchases {
-            world.access(
-                |nations: Res<NationEntities>,
-                 mut treasuries: Query<&mut Treasury>,
-                 mut capacities: Query<&mut NationCapacities>,
-                 mut ledgers: Query<&mut TradeLedger>,
-                 mut budgets: Query<&mut BudgetPool>| {
-                    purchase_item(
-                        case.nation,
-                        purchase.resource,
-                        purchase.amount,
-                        purchase.price,
-                        &nations,
-                        &mut treasuries,
-                        &mut capacities,
-                        &mut ledgers,
-                        &mut budgets,
-                    )
-                },
-            );
-        }
+        settle(world, case.nation, case.purchases);
         world.access(
             |nations: Res<NationEntities>,
              mut ledgers: Query<&mut TradeLedger>,
@@ -105,84 +75,29 @@ native!(
 );
 
 native!(recall_trade_bids, |world, case: NationCase| {
-    world.access(
-        |nations: Res<NationEntities>,
-         mut ledgers: Query<&mut TradeLedger>,
-         mut aid: Query<&mut AidAllocation>,
-         stockpiles: Query<&Stockpile>| {
-            imperialism_simulation::recall_trade_bids(
-                case.nation,
-                &nations,
-                &mut ledgers,
-                &mut aid,
-                &stockpiles,
-            )
-        },
-    );
+    let entity = world
+        .resource::<NationEntities>()
+        .nation(case.nation)
+        .unwrap();
+    let (mut ledger, mut aid, stock) = world
+        .query::<(&mut TradeLedger, &mut AidAllocation, &Stockpile)>()
+        .get_mut(world, entity)
+        .unwrap();
+    imperialism_simulation::recall_trade_bids(&mut ledger, &mut aid, stock);
 });
 
 native!(player_trade_phase_reset, |world, case: NationCase| {
-    world.access(
-        |nations: Res<NationEntities>,
-         eligible: Query<&DiplomacyEligible>,
-         mut capacities: Query<&mut NationCapacities>,
-         mut ledgers: Query<&mut TradeLedger>,
-         mut aid: Query<&mut AidAllocation>,
-         mut budgets: Query<&mut BudgetPool>,
-         stockpiles: Query<&Stockpile>,
-         output_counts: Query<&OutputCounts>| {
-            reset_player_trade_phase(
-                case.nation,
-                &nations,
-                &eligible,
-                &mut capacities,
-                &mut ledgers,
-                &mut aid,
-                &mut budgets,
-                &stockpiles,
-                &output_counts,
-            )
-        },
-    );
+    world
+        .run_system_once_with(reset_player_trade_phase, case.nation)
+        .unwrap();
 });
 
 native!(
     ai_capital_selection_trade_bids,
     |world, case: NationCase| {
-        world.access(
-            |turn: Res<TurnState>,
-             mut rng: ResMut<SimulationRng>,
-             market: Res<TradeMarket>,
-             technology: Res<TechnologyState>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<NationEntities>,
-             treasuries: Query<&Treasury>,
-             ministers: Query<&Ministers>,
-             mut foreign_trade: Query<&mut ForeignTradeState>,
-             capacities: Query<&NationCapacities>,
-             mut ledgers: Query<&mut TradeLedger>,
-             mut pending_ships: Query<&mut PendingShip>,
-             autos: Query<&AutoGreatPowerState>,
-             stockpiles: Query<&Stockpile>| {
-                prepare_capital_trade_bids(
-                    case.nation,
-                    &turn,
-                    &mut rng,
-                    &market,
-                    &technology,
-                    &diplomacy,
-                    &nations,
-                    &treasuries,
-                    &ministers,
-                    &mut foreign_trade,
-                    &capacities,
-                    &mut ledgers,
-                    &mut pending_ships,
-                    &autos,
-                    &stockpiles,
-                )
-            },
-        );
+        world
+            .run_system_once_with(prepare_capital_trade_bids, case.nation)
+            .unwrap();
     }
 );
 
@@ -241,59 +156,9 @@ native!(trade_policy_set, |world, case: TradePolicySetCase| {
 native!(
     [trade_phase, trade_phase_sell_only, second_turn_trade_phase],
     |world, (): ()| {
-        let mut progress = begin_trade_phase(world);
-        while let TradeProgress::Offer(offer) = progress {
-            progress = world.access(
-                |mut rng: ResMut<SimulationRng>,
-                 mut market: ResMut<TradeMarket>,
-                 technology: Res<TechnologyState>,
-                 mut diplomacy: ResMut<DiplomacyState>,
-                 nations: Res<NationEntities>,
-                 (statuses, mut treasuries, eligible, ministers): (
-                    Query<&CountryStatus>,
-                    Query<&mut Treasury>,
-                    Query<&DiplomacyEligible>,
-                    Query<&Ministers>,
-                ),
-                 (mut foreign_trade, mut capacities, mut ledgers, mut deal_books): (
-                    Query<&mut ForeignTradeState>,
-                    Query<&mut NationCapacities>,
-                    Query<&mut TradeLedger>,
-                    Query<&mut DealBook>,
-                ),
-                 (mut aid, mut budgets, mut autos, mut minor_trade): (
-                    Query<&mut AidAllocation>,
-                    Query<&mut BudgetPool>,
-                    Query<&mut AutoGreatPowerState>,
-                    Query<&mut MinorTradeState>,
-                ),
-                 mut stockpiles: Query<&mut Stockpile>,
-                 mut continuation: ResMut<TurnContinuation>| {
-                    reply_to_trade_offer(
-                        offer.amount,
-                        false,
-                        &mut rng,
-                        &mut market,
-                        &technology,
-                        &mut diplomacy,
-                        &nations,
-                        &statuses,
-                        &mut treasuries,
-                        &eligible,
-                        &ministers,
-                        &mut foreign_trade,
-                        &mut capacities,
-                        &mut ledgers,
-                        &mut deal_books,
-                        &mut aid,
-                        &mut budgets,
-                        &mut autos,
-                        &mut minor_trade,
-                        &mut stockpiles,
-                        &mut continuation,
-                    )
-                },
-            );
+        begin_trade_phase(world);
+        while let Some(offer) = pending_trade_offer(world.resource()) {
+            reply_to_trade_offer(world, offer.amount, false);
         }
     }
 );

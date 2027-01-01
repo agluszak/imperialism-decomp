@@ -14,8 +14,7 @@ use crate::pending::{dispatch_pending_status_prompts, mark_all_pending_status_fl
 use crate::recruitment::finalize_home_city_setup;
 use crate::tactical_battle::{fight_land_battle, next_land_battle_is_unwatched};
 use crate::technology::{apply_technology_advances_phase, consume_interactive_technology_unlock};
-use crate::trade_phase::begin_trade_phase;
-use crate::trade_phase::prepare::{prepare_capital_trade_bids, reset_capital_trade_ledger};
+use crate::trade_phase::{prepare::prepare_opening_trade, trade_phase};
 use crate::turn_advice::choose_newspaper_advice;
 use crate::turn_flow::request_diplomacy_music;
 use crate::turn_tail::{
@@ -97,7 +96,7 @@ pub(crate) fn advance_turn_schedule() -> Schedule {
             (
                 finish_home_cities,
                 name_capitals.run_if(|turn: Res<TurnState>| turn.scenario_map.is_none()),
-                prepare_opening_trade,
+                prepare_opening_trade(),
             )
                 .chain()
                 .run_if(is_due(PhaseCode::CAPITAL_SELECTION)),
@@ -105,7 +104,7 @@ pub(crate) fn advance_turn_schedule() -> Schedule {
             .chain()
             .in_set(Opening),
         phase(PhaseCode::DIPLOMACY, PhaseCode::TRADE, do_diplomacy).in_set(Diplomacy),
-        phase(PhaseCode::TRADE, PhaseCode::CIVILIANS, trade).in_set(Trade),
+        phase(PhaseCode::TRADE, PhaseCode::CIVILIANS, trade_phase()).in_set(Trade),
         (
             phase(PhaseCode::CIVILIANS, PhaseCode::MILITARY, civilian_phase()),
             ask_for_town_name.run_if(nothing_to_decide),
@@ -244,68 +243,6 @@ fn finish_home_cities(world: &mut World) {
     for nation in MajorNationId::all() {
         finalize_home_city_setup(nation, world);
     }
-}
-
-fn prepare_opening_trade(
-    mut turn: ResMut<TurnState>,
-    mut rng: ResMut<SimulationRng>,
-    market: Res<TradeMarket>,
-    technology: Res<TechnologyState>,
-    diplomacy: Res<DiplomacyState>,
-    nations: Res<NationEntities>,
-    (treasuries, ministers, mut foreign_trade, mut capacities): (
-        Query<&Treasury>,
-        Query<&Ministers>,
-        Query<&mut ForeignTradeState>,
-        Query<&mut NationCapacities>,
-    ),
-    (mut ledgers, mut aid, mut budgets, mut pending_ships): (
-        Query<&mut TradeLedger>,
-        Query<&mut AidAllocation>,
-        Query<&mut BudgetPool>,
-        Query<&mut PendingShip>,
-    ),
-    (autos, stockpiles, output_counts): (
-        Query<&AutoGreatPowerState>,
-        Query<&Stockpile>,
-        Query<&OutputCounts>,
-    ),
-) {
-    if let Some(active) = MajorNationId::from_nation(turn.active_nation) {
-        reset_capital_trade_ledger(
-            active,
-            &nations,
-            &mut capacities,
-            &mut ledgers,
-            &mut aid,
-            &mut budgets,
-            &autos,
-            &stockpiles,
-            &output_counts,
-        );
-        prepare_capital_trade_bids(
-            active,
-            &turn,
-            &mut rng,
-            &market,
-            &technology,
-            &diplomacy,
-            &nations,
-            &treasuries,
-            &ministers,
-            &mut foreign_trade,
-            &capacities.as_readonly(),
-            &mut ledgers,
-            &mut pending_ships,
-            &autos,
-            &stockpiles,
-        );
-    }
-    turn.phase = PhaseCode::SEASON_ADVANCE;
-}
-
-fn trade(world: &mut World) {
-    begin_trade_phase(world);
 }
 
 fn combat_moves(world: &mut World) {

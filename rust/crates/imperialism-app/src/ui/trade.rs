@@ -104,21 +104,7 @@ fn bind_trade_screen(
     market: Res<TradeMarket>,
     technology: Res<TechnologyState>,
     nations: Res<NationEntities>,
-    _statuses: Query<&CountryStatus>,
-    capacities: Query<&NationCapacities>,
-    ledgers: Query<&TradeLedger>,
-    (holdings, needs, pending_actions, city_orders): (
-        Query<&Holdings>,
-        Query<&TransportNeeds>,
-        Query<&PendingActions>,
-        Query<&CityOrders>,
-    ),
-    (production, stockpiles, workforces, city_phases): (
-        Query<&Production>,
-        Query<&Stockpile>,
-        Query<&Workforce>,
-        Query<&CityPhase>,
-    ),
+    buyers: Query<(CityDemand, &NationCapacities, &TransportNeeds, &TradeLedger)>,
     mut assets: RetailUiAssets,
 ) {
     let (root, scene) = *scene;
@@ -137,27 +123,12 @@ fn bind_trade_screen(
 
     // Editing orders leaves cargo capacity, stock, prices and supply needs
     // fixed until we leave the board. Bind those displays once.
-    let nation = turn.active_major_nation();
-    let capacity = trade_capacity(nation, &nations, &capacities);
+    let (city, capacities, needs, ledger) = nations.read(turn.active_major_nation(), &buyers);
+    let capacity = capacities.trade_offer;
     let geometry = trade_amount_bar_geometry(capacity);
     commands
         .entity(scene.mcap)
         .insert((InteractionDisabled, Text::new(capacity.to_string())));
-    let shortage = |commodity| {
-        trade_shortage(
-            nation,
-            commodity,
-            &nations,
-            &holdings,
-            &needs,
-            &pending_actions,
-            &city_orders,
-            &production,
-            &stockpiles,
-            &workforces,
-            &city_phases,
-        )
-    };
     for (control, commodity, help) in [
         (scene.food, TradeCommodity::Food, 4),
         (scene.cott, TradeCommodity::Cotton, 0x13),
@@ -170,7 +141,7 @@ fn bind_trade_screen(
         (scene.lumb, TradeCommodity::Lumber, 0x1a),
         (scene.stee, TradeCommodity::Steel, 0x1b),
     ] {
-        let shortage = shortage(commodity);
+        let shortage = city.trade_shortage(commodity, needs);
         let mut icon = commands.entity(control);
         icon.insert(trade_visibility(shortage));
         if shortage {
@@ -181,15 +152,7 @@ fn bind_trade_screen(
     }
     let text_style = assets.text_style(RetailTextStylePreset::explicit(2, 0, 14, -1));
     for (commodity, row) in &trade_rows(scene) {
-        let status = trade_row_status(
-            nation,
-            commodity,
-            &market,
-            &technology,
-            &nations,
-            &ledgers,
-            &stockpiles,
-        );
+        let status = trade_row_status(commodity, &market, &technology, ledger, city.stock);
         if !status.unlocked {
             commands.entity(row.node).insert(Visibility::Hidden);
         }
@@ -290,9 +253,7 @@ fn render_trade(
     market: Res<TradeMarket>,
     technology: Res<TechnologyState>,
     nations: Res<NationEntities>,
-    capacities: Query<&NationCapacities>,
-    ledgers: Query<&TradeLedger>,
-    stockpiles: Query<&Stockpile>,
+    buyers: Query<(&NationCapacities, &TradeLedger, &Stockpile)>,
     board_view: Single<(&generated::Trade2009, &TradeCards)>,
     amount_bars: Query<&AmountBarParts>,
     mut texts: Query<&mut Text>,
@@ -301,10 +262,10 @@ fn render_trade(
     mut visibility: Query<&mut Visibility>,
 ) {
     let (scene, cards) = *board_view;
-    let nation = turn.active_major_nation();
-    let capacity = trade_capacity(nation, &nations, &capacities);
+    let (capacities, ledger, stock) = nations.read(turn.active_major_nation(), &buyers);
+    let capacity = capacities.trade_offer;
     let geometry = trade_amount_bar_geometry(capacity);
-    let can_add_bid = can_add_trade_bid(nation, &nations, &capacities, &ledgers);
+    let can_add_bid = can_add_trade_bid(capacities, ledger);
     let mut show = |entity, visible| {
         visibility
             .get_mut(entity)
@@ -313,15 +274,7 @@ fn render_trade(
     };
 
     for (commodity, row) in &trade_rows(scene) {
-        let status = trade_row_status(
-            nation,
-            commodity,
-            &market,
-            &technology,
-            &nations,
-            &ledgers,
-            &stockpiles,
-        );
+        let status = trade_row_status(commodity, &market, &technology, ledger, stock);
         let order = status.order;
         let buying = order == PlayerTradeOrder::Buy;
         let quantity = match order {

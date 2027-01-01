@@ -279,33 +279,22 @@ fn step_transport(
     turn: Res<TurnState>,
     market: Res<TradeMarket>,
     nations: Res<NationEntities>,
-    holdings: Query<&Holdings>,
-    mut capacities: Query<&mut NationCapacities>,
-    mut needs: Query<&mut TransportNeeds>,
-    pending_actions: Query<&PendingActions>,
-    city_orders: Query<&CityOrders>,
-    production: Query<&Production>,
-    stockpiles: Query<&Stockpile>,
-    workforces: Query<&Workforce>,
-    city_phases: Query<&CityPhase>,
+    mut powers: Query<(CityDemand, &mut NationCapacities, &mut TransportNeeds)>,
     mut commands: Commands,
 ) {
-    let nation = turn.active_major_nation();
+    let active = nations
+        .nation(turn.active_major_nation())
+        .expect("player is present");
+    let (city, capacities, needs) = powers
+        .get_mut(active)
+        .expect("player has a transport ledger");
     if step_transport_allocation(
-        nation,
         command.allocation,
         command.direction,
         &market,
-        &nations,
-        &holdings,
-        &mut capacities,
-        &mut needs,
-        &pending_actions,
-        &city_orders,
-        &production,
-        &stockpiles,
-        &workforces,
-        &city_phases,
+        &city,
+        capacities,
+        needs,
     )
     .is_ok()
     {

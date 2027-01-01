@@ -1,11 +1,9 @@
 //! Shortages on the Board of Trade and the foreign minister's assessment of an offer.
 
-use crate::transport::transport_requirement;
-use bevy_ecs::prelude::Query;
+use crate::transport::CityDemandItem;
 use imperialism_model::{
-    CityOrders, CityPhase, CountryStatus, DiplomacyState, DiplomaticMissionLevel, Holdings,
-    MajorNationId, NationEntities, PendingActions, PendingTradeOffer, Production, ResourceKind,
-    Stockpile, TradeCommodity, TradeLedger, TransportAllocation, TransportNeeds, Workforce,
+    CountryStatus, DiplomacyState, DiplomaticMissionLevel, PendingTradeOffer, ResourceKind,
+    TradeCommodity, TradeLedger, TransportAllocation, TransportNeeds,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -29,250 +27,123 @@ impl TradeAdvice {
     }
 }
 
-/// What the trade offer sheet tells the buyer.
-pub fn trade_advice(
-    offer: PendingTradeOffer,
-    diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
-    holdings: &Query<&Holdings>,
-    needs: &Query<&TransportNeeds>,
-    ledgers: &Query<&TradeLedger>,
-    pending_actions: &Query<&PendingActions>,
-    city_orders: &Query<&CityOrders>,
-    production: &Query<&Production>,
-    stockpiles: &Query<&Stockpile>,
-    workforces: &Query<&Workforce>,
-    city_phases: &Query<&CityPhase>,
-) -> TradeAdvice {
-    let buyer = MajorNationId::from_nation(offer.buyer).expect("a human buyer is a great power");
-
-    TradeAdvice {
-        mission: diplomacy.mission_levels[offer.buyer][offer.seller],
-        colony: nations.get(offer.seller, statuses).copied()
-            == Some(CountryStatus::ColonyOf(offer.buyer)),
-        industrial_need: industrial_need(
-            buyer,
-            offer.commodity,
-            nations,
-            holdings,
-            pending_actions,
-            city_orders,
-            production,
-            stockpiles,
-            workforces,
-            city_phases,
-        ),
-        warehouse: offer.commodity.supply(nations.read(buyer, stockpiles)),
-        transport: offer
-            .commodity
-            .supply(&nations.read(buyer, needs).need_target_by_type),
-        purchased: offer
-            .commodity
-            .supply(&nations.read(buyer, ledgers).purchased_items_by_resource),
+impl CityDemandItem<'_, '_> {
+    /// The Offer Sheet includes purchases already made this turn.
+    pub fn trade_advice(
+        &self,
+        offer: PendingTradeOffer,
+        diplomacy: &DiplomacyState,
+        seller: Option<CountryStatus>,
+        needs: &TransportNeeds,
+        ledger: &TradeLedger,
+    ) -> TradeAdvice {
+        let commodity = offer.commodity;
+        TradeAdvice {
+            mission: diplomacy.mission_levels[offer.buyer][offer.seller],
+            colony: seller == Some(CountryStatus::ColonyOf(offer.buyer)),
+            industrial_need: self.industrial_need(commodity),
+            warehouse: commodity.supply(self.stock),
+            transport: commodity.supply(&needs.need_target_by_type),
+            purchased: commodity.supply(&ledger.purchased_items_by_resource),
+        }
     }
-}
 
-/// The board compares planned deliveries with outstanding demand before
-/// any trades settle. Food demand already accounts for warehouse stocks.
-pub fn trade_shortage(
-    nation: MajorNationId,
-    commodity: TradeCommodity,
-    nations: &NationEntities,
-    holdings: &Query<&Holdings>,
-    needs: &Query<&TransportNeeds>,
-    pending_actions: &Query<&PendingActions>,
-    city_orders: &Query<&CityOrders>,
-    production: &Query<&Production>,
-    stockpiles: &Query<&Stockpile>,
-    workforces: &Query<&Workforce>,
-    city_phases: &Query<&CityPhase>,
-) -> bool {
-    let planned = &nations.read(nation, needs).need_target_by_type;
-    let need = i32::from(industrial_need(
-        nation,
-        commodity,
-        nations,
-        holdings,
-        pending_actions,
-        city_orders,
-        production,
-        stockpiles,
-        workforces,
-        city_phases,
-    ));
-    let supply = if commodity == TradeCommodity::Food {
-        [
-            ResourceKind::Grain,
-            ResourceKind::Fruit,
-            ResourceKind::Fish,
-            ResourceKind::Livestock,
-        ]
-        .into_iter()
-        .map(|kind| i32::from(planned[kind]))
-        .sum()
-    } else {
-        i32::from(commodity.supply(nations.read(nation, stockpiles)))
-            + i32::from(commodity.supply(planned))
-    };
-    supply < need
-}
-
-/// TGreatPower::ComputeProductionMetricForOrderKind uses the same building
-/// requirements as transport, including the furniture factory for paper.
-fn industrial_need(
-    buyer: MajorNationId,
-    commodity: TradeCommodity,
-    nations: &NationEntities,
-    holdings: &Query<&Holdings>,
-    pending_actions: &Query<&PendingActions>,
-    city_orders: &Query<&CityOrders>,
-    production: &Query<&Production>,
-    stockpiles: &Query<&Stockpile>,
-    workforces: &Query<&Workforce>,
-    city_phases: &Query<&CityPhase>,
-) -> i16 {
-    use TradeCommodity::*;
-    let row = match commodity {
-        Cotton | Wool => TransportAllocation::CottonAndWool,
-        Timber => TransportAllocation::Timber,
-        Coal => TransportAllocation::Coal,
-        Iron => TransportAllocation::Iron,
-        Oil => TransportAllocation::Oil,
-        Fabric => TransportAllocation::Fabric,
-        Lumber | Paper => TransportAllocation::Lumber,
-        Steel => TransportAllocation::Steel,
-        Fuel => TransportAllocation::Fuel,
-        Horses | Clothing | Furniture | Hardware | Arms => return 0,
-        Food => {
-            // Fish reservations satisfy livestock demand, but this trade
-            // calculation excludes fish already in the warehouse.
-            let orders = nations.read(buyer, city_orders);
-            let phase = nations.read(buyer, city_phases);
-            let workforce = nations.read(buyer, workforces);
-            let stockpile = nations.read(buyer, stockpiles);
-            let mut need = 0_i16;
-            for kind in [
+    /// The board compares planned deliveries with outstanding demand before
+    /// any trades settle. Food demand already accounts for warehouse stocks.
+    pub fn trade_shortage(&self, commodity: TradeCommodity, needs: &TransportNeeds) -> bool {
+        let planned = &needs.need_target_by_type;
+        let supply = if commodity == TradeCommodity::Food {
+            [
                 ResourceKind::Grain,
                 ResourceKind::Fruit,
+                ResourceKind::Fish,
                 ResourceKind::Livestock,
-            ] {
-                need = need
-                    .wrapping_add(workforce.unreserved_need(kind, orders, phase))
-                    .wrapping_sub(stockpile[kind]);
+            ]
+            .into_iter()
+            .map(|kind| i32::from(planned[kind]))
+            .sum()
+        } else {
+            i32::from(commodity.supply(self.stock)) + i32::from(commodity.supply(planned))
+        };
+        supply < i32::from(self.industrial_need(commodity))
+    }
+
+    /// TGreatPower::ComputeProductionMetricForOrderKind uses the same building
+    /// requirements as transport, including the furniture factory for paper.
+    fn industrial_need(&self, commodity: TradeCommodity) -> i16 {
+        use TradeCommodity::*;
+        let row = match commodity {
+            Cotton | Wool => TransportAllocation::CottonAndWool,
+            Timber => TransportAllocation::Timber,
+            Coal => TransportAllocation::Coal,
+            Iron => TransportAllocation::Iron,
+            Oil => TransportAllocation::Oil,
+            Fabric => TransportAllocation::Fabric,
+            Lumber | Paper => TransportAllocation::Lumber,
+            Steel => TransportAllocation::Steel,
+            Fuel => TransportAllocation::Fuel,
+            Horses | Clothing | Furniture | Hardware | Arms => return 0,
+            Food => {
+                // Fish reservations satisfy livestock demand, but this trade
+                // calculation excludes fish already in the warehouse.
+                let mut need = 0_i16;
+                for kind in [
+                    ResourceKind::Grain,
+                    ResourceKind::Fruit,
+                    ResourceKind::Livestock,
+                ] {
+                    need = need
+                        .wrapping_add(self.unreserved_need(kind))
+                        .wrapping_sub(self.stock[kind]);
+                }
+                return need.wrapping_sub(self.stock[ResourceKind::Food]).max(0);
             }
-            return need.wrapping_sub(stockpile[ResourceKind::Food]).max(0);
-        }
-    };
-    transport_requirement(
-        buyer,
-        row,
-        nations,
-        holdings,
-        pending_actions,
-        city_orders,
-        production,
-        workforces,
-        city_phases,
-    )
-    .expect("industrial transport row")
+        };
+        self.transport_requirement(row)
+            .expect("industrial transport row")
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::StartGame;
-    use crate::WorldAccess;
-    use crate::nations::NationAccess;
-    use bevy_ecs::prelude::Res;
+    use crate::{CityDemand, NationAccess, StartGame};
     use bevy_ecs::prelude::World;
-    use imperialism_model::{CityFacilitySlot, NationId, all_trade_commodities};
+    use imperialism_model::{
+        CityFacilitySlot, MajorNationId, NationEntities, NationId, Production, Stockpile,
+        Workforce, all_trade_commodities,
+    };
 
     fn industrial_need(buyer: MajorNationId, commodity: TradeCommodity, world: &mut World) -> i16 {
-        world.access(
-            |nations: Res<NationEntities>,
-             holdings: Query<&Holdings>,
-             pending_actions: Query<&PendingActions>,
-             city_orders: Query<&CityOrders>,
-             production: Query<&Production>,
-             stockpiles: Query<&Stockpile>,
-             workforces: Query<&Workforce>,
-             city_phases: Query<&CityPhase>| {
-                super::industrial_need(
-                    buyer,
-                    commodity,
-                    &nations,
-                    &holdings,
-                    &pending_actions,
-                    &city_orders,
-                    &production,
-                    &stockpiles,
-                    &workforces,
-                    &city_phases,
-                )
-            },
-        )
+        let entity = world.resource::<NationEntities>().nation(buyer).unwrap();
+        world
+            .query::<CityDemand>()
+            .get(world, entity)
+            .unwrap()
+            .industrial_need(commodity)
     }
 
     fn trade_advice(offer: PendingTradeOffer, world: &mut World) -> TradeAdvice {
-        world.access(
-            |diplomacy: Res<DiplomacyState>,
-             nations: Res<NationEntities>,
-             statuses: Query<&CountryStatus>,
-             holdings: Query<&Holdings>,
-             needs: Query<&TransportNeeds>,
-             ledgers: Query<&TradeLedger>,
-             pending_actions: Query<&PendingActions>,
-             city_orders: Query<&CityOrders>,
-             production: Query<&Production>,
-             stockpiles: Query<&Stockpile>,
-             workforces: Query<&Workforce>,
-             city_phases: Query<&CityPhase>| {
-                super::trade_advice(
-                    offer,
-                    &diplomacy,
-                    &nations,
-                    &statuses,
-                    &holdings,
-                    &needs,
-                    &ledgers,
-                    &pending_actions,
-                    &city_orders,
-                    &production,
-                    &stockpiles,
-                    &workforces,
-                    &city_phases,
-                )
-            },
+        let entity = world
+            .resource::<NationEntities>()
+            .nation(offer.buyer)
+            .unwrap();
+        let mut buyers = world.query::<(CityDemand, &TransportNeeds, &TradeLedger)>();
+        let (city, needs, ledger) = buyers.get(world, entity).unwrap();
+        city.trade_advice(
+            offer,
+            world.resource(),
+            Some(*world.nation::<CountryStatus>(offer.seller)),
+            needs,
+            ledger,
         )
     }
 
     fn trade_shortage(nation: MajorNationId, commodity: TradeCommodity, world: &mut World) -> bool {
-        world.access(
-            |nations: Res<NationEntities>,
-             holdings: Query<&Holdings>,
-             needs: Query<&TransportNeeds>,
-             pending_actions: Query<&PendingActions>,
-             city_orders: Query<&CityOrders>,
-             production: Query<&Production>,
-             stockpiles: Query<&Stockpile>,
-             workforces: Query<&Workforce>,
-             city_phases: Query<&CityPhase>| {
-                super::trade_shortage(
-                    nation,
-                    commodity,
-                    &nations,
-                    &holdings,
-                    &needs,
-                    &pending_actions,
-                    &city_orders,
-                    &production,
-                    &stockpiles,
-                    &workforces,
-                    &city_phases,
-                )
-            },
-        )
+        let entity = world.resource::<NationEntities>().nation(nation).unwrap();
+        let mut buyers = world.query::<(CityDemand, &TransportNeeds)>();
+        let (city, needs) = buyers.get(world, entity).unwrap();
+        city.trade_shortage(commodity, needs)
     }
 
     #[test]

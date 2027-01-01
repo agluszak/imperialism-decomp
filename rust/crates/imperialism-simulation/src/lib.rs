@@ -218,21 +218,20 @@ pub use territory::{
     set_country_status,
 };
 pub use trade::{
-    PlayerTradeOrder, TradeOrderEdit, TradeRowStatus, add_aid_allocation, can_add_trade_bid,
-    commit_purchased_items, decrement_trade_policy_score, edit_trade_order,
-    increase_merchant_marine, open_trade_board, player_trade_order, purchase_item,
-    recalculate_trade_prices, recall_trade_bids, refresh_merchant_capacity, remember_trade_bids,
-    reset_diplomacy_commitments, set_diplomacy_grant, set_player_trade_order, set_trade_policy,
-    trade_capacity, trade_row_status,
+    PlayerTradeOrder, TradeAccounts, TradeOrderEdit, TradeRowStatus, add_aid_allocation,
+    can_add_trade_bid, commit_purchased_items, decrement_trade_policy_score, edit_trade_order,
+    increase_merchant_marine, open_trade_board, player_trade_order, recalculate_trade_prices,
+    recall_trade_bids, refresh_merchant_capacity, remember_trade_bids, reset_diplomacy_commitments,
+    set_diplomacy_grant, set_player_trade_order, set_trade_policy, trade_capacity,
+    trade_row_status,
 };
-pub use trade_phase::advice::{trade_advice, trade_shortage};
+#[cfg(feature = "oracle")]
 pub use trade_phase::prepare::{prepare_capital_trade_bids, reset_player_trade_phase};
-pub use trade_phase::{
-    TradeAdvice, TradeProgress, begin_trade_phase, pending_trade_offer, pending_trade_offer_cursor,
-    reply_to_trade_offer,
-};
+pub use trade_phase::{TradeAdvice, pending_trade_offer, pending_trade_offer_cursor};
+#[cfg(feature = "oracle")]
+pub use trade_phase::{begin_trade_phase, reply_to_trade_offer};
 pub use transport::{
-    TransportRowStatus, add_created_items, allocate_transport_needs, direct_transport,
+    CityDemand, TransportRowStatus, add_created_items, allocate_transport_needs, direct_transport,
     increase_rolling_stock, settle_transported_items, step_transport_allocation,
     transport_row_status,
 };

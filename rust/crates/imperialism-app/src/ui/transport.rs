@@ -84,10 +84,8 @@ impl Plugin for TransportPlugin {
                 .run_if(resource_exists_and_changed::<TurnState>.or_eager(
                     any_match_filter::<
                         Or<(
-                            Changed<Holdings>,
                             Changed<NationCapacities>,
                             Changed<TransportNeeds>,
-                            Changed<PendingActions>,
                             Changed<CityOrders>,
                             Changed<Production>,
                             Changed<Stockpile>,
@@ -157,18 +155,7 @@ fn prepare_transport(mut commands: Commands) {
 fn render_transport(
     turn: Res<TurnState>,
     nations: Res<NationEntities>,
-    (holdings, capacities, needs, pending_actions): (
-        Query<&Holdings>,
-        Query<&NationCapacities>,
-        Query<&TransportNeeds>,
-        Query<&PendingActions>,
-    ),
-    (city_orders, production, stockpiles): (
-        Query<&CityOrders>,
-        Query<&Production>,
-        Query<&Stockpile>,
-    ),
-    (workforces, city_phases): (Query<&Workforce>, Query<&CityPhase>),
+    powers: Query<(CityDemand, &NationCapacities, &TransportNeeds)>,
     scene: Single<Ref<generated::Transport2014>>,
     gauges: Query<&TransportGaugeParts>,
     mut commands: Commands,
@@ -178,7 +165,7 @@ fn render_transport(
     mut backgrounds: Query<&mut BackgroundColor>,
     assets: Res<crate::RetailAssetsResource>,
 ) {
-    let nation = turn.active_major_nation();
+    let (city, capacities, needs) = nations.read(turn.active_major_nation(), &powers);
     let partial = assets.palette_color(TRANSPORT_GAUGE_PARTIAL_PALETTE);
     let full = assets.palette_color(TRANSPORT_GAUGE_FULL_PALETTE);
     let mut color = |entity, complete| {
@@ -193,20 +180,7 @@ fn render_transport(
         money,
     } in allocation_rows(&scene)
     {
-        let status = transport_row_status(
-            nation,
-            allocation,
-            &nations,
-            &holdings,
-            &capacities,
-            &needs,
-            &pending_actions,
-            &city_orders,
-            &production,
-            &stockpiles,
-            &workforces,
-            &city_phases,
-        );
+        let status = transport_row_status(allocation, &city, capacities, needs);
         let gauge = gauges.get(row.node).expect("transport row gauge");
         let limit = gauge.limit.zip(status.limit());
         // A step only reallocates current yields. Supply, requirements and
@@ -256,7 +230,6 @@ fn render_transport(
             color(entity, status.allocated >= limit);
         }
     }
-    let capacities = nations.read(nation, &capacities);
     let current = capacities.reserved_transport;
     let total = capacities.transport;
     let gauge = gauges

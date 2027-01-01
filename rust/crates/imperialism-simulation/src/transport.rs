@@ -2,7 +2,8 @@
 
 use crate::city_economy::transport_directly;
 use crate::*;
-use bevy_ecs::prelude::Query;
+use bevy_ecs::prelude::{Mut, Query};
+use bevy_ecs::query::QueryData;
 use imperialism_model::*;
 
 /// The authoritative values displayed by one retail transport-ledger row.
@@ -85,40 +86,19 @@ pub fn direct_transport(
 /// This changes the allocation that will be delivered during city and
 /// transport resolution. It deliberately does not credit city stock now.
 pub fn step_transport_allocation(
-    nation: MajorNationId,
     allocation: TransportAllocation,
     delta: i16,
     market: &TradeMarket,
-    nations: &NationEntities,
-    holdings: &Query<&Holdings>,
-    capacities: &mut Query<&mut NationCapacities>,
-    needs: &mut Query<&mut TransportNeeds>,
-    pending_actions: &Query<&PendingActions>,
-    city_orders: &Query<&CityOrders>,
-    production: &Query<&Production>,
-    stockpiles: &Query<&Stockpile>,
-    workforces: &Query<&Workforce>,
-    city_phases: &Query<&CityPhase>,
+    city: &CityDemandItem<'_, '_>,
+    mut capacities: Mut<NationCapacities>,
+    mut needs: Mut<TransportNeeds>,
 ) -> Result<(), OrderRefused> {
     assert!(
         delta == -1 || delta == 1,
         "transport ledger steps are one unit"
     );
 
-    let status = transport_row_status(
-        nation,
-        allocation,
-        nations,
-        holdings,
-        &capacities.as_readonly(),
-        &needs.as_readonly(),
-        pending_actions,
-        city_orders,
-        production,
-        stockpiles,
-        workforces,
-        city_phases,
-    );
+    let status = transport_row_status(allocation, city, &capacities, &needs);
     if (delta > 0 && !status.can_increase()) || (delta < 0 && !status.can_decrease()) {
         return Err(OrderRefused);
     }
@@ -135,58 +115,27 @@ pub fn step_transport_allocation(
         } else {
             (primary, secondary)
         };
-        let first_target = nations.read(nation, needs).need_current_by_type[first].min(target);
-        nations.write(nation, needs).update_need_target(
-            first,
-            first_target,
-            &mut nations.write(nation, capacities),
-        );
-        nations.write(nation, needs).update_need_target(
-            second,
-            target - first_target,
-            &mut nations.write(nation, capacities),
-        );
+        let first_target = needs.need_current_by_type[first].min(target);
+        needs.update_need_target(first, first_target, &mut capacities);
+        needs.update_need_target(second, target - first_target, &mut capacities);
     } else {
-        nations.write(nation, needs).update_need_target(
-            primary,
-            target,
-            &mut nations.write(nation, capacities),
-        );
+        needs.update_need_target(primary, target, &mut capacities);
     }
     Ok(())
 }
 
 pub fn transport_row_status(
-    nation: MajorNationId,
     allocation: TransportAllocation,
-    nations: &NationEntities,
-    holdings: &Query<&Holdings>,
-    capacities: &Query<&NationCapacities>,
-    needs: &Query<&TransportNeeds>,
-    pending_actions: &Query<&PendingActions>,
-    city_orders: &Query<&CityOrders>,
-    production: &Query<&Production>,
-    stockpiles: &Query<&Stockpile>,
-    workforces: &Query<&Workforce>,
-    city_phases: &Query<&CityPhase>,
+    city: &CityDemandItem<'_, '_>,
+    capacities: &NationCapacities,
+    needs: &TransportNeeds,
 ) -> TransportRowStatus {
     TransportRowStatus {
-        allocated: allocation.total(&nations.read(nation, needs).need_target_by_type),
-        available: allocation.total(&nations.read(nation, needs).need_current_by_type),
-        stock: allocation.total(nations.read(nation, stockpiles)),
-        requirement: transport_requirement(
-            nation,
-            allocation,
-            nations,
-            holdings,
-            pending_actions,
-            city_orders,
-            production,
-            workforces,
-            city_phases,
-        ),
-        capacity_full: nations.read(nation, capacities).reserved_transport
-            == nations.read(nation, capacities).transport,
+        allocated: allocation.total(&needs.need_target_by_type),
+        available: allocation.total(&needs.need_current_by_type),
+        stock: allocation.total(city.stock),
+        requirement: city.transport_requirement(allocation),
+        capacity_full: capacities.reserved_transport == capacities.transport,
     }
 }
 
@@ -215,54 +164,50 @@ pub fn allocate_transport_needs(
         .allocate_transport_needs(&mut nations.write(nation, capacities));
 }
 
-/// The transport panel uses GetUnmetNeeds for food, including current
-/// growth orders and reservations. Reading the panel leaves the save cache intact.
-pub(crate) fn transport_requirement(
-    nation: MajorNationId,
-    allocation: TransportAllocation,
-    nations: &NationEntities,
-    holdings: &Query<&Holdings>,
-    pending_actions: &Query<&PendingActions>,
-    city_orders: &Query<&CityOrders>,
-    production: &Query<&Production>,
-    workforces: &Query<&Workforce>,
-    city_phases: &Query<&CityPhase>,
-) -> Option<i16> {
-    let building = |slot| {
-        nations.read(nation, production).building_type(
-            slot,
-            nations.read(nation, pending_actions),
-            nations.read(nation, holdings).0.len(),
-        )
-    };
-    let food = |resource| {
-        nations.read(nation, workforces).unreserved_need(
-            resource,
-            nations.read(nation, city_orders),
-            nations.read(nation, city_phases),
-        )
-    };
-    Some(match allocation {
-        TransportAllocation::CottonAndWool => building(CityFacilitySlot::TextileMill) * 2,
-        TransportAllocation::Timber => building(CityFacilitySlot::LumberMill) * 2,
-        TransportAllocation::Coal | TransportAllocation::Iron => {
-            building(CityFacilitySlot::SteelMill)
-        }
-        TransportAllocation::Oil => building(CityFacilitySlot::OilRefinery) * 2,
-        TransportAllocation::Fabric => building(CityFacilitySlot::ClothingFactory) * 2,
-        TransportAllocation::Lumber => building(CityFacilitySlot::FurnitureFactory) * 2,
-        TransportAllocation::Steel => building(CityFacilitySlot::Metalworks) * 2,
-        TransportAllocation::Fuel => building(CityFacilitySlot::PowerPlant) * 2,
-        TransportAllocation::Grain => food(ResourceKind::Grain),
-        TransportAllocation::Fruit => food(ResourceKind::Fruit),
-        TransportAllocation::FishAndLivestock => food(ResourceKind::Livestock),
-        TransportAllocation::Horses
-        | TransportAllocation::Clothing
-        | TransportAllocation::Furniture
-        | TransportAllocation::Hardware
-        | TransportAllocation::Gems
-        | TransportAllocation::Gold => return None,
-    })
+/// Current industrial orders, food reservations and stocks, shared by
+/// the transport ledger, Board of Trade and Offer Sheet.
+#[derive(QueryData)]
+pub struct CityDemand {
+    production: &'static Production,
+    orders: &'static CityOrders,
+    workforce: &'static Workforce,
+    phase: &'static CityPhase,
+    pub stock: &'static Stockpile,
+}
+
+impl CityDemandItem<'_, '_> {
+    /// Include current growth and reservations without writing the save cache.
+    pub(crate) fn unreserved_need(&self, resource: ResourceKind) -> i16 {
+        self.workforce
+            .unreserved_need(resource, self.orders, self.phase)
+    }
+
+    pub(crate) fn transport_requirement(&self, allocation: TransportAllocation) -> Option<i16> {
+        // Every contributing facility has a production order. Regional
+        // population, which depends on holdings, has no delivery row.
+        let building = |slot| self.production.production_orders[slot];
+        Some(match allocation {
+            TransportAllocation::CottonAndWool => building(CityFacilitySlot::TextileMill) * 2,
+            TransportAllocation::Timber => building(CityFacilitySlot::LumberMill) * 2,
+            TransportAllocation::Coal | TransportAllocation::Iron => {
+                building(CityFacilitySlot::SteelMill)
+            }
+            TransportAllocation::Oil => building(CityFacilitySlot::OilRefinery) * 2,
+            TransportAllocation::Fabric => building(CityFacilitySlot::ClothingFactory) * 2,
+            TransportAllocation::Lumber => building(CityFacilitySlot::FurnitureFactory) * 2,
+            TransportAllocation::Steel => building(CityFacilitySlot::Metalworks) * 2,
+            TransportAllocation::Fuel => building(CityFacilitySlot::PowerPlant) * 2,
+            TransportAllocation::Grain => self.unreserved_need(ResourceKind::Grain),
+            TransportAllocation::Fruit => self.unreserved_need(ResourceKind::Fruit),
+            TransportAllocation::FishAndLivestock => self.unreserved_need(ResourceKind::Livestock),
+            TransportAllocation::Horses
+            | TransportAllocation::Clothing
+            | TransportAllocation::Furniture
+            | TransportAllocation::Hardware
+            | TransportAllocation::Gems
+            | TransportAllocation::Gold => return None,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -280,31 +225,9 @@ mod tests {
         world.access(
             |market: Res<TradeMarket>,
              nations: Res<NationEntities>,
-             holdings: Query<&Holdings>,
-             mut capacities: Query<&mut NationCapacities>,
-             mut needs: Query<&mut TransportNeeds>,
-             pending_actions: Query<&PendingActions>,
-             city_orders: Query<&CityOrders>,
-             production: Query<&Production>,
-             stockpiles: Query<&Stockpile>,
-             workforces: Query<&Workforce>,
-             city_phases: Query<&CityPhase>| {
-                super::step_transport_allocation(
-                    nation,
-                    allocation,
-                    delta,
-                    &market,
-                    &nations,
-                    &holdings,
-                    &mut capacities,
-                    &mut needs,
-                    &pending_actions,
-                    &city_orders,
-                    &production,
-                    &stockpiles,
-                    &workforces,
-                    &city_phases,
-                )
+             mut powers: Query<(CityDemand, &mut NationCapacities, &mut TransportNeeds)>| {
+                let (city, capacities, needs) = powers.get_mut(nations.nation(nation).unwrap()).unwrap();
+                super::step_transport_allocation(allocation, delta, &market, &city, capacities, needs)
             },
         )
     }
@@ -314,33 +237,10 @@ mod tests {
         allocation: TransportAllocation,
         world: &mut World,
     ) -> TransportRowStatus {
-        world.access(
-            |nations: Res<NationEntities>,
-             holdings: Query<&Holdings>,
-             capacities: Query<&NationCapacities>,
-             needs: Query<&TransportNeeds>,
-             pending_actions: Query<&PendingActions>,
-             city_orders: Query<&CityOrders>,
-             production: Query<&Production>,
-             stockpiles: Query<&Stockpile>,
-             workforces: Query<&Workforce>,
-             city_phases: Query<&CityPhase>| {
-                super::transport_row_status(
-                    nation,
-                    allocation,
-                    &nations,
-                    &holdings,
-                    &capacities,
-                    &needs,
-                    &pending_actions,
-                    &city_orders,
-                    &production,
-                    &stockpiles,
-                    &workforces,
-                    &city_phases,
-                )
-            },
-        )
+        let entity = world.resource::<NationEntities>().nation(nation).unwrap();
+        let mut powers = world.query::<(CityDemand, &NationCapacities, &TransportNeeds)>();
+        let (city, capacities, needs) = powers.get(world, entity).unwrap();
+        super::transport_row_status(allocation, &city, capacities, needs)
     }
 
     #[test]

@@ -178,11 +178,47 @@ decisions interleaved and reuses the same systems and transport buffers.
    after the last slot because later cities never read another power's trade
    capacity.
 
+### Trade
+
+[`TSimMgr`](../../decomp/src/game/ui_screens/TSimMgr.cpp) posts the civilian
+phase and picks minor priorities before opening trade. A player may interrupt
+trade repeatedly while civilians are due. The
+[trade systems](../crates/imperialism-simulation/src/trade_phase/mod.rs)
+run preparation once and reuse one ordered schedule for live offers.
+
+1. [`TTradeMgr::StartTradePhase`](../../decomp/src/game/ui_widgets/TTradeMgr.cpp)
+   resets ledgers and credits foreign companies before ministers place bids.
+   Major bids, minor requests and partner choices each consume draws in
+   ascending slot order. Minors consult prices, so each request can enter
+   the tallies immediately. A partner can change an earlier supplier's
+   bid, so tally all majors **after** the last partner choice.
+2. Reprice the market and rank eligible seller and buyer pairs once. Retail
+   inserts before exact ties. Reverse seller and buyer enumeration order
+   before a stable sort to reproduce this. A boycott or war excludes a pair
+   but the seller's supply still counts toward market history.
+3. [`NextTradeDeal`](../../decomp/src/game/ui_widgets/TTradeMgr.cpp) visits
+   manufactured goods, then processed goods, then raw materials. Read unsold
+   stock and freight after the preceding settlement. Skip exhausted sellers.
+   The [foreign ministers](../../decomp/src/game/nation/TForeignMinisterPersonalities.cpp)
+   share Arms quotas across buyers. An ignored offer produces no record.
+   A buyer who left the market records zero at price zero. A player who
+   declines records zero at the offered price.
+4. [`TGreatPower::ReplyToTradeOffer`](../../decomp/src/game/nation/TGreatPower.cpp)
+   opens the Offer Sheet. The saved cursor already points past the displayed
+   deal. Move the ranking, cursor, company yields and split counters into
+   the continuation. On reply, resolve both saved slots to entities and
+   resume at settlement, including for the last offer in the book.
+5. [`SetDealResults`](../../decomp/src/game/ui_widgets/TTradeMgr.cpp) clears
+   a withdrawn bid even on rejection. For a sale, charge the buyer, credit
+   the seller, pay [company owners](../../decomp/src/game/nation/TMinor.cpp)
+   at the old standing, then update relations and record the seller before
+   the buyer. Clear outstanding offers and fold supply into historical maxima
+   only after the entire book is exhausted.
+
 ### Remaining work
 
 | Process | Design decision to verify against retail |
 | --- | --- |
-| Trade | Separate pricing and replies from settlement and accounting. Verify what a later offer observes and resume a pending player decision exactly once. |
 | Military missions | Query objectives and assignments through creation, review, orders and retirement. Preserve the case where an order ends a later mission. |
 | Turn execution | Make the schedule express dependencies between operations. Test each suspension and resumption against uninterrupted play. |
 | Cleanup | Remove `WorldAccess`, obsolete entry points and redundant lookup methods as the operations using them disappear. |

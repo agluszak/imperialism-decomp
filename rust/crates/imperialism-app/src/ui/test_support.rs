@@ -9,16 +9,16 @@ use bevy::input_focus::FocusedInput;
 use bevy::prelude::{App, Children, Entity, Or, Query, Res, Resource, With, World};
 use imperialism_formats::{LegacySaveV62, RetailAssets};
 use imperialism_model::{
-    BattleReports, CityOrders, CityPhase, CivilianUnitId, Credit, DiplomacyState, FleetRoster,
-    GameSnapshot, Holdings, MajorNationId, MapMgr, MilitaryUnitId, MissionObjective, MissionRoster,
-    NationCapacities, NationEntities, NationId, Ocean, OrderLimit, Owner, PendingActions,
-    PendingWorkState, Production, ProvinceOwner, RetailCrtRng, RetailLcg, ShipId, SimulationRng,
-    Stockpile, TaskForceId, TechnologyState, TileId, TradeCommodity, TradeLedger, TradeMarket,
-    TransportAllocation, TransportNeeds, Treasury, TurnContinuation, TurnState, Workforce,
+    BattleReports, CivilianUnitId, Credit, DiplomacyState, FleetRoster, GameSnapshot,
+    MajorNationId, MapMgr, MilitaryUnitId, MissionObjective, MissionRoster, NationCapacities,
+    NationEntities, NationId, Ocean, OrderLimit, Owner, PendingWorkState, ProvinceOwner,
+    RetailCrtRng, RetailLcg, ShipId, SimulationRng, TaskForceId, TechnologyState, TileId,
+    TradeCommodity, TradeLedger, TradeMarket, TransportAllocation, TransportNeeds, Treasury,
+    TurnContinuation, TurnState,
 };
 use imperialism_simulation::{
-    CityEconomyReadOnly, CityOrderId, PlayerTradeOrder, SimulationPlugin, TransportRowStatus,
-    TurnOptions, WorldAccess,
+    CityDemand, CityEconomyReadOnly, CityOrderId, PlayerTradeOrder, SimulationPlugin,
+    TransportRowStatus, TurnOptions, WorldAccess,
 };
 use std::sync::LazyLock;
 
@@ -384,11 +384,8 @@ pub fn player_trade_order(
     commodity: TradeCommodity,
     world: &mut World,
 ) -> PlayerTradeOrder {
-    world.access(
-        |nations: Res<NationEntities>, ledgers: Query<&TradeLedger>| {
-            imperialism_simulation::player_trade_order(nation, commodity, &nations, &ledgers)
-        },
-    )
+    use imperialism_simulation::NationAccess;
+    imperialism_simulation::player_trade_order(commodity, world.nation::<TradeLedger>(nation))
 }
 
 /// How much the city makes or trains.
@@ -406,33 +403,10 @@ pub fn transport_row_status(
     allocation: TransportAllocation,
     world: &mut World,
 ) -> TransportRowStatus {
-    world.access(
-        |nations: Res<NationEntities>,
-         holdings: Query<&Holdings>,
-         capacities: Query<&NationCapacities>,
-         needs: Query<&TransportNeeds>,
-         pending_actions: Query<&PendingActions>,
-         city_orders: Query<&CityOrders>,
-         production: Query<&Production>,
-         stockpiles: Query<&Stockpile>,
-         workforces: Query<&Workforce>,
-         city_phases: Query<&CityPhase>| {
-            imperialism_simulation::transport_row_status(
-                nation,
-                allocation,
-                &nations,
-                &holdings,
-                &capacities,
-                &needs,
-                &pending_actions,
-                &city_orders,
-                &production,
-                &stockpiles,
-                &workforces,
-                &city_phases,
-            )
-        },
-    )
+    let entity = world.resource::<NationEntities>().nation(nation).unwrap();
+    let mut powers = world.query::<(CityDemand, &NationCapacities, &TransportNeeds)>();
+    let (city, capacities, needs) = powers.get(world, entity).unwrap();
+    imperialism_simulation::transport_row_status(allocation, &city, capacities, needs)
 }
 
 pub fn can_afford_developer_tile_purchase(

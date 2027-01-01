@@ -155,18 +155,7 @@ fn render_advice(
         Query<&CountryStatus>,
         Query<&TradePolicies>,
     ),
-    (holdings, needs, ledgers): (
-        Query<&Holdings>,
-        Query<&TransportNeeds>,
-        Query<&TradeLedger>,
-    ),
-    (pending_actions, city_orders): (Query<&PendingActions>, Query<&CityOrders>),
-    (production, stockpiles, workforces, city_phases): (
-        Query<&Production>,
-        Query<&Stockpile>,
-        Query<&Workforce>,
-        Query<&CityPhase>,
-    ),
+    buyers: Query<(CityDemand, &TransportNeeds, &TradeLedger)>,
     continuation: Res<TurnContinuation>,
     briefings: Res<Briefings>,
     assets: Res<crate::RetailAssetsResource>,
@@ -186,20 +175,13 @@ fn render_advice(
             .map(|name| name.0.as_str())
             .unwrap_or_default()
     };
-    let advice = trade_advice(
+    let (city, needs, ledger) = nations.read(offer.buyer, &buyers);
+    let advice = city.trade_advice(
         offer,
         &diplomacy,
-        &nations,
-        &statuses,
-        &holdings,
-        &needs,
-        &ledgers,
-        &pending_actions,
-        &city_orders,
-        &production,
-        &stockpiles,
-        &workforces,
-        &city_phases,
+        nations.get(offer.seller, &statuses).copied(),
+        needs,
+        ledger,
     );
     let partner = MajorNationId::from_nation(offer.seller)
         .is_none()
@@ -431,7 +413,18 @@ mod tests {
         });
         parts.nations = NationRecords::new(majors, IndexMap::new());
         let state = &mut parts.with_loaded_stacks().start();
-        assert!(matches!(begin_trade_phase(state), TradeProgress::Offer(_)));
+        state.resource_mut::<TurnState>().phase = PhaseCode::TRADE;
+        assert_eq!(
+            advance_turn(
+                TurnOptions {
+                    alerts: false,
+                    tactical_battles: false,
+                    music: false
+                },
+                state
+            ),
+            TurnStop::TradeOffer
+        );
         let state = GameSnapshot::capture(state);
         let mut app = crate::ui::test_support::retail_app(AppState::OfferSheet)?;
         crate::ui::insert_game_session_world(app.world_mut(), state.clone());
