@@ -1,4 +1,3 @@
-use crate::*;
 use bevy_ecs::prelude::Query;
 use bevy_ecs::query::QueryData;
 use imperialism_model::*;
@@ -56,85 +55,14 @@ pub fn trade_row_status(
     }
 }
 
-pub fn open_trade_board(
-    nation: MajorNationId,
-    nations: &NationEntities,
-    eligible: &Query<&DiplomacyEligible>,
-    capacities: &mut Query<&mut NationCapacities>,
-    ledgers: &mut Query<&mut TradeLedger>,
-    aid: &mut Query<&mut AidAllocation>,
-    stockpiles: &Query<&Stockpile>,
-    output_counts: &Query<&OutputCounts>,
-) {
-    refresh_merchant_capacity(nation, nations, capacities, output_counts);
-    recall_player_trade_orders(
-        nation,
-        nations,
-        eligible,
-        &capacities.as_readonly(),
-        ledgers,
-        aid,
-        stockpiles,
-    );
-}
-
-pub fn trade_capacity(
-    nation: MajorNationId,
-    nations: &NationEntities,
-    capacities: &Query<&NationCapacities>,
-) -> i16 {
-    nations.read(nation, capacities).trade_offer
-}
-
+/// Only live bids occupy one of the four slots. Recalled bids count even
+/// when the unfilled-offer counter wraps.
 pub fn can_add_trade_bid(capacities: &NationCapacities, ledger: &TradeLedger) -> bool {
-    capacities.trade_offer > 0 && has_free_trade_bid(ledger)
-}
-
-/// The board requires merchants for new orders. It still permits
-/// cancellation of a remembered bid after the last ship is lost.
-pub fn edit_trade_order(
-    nation: MajorNationId,
-    commodity: TradeCommodity,
-    edit: TradeOrderEdit,
-    technology: &TechnologyState,
-    nations: &NationEntities,
-    eligible: &Query<&DiplomacyEligible>,
-    capacities: &Query<&NationCapacities>,
-    ledgers: &mut Query<&mut TradeLedger>,
-    stockpiles: &Query<&Stockpile>,
-) -> Result<(), OrderRefused> {
-    use PlayerTradeOrder::{Buy, None, Sell};
-    use TradeOrderEdit::*;
-    if !trade_commodity_unlocked(commodity, technology) {
-        return Err(OrderRefused);
-    }
-    let order = match (
-        edit,
-        player_trade_order(commodity, nations.read(nation, ledgers)),
-    ) {
-        (ToggleBid, Buy) | (ToggleOffer, Sell(_)) => None,
-        (ToggleBid, _) if trade_capacity(nation, nations, capacities) > 0 => Buy,
-        (ToggleOffer, _) => Sell(maximum_trade_offer(
-            nation, commodity, nations, capacities, stockpiles,
-        )),
-        (SetOfferQuantity(0), Sell(_)) => None,
-        (SetOfferQuantity(quantity), Sell(_)) if quantity > 0 => Sell(quantity),
-        (StepOffer(delta), Sell(_)) => {
-            return step_player_trade_offer(
-                nation, commodity, delta, technology, nations, eligible, capacities, ledgers,
-                stockpiles,
-            );
-        }
-        _ => return Err(OrderRefused),
-    };
-    set_player_trade_order(
-        nation, commodity, order, technology, nations, eligible, capacities, ledgers, stockpiles,
-    )
-}
-
-/// Recalculates the world's seventeen market commodity prices in retail order.
-pub fn recalculate_trade_prices(market: &mut TradeMarket) {
-    market.recalculate_prices();
+    capacities.trade_offer > 0
+        && all_trade_commodities()
+            .filter(|&row| ledger.item_potentials[row.resource()] < 0)
+            .count()
+            < 4
 }
 
 pub fn player_trade_order(commodity: TradeCommodity, ledger: &TradeLedger) -> PlayerTradeOrder {
@@ -144,112 +72,6 @@ pub fn player_trade_order(commodity: TradeCommodity, ledger: &TradeLedger) -> Pl
 pub fn trade_commodity_unlocked(commodity: TradeCommodity, technology: &TechnologyState) -> bool {
     !matches!(commodity, TradeCommodity::Oil | TradeCommodity::Fuel)
         || technology.advanced_production_unlocked()
-}
-
-/// The board counts current bids, independently of the trade phase's
-/// saved unfilled-offer counter. A recalled bid still occupies a slot.
-fn has_free_trade_bid(ledger: &TradeLedger) -> bool {
-    all_trade_commodities()
-        .filter(|&row| player_trade_order(row, ledger) == PlayerTradeOrder::Buy)
-        .count()
-        < 4
-}
-
-pub fn maximum_trade_offer(
-    nation: MajorNationId,
-    commodity: TradeCommodity,
-    nations: &NationEntities,
-    capacities: &Query<&NationCapacities>,
-    stockpiles: &Query<&Stockpile>,
-) -> i16 {
-    nations.read(nation, stockpiles)[commodity.resource()]
-        .min(nations.read(nation, capacities).trade_offer)
-}
-
-/// Returns whether the ledger changed. A rejected or repeated order is a no-op.
-pub fn set_player_trade_order(
-    nation: MajorNationId,
-    commodity: TradeCommodity,
-    order: PlayerTradeOrder,
-    technology: &TechnologyState,
-    nations: &NationEntities,
-    eligible: &Query<&DiplomacyEligible>,
-    capacities: &Query<&NationCapacities>,
-    ledgers: &mut Query<&mut TradeLedger>,
-    stockpiles: &Query<&Stockpile>,
-) -> Result<(), OrderRefused> {
-    assert!(
-        nations.read(nation, eligible).0,
-        "player trade order requires a diplomacy-eligible major nation"
-    );
-    if order != PlayerTradeOrder::None && !trade_commodity_unlocked(commodity, technology) {
-        return Err(OrderRefused);
-    }
-    let value = match order {
-        PlayerTradeOrder::None => 0,
-        PlayerTradeOrder::Buy => {
-            let ledger = nations.read(nation, ledgers);
-            if player_trade_order(commodity, ledger) != PlayerTradeOrder::Buy
-                && !has_free_trade_bid(ledger)
-            {
-                return Err(OrderRefused);
-            }
-            -1
-        }
-        PlayerTradeOrder::Sell(requested) => {
-            let maximum = maximum_trade_offer(nation, commodity, nations, capacities, stockpiles);
-            if maximum <= 0 {
-                return Err(OrderRefused);
-            }
-            requested.clamp(1, maximum)
-        }
-    };
-    let resource = commodity.resource();
-
-    let old = nations.read(nation, ledgers).item_potentials[resource];
-    nations.write(nation, ledgers).set_item_potential(
-        resource,
-        value,
-        nations.read(nation, capacities),
-    );
-    if nations.read(nation, ledgers).item_potentials[resource] == old {
-        return Err(OrderRefused);
-    }
-    Ok(())
-}
-
-/// A recalled sale can exceed capacity. Decrease it one unit at a time
-/// without re-clamping it to the current maximum.
-pub fn step_player_trade_offer(
-    nation: MajorNationId,
-    commodity: TradeCommodity,
-    delta: i16,
-    technology: &TechnologyState,
-    nations: &NationEntities,
-    eligible: &Query<&DiplomacyEligible>,
-    capacities: &Query<&NationCapacities>,
-    ledgers: &mut Query<&mut TradeLedger>,
-    stockpiles: &Query<&Stockpile>,
-) -> Result<(), OrderRefused> {
-    assert!(matches!(delta, -1 | 1), "trade offer step must be -1 or 1");
-    assert!(
-        nations.read(nation, eligible).0,
-        "player trade order requires a diplomacy-eligible major nation"
-    );
-    let PlayerTradeOrder::Sell(quantity) =
-        player_trade_order(commodity, nations.read(nation, ledgers))
-    else {
-        return Err(OrderRefused);
-    };
-    if !trade_commodity_unlocked(commodity, technology)
-        || (delta < 0 && quantity == 1)
-        || (delta > 0
-            && quantity >= maximum_trade_offer(nation, commodity, nations, capacities, stockpiles))
-    {
-        return Err(OrderRefused);
-    }
-    nations.write(nation, ledgers).item_potentials[commodity.resource()] += delta;
-    Ok(())
 }
 
 /// A single side of a market transaction. The merchant charge for delivery
@@ -280,53 +102,7 @@ impl TradeAccountsItem<'_, '_> {
     }
 }
 
-pub fn remember_trade_bids(
-    nation: MajorNationId,
-    nations: &NationEntities,
-    ledgers: &mut Query<&mut TradeLedger>,
-) {
-    nations.write(nation, ledgers).remember_trade_bids();
-}
-
-pub fn commit_purchased_items(
-    nation: MajorNationId,
-    nations: &NationEntities,
-    ledgers: &mut Query<&mut TradeLedger>,
-    stockpiles: &mut Query<&mut Stockpile>,
-) {
-    nations
-        .write(nation, ledgers)
-        .settle_purchased_items(&mut nations.write(nation, stockpiles));
-}
-
-/// Spends three lumber and one fabric to add one merchant-capacity unit.
-///
-pub fn increase_merchant_marine(
-    nation: MajorNationId,
-    nations: &NationEntities,
-    capacities: &mut Query<&mut NationCapacities>,
-    stockpiles: &mut Query<&mut Stockpile>,
-) -> bool {
-    nations
-        .write(nation, stockpiles)
-        .increase_merchant_marine(&mut nations.write(nation, capacities))
-}
-
-/// Replaces a major nation's merchant capacity with its city's current
-/// industry allocation score.
-pub fn refresh_merchant_capacity(
-    nation: MajorNationId,
-    nations: &NationEntities,
-    capacities: &mut Query<&mut NationCapacities>,
-    output_counts: &Query<&OutputCounts>,
-) {
-    set_merchant_capacity(
-        &mut nations.write(nation, capacities),
-        nations.read(nation, output_counts),
-    );
-}
-
-pub(crate) fn set_merchant_capacity(capacities: &mut NationCapacities, counts: &OutputCounts) {
+pub fn set_merchant_capacity(capacities: &mut NationCapacities, counts: &OutputCounts) {
     let capacity = counts.merchant_capacity();
     capacities.trade_offer = capacity;
     capacities.available_merchant = capacity;
@@ -343,36 +119,6 @@ pub fn recall_trade_bids(ledger: &mut TradeLedger, aid: &mut AidAllocation, stoc
         ledger.item_potentials[resource] = bid.min(stock[resource]);
     }
     aid.aid_allocation_by_minor_nation = Default::default();
-}
-
-/// Restores the player's Board of Trade ledger and applies its no-merchant branch.
-pub fn recall_player_trade_orders(
-    nation: MajorNationId,
-    nations: &NationEntities,
-    eligible: &Query<&DiplomacyEligible>,
-    capacities: &Query<&NationCapacities>,
-    ledgers: &mut Query<&mut TradeLedger>,
-    aid: &mut Query<&mut AidAllocation>,
-    stockpiles: &Query<&Stockpile>,
-) {
-    assert!(
-        nations.read(nation, eligible).0,
-        "player trade orders require a diplomacy-eligible major nation"
-    );
-    recall_trade_bids(
-        &mut nations.write(nation, ledgers),
-        &mut nations.write(nation, aid),
-        nations.read(nation, stockpiles),
-    );
-
-    if nations.read(nation, capacities).trade_offer == 0 {
-        for commodity in all_trade_commodities() {
-            let resource = commodity.resource();
-            if nations.read(nation, ledgers).item_potentials[resource] > 0 {
-                nations.write(nation, ledgers).item_potentials[resource] = 0;
-            }
-        }
-    }
 }
 
 /// Both precious metals and sales of raw goods include concessions in
@@ -521,71 +267,10 @@ const fn is_special_nation_interaction_resource(resource: ResourceKind) -> bool 
 mod tests {
     use super::*;
     use crate::test_support::game_state;
+    use crate::{
+        CloseTradeBoard, EditTradeOrder, NationAccess, OpenTradeBoard, StartGame, WorldAccess,
+    };
     use bevy_ecs::prelude::{Res, World};
-
-    fn can_add_trade_bid(nation: MajorNationId, world: &mut World) -> bool {
-        super::can_add_trade_bid(
-            world.nation::<NationCapacities>(nation),
-            world.nation::<TradeLedger>(nation),
-        )
-    }
-
-    fn edit_trade_order(
-        nation: MajorNationId,
-        commodity: TradeCommodity,
-        edit: TradeOrderEdit,
-        world: &mut World,
-    ) -> Result<(), OrderRefused> {
-        world.access(
-            |technology: Res<TechnologyState>,
-             nations: Res<NationEntities>,
-             eligible: Query<&DiplomacyEligible>,
-             capacities: Query<&NationCapacities>,
-             mut ledgers: Query<&mut TradeLedger>,
-             stockpiles: Query<&Stockpile>| {
-                super::edit_trade_order(
-                    nation,
-                    commodity,
-                    edit,
-                    &technology,
-                    &nations,
-                    &eligible,
-                    &capacities,
-                    &mut ledgers,
-                    &stockpiles,
-                )
-            },
-        )
-    }
-
-    fn player_trade_order(
-        nation: MajorNationId,
-        commodity: TradeCommodity,
-        world: &mut World,
-    ) -> PlayerTradeOrder {
-        super::player_trade_order(commodity, world.nation::<TradeLedger>(nation))
-    }
-
-    fn recall_player_trade_orders(nation: MajorNationId, world: &mut World) {
-        world.access(
-            |nations: Res<NationEntities>,
-             eligible: Query<&DiplomacyEligible>,
-             capacities: Query<&NationCapacities>,
-             mut ledgers: Query<&mut TradeLedger>,
-             mut aid: Query<&mut AidAllocation>,
-             stockpiles: Query<&Stockpile>| {
-                super::recall_player_trade_orders(
-                    nation,
-                    &nations,
-                    &eligible,
-                    &capacities,
-                    &mut ledgers,
-                    &mut aid,
-                    &stockpiles,
-                )
-            },
-        )
-    }
 
     fn set_diplomacy_grant(
         nation: MajorNationId,
@@ -611,261 +296,161 @@ mod tests {
         )
     }
 
-    fn set_player_trade_order(
-        nation: MajorNationId,
-        commodity: TradeCommodity,
-        order: PlayerTradeOrder,
-        world: &mut World,
-    ) -> Result<(), OrderRefused> {
-        world.access(
-            |technology: Res<TechnologyState>,
-             nations: Res<NationEntities>,
-             eligible: Query<&DiplomacyEligible>,
-             capacities: Query<&NationCapacities>,
-             mut ledgers: Query<&mut TradeLedger>,
-             stockpiles: Query<&Stockpile>| {
-                super::set_player_trade_order(
-                    nation,
-                    commodity,
-                    order,
-                    &technology,
-                    &nations,
-                    &eligible,
-                    &capacities,
-                    &mut ledgers,
-                    &stockpiles,
-                )
-            },
-        )
-    }
-
-    fn step_player_trade_offer(
-        nation: MajorNationId,
-        commodity: TradeCommodity,
-        delta: i16,
-        world: &mut World,
-    ) -> Result<(), OrderRefused> {
-        world.access(
-            |technology: Res<TechnologyState>,
-             nations: Res<NationEntities>,
-             eligible: Query<&DiplomacyEligible>,
-             capacities: Query<&NationCapacities>,
-             mut ledgers: Query<&mut TradeLedger>,
-             stockpiles: Query<&Stockpile>| {
-                super::step_player_trade_offer(
-                    nation,
-                    commodity,
-                    delta,
-                    &technology,
-                    &nations,
-                    &eligible,
-                    &capacities,
-                    &mut ledgers,
-                    &stockpiles,
-                )
-            },
-        )
-    }
-
     #[test]
     fn board_edits_resolve_against_current_orders_and_capacity() {
         use TradeOrderEdit::*;
         let mut game = game_state();
-        let nation = MajorNationId::new(6);
+        let nation = game.turn.active_major_nation();
         let row = TradeCommodity::Timber;
         let major = game.nations.major_mut(nation);
         major.city.stockpile[ResourceKind::Timber] = 8;
         major.economy.capacities.trade_offer = 4;
-        let world = &mut game.start();
-        assert!(edit_trade_order(nation, row, ToggleOffer, world).is_ok());
-        assert_eq!(
-            player_trade_order(nation, row, world),
-            PlayerTradeOrder::Sell(4)
-        );
-        assert!(edit_trade_order(nation, row, StepOffer(-1), world).is_ok());
-        assert!(edit_trade_order(nation, row, SetOfferQuantity(0), world).is_ok());
-        assert!(edit_trade_order(nation, row, ToggleBid, world).is_ok());
-        let before = GameSnapshot::capture(world);
-        for edit in [SetOfferQuantity(2), SetOfferQuantity(0), StepOffer(-1)] {
-            assert!(edit_trade_order(nation, row, edit, world).is_err());
+        let mut world = game.start();
+        let edit = |edit| EditTradeOrder {
+            commodity: row,
+            edit,
+        };
+        let order = |world: &World| player_trade_order(row, world.nation::<TradeLedger>(nation));
+        world.trigger(edit(ToggleOffer));
+        assert_eq!(order(&world), PlayerTradeOrder::Sell(4));
+        world.trigger(edit(StepOffer(-1)));
+        assert_eq!(order(&world), PlayerTradeOrder::Sell(3));
+        world.trigger(edit(SetOfferQuantity(0)));
+        assert_eq!(order(&world), PlayerTradeOrder::None);
+        world.trigger(edit(ToggleBid));
+        assert_eq!(order(&world), PlayerTradeOrder::Buy);
+        let before = GameSnapshot::capture(&world);
+        for stale in [SetOfferQuantity(2), SetOfferQuantity(0), StepOffer(-1)] {
+            world.trigger(edit(stale));
         }
-        assert_eq!(GameSnapshot::capture(world), before);
+        assert_eq!(GameSnapshot::capture(&world), before);
         world.nation_mut::<NationCapacities>(nation).trade_offer = 0;
-        assert!(edit_trade_order(nation, row, ToggleBid, world).is_ok());
-        assert!(edit_trade_order(nation, row, ToggleBid, world).is_err());
-        assert!(edit_trade_order(nation, row, ToggleOffer, world).is_err());
-        assert_eq!(
-            player_trade_order(nation, row, world),
-            PlayerTradeOrder::None
-        );
+        world.trigger(edit(ToggleBid));
+        assert_eq!(order(&world), PlayerTradeOrder::None);
+        world.trigger(edit(ToggleBid));
+        world.trigger(edit(ToggleOffer));
+        assert_eq!(order(&world), PlayerTradeOrder::None);
     }
 
     #[test]
     fn recalled_sales_can_step_down_above_capacity_without_being_clamped() {
-        let nation = MajorNationId::new(6);
+        use TradeOrderEdit::*;
         let mut game = game_state();
-        let fabric = TradeCommodity::Fabric;
+        let nation = game.turn.active_major_nation();
         let major = game.nations.major_mut(nation);
         major.economy.capacities.trade_offer = 4;
         major.city.stockpile[ResourceKind::Fabric] = 3;
-        let world = &mut game.start();
-        assert!(set_player_trade_order(nation, fabric, PlayerTradeOrder::Sell(9), world).is_ok());
-        assert_eq!(
-            player_trade_order(nation, fabric, world),
-            PlayerTradeOrder::Sell(3)
-        );
-        assert!(set_player_trade_order(nation, fabric, PlayerTradeOrder::Sell(4), world).is_err());
-        assert!(set_player_trade_order(nation, fabric, PlayerTradeOrder::Sell(0), world).is_ok());
-        assert_eq!(
-            player_trade_order(nation, fabric, world),
-            PlayerTradeOrder::Sell(1)
-        );
-        assert!(step_player_trade_offer(nation, fabric, -1, world).is_err());
+        let mut world = game.start();
+        let edit = |edit| EditTradeOrder {
+            commodity: TradeCommodity::Fabric,
+            edit,
+        };
+        let sale = |world: &World| {
+            world.nation::<TradeLedger>(nation).item_potentials[ResourceKind::Fabric]
+        };
+        world.trigger(edit(ToggleOffer));
+        world.trigger(edit(SetOfferQuantity(9)));
+        assert_eq!(sale(&world), 3);
+        world.trigger(edit(SetOfferQuantity(1)));
+        world.trigger(edit(StepOffer(-1)));
+        assert_eq!(sale(&world), 1);
 
         world.nation_mut::<Stockpile>(nation)[ResourceKind::Fabric] = 10;
         world
             .nation_mut::<TradeLedger>(nation)
             .remembered_trade_offers_by_resource[ResourceKind::Fabric] = 10;
-        recall_player_trade_orders(nation, world);
-        assert!(step_player_trade_offer(nation, fabric, -1, world).is_ok());
-        assert!(step_player_trade_offer(nation, fabric, 1, world).is_err());
-        assert_eq!(
-            player_trade_order(nation, fabric, world),
-            PlayerTradeOrder::Sell(9)
-        );
+        world
+            .nation_mut::<OutputCounts>(nation)
+            .ship_order_count_by_type[ShipType::Trader] = 1;
+        world.trigger(OpenTradeBoard);
+        assert_eq!(sale(&world), 10);
+        world.trigger(edit(StepOffer(-1)));
+        world.trigger(edit(StepOffer(1)));
+        assert_eq!(sale(&world), 9);
 
-        world.nation_mut::<NationCapacities>(nation).trade_offer = 0;
-        recall_player_trade_orders(nation, world);
-        assert_eq!(
-            player_trade_order(nation, fabric, world),
-            PlayerTradeOrder::None
-        );
-        assert!(set_player_trade_order(nation, fabric, PlayerTradeOrder::Sell(1), world).is_err());
+        *world.nation_mut::<OutputCounts>(nation) = OutputCounts::default();
+        world.trigger(OpenTradeBoard);
+        world.trigger(edit(ToggleOffer));
+        assert_eq!(sale(&world), 0);
     }
 
     #[test]
     fn only_current_bids_count_toward_the_four_bid_limit() {
-        let nation = MajorNationId::new(6);
-        let game = game_state();
-        // Capacity gates idle controls, but a bid can exist without merchant ships.
-        let world = &mut game.start();
-        assert!(
-            set_player_trade_order(nation, TradeCommodity::Cotton, PlayerTradeOrder::Buy, world)
-                .is_ok()
-        );
-        world.access(
-            |nations: Res<NationEntities>, mut ledgers: Query<&mut TradeLedger>| {
-                remember_trade_bids(nation, &nations, &mut ledgers)
-            },
-        );
-
-        world.nation_mut::<NationCapacities>(nation).trade_offer = 4;
+        use TradeCommodity::*;
+        let mut game = game_state();
+        let nation = game.turn.active_major_nation();
+        let power = game.nations.major_mut(nation);
+        power.economy.ledger.item_potentials[ResourceKind::Cotton] = -1;
+        power.economy.ledger.unfilled_trade_offer_count = i16::MAX;
+        power.city.output_counts.ship_order_count_by_type[ShipType::Trader] = 1;
+        let mut world = game.start();
+        world.trigger(CloseTradeBoard);
         world
             .nation_mut::<TradeLedger>(nation)
-            .unfilled_trade_offer_count = i16::MAX;
-        recall_player_trade_orders(nation, world);
-        assert_eq!(
-            world
-                .nation::<TradeLedger>(nation)
-                .unfilled_trade_offer_count,
-            i16::MIN
-        );
-        for commodity in [
-            TradeCommodity::Wool,
-            TradeCommodity::Timber,
-            TradeCommodity::Coal,
-        ] {
-            assert!(has_free_trade_bid(world.nation::<TradeLedger>(nation)));
-            assert!(
-                set_player_trade_order(nation, commodity, PlayerTradeOrder::Buy, world).is_ok()
-            );
+            .clear_trade_offer(ResourceKind::Cotton);
+        world.trigger(OpenTradeBoard);
+        let ledger = world.nation::<TradeLedger>(nation);
+        assert_eq!(ledger.unfilled_trade_offer_count, i16::MIN);
+        assert_eq!(player_trade_order(Cotton, ledger), PlayerTradeOrder::Buy);
+
+        let toggle = |commodity| EditTradeOrder {
+            commodity,
+            edit: TradeOrderEdit::ToggleBid,
+        };
+        let available = |world: &World| {
+            can_add_trade_bid(
+                world.nation::<NationCapacities>(nation),
+                world.nation::<TradeLedger>(nation),
+            )
+        };
+        for commodity in [Wool, Timber, Coal] {
+            assert!(available(&world));
+            world.trigger(toggle(commodity));
         }
-        assert!(!can_add_trade_bid(nation, world));
-        let before = GameSnapshot::capture(world);
-        assert!(
-            edit_trade_order(
-                nation,
-                TradeCommodity::Iron,
-                TradeOrderEdit::ToggleBid,
-                world
-            )
-            .is_err()
-        );
-        assert!(
-            set_player_trade_order(nation, TradeCommodity::Iron, PlayerTradeOrder::Buy, world)
-                .is_err()
-        );
-        assert!(
-            set_player_trade_order(nation, TradeCommodity::Cotton, PlayerTradeOrder::Buy, world)
-                .is_err()
-        );
-        assert_eq!(before, GameSnapshot::capture(world));
-        assert!(
-            set_player_trade_order(
-                nation,
-                TradeCommodity::Cotton,
-                PlayerTradeOrder::None,
-                world
-            )
-            .is_ok()
-        );
-        assert!(can_add_trade_bid(nation, world));
-        assert!(
-            edit_trade_order(
-                nation,
-                TradeCommodity::Iron,
-                TradeOrderEdit::ToggleBid,
-                world
-            )
-            .is_ok()
-        );
+        assert!(!available(&world));
+        let before = GameSnapshot::capture(&world);
+        world.trigger(toggle(Iron));
+        assert_eq!(before, GameSnapshot::capture(&world));
+        world.trigger(toggle(Cotton));
+        assert!(available(&world));
+        world.trigger(toggle(Iron));
         assert_eq!(
-            player_trade_order(nation, TradeCommodity::Iron, world),
+            player_trade_order(Iron, world.nation::<TradeLedger>(nation)),
             PlayerTradeOrder::Buy
         );
     }
 
     #[test]
     fn player_trade_orders_reject_locked_advanced_production_rows() {
-        let nation = MajorNationId::new(6);
         let mut game = game_state();
+        let nation = game.turn.active_major_nation();
         game.nations.major_mut(nation).city.stockpile[ResourceKind::Fuel] = 4;
         game.nations.majors[&nation].economy.capacities.trade_offer = 4;
         let before = game.clone();
-        let world = &mut game.start();
-        assert!(
-            set_player_trade_order(nation, TradeCommodity::Oil, PlayerTradeOrder::Buy, world)
-                .is_err()
-        );
-        assert!(
-            set_player_trade_order(
-                nation,
-                TradeCommodity::Fuel,
-                PlayerTradeOrder::Sell(4),
-                world
-            )
-            .is_err()
-        );
-        assert_eq!(GameSnapshot::capture(world), before);
-
+        let mut world = game.start();
+        let oil = EditTradeOrder {
+            commodity: TradeCommodity::Oil,
+            edit: TradeOrderEdit::ToggleBid,
+        };
+        let fuel = EditTradeOrder {
+            commodity: TradeCommodity::Fuel,
+            edit: TradeOrderEdit::ToggleOffer,
+        };
+        world.trigger(oil);
+        world.trigger(fuel);
+        assert_eq!(GameSnapshot::capture(&world), before);
         world
             .resource_mut::<TechnologyState>()
             .global_unlocks_by_technology[Technology::OilDrilling] = true;
-        assert!(
-            set_player_trade_order(nation, TradeCommodity::Oil, PlayerTradeOrder::Buy, world)
-                .is_ok()
-        );
-        assert!(
-            set_player_trade_order(
-                nation,
-                TradeCommodity::Fuel,
-                PlayerTradeOrder::Sell(4),
-                world
-            )
-            .is_ok()
+        world.trigger(oil);
+        world.trigger(fuel);
+        let ledger = world.nation::<TradeLedger>(nation);
+        assert_eq!(
+            player_trade_order(TradeCommodity::Oil, ledger),
+            PlayerTradeOrder::Buy
         );
         assert_eq!(
-            player_trade_order(nation, TradeCommodity::Fuel, world),
+            player_trade_order(TradeCommodity::Fuel, ledger),
             PlayerTradeOrder::Sell(4)
         );
     }

@@ -66,11 +66,13 @@ native!(
 );
 
 native!(merchant_marine, |world, case: NationCase| {
-    world.access(
-        |nations: Res<NationEntities>,
-         mut capacities: Query<&mut NationCapacities>,
-         mut stockpiles: Query<&mut Stockpile>| {
-            increase_merchant_marine(case.nation, &nations, &mut capacities, &mut stockpiles)
-        },
-    )
+    let entity = world
+        .resource::<NationEntities>()
+        .nation(case.nation)
+        .unwrap();
+    let (mut stock, mut capacities) = world
+        .query::<(&mut Stockpile, &mut NationCapacities)>()
+        .get_mut(world, entity)
+        .unwrap();
+    stock.increase_merchant_marine(&mut capacities)
 });

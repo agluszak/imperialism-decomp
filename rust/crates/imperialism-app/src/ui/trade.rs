@@ -401,44 +401,6 @@ mod tests {
     use crate::ui::widgets::step_arrow::Step;
     use bevy::ui_widgets::Activate;
 
-    fn refresh_merchant_capacity(nation: MajorNationId, world: &mut World) {
-        world.access(
-            |nations: Res<NationEntities>,
-             mut capacities: Query<&mut NationCapacities>,
-             output_counts: Query<&OutputCounts>| {
-                super::refresh_merchant_capacity(nation, &nations, &mut capacities, &output_counts)
-            },
-        )
-    }
-
-    fn set_player_trade_order(
-        nation: MajorNationId,
-        commodity: TradeCommodity,
-        order: PlayerTradeOrder,
-        world: &mut World,
-    ) -> Result<(), OrderRefused> {
-        world.access(
-            |technology: Res<TechnologyState>,
-             nations: Res<NationEntities>,
-             eligible: Query<&DiplomacyEligible>,
-             capacities: Query<&NationCapacities>,
-             mut ledgers: Query<&mut TradeLedger>,
-             stockpiles: Query<&Stockpile>| {
-                super::set_player_trade_order(
-                    nation,
-                    commodity,
-                    order,
-                    &technology,
-                    &nations,
-                    &eligible,
-                    &capacities,
-                    &mut ledgers,
-                    &stockpiles,
-                )
-            },
-        )
-    }
-
     #[test]
     fn bid_card_rejects_activation_while_hidden_or_leaving_trade() {
         let mut app = App::new();
@@ -452,8 +414,10 @@ mod tests {
         let nation = world.resource::<TurnState>().active_major_nation();
         // Exercise an unlocked commodity so a core technology check cannot mask an input bug.
         let commodity = TradeCommodity::Timber;
-        refresh_merchant_capacity(nation, world);
-        let _ = set_player_trade_order(nation, commodity, PlayerTradeOrder::None, world);
+        world.trigger(OpenTradeBoard);
+        world
+            .nation_mut::<TradeLedger>(nation)
+            .clear_trade_offer(commodity.resource());
 
         let row = world.spawn(Visibility::Hidden).id();
         let group = world.spawn((Visibility::Inherited, ChildOf(row))).id();
@@ -515,7 +479,6 @@ mod tests {
         let game = beginning_of_game();
         let nation = MajorNationId::from_nation(game.turn.active_nation).unwrap();
         crate::ui::insert_game_session_world(app.world_mut(), game);
-        refresh_merchant_capacity(nation, app.world_mut());
         app.add_plugins((GameShellPlugin, TradePlugin));
         let window = app
             .world_mut()
@@ -554,7 +517,9 @@ mod tests {
                     expected,
                     "key: {by_key}, bid first: {bid_first}"
                 );
-                let _ = set_player_trade_order(nation, commodity, PlayerTradeOrder::None, world);
+                world
+                    .nation_mut::<TradeLedger>(nation)
+                    .clear_trade_offer(commodity.resource());
             }
         }
         Ok(())

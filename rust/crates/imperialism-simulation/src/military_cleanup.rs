@@ -9,7 +9,8 @@ use crate::military::{
     cross_nation_support_score, navy_arms, province_mission_importance, stationed_unit_scores,
 };
 use crate::military_phase::{
-    militia_kind, nation_is_eligible_for_optional_phase, recompute_tile_strategic_score_heatmap,
+    ai_military_powers, eligible_great_power, militia_kind, nation_is_eligible_for_optional_phase,
+    recompute_tile_strategic_score_heatmap,
 };
 use crate::missions::{ReviewedMissions, remove_mission};
 use crate::navy_orders::assessment::reassess_navy_mission;
@@ -22,9 +23,10 @@ use crate::navy_orders::{
 };
 use crate::technology::upgrade_type;
 use crate::territory::do_nation_territories_share_region_class;
-use crate::trade::commit_purchased_items;
 use crate::*;
 use bevy_ecs::prelude::*;
+use bevy_ecs::schedule::ScheduleConfigs;
+use bevy_ecs::system::ScheduleSystem;
 use imperialism_model::*;
 use std::collections::{HashMap, HashSet};
 
@@ -173,13 +175,28 @@ pub(crate) struct NationOrderPriorityMetrics {
     pub(crate) mission_pressure: [f32; 7],
 }
 
-/// Retail military-cleanup for a non-client host. Order-priority metrics run
-/// before mission reassess so defend needs read B64/B68.
+/// Retail delivers purchases after military planning and before the council ballot.
+pub(crate) fn military_cleanup_phase() -> ScheduleConfigs<ScheduleSystem> {
+    (
+        clear_all_transient_navy_orders,
+        recompute_tile_strategic_score_heatmap,
+        ai_military_powers.pipe(reassess_ai_missions),
+        deliver_purchases,
+        (|turn: Res<TurnState>| turn.council_this_turn()).pipe(rebuild_council_ballot),
+    )
+        .chain()
+}
+
+#[cfg(any(test, feature = "oracle"))]
 pub fn do_military_cleanup(world: &mut World) {
-    clear_all_transient_navy_orders(world);
-    world
-        .run_system_cached(recompute_tile_strategic_score_heatmap)
-        .expect("a running game has a strategic map");
+    Schedule::default()
+        .set_executor(bevy_ecs::schedule::SingleThreadedExecutor::new())
+        .add_systems(military_cleanup_phase())
+        .run(world);
+}
+
+/// Order-priority metrics run before mission reassessment so defend needs read B64/B68.
+fn reassess_ai_missions(In(active): In<MajorNationTable<bool>>, world: &mut World) {
     let metrics = world.access(
         |map: Res<MapMgr>,
          provinces: Res<ProvinceEntities>,
@@ -213,21 +230,7 @@ pub fn do_military_cleanup(world: &mut World) {
             )
         },
     );
-    for nation in MajorNationId::all() {
-        if world.access(
-            |nations: Res<NationEntities>, statuses: Query<&CountryStatus>| {
-                !nation_is_eligible_for_optional_phase(nation.nation(), &nations, &statuses)
-            },
-        ) {
-            continue;
-        }
-        if world.access(
-            |nations: Res<NationEntities>, autos: Query<&AutoGreatPowerState>| {
-                !is_auto(nation, &nations, &autos)
-            },
-        ) {
-            continue;
-        }
+    for nation in MajorNationId::all().filter(|&nation| active[nation]) {
         let owner = Owner(nation.nation());
         world.access(
             |units: EnlistedUnits,
@@ -314,55 +317,14 @@ pub fn do_military_cleanup(world: &mut World) {
             },
         );
     }
-    world.access(
-        |nations: Res<NationEntities>,
-         statuses: Query<&CountryStatus>,
-         mut ledgers: Query<&mut TradeLedger>,
-         mut stockpiles: Query<&mut Stockpile>| {
-            for nation in MajorNationId::all() {
-                if nation_is_eligible_for_optional_phase(nation.nation(), &nations, &statuses) {
-                    commit_purchased_items(nation, &nations, &mut ledgers, &mut stockpiles);
-                }
-            }
-        },
-    );
-    world.access(
-        |turn: Res<TurnState>,
-         map: Res<MapMgr>,
-         provinces: Res<ProvinceEntities>,
-         owners: ProvinceOwners,
-         mut rng: ResMut<SimulationRng>,
-         mut diplomacy: ResMut<DiplomacyState>,
-         nations: Res<NationEntities>,
-         statuses: Query<&CountryStatus>,
-         holdings: Query<&Holdings>,
-         homes: Query<&HomeTile>,
-         mut pending_actions: Query<&mut PendingActions>,
-         city_orders: Query<&CityOrders>,
-         workforces: Query<&Workforce>,
-         units: FightingUnits,
-         navy: FightingShips| {
-            if let Some(kind) = turn.council_this_turn() {
-                rebuild_council_ballot(
-                    kind,
-                    &map,
-                    &provinces,
-                    &owners,
-                    &mut rng,
-                    &mut diplomacy,
-                    &nations,
-                    &statuses,
-                    &holdings,
-                    &homes,
-                    &mut pending_actions,
-                    &city_orders,
-                    &workforces,
-                    &units,
-                    &navy,
-                );
-            }
-        },
-    )
+}
+
+fn deliver_purchases(mut powers: Query<(&CountryStatus, &mut TradeLedger, &mut Stockpile)>) {
+    for (status, mut ledger, mut stock) in &mut powers {
+        if eligible_great_power(status) {
+            ledger.settle_purchased_items(&mut stock);
+        }
+    }
 }
 
 /// `RecomputeNationOrderPriorityMetrics` plus AutoGreatPower

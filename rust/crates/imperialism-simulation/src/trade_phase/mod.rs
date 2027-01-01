@@ -15,18 +15,6 @@ use bevy_ecs::schedule::{ScheduleConfigs, ScheduleLabel, SingleThreadedExecutor}
 use bevy_ecs::system::ScheduleSystem;
 use imperialism_model::*;
 
-pub(super) const RELATION_SCALE: f64 = 1.0 / 255.0;
-
-pub(super) const RELATION_RAND_SCALE: f64 = 32767.0;
-
-pub(super) const PROCESSED_NEED: [ResourceKind; 5] = [
-    ResourceKind::Food,
-    ResourceKind::Fabric,
-    ResourceKind::Lumber,
-    ResourceKind::Paper,
-    ResourceKind::Steel,
-];
-
 /// Resolve the two saved slots once, at evaluation or after loading a game.
 /// Entity IDs never enter the ranked book or the player continuation.
 #[derive(Clone, Copy)]
@@ -75,7 +63,7 @@ pub(crate) fn trade_phase() -> ScheduleConfigs<ScheduleSystem> {
         bids::tally_major_trade_bids,
         |mut market: ResMut<TradeMarket>| market.recalculate_prices(),
         deals::rank_market,
-        start_deals,
+        |world: &mut World| resolve_deals(world, None),
     )
         .chain()
 }
@@ -101,11 +89,6 @@ pub(crate) fn resolve_trade_schedule() -> Schedule {
             .chain(),
     );
     schedule
-}
-
-fn start_deals(world: &mut World) {
-    world.insert_resource(TradeStep::Next);
-    resolve_deals(world, None);
 }
 
 /// Settle the displayed offer first. The cursor already points at the next
@@ -226,82 +209,9 @@ fn reset_market(
     }
 }
 
-pub(super) fn offer_base(turn: i32, steps: &[(i32, f64)]) -> f64 {
-    let bucket = (turn + (turn >> 31 & 3)) >> 2;
-    for &(threshold, value) in steps {
-        if bucket < threshold {
-            return value;
-        }
-    }
-    1.01
-}
-
-pub(super) fn major_offer_base(turn: i32) -> f64 {
-    offer_base(
-        turn,
-        &[
-            (0x0b, 1.1),
-            (0x15, 1.08),
-            (0x1f, 1.06),
-            (0x29, 1.04),
-            (0x33, 1.03),
-            (0x3d, 1.02),
-        ],
-    )
-}
-
-pub(super) fn minor_offer_base(turn: i32) -> f64 {
-    offer_base(
-        turn,
-        &[
-            (0x0b, 1.1),
-            (0x15, 1.09),
-            (0x1f, 1.08),
-            (0x29, 1.07),
-            (0x33, 1.06),
-            (0x3d, 1.05),
-            (0x47, 1.04),
-            (0x51, 1.03),
-            (0x5b, 1.02),
-        ],
-    )
-}
-
-pub(super) fn trade_power(base: f64, exponent: i16) -> f64 {
-    let mut result = 1.0;
-    for _ in 0..exponent.max(0) {
-        result *= base;
-    }
-    result
-}
-
-pub(super) fn offer_factor(base: f64, amount: i16) -> f64 {
-    if amount == 1 {
-        1.0
-    } else {
-        let exponent = if amount < 0x19 { amount - 1 } else { 0x17 };
-        trade_power(base, exponent)
-    }
-}
-
-pub(super) fn subsidy_from_stock(stock: i16) -> i16 {
-    if stock == 0 {
-        0
-    } else {
-        (i32::from(stock) / 2).min(5) as i16
-    }
-}
-
-pub(super) fn compare_relationship(a_key: i16, b_key: i16, rng: &mut SimulationRng) -> i16 {
-    if b_key < a_key {
-        1
-    } else if a_key < b_key {
-        -1
-    } else if rng.next_crt_rand() % 2 != 0 {
-        1
-    } else {
-        -1
-    }
+// Retail breaks equal keys with a draw on every insertion comparison.
+fn precedes(a: i16, b: i16, rng: &mut SimulationRng) -> bool {
+    a < b || (a == b && rng.next_crt_rand() % 2 == 0)
 }
 
 #[cfg(test)]

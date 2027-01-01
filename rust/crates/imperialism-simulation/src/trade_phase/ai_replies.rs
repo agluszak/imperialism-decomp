@@ -11,7 +11,7 @@ pub(crate) struct TradeDecision {
 }
 
 impl TradeDecision {
-    fn buy(amount: i16) -> Self {
+    pub(super) fn buy(amount: i16) -> Self {
         Self {
             amount,
             shortfall: false,

@@ -178,6 +178,7 @@ pub use diplomacy_phase::council::{
     council_vote_counts, newspaper_commodity_power, newspaper_military_power,
 };
 pub use mapped_flavor_text::generate_ethnic_name;
+#[cfg(any(test, feature = "oracle"))]
 pub use military_cleanup::do_military_cleanup;
 pub use military_phase::nation_is_eligible_for_optional_phase;
 pub use navy_orders::execution::pending_naval_battle;
@@ -219,10 +220,8 @@ pub use territory::{
 };
 pub use trade::{
     PlayerTradeOrder, TradeAccounts, TradeOrderEdit, TradeRowStatus, add_aid_allocation,
-    can_add_trade_bid, commit_purchased_items, decrement_trade_policy_score, edit_trade_order,
-    increase_merchant_marine, open_trade_board, player_trade_order, recalculate_trade_prices,
-    recall_trade_bids, refresh_merchant_capacity, remember_trade_bids, reset_diplomacy_commitments,
-    set_diplomacy_grant, set_player_trade_order, set_trade_policy, trade_capacity,
+    can_add_trade_bid, decrement_trade_policy_score, player_trade_order, recall_trade_bids,
+    reset_diplomacy_commitments, set_diplomacy_grant, set_merchant_capacity, set_trade_policy,
     trade_row_status,
 };
 #[cfg(feature = "oracle")]

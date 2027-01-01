@@ -7,7 +7,7 @@ use crate::city_transport_phase::city_phase;
 use crate::civilian_work::{begin_town_naming, civilian_phase};
 use crate::combat_moves::{do_combat_moves, enter_land_battle};
 use crate::diplomacy_phase::{do_diplomacy, event_eligible};
-use crate::military_cleanup::do_military_cleanup;
+use crate::military_cleanup::military_cleanup_phase;
 use crate::military_phase::military_phase;
 use crate::news::construct_newspaper_pages;
 use crate::pending::{dispatch_pending_status_prompts, mark_all_pending_status_flags_handled};
@@ -125,7 +125,7 @@ pub(crate) fn advance_turn_schedule() -> Schedule {
             phase(
                 PhaseCode::MILITARY_CLEANUP,
                 PhaseCode::DIPLOMACY_OFFER,
-                do_military_cleanup,
+                military_cleanup_phase(),
             ),
             phase(
                 PhaseCode::DIPLOMACY_OFFER,

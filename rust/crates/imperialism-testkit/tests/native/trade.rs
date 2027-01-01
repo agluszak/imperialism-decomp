@@ -58,19 +58,20 @@ native!(
 native!(
     purchased_items_phase,
     |world, case: PurchasedItemsPhaseCase| {
-        world.access(
-            |nations: Res<NationEntities>, mut ledgers: Query<&mut TradeLedger>| {
-                remember_trade_bids(case.nation, &nations, &mut ledgers)
-            },
-        );
+        let entity = world
+            .resource::<NationEntities>()
+            .nation(case.nation)
+            .unwrap();
+        world
+            .get_mut::<TradeLedger>(entity)
+            .unwrap()
+            .remember_trade_bids();
         settle(world, case.nation, case.purchases);
-        world.access(
-            |nations: Res<NationEntities>,
-             mut ledgers: Query<&mut TradeLedger>,
-             mut stockpiles: Query<&mut Stockpile>| {
-                commit_purchased_items(case.nation, &nations, &mut ledgers, &mut stockpiles)
-            },
-        );
+        let (mut ledger, mut stock) = world
+            .query::<(&mut TradeLedger, &mut Stockpile)>()
+            .get_mut(world, entity)
+            .unwrap();
+        ledger.settle_purchased_items(&mut stock);
     }
 );
 
@@ -102,17 +103,19 @@ native!(
 );
 
 native!(trade_capacity_refresh, |world, case: NationCase| {
-    world.access(
-        |nations: Res<NationEntities>,
-         mut capacities: Query<&mut NationCapacities>,
-         output_counts: Query<&OutputCounts>| {
-            refresh_merchant_capacity(case.nation, &nations, &mut capacities, &output_counts)
-        },
-    );
+    let entity = world
+        .resource::<NationEntities>()
+        .nation(case.nation)
+        .unwrap();
+    let (mut capacities, counts) = world
+        .query::<(&mut NationCapacities, &OutputCounts)>()
+        .get_mut(world, entity)
+        .unwrap();
+    set_merchant_capacity(&mut capacities, counts);
 });
 
 native!(trade_market_price, |world, (): ()| {
-    recalculate_trade_prices(&mut world.resource_mut());
+    world.resource_mut::<TradeMarket>().recalculate_prices();
 });
 
 native!(trade_policy_step, |world, case: TradePolicyStepCase| {

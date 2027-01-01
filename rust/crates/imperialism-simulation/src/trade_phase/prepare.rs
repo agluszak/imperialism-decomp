@@ -126,11 +126,13 @@ pub(super) fn prepare_major_bids(
     market: Res<TradeMarket>,
     technology: Res<TechnologyState>,
     diplomacy: Res<DiplomacyState>,
-    nations: Query<&NationId>,
+    roster: Res<NationEntities>,
     mut powers: Query<(&NationId, &CountryStatus, &DiplomacyEligible, MinisterBids)>,
 ) {
-    let mut ministers = MajorNationTable::default();
-    for (&id, status, player, mut bids) in &mut powers {
+    // A minister's priority rolls and subsidies form one contiguous stream.
+    let (ore, wars) = bid_conditions(&market, &diplomacy, roster.ids());
+    let mut ordered = powers.iter_many_mut(roster.in_slot_order()).matched();
+    while let Some((&id, status, player, mut bids)) = ordered.fetch_next() {
         if !eligible_great_power(status) {
             continue;
         }
@@ -142,13 +144,6 @@ pub(super) fn prepare_major_bids(
             }
         } else {
             let major = MajorNationId::from_nation(id).expect("only great powers have ministers");
-            ministers[major] = Some(bids);
-        }
-    }
-    // A minister's priority rolls and subsidies form one contiguous stream.
-    let (ore, wars) = bid_conditions(&market, &diplomacy, nations.iter().copied());
-    for major in MajorNationId::all() {
-        if let Some(bids) = &mut ministers[major] {
             bids.place_bids(
                 turn.economic_turn,
                 &mut rng,
@@ -221,15 +216,17 @@ pub fn prepare_capital_trade_bids(
     market: Res<TradeMarket>,
     technology: Res<TechnologyState>,
     diplomacy: Res<DiplomacyState>,
-    nations: Query<&NationId>,
-    mut powers: Query<(&NationId, Has<AutoGreatPowerState>, MinisterBids)>,
+    roster: Res<NationEntities>,
+    mut powers: Query<(Has<AutoGreatPowerState>, MinisterBids)>,
 ) {
-    let (_, auto, mut bids) = powers
-        .iter_mut()
-        .find(|(id, ..)| **id == nation.nation())
+    let active = roster
+        .nation(nation)
         .expect("active great power must be present");
+    let (auto, mut bids) = powers
+        .get_mut(active)
+        .expect("great power has a trade ledger");
     if auto {
-        let (ore, wars) = bid_conditions(&market, &diplomacy, nations.iter().copied());
+        let (ore, wars) = bid_conditions(&market, &diplomacy, roster.ids());
         bids.place_bids(
             turn.economic_turn,
             &mut rng,

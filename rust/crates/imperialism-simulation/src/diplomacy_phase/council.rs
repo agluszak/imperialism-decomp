@@ -1,6 +1,6 @@
 use crate::diplomacy_phase::{event_eligible, status_of};
 use crate::*;
-use bevy_ecs::prelude::Query;
+use bevy_ecs::prelude::{In, Query, Res, ResMut};
 use imperialism_model::*;
 pub(crate) mod status;
 pub use status::StatusMetric;
@@ -133,22 +133,23 @@ pub fn council_vote_counts(
 
 /// Retail's decade-boundary Council of Governors ballot rebuild.
 pub(crate) fn rebuild_council_ballot(
-    kind: CouncilKind,
-    map: &MapMgr,
-    provinces: &ProvinceEntities,
-    owners: &ProvinceOwners,
-    rng: &mut SimulationRng,
-    diplomacy: &mut DiplomacyState,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
-    holdings: &Query<&Holdings>,
-    homes: &Query<&HomeTile>,
-    pending_actions: &mut Query<&mut PendingActions>,
-    city_orders: &Query<&CityOrders>,
-    workforces: &Query<&Workforce>,
-    units: &FightingUnits,
-    navy: &FightingShips,
+    In(kind): In<Option<CouncilKind>>,
+    map: Res<MapMgr>,
+    provinces: Res<ProvinceEntities>,
+    owners: ProvinceOwners,
+    mut rng: ResMut<SimulationRng>,
+    mut diplomacy: ResMut<DiplomacyState>,
+    nations: Res<NationEntities>,
+    statuses: Query<&CountryStatus>,
+    holdings: Query<&Holdings>,
+    homes: Query<&HomeTile>,
+    mut pending_actions: Query<&mut PendingActions>,
+    city_orders: Query<&CityOrders>,
+    workforces: Query<&Workforce>,
+    units: FightingUnits,
+    navy: FightingShips,
 ) {
+    let Some(kind) = kind else { return };
     let force_full_clear = kind == CouncilKind::Final;
     if diplomacy.influence_thresholds.as_array()[0] == 0 {
         for province in ProvinceId::all() {
@@ -172,14 +173,14 @@ pub(crate) fn rebuild_council_ballot(
     }
 
     let power = council_comparative_power(
-        diplomacy,
-        nations,
-        statuses,
-        holdings,
-        city_orders,
-        workforces,
-        units,
-        navy,
+        &diplomacy,
+        &nations,
+        &statuses,
+        &holdings,
+        &city_orders,
+        &workforces,
+        &units,
+        &navy,
     );
     let mut ranking: Vec<_> = MajorNationId::all()
         .map(|nation| (nation, power[nation].total()))
@@ -205,11 +206,11 @@ pub(crate) fn rebuild_council_ballot(
             chairman_side[nation] = rng.next_crt_rand() % 50 + 50;
             counterpart_side[nation] = rng.next_crt_rand() % 50 + 50;
         } else if matches!(
-            nations.get(nation, statuses).copied(),
+            nations.get(nation, &statuses).copied(),
             Some(CountryStatus::ProtectorateOf(_))
         ) {
             let home_owner = nations
-                .get(nation, homes)
+                .get(nation, &homes)
                 .and_then(|home| home.0)
                 .and_then(|tile| map[tile].owner_nation)
                 .and_then(TileOwnerTag::nation);
@@ -242,14 +243,14 @@ pub(crate) fn rebuild_council_ballot(
     let mut vote_residual: ProvinceTable<Option<i16>> = ProvinceTable::default();
     let mut max_residual = 0;
     for province in ProvinceId::all() {
-        let Some(owner) = provinces.read(province, owners).0 else {
+        let Some(owner) = provinces.read(province, &owners).0 else {
             continue;
         };
         owned += 1;
         let chairman_wins = owner == chairman.nation()
-            || status_of(owner, nations, statuses).is_colony_of(chairman.nation());
+            || status_of(owner, &nations, &statuses).is_colony_of(chairman.nation());
         let counterpart_wins = owner == counterpart.nation()
-            || status_of(owner, nations, statuses).is_colony_of(counterpart.nation());
+            || status_of(owner, &nations, &statuses).is_colony_of(counterpart.nation());
         let side = if chairman_wins {
             vote_residual[province] = Some(0);
             Some(chairman)
@@ -325,12 +326,12 @@ pub(crate) fn rebuild_council_ballot(
     if let Some((leader, support)) = leader {
         if force_full_clear || support >= owned * 2 / 3 {
             diplomacy.last_processed_nation = Some(leader);
-        } else if event_eligible(leader.nation(), nations, statuses)
-            && nations.read(leader, pending_actions).0[PendingActionKind::CouncilLeadMonument]
+        } else if event_eligible(leader.nation(), &nations, &statuses)
+            && nations.read(leader, &pending_actions).0[PendingActionKind::CouncilLeadMonument]
                 .status()
                 < PendingActionStatus::HANDLED
         {
-            nations.write(leader, pending_actions).0[PendingActionKind::CouncilLeadMonument]
+            nations.write(leader, &mut pending_actions).0[PendingActionKind::CouncilLeadMonument]
                 .queue();
         }
     } else if force_full_clear {
@@ -412,87 +413,24 @@ fn council_comparative_power(
 mod tests {
     use super::*;
     use crate::military_cleanup::do_military_cleanup;
-    use bevy_ecs::prelude::{Res, ResMut};
+    use bevy_ecs::system::RunSystemOnce;
 
     #[test]
     fn direct_votes_consume_one_roll_each_in_province_order() {
         let mut state = crate::test_support::game_state();
         state.diplomacy.influence_thresholds = ProvinceTable::from_array([200; PROVINCE_COUNT]);
         let empty = &mut state.clone().start();
-        empty.access(
-            |map: Res<MapMgr>,
-             provinces: Res<ProvinceEntities>,
-             owners: ProvinceOwners,
-             mut rng: ResMut<SimulationRng>,
-             mut diplomacy: ResMut<DiplomacyState>,
-             nations: Res<NationEntities>,
-             statuses: Query<&CountryStatus>,
-             holdings: Query<&Holdings>,
-             homes: Query<&HomeTile>,
-             mut pending_actions: Query<&mut PendingActions>,
-             city_orders: Query<&CityOrders>,
-             workforces: Query<&Workforce>,
-             units: FightingUnits,
-             navy: FightingShips| {
-                rebuild_council_ballot(
-                    CouncilKind::Regular,
-                    &map,
-                    &provinces,
-                    &owners,
-                    &mut rng,
-                    &mut diplomacy,
-                    &nations,
-                    &statuses,
-                    &holdings,
-                    &homes,
-                    &mut pending_actions,
-                    &city_orders,
-                    &workforces,
-                    &units,
-                    &navy,
-                )
-            },
-        );
-
+        empty
+            .run_system_once_with(rebuild_council_ballot, Some(CouncilKind::Regular))
+            .unwrap();
         // A high threshold leaves only the nominees' own provinces voting.
         for (index, nation) in MajorNationId::all().enumerate() {
             state.provinces[ProvinceId::new(index as u16)].owner = Some(nation.nation());
         }
         let state = &mut state.start();
-        state.access(
-            |map: Res<MapMgr>,
-             provinces: Res<ProvinceEntities>,
-             owners: ProvinceOwners,
-             mut rng: ResMut<SimulationRng>,
-             mut diplomacy: ResMut<DiplomacyState>,
-             nations: Res<NationEntities>,
-             statuses: Query<&CountryStatus>,
-             holdings: Query<&Holdings>,
-             homes: Query<&HomeTile>,
-             mut pending_actions: Query<&mut PendingActions>,
-             city_orders: Query<&CityOrders>,
-             workforces: Query<&Workforce>,
-             units: FightingUnits,
-             navy: FightingShips| {
-                rebuild_council_ballot(
-                    CouncilKind::Regular,
-                    &map,
-                    &provinces,
-                    &owners,
-                    &mut rng,
-                    &mut diplomacy,
-                    &nations,
-                    &statuses,
-                    &holdings,
-                    &homes,
-                    &mut pending_actions,
-                    &city_orders,
-                    &workforces,
-                    &units,
-                    &navy,
-                )
-            },
-        );
+        state
+            .run_system_once_with(rebuild_council_ballot, Some(CouncilKind::Regular))
+            .unwrap();
         let congress = state.resource::<DiplomacyState>().congress;
         assert_eq!(congress.chairman_support, 1);
         assert_eq!(congress.counterpart_support, 1);

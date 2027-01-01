@@ -20,6 +20,11 @@ impl NationEntities {
         self.nations[nation.into()].is_some()
     }
 
+    /// Feed a population query in retail slot order, skipping eliminated nations.
+    pub fn in_slot_order(&self) -> impl Iterator<Item = Entity> + use<'_> {
+        self.nations.as_array().iter().flatten().copied()
+    }
+
     /// The nations in slot order.
     pub fn ids(&self) -> impl Iterator<Item = NationId> + use<'_> {
         NationId::all().filter(|&nation| self.contains(nation))

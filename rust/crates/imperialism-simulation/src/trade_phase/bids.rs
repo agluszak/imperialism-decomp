@@ -1,30 +1,49 @@
 //! Minor bids, partner requests, and the tallies used to set market prices.
-use super::{
-    PROCESSED_NEED, RELATION_RAND_SCALE, RELATION_SCALE, compare_relationship, major_offer_base,
-    minor_offer_base, offer_factor,
-};
+use super::precedes;
 use crate::military_phase::eligible_great_power;
 use bevy_ecs::prelude::*;
 use bevy_ecs::query::QueryData;
 use imperialism_model::*;
+
+const RELATION_SCALE: f64 = 1.0 / 255.0;
+
+const RELATION_RAND_SCALE: f64 = 32767.0;
+
+const PROCESSED_NEED: [ResourceKind; 5] = [
+    ResourceKind::Food,
+    ResourceKind::Fabric,
+    ResourceKind::Lumber,
+    ResourceKind::Paper,
+    ResourceKind::Steel,
+];
+
+const MAJOR_RATES: [f64; 6] = [1.10, 1.08, 1.06, 1.04, 1.03, 1.02];
+const MINOR_RATES: [f64; 9] = [1.10, 1.09, 1.08, 1.07, 1.06, 1.05, 1.04, 1.03, 1.02];
+
+// TTradeMgr changes rates at years 11, 21, ... of the economic calendar.
+fn offer_base(turn: i32, rates: &[f64]) -> f64 {
+    let decade = ((turn / 4 - 1).max(0) / 10) as usize;
+    rates.get(decade).copied().unwrap_or(1.01)
+}
+
+// Preserve the rounding of retail's successive multiplications.
+fn offer_factor(base: f64, amount: i16) -> f64 {
+    (1..amount.min(24)).fold(1.0, |value, _| value * base)
+}
 
 pub(super) fn set_minors_trade_bids(
     phase: Res<TradePhase>,
     turn: Res<TurnState>,
     mut rng: ResMut<SimulationRng>,
     mut market: ResMut<TradeMarket>,
+    roster: Res<NationEntities>,
     mut minors: Query<(&NationId, &CountryStatus, &mut MinorTradeState)>,
 ) {
     // The save's insertion order need not match the order of the draws.
-    let mut slots = MinorNationTable::default();
-    for (&id, status, trade) in &mut minors {
-        slots[MinorNationId::new(id.get())] = Some((status, trade));
-    }
-    let base = minor_offer_base(turn.economic_turn);
-    for minor in MinorNationId::all() {
-        let Some((status, mut trade)) = slots[minor].take() else {
-            continue;
-        };
+    let base = offer_base(turn.economic_turn, &MINOR_RATES);
+    let mut ordered = minors.iter_many_mut(roster.in_slot_order()).matched();
+    while let Some((&id, status, mut trade)) = ordered.fetch_next() {
+        let minor = MinorNationId::new(id.get());
         if !matches!(status, CountryStatus::ColonyOf(_)) {
             let random_offer = match rng.next_crt_rand() % 100 {
                 0..=24 => TradeCommodity::Cotton,
@@ -41,7 +60,7 @@ pub(super) fn set_minors_trade_bids(
         for commodity in RAW_COMMODITIES.into_iter().chain([TradeCommodity::Food]) {
             let row = &mut market.rows[commodity];
             let offer = trade.offers[commodity.resource()];
-            row.current_offer_by_nation[minor.nation()] = offer;
+            row.current_offer_by_nation[id] = offer;
             if offer > 0 {
                 let food = commodity == TradeCommodity::Food;
                 let amount = if food {
@@ -59,7 +78,7 @@ pub(super) fn set_minors_trade_bids(
         for commodity in MANUFACTURED_COMMODITIES {
             let row = &mut market.rows[commodity];
             let request = trade.offers[commodity.resource()];
-            row.current_offer_by_nation[minor.nation()] = request;
+            row.current_offer_by_nation[id] = request;
             if request < 0 {
                 row.request_count += 1;
             }
@@ -238,10 +257,7 @@ fn materials_supplier(
         }
         let index = ranked[..len]
             .iter()
-            .position(|other| {
-                compare_relationship(standings[seller.nation()], standings[other.nation()], rng)
-                    != 1
-            })
+            .position(|other| precedes(standings[seller.nation()], standings[other.nation()], rng))
             .unwrap_or(len);
         ranked.copy_within(index..len, index + 1);
         ranked[index] = seller;
@@ -286,23 +302,18 @@ fn horse_supplier(
 pub(super) fn tally_major_trade_bids(
     turn: Res<TurnState>,
     mut market: ResMut<TradeMarket>,
+    roster: Res<NationEntities>,
     powers: Query<(&NationId, &CountryStatus, &TradeLedger)>,
 ) {
-    let base = major_offer_base(turn.economic_turn);
-    let mut slots = MajorNationTable::default();
-    for (&id, status, ledger) in &powers {
-        if eligible_great_power(status) {
-            let major =
-                MajorNationId::from_nation(id).expect("only great powers have trade ledgers");
-            slots[major] = Some(ledger);
+    let base = offer_base(turn.economic_turn, &MAJOR_RATES);
+    for (&id, status, ledger) in powers.iter_many(roster.in_slot_order()).matched() {
+        if !eligible_great_power(status) {
+            continue;
         }
-    }
-    for major in MajorNationId::all() {
-        let Some(ledger) = slots[major] else { continue };
         for commodity in all_trade_commodities() {
             let metric = ledger.item_potentials[commodity.resource()];
             let row = &mut market.rows[commodity];
-            row.current_offer_by_nation[major.nation()] = metric;
+            row.current_offer_by_nation[id] = metric;
             if metric < 0 {
                 row.request_count += 1;
             } else if metric > 0 {
@@ -350,6 +361,24 @@ mod tests {
     use crate::test_support::game_state;
     use crate::{NationAccess, StartGame};
     use bevy_ecs::system::RunSystemOnce;
+
+    #[test]
+    fn offer_rates_change_at_the_first_quarter_of_each_new_decade() {
+        for rates in [&MAJOR_RATES[..], &MINOR_RATES[..]] {
+            assert_eq!(offer_base(0, rates), 1.10);
+            for (index, &rate) in rates.iter().enumerate() {
+                let boundary = 4 * (11 + 10 * index as i32);
+                assert_eq!(offer_base(boundary - 1, rates), rate);
+                assert_eq!(
+                    offer_base(boundary, rates),
+                    rates.get(index + 1).copied().unwrap_or(1.01)
+                );
+            }
+        }
+        assert_eq!(offer_factor(1.10, 1), 1.0);
+        assert!(offer_factor(1.10, 23) < offer_factor(1.10, 24));
+        assert_eq!(offer_factor(1.10, 24), offer_factor(1.10, 25));
+    }
 
     #[test]
     fn horse_demand_after_elimination_respects_the_two_retry_rules() {

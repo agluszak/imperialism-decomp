@@ -1,6 +1,5 @@
 //! A foreign minister chooses both sides of one ledger before the next
 //! minister draws. Prices and the capital's stock do not change during bids.
-use super::subsidy_from_stock;
 use bevy_ecs::query::QueryData;
 use imperialism_model::*;
 
@@ -200,7 +199,7 @@ impl MinisterBidsItem<'_, '_> {
                 continue;
             }
             if rng.next_crt_rand() % 100 + 200 < market.rows[good].price {
-                self.offer(good, subsidy_from_stock(self.stock[good.resource()]));
+                self.offer(good, (self.stock[good.resource()] / 2).min(5));
             }
         }
     }

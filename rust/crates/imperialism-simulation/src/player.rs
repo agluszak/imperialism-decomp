@@ -5,6 +5,7 @@ use crate::diplomacy::{
     PlayerDiplomacyRefusal, apply_player_trade_policy, toggle_player_colony_boycott,
     toggle_player_diplomacy_grant, toggle_player_diplomacy_policy,
 };
+use crate::trade::trade_commodity_unlocked;
 use crate::turn_advice::visit_management_screen;
 use crate::*;
 use bevy_ecs::prelude::*;
@@ -183,24 +184,29 @@ fn open_trade_board_command(
     _: On<OpenTradeBoard>,
     turn: Res<TurnState>,
     nations: Res<NationEntities>,
-    eligible: Query<&DiplomacyEligible>,
-    mut capacities: Query<&mut NationCapacities>,
-    mut ledgers: Query<&mut TradeLedger>,
-    mut aid: Query<&mut AidAllocation>,
-    stockpiles: Query<&Stockpile>,
-    output_counts: Query<&OutputCounts>,
+    mut powers: Query<(
+        &DiplomacyEligible,
+        &OutputCounts,
+        &Stockpile,
+        &mut NationCapacities,
+        &mut TradeLedger,
+        &mut AidAllocation,
+    )>,
 ) {
-    let nation = turn.active_major_nation();
-    open_trade_board(
-        nation,
-        &nations,
-        &eligible,
-        &mut capacities,
-        &mut ledgers,
-        &mut aid,
-        &stockpiles,
-        &output_counts,
-    );
+    let player = nations
+        .nation(turn.active_nation)
+        .expect("player is present");
+    let (eligible, counts, stock, mut freight, mut ledger, mut aid) =
+        powers.get_mut(player).unwrap();
+    assert!(eligible.0, "only a player recalls orders on the board");
+    set_merchant_capacity(&mut freight, counts);
+    recall_trade_bids(&mut ledger, &mut aid, stock);
+    if freight.trade_offer == 0 {
+        for commodity in all_trade_commodities() {
+            let potential = &mut ledger.item_potentials[commodity.resource()];
+            *potential = (*potential).min(0);
+        }
+    }
 }
 
 fn close_trade_board(
@@ -209,32 +215,54 @@ fn close_trade_board(
     nations: Res<NationEntities>,
     mut ledgers: Query<&mut TradeLedger>,
 ) {
-    let nation = turn.active_major_nation();
-    remember_trade_bids(nation, &nations, &mut ledgers);
+    nations
+        .write(turn.active_nation, &mut ledgers)
+        .remember_trade_bids();
 }
 
+/// Resolve a queued edit against the current row. A quantity change cannot
+/// open a new sale or replace a more recent bid.
 fn edit_order(
     command: On<EditTradeOrder>,
     turn: Res<TurnState>,
     technology: Res<TechnologyState>,
     nations: Res<NationEntities>,
-    eligible: Query<&DiplomacyEligible>,
-    capacities: Query<&NationCapacities>,
-    mut ledgers: Query<&mut TradeLedger>,
-    stockpiles: Query<&Stockpile>,
+    mut powers: Query<(
+        &DiplomacyEligible,
+        &NationCapacities,
+        &Stockpile,
+        &mut TradeLedger,
+    )>,
 ) {
-    let nation = turn.active_major_nation();
-    let _ = edit_trade_order(
-        nation,
-        command.commodity,
-        command.edit,
-        &technology,
-        &nations,
-        &eligible,
-        &capacities,
-        &mut ledgers,
-        &stockpiles,
-    );
+    use PlayerTradeOrder::{Buy, Sell};
+    use TradeOrderEdit::*;
+    let commodity = command.commodity;
+    if !trade_commodity_unlocked(commodity, &technology) {
+        return;
+    }
+    let player = nations
+        .nation(turn.active_nation)
+        .expect("player is present");
+    let (eligible, freight, stock, mut ledger) = powers.get_mut(player).unwrap();
+    assert!(eligible.0, "only a player edits trade orders");
+    let resource = commodity.resource();
+    let maximum = stock[resource].min(freight.trade_offer);
+    let next = match (command.edit, player_trade_order(commodity, &ledger)) {
+        (ToggleBid, Buy) | (ToggleOffer, Sell(_)) | (SetOfferQuantity(0), Sell(_)) => 0,
+        (ToggleBid, _) if can_add_trade_bid(freight, &ledger) => -1,
+        (ToggleOffer, _) if maximum > 0 => maximum,
+        (SetOfferQuantity(n), Sell(_)) if n > 0 && maximum > 0 => n.min(maximum),
+        // Recalled sales can exceed today's capacity. Step down one at a time.
+        (StepOffer(-1), Sell(n)) if n > 1 => n - 1,
+        (StepOffer(1), Sell(n)) if n < maximum => n + 1,
+        (StepOffer(delta), Sell(_)) if !matches!(delta, -1 | 1) => {
+            panic!("trade offer step must be -1 or 1")
+        }
+        _ => return,
+    };
+    if ledger.item_potentials[resource] != next {
+        ledger.item_potentials[resource] = next;
+    }
 }
 
 fn open_transport_board(

@@ -38,32 +38,30 @@ pub(super) fn rank_market(
     mut phase: ResMut<TradePhase>,
     mut market: ResMut<TradeMarket>,
     diplomacy: Res<DiplomacyState>,
+    roster: Res<NationEntities>,
     participants: Query<(&NationId, &CountryStatus, &TradePolicies)>,
 ) {
-    let mut slots = NationTable::default();
-    for (&id, &status, policies) in &participants {
-        slots[id] = Some(Participant {
+    let countries = participants
+        .iter_many(roster.in_slot_order())
+        .matched()
+        .map(|(&id, &status, policies)| Participant {
             id,
             preferred: match status {
                 CountryStatus::ColonyOf(master) | CountryStatus::ProtectorateOf(master) => master,
                 CountryStatus::Independent => id,
             },
             policies,
-        });
-    }
+        })
+        .collect::<Vec<_>>();
+    let mut buyers = Vec::new();
     for (commodity, row) in &mut market.rows {
-        let mut buyers = [None; NATION_COUNT];
-        let mut count = 0;
-        for buyer in NationId::all().filter_map(|id| slots[id]) {
-            if row.current_offer_by_nation[buyer.id] < 0
+        buyers.clear();
+        buyers.extend(countries.iter().filter(|buyer| {
+            row.current_offer_by_nation[buyer.id] < 0
                 && (commodity >= TradeCommodity::Clothing
                     || MajorNationId::from_nation(buyer.id).is_some())
-            {
-                buyers[count] = Some(buyer);
-                count += 1;
-            }
-        }
-        for seller in NationId::all().filter_map(|id| slots[id]) {
+        }));
+        for &seller in &countries {
             let cell = row.current_offer_by_nation[seller.id];
             if cell <= 0
                 || (commodity > TradeCommodity::Food
@@ -72,7 +70,7 @@ pub(super) fn rank_market(
                 continue;
             }
             row.accumulated_offer_by_nation[seller.id] += cell;
-            for &buyer in buyers[..count].iter().flatten() {
+            for &&buyer in &buyers {
                 if buyer.policies.0[seller.id] == TradePolicyScore::BOYCOTT
                     || seller.policies.0[buyer.id] == TradePolicyScore::BOYCOTT
                     || at_war(buyer.id, seller.id, &diplomacy)
@@ -111,17 +109,8 @@ pub(super) fn evaluate_offer(
         } = deal;
         let resource = commodity.resource();
         let minor_buyer = MajorNationId::from_nation(buyer).is_none();
-        let mut offer = LiveOffer::new(
-            PendingTradeOffer {
-                buyer,
-                seller,
-                price: price as i16,
-                commodity,
-                amount: 0,
-            },
-            &nations,
-        );
-        let amount = if let Ok((ledger, freight, _)) = powers.get(offer.seller) {
+        let seller_entity = nations.nation(seller).expect("a ranked seller exists");
+        let amount = if let Ok((ledger, freight, _)) = powers.get(seller_entity) {
             let unsold = ledger.amount_unsold(resource);
             if minor_buyer {
                 unsold.min(freight.available_merchant)
@@ -129,13 +118,23 @@ pub(super) fn evaluate_offer(
                 unsold
             }
         } else {
-            let state = minors.get(offer.seller).unwrap();
+            let state = minors.get(seller_entity).unwrap();
             state.current_supply[resource] + state.grant_deltas[resource]
         };
         if amount <= 0 {
             continue;
         }
-        offer.terms.amount = amount;
+        let mut offer = LiveOffer {
+            buyer: nations.nation(buyer).expect("a ranked buyer exists"),
+            seller: seller_entity,
+            terms: PendingTradeOffer {
+                buyer,
+                seller,
+                price: price as i16,
+                commodity,
+                amount,
+            },
+        };
         *step = if minor_buyer {
             let state = minors.get(offer.buyer).unwrap();
             if !still_requesting(state, commodity) {
@@ -154,13 +153,7 @@ pub(super) fn evaluate_offer(
                 // Out of the market: book a zero-price offer. An explicit
                 // rejection instead keeps the actual price.
                 offer.terms.price = 0;
-                TradeStep::Decided(
-                    offer,
-                    TradeDecision {
-                        amount: 0,
-                        shortfall: false,
-                    },
-                )
+                TradeStep::Decided(offer, TradeDecision::buy(0))
             } else if player.0 {
                 TradeStep::Waiting(offer.terms)
             } else {
@@ -333,11 +326,11 @@ pub(super) fn record_deal(
             let index = entries
                 .iter()
                 .position(|other| {
-                    compare_relationship(
+                    precedes(
                         i16::from(nation.get()),
                         i16::from(other.nation.get()),
                         &mut rng,
-                    ) != 1
+                    )
                 })
                 .unwrap_or(entries.len());
             entries.insert(index, entry);

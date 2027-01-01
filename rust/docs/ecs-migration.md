@@ -213,7 +213,14 @@ run preparation once and reuse one ordered schedule for live offers.
    the seller, pay [company owners](../../decomp/src/game/nation/TMinor.cpp)
    at the old standing, then update relations and record the seller before
    the buyer. Clear outstanding offers and fold supply into historical maxima
-   only after the entire book is exhausted.
+   only after the entire book is exhausted. Delivery to stockpiles waits
+   until after military planning and before the council ballot.
+
+The [board observers](../crates/imperialism-simulation/src/player.rs) apply
+edits to the active power's current ledger. A queued offer adjustment cannot
+replace a newer bid. An order recalled above capacity can step down one unit
+at a time. The Board of Trade, transport rows and Offer Sheet read demand
+from the same capital components.
 
 ### Remaining work
 
