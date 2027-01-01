@@ -3145,7 +3145,6 @@ dependencies = [
  "indexmap",
  "pelite",
  "read-fonts 0.47.0",
- "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.27",

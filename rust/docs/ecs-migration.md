@@ -53,8 +53,6 @@ result that the C++ parity tests compare stay the same after each stage.
 
 ## Storage stages
 
-Each stage is one pull request on top of the previous one.
-
 1. **One world.** `GameState` becomes a resource of the app's world. `GameSession`,
    `GameActions`, `PlayerActions` and `Change` go away, so rules have ordinary results
    again and Bevy tracks mutation.

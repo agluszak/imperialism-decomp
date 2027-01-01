@@ -95,13 +95,13 @@ cargo test -p imperialism-testkit --test native -- --ignored diplomacy::
 cargo test -p imperialism-testkit --test native -- --ignored --exact city::city_item_order_increase
 ```
 
-Use the C++ case identifier once. For example, these two fixtures apply the same Rust
-operation. Each is still reported and filtered independently.
+Use each C++ case identifier once. The [city tests](crates/imperialism-testkit/tests/native/city.rs)
+share one Rust operation across two fixtures. Each case can still run independently.
 
 ```rust
 native!(
-    [rolling_stock, rolling_stock_insufficient_resources],
-    |state, case: NationCase| state.increase_rolling_stock(case.nation)
+    [city_item_order_increase, city_item_order_decrease],
+    set_item_order
 );
 ```
 

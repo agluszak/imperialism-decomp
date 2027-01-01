@@ -13,7 +13,6 @@ enum-map.workspace = true
 indexmap.workspace = true
 pelite.workspace = true
 read-fonts = "0.47"
-serde.workspace = true
 thiserror.workspace = true
 tempfile = "3"
 
