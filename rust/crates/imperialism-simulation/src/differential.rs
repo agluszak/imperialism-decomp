@@ -1,8 +1,6 @@
 //! Retail-substep entry points and map-generation traces for C++ integration tests.
 //!
-//! These are not the gameplay API. Call `do_military`,
-//! `do_military_cleanup`, `do_combat_moves`, `auto_resolve_land_battle`,
-//! `pay_for_military`, and `finish_player_orders` from production code.
+//! Production runs the turn through `advance_turn` and `answer`.
 
 use crate::combat_moves::{
     do_combat_moves, enter_land_battle, resume_combat_moves, take_land_battle_continuation,
@@ -37,6 +35,23 @@ pub use crate::random_map_terrain::{
 };
 
 pub use crate::trade_phase::take_first_category_deals;
+
+pub use crate::military_phase::run_military_phase;
+
+/// The native case calls `PayForMilitary` for exactly one power.
+pub fn pay_for_military(world: &mut World, nation: MajorNationId) {
+    use imperialism_model::{MilitaryBudget, Treasury};
+
+    let arms = world
+        .run_system_cached(crate::military::military_arms)
+        .unwrap();
+    let entity = world.resource::<NationEntities>().nation(nation).unwrap();
+    let mut power = world.entity_mut(entity);
+    let (mut treasury, mut budget) = power
+        .get_components_mut::<(&mut Treasury, &mut MilitaryBudget)>()
+        .unwrap();
+    crate::military::charge_maintenance(arms[nation.nation()], &mut treasury, &mut budget);
+}
 
 pub fn diplomacy_ally_scores(
     world: &mut World,

@@ -8,7 +8,7 @@ use crate::civilian_work::{begin_town_naming, do_civilians};
 use crate::combat_moves::{do_combat_moves, enter_land_battle};
 use crate::diplomacy_phase::{do_diplomacy, event_eligible};
 use crate::military_cleanup::do_military_cleanup;
-use crate::military_phase::do_military;
+use crate::military_phase::military_phase;
 use crate::news::construct_newspaper_pages;
 use crate::pending::{dispatch_pending_status_prompts, mark_all_pending_status_flags_handled};
 use crate::recruitment::finalize_home_city_setup;
@@ -113,7 +113,11 @@ pub(crate) fn advance_turn_schedule() -> Schedule {
             .chain()
             .in_set(Civilians),
         (
-            phase(PhaseCode::MILITARY, PhaseCode::COMBAT_MOVES, military),
+            phase(
+                PhaseCode::MILITARY,
+                PhaseCode::COMBAT_MOVES,
+                military_phase(),
+            ),
             phase(
                 PhaseCode::COMBAT_MOVES,
                 PhaseCode::MILITARY_CLEANUP,
@@ -302,12 +306,6 @@ fn prepare_opening_trade(
 
 fn trade(world: &mut World) {
     begin_trade_phase(world);
-}
-
-fn military(world: &mut World) {
-    if let Some(continuation) = do_military(world) {
-        *world.resource_mut::<TurnContinuation>() = TurnContinuation::NavalBattle(continuation);
-    }
 }
 
 fn combat_moves(world: &mut World) {

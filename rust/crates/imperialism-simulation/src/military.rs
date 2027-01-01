@@ -83,20 +83,26 @@ pub(crate) fn military_power_score(
     army_unit_power(nation.nation(), units) + navy_arms(nation.nation(), navy) + 4
 }
 
-/// Charges one major nation for its current army and navy.
-pub fn pay_for_military(
-    nation: MajorNationId,
-    nations: &NationEntities,
-    treasuries: &mut Query<&mut Treasury>,
-    military_budgets: &mut Query<&mut MilitaryBudget>,
-    units: &FightingUnits,
-    navy: &FightingShips,
-) {
-    let arms = military_power_score(nation, units, navy) - 4;
-    let charge = arms * MILITARY_MAINTENANCE_MULTIPLIER;
+/// Count every unit and ship, including detached units and ships outside a fleet.
+/// Maintenance depends on ownership and kind alone, regardless of strength.
+pub(crate) fn military_arms(
+    units: Query<(&Owner, &MilitaryUnitKind)>,
+    ships: Query<(&Owner, &ShipType)>,
+) -> NationTable<i32> {
+    let mut arms = NationTable::default();
+    for (owner, kind) in &units {
+        arms[owner.0] += kind.arms_required();
+    }
+    for (owner, &kind) in &ships {
+        arms[owner.0] += NAVY_ARMS_BY_SHIP_TYPE[kind];
+    }
+    arms
+}
 
-    nations.write(nation, military_budgets).military_expenses = charge;
-    nations.write(nation, treasuries).0 -= charge;
+/// `TGreatPower::PayForMilitary` writes expenses even when the last unit is gone.
+pub(crate) fn charge_maintenance(arms: i32, treasury: &mut Treasury, budget: &mut MilitaryBudget) {
+    budget.military_expenses = arms * MILITARY_MAINTENANCE_MULTIPLIER;
+    treasury.0 -= budget.military_expenses;
 }
 
 /// Retail `CreateNavyPrimaryOrderNodeAndAssignDisplayName` / `TShip::IShip`.

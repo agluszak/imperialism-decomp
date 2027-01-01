@@ -177,27 +177,9 @@ pub(crate) struct NationOrderPriorityMetrics {
 /// before mission reassess so defend needs read B64/B68.
 pub fn do_military_cleanup(world: &mut World) {
     clear_all_transient_navy_orders(world);
-    world.access(
-        |mut map: ResMut<MapMgr>,
-         provinces: Res<ProvinceEntities>,
-         development: Query<&Development>,
-         mut scores: Query<&mut CityScore>,
-         market: Res<TradeMarket>,
-         technology: Res<TechnologyState>,
-         nations: Res<NationEntities>,
-         homes: Query<&HomeTile>| {
-            recompute_tile_strategic_score_heatmap(
-                &mut map,
-                &provinces,
-                &development,
-                &mut scores,
-                &market,
-                &technology,
-                &nations,
-                &homes,
-            )
-        },
-    );
+    world
+        .run_system_cached(recompute_tile_strategic_score_heatmap)
+        .expect("a running game has a strategic map");
     let metrics = world.access(
         |map: Res<MapMgr>,
          provinces: Res<ProvinceEntities>,
@@ -1840,27 +1822,9 @@ mod tests {
         );
 
         let expected = &mut GameSnapshot::capture(world).start();
-        expected.access(
-            |provinces: Res<ProvinceEntities>,
-             mut scores: Query<&mut CityScore>,
-             development: Query<&Development>,
-             mut map: ResMut<MapMgr>,
-             market: Res<TradeMarket>,
-             technology: Res<TechnologyState>,
-             nations: Res<NationEntities>,
-             homes: Query<&HomeTile>| {
-                recompute_tile_strategic_score_heatmap(
-                    &mut map,
-                    &provinces,
-                    &development,
-                    &mut scores,
-                    &market,
-                    &technology,
-                    &nations,
-                    &homes,
-                )
-            },
-        );
+        expected
+            .run_system_cached(recompute_tile_strategic_score_heatmap)
+            .unwrap();
         world.access(|mut scores: Query<&mut CityScore>| {
             for mut score in &mut scores {
                 score.0 = 1;

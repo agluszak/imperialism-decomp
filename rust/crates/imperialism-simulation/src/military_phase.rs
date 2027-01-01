@@ -3,120 +3,112 @@
 use crate::advisory_missions::select_and_queue_advisory_map_missions_for;
 use crate::army::raise_unit;
 use crate::diplomacy_phase::planner::post_policy;
-use crate::diplomacy_phase::{is_auto, war_stamp_stale};
-use crate::military::{PROVINCE_UNIT_ORDER_WEIGHT, accumulate_unit_priority, pay_for_military};
+use crate::diplomacy_phase::war_stamp_stale;
+use crate::military::{
+    PROVINCE_UNIT_ORDER_WEIGHT, accumulate_unit_priority, charge_maintenance, military_arms,
+};
 use crate::navy_orders::execution::{
     carry_out_navy_orders_without_tactical_battles, give_navy_mission_orders,
     prepare_to_carry_out_navy_orders,
 };
 use crate::*;
 use bevy_ecs::prelude::*;
+use bevy_ecs::schedule::ScheduleConfigs;
+use bevy_ecs::system::ScheduleSystem;
 use imperialism_model::*;
 
 const ATTACK_MISSION_READINESS_THRESHOLD: f32 = 1.0;
 
 const HEATMAP_NEIGHBOR_DIFFUSION: f32 = 0.2;
 
-/// Retail `TSimMgr::DoMilitary` sequence: rebuild the strategic heatmap,
-/// grow militia, then pay maintenance, select advisory missions, and issue
-/// orders in major-nation order. Army map-context records are released
-/// before navy preparation and execution. The caller owns any returned
-/// naval-battle continuation.
-pub fn do_military(world: &mut World) -> Option<NavyOrdersContinuation> {
-    apply_military_orders(world);
-    clean_up_army_stacks(&mut world.resource_mut::<BattleReports>());
-    prepare_to_carry_out_navy_orders(world);
-    // Windows retail reads preference slot 1 before a player-involved encounter,
-    // and its settings initialization forcibly clears that slot. The live turn
-    // path therefore always resolves naval combat strategically. Keep the recovered
-    // tactical branch is entered only by the interactive navy-order path.
-    carry_out_navy_orders_without_tactical_battles(world)
+/// `TSimMgr::DoMilitary` pays each power just before its orders. Orders neither
+/// change the arms a later power owns nor consult its balance, so all charges
+/// can follow militia growth together. AI decisions still share RNG and diplomacy.
+pub(crate) fn military_phase() -> ScheduleConfigs<ScheduleSystem> {
+    (
+        recompute_tile_strategic_score_heatmap,
+        grow_militia
+            .run_if(|turn: Res<TurnState>| is_recruit_quarter_tick_gate(turn.economic_turn)),
+        military_arms.pipe(charge_military_maintenance),
+        set_player_movement_budgets,
+        ai_military_powers.pipe(issue_ai_orders),
+        clean_up_army_stacks,
+        prepare_to_carry_out_navy_orders,
+        execute_navy_orders,
+    )
+        .chain()
 }
 
-/// Semantic effects of `TArmyMgr::CleanUpStacks`. Core's battle reports are
-/// the copied map-context records; dropping them also drops their owned side
-/// arrays. The C++ transient flag is derived here from whether records exist.
-fn clean_up_army_stacks(battle_reports: &mut BattleReports) {
-    battle_reports.clear();
-}
-
-/// Heatmap, militia, pay, advisory selection, and mission `GiveOrders`.
-/// Does not execute navy `CarryOutOrders`.
-pub(crate) fn apply_military_orders(world: &mut World) {
-    world.access(
-        |mut map: ResMut<MapMgr>,
-         provinces: Res<ProvinceEntities>,
-         development: Query<&Development>,
-         mut scores: Query<&mut CityScore>,
-         market: Res<TradeMarket>,
-         technology: Res<TechnologyState>,
-         nations: Res<NationEntities>,
-         homes: Query<&HomeTile>| {
-            recompute_tile_strategic_score_heatmap(
-                &mut map,
-                &provinces,
-                &development,
-                &mut scores,
-                &market,
-                &technology,
-                &nations,
-                &homes,
-            )
-        },
-    );
-    for nation in NationId::all() {
-        if world.access(
-            |nations: Res<NationEntities>, statuses: Query<&CountryStatus>| {
-                !nation_is_eligible_for_optional_phase(nation, &nations, &statuses)
-            },
-        ) {
-            continue;
+fn charge_military_maintenance(
+    In(arms): In<NationTable<i32>>,
+    mut powers: Query<(
+        &NationId,
+        &CountryStatus,
+        &mut Treasury,
+        &mut MilitaryBudget,
+    )>,
+) {
+    for (&nation, status, mut treasury, mut budget) in &mut powers {
+        if eligible_great_power(status) {
+            charge_maintenance(arms[nation], &mut treasury, &mut budget);
         }
-        grow_militia(nation, world);
     }
-    for nation in MajorNationId::all() {
-        if world.access(
-            |nations: Res<NationEntities>, statuses: Query<&CountryStatus>| {
-                !nation_is_eligible_for_optional_phase(nation.nation(), &nations, &statuses)
-            },
-        ) {
-            continue;
+}
+
+fn set_player_movement_budgets(
+    mut players: Query<
+        (&CountryStatus, &NationCapacities, &mut MilitaryBudget),
+        Without<AutoGreatPowerState>,
+    >,
+) {
+    for (status, capacities, mut budget) in &mut players {
+        if eligible_great_power(status) {
+            budget.army_movement_budget = i32::from(capacities.transport) / 5;
         }
-        world.access(
-            |nations: Res<NationEntities>,
-             mut treasuries: Query<&mut Treasury>,
-             mut military_budgets: Query<&mut MilitaryBudget>,
-             units: FightingUnits,
-             navy: FightingShips| {
-                pay_for_military(
-                    nation,
-                    &nations,
-                    &mut treasuries,
-                    &mut military_budgets,
-                    &units,
-                    &navy,
-                )
-            },
-        );
-        if !world.access(
-            |nations: Res<NationEntities>, autos: Query<&AutoGreatPowerState>| {
-                is_auto(nation, &nations, &autos)
-            },
-        ) {
-            world.access(
-                |nations: Res<NationEntities>,
-                 capacities: Query<&NationCapacities>,
-                 mut military_budgets: Query<&mut MilitaryBudget>| {
-                    nations
-                        .write(nation, &mut military_budgets)
-                        .army_movement_budget =
-                        i32::from(nations.read(nation, &capacities).transport) / 5
-                },
-            );
-        } else {
-            select_and_queue_advisory_map_missions_for(nation, world);
-            give_auto_great_power_army_orders(nation.nation(), world);
-        }
+    }
+}
+
+pub(crate) fn ai_military_powers(
+    powers: Query<(&NationId, &CountryStatus), With<AutoGreatPowerState>>,
+) -> MajorNationTable<bool> {
+    let mut active = MajorNationTable::default();
+    for (&nation, status) in &powers {
+        let major = MajorNationId::from_nation(nation).expect("only great powers have military AI");
+        active[major] = eligible_great_power(status);
+    }
+    active
+}
+
+fn issue_ai_orders(In(active): In<MajorNationTable<bool>>, world: &mut World) {
+    for nation in MajorNationId::all().filter(|&nation| active[nation]) {
+        select_and_queue_advisory_map_missions_for(nation, world);
+        give_auto_great_power_army_orders(nation.nation(), world);
+    }
+}
+
+/// `TArmyMgr::CleanUpStacks` releases the map-context records before navy execution.
+fn clean_up_army_stacks(mut reports: ResMut<BattleReports>) {
+    reports.clear();
+}
+
+fn execute_navy_orders(world: &mut World) {
+    // Windows clears preference slot 1 on startup. The turn path resolves
+    // combat strategically, unlike the interactive navy-order path.
+    if let Some(battle) = carry_out_navy_orders_without_tactical_battles(world) {
+        *world.resource_mut::<TurnContinuation>() = TurnContinuation::NavalBattle(battle);
+    }
+}
+
+/// Run the same systems in isolation for comparisons with `TSimMgr::DoMilitary`.
+#[cfg(any(test, feature = "oracle"))]
+pub fn run_military_phase(world: &mut World) -> Option<NavyOrdersContinuation> {
+    Schedule::default()
+        .set_executor(bevy_ecs::schedule::SingleThreadedExecutor::new())
+        .add_systems(military_phase())
+        .run(world);
+    match world.resource::<TurnContinuation>() {
+        TurnContinuation::NavalBattle(battle) => Some(battle.clone()),
+        _ => None,
     }
 }
 
@@ -278,21 +270,20 @@ pub fn nation_is_eligible_for_optional_phase(
     if MajorNationId::from_nation(nation).is_none() {
         return true;
     }
-    !matches!(
-        *nations.read(nation, statuses),
-        CountryStatus::ProtectorateOf(_)
-    )
+    eligible_great_power(nations.read(nation, statuses))
+}
+
+fn eligible_great_power(status: &CountryStatus) -> bool {
+    !matches!(status, CountryStatus::ProtectorateOf(_))
 }
 
 pub(crate) fn recompute_tile_strategic_score_heatmap(
-    map: &mut MapMgr,
-    provinces: &ProvinceEntities,
-    development: &Query<&Development>,
-    scores: &mut Query<&mut CityScore>,
-    market: &TradeMarket,
-    technology: &TechnologyState,
-    nations: &NationEntities,
-    homes: &Query<&HomeTile>,
+    mut map: ResMut<MapMgr>,
+    mut provinces: Query<(&ProvinceId, &Development, &mut CityScore)>,
+    market: Res<TradeMarket>,
+    technology: Res<TechnologyState>,
+    homes: Query<(&NationId, &HomeTile)>,
+    mut region_scores: Local<ProvinceTable<i32>>,
 ) {
     let mut resource_weights = ResourceTable::<i32>::default();
     for resource in 0_i16..=16 {
@@ -305,8 +296,8 @@ pub(crate) fn recompute_tile_strategic_score_heatmap(
     }
     let advanced_production_unlocked = technology.advanced_production_unlocked();
 
-    let mut region_scores = ProvinceTable::from_fn(|_| 200);
-    for province in ProvinceId::all() {
+    for (&province, development, _) in &provinces {
+        region_scores[province] = 200 + (i32::from(development.stage.retail()) + 3) * 1000;
         for &tile in &map.provinces[province].linked_tiles {
             for resource in map[tile].edge_resources.iter().flatten() {
                 if *resource == ResourceKind::Oil && !advanced_production_unlocked {
@@ -320,13 +311,8 @@ pub(crate) fn recompute_tile_strategic_score_heatmap(
         }
     }
 
-    for province in ProvinceId::all() {
-        region_scores[province] +=
-            (i32::from(provinces.read(province, development).stage.retail()) + 3) * 1000;
-    }
-
-    for nation in NationId::all() {
-        let Some(home) = nations.get(nation, homes).and_then(|home| home.0) else {
+    for (&nation, home) in &homes {
+        let Some(home) = home.0 else {
             continue;
         };
         let Some(capitol) = map[home].province else {
@@ -340,45 +326,73 @@ pub(crate) fn recompute_tile_strategic_score_heatmap(
     }
 
     let mut total = 0;
-    for province in ProvinceId::all() {
+    for (&province, _, mut score) in &mut provinces {
         let mut city_score = region_scores[province];
         for &adjacent in map.provinces[province].adjacency.iter().rev() {
             city_score = (region_scores[adjacent] as f32 * HEATMAP_NEIGHBOR_DIFFUSION
                 + city_score as f32) as i32;
         }
         total += city_score;
-        provinces
-            .write(province, scores)
-            .set_if_neq(CityScore(city_score));
+        score.set_if_neq(CityScore(city_score));
     }
 
     map.city_score_total = total / PROVINCE_COUNT as i32;
 }
 
-fn grow_militia(nation: NationId, world: &mut World) {
-    if !is_recruit_quarter_tick_gate(world.resource::<TurnState>().economic_turn) {
-        return;
+fn grow_militia(
+    mut commands: Commands,
+    mut ids: ResMut<UnitIdAllocator>,
+    technology: Res<TechnologyState>,
+    nations: Query<(&NationId, &CountryStatus, &Holdings)>,
+    provinces: Query<&ProvinceId>,
+    units: Query<(&Seniority, &MilitaryUnitKind, Option<&StationedIn>)>,
+) {
+    let mut garrisons = [0_usize; PROVINCE_COUNT];
+    let mut next = 0;
+    for (seniority, kind, station) in &units {
+        next = next.max(seniority.0 + 1);
+        if kind.tactical_category() == ArmyUnitCategory::Garrison
+            && let Some(station) = station
+        {
+            let province = provinces
+                .get(station.0)
+                .expect("a unit stands in a province");
+            garrisons[usize::from(province.get())] += 1;
+        }
     }
-    let threshold = if MajorNationId::from_nation(nation).is_some() {
-        4
-    } else {
-        3
-    };
-    let owned = world.nation::<Holdings>(nation).0.to_vec();
-    for province in owned {
-        let garrison = world.access(
-            |provinces: Res<ProvinceEntities>, units: Query<(&MilitaryUnitKind, &StationedIn)>| {
-                units
-                    .iter()
-                    .filter(|(kind, station)| {
-                        station.0 == provinces[province]
-                            && kind.tactical_category() == ArmyUnitCategory::Garrison
-                    })
-                    .count()
-            },
-        );
-        if garrison < threshold {
-            add_militia(nation, province, world);
+
+    // Unit IDs and seniority follow nation slots, then each nation's holdings.
+    let mut holdings = NationTable::<&[ProvinceId]>::default();
+    for (&nation, status, owned) in &nations {
+        if MajorNationId::from_nation(nation).is_none() || eligible_great_power(status) {
+            holdings[nation] = &owned.0;
+        }
+    }
+    for nation in NationId::all() {
+        let limit = if MajorNationId::from_nation(nation).is_some() {
+            4
+        } else {
+            3
+        };
+        let kind = militia_kind(nation, &technology);
+        for &province in holdings[nation] {
+            let count = &mut garrisons[usize::from(province.get())];
+            if *count >= limit {
+                continue;
+            }
+            *count += 1;
+            let id = ids.next_military();
+            let seniority = Seniority(next);
+            next += 1;
+            commands.queue(move |world: &mut World| {
+                let unit = MilitaryUnitRecord::spawn(
+                    nation,
+                    kind,
+                    Some(province),
+                    MilitaryOrderCode::Sleep,
+                );
+                insert_unit(id, seniority, unit, world);
+            });
         }
     }
 }
@@ -464,31 +478,123 @@ mod tests {
     #[test]
     fn heatmap_on_an_empty_map_is_the_undeveloped_mean() {
         let world = &mut game_state().start();
-        world.access(
-            |provinces: Res<ProvinceEntities>,
-             mut scores: Query<&mut CityScore>,
-             development: Query<&Development>,
-             mut map: ResMut<MapMgr>,
-             market: Res<TradeMarket>,
-             technology: Res<TechnologyState>,
-             nations: Res<NationEntities>,
-             homes: Query<&HomeTile>| {
-                recompute_tile_strategic_score_heatmap(
-                    &mut map,
-                    &provinces,
-                    &development,
-                    &mut scores,
-                    &market,
-                    &technology,
-                    &nations,
-                    &homes,
-                )
-            },
-        );
+        world
+            .run_system_cached(recompute_tile_strategic_score_heatmap)
+            .unwrap();
         for province in province_records(world).as_array() {
             assert_eq!(province.city_score, 3200);
         }
         assert_eq!(world.resource::<MapMgr>().city_score_total, 3200);
+    }
+
+    #[test]
+    fn maintenance_charges_only_eligible_powers_and_only_players_get_movement_funds() {
+        let mut state = game_state();
+        let [player, ai, protected, empty] = [0, 1, 2, 3].map(MajorNationId::new);
+        state.nations.majors.reverse();
+        state.nations.majors.shift_remove(&MajorNationId::new(4));
+        for power in state.nations.majors.values_mut() {
+            power.economy.capacities.transport = 39;
+            power.economy.military_budget = MilitaryBudget {
+                military_expenses: 123,
+                army_movement_budget: 9,
+            };
+        }
+        state.nations.major_mut(player).common.treasury.0 = 100;
+        state.nations.major_mut(ai).auto = Some(AutoGreatPowerState::default());
+        state.nations.major_mut(ai).common.status = CountryStatus::ColonyOf(player.nation());
+        state.nations.major_mut(protected).common.status =
+            CountryStatus::ProtectorateOf(player.nation());
+
+        add_armor(&mut state, player.nation(), ProvinceId::new(0));
+        add_armor(&mut state, protected.nation(), ProvinceId::new(1));
+        state.military_units.insert(
+            state.unit_ids.next_military(),
+            MilitaryUnitRecord::spawn(
+                ai.nation(),
+                MilitaryUnitKind::LightArtillery,
+                None,
+                MilitaryOrderCode::Idle,
+            ),
+        );
+        crate::test_support::add_ship(
+            &mut state,
+            ShipRecord {
+                ship_type: ShipType::Frigate,
+                nation: player.nation(),
+                strength: 1,
+                experience: 0,
+                location: OceanZoneId::new(0),
+                aggression: NavalAggression::Cautious,
+                selection: ShipSelection::Available,
+                name: String::new(),
+            },
+        );
+
+        let world = &mut state.start();
+        run_military_phase(world);
+        let finances = |nation: MajorNationId| {
+            let budget = world.nation::<MilitaryBudget>(nation);
+            (
+                world.nation::<Treasury>(nation).0,
+                budget.military_expenses,
+                budget.army_movement_budget,
+            )
+        };
+        assert_eq!(finances(player), (-200, 300, 7)); // Armor and a damaged frigate.
+        assert_eq!(finances(ai), (950, 50, 9)); // Detached artillery.
+        assert_eq!(finances(protected), (1000, 123, 9));
+        assert_eq!(finances(empty), (1000, 0, 7));
+    }
+
+    #[test]
+    fn militia_respects_garrison_limits_and_uses_slot_then_holdings_order() {
+        let mut state = game_state();
+        state.turn.economic_turn = 6;
+        state.nations.majors.reverse();
+        let [first, protected, last] = [0, 1, 2].map(MajorNationId::new);
+        let protectorate = CountryStatus::ProtectorateOf(first.nation());
+        state.nations.major_mut(protected).common.status = protectorate;
+        for (province, nation) in [
+            (0, last),
+            (1, protected),
+            (4, first),
+            (3, first),
+            (2, first),
+        ] {
+            set_owned_province(&mut state, province, nation.get(), &[]);
+        }
+        let minor = MinorNationId::new(7);
+        let mut common = state.nations.major(protected).common.clone();
+        common.owned_regions.0 = vec![ProvinceId::new(5), ProvinceId::new(6)];
+        state.nations.minors.insert(
+            minor,
+            MinorNation {
+                common,
+                consortium_members: Consortium([minor; 4]),
+                trade: Default::default(),
+            },
+        );
+        for (province, owner, count) in [(4, 0, 4), (3, 0, 3), (5, 7, 3)] {
+            for _ in 0..count {
+                crate::test_support::push_unit(
+                    &mut state,
+                    owner,
+                    province,
+                    MilitaryUnitKind::Minutemen,
+                    None,
+                );
+            }
+        }
+        let initial = state.military_units.len();
+        let world = &mut state.start();
+        run_military_phase(world);
+        let raised: Vec<_> = unit_records(world)
+            .values()
+            .skip(initial)
+            .map(|unit| (unit.nation.get(), unit.stationed_province.unwrap().get()))
+            .collect();
+        assert_eq!(raised, [(0, 3), (0, 2), (2, 0), (7, 6)]);
     }
 
     #[test]
@@ -514,7 +620,7 @@ mod tests {
             .0
             .push(province);
         let world = &mut state.start();
-        let _ = do_military(world);
+        let _ = run_military_phase(world);
         assert_eq!(unit_records(world).len(), 1);
         let units = unit_records(world);
         let (_, unit) = units.first().expect("militia was created");
@@ -569,7 +675,7 @@ mod tests {
         );
 
         let world = &mut state.start();
-        let _ = do_military(world);
+        let _ = run_military_phase(world);
 
         assert_eq!(
             unit_records(world)[&id].order.code,
@@ -626,7 +732,7 @@ mod tests {
         }
 
         let world = &mut state.start();
-        let _ = do_military(world);
+        let _ = run_military_phase(world);
 
         assert_eq!(mission_records(world).len(), 1);
         let missions = mission_records(world);
@@ -759,7 +865,7 @@ mod tests {
         }
 
         let world = &mut state.start();
-        let _ = do_military(world);
+        let _ = run_military_phase(world);
 
         assert!(mission_records(world).is_empty());
     }

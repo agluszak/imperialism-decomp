@@ -23,7 +23,7 @@ mod create_random_game;
 mod deal_book;
 /// Retail-substep entry points and map-generation traces for C++ integration
 /// tests. Gameplay must not enable the `oracle` feature or call these APIs;
-/// use whole-phase operations such as `do_military` and `auto_resolve_land_battle`.
+/// advance the simulation through `advance_turn` and `answer`.
 #[cfg(feature = "oracle")]
 pub mod differential;
 mod difficulty;
@@ -125,8 +125,7 @@ pub use diplomacy::{
 };
 pub use game::OrderRefused;
 pub use game_score::generate_game_score;
-pub use military::Landings;
-pub use military::{capitol_province, pay_for_military};
+pub use military::{Landings, capitol_province};
 pub use military_reports::{
     ArmyReportModel, ArmyRosterModel, ArmyRosterRow, EnemyFleetReport, EnemyFleetSource,
     FleetAuthority, FleetReportKind, FleetReportModel, FriendlyFleetReport, GarrisonModel,
@@ -183,7 +182,7 @@ pub use diplomacy_phase::council::{
 };
 pub use mapped_flavor_text::generate_ethnic_name;
 pub use military_cleanup::do_military_cleanup;
-pub use military_phase::{do_military, nation_is_eligible_for_optional_phase};
+pub use military_phase::nation_is_eligible_for_optional_phase;
 pub use navy_orders::execution::pending_naval_battle;
 pub use navy_orders::map_action::{FocusedFleet, navy_map_action};
 pub use navy_orders::naval_battle::{

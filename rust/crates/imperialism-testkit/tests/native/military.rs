@@ -1,7 +1,6 @@
 //! Native transition differentials for recruitment, maintenance, and military phases.
 
 use super::{EmptyCase, NationCase};
-use bevy_ecs::prelude::{Query, Res};
 use imperialism_model::*;
 use imperialism_simulation::differential;
 use imperialism_simulation::*;
@@ -28,22 +27,7 @@ native!(
 );
 
 native!(military_maintenance, |world, case: NationCase| {
-    world.access(
-        |nations: Res<NationEntities>,
-         mut treasuries: Query<&mut Treasury>,
-         mut military_budgets: Query<&mut MilitaryBudget>,
-         units: FightingUnits,
-         navy: FightingShips| {
-            pay_for_military(
-                case.nation,
-                &nations,
-                &mut treasuries,
-                &mut military_budgets,
-                &units,
-                &navy,
-            )
-        },
-    );
+    differential::pay_for_military(world, case.nation);
 });
 
 native!(
@@ -52,7 +36,7 @@ native!(
         second_turn_military_phase,
         military_phase_ships_without_orders
     ],
-    |world, _: EmptyCase| do_military(world)
+    |world, _: EmptyCase| differential::run_military_phase(world)
 );
 
 native!(second_turn_military_cleanup, |world, (): ()| {
@@ -110,7 +94,7 @@ fn compare_naval_encounter(
         imperialism_testkit::run_native::<EmptyCase, Option<NavyOrdersContinuation>>(name)?;
     restore_naval_orders(&native.before, &mut native.after.battle_reports);
     native.compare(|world, _| {
-        let result = do_military(world);
+        let result = differential::run_military_phase(world);
         assert_eq!(
             world.resource::<BattleReports>()[0].participant,
             participant
@@ -178,7 +162,7 @@ oracle!(military_phase_naval_tier_exhaustion, |name| {
             world.resource::<BattleReports>().len(),
             case.report_count_before
         );
-        assert!(imperialism_simulation::do_military(world).is_none());
+        assert!(differential::run_military_phase(world).is_none());
         let report = &world.resource::<BattleReports>()[case.report_count_before];
         let winner = report.participant.expect("one force withdrew");
         let after = GameSnapshot::capture(world);

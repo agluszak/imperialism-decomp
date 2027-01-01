@@ -1,10 +1,9 @@
 # Migrating the simulation to Bevy ECS
 
-The simulation inherited its shape from the retail game: one `GameState` value, with
-the rules implemented on it in dozens of `impl GameState` modules. Every rule could read
-and write everything, and the app could only observe that "the game" had changed. This
-plan moves that state into a Bevy `World`: things with identity become entities, global
-facts become resources, and rules declare what they use.
+The first eight stages moved gameplay state from `GameState` into a Bevy `World`
+and put the turn phases on a schedule. Many phases still walk nation slots, look
+up individual components and dispatch work through `&mut World`. The next stages
+[redesign one gameplay process at a time](#gameplay-processes).
 
 Retail behavior does not change. Save files, iteration order, random draws and every
 result that the C++ parity tests compare stay the same after each stage.
@@ -51,7 +50,7 @@ result that the C++ parity tests compare stay the same after each stage.
 - A stage is done when the workspace checks, the C++ parity suite, the retail asset
   tests and the recorded campaigns all agree with the stage before it.
 
-## Stages
+## Storage stages
 
 Each stage is one pull request on top of the previous one.
 
@@ -74,6 +73,45 @@ Each stage is one pull request on top of the previous one.
 8. **Crates.** The model and the simulation become separate crates. `imperialism-formats`
    needs only the model, and a headless run needs only the simulation.
 
-The order differs from a strictly subsystem-first migration in one way. The mutation
-wrapper and `GameState` go first, because every later stage would otherwise have to
-carry a bridge between them and the entities it introduces.
+## Gameplay processes
+
+For each change, trace the retail reads, writes, random draws and decision stops.
+Put independent work on the schedule. Keep dependent work together in explicit
+retail order. Follow the change through the player command, display and saved
+state where they are affected.
+
+### Military maintenance
+
+[`TSimMgr::DoMilitary`](../../decomp/src/game/ui_screens/TSimMgr.cpp) grows
+militia, then pays and issues orders for each eligible great power in ascending
+slot order. [`TGreatPower::PayForMilitary`](../../decomp/src/game/nation/TGreatPower.cpp)
+uses the kinds of the units and ships the power owns. Strength, station and fleet
+membership do not affect the charge.
+
+The [military systems](../crates/imperialism-simulation/src/military_phase.rs)
+count garrisons once on recruitment turns. Spawns follow nation slots and each
+nation's holdings so IDs and seniority are stable. After those spawns, maintenance
+sums arms once per army unit and ship into a temporary fixed-size table. Each
+eligible power records and pays its own bill, including a zero bill. Orders cannot
+change a later power's bill or observe its balance, so the deductions can run
+together. Advisory selection and orders stay paired per AI power because they
+share diplomacy, mission state and random draws. Army reports must be cleared
+before the navy writes its reports.
+
+### Remaining work
+
+| Process | Design decision to verify against retail |
+| --- | --- |
+| Civilian work | Resolve contested purchases and advance active orders. Determine which completions must be visible to the next civilian or AI planner before batching map changes. |
+| City economy | Check whether a capital ever outlives or changes its owner. Co-locate shared state or model the relationship. Keep task insertion and same-pass execution inside the ordered queue. |
+| Trade | Separate pricing and replies from settlement and accounting. Verify what a later offer observes and resume a pending player decision exactly once. |
+| Military missions | Query objectives and assignments through creation, review, orders and retirement. Preserve the case where an order ends a later mission. |
+| Turn execution | Make the schedule express dependencies between operations. Test each suspension and resumption against uninterrupted play. |
+| Cleanup | Remove `WorldAccess`, obsolete entry points and redundant lookup methods as the operations using them disappear. |
+
+For review, identify deleted orchestration and dependencies, the populations
+processed directly, and the evidence for each ordering constraint. Compare
+production code size, scans and allocations on the same inputs. Report the
+native comparisons and campaign checkpoints separately, including any gaps.
+Grouping an unchanged argument list into a `SystemParam` leaves the original
+execution path in place.

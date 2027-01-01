@@ -1278,7 +1278,7 @@ mod tests {
     use super::*;
     use crate::StartGame;
     use crate::military::insert_named_ship;
-    use crate::military_phase::do_military;
+    use crate::military_phase::run_military_phase;
     use crate::missions::{plan_mission, remove_mission};
     use crate::navy_orders::map_action::navy_map_action;
     use crate::navy_orders::naval_battle::{ensure_navy_battle, navy_battle};
@@ -2085,7 +2085,7 @@ mod tests {
                     .unwrap();
             }
             let world = &mut state.start();
-            assert_eq!(do_military(world), None);
+            assert_eq!(run_military_phase(world), None);
             assert_eq!(world.resource::<BattleReports>()[0].participant, winner);
             assert_eq!(world.resource::<SimulationRng>().crt_rand.state(), rng);
             for (index, (ship, force)) in forces.into_iter().enumerate() {
@@ -2158,7 +2158,7 @@ mod tests {
         let rng_before = state.rng;
 
         let world = &mut state.start();
-        assert_eq!(do_military(world), None);
+        assert_eq!(run_military_phase(world), None);
         assert_ne!(*world.resource::<SimulationRng>(), rng_before);
         assert!(navy_battle(world.resource()).is_none());
     }

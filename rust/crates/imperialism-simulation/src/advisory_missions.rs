@@ -70,33 +70,15 @@ impl AdvisoryRoute {
 
 #[cfg(feature = "oracle")]
 pub(crate) fn select_and_queue_advisory_map_missions(world: &mut World) {
-    for nation in MajorNationId::all() {
-        if world.access(
-            |nations: Res<NationEntities>, statuses: Query<&CountryStatus>| {
-                !nation_is_eligible_for_optional_phase(nation.nation(), &nations, &statuses)
-            },
-        ) {
-            continue;
-        }
-        if world.access(
-            |nations: Res<NationEntities>, autos: Query<&AutoGreatPowerState>| {
-                is_auto(nation, &nations, &autos)
-            },
-        ) {
-            select_and_queue_advisory_map_missions_for(nation, world);
-        }
+    let active = world
+        .run_system_cached(crate::military_phase::ai_military_powers)
+        .unwrap();
+    for nation in MajorNationId::all().filter(|&nation| active[nation]) {
+        select_and_queue_advisory_map_missions_for(nation, world);
     }
 }
 
 pub(crate) fn select_and_queue_advisory_map_missions_for(nation: MajorNationId, world: &mut World) {
-    if world.access(
-        |nations: Res<NationEntities>, autos: Query<&AutoGreatPowerState>| {
-            !is_auto(nation, &nations, &autos)
-        },
-    ) {
-        return;
-    }
-
     world.access(
         |map: Res<MapMgr>,
          provinces: Res<ProvinceEntities>,
