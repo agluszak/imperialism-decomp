@@ -829,6 +829,7 @@ mod tests {
         assert!(!state.researched(MajorNationId::new(2), RifledArtillery));
         assert_eq!(world.nation::<Stockpile>(AI)[ResourceKind::Arms], 10);
         assert_eq!(world.nation::<Stockpile>(PLAYER)[ResourceKind::Arms], 0);
+        assert!(state.military_unit_ability_active_by_nation[AI][MilitaryUnitKind::GeneralEra2]);
         assert_eq!(
             state.selected_capability_slots[AI][ArmyUnitCategory::Generals],
             MilitaryUnitKind::GeneralEra2

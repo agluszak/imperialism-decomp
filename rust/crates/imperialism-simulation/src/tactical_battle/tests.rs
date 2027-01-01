@@ -632,6 +632,21 @@ fn retreat_uses_the_tactical_players_retreat_stance() {
 }
 
 #[test]
+fn a_standalone_encounter_returns_to_orders_without_running_military_cleanup() {
+    let (mut game, _, _) = regulars_vs_militia();
+    game.turn.phase = PhaseCode::STRATEGIC_MAP;
+    let tick = game.turn.economic_turn;
+    let mut world = game.start();
+    world.run_schedule(crate::RetailStep::CombatMoves);
+    assert_eq!(
+        auto_resolve_land_battle(OPTIONS, &mut world),
+        TurnStop::PlayerOrders
+    );
+    assert_eq!(world.resource::<BattleReports>().len(), 1);
+    assert_eq!(world.resource::<TurnState>().economic_turn, tick);
+}
+
+#[test]
 fn interactive_initialization_then_auto_matches_direct_auto_and_rng() {
     let (state, _, _) = pending_regulars_vs_militia();
     let direct = &mut state.clone().start();

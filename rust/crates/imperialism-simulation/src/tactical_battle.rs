@@ -74,7 +74,10 @@ pub(crate) fn combat_phase() -> ScheduleConfigs<ScheduleSystem> {
             complete_army_battle
                 .pipe(resolve_land_battle)
                 .run_if(|pending: Res<TurnContinuation>| battle_finished(&pending)),
-            |mut turn: ResMut<TurnState>| turn.phase = PhaseCode::MILITARY_CLEANUP,
+            // Only a new march posts the next phase. A completed battle
+            // resumes the phase saved by its caller.
+            (|mut turn: ResMut<TurnState>| turn.phase = PhaseCode::MILITARY_CLEANUP)
+                .run_if(|pending: Res<TurnContinuation>| *pending == TurnContinuation::None),
             combat_moves_phase(),
         )
             .chain()
