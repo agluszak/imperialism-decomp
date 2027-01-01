@@ -345,16 +345,11 @@ pub(crate) fn nation_pair_war_stamp_out_of_date(
     diplomacy: &DiplomacyState,
     nations: &NationEntities,
 ) -> bool {
-    let Some(target) = target else {
-        return false;
-    };
-    if !nations.contains(source) || !nations.contains(target) {
-        return false;
-    }
-    if diplomacy.relationships[source][target] != DiplomaticRelationship::War {
-        return false;
-    }
-    diplomacy.relationship_turns[source][target] != Some(turn.economic_turn as i16)
+    target.is_some_and(|target| {
+        nations.contains(source)
+            && nations.contains(target)
+            && crate::diplomacy_phase::war_stamp_stale(source, target, turn, diplomacy)
+    })
 }
 
 /// FinishArmyMoves removes casualties and detached units before transferring

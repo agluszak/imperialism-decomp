@@ -1,5 +1,4 @@
 use super::*;
-use crate::ocean::first_port_zone_for_nation;
 
 impl Treaties<'_, '_> {
     /// Discard eliminated enemies. A landless minor also ends the war.
@@ -59,7 +58,7 @@ impl Treaties<'_, '_> {
     ) {
         if self.present(other)
             && !self[other].holdings.0.is_empty()
-            && let Some(zone) = first_port_zone_for_nation(other, map, ocean)
+            && let Some(zone) = ocean.first_port_for_nation(map, other)
             && let Some(entry) = self[id]
                 .auto
                 .as_mut()

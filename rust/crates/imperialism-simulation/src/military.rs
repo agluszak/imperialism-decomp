@@ -1,7 +1,6 @@
 use crate::army::garrison;
 use crate::navy_orders::assessment::navy_zone_similarity_score;
 use crate::navy_orders::execution::occupy_new_ship_zone;
-use crate::ocean::first_port_zone_for_nation;
 use crate::*;
 use bevy_ecs::prelude::*;
 use bevy_ecs::system::SystemParam;
@@ -247,7 +246,7 @@ pub(crate) fn capital_approach(
     map: &MapMgr,
     ocean: &Ocean,
 ) -> Option<OceanZoneId> {
-    let port = first_port_zone_for_nation(nation, map, ocean)?;
+    let port = ocean.first_port_for_nation(map, nation)?;
     ocean.zones[usize::from(port.get())]
         .zone()
         .primary_neighbors

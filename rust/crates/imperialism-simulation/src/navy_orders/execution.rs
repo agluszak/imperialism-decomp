@@ -1,4 +1,4 @@
-pub(crate) mod interception;
+mod interception;
 use super::*;
 use crate::combat_moves::nation_pair_war_stamp_out_of_date;
 use crate::diplomacy_phase::war_stamp_stale;
@@ -8,7 +8,6 @@ use crate::navy::{AssignShips, NewTaskForces};
 use crate::navy_orders::execution::interception::resolve_naval_interactions;
 use crate::navy_orders::naval_battle::commit_outcome;
 use crate::navy_orders::player::refresh_zone_focus;
-use crate::ocean::first_port_zone_for_nation;
 use crate::turn_flow::advance_turn;
 use bevy_ecs::schedule::{ScheduleConfigs, ScheduleLabel, SingleThreadedExecutor};
 use bevy_ecs::system::ScheduleSystem;
@@ -214,7 +213,7 @@ fn control_sea_port_zone(
     diplomacy: &DiplomacyState,
     navy: &FightingShips,
 ) -> Option<OceanZoneId> {
-    let home = first_port_zone_for_nation(nation, map, ocean)?;
+    let home = ocean.first_port_for_nation(map, nation)?;
     if base_zone(home, ocean).primary_neighbors.first().copied() == Some(target) {
         Some(home)
     } else {
@@ -345,14 +344,15 @@ fn order_loose_ships(
 }
 
 #[cfg(test)]
-pub(crate) fn carry_out_navy_orders(world: &mut World) -> Option<NavyOrdersContinuation> {
+pub(super) fn carry_out_navy_orders(world: &mut World) -> Option<NavyOrdersContinuation> {
     carry_out_navy_orders_with_tactical_battles(true, world)
 }
 
-pub(crate) fn carry_out_navy_orders_without_tactical_battles(
-    world: &mut World,
-) -> Option<NavyOrdersContinuation> {
-    carry_out_navy_orders_with_tactical_battles(false, world)
+/// Windows clears preference slot 1 on startup. The turn path always
+/// resolves fleet encounters strategically.
+pub(crate) fn execute_navy_orders(world: &mut World) {
+    let pending = carry_out_navy_orders_with_tactical_battles(false, world);
+    debug_assert!(pending.is_none());
 }
 
 fn carry_out_navy_orders_with_tactical_battles(
@@ -370,7 +370,7 @@ fn carry_out_navy_orders_with_tactical_battles(
     )
 }
 
-pub(crate) fn resume_navy_orders(
+fn resume_navy_orders(
     continuation: NavyOrdersContinuation,
     world: &mut World,
 ) -> Option<NavyOrdersContinuation> {
@@ -392,6 +392,7 @@ fn carry_out_navy_orders_from(
     allow_tactical_battles: bool,
     world: &mut World,
 ) -> Option<NavyOrdersContinuation> {
+    let player = allow_tactical_battles.then(|| Owner(world.resource::<TurnState>().active_nation));
     loop {
         if pass.is_action() {
             world.access(
@@ -433,8 +434,7 @@ fn carry_out_navy_orders_from(
                     if !encounter {
                         continue;
                     }
-                    let player = Owner(world.resource::<TurnState>().active_nation);
-                    if allow_tactical_battles
+                    if let Some(player) = player
                         && [attacker, defender]
                             .into_iter()
                             .any(|force| world.get::<Owner>(force) == Some(&player))
@@ -1131,7 +1131,7 @@ fn control_sea_blockade_port(
             continue;
         }
         war_mask |= 1 << other.get();
-        if let Some(port) = first_port_zone_for_nation(other.nation(), map, ocean) {
+        if let Some(port) = ocean.first_port_for_nation(map, other.nation()) {
             let neighbor = base_zone(port, ocean).primary_neighbors.first().copied();
             if neighbor == Some(location) {
                 first_match = Some(port);
@@ -1234,7 +1234,10 @@ mod tests {
         }
         let (ship, force) =
             encounter_force(&mut state, RAIDER.nation(), sea, TaskForceOrder::Blockade);
-        let port = first_port_zone_for_nation(target.nation(), &state.map, &state.ocean).unwrap();
+        let port = state
+            .ocean
+            .first_port_for_nation(&state.map, target.nation())
+            .unwrap();
         state.navy[force].target = TaskForceTarget::Zone(port);
         for (a, b) in [(RAIDER, BUYER), (BUYER, RAIDER)] {
             state.diplomacy.relationships[a.nation()][b.nation()] = DiplomaticRelationship::War;
@@ -1249,7 +1252,7 @@ mod tests {
         assert_eq!(expected.next_crt_rand() % 100, 41);
         assert_eq!(expected.next_crt_rand() % 100, 67);
         let world = &mut state.start();
-        assert_eq!(carry_out_navy_orders_without_tactical_battles(world), None);
+        execute_navy_orders(world);
         assert_eq!(*world.resource::<SimulationRng>(), expected);
 
         assert_eq!(
@@ -1294,7 +1297,7 @@ mod tests {
                 expected.next_crt_rand();
             }
             let world = &mut state.start();
-            carry_out_navy_orders_without_tactical_battles(world);
+            execute_navy_orders(world);
             assert_eq!(*world.resource::<SimulationRng>(), expected);
 
             assert_eq!(
@@ -1345,14 +1348,17 @@ mod tests {
     fn escort_deterrence_precedes_cleanup_and_consumes_one_roll_per_healthy_ship_per_pass() {
         let (mut state, _, force) = convoy(2, BUYER);
         state.navy[force].aggression = NavalAggression::Cautious;
-        let home = first_port_zone_for_nation(BUYER.nation(), &state.map, &state.ocean).unwrap();
+        let home = state
+            .ocean
+            .first_port_for_nation(&state.map, BUYER.nation())
+            .unwrap();
         let (_, escort) = encounter_force(&mut state, BUYER.nation(), home, TaskForceOrder::Escort);
         let mut expected = state.rng;
         for _ in 0..3 {
             expected.next_crt_rand();
         }
         let world = &mut state.start();
-        carry_out_navy_orders_without_tactical_battles(world);
+        execute_navy_orders(world);
         assert_eq!(*world.resource::<SimulationRng>(), expected);
         assert!(!navy_record(world).task_forces().any(|(id, _)| id == escort));
         assert_eq!(world.nation::<DealBook>(BUYER).0[GOODS][0].amount, 4);
@@ -1372,7 +1378,10 @@ mod tests {
     #[test]
     fn winning_the_escort_battle_does_not_grant_the_raider_a_second_interception() {
         let (mut state, raider, _) = convoy(27, BUYER);
-        let home = first_port_zone_for_nation(BUYER.nation(), &state.map, &state.ocean).unwrap();
+        let home = state
+            .ocean
+            .first_port_for_nation(&state.map, BUYER.nation())
+            .unwrap();
         let (guard, _) = encounter_force(&mut state, BUYER.nation(), home, TaskForceOrder::Escort);
         // At 0x55842c retail resolves the fight strategically and clears
         // the candidate. This seed sinks the escort in three volleys.
@@ -1382,7 +1391,7 @@ mod tests {
             expected.next_crt_rand();
         }
         let world = &mut state.start();
-        assert_eq!(carry_out_navy_orders_without_tactical_battles(world), None);
+        execute_navy_orders(world);
         assert_eq!(*world.resource::<SimulationRng>(), expected);
         assert_eq!(navy_record(world)[raider].strength, 158);
         let [report] = &world.resource::<BattleReports>()[..] else {
@@ -1407,7 +1416,10 @@ mod tests {
     #[test]
     fn mixed_escorts_roll_in_toolbar_order_with_older_ships_first_within_a_slot() {
         let (mut state, _, raider) = convoy(1, BUYER);
-        let port = first_port_zone_for_nation(BUYER.nation(), &state.map, &state.ocean).unwrap();
+        let port = state
+            .ocean
+            .first_port_for_nation(&state.map, BUYER.nation())
+            .unwrap();
         let [frigate, line, ironclad, scout] = [
             ShipType::Frigate,
             ShipType::ShipOfTheLine,
@@ -1460,11 +1472,11 @@ mod tests {
             Some(state.turn.economic_turn as i16);
         let before = state.rng;
         let world = &mut state.start();
-        carry_out_navy_orders_without_tactical_battles(world);
+        execute_navy_orders(world);
         assert_eq!(*world.resource::<SimulationRng>(), before);
         assert!(world.resource::<BattleReports>().is_empty());
         world.resource_mut::<TurnState>().economic_turn += 1;
-        carry_out_navy_orders_without_tactical_battles(world);
+        execute_navy_orders(world);
         assert_eq!(world.resource::<BattleReports>().len(), 1);
     }
 

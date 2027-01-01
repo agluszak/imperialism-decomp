@@ -7,7 +7,6 @@ use crate::civilian_phase::count_resource_yields;
 use crate::military::{CommissionAdmiral, launch_ship};
 use crate::military_phase::eligible_great_power;
 use crate::news::announce_later;
-use crate::ocean::first_port_zone_for_nation;
 use crate::recruitment::{NameLandUnits, RecruitCivilian};
 use crate::trade::set_merchant_capacity;
 use crate::transport::add_created_items;
@@ -481,8 +480,9 @@ fn spawn_pending_navy_growth_unit(
     let nation = slot.nation.nation();
     let ship_type = technology.navy_growth_ship_type;
     let flagship = crate::city::ship_creates_navy_object(ship_type).then(|| {
-        let zone =
-            first_port_zone_for_nation(nation, &map, &ocean).expect("navy growth requires a port");
+        let zone = ocean
+            .first_port_for_nation(&map, nation)
+            .expect("navy growth requires a port");
         launch_ship(
             nation,
             ship_type,

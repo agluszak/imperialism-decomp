@@ -9,7 +9,7 @@ use crate::military::{
 };
 use crate::missions::AiPowers;
 use crate::navy_orders::execution::{
-    OrderNavy, carry_out_navy_orders_without_tactical_battles, prepare_to_carry_out_navy_orders,
+    OrderNavy, execute_navy_orders, prepare_to_carry_out_navy_orders,
 };
 use crate::*;
 use bevy_ecs::prelude::*;
@@ -112,14 +112,6 @@ pub(crate) fn issue_orders(
 /// `TArmyMgr::CleanUpStacks` releases the map-context records before navy execution.
 fn clean_up_army_stacks(mut reports: ResMut<BattleReports>) {
     reports.clear();
-}
-
-fn execute_navy_orders(world: &mut World) {
-    // Windows clears preference slot 1 on startup. The turn path resolves
-    // combat strategically, unlike the interactive navy-order path.
-    if let Some(battle) = carry_out_navy_orders_without_tactical_battles(world) {
-        *world.resource_mut::<TurnContinuation>() = TurnContinuation::NavalBattle(battle);
-    }
 }
 
 pub(crate) fn order_army(

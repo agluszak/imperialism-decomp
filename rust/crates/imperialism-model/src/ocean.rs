@@ -127,6 +127,20 @@ impl Ocean {
         })
     }
 
+    /// Both convoy passes use the newest port of each original owner.
+    pub fn first_ports_by_nation(&self, map: &MapMgr) -> NationTable<Option<OceanZoneId>> {
+        let mut ports = NationTable::default();
+        for (zone, port) in self.port_zones() {
+            if let Some(owner) = map[port.port_tile]
+                .former_owner_nation
+                .and_then(TileOwnerTag::nation)
+            {
+                ports[owner] = Some(zone);
+            }
+        }
+        ports
+    }
+
     /// `TOcean::FindPortZoneBySelectedTile` visits the newest port first.
     pub fn port_zone_for_tile(&self, tile: TileId) -> Option<OceanZoneId> {
         self.port_zones()
@@ -305,7 +319,11 @@ mod tests {
         assert_eq!(ocean.zones[1].zone().status_code, Some(20));
         assert_eq!(ocean.zones[2].zone().status_code, Some(22));
         assert_eq!(rng.state(), 0x8082_a52f);
+        map[TileId::new(221)].owner_nation = Some(TileOwnerTag::from_nation(NationId::new(2)));
         assert_eq!(ocean.first_port_for_nation(&map, nation), Some(second));
+        let ports = ocean.first_ports_by_nation(&map);
+        assert_eq!(ports[nation], Some(second));
+        assert_eq!(ports[NationId::new(2)], None);
         assert_eq!(ocean.linked_zone_for_tile(&map, sea), Some(second));
         map[sea].action = TileAction::try_from_retail(14);
         assert_eq!(ocean.linked_zone_for_tile(&map, sea), Some(second));

@@ -37,6 +37,9 @@ pub(super) fn resolve_naval_interactions(world: &mut World) {
     if queue.is_empty() {
         return;
     }
+    let ports = world
+        .resource::<Ocean>()
+        .first_ports_by_nation(world.resource());
     for port in [TradePort::Home, TradePort::Counterparty] {
         for major in MajorNationId::all() {
             if world.access(
@@ -60,9 +63,7 @@ pub(super) fn resolve_naval_interactions(world: &mut World) {
                         TradePort::Home => major.nation(),
                         TradePort::Counterparty => deal.nation,
                     };
-                    let Some(zone) = world.access(|map: Res<MapMgr>, ocean: Res<Ocean>| {
-                        first_port_zone_for_nation(owner, &map, &ocean)
-                    }) else {
+                    let Some(zone) = ports[owner] else {
                         continue;
                     };
                     if let Some((force, outcome)) =

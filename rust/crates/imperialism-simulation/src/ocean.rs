@@ -4,14 +4,6 @@ use imperialism_model::*;
 
 pub(crate) const PORT_ZONE_MARKER: Option<TileAction> = TileAction::try_from_retail(-14);
 
-pub(crate) fn first_port_zone_for_nation(
-    nation: NationId,
-    map: &MapMgr,
-    ocean: &Ocean,
-) -> Option<OceanZoneId> {
-    ocean.first_port_for_nation(map, nation)
-}
-
 /// `TOcean::EnsurePortZoneForTile` (0x005635e0).
 pub(crate) fn ensure_port_zone_for_tile(
     tile: TileId,
