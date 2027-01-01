@@ -31,18 +31,41 @@ pub(in crate::ui::city) fn bind_order_bar(
     row: generated::OrderRow,
     order: CityOrderId,
     turn: &TurnState,
-    nations: &Nations,
+    nations: &NationEntities,
+    treasuries: &Query<&Treasury>,
+    eligible: &Query<&DiplomacyEligible>,
+    credits: &Query<&Credit>,
+    city_orders: &Query<&CityOrders>,
+    production: &Query<&Production>,
+    stockpiles: &Query<&Stockpile>,
+    workforces: &Query<&Workforce>,
 ) {
     // TRailAmtBar::DoPostCreate captures auxValueA when the dialog opens.
     // UpdateMax moves the limit marker without rescaling clicks or the fill.
     let nation = turn.active_major_nation();
-    let city = &nations.major(nation).city;
+
     let range = match order {
-        CityOrderId::Item(item) => city.production_orders[item.facility()],
-        CityOrderId::FoodProcessing | CityOrderId::TransportCapacity => {
-            city.population.available_labor() / 2
+        CityOrderId::Item(item) => {
+            nations.city(nation, production).production_orders[item.facility()]
         }
-        _ => city_order_limit(nation, order, nations).maximum,
+        CityOrderId::FoodProcessing | CityOrderId::TransportCapacity => {
+            nations.city(nation, workforces).available_labor() / 2
+        }
+        _ => {
+            city_order_limit(
+                nation,
+                order,
+                nations,
+                treasuries,
+                eligible,
+                credits,
+                city_orders,
+                production,
+                stockpiles,
+                workforces,
+            )
+            .maximum
+        }
     };
     let bar = OrderBar {
         order,
@@ -52,9 +75,11 @@ pub(in crate::ui::city) fn bind_order_bar(
     let step = bar.step();
     bind_step_pair(commands, [row.left, row.rght], move |direction| {
         let delta = direction * step;
-        move |_: On<ScreenAction>, turn: Res<TurnState>, mut nations: ResMut<Nations>| {
-            let nation = turn.active_major_nation();
-            let _ = adjust_city_order(nation, order, delta, &mut nations);
+        move |_: On<ScreenAction>, mut commands: Commands| {
+            commands.trigger(AdjustCityOrder {
+                order,
+                change: delta,
+            });
         }
     });
     let gauge = row.bar;
@@ -66,22 +91,34 @@ fn on_order_bar_click(
     click: On<AmountBarClick>,
     bars: Query<&OrderBar>,
     turn: Res<TurnState>,
-    mut nations: ResMut<Nations>,
+    nations: Res<NationEntities>,
+    city_orders: Query<&CityOrders>,
+    mut commands: Commands,
 ) {
     let bar = bars.get(click.entity).expect("bound city order bar");
     let nation = turn.active_major_nation();
 
-    let previous = city_order_quantity(nation, bar.order, &nations);
+    let previous = city_order_quantity(nation, bar.order, &nations, &city_orders);
     let geometry = bar.geometry;
     let x = amount_bar_x_from_normalized(geometry, click.x);
     let value = amount_bar_click_value(geometry, x, previous);
     let quantity = quantize_amount_bar_value(value, bar.step());
-    let _ = set_city_order_quantity(nation, bar.order, quantity, &mut nations);
+    commands.trigger(SetCityOrder {
+        order: bar.order,
+        quantity,
+    });
 }
 
 pub(in crate::ui::city) fn render_order_bars(
     turn: Res<TurnState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    treasuries: Query<&Treasury>,
+    eligible: Query<&DiplomacyEligible>,
+    credits: Query<&Credit>,
+    city_orders: Query<&CityOrders>,
+    production: Query<&Production>,
+    stockpiles: Query<&Stockpile>,
+    workforces: Query<&Workforce>,
     bars: Query<(&OrderBar, &AmountBarParts, &Node)>,
     mut children: Query<&mut Node, Without<AmountBarParts>>,
     mut texts: Query<&mut Text>,
@@ -89,8 +126,20 @@ pub(in crate::ui::city) fn render_order_bars(
     let nation = turn.active_major_nation();
 
     for (bar, parts, node) in &bars {
-        let value = city_order_quantity(nation, bar.order, &nations);
-        let maximum = city_order_limit(nation, bar.order, &nations).maximum;
+        let value = city_order_quantity(nation, bar.order, &nations, &city_orders);
+        let maximum = city_order_limit(
+            nation,
+            bar.order,
+            &nations,
+            &treasuries,
+            &eligible,
+            &credits,
+            &city_orders,
+            &production,
+            &stockpiles,
+            &workforces,
+        )
+        .maximum;
         let geometry = bar.geometry;
         children
             .get_mut(parts.fill)
@@ -191,17 +240,17 @@ pub(super) fn bind_recruitment_order_row<
     };
     bind_radio_action(commands, button, on_select);
     for (control, delta) in [(row.minus, -1), (row.plus, 1)] {
-        let adjust = move |_: On<ScreenAction>,
-                           mut views: Query<&mut V>,
-                           turn: Res<TurnState>,
-                           mut nations: ResMut<Nations>| {
-            let Ok(view) = views.get_mut(root) else {
-                return;
+        let adjust =
+            move |_: On<ScreenAction>, mut views: Query<&mut V>, mut commands: Commands| {
+                let Ok(view) = views.get_mut(root) else {
+                    return;
+                };
+                select(view);
+                commands.trigger(AdjustCityOrder {
+                    order,
+                    change: delta,
+                });
             };
-            select(view);
-            let nation = turn.active_major_nation();
-            let _ = adjust_city_order(nation, order, delta, &mut nations);
-        };
         bind_screen_action(commands, control, adjust);
     }
 }
@@ -209,7 +258,7 @@ pub(super) fn bind_recruitment_order_row<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::test_support::{beginning_of_game, enable_visibility};
+    use crate::ui::test_support::{beginning_of_game, city_order_quantity, enable_visibility};
     use crate::ui::widgets::step_arrow::Step;
     use bevy::ui_widgets::{Button, ButtonPlugin, RadioButton};
 
@@ -218,16 +267,16 @@ mod tests {
     fn order_app() -> App {
         let mut app = App::new();
         app.init_resource::<ButtonInput<KeyCode>>();
-        app.add_plugins((MinimalPlugins, ButtonPlugin))
+        app.add_plugins((MinimalPlugins, ButtonPlugin, SimulationPlugin))
             .init_resource::<NextState<AppState>>();
         beginning_of_game().install(app.world_mut());
         enable_visibility(&mut app);
         app
     }
 
-    fn quantity(app: &App) -> i16 {
-        let session = GameSnapshot::capture(app.world());
-        city_order_quantity(session.turn.active_major_nation(), ORDER, &session.nations)
+    fn quantity(app: &mut App) -> i16 {
+        let nation = app.world().resource::<TurnState>().active_major_nation();
+        city_order_quantity(nation, ORDER, app.world_mut())
     }
 
     #[test]
@@ -263,12 +312,12 @@ mod tests {
         });
         app.update();
         assert!(app.world().get::<InteractionDisabled>(number).is_some());
-        let before = quantity(&app);
+        let before = quantity(&mut app);
         app.world_mut().entity_mut(row).insert(Visibility::Hidden);
         app.update();
         app.world_mut().trigger(Activate { entity: plus });
         app.world_mut().flush();
-        assert_eq!(quantity(&app), before);
+        assert_eq!(quantity(&mut app), before);
         assert!(!app.world().get::<Selected>(root).unwrap().0);
         app.world_mut()
             .entity_mut(row)
@@ -276,12 +325,12 @@ mod tests {
         app.update();
         app.world_mut().trigger(Activate { entity: plus });
         app.world_mut().flush();
-        assert_eq!(quantity(&app), before + 1);
+        assert_eq!(quantity(&mut app), before + 1);
         assert!(app.world().get::<Selected>(root).unwrap().0);
         app.world_mut().get_mut::<Selected>(root).unwrap().0 = false;
         app.world_mut().trigger(Activate { entity: minus });
         app.world_mut().flush();
-        assert_eq!(quantity(&app), before);
+        assert_eq!(quantity(&mut app), before);
         assert!(app.world().get::<Selected>(root).unwrap().0);
     }
 
@@ -304,23 +353,45 @@ mod tests {
         world.entity_mut(bar).insert(AmountBarParts { fill, limit });
         app.add_systems(
             Startup,
-            move |mut commands: Commands, turn: Res<TurnState>, nations: Res<Nations>| {
-                bind_order_bar(&mut commands, controls, ORDER, &turn, &nations);
+            move |mut commands: Commands,
+                  turn: Res<TurnState>,
+                  nations: Res<NationEntities>,
+                  treasuries: Query<&Treasury>,
+                  eligible: Query<&DiplomacyEligible>,
+                  credits: Query<&Credit>,
+                  city_orders: Query<&CityOrders>,
+                  production: Query<&Production>,
+                  stockpiles: Query<&Stockpile>,
+                  workforces: Query<&Workforce>| {
+                bind_order_bar(
+                    &mut commands,
+                    controls,
+                    ORDER,
+                    &turn,
+                    &nations,
+                    &treasuries,
+                    &eligible,
+                    &credits,
+                    &city_orders,
+                    &production,
+                    &stockpiles,
+                    &workforces,
+                );
             },
         );
         app.update();
         let bound = app.world().get::<OrderBar>(bar).unwrap();
         assert_eq!(bound.order, ORDER);
         assert_eq!(bound.quantity, number);
-        let before = quantity(&app);
+        let before = quantity(&mut app);
         app.world_mut().trigger(Activate { entity: right });
         app.world_mut().flush();
-        assert_eq!(quantity(&app), before);
+        assert_eq!(quantity(&mut app), before);
         app.world_mut().trigger(Step { entity: right });
         app.world_mut().flush();
-        assert_eq!(quantity(&app), before + 1);
+        assert_eq!(quantity(&mut app), before + 1);
         app.world_mut().trigger(Step { entity: left });
         app.world_mut().flush();
-        assert_eq!(quantity(&app), before);
+        assert_eq!(quantity(&mut app), before);
     }
 }

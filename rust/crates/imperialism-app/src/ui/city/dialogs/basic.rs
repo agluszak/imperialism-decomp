@@ -83,7 +83,14 @@ pub(in crate::ui::city) fn bind_food(
     scenes: SceneParts<generated::Citydlog9212>,
     assets: RetailUiAssets,
     turn: Res<TurnState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    treasuries: Query<&Treasury>,
+    eligible: Query<&DiplomacyEligible>,
+    credits: Query<&Credit>,
+    city_orders: Query<&CityOrders>,
+    production: Query<&Production>,
+    stockpiles: Query<&Stockpile>,
+    workforces: Query<&Workforce>,
 ) {
     let scene = scenes.of(root);
     let slot = CityFacilitySlot::FoodProcessing;
@@ -96,6 +103,13 @@ pub(in crate::ui::city) fn bind_food(
         CityOrderId::FoodProcessing,
         &turn,
         &nations,
+        &treasuries,
+        &eligible,
+        &credits,
+        &city_orders,
+        &production,
+        &stockpiles,
+        &workforces,
     );
     for control in [scene.labv, scene.grai, scene.prod, scene.fish] {
         bind_input_marker(&mut commands, &assets, control);
@@ -108,7 +122,14 @@ pub(in crate::ui::city) fn bind_power(
     scenes: SceneParts<generated::Citydlog9211>,
     assets: RetailUiAssets,
     turn: Res<TurnState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    treasuries: Query<&Treasury>,
+    eligible: Query<&DiplomacyEligible>,
+    credits: Query<&Credit>,
+    city_orders: Query<&CityOrders>,
+    production: Query<&Production>,
+    stockpiles: Query<&Stockpile>,
+    workforces: Query<&Workforce>,
 ) {
     let scene = scenes.of(root);
     let slot = CityFacilitySlot::PowerPlant;
@@ -120,6 +141,13 @@ pub(in crate::ui::city) fn bind_power(
         CityOrderId::PowerPlant,
         &turn,
         &nations,
+        &treasuries,
+        &eligible,
+        &credits,
+        &city_orders,
+        &production,
+        &stockpiles,
+        &workforces,
     );
     bind_input_marker(&mut commands, &assets, scene.fuel);
     commands.entity(scene.fuel).insert(Visibility::Hidden);
@@ -131,7 +159,14 @@ pub(in crate::ui::city) fn bind_transport(
     scenes: SceneParts<generated::Citydlog9214>,
     assets: RetailUiAssets,
     turn: Res<TurnState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    treasuries: Query<&Treasury>,
+    eligible: Query<&DiplomacyEligible>,
+    credits: Query<&Credit>,
+    city_orders: Query<&CityOrders>,
+    production: Query<&Production>,
+    stockpiles: Query<&Stockpile>,
+    workforces: Query<&Workforce>,
 ) {
     let scene = scenes.of(root);
     let slot = CityFacilitySlot::Transport;
@@ -143,6 +178,13 @@ pub(in crate::ui::city) fn bind_transport(
         CityOrderId::TransportCapacity,
         &turn,
         &nations,
+        &treasuries,
+        &eligible,
+        &credits,
+        &city_orders,
+        &production,
+        &stockpiles,
+        &workforces,
     );
     for control in [scene.labv, scene.lumb, scene.stee] {
         bind_input_marker(&mut commands, &assets, control);
@@ -155,7 +197,14 @@ pub(in crate::ui::city) fn bind_population(
     scenes: SceneParts<generated::Citydlog9215>,
     assets: RetailUiAssets,
     turn: Res<TurnState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    treasuries: Query<&Treasury>,
+    eligible: Query<&DiplomacyEligible>,
+    credits: Query<&Credit>,
+    city_orders: Query<&CityOrders>,
+    production: Query<&Production>,
+    stockpiles: Query<&Stockpile>,
+    workforces: Query<&Workforce>,
 ) {
     let scene = scenes.of(root);
     let slot = CityFacilitySlot::RegionalPopulation;
@@ -167,6 +216,13 @@ pub(in crate::ui::city) fn bind_population(
         CityOrderId::PopulationGrowth,
         &turn,
         &nations,
+        &treasuries,
+        &eligible,
+        &credits,
+        &city_orders,
+        &production,
+        &stockpiles,
+        &workforces,
     );
     for control in [scene.food, scene.clot, scene.furn] {
         bind_input_marker(&mut commands, &assets, control);
@@ -176,71 +232,122 @@ pub(in crate::ui::city) fn bind_population(
 pub(in crate::ui::city) fn render_warehouse(
     scene: Single<&generated::Citydlog9213>,
     turn: Res<TurnState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    production: Query<&Production>,
+    stockpiles: Query<&Stockpile>,
+    workforces: Query<&Workforce>,
     mut ui: CityUi,
 ) {
-    let city = &nations.major(turn.active_major_nation()).city;
     for (entity, resource) in warehouse_stocks(&scene) {
         let value = if resource == ResourceKind::Livestock {
-            city.stockpile[ResourceKind::Fish] + city.stockpile[ResourceKind::Livestock]
+            nations.city(turn.active_major_nation(), &stockpiles)[ResourceKind::Fish]
+                + nations.city(turn.active_major_nation(), &stockpiles)[ResourceKind::Livestock]
         } else {
-            city.stockpile[resource]
+            nations.city(turn.active_major_nation(), &stockpiles)[resource]
         };
         ui.text(entity, value.to_string());
     }
-    ui.text(scene.labo, city.population.strength().to_string());
-    ui.text(scene.powe, city.power_available.to_string());
+    ui.text(
+        scene.labo,
+        nations
+            .city(turn.active_major_nation(), &workforces)
+            .strength()
+            .to_string(),
+    );
+    ui.text(
+        scene.powe,
+        nations
+            .city(turn.active_major_nation(), &production)
+            .power_available
+            .to_string(),
+    );
 }
 
 pub(in crate::ui::city) fn render_food(
     scene: Single<&generated::Citydlog9212>,
     turn: Res<TurnState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    stockpiles: Query<&Stockpile>,
+    workforces: Query<&Workforce>,
     mut ui: CityUi,
 ) {
     let nation = turn.active_major_nation();
-    let city = &nations.major(nation).city;
-    ui.visible(scene.labv, city.population.strength() >= 2);
-    ui.visible(scene.grai, city.stockpile[ResourceKind::Grain] >= 2);
-    ui.visible(scene.prod, city.stockpile[ResourceKind::Fruit] >= 1);
+
+    ui.visible(
+        scene.labv,
+        nations.city(nation, &workforces).strength() >= 2,
+    );
+    ui.visible(
+        scene.grai,
+        nations.city(nation, &stockpiles)[ResourceKind::Grain] >= 2,
+    );
+    ui.visible(
+        scene.prod,
+        nations.city(nation, &stockpiles)[ResourceKind::Fruit] >= 1,
+    );
     ui.visible(
         scene.fish,
-        city.stockpile[ResourceKind::Fish] + city.stockpile[ResourceKind::Livestock] >= 1,
+        nations.city(nation, &stockpiles)[ResourceKind::Fish]
+            + nations.city(nation, &stockpiles)[ResourceKind::Livestock]
+            >= 1,
     );
 }
 
 pub(in crate::ui::city) fn render_transport(
     scene: Single<&generated::Citydlog9214>,
     turn: Res<TurnState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    stockpiles: Query<&Stockpile>,
+    workforces: Query<&Workforce>,
     mut ui: CityUi,
 ) {
     let nation = turn.active_major_nation();
-    let city = &nations.major(nation).city;
-    ui.visible(scene.labv, city.population.strength() >= 2);
-    ui.visible(scene.lumb, city.stockpile[ResourceKind::Lumber] < 1);
-    ui.visible(scene.stee, city.stockpile[ResourceKind::Steel] < 1);
+
+    ui.visible(
+        scene.labv,
+        nations.city(nation, &workforces).strength() >= 2,
+    );
+    ui.visible(
+        scene.lumb,
+        nations.city(nation, &stockpiles)[ResourceKind::Lumber] < 1,
+    );
+    ui.visible(
+        scene.stee,
+        nations.city(nation, &stockpiles)[ResourceKind::Steel] < 1,
+    );
 }
 
 pub(in crate::ui::city) fn render_population(
     scene: Single<&generated::Citydlog9215>,
     turn: Res<TurnState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    holdings: Query<&Holdings>,
+    production: Query<&Production>,
+    pending_actions: Query<&PendingActions>,
+    stockpiles: Query<&Stockpile>,
     assets: Res<RetailAssetsResource>,
     mut ui: CityUi,
 ) {
     let nation = turn.active_major_nation();
-    let major = nations.major(nation);
-    let city = &major.city;
+
     let capacity_template = city_text(&assets, 0x10);
     let province_template = city_text(&assets, 0x1d);
-    ui.visible(scene.food, city.stockpile[ResourceKind::Food] >= 1);
-    ui.visible(scene.clot, city.stockpile[ResourceKind::Clothing] >= 1);
-    ui.visible(scene.furn, city.stockpile[ResourceKind::Furniture] >= 1);
-    let owned_regions = major.common.owned_region_count();
-    let building = city.building_type(
+    ui.visible(
+        scene.food,
+        nations.city(nation, &stockpiles)[ResourceKind::Food] >= 1,
+    );
+    ui.visible(
+        scene.clot,
+        nations.city(nation, &stockpiles)[ResourceKind::Clothing] >= 1,
+    );
+    ui.visible(
+        scene.furn,
+        nations.city(nation, &stockpiles)[ResourceKind::Furniture] >= 1,
+    );
+    let owned_regions = nations.read(nation, &holdings).0.len();
+    let building = nations.city(nation, &production).building_type(
         CityFacilitySlot::RegionalPopulation,
-        &major.economy,
+        nations.read(nation, &pending_actions),
         owned_regions,
     );
     ui.text(
@@ -264,7 +371,7 @@ fn food_slider_keeps_its_opening_scale_when_power_changes() -> anyhow::Result<()
     let mut major = parts.nations.major(nation).clone();
     major.city.orders.food_processing.quantity = 2;
     major.city.stockpile[ResourceKind::Fuel] = 1;
-    parts.nations = Nations::new([(nation, major)], indexmap::IndexMap::new());
+    parts.nations = NationRecords::new([(nation, major)], indexmap::IndexMap::new());
     let mut app = test_support::retail_app(AppState::City)?;
     crate::ui::insert_game_session_world(app.world_mut(), parts.with_loaded_stacks());
     app.add_plugins(CityPlugin);
@@ -282,15 +389,10 @@ fn food_slider_keeps_its_opening_scale_when_power_changes() -> anyhow::Result<()
     let bar = *world.get::<AmountBarParts>(control).unwrap();
     let width = world.get::<Node>(bar.fill).unwrap().width;
     assert!(matches!(width, Val::Px(value) if value > 0.0));
-    assert_eq!(
-        adjust_city_order(
-            nation,
-            CityOrderId::PowerPlant,
-            6,
-            &mut world.resource_mut()
-        ),
-        Ok(())
-    );
+    world.trigger(AdjustCityOrder {
+        order: CityOrderId::PowerPlant,
+        change: 6,
+    });
     app.update();
     assert_eq!(app.world().get::<Node>(bar.fill).unwrap().width, width);
     Ok(())

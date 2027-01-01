@@ -114,14 +114,16 @@ fn dismiss_units(
     turn: Res<TurnState>,
     map: Res<MapMgr>,
     provinces: Res<ProvinceEntities>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    names: Query<&CountryName>,
+    homes: Query<&HomeTile>,
     units: Query<(&Owner, &StationedIn, &MilitaryOrder, &UnitName)>,
 ) {
     // TGarrisonView::Close changes the minister portrait only when this specific
     // unit is actually dismissed in the capital, including with alerts disabled.
     let player = turn.active_nation;
-    if nations.display_name(player) == Some("Frog")
-        && capitol_province(player, &map, &nations) == Some(province)
+    if nations.get(player, &names).map(|name| name.0.as_str()) == Some("Frog")
+        && capitol_province(player, &map, &nations, &homes) == Some(province)
         && garrison_dismissals(provinces[province], &turn, &units).any(|name| name == "Snidely")
     {
         commands.insert_resource(crate::ui::linger::AlternateInteriorMinister);

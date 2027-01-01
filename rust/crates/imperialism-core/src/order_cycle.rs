@@ -1,6 +1,5 @@
 //! Strategic-map order selection (`TMapUberPicture::CycleSelection`).
 
-use crate::ArmyOrders;
 use crate::army_orders::{
     apply_army_province_selection, find_next_selectable_army_province, reset_army_cycle,
 };
@@ -15,10 +14,10 @@ use crate::navy_orders::map_action::focus_navy_zone;
 use crate::navy_orders::player::next_navy_order_zone;
 use crate::navy_orders::roster::free_task_force;
 use crate::{
-    CivilianCompletion, CivilianPlaces, CivilianWorkOrder, CurrentWork, FinishedWork, FleetRoster,
-    LooseShips, MapMgr, NationId, Nations, NavyFocus, Ocean, OceanZoneId, ProvinceEntities,
-    ProvinceId, ProvinceOwners, SeaZone, StandingCivilians, TaskForceId, TaskForceOrder, TileId,
-    TurnState, WorldAccess,
+    ArmyOrders, CivilianCompletion, CivilianPlaces, CivilianWorkOrder, CountryStatus, CurrentWork,
+    FinishedWork, FleetRoster, HomeTile, LooseShips, MapMgr, NationEntities, NationId, NavyFocus,
+    Ocean, OceanZoneId, OverlayAnchor, ProvinceEntities, ProvinceId, ProvinceOwners, SeaZone,
+    StandingCivilians, TaskForceId, TaskForceOrder, TileId, TurnState, WorldAccess,
 };
 use bevy_ecs::prelude::*;
 
@@ -75,11 +74,15 @@ impl StrategicSelection {
 /// Release the temporary fleet from the previous visit before finding orders.
 pub fn enter_terrain_map(world: &mut World) -> StrategicCycle {
     let nation = world.resource::<TurnState>().active_nation;
-    world.access(|mut turn: ResMut<TurnState>, nations: Res<Nations>| {
-        if !nation_is_eligible_for_optional_phase(nation, &nations) {
-            turn.turn_flow_status_flags = u32::MAX;
-        }
-    });
+    world.access(
+        |mut turn: ResMut<TurnState>,
+         nations: Res<NationEntities>,
+         statuses: Query<&CountryStatus>| {
+            if !nation_is_eligible_for_optional_phase(nation, &nations, &statuses) {
+                turn.turn_flow_status_flags = u32::MAX;
+            }
+        },
+    );
     // A loaded game has the roster but no map cursor. Reclaim the player's
     // temporary ships even when no presentation selection survived.
     let temporary = world.access(
@@ -96,9 +99,14 @@ pub fn enter_terrain_map(world: &mut World) -> StrategicCycle {
         free_task_force(force, world);
     }
     let selection = cycle_strategic_selection(StrategicSelection::None, world);
-    world.access(|map: Res<MapMgr>, mut nations: ResMut<Nations>| {
-        remember_overlay_anchors(&map, &mut nations)
-    });
+    world.access(
+        |map: Res<MapMgr>,
+         nations: Res<NationEntities>,
+         homes: Query<&HomeTile>,
+         mut anchors: Query<&mut OverlayAnchor>| {
+            remember_overlay_anchors(&map, &nations, &homes, &mut anchors)
+        },
+    );
     selection
 }
 
@@ -117,9 +125,11 @@ pub(crate) fn cycle_strategic_selection(
         // The walk follows prevZone. A null predecessor starts at the head.
         (zone.get() != 0).then_some(zone)
     });
-    if world
-        .access(|nations: Res<Nations>| !nation_is_eligible_for_optional_phase(nation, &nations))
-    {
+    if world.access(
+        |nations: Res<NationEntities>, statuses: Query<&CountryStatus>| {
+            !nation_is_eligible_for_optional_phase(nation, &nations, &statuses)
+        },
+    ) {
         // Retail still checks for naval orders when the player is a protectorate.
         return (cycle_navy(navy_cursor, world), None);
     }
@@ -133,7 +143,8 @@ pub(crate) fn cycle_strategic_selection(
             |turn: Res<TurnState>,
              provinces: Res<ProvinceEntities>,
              owners: ProvinceOwners,
-             nations: Res<Nations>,
+             nations: Res<NationEntities>,
+             statuses: Query<&CountryStatus>,
              mut units: ArmyOrders| {
                 cycle_army_province(
                     from.army(),
@@ -141,6 +152,7 @@ pub(crate) fn cycle_strategic_selection(
                     &provinces,
                     &owners,
                     &nations,
+                    &statuses,
                     &mut units,
                 )
             },
@@ -167,9 +179,12 @@ pub(crate) fn cycle_strategic_selection(
             |turn: Res<TurnState>,
              provinces: Res<ProvinceEntities>,
              owners: ProvinceOwners,
-             nations: Res<Nations>,
+             nations: Res<NationEntities>,
+             statuses: Query<&CountryStatus>,
              mut units: ArmyOrders| {
-                cycle_army_province(None, &turn, &provinces, &owners, &nations, &mut units)
+                cycle_army_province(
+                    None, &turn, &provinces, &owners, &nations, &statuses, &mut units,
+                )
             },
         )
     {
@@ -204,7 +219,8 @@ fn cycle_army_province(
     turn: &TurnState,
     provinces: &ProvinceEntities,
     owners: &ProvinceOwners,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
     units: &mut ArmyOrders,
 ) -> Option<ProvinceId> {
     let nation = turn.active_nation;
@@ -217,6 +233,7 @@ fn cycle_army_province(
         provinces,
         owners,
         nations,
+        statuses,
         &units.as_readonly(),
     )?;
     apply_army_province_selection(provinces[province], units);
@@ -281,8 +298,7 @@ mod tests {
     use crate::navy_orders::player::{drop_task_force_ships, submit_navy_order};
     use crate::order_cycle::{cycle_strategic_selection, enter_terrain_map};
     use crate::territory::set_country_status;
-    use crate::test_support::unit_records;
-    use crate::test_support::{entity, game_state, push_unit, seed_province};
+    use crate::test_support::{entity, game_state, push_unit, seed_province, unit_records};
     use crate::*;
     use StrategicSelection::{Army, Civilian, Navy};
     use bevy_ecs::prelude::*;
@@ -563,14 +579,20 @@ mod tests {
 
     #[test]
     fn protectorate_skips_land_orders_but_can_still_focus_a_naval_force() {
-        let mut game = game_state();
+        let game = game_state();
         let nation = game.turn.active_nation;
-        set_country_status(
-            nation,
-            CountryStatus::ProtectorateOf(NationId::new(1)),
-            &mut game.nations,
+        let game = &mut game.start();
+        game.access(
+            |nations: Res<NationEntities>, mut statuses: Query<&mut CountryStatus>| {
+                set_country_status(
+                    nation,
+                    CountryStatus::ProtectorateOf(NationId::new(1)),
+                    &nations,
+                    &mut statuses,
+                )
+            },
         );
-        let world = &mut game.start();
+        let world = game;
         let civilian = add_civilian(world);
         let zone = OceanZoneId::new(0);
         let ship = add_frigate(world);

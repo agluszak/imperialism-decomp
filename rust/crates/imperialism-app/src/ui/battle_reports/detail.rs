@@ -46,7 +46,8 @@ fn bind_detail(
     mut commands: Commands,
     scenes: SceneParts<generated::Diplo1352>,
     mut assets: crate::ui::RetailUiAssets,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    names: Query<&CountryName>,
     battle_reports: Res<BattleReports>,
 ) {
     let scene = scenes.of(root);
@@ -100,6 +101,7 @@ fn bind_detail(
                 index,
                 row,
                 &nations,
+                &names,
             );
         }
     }
@@ -119,7 +121,8 @@ fn spawn_detail_row(
     panel: Entity,
     index: usize,
     row: &BattleReportUnit,
-    nations: &Nations,
+    nations: &NationEntities,
+    names: &Query<&CountryName>,
 ) {
     commands
         .spawn((
@@ -139,8 +142,8 @@ fn spawn_detail_row(
             BATTLE_REPORT_ITEM_IDENTITY => spawn_item_detail_row(parent, assets, row, None),
             BATTLE_REPORT_RUPT_IDENTITY => {
                 let owner = nations
-                    .common(NationId::new(row.strength_bucket as u8))
-                    .map_or("", |nation| nation.display_name.as_str());
+                    .get(NationId::new(row.strength_bucket as u8), names)
+                    .map_or("", |nation| nation.0.as_str());
                 spawn_item_detail_row(parent, assets, row, Some(owner));
             }
             _ => spawn_detail_label(

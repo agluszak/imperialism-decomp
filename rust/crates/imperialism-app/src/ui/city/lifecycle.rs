@@ -47,7 +47,10 @@ fn open_building(
     mut audio: crate::media::RetailAudioAssets,
     turn: Res<TurnState>,
     technology: Res<TechnologyState>,
-    mut nations: ResMut<Nations>,
+    nations: Res<NationEntities>,
+    holdings: Query<&Holdings>,
+    production: Query<&Production>,
+    pending_actions: Query<&PendingActions>,
     mut commands: Commands,
 ) {
     let slot = request.slot;
@@ -55,9 +58,17 @@ fn open_building(
     if dialogs.iter().any(|dialog| dialog.slot == slot) {
         return;
     }
-    match city_building_click(nation, slot, &technology, &nations) {
+    match city_building_click(
+        nation,
+        slot,
+        &technology,
+        &nations,
+        &holdings,
+        &production,
+        &pending_actions,
+    ) {
         Some(CityBuildingClick::Construction) => {
-            open_city_construction_dialog(&mut commands, nation, slot, &mut nations);
+            open_city_construction_dialog(&mut commands, slot);
         }
         Some(CityBuildingClick::Production) => {
             // TCityProductionView::DoMouseCommand, g_cityBuildingSoundCueOffsets

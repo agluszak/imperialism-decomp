@@ -9,8 +9,9 @@ use super::retail::raster::{IndexedRasterExt, indexed_picture};
 use super::retail::{RetailUiAssets, absolute_node};
 use bevy::prelude::*;
 use imperialism_core::{
-    DiplomacyState, MajorNationId, MajorNationTable, MapMgr, NationId, NationTable, Nations,
-    ProvinceEntities, ProvinceId, ProvinceOwners, TileId, TurnState,
+    CountryName, CountryStatus, DiplomacyState, MajorNationId, MajorNationTable, MapMgr,
+    NationEntities, NationId, NationTable, OverlayAnchor, ProvinceEntities, ProvinceId,
+    ProvinceOwners, TileId, TurnState,
 };
 use imperialism_formats::{IndexedPicture, PictureId};
 
@@ -79,7 +80,10 @@ pub(super) fn spawn_council_map(
     provinces: &ProvinceEntities,
     owners: &ProvinceOwners,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    names: &Query<&CountryName>,
+    statuses: &Query<&CountryStatus>,
+    anchors: &Query<&OverlayAnchor>,
 ) {
     let (countries, origins) = {
         let owner = diplomacy_map_owners(map_state, nations);
@@ -99,7 +103,9 @@ pub(super) fn spawn_council_map(
         ))
         .id();
     let countries = NationId::all().filter(|&nation| origins[nation].is_some());
-    spawn_diplomacy_nation_labels(commands, assets, map, countries, map_state, nations);
+    spawn_diplomacy_nation_labels(
+        commands, assets, map, countries, map_state, nations, names, statuses, anchors,
+    );
 
     spawn_vote_flags(
         commands,

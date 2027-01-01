@@ -3,12 +3,12 @@
 use super::*;
 use crate::*;
 
-pub(crate) fn ship_max_order(state: &ShipOrderState, city: &CityState) -> i16 {
+pub(crate) fn ship_max_order(state: &ShipOrderState, stockpile: &Stockpile) -> i16 {
     let costs = ship_order_costs(state.ship_type);
     let mut limit = 10_000_i16;
     for (resource, cost) in costs.iter() {
         if cost != 0 {
-            limit = limit.min(city.stockpile[resource] / cost);
+            limit = limit.min(stockpile[resource] / cost);
         }
     }
     state.progress.quantity + limit

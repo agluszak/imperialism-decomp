@@ -13,8 +13,9 @@ use bevy::ui::InteractionDisabled;
 #[cfg(test)]
 use bevy::ui_widgets::Activate;
 use imperialism_core::{
-    DiplomacyState, FightingShips, FightingUnits, MajorNationTable, Nations, StatusMetric,
-    TurnState, status_chart,
+    AidAllocation, CityOrders, CountryName, CountryStatus, DiplomacyState, FightingShips,
+    FightingUnits, Holdings, MajorNationTable, NationCapacities, NationEntities, Production,
+    StatusMetric, TradeLedger, TurnState, Workforce, status_chart,
 };
 use imperialism_formats::{PictureId, RetailTextStylePreset, SoundId};
 
@@ -50,7 +51,20 @@ fn bind(
     scene: Single<(Entity, &generated::Linger4300), Added<generated::Linger4300>>,
     mut assets: RetailUiAssets,
     diplomacy: Res<DiplomacyState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    (names, statuses, holdings, capacities): (
+        Query<&CountryName>,
+        Query<&CountryStatus>,
+        Query<&Holdings>,
+        Query<&NationCapacities>,
+    ),
+    (ledgers, aid, city_orders, production): (
+        Query<&TradeLedger>,
+        Query<&AidAllocation>,
+        Query<&CityOrders>,
+        Query<&Production>,
+    ),
+    workforces: Query<&Workforce>,
     units: FightingUnits,
     navy: FightingShips,
     mut images: Query<&mut ImageNode>,
@@ -113,6 +127,15 @@ fn bind(
         foreground,
         &diplomacy,
         &nations,
+        &names,
+        &statuses,
+        &holdings,
+        &capacities,
+        &ledgers,
+        &aid,
+        &city_orders,
+        &production,
+        &workforces,
         &units,
         &navy,
     );
@@ -129,7 +152,16 @@ fn spawn_rows(
     main: Entity,
     foreground: TextColor,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    names: &Query<&CountryName>,
+    statuses: &Query<&CountryStatus>,
+    holdings: &Query<&Holdings>,
+    capacities: &Query<&NationCapacities>,
+    ledgers: &Query<&TradeLedger>,
+    aid: &Query<&AidAllocation>,
+    city_orders: &Query<&CityOrders>,
+    production: &Query<&Production>,
+    workforces: &Query<&Workforce>,
     units: &FightingUnits,
     navy: &FightingShips,
 ) -> MajorNationTable<Option<StatusRow>> {
@@ -141,6 +173,14 @@ fn spawn_rows(
         StatusMetric::CouncilProjection,
         diplomacy,
         nations,
+        statuses,
+        holdings,
+        capacities,
+        ledgers,
+        aid,
+        city_orders,
+        production,
+        workforces,
         units,
         navy,
     )
@@ -171,7 +211,12 @@ fn spawn_rows(
         ));
         commands.spawn((
             at(154, 0),
-            Text::new(nations.display_name(id.nation()).unwrap_or_default()),
+            Text::new(
+                nations
+                    .get(id.nation(), names)
+                    .map(|name| name.0.as_str())
+                    .unwrap_or_default(),
+            ),
             font.clone(),
             layout,
             height,
@@ -212,7 +257,19 @@ fn select_tab(
     mut texts: Query<&mut Text>,
     mut nodes: Query<&mut Node>,
     diplomacy: Res<DiplomacyState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    (statuses, holdings, capacities, ledgers): (
+        Query<&CountryStatus>,
+        Query<&Holdings>,
+        Query<&NationCapacities>,
+        Query<&TradeLedger>,
+    ),
+    (aid, city_orders, production, workforces): (
+        Query<&AidAllocation>,
+        Query<&CityOrders>,
+        Query<&Production>,
+        Query<&Workforce>,
+    ),
     units: FightingUnits,
     navy: FightingShips,
     mut audio: RetailAudioAssets,
@@ -226,9 +283,23 @@ fn select_tab(
     chart.selected = activate.entity;
     images.get_mut(chart.selected).unwrap().color = Color::WHITE;
     texts.get_mut(chart.title).unwrap().0.clone_from(&caption.0);
-    for (rank, (id, value)) in status_chart(tab.0, &diplomacy, &nations, &units, &navy)
-        .into_iter()
-        .enumerate()
+    for (rank, (id, value)) in status_chart(
+        tab.0,
+        &diplomacy,
+        &nations,
+        &statuses,
+        &holdings,
+        &capacities,
+        &ledgers,
+        &aid,
+        &city_orders,
+        &production,
+        &workforces,
+        &units,
+        &navy,
+    )
+    .into_iter()
+    .enumerate()
     {
         let row = chart.rows[id].as_ref().expect("eligible nation has a row");
         let mut node = nodes.get_mut(row.root).unwrap();
@@ -264,8 +335,7 @@ fn close(_: On<ScreenAction>, turn: Res<TurnState>, mut next: ResMut<NextState<A
 mod tests {
     use super::*;
     use crate::ui::{self, test_support};
-    use imperialism_core::WorldAccess;
-    use imperialism_core::{GameSnapshot, resume_retail_save_on_strategic_map};
+    use imperialism_core::{GameSnapshot, WorldAccess, resume_retail_save_on_strategic_map};
 
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
@@ -309,10 +379,32 @@ mod tests {
             assert!(labels.iter().any(|label| label.0 == caption));
             let ranked = game.access(
                 |diplomacy: Res<DiplomacyState>,
-                 nations: Res<Nations>,
+                 nations: Res<NationEntities>,
+                 statuses: Query<&CountryStatus>,
+                 holdings: Query<&Holdings>,
+                 capacities: Query<&NationCapacities>,
+                 ledgers: Query<&TradeLedger>,
+                 aid: Query<&AidAllocation>,
+                 city_orders: Query<&CityOrders>,
+                 production: Query<&Production>,
+                 workforces: Query<&Workforce>,
                  units: FightingUnits,
                  navy: FightingShips| {
-                    status_chart(metric, &diplomacy, &nations, &units, &navy)
+                    status_chart(
+                        metric,
+                        &diplomacy,
+                        &nations,
+                        &statuses,
+                        &holdings,
+                        &capacities,
+                        &ledgers,
+                        &aid,
+                        &city_orders,
+                        &production,
+                        &workforces,
+                        &units,
+                        &navy,
+                    )
                 },
             );
             assert_eq!(labels.len(), ranked.len() + 1);

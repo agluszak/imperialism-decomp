@@ -561,10 +561,15 @@ pub fn toggle_player_diplomacy_grant(
     grant: DiplomacyGrant,
     turn: &TurnState,
     diplomacy: &DiplomacyState,
-    nations: &mut Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
+    treasuries: &mut Query<&mut Treasury>,
+    eligible: &Query<&DiplomacyEligible>,
+    foreign_policies: &mut Query<&mut ForeignPolicies>,
+    credits: &Query<&Credit>,
 ) -> Result<(), PlayerDiplomacyRefusal> {
     assert!(
-        nations.majors[&source].economy.diplomacy_eligible,
+        nations.read(source, eligible).0,
         "player diplomacy orders require a diplomacy-eligible major nation"
     );
     assert!(
@@ -575,8 +580,20 @@ pub fn toggle_player_diplomacy_grant(
         return Err(PlayerDiplomacyRefusal::SelectedNation);
     }
 
-    if nations.majors[&source].economy.diplomacy_grants_by_nation[target] == Some(grant) {
-        let removed = set_diplomacy_grant(source, target, None, nations);
+    if nations
+        .read(source, foreign_policies)
+        .diplomacy_grants_by_nation[target]
+        == Some(grant)
+    {
+        let removed = set_diplomacy_grant(
+            source,
+            target,
+            None,
+            nations,
+            treasuries,
+            foreign_policies,
+            credits,
+        );
         debug_assert!(removed, "removing a grant cannot fail");
         return Ok(());
     }
@@ -586,13 +603,28 @@ pub fn toggle_player_diplomacy_grant(
     } else {
         DiplomacyMapAction::OneTimeGrant
     };
-    if let Err(rejection) =
-        validate_player_diplomacy_action(source, target, action, turn, diplomacy, nations)
-    {
+    if let Err(rejection) = validate_player_diplomacy_action(
+        source,
+        target,
+        action,
+        turn,
+        diplomacy,
+        nations,
+        statuses,
+        &treasuries.as_readonly(),
+    ) {
         return Err(PlayerDiplomacyRefusal::Rejected(rejection));
     }
 
-    if set_diplomacy_grant(source, target, Some(grant), nations) {
+    if set_diplomacy_grant(
+        source,
+        target,
+        Some(grant),
+        nations,
+        treasuries,
+        foreign_policies,
+        credits,
+    ) {
         Ok(())
     } else {
         Err(PlayerDiplomacyRefusal::Rejected(
@@ -610,10 +642,16 @@ pub fn apply_player_trade_policy(
     seek_favorite: bool,
     turn: &TurnState,
     diplomacy: &DiplomacyState,
-    nations: &mut Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
+    treasuries: &mut Query<&mut Treasury>,
+    trade_policies: &mut Query<&mut TradePolicies>,
+    eligible: &Query<&DiplomacyEligible>,
+    foreign_policies: &mut Query<&mut ForeignPolicies>,
+    credits: &Query<&Credit>,
 ) -> Result<(), PlayerDiplomacyRefusal> {
     assert!(
-        nations.majors[&source].economy.diplomacy_eligible,
+        nations.read(source, eligible).0,
         "player diplomacy orders require a diplomacy-eligible major nation"
     );
     assert!(
@@ -628,32 +666,73 @@ pub fn apply_player_trade_policy(
     } else {
         DiplomacyMapAction::TradeSubsidy
     };
-    if let Err(rejection) =
-        validate_player_diplomacy_action(source, target, action, turn, diplomacy, nations)
-    {
+    if let Err(rejection) = validate_player_diplomacy_action(
+        source,
+        target,
+        action,
+        turn,
+        diplomacy,
+        nations,
+        statuses,
+        &treasuries.as_readonly(),
+    ) {
         return Err(PlayerDiplomacyRefusal::Rejected(rejection));
     }
 
     if seek_favorite && let Some(minor) = MinorNationId::try_new(target.get()) {
-        set_trade_policy(source, target, TradePolicyScore::NEUTRAL, nations);
+        set_trade_policy(
+            source,
+            target,
+            TradePolicyScore::NEUTRAL,
+            nations,
+            treasuries,
+            trade_policies,
+            foreign_policies,
+            credits,
+        );
         for subsidy in TradePolicyScore::PLAYER_CHOICES {
             if subsidy == TradePolicyScore::BOYCOTT
-                || favorite_trade_partner(minor, turn, diplomacy, nations) == Some(source)
+                || favorite_trade_partner(
+                    minor,
+                    turn,
+                    diplomacy,
+                    nations,
+                    statuses,
+                    &trade_policies.as_readonly(),
+                ) == Some(source)
             {
                 break;
             }
-            set_trade_policy(source, target, subsidy, nations);
+            set_trade_policy(
+                source,
+                target,
+                subsidy,
+                nations,
+                treasuries,
+                trade_policies,
+                foreign_policies,
+                credits,
+            );
         }
         return Ok(());
     }
 
-    let current = nations.majors[&source].common.trade_policy_by_nation[target];
+    let current = nations.read(source, trade_policies).0[target];
     let next = if current == policy {
         TradePolicyScore::NEUTRAL
     } else {
         policy
     };
-    set_trade_policy(source, target, next, nations);
+    set_trade_policy(
+        source,
+        target,
+        next,
+        nations,
+        treasuries,
+        trade_policies,
+        foreign_policies,
+        credits,
+    );
     Ok(())
 }
 
@@ -667,20 +746,15 @@ pub fn toggle_player_diplomacy_policy(
     target: NationId,
     policy: DiplomacyPolicy,
     confirm_entanglements: bool,
-    turn: &TurnState,
-    map: &mut MapMgr,
-    ocean: &Ocean,
-    rng: &mut RngState,
-    diplomacy: &mut DiplomacyState,
-    nations: &mut Nations,
-    units: &mut Armies,
-    civilians: &mut CivilianPlaces,
-    commands: &mut Commands,
-    pending: &mut PendingWorkState,
+    world: &mut World,
 ) -> Result<(), PlayerDiplomacyRefusal> {
-    assert!(
-        nations.majors[&source].economy.diplomacy_eligible,
-        "player diplomacy orders require a diplomacy-eligible major nation"
+    world.access(
+        |nations: Res<NationEntities>, eligible: Query<&DiplomacyEligible>| {
+            assert!(
+                nations.read(source, &eligible).0,
+                "player diplomacy orders require a diplomacy-eligible major nation"
+            )
+        },
     );
     let action = policy
         .map_action()
@@ -689,52 +763,101 @@ pub fn toggle_player_diplomacy_policy(
         return Err(PlayerDiplomacyRefusal::SelectedNation);
     }
 
-    if nations.majors[&source].economy.diplomacy_policy_by_nation[target] == Some(policy) {
-        let major = nations.major_mut(source);
-        major.economy.diplomacy_policy_by_nation[target] = None;
-        if let Some((cost, _)) = policy.construction_cost() {
-            major.common.treasury += cost;
-        }
+    if world.access(
+        |nations: Res<NationEntities>, foreign_policies: Query<&ForeignPolicies>| {
+            nations
+                .read(source, &foreign_policies)
+                .diplomacy_policy_by_nation[target]
+                == Some(policy)
+        },
+    ) {
+        world.access(
+            |nations: Res<NationEntities>,
+             mut treasuries: Query<&mut Treasury>,
+             mut foreign_policies: Query<&mut ForeignPolicies>| {
+                nations
+                    .write(source, &mut foreign_policies)
+                    .diplomacy_policy_by_nation[target] = None;
+                if let Some((cost, _)) = policy.construction_cost() {
+                    nations.write(source, &mut treasuries).0 += cost;
+                }
+            },
+        );
         return Ok(());
     }
 
-    if let Err(rejection) =
-        validate_player_diplomacy_action(source, target, action, turn, diplomacy, nations)
-    {
+    if let Err(rejection) = world.access(
+        |turn: Res<TurnState>,
+         diplomacy: Res<DiplomacyState>,
+         nations: Res<NationEntities>,
+         statuses: Query<&CountryStatus>,
+         treasuries: Query<&Treasury>| {
+            validate_player_diplomacy_action(
+                source,
+                target,
+                action,
+                &turn,
+                &diplomacy,
+                &nations,
+                &statuses,
+                &treasuries,
+            )
+        },
+    ) {
         return Err(PlayerDiplomacyRefusal::Rejected(rejection));
     }
     if policy.requires_entanglement_check()
         && !confirm_entanglements
-        && has_alliance_guard(target, source.nation(), diplomacy)
+        && has_alliance_guard(target, source.nation(), world.resource())
     {
         return Err(PlayerDiplomacyRefusal::NeedsEntanglementConfirmation);
     }
 
     // The map records the declaration now. Diplomacy resolution queues the war.
     if policy == DiplomacyPolicy::DeclareWar {
-        if diplomacy.relationships[target][source.nation()] == DiplomaticRelationship::Alliance {
-            apply_peace_relationship(
-                source.nation(),
-                target,
-                true,
-                turn,
-                map,
-                ocean,
-                rng,
-                diplomacy,
-                nations,
-                units,
-                civilians,
-                commands,
-                pending,
-            );
+        if world.resource::<DiplomacyState>().relationships[target][source.nation()]
+            == DiplomaticRelationship::Alliance
+        {
+            apply_peace_relationship(source.nation(), target, true, world);
         }
-        set_diplomacy_grant(source, target, None, nations);
+        world.access(
+            |nations: Res<NationEntities>,
+             mut treasuries: Query<&mut Treasury>,
+             mut foreign_policies: Query<&mut ForeignPolicies>,
+             credits: Query<&Credit>| {
+                set_diplomacy_grant(
+                    source,
+                    target,
+                    None,
+                    &nations,
+                    &mut treasuries,
+                    &mut foreign_policies,
+                    &credits,
+                );
+            },
+        );
     }
-    match apply_diplomacy_policy(source, target, policy, diplomacy, nations) {
-        Ok(()) => Ok(()),
-        Err(reason) => Err(PlayerDiplomacyRefusal::NotApplied(reason)),
-    }
+    world.access(
+        |diplomacy: Res<DiplomacyState>,
+         nations: Res<NationEntities>,
+         mut treasuries: Query<&mut Treasury>,
+         mut foreign_policies: Query<&mut ForeignPolicies>,
+         credits: Query<&Credit>| {
+            match apply_diplomacy_policy(
+                source,
+                target,
+                policy,
+                &diplomacy,
+                &nations,
+                &mut treasuries,
+                &mut foreign_policies,
+                &credits,
+            ) {
+                Ok(()) => Ok(()),
+                Err(reason) => Err(PlayerDiplomacyRefusal::NotApplied(reason)),
+            }
+        },
+    )
 }
 
 /// Toggles the colony-boycott flag for a foreign nation that the player does
@@ -742,25 +865,37 @@ pub fn toggle_player_diplomacy_policy(
 pub fn toggle_player_colony_boycott(
     source: MajorNationId,
     target: NationId,
-    nations: &mut Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
+    trade_policies: &mut Query<&mut TradePolicies>,
+    eligible: &Query<&DiplomacyEligible>,
+    boycotts: &mut Query<&mut ColonyBoycotts>,
 ) -> Result<(), PlayerDiplomacyRefusal> {
     assert!(
-        nations.majors[&source].economy.diplomacy_eligible,
+        nations.read(source, eligible).0,
         "player diplomacy orders require a diplomacy-eligible major nation"
     );
     if source.nation() == target {
         return Err(PlayerDiplomacyRefusal::SelectedNation);
     }
-    if nations.common(target).is_none() {
+    if !nations.contains(target) {
         return Err(PlayerDiplomacyRefusal::Rejected(
             PlayerDiplomacyRejection::TargetIsNotIndependent,
         ));
     }
-    if owner_slot(target, nations) == source.nation() {
+    if owner_slot(target, nations, statuses) == source.nation() {
         return Ok(());
     }
-    let enabled = nations.majors[&source].economy.colony_boycott_flags[target] == 0;
-    set_colony_boycott(source, target, enabled, nations);
+    let enabled = nations.read(source, boycotts).0[target] == 0;
+    set_colony_boycott(
+        source,
+        target,
+        enabled,
+        nations,
+        statuses,
+        trade_policies,
+        boycotts,
+    );
     Ok(())
 }
 
@@ -777,20 +912,42 @@ pub fn player_diplomacy_map_action_is_valid(
     action: DiplomacyMapAction,
     turn: &TurnState,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
+    treasuries: &Query<&Treasury>,
+    foreign_policies: &Query<&ForeignPolicies>,
+    credits: &Query<&Credit>,
 ) -> bool {
     if source.nation() == target {
         return false;
     }
     if let Some(policy) = action.policy() {
-        if nations.major(source).economy.diplomacy_policy_by_nation[target] == Some(policy) {
+        if nations
+            .read(source, foreign_policies)
+            .diplomacy_policy_by_nation[target]
+            == Some(policy)
+        {
             return true;
         }
-        if diplomacy_policy_charge(source, target, policy, diplomacy, nations).is_err() {
+        if diplomacy_policy_charge(
+            source,
+            target,
+            policy,
+            diplomacy,
+            nations,
+            treasuries,
+            foreign_policies,
+            credits,
+        )
+        .is_err()
+        {
             return false;
         }
     }
-    validate_player_diplomacy_action(source, target, action, turn, diplomacy, nations).is_ok()
+    validate_player_diplomacy_action(
+        source, target, action, turn, diplomacy, nations, statuses, treasuries,
+    )
+    .is_ok()
 }
 
 fn validate_player_diplomacy_action(
@@ -799,10 +956,12 @@ fn validate_player_diplomacy_action(
     action: DiplomacyMapAction,
     turn: &TurnState,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
+    treasuries: &Query<&Treasury>,
 ) -> Result<(), PlayerDiplomacyRejection> {
     let source_nation = source.nation();
-    match nations.country_status(target) {
+    match nations.get(target, statuses).copied() {
         Some(CountryStatus::ColonyOf(_)) => {
             return Err(PlayerDiplomacyRejection::TargetIsColony);
         }
@@ -905,7 +1064,7 @@ fn validate_player_diplomacy_action(
     // IsActionAllowed requires cash on hand for player construction even
     // when the additional diplomacy budget would cover the difference.
     if let Some((cost, reason)) = action.policy().and_then(DiplomacyPolicy::construction_cost)
-        && nations.major(source).common.treasury < cost
+        && nations.read(source, treasuries).0 < cost
     {
         return Err(reason);
     }
@@ -919,7 +1078,10 @@ fn diplomacy_policy_charge(
     target: NationId,
     policy: DiplomacyPolicy,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    treasuries: &Query<&Treasury>,
+    foreign_policies: &Query<&ForeignPolicies>,
+    credits: &Query<&Credit>,
 ) -> Result<i32, PlayerDiplomacyRejection> {
     if matches!(
         policy,
@@ -933,11 +1095,11 @@ fn diplomacy_policy_charge(
     let Some((cost, reason)) = policy.construction_cost() else {
         return Ok(0);
     };
-    let major = nations.major(source);
-    let available = major
-        .economy
-        .available_diplomacy_budget(major.common.treasury)
-        - major.economy.grant_total_cost;
+
+    let available = nations
+        .read(source, credits)
+        .available_diplomacy_budget(nations.read(source, treasuries).0)
+        - nations.read(source, foreign_policies).grant_total_cost;
     if available < cost {
         return Err(reason);
     }
@@ -949,12 +1111,26 @@ pub(crate) fn apply_diplomacy_policy(
     target: NationId,
     policy: DiplomacyPolicy,
     diplomacy: &DiplomacyState,
-    nations: &mut Nations,
+    nations: &NationEntities,
+    treasuries: &mut Query<&mut Treasury>,
+    foreign_policies: &mut Query<&mut ForeignPolicies>,
+    credits: &Query<&Credit>,
 ) -> Result<(), PlayerDiplomacyRejection> {
-    let cost = diplomacy_policy_charge(source, target, policy, diplomacy, nations)?;
-    let major = nations.major_mut(source);
-    major.common.treasury -= cost;
-    major.economy.diplomacy_policy_by_nation[target] = Some(policy);
+    let cost = diplomacy_policy_charge(
+        source,
+        target,
+        policy,
+        diplomacy,
+        nations,
+        &treasuries.as_readonly(),
+        &foreign_policies.as_readonly(),
+        credits,
+    )?;
+
+    nations.write(source, treasuries).0 -= cost;
+    nations
+        .write(source, foreign_policies)
+        .diplomacy_policy_by_nation[target] = Some(policy);
     Ok(())
 }
 
@@ -965,11 +1141,13 @@ pub fn diplomacy_exports(
     nation: NationId,
     market: &TradeMarketState,
     technology: &TechnologyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
+    minor_trade: &Query<&MinorTradeState>,
 ) -> [Option<ResourceKind>; 4] {
     let mut exports = [None; 4];
     if matches!(
-        nations.country_status(nation),
+        nations.get(nation, statuses).copied(),
         None | Some(CountryStatus::ProtectorateOf(_))
     ) {
         return exports;
@@ -984,10 +1162,10 @@ pub fn diplomacy_exports(
         }
     } else {
         use ResourceKind::{Coal, Cotton, Horses, Iron, Oil, Timber, Wool};
-        let minor = nations
-            .minor(MinorNationId::new(nation.get()))
-            .expect("present minor");
-        let mut counts = minor.trade.independent_resource_counts;
+
+        let mut counts = nations
+            .read(MinorNationId::new(nation.get()), minor_trade)
+            .independent_resource_counts;
         if !technology.advanced_production_unlocked() {
             counts[Oil] = 0;
         }
@@ -1009,24 +1187,37 @@ pub fn diplomacy_exports(
 /// Retail nation information panel military classification.
 pub fn diplomacy_military_power_band(
     nation: MajorNationId,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
     units: &FightingUnits,
     navy: &FightingShips,
 ) -> u8 {
     let scores = MajorNationId::all()
-        .filter(|&candidate| nation_is_eligible_for_optional_phase(candidate.nation(), nations))
+        .filter(|&candidate| {
+            nation_is_eligible_for_optional_phase(candidate.nation(), nations, statuses)
+        })
         .map(|candidate| military_power_score(candidate, units, navy) as f32)
         .collect::<Vec<_>>();
     classify_diplomacy_information_band(military_power_score(nation, units, navy) as f32, &scores)
 }
 
 /// Retail nation information panel industry classification.
-pub fn diplomacy_industry_band(nation: MajorNationId, nations: &Nations) -> u8 {
+pub fn diplomacy_industry_band(
+    nation: MajorNationId,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
+    production: &Query<&Production>,
+) -> u8 {
     let scores = MajorNationId::all()
-        .filter(|&candidate| nation_is_eligible_for_optional_phase(candidate.nation(), nations))
-        .map(|candidate| diplomacy_industry_score(candidate, nations) as f32)
+        .filter(|&candidate| {
+            nation_is_eligible_for_optional_phase(candidate.nation(), nations, statuses)
+        })
+        .map(|candidate| diplomacy_industry_score(candidate, nations, production) as f32)
         .collect::<Vec<_>>();
-    classify_diplomacy_information_band(diplomacy_industry_score(nation, nations) as f32, &scores)
+    classify_diplomacy_information_band(
+        diplomacy_industry_score(nation, nations, production) as f32,
+        &scores,
+    )
 }
 
 /// Retail `TDiplomacyMgr::GetFavoriteTradePartner` read model.
@@ -1034,23 +1225,25 @@ pub fn favorite_trade_partner(
     minor: MinorNationId,
     turn: &TurnState,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
+    trade_policies: &Query<&TradePolicies>,
 ) -> Option<MajorNationId> {
     let minor_nation = minor.nation();
     let mut best_score = 0;
     let mut selected = None;
     for major in MajorNationId::all()
-        .filter(|&major| nation_is_eligible_for_optional_phase(major.nation(), nations))
+        .filter(|&major| nation_is_eligible_for_optional_phase(major.nation(), nations, statuses))
     {
-        let policy = nations.majors[&major].common.trade_policy_by_nation[minor_nation];
+        let policy = nations.read(major, trade_policies).0[minor_nation];
         let score =
             (200 - policy.retail()) * i32::from(diplomacy.standings[minor_nation][major.nation()]);
         let select = if score > best_score {
             true
         } else if score == best_score {
-            if nations.minors.get(&minor).is_some_and(|nation| {
-                nation.common.status() == CountryStatus::ColonyOf(major.nation())
-            }) {
+            if nations.contains(minor) && {
+                *nations.read(minor, statuses) == CountryStatus::ColonyOf(major.nation())
+            } {
                 true
             } else {
                 let mut tie_seed = i32::from(minor.get()) * 7
@@ -1074,8 +1267,11 @@ pub fn favorite_trade_partner(
     selected
 }
 
-fn diplomacy_industry_score(nation: MajorNationId, nations: &Nations) -> i32 {
-    let major = &nations.majors[&nation];
+fn diplomacy_industry_score(
+    nation: MajorNationId,
+    nations: &NationEntities,
+    production: &Query<&Production>,
+) -> i32 {
     4 + [
         CityFacilitySlot::TextileMill,
         CityFacilitySlot::ClothingFactory,
@@ -1086,7 +1282,7 @@ fn diplomacy_industry_score(nation: MajorNationId, nations: &Nations) -> i32 {
         CityFacilitySlot::OilRefinery,
     ]
     .into_iter()
-    .map(|slot| i32::from(major.city.production_orders[slot]))
+    .map(|slot| i32::from(nations.city(nation, production).production_orders[slot]))
     .sum::<i32>()
 }
 
@@ -1117,9 +1313,14 @@ fn classify_diplomacy_information_band(own_score: f32, scores: &[f32]) -> u8 {
 pub fn representative_tile_for_nation(
     nation: NationId,
     map: &MapMgr,
-    nations: &Nations,
+    nations: &NationEntities,
+    homes: &Query<&HomeTile>,
 ) -> Option<TileId> {
-    map.representative_tile_index_for_nation(nation, nations.home_tile(nation), false)
+    map.representative_tile_index_for_nation(
+        nation,
+        nations.get(nation, homes).and_then(|home| home.0),
+        false,
+    )
 }
 
 /// `TCountry::GetOrComputeOverlayAnchorTileIndex`: the country's diplomacy-map
@@ -1127,24 +1328,31 @@ pub fn representative_tile_for_nation(
 /// and cached in `NationCommonState`, matching retail's lazy, serialized cache.
 /// The original fills this serialized cache once, on the first screen that
 /// labels countries. Later changes of territory keep the old anchors.
-pub fn remember_overlay_anchors(map: &MapMgr, nations: &mut Nations) {
+pub fn remember_overlay_anchors(
+    map: &MapMgr,
+    nations: &NationEntities,
+    homes: &Query<&HomeTile>,
+    anchors: &mut Query<&mut OverlayAnchor>,
+) {
     for nation in NationId::all() {
-        overlay_anchor_for_nation(nation, map, nations);
+        overlay_anchor_for_nation(nation, map, nations, homes, anchors);
     }
 }
 
 pub fn overlay_anchor_for_nation(
     nation: NationId,
     map: &MapMgr,
-    nations: &mut Nations,
+    nations: &NationEntities,
+    homes: &Query<&HomeTile>,
+    anchors: &mut Query<&mut OverlayAnchor>,
 ) -> Option<TileId> {
-    if let Some(anchor) = nations.common(nation)?.overlay_anchor_tile {
+    if let Some(anchor) = nations.get(nation, anchors)?.0 {
         return Some(anchor);
     }
-    let home = nations.home_tile(nation);
+    let home = nations.get(nation, homes).and_then(|home| home.0);
     let computed = map.representative_tile_index_for_nation(nation, home, true);
-    if let Some(common) = nations.common_mut(nation) {
-        common.overlay_anchor_tile = computed;
+    if nations.contains(nation) {
+        nations.write(nation, anchors).0 = computed;
     }
     computed
 }

@@ -165,7 +165,8 @@ pub fn disband_civilian(
 ) -> Result<StrategicCycle, OrderRefused> {
     world.access(
         |turn: Res<TurnState>,
-         mut nations: ResMut<Nations>,
+         nations: Res<NationEntities>,
+         mut workforces: Query<&mut Workforce>,
          mut civilians: CivilianPlaces,
          kinds: Query<&CivilianUnitKind>,
          mut commands: Commands,
@@ -173,7 +174,8 @@ pub fn disband_civilian(
             remove_disbanded_civilian(
                 unit,
                 &turn,
-                &mut nations,
+                &nations,
+                &mut workforces,
                 &mut civilians,
                 &kinds,
                 &mut commands,
@@ -195,7 +197,9 @@ pub fn order_engineer_construction(
          provinces: Res<ProvinceEntities>,
          forts: Query<&Fortification>,
          technology: Res<TechnologyState>,
-         mut nations: ResMut<Nations>,
+         nations: Res<NationEntities>,
+         mut treasuries: Query<&mut Treasury>,
+         credits: Query<&Credit>,
          civilians: StandingCivilians,
          mut work: CivilianWork| {
             queue_engineer_construction(
@@ -205,7 +209,9 @@ pub fn order_engineer_construction(
                 &provinces,
                 &forts,
                 &technology,
-                &mut nations,
+                &nations,
+                &mut treasuries,
+                &credits,
                 &civilians,
                 &mut work,
             )
@@ -227,7 +233,13 @@ pub fn order_developer_purchase(
          market: Res<TradeMarketState>,
          technology: Res<TechnologyState>,
          diplomacy: Res<DiplomacyState>,
-         mut nations: ResMut<Nations>,
+         nations: Res<NationEntities>,
+         statuses: Query<&CountryStatus>,
+         mut treasuries: Query<&mut Treasury>,
+         credits: Query<&Credit>,
+         towns: Query<&Towns>,
+         town_tiles: Query<&TownTile>,
+         town_states: Query<&TownState>,
          mut civilians: CivilianPlaces,
          mut work: CivilianWork| {
             confirm_developer_tile_purchase(
@@ -239,7 +251,13 @@ pub fn order_developer_purchase(
                 &market,
                 &technology,
                 &diplomacy,
-                &mut nations,
+                &nations,
+                &statuses,
+                &mut treasuries,
+                &credits,
+                &towns,
+                &town_tiles,
+                &town_states,
                 &mut civilians,
                 &mut work,
             )
@@ -259,7 +277,8 @@ pub fn recall_civilian(
          provinces: Res<ProvinceEntities>,
          forts: Query<&Fortification>,
          market: Res<TradeMarketState>,
-         mut nations: ResMut<Nations>,
+         nations: Res<NationEntities>,
+         mut treasuries: Query<&mut Treasury>,
          mut civilians: CivilianPlaces,
          mut work: CivilianWork| {
             cancel_civilian_work_order(
@@ -268,7 +287,8 @@ pub fn recall_civilian(
                 &provinces,
                 &forts,
                 &market,
-                &mut nations,
+                &nations,
+                &mut treasuries,
                 &mut civilians,
                 &mut work,
             )
@@ -301,9 +321,16 @@ pub fn wake_armies(selection: StrategicSelection, world: &mut World) -> Option<S
     world.access(
         |turn: Res<TurnState>,
          provinces: Res<ProvinceEntities>,
-         nations: Res<Nations>,
+         nations: Res<NationEntities>,
+         holdings: Query<&Holdings>,
          mut units: ArmyOrders| {
-            clear_nation_army_action_modes(turn.active_nation, &provinces, &nations, &mut units)
+            clear_nation_army_action_modes(
+                turn.active_nation,
+                &provinces,
+                &nations,
+                &holdings,
+                &mut units,
+            )
         },
     );
     (!selection.has_target()).then(|| cycle_strategic_selection(selection, world))

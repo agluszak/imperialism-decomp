@@ -7,7 +7,8 @@ use super::window::{bind_modal_keys, dismiss_on_activate, open_dialog};
 use crate::{AppState, media::RetailAudioAssets};
 use bevy::prelude::*;
 use imperialism_core::{
-    MilitaryUnitKind, Nations, ProvinceEntities, ProvinceName, ShipType, TurnReward, TurnState,
+    CountryName, MilitaryUnitKind, NationEntities, ProvinceEntities, ProvinceName, ShipType,
+    TurnReward, TurnState,
 };
 use imperialism_formats::{PictureId, SoundId};
 
@@ -29,8 +30,9 @@ fn bind(
     mut audio: RetailAudioAssets,
     turn: Res<TurnState>,
     provinces: Res<ProvinceEntities>,
-    names: Query<&ProvinceName>,
-    nations: Res<Nations>,
+    province_names: Query<&ProvinceName>,
+    nations: Res<NationEntities>,
+    names: Query<&CountryName>,
 ) {
     let scene = scenes.of(root);
     let okay = scene.okay;
@@ -48,7 +50,14 @@ fn bind(
             .entity(control)
             .insert(ImageNode::new(assets.picture(PictureId::new(id))));
     }
-    let body = reward_text(reward, &assets, &provinces, &names, &nations);
+    let body = reward_text(
+        reward,
+        &assets,
+        &provinces,
+        &province_names,
+        &nations,
+        &names,
+    );
     insert_linger_text(&mut commands, &assets, scene.info, body, 0);
     audio.play(&mut commands, sound);
 }
@@ -57,17 +66,22 @@ fn reward_text(
     reward: TurnReward,
     assets: &RetailUiAssets,
     provinces: &ProvinceEntities,
-    names: &Query<&ProvinceName>,
-    nations: &Nations,
+    province_names: &Query<&ProvinceName>,
+    nations: &NationEntities,
+    names: &Query<&CountryName>,
 ) -> String {
     use TurnReward::*;
     let template = assets.get_string(0x273a, reward.kind().retail().into());
     let insert = match reward {
         NavyGrowthReward(ship) => assets.get_string(0x2716, ship.retail().into()),
-        VillageDevelopment(id) | TownDevelopment(id) => provinces.read(id, names).0.clone(),
-        ConqueredCapitalArmoryUpgrade(id) | ColonyMonumentMerchantCapacity(id) => {
-            nations.display_name(id).unwrap_or_default().to_owned()
+        VillageDevelopment(id) | TownDevelopment(id) => {
+            provinces.read(id, province_names).0.clone()
         }
+        ConqueredCapitalArmoryUpgrade(id) | ColonyMonumentMerchantCapacity(id) => nations
+            .get(id, names)
+            .map(|name| name.0.as_str())
+            .unwrap_or_default()
+            .to_owned(),
         _ => return template,
     };
     assets.fill_brackets(&template, &[&insert])

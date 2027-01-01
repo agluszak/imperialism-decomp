@@ -1,4 +1,5 @@
 use crate::*;
+use bevy_ecs::prelude::{Bundle, Component};
 use serde::{Deserialize, Serialize};
 
 /// One retail `TTown` marker from its owning great power's ordered town list.
@@ -6,7 +7,7 @@ use serde::{Deserialize, Serialize};
 /// A great power has one [`CityState`] and any number of towns. The first town
 /// is the city's home marker after save load; the city does not own a duplicate
 /// copy of that marker.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Component, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct TownState {
     pub name: String,
     /// A newly completed human depot/port still needs the retail naming dialog.
@@ -25,12 +26,7 @@ pub struct TownState {
 }
 
 impl TownState {
-    pub(crate) fn constructed(
-        _tile: TileId,
-        owner_nation: NationId,
-        enabled: u8,
-        created_turn: i16,
-    ) -> Self {
+    pub(crate) fn constructed(owner_nation: NationId, enabled: u8, created_turn: i16) -> Self {
         Self {
             name: String::new(),
             needs_naming: false,
@@ -44,7 +40,7 @@ impl TownState {
         }
     }
 
-    pub(crate) fn for_frog_city(_tile: TileId, owner_nation: NationId) -> Self {
+    pub(crate) fn for_frog_city(owner_nation: NationId) -> Self {
         Self {
             name: "FrogCity".to_owned(),
             needs_naming: false,
@@ -59,16 +55,29 @@ impl TownState {
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-pub struct CityState {
-    pub orders: CityOrders,
+/// What a city's minister still has to get done.
+#[derive(Clone, Component, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct CityTasks {
     pub tasks: Vec<CityTaskState>,
     pub transport_requests: Vec<CityTransportRequest>,
+}
+
+/// The industry of a city.
+#[derive(Clone, Component, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Production {
+    /// How much each facility can produce in a turn.
+    pub production_orders: ProductionTable<i16>,
+    /// What is left of that for new orders this turn.
+    pub production_accum: ProductionTable<i16>,
+    pub consumed_production_input_by_type: ResourceTable<i16>,
+    pub power_available: i16,
     pub power_plant_upgrade_queued: bool,
-    pub food_substitution_count: i16,
-    pub starvation_population_loss: i16,
-    pub serialized_state: i16,
-    pub phase_counter: i16,
+    pub rolling_item_production_score: i32,
+}
+
+/// Everything a city has ever trained and launched.
+#[derive(Clone, Component, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct OutputCounts {
     /// Cumulative military recruit deltas by [`MilitaryUnitKind`].
     #[serde(
         serialize_with = "crate::units::serialize_military_unit_table",
@@ -81,19 +90,45 @@ pub struct CityState {
         deserialize_with = "crate::units::deserialize_civilian_unit_table"
     )]
     pub civilian_recruit_count_by_kind: CivilianUnitTable<i16>,
+    /// Merchant ships exist only as these counts.
     pub ship_order_count_by_type: ShipTypeTable<i16>,
-    pub rolling_item_production_score: i32,
+}
+
+/// What a city's ministers warn about.
+#[derive(Clone, Component, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct CityCondition {
     pub low_production: bool,
     pub low_stock: bool,
+    pub food_substitution_count: i16,
+    pub starvation_population_loss: i16,
+}
+
+/// Counters that a city carries from turn to turn.
+#[derive(Clone, Component, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct CityPhase {
+    pub serialized_state: i16,
+    pub phase_counter: i16,
     pub reserved_by_type: ResourceTable<i16>,
-    pub power_available: i16,
-    pub stockpile: Stockpile,
-    pub production_orders: ProductionTable<i16>,
-    pub production_accum: ProductionTable<i16>,
     pub population_growth_penalty_ticks: i16,
     pub unmet_resource_retries: ResourceTable<i16>,
-    pub consumed_production_input_by_type: ResourceTable<i16>,
-    pub population: PopulationState,
+}
+
+/// The components of a city.
+#[derive(Bundle, Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct CityState {
+    pub orders: CityOrders,
+    #[serde(flatten)]
+    pub tasks: CityTasks,
+    pub stockpile: Stockpile,
+    #[serde(flatten)]
+    pub production: Production,
+    pub population: Workforce,
+    #[serde(flatten)]
+    pub output_counts: OutputCounts,
+    #[serde(flatten)]
+    pub condition: CityCondition,
+    #[serde(flatten)]
+    pub phase: CityPhase,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -128,9 +163,12 @@ impl CityState {
     ) -> Self {
         Self {
             stockpile: Stockpile::from_table(stockpile),
-            production_orders: production,
-            production_accum: production,
-            population: PopulationState::from_labor(labor),
+            production: Production {
+                production_orders: production,
+                production_accum: production,
+                ..Production::default()
+            },
+            population: Workforce::from_labor(labor),
             ..Self::inactive()
         }
     }
@@ -143,7 +181,7 @@ impl CityState {
 
 /// City stock counters. Retail stores these as `short` and uses 16-bit wrap;
 /// [`Self::verify_stocks`] is the explicit clamp from `TCity::VerifyStocks`.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Component, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(transparent)]
 pub struct Stockpile(ResourceTable<i16>);
 

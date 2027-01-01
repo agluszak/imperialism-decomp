@@ -1,10 +1,11 @@
 //! Native transition differentials for technology advances.
 
 use super::{NationCase, NewspaperCase};
-use bevy_ecs::prelude::{Res, ResMut};
+use bevy_ecs::prelude::{Query, Res, ResMut};
 use imperialism_core::{
-    BattleReports, GameData, Nations, NewsState, PendingWorkState, RngState, TechnologyState,
-    TurnState, WorldAccess, acknowledge_technology_unlock, construct_newspaper_pages,
+    BattleReports, CountryStatus, DiplomacyEligible, GameData, NationEntities, NewsState,
+    PendingWorkState, RngState, TechnologyState, Treasury, TurnState, WorldAccess,
+    acknowledge_technology_unlock, construct_newspaper_pages,
 };
 
 native!(
@@ -16,12 +17,18 @@ native!(
         world.access(
             |turn: Res<TurnState>,
              mut technology: ResMut<TechnologyState>,
-             mut nations: ResMut<Nations>,
+             nations: Res<NationEntities>,
+             statuses: Query<&CountryStatus>,
+             mut treasuries: Query<&mut Treasury>,
+             eligible: Query<&DiplomacyEligible>,
              mut pending: ResMut<PendingWorkState>| {
                 imperialism_core::check_technology_advances(
                     &turn,
                     &mut technology,
-                    &mut nations,
+                    &nations,
+                    &statuses,
+                    &mut treasuries,
+                    &eligible,
                     &mut pending,
                 )
             },
@@ -52,16 +59,18 @@ native!(
         *world.resource_mut::<GameData>() = GameData::from_news_story_ids(case.story_ids);
         world.access(
             |turn: Res<TurnState>,
-             nations: Res<Nations>,
-             mut pending: ResMut<PendingWorkState>,
-             mut news: ResMut<NewsState>,
              mut rng: ResMut<RngState>,
+             nations: Res<NationEntities>,
+             eligible: Query<&DiplomacyEligible>,
+             mut news: ResMut<NewsState>,
+             mut pending: ResMut<PendingWorkState>,
              battle_reports: Res<BattleReports>,
              data: Res<GameData>| {
                 construct_newspaper_pages(
                     &turn,
                     &mut rng,
                     &nations,
+                    &eligible,
                     &mut news,
                     &mut pending,
                     &battle_reports,

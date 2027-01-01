@@ -19,7 +19,6 @@ use order_items::ProductionRecipe;
 pub(crate) use order_recruitment::*;
 pub(crate) use order_ships::*;
 pub(crate) use order_training::*;
-pub(crate) use pipeline::*;
 pub(crate) use specs::resource_yield_at_offset;
 pub use specs::*;
 pub use types::*;

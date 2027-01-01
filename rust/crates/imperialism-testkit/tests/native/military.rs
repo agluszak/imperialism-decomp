@@ -1,7 +1,7 @@
 //! Native transition differentials for recruitment, maintenance, and military phases.
 
 use super::{EmptyCase, NationCase};
-use bevy_ecs::prelude::ResMut;
+use bevy_ecs::prelude::{Query, Res};
 use imperialism_core::differential;
 use imperialism_core::*;
 use serde::{Deserialize, Serialize};
@@ -28,8 +28,19 @@ native!(
 
 native!(military_maintenance, |world, case: NationCase| {
     world.access(
-        |mut nations: ResMut<Nations>, units: FightingUnits, navy: FightingShips| {
-            pay_for_military(case.nation, &mut nations, &units, &navy)
+        |nations: Res<NationEntities>,
+         mut treasuries: Query<&mut Treasury>,
+         mut military_budgets: Query<&mut MilitaryBudget>,
+         units: FightingUnits,
+         navy: FightingShips| {
+            pay_for_military(
+                case.nation,
+                &nations,
+                &mut treasuries,
+                &mut military_budgets,
+                &units,
+                &navy,
+            )
         },
     );
 });
@@ -51,18 +62,12 @@ native!(
     ai_naval_industry_development,
     |world, case: AiDevelopmentCase| {
         let before = world
-            .resource::<Nations>()
-            .major(case.nation)
-            .economy
-            .interior_civilian
+            .nation::<InteriorCivilianState>(case.nation)
             .pending_development_actions
             .len();
         differential::plan_ai_military_development(world, case.nation, case.average_allocation);
         let actions = &world
-            .resource::<Nations>()
-            .major(case.nation)
-            .economy
-            .interior_civilian
+            .nation::<InteriorCivilianState>(case.nation)
             .pending_development_actions;
         assert!(actions.len() >= before + 2);
         assert!(
@@ -233,13 +238,13 @@ native!(advisory_map_missions_case16, |world, _: EmptyCase| {
 native!(army_movement_give_orders, |world, _: EmptyCase| {
     for index in 0..MajorNationId::COUNT {
         let nation = MajorNationId::new(index);
-        if !world.resource::<Nations>().major(nation).is_auto() {
-            continue;
-        }
-        if matches!(
-            world.resource::<Nations>().country_status(nation.nation()),
-            Some(CountryStatus::ProtectorateOf(_))
-        ) {
+        let entity = world.resource::<NationEntities>().nation(nation).unwrap();
+        if world.get::<AutoGreatPowerState>(entity).is_none()
+            || matches!(
+                world.nation::<CountryStatus>(nation),
+                CountryStatus::ProtectorateOf(_)
+            )
+        {
             continue;
         }
         differential::do_army_movement(world, nation);

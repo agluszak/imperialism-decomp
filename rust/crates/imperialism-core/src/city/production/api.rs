@@ -2,76 +2,111 @@
 
 use super::*;
 use crate::*;
+use bevy_ecs::prelude::Query;
 
 /// Calculates the current retail maximum without changing authoritative state.
 pub fn city_order_limit(
     nation: MajorNationId,
     order: CityOrderId,
-    nations: &Nations,
+    nations: &NationEntities,
+    treasuries: &Query<&Treasury>,
+    eligible: &Query<&DiplomacyEligible>,
+    credits: &Query<&Credit>,
+    city_orders: &Query<&CityOrders>,
+    production: &Query<&Production>,
+    stockpiles: &Query<&Stockpile>,
+    workforces: &Query<&Workforce>,
 ) -> OrderLimit {
-    let major = nations.major(nation);
-    let city = &major.city;
-    let owner = &major.economy;
-    let treasury = major.common.treasury;
+    let treasury = nations.read(nation, treasuries);
+    let eligible = nations.read(nation, eligible);
+    let credit = nations.read(nation, credits);
+    let orders = nations.city(nation, city_orders);
+    let production = nations.city(nation, production);
+    let stockpile = nations.city(nation, stockpiles);
+    let workforce = nations.city(nation, workforces);
     match order {
-        CityOrderId::Item(output) => {
-            city.orders.items[output].limit(city, ProductionRecipe::Item(output))
-        }
+        CityOrderId::Item(output) => orders.items[output].limit(
+            ProductionRecipe::Item(output),
+            production,
+            stockpile,
+            workforce,
+        ),
         CityOrderId::CivilianRecruit(kind) => recruit_limit(
-            &city.orders.civilian_recruitment[kind],
+            &orders.civilian_recruitment[kind],
             civilian_recruitment_spec(kind),
-            city,
-            owner,
             treasury,
+            eligible,
+            credit,
+            stockpile,
+            workforce,
         ),
         CityOrderId::MilitaryRecruit(category) => {
-            let state = &city.orders.military_recruitment[category];
+            let state = &orders.military_recruitment[category];
             let spec = military_recruitment_spec(state.unit_kind)
                 .expect("military order has a recruitable retail unit recipe");
-            recruit_limit(&state.progress, spec, city, owner, treasury)
+            recruit_limit(
+                &state.progress,
+                spec,
+                treasury,
+                eligible,
+                credit,
+                stockpile,
+                workforce,
+            )
         }
         CityOrderId::Ship(track) => {
-            let state = &city.orders.ships[track];
+            let state = &orders.ships[track];
             OrderLimit {
-                maximum: ship_max_order(state, city),
+                maximum: ship_max_order(state, stockpile),
                 constraint: state.progress.limiting_constraint,
             }
         }
-        CityOrderId::Training(level) => {
-            training_limit(level, &city.orders.training[level], city, owner, treasury)
-        }
-        CityOrderId::Expansion(facility) => {
-            city.orders.expansions[facility].limit(city, ProductionRecipe::Expansion)
-        }
+        CityOrderId::Training(level) => training_limit(
+            level,
+            &orders.training[level],
+            treasury,
+            eligible,
+            credit,
+            stockpile,
+            workforce,
+        ),
+        CityOrderId::Expansion(facility) => orders.expansions[facility].limit(
+            ProductionRecipe::Expansion,
+            production,
+            stockpile,
+            workforce,
+        ),
         CityOrderId::FoodProcessing => OrderLimit {
-            maximum: food_processing_max_order(&city.orders.food_processing, city),
-            constraint: city.orders.food_processing.limiting_constraint,
+            maximum: food_processing_max_order(&orders.food_processing, stockpile, workforce),
+            constraint: orders.food_processing.limiting_constraint,
         },
         CityOrderId::PowerPlant => OrderLimit {
-            maximum: power_plant_max_order(&city.orders.power_plant, city),
-            constraint: city.orders.power_plant.progress.limiting_constraint,
+            maximum: power_plant_max_order(&orders.power_plant, stockpile),
+            constraint: orders.power_plant.progress.limiting_constraint,
         },
-        CityOrderId::TransportCapacity => city
-            .orders
-            .transport_capacity
-            .limit(city, ProductionRecipe::Transport),
+        CityOrderId::TransportCapacity => orders.transport_capacity.limit(
+            ProductionRecipe::Transport,
+            production,
+            stockpile,
+            workforce,
+        ),
         CityOrderId::PopulationGrowth => {
-            population_growth_limit(&city.orders.population_growth, city)
+            population_growth_limit(&orders.population_growth, production, stockpile)
         }
     }
 }
 
 /// Current ordered quantity for a city production row.
-pub fn city_order_quantity(nation: MajorNationId, order: CityOrderId, nations: &Nations) -> i16 {
-    city_order_progress(nation, order, nations).quantity
-}
-
-fn city_order_progress(
+pub fn city_order_quantity(
     nation: MajorNationId,
     order: CityOrderId,
-    nations: &Nations,
-) -> ProductionProgress {
-    let orders = &nations.city(nation).orders;
+    nations: &NationEntities,
+    city_orders: &Query<&CityOrders>,
+) -> i16 {
+    city_order_progress(order, nations.city(nation, city_orders)).quantity
+}
+
+fn city_order_progress(order: CityOrderId, orders: &CityOrders) -> ProductionProgress {
     match order {
         CityOrderId::Item(output) => orders.items[output].progress,
         CityOrderId::CivilianRecruit(kind) => orders.civilian_recruitment[kind],
@@ -92,27 +127,34 @@ pub fn set_city_order_quantity(
     nation: MajorNationId,
     order: CityOrderId,
     quantity: i16,
-    nations: &mut Nations,
+    nations: &NationEntities,
+    treasuries: &mut Query<&mut Treasury>,
+    eligible: &Query<&DiplomacyEligible>,
+    credits: &Query<&Credit>,
+    city_orders: &mut Query<&mut CityOrders>,
+    production: &mut Query<&mut Production>,
+    stockpiles: &mut Query<&mut Stockpile>,
+    workforces: &mut Query<&mut Workforce>,
 ) -> Result<(), OrderLimit> {
-    let limit = city_order_limit(nation, order, nations);
-    let MajorNation { common, city, .. } = nations.major_mut(nation);
-    let CityState {
-        orders,
-        stockpile,
-        population,
-        production_accum,
-        power_available,
-        ..
-    } = city;
+    let limit = city_order_limit(
+        nation,
+        order,
+        nations,
+        &treasuries.as_readonly(),
+        eligible,
+        credits,
+        &city_orders.as_readonly(),
+        &production.as_readonly(),
+        &stockpiles.as_readonly(),
+        &workforces.as_readonly(),
+    );
+    let treasury = &mut *nations.write(nation, treasuries);
+    let orders = &mut *nations.city_mut(nation, city_orders);
+    let production = &mut *nations.city_mut(nation, production);
+    let stockpile = &mut *nations.city_mut(nation, stockpiles);
+    let workforce = &mut *nations.city_mut(nation, workforces);
     let mut set_production = |state: &mut RequestedCityOrderState, recipe| {
-        state.set_quantity(
-            recipe,
-            stockpile,
-            population,
-            production_accum,
-            limit,
-            quantity,
-        )
+        state.set_quantity(recipe, production, stockpile, workforce, limit, quantity)
     };
     let accepted = match order {
         CityOrderId::Item(output) => {
@@ -122,8 +164,8 @@ pub fn set_city_order_quantity(
             &mut orders.civilian_recruitment[kind],
             civilian_recruitment_spec(kind),
             stockpile,
-            population,
-            &mut common.treasury,
+            workforce,
+            treasury,
             limit,
             quantity,
         ),
@@ -135,8 +177,8 @@ pub fn set_city_order_quantity(
                 &mut state.progress,
                 spec,
                 stockpile,
-                population,
-                &mut common.treasury,
+                workforce,
+                treasury,
                 limit,
                 quantity,
             )
@@ -148,8 +190,8 @@ pub fn set_city_order_quantity(
             level,
             &mut orders.training[level],
             stockpile,
-            population,
-            &mut common.treasury,
+            workforce,
+            treasury,
             limit,
             quantity,
         ),
@@ -160,15 +202,15 @@ pub fn set_city_order_quantity(
         CityOrderId::FoodProcessing => set_food_processing_quantity(
             &mut orders.food_processing,
             stockpile,
-            population,
+            workforce,
             limit.maximum,
             quantity,
         ),
         CityOrderId::PowerPlant => set_power_plant_quantity(
             &mut orders.power_plant,
+            production,
             stockpile,
-            population,
-            power_available,
+            workforce,
             limit.maximum,
             quantity,
         ),
@@ -177,8 +219,8 @@ pub fn set_city_order_quantity(
         }
         CityOrderId::PopulationGrowth => set_population_growth_quantity(
             &mut orders.population_growth,
+            production,
             stockpile,
-            production_accum,
             limit,
             quantity,
         ),
@@ -191,8 +233,27 @@ pub fn adjust_city_order(
     nation: MajorNationId,
     order: CityOrderId,
     delta: i16,
-    nations: &mut Nations,
+    nations: &NationEntities,
+    treasuries: &mut Query<&mut Treasury>,
+    eligible: &Query<&DiplomacyEligible>,
+    credits: &Query<&Credit>,
+    city_orders: &mut Query<&mut CityOrders>,
+    production: &mut Query<&mut Production>,
+    stockpiles: &mut Query<&mut Stockpile>,
+    workforces: &mut Query<&mut Workforce>,
 ) -> Result<(), OrderLimit> {
-    let quantity = city_order_quantity(nation, order, nations);
-    set_city_order_quantity(nation, order, quantity + delta, nations)
+    let quantity = city_order_quantity(nation, order, nations, &city_orders.as_readonly());
+    set_city_order_quantity(
+        nation,
+        order,
+        quantity + delta,
+        nations,
+        treasuries,
+        eligible,
+        credits,
+        city_orders,
+        production,
+        stockpiles,
+        workforces,
+    )
 }

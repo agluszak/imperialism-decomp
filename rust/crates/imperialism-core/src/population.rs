@@ -1,4 +1,5 @@
 use crate::*;
+use bevy_ecs::prelude::Component;
 use enum_map::EnumMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -96,65 +97,74 @@ pub struct FoodOutcome {
     pub starvation_count: i16,
 }
 
-impl CityState {
+impl CityCondition {
     /// Mirrors `TPopulationMgr::Eat` and records the two city summary fields
     /// updated by the original routine.
-    pub fn consume_population_food(&mut self) -> FoodOutcome {
-        let outcome = self.population.consume_food(&mut self.stockpile);
+    pub fn record_meal(
+        &mut self,
+        workforce: &mut Workforce,
+        stockpile: &mut Stockpile,
+    ) -> FoodOutcome {
+        let outcome = workforce.consume_food(stockpile);
         self.food_substitution_count = outcome.substitution_count;
         self.starvation_population_loss = outcome.starvation_count;
         outcome
     }
 
     /// Mirrors `TPopulationMgr::StartProductionPhase`.
-    pub fn start_production_phase(&mut self) -> FoodOutcome {
-        self.population.production_labor = self.population.baseline_labor;
-        let outcome = self.consume_population_food();
-        self.population.strength = self.population.production_labor.strength();
-        self.population.extra = 0;
+    pub fn start_production_phase(
+        &mut self,
+        workforce: &mut Workforce,
+        stockpile: &mut Stockpile,
+    ) -> FoodOutcome {
+        workforce.production_labor = workforce.baseline_labor;
+        let outcome = self.record_meal(workforce, stockpile);
+        workforce.strength = workforce.production_labor.strength();
+        workforce.extra = 0;
         outcome
     }
+}
 
+impl Workforce {
     /// Mirrors `TPopulationMgr::PretendToEat` without mutating either input.
-    pub fn forecast_population_food(
+    pub fn forecast_food_from(
         &self,
         nation_need_targets: &ResourceTable<i16>,
+        stockpile: &Stockpile,
     ) -> FoodOutcome {
-        self.population
-            .forecast_food(nation_need_targets, self.stockpile[ResourceKind::Food])
+        self.forecast_food(nation_need_targets, stockpile[ResourceKind::Food])
     }
 
     /// Mirrors `TPopulationMgr::Strike` and returns whether any of the three
     /// rotated resources was short.
-    pub fn apply_population_strike(&mut self) -> bool {
-        let baseline = self.population.baseline_labor;
+    pub fn strike(&mut self, stockpile: &mut Stockpile) -> bool {
+        let baseline = self.baseline_labor;
         let skilled = i32::from(baseline.medium) + i32::from(baseline.high);
         let mut cycles = (skilled / 10) as i16;
         let mut consumption = StrikePhaseTable::from_array([0; 4]);
 
         while cycles != 0 {
-            let amount = &mut consumption[self.population.strike_phase];
+            let amount = &mut consumption[self.strike_phase];
             *amount += 1;
-            self.population.strike_phase = self.population.strike_phase.next();
+            self.strike_phase = self.strike_phase.next();
             cycles -= 1;
         }
 
         let mut shortage = false;
         for (resource, amount) in STRIKE_RESOURCES.into_iter().zip(consumption.into_array()) {
-            if self.stockpile[resource] < amount {
-                self.stockpile[resource] = 0;
-                self.stockpile.verify_stocks();
+            if stockpile[resource] < amount {
+                stockpile[resource] = 0;
+                stockpile.verify_stocks();
                 shortage = true;
             } else {
-                self.stockpile
-                    .wrapping_add_and_verify(resource, amount.wrapping_neg());
+                stockpile.wrapping_add_and_verify(resource, amount.wrapping_neg());
             }
         }
         shortage
     }
 }
 
-impl PopulationState {
+impl Workforce {
     pub fn count_float(&self) -> f32 {
         self.accumulator.get()
     }
@@ -398,7 +408,7 @@ impl FoodRemainders {
         }
     }
 
-    fn consume_normal_needs(&mut self, population: &PopulationState) -> i16 {
+    fn consume_normal_needs(&mut self, population: &Workforce) -> i16 {
         // Eating and its forecast feed today's population. Only the city's
         // projected demand also includes workers ordered for next turn.
         let need = |kind| population.predicted_need_after_refresh(kind, 0);
@@ -481,8 +491,9 @@ fn transfer_band(source: &mut i16, destination: &mut i16, remaining: &mut i16) {
     *remaining -= moved;
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-pub struct PopulationState {
+/// The people of a city and the labor they can do.
+#[derive(Clone, Component, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Workforce {
     pub(crate) count: i16,
     pub(crate) accumulator: PopulationAccumulator,
     pub(crate) strength: i16,
@@ -494,7 +505,7 @@ pub struct PopulationState {
     pub(crate) predicted_need_by_resource: ResourceTable<i16>,
 }
 
-impl PopulationState {
+impl Workforce {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         count: i16,
@@ -684,19 +695,19 @@ impl StrikePhase {
 mod tests {
     use super::*;
 
-    fn population() -> PopulationState {
-        PopulationState {
+    fn population() -> Workforce {
+        Workforce {
             extra: 5,
             strike_phase: StrikePhase::Arms,
             pending_labor_delta: LaborPool::new(1, -1, 2),
             predicted_need_by_resource: ResourceTable::from_fn(|_| 9),
-            ..PopulationState::from_labor(LaborPool::new(4, 2, 1))
+            ..Workforce::from_labor(LaborPool::new(4, 2, 1))
         }
     }
 
     fn city() -> CityState {
         CityState {
-            population: PopulationState {
+            population: Workforce {
                 strike_phase: StrikePhase::default(),
                 pending_labor_delta: LaborPool::default(),
                 ..population()
@@ -823,7 +834,12 @@ mod tests {
     fn consumes_each_required_food_without_substitution() {
         let mut state = city();
         stock_food(&mut state, 2, 4, 2, 1, 0);
-        assert_eq!(state.consume_population_food(), FoodOutcome::default());
+        assert_eq!(
+            state
+                .condition
+                .record_meal(&mut state.population, &mut state.stockpile),
+            FoodOutcome::default()
+        );
         assert_eq!(state.stockpile[ResourceKind::Food], 2);
         assert_eq!(state.stockpile[ResourceKind::Grain], 0);
         assert_eq!(state.stockpile[ResourceKind::Fruit], 0);
@@ -850,10 +866,17 @@ mod tests {
             targets[ResourceKind::Fruit] = fruit;
             targets[ResourceKind::Fish] = livestock;
             assert_eq!(
-                state.forecast_population_food(&targets),
+                state
+                    .population
+                    .forecast_food_from(&targets, &state.stockpile),
                 FoodOutcome::default()
             );
-            assert_eq!(state.consume_population_food(), FoodOutcome::default());
+            assert_eq!(
+                state
+                    .condition
+                    .record_meal(&mut state.population, &mut state.stockpile),
+                FoodOutcome::default()
+            );
             assert_eq!(state.stockpile, Stockpile::default());
         }
     }
@@ -862,7 +885,12 @@ mod tests {
     fn spends_canned_food_before_reassigning_workers() {
         let mut state = city();
         stock_food(&mut state, 2, 3, 2, 1, 0);
-        assert_eq!(state.consume_population_food(), FoodOutcome::default());
+        assert_eq!(
+            state
+                .condition
+                .record_meal(&mut state.population, &mut state.stockpile),
+            FoodOutcome::default()
+        );
         assert_eq!(state.stockpile[ResourceKind::Food], 1);
         assert_eq!(
             state.population.production_labor,
@@ -876,13 +904,15 @@ mod tests {
         let mut state = city();
         stock_food(&mut state, 0, 3, 3, 1, 0);
         assert_eq!(
-            state.consume_population_food(),
+            state
+                .condition
+                .record_meal(&mut state.population, &mut state.stockpile),
             FoodOutcome {
                 substitution_count: 1,
                 starvation_count: 0,
             }
         );
-        assert_eq!(state.food_substitution_count, 1);
+        assert_eq!(state.condition.food_substitution_count, 1);
         assert_eq!(state.population.production_labor, LaborPool::new(3, 2, 1));
         assert_eq!(
             state.population.pending_labor_delta,
@@ -894,13 +924,15 @@ mod tests {
     fn starvation_removes_population_low_skill_first() {
         let mut state = city();
         assert_eq!(
-            state.consume_population_food(),
+            state
+                .condition
+                .record_meal(&mut state.population, &mut state.stockpile),
             FoodOutcome {
                 substitution_count: 0,
                 starvation_count: 7,
             }
         );
-        assert_eq!(state.starvation_population_loss, 7);
+        assert_eq!(state.condition.starvation_population_loss, 7);
         assert_eq!(state.population.count, 0);
         assert_eq!(state.population.count_float(), 0.0);
         assert_eq!(state.population.baseline_labor, LaborPool::default());
@@ -917,7 +949,9 @@ mod tests {
         targets[ResourceKind::Fruit] = 3;
         targets[ResourceKind::Fish] = 1;
         assert_eq!(
-            state.forecast_population_food(&targets),
+            state
+                .population
+                .forecast_food_from(&targets, &state.stockpile),
             FoodOutcome {
                 substitution_count: 1,
                 starvation_count: 0,
@@ -933,7 +967,9 @@ mod tests {
         state.population.pending_labor_delta = LaborPool::new(1, 0, 0);
         state.population.strength = -1;
         stock_food(&mut state, 0, 4, 2, 1, 0);
-        state.start_production_phase();
+        state
+            .condition
+            .start_production_phase(&mut state.population, &mut state.stockpile);
         assert_eq!(
             state.population.production_labor,
             state.population.baseline_labor
@@ -950,7 +986,7 @@ mod tests {
         state.stockpile[ResourceKind::Hardware] = 1;
         state.stockpile[ResourceKind::Clothing] = 1;
         state.stockpile[ResourceKind::Furniture] = 0;
-        assert!(state.apply_population_strike());
+        assert!(state.population.strike(&mut state.stockpile));
         assert_eq!(state.population.strike_phase, crate::StrikePhase::default());
         assert_eq!(state.stockpile[ResourceKind::Hardware], 1);
         assert_eq!(state.stockpile[ResourceKind::Clothing], 1);

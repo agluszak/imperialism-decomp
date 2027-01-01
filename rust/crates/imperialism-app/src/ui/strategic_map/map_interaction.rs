@@ -217,12 +217,13 @@ impl MapInteraction<'_, '_> {
         turn: &TurnState,
         map: &MapMgr,
         ocean: &Ocean,
-        nations: &Nations,
+        nations: &NationEntities,
+        homes: &Query<&HomeTile>,
         civilians: &Query<&CivilianLocation>,
         zones: &Query<&SeaZone, With<TaskForceId>>,
     ) {
         self.show(next, map);
-        self.center_selection(turn, map, ocean, nations, civilians, zones);
+        self.center_selection(turn, map, ocean, nations, homes, civilians, zones);
     }
 
     /// The order cycle leaves the camera alone when no unit is left.
@@ -233,13 +234,14 @@ impl MapInteraction<'_, '_> {
         turn: &TurnState,
         map: &MapMgr,
         ocean: &Ocean,
-        nations: &Nations,
+        nations: &NationEntities,
+        homes: &Query<&HomeTile>,
         civilians: &Query<&CivilianLocation>,
         zones: &Query<&SeaZone, With<TaskForceId>>,
     ) {
         self.show(next, map);
         if next != StrategicSelection::None {
-            self.center_selection(turn, map, ocean, nations, civilians, zones);
+            self.center_selection(turn, map, ocean, nations, homes, civilians, zones);
         }
         if let Some(completion) = completion {
             crate::ui::turn_messages::queue_completion(commands, completion);
@@ -251,7 +253,8 @@ impl MapInteraction<'_, '_> {
         turn: &TurnState,
         map: &MapMgr,
         ocean: &Ocean,
-        nations: &Nations,
+        nations: &NationEntities,
+        homes: &Query<&HomeTile>,
         civilians: &Query<&CivilianLocation>,
         zones: &Query<&SeaZone, With<TaskForceId>>,
     ) {
@@ -264,7 +267,7 @@ impl MapInteraction<'_, '_> {
                 .and_then(|focus| focus.zone(zones))
                 .and_then(|zone| navy_zone_center_tile(zone, ocean)),
             StrategicSelection::None => {
-                representative_tile_for_nation(turn.active_nation, map, nations)
+                representative_tile_for_nation(turn.active_nation, map, nations, homes)
             }
         };
         if let Some(tile) = tile {
@@ -310,12 +313,13 @@ pub(super) fn show_next_centered(
     turn: Res<TurnState>,
     map_state: Res<MapMgr>,
     ocean: Res<Ocean>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    homes: Query<&HomeTile>,
     civilians: Query<&CivilianLocation>,
     zones: Query<&SeaZone, With<TaskForceId>>,
 ) {
     map.show_centered(
-        next, &turn, &map_state, &ocean, &nations, &civilians, &zones,
+        next, &turn, &map_state, &ocean, &nations, &homes, &civilians, &zones,
     );
 }
 
@@ -326,7 +330,8 @@ pub(in crate::ui) fn show_next_cycle(
     turn: Res<TurnState>,
     map_state: Res<MapMgr>,
     ocean: Res<Ocean>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    homes: Query<&HomeTile>,
     civilians: Query<&CivilianLocation>,
     zones: Query<&SeaZone, With<TaskForceId>>,
 ) {
@@ -337,6 +342,7 @@ pub(in crate::ui) fn show_next_cycle(
         &map_state,
         &ocean,
         &nations,
+        &homes,
         &civilians,
         &zones,
     );
@@ -455,7 +461,8 @@ mod tests {
             |turn: Res<TurnState>,
              map_state: Res<MapMgr>,
              ocean: Res<Ocean>,
-             nations: Res<Nations>,
+             nations: Res<NationEntities>,
+             homes: Query<&HomeTile>,
              civilians: Query<&CivilianLocation>,
              zones: Query<&SeaZone, With<TaskForceId>>| {
                 map.show_centered(
@@ -464,6 +471,7 @@ mod tests {
                     &map_state,
                     &ocean,
                     &nations,
+                    &homes,
                     &civilians,
                     &zones,
                 )

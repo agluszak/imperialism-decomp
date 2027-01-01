@@ -49,6 +49,7 @@ mod news;
 mod ocean;
 mod order_cycle;
 mod pending;
+mod player;
 mod population;
 mod provinces;
 mod random_map;
@@ -102,14 +103,15 @@ pub use battle_report::{
 };
 pub(crate) use city::EXPANSION_INPUTS;
 pub use city::{
-    CIVILIAN_RESOURCE_SPECIALTIES, CityFacilitySlot, CityOrderId, CityOrders, CityState,
-    CityTaskOperation, CityTaskState, CityTransportRequest, ExpandableFacility,
-    ExpansionOrderTable, FacilityExpansion, IndustryCapabilitySlot, IndustryCapabilityTable,
-    ItemInputs, ItemOrderTable, ManufacturedItem, MilitaryRecruitOrderState,
-    MilitaryRecruitOrderTable, MilitaryRecruitmentCategory, OrderLimit, PowerPlantOrderState,
-    ProductionConstraint, ProductionProgress, RecruitmentOrderSpec, RequestedCityOrderState,
-    ResourceCost, ShipCapabilities, ShipMaterials, ShipOrderSlot, ShipOrderState, ShipOrderTable,
-    Stockpile, TownState, TrainingLevel, TrainingOrderTable, civilian_recruitment_spec,
+    CIVILIAN_RESOURCE_SPECIALTIES, CityCondition, CityFacilitySlot, CityOrderId, CityOrders,
+    CityPhase, CityState, CityTaskOperation, CityTaskState, CityTasks, CityTransportRequest,
+    ExpandableFacility, ExpansionOrderTable, FacilityExpansion, IndustryCapabilitySlot,
+    IndustryCapabilityTable, ItemInputs, ItemOrderTable, ManufacturedItem,
+    MilitaryRecruitOrderState, MilitaryRecruitOrderTable, MilitaryRecruitmentCategory, OrderLimit,
+    OutputCounts, POWER_PLANT_UPGRADE_COST, PowerPlantOrderState, Production, ProductionConstraint,
+    ProductionProgress, RecruitmentOrderSpec, RequestedCityOrderState, ResourceCost,
+    ShipCapabilities, ShipMaterials, ShipOrderSlot, ShipOrderState, ShipOrderTable, Stockpile,
+    TownState, TrainingLevel, TrainingOrderTable, civilian_recruitment_spec,
     military_recruitment_spec, resource_development_yield, ship_capabilities, ship_order_costs,
 };
 pub use city_site::{
@@ -193,9 +195,17 @@ pub use missions::{
     MissionStage, NavyAssignment, PathNation,
 };
 pub use nation_economy::{
-    ForeignTradeBid, ForeignTradeState, GreatPowerState, MinorTradeState, MinorTradeThresholds,
+    AidAllocation, BudgetPool, CampaignProgress, ColonyBoycotts, Credit, DealBook,
+    DevelopmentGrants, DiplomacyEligible, ForeignPolicies, ForeignTradeBid, ForeignTradeState,
+    GreatPowerState, MilitaryBudget, Ministers, MinorTradeState, MinorTradeThresholds,
+    PendingActions, PendingShip, Rivals, TradeLedger, TransportNeeds,
 };
-pub use nations::{AutoGreatPowerState, MajorNation, MinorNation, NationCommonState, Nations};
+pub(crate) use nations::remove_major;
+pub use nations::{
+    AutoGreatPowerState, Consortium, CountryName, Holdings, HomeTile, MajorNation, MinorNation,
+    NationAccess, NationCommonState, NationEntities, NationRecords, OverlayAnchor, TownOf,
+    TownTile, Towns, TradePolicies, Treasury, UnitNaming, towns_of,
+};
 pub(crate) use navy::FightingShip;
 pub use navy::{
     AdmiralRecord, Defeated, FightingShips, Flagship, FleetMembers, FleetRoster, InvalidNavy,
@@ -224,8 +234,13 @@ pub use order_cycle::{
 pub use pending::{
     PendingActionState, PendingActionStatus, TurnReward, mark_all_pending_status_flags_handled,
 };
+pub use player::{
+    AdjustCityOrder, CloseTradeBoard, DiplomacyOrdered, DiplomacyRequest, EditTradeOrder,
+    ExpandFacility, OpenTradeBoard, OpenTransportBoard, OrderDiplomacy, ResearchRefused,
+    SetCityOrder, StepTransport, ToggleResearch, TransportStepped, UpgradePowerPlant, VisitScreen,
+};
 pub use population::{
-    FoodOutcome, LaborPool, PopulationAccumulator, PopulationState, SkillBand, StrikePhase,
+    FoodOutcome, LaborPool, PopulationAccumulator, SkillBand, StrikePhase, Workforce,
 };
 pub use provinces::{
     CityScore, Development, ExploredBy, Fortification, ProvinceEntities, ProvinceLand,
@@ -310,13 +325,14 @@ pub use territory::{
     change_province_owner, do_nation_territories_share_region_class, set_country_status,
 };
 pub use trade::{
-    PlayerTradeOrder, TradeBoard, TradeOrderEdit, TradeRowStatus, add_aid_allocation,
+    PlayerTradeOrder, TradeOrderEdit, TradeRowStatus, add_aid_allocation, can_add_trade_bid,
     commit_purchased_items, decrement_trade_policy_score, edit_trade_order,
     increase_merchant_marine, open_trade_board, player_trade_order, purchase_item,
     recalculate_trade_prices, recall_trade_bids, refresh_merchant_capacity, remember_trade_bids,
     reset_diplomacy_commitments, set_diplomacy_grant, set_player_trade_order, set_trade_policy,
-    trade_board,
+    trade_capacity, trade_row_status,
 };
+pub use trade_phase::advice::{trade_advice, trade_shortage};
 pub use trade_phase::prepare::{prepare_capital_trade_bids, reset_player_trade_phase};
 pub use trade_phase::{
     PendingTradeOffer, TradeAdvice, TradeProgress, TradeSession, begin_trade_phase,

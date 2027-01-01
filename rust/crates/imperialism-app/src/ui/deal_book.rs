@@ -129,7 +129,13 @@ fn bind_deal_book(
     turn: Res<TurnState>,
     market: Res<TradeMarketState>,
     technology: Res<TechnologyState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    names: Query<&CountryName>,
+    deal_books: Query<&DealBook>,
+    aid: Query<&AidAllocation>,
+    credits: Query<&Credit>,
+    budgets: Query<&BudgetPool>,
+    military_budgets: Query<&MilitaryBudget>,
 ) {
     let (root, scene) = *scene;
     let end = scene.end;
@@ -164,6 +170,12 @@ fn bind_deal_book(
         &market,
         &technology,
         &nations,
+        &names,
+        &deal_books,
+        &aid,
+        &credits,
+        &budgets,
+        &military_budgets,
     );
 }
 
@@ -175,7 +187,13 @@ pub(super) fn bind_offer_book(
     turn: &TurnState,
     market: &TradeMarketState,
     technology: &TechnologyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    names: &Query<&CountryName>,
+    deal_books: &Query<&DealBook>,
+    aid: &Query<&AidAllocation>,
+    credits: &Query<&Credit>,
+    budgets: &Query<&BudgetPool>,
+    military_budgets: &Query<&MilitaryBudget>,
 ) {
     let book = scene.book;
     // The generated category hosts are already positioned relative to this book.
@@ -204,7 +222,20 @@ pub(super) fn bind_offer_book(
         tabs: scene.tabs,
     };
     bind_book(
-        commands, root, controls, assets, turn, market, technology, nations,
+        commands,
+        root,
+        controls,
+        assets,
+        turn,
+        market,
+        technology,
+        nations,
+        names,
+        deal_books,
+        aid,
+        credits,
+        budgets,
+        military_budgets,
     );
 }
 
@@ -216,7 +247,13 @@ fn bind_book(
     turn: &TurnState,
     market: &TradeMarketState,
     technology: &TechnologyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    names: &Query<&CountryName>,
+    deal_books: &Query<&DealBook>,
+    aid: &Query<&AidAllocation>,
+    credits: &Query<&Credit>,
+    budgets: &Query<&BudgetPool>,
+    military_budgets: &Query<&MilitaryBudget>,
 ) {
     let advanced = technology.advanced_production_unlocked();
     let (base, history) = match controls.home {
@@ -287,8 +324,20 @@ fn bind_book(
         spawn_pages(
             commands,
             hosts,
-            deal_book_history(turn.active_major_nation(), market, nations).into_pages(),
-            |commands, host, _, rows| spawn_history_rows(commands, assets, host, rows, nations),
+            deal_book_history(
+                turn.active_major_nation(),
+                market,
+                nations,
+                deal_books,
+                aid,
+                credits,
+                budgets,
+                military_budgets,
+            )
+            .into_pages(),
+            |commands, host, _, rows| {
+                spawn_history_rows(commands, assets, host, rows, nations, names)
+            },
         );
     }
     commands
@@ -433,7 +482,9 @@ fn bind_section(
     turn: Res<TurnState>,
     market: Res<TradeMarketState>,
     technology: Res<TechnologyState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    names: Query<&CountryName>,
+    deal_books: Query<&DealBook>,
     continuation: Res<TurnContinuation>,
     screen: Single<(&DealBookControls, &DealBookView, &mut PageIndex), Changed<DealBookView>>,
     highlight: Single<Entity, With<TabHighlight>>,
@@ -527,11 +578,12 @@ fn bind_section(
                     commodity,
                     &market,
                     &nations,
+                    &deal_books,
                     &continuation,
                 )
                 .into_pages(),
                 |commands, host, sold, rows| {
-                    spawn_category_rows(commands, &mut assets, host, sold, rows, &nations)
+                    spawn_category_rows(commands, &mut assets, host, sold, rows, &nations, &names)
                 },
             );
             let template = assets.get_string(0x2741, 3);

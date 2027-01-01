@@ -8,7 +8,7 @@ pub(super) fn bootstrap_nations(
     difficulty: Difficulty,
     country_name: &str,
     localized_nation_names: Option<&NationTable<String>>,
-) -> Nations {
+) -> NationRecords {
     // Retail appends provinces in table order. The last known region class
     // for each country determines its isolation when assigning AI profiles.
     let mut owned_regions: NationTable<Vec<ProvinceId>> = NationTable::default();
@@ -52,7 +52,7 @@ pub(super) fn bootstrap_nations(
             (nation, minor_nation(nation, name(nation.nation()), owned))
         })
         .collect::<IndexMap<_, _>>();
-    Nations::new(majors, minors)
+    NationRecords::new(majors, minors)
 }
 
 fn major_nation(
@@ -69,7 +69,7 @@ fn major_nation(
     } else {
         (10_000, Difficulty::Normal)
     };
-    let mut town = TownState::for_frog_city(TileId::new(0), nation.nation());
+    let mut town = TownState::for_frog_city(nation.nation());
     if human {
         town.name = "Frog City".to_owned();
     }
@@ -166,9 +166,9 @@ pub(super) fn minor_nation(
             None,
             NationTable::default(),
         ),
-        consortium_members: std::array::from_fn(|offset| {
+        consortium_members: Consortium(std::array::from_fn(|offset| {
             MinorNationId::new(first_member + offset as u8)
-        }),
+        })),
         trade: MinorTradeState {
             thresholds: MINOR_TRADE_THRESHOLDS[nation.table_index()],
             ..MinorTradeState::default()
@@ -212,7 +212,7 @@ pub(super) const fn minor_trade_thresholds(
         oil_offer_price,
     }
 }
-pub(super) fn initialize_minor_trade_state(world: &MapMgr, nations: &mut Nations) {
+pub(super) fn initialize_minor_trade_state(world: &MapMgr, nations: &mut NationRecords) {
     for minor in nations.minors.values_mut() {
         minor.trade.independent_resource_counts = ResourceTable::default();
     }
@@ -251,7 +251,7 @@ fn scenario_city(difficulty: Difficulty, human: bool, owned_region_count: usize)
     // Fresh `TCity::ICity` derives this capacity after `TCountry` has assembled its
     // ordered owned-region list. Pending action 9 starts below the upgraded threshold,
     // so the initial divisor is four regions per capacity point.
-    city.production_accum[CityFacilitySlot::RegionalPopulation] =
+    city.production.production_accum[CityFacilitySlot::RegionalPopulation] =
         (owned_region_count / 4).max(1) as i16;
     city
 }

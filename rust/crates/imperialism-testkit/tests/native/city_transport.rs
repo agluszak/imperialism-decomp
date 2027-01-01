@@ -31,7 +31,11 @@ oracle!(owned_region_development, |name| {
              provinces: Res<ProvinceEntities>,
              mut development: Query<&mut Development>,
              technology: Res<TechnologyState>,
-             mut nations: ResMut<Nations>| {
+             nations: Res<NationEntities>,
+             holdings: Query<&Holdings>,
+             homes: Query<&HomeTile>,
+             mut pending_actions: Query<&mut PendingActions>,
+             production: Query<&Production>| {
                 imperialism_core::advance_owned_region_development_counters_and_handle_events(
                     case.nation,
                     &turn,
@@ -39,7 +43,11 @@ oracle!(owned_region_development, |name| {
                     &provinces,
                     &mut development,
                     &technology,
-                    &mut nations,
+                    &nations,
+                    &holdings,
+                    &homes,
+                    &mut pending_actions,
+                    &production,
                 )
             },
         );
@@ -69,13 +77,25 @@ native!(army_growth_selected_general, |world, _: EmptyCase| {
         .expect("active nation is a great power");
     world.access(
         |mut technology: ResMut<TechnologyState>,
-         mut nations: ResMut<Nations>,
+         nations: Res<NationEntities>,
+         statuses: Query<&CountryStatus>,
+         mut treasuries: Query<&mut Treasury>,
+         eligible: Query<&DiplomacyEligible>,
+         credits: Query<&Credit>,
+         mut city_orders: Query<&mut CityOrders>,
+         mut stockpiles: Query<&mut Stockpile>,
          mut units: UpgradableUnits| {
             activate_slot_and_update_ui(
                 nation,
                 MilitaryUnitKind::GeneralEra2,
                 &mut technology,
-                &mut nations,
+                &nations,
+                &statuses,
+                &mut treasuries,
+                &eligible,
+                &credits,
+                &mut city_orders,
+                &mut stockpiles,
                 &mut units,
             )
         },

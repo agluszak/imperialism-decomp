@@ -44,14 +44,24 @@ struct AidAllocationCase {
 native!(
     diplomacy_grant_entry_updates_treasury,
     |world, case: DiplomacyGrantCase| {
-        set_diplomacy_grant(
-            case.nation,
-            case.target,
-            Some(DiplomacyGrant {
-                amount: case.amount,
-                recurring: false,
-            }),
-            &mut world.resource_mut(),
+        world.access(
+            |nations: Res<NationEntities>,
+             mut treasuries: Query<&mut Treasury>,
+             mut foreign_policies: Query<&mut ForeignPolicies>,
+             credits: Query<&Credit>| {
+                set_diplomacy_grant(
+                    case.nation,
+                    case.target,
+                    Some(DiplomacyGrant {
+                        amount: case.amount,
+                        recurring: false,
+                    }),
+                    &nations,
+                    &mut treasuries,
+                    &mut foreign_policies,
+                    &credits,
+                )
+            },
         )
     }
 );
@@ -59,17 +69,38 @@ native!(
 native!(
     diplomacy_reset_preserves_recurring_grants,
     |world, case: NationCase| {
-        reset_diplomacy_commitments(case.nation, &mut world.resource_mut());
+        world.access(
+            |nations: Res<NationEntities>,
+             mut treasuries: Query<&mut Treasury>,
+             mut foreign_policies: Query<&mut ForeignPolicies>,
+             credits: Query<&Credit>| {
+                reset_diplomacy_commitments(
+                    case.nation,
+                    &nations,
+                    &mut treasuries,
+                    &mut foreign_policies,
+                    &credits,
+                )
+            },
+        );
     }
 );
 
 native!(aid_allocation, |world, case: AidAllocationCase| {
-    add_aid_allocation(
-        case.nation,
-        case.minor_nation,
-        case.resource,
-        case.amount,
-        &mut world.resource_mut(),
+    world.access(
+        |nations: Res<NationEntities>,
+         mut treasuries: Query<&mut Treasury>,
+         mut aid: Query<&mut AidAllocation>| {
+            add_aid_allocation(
+                case.nation,
+                case.minor_nation,
+                case.resource,
+                case.amount,
+                &nations,
+                &mut treasuries,
+                &mut aid,
+            )
+        },
     );
 });
 
@@ -79,48 +110,7 @@ native!(
         second_turn_diplomacy_phase
     ],
     |world, (): ()| {
-        world.access(
-            |mut turn: ResMut<TurnState>,
-             mut map: ResMut<MapMgr>,
-             (provinces, owners, forts): (
-                Res<ProvinceEntities>,
-                ProvinceOwners,
-                Query<&Fortification>,
-            ),
-             ocean: Res<Ocean>,
-             mut rng: ResMut<RngState>,
-             market: Res<TradeMarketState>,
-             technology: Res<TechnologyState>,
-             mut diplomacy: ResMut<DiplomacyState>,
-             mut nations: ResMut<Nations>,
-             mut units: Armies,
-             (mut civilians, mut commands): (CivilianPlaces, Commands),
-             navy: FightingShips,
-             landings: Landings,
-             mut pending: ResMut<PendingWorkState>,
-             mut continuation: ResMut<TurnContinuation>| {
-                do_diplomacy(
-                    &mut turn,
-                    &mut map,
-                    &provinces,
-                    &owners,
-                    &forts,
-                    &ocean,
-                    &mut rng,
-                    &market,
-                    &technology,
-                    &mut diplomacy,
-                    &mut nations,
-                    &mut units,
-                    &mut civilians,
-                    &mut commands,
-                    &navy,
-                    &landings,
-                    &mut pending,
-                    &mut continuation,
-                )
-            },
-        );
+        do_diplomacy(world);
         diplomacy_phase_result(world.resource(), world.resource())
     }
 );
@@ -157,33 +147,12 @@ fn player_order_result(result: Result<(), PlayerDiplomacyRefusal>) -> i32 {
 }
 
 fn player_policy_result(world: &mut World, case: PlayerDiplomacyPolicyCase) -> i32 {
-    player_order_result(world.access(
-        |turn: Res<TurnState>,
-         mut map: ResMut<MapMgr>,
-         ocean: Res<Ocean>,
-         mut rng: ResMut<RngState>,
-         mut diplomacy: ResMut<DiplomacyState>,
-         mut nations: ResMut<Nations>,
-         mut units: Armies,
-         (mut civilians, mut commands): (CivilianPlaces, Commands),
-         mut pending: ResMut<PendingWorkState>| {
-            toggle_player_diplomacy_policy(
-                case.source,
-                case.target,
-                case.policy,
-                case.confirm_entanglements,
-                &turn,
-                &mut map,
-                &ocean,
-                &mut rng,
-                &mut diplomacy,
-                &mut nations,
-                &mut units,
-                &mut civilians,
-                &mut commands,
-                &mut pending,
-            )
-        },
+    player_order_result(toggle_player_diplomacy_policy(
+        case.source,
+        case.target,
+        case.policy,
+        case.confirm_entanglements,
+        world,
     ))
 }
 
@@ -207,7 +176,15 @@ native!(
 
 fn player_trade_policy_result(world: &mut World, case: PlayerTradePolicyCase) -> i32 {
     player_order_result(world.access(
-        |turn: Res<TurnState>, diplomacy: Res<DiplomacyState>, mut nations: ResMut<Nations>| {
+        |turn: Res<TurnState>,
+         diplomacy: Res<DiplomacyState>,
+         nations: Res<NationEntities>,
+         statuses: Query<&CountryStatus>,
+         mut treasuries: Query<&mut Treasury>,
+         mut trade_policies: Query<&mut TradePolicies>,
+         eligible: Query<&DiplomacyEligible>,
+         mut foreign_policies: Query<&mut ForeignPolicies>,
+         credits: Query<&Credit>| {
             apply_player_trade_policy(
                 case.source,
                 case.target,
@@ -215,7 +192,13 @@ fn player_trade_policy_result(world: &mut World, case: PlayerTradePolicyCase) ->
                 false,
                 &turn,
                 &diplomacy,
-                &mut nations,
+                &nations,
+                &statuses,
+                &mut treasuries,
+                &mut trade_policies,
+                &eligible,
+                &mut foreign_policies,
+                &credits,
             )
         },
     ))
@@ -232,10 +215,22 @@ native!(
 );
 
 fn player_colony_boycott_result(world: &mut World, case: PlayerColonyBoycottCase) -> i32 {
-    player_order_result(toggle_player_colony_boycott(
-        case.source,
-        case.target,
-        &mut world.resource_mut(),
+    player_order_result(world.access(
+        |nations: Res<NationEntities>,
+         statuses: Query<&CountryStatus>,
+         mut trade_policies: Query<&mut TradePolicies>,
+         eligible: Query<&DiplomacyEligible>,
+         mut boycotts: Query<&mut ColonyBoycotts>| {
+            toggle_player_colony_boycott(
+                case.source,
+                case.target,
+                &nations,
+                &statuses,
+                &mut trade_policies,
+                &eligible,
+                &mut boycotts,
+            )
+        },
     ))
 }
 
@@ -254,35 +249,13 @@ native!(
         player_diplomacy_policy_rejects_consulate_on_major
     ],
     |world, case: PlayerDiplomacyPolicyCase| {
-        world
-            .access(
-                |turn: Res<TurnState>,
-                 mut map: ResMut<MapMgr>,
-                 ocean: Res<Ocean>,
-                 mut rng: ResMut<RngState>,
-                 mut diplomacy: ResMut<DiplomacyState>,
-                 mut nations: ResMut<Nations>,
-                 mut units: Armies,
-                 (mut civilians, mut commands): (CivilianPlaces, Commands),
-                 mut pending: ResMut<PendingWorkState>| {
-                    toggle_player_diplomacy_policy(
-                        case.source,
-                        case.target,
-                        case.policy,
-                        case.confirm_entanglements,
-                        &turn,
-                        &mut map,
-                        &ocean,
-                        &mut rng,
-                        &mut diplomacy,
-                        &mut nations,
-                        &mut units,
-                        &mut civilians,
-                        &mut commands,
-                        &mut pending,
-                    )
-                },
-            )
-            .is_ok()
+        toggle_player_diplomacy_policy(
+            case.source,
+            case.target,
+            case.policy,
+            case.confirm_entanglements,
+            world,
+        )
+        .is_ok()
     }
 );

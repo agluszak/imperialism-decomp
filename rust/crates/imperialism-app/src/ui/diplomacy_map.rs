@@ -39,13 +39,13 @@ pub(super) fn tile_at_pixel(x: i32, y: i32) -> Option<TileId> {
 pub(super) fn nation_at_normalized(
     normalized: Vec2,
     map: &MapMgr,
-    nations: &Nations,
+    nations: &NationEntities,
 ) -> Option<NationId> {
     let x = ((normalized.x + 0.5) * DIPLOMACY_MAP_WIDTH as f32).floor() as i32;
     let y = ((normalized.y + 0.5) * DIPLOMACY_MAP_HEIGHT as f32).floor() as i32;
     let tile = tile_at_pixel(x, y)?;
     let owner = map[tile].owner_nation?.nation()?;
-    nations.common(owner).map(|_| owner)
+    nations.contains(owner).then_some(owner)
 }
 
 pub fn diplomacy_tile_pixel(row: u16, column: u16) -> IVec2 {
@@ -88,29 +88,38 @@ fn label_colors(nation: NationId, status: CountryStatus) -> (u8, u8) {
 }
 
 /// Retail keeps the first anchor it computes for each country in the save.
-pub(super) fn prepare_map_labels(map: Res<MapMgr>, mut nations: ResMut<Nations>) {
-    remember_overlay_anchors(&map, &mut nations);
+pub(super) fn prepare_map_labels(
+    map: Res<MapMgr>,
+    nations: Res<NationEntities>,
+    homes: Query<&HomeTile>,
+    mut anchors: Query<&mut OverlayAnchor>,
+) {
+    remember_overlay_anchors(&map, &nations, &homes, &mut anchors);
 }
 
 pub fn spawn_diplomacy_nation_labels(
     commands: &mut Commands,
     assets: &RetailTextAssets,
     map: Entity,
-    nations: impl IntoIterator<Item = NationId>,
+    labelled: impl IntoIterator<Item = NationId>,
     map_state: &MapMgr,
-    nations_state: &Nations,
+    nations: &NationEntities,
+    names: &Query<&CountryName>,
+    statuses: &Query<&CountryStatus>,
+    anchors: &Query<&OverlayAnchor>,
 ) {
     let (font, layout, line_height, _) =
         assets.text_style(RetailTextStylePreset::explicit(1, 0, 10, 1));
-    for nation in nations {
-        let Some(status) = nations_state.country_status(nation) else {
+    for nation in labelled {
+        let Some(status) = nations.get(nation, statuses).copied() else {
             continue;
         };
-        let Some(anchor) = nations_state.overlay_anchor_tile(nation) else {
+        let Some(anchor) = nations.get(nation, anchors).and_then(|anchor| anchor.0) else {
             continue;
         };
-        let Some(name) = nations_state
-            .display_name(nation)
+        let Some(name) = nations
+            .get(nation, names)
+            .map(|name| name.0.as_str())
             .map(|name| assets.assets().language().plain_country_name(name))
             .filter(|name| !name.is_empty())
         else {
@@ -194,9 +203,9 @@ pub fn layout_diplomacy_nation_label_entities(
 /// A tile can retain an eliminated owner's tag after its nation slot clears.
 pub(super) fn diplomacy_map_owners<'a>(
     map: &'a MapMgr,
-    nations: &Nations,
+    nations: &NationEntities,
 ) -> impl Fn(TileId) -> Option<NationId> + use<'a> {
-    let present = NationTable::from_fn(|nation| nations.common(nation).is_some());
+    let present = NationTable::from_fn(|nation| nations.contains(nation));
     move |tile| {
         map[tile]
             .owner_nation
@@ -362,7 +371,7 @@ mod tests {
         let eliminated = NationId::new(1);
         let survivor = MajorNationId::new(4);
         let minor = MinorNationId::new(7);
-        parts.nations = Nations::new(
+        parts.nations = NationRecords::new(
             indexmap::indexmap! { survivor => parts.nations.major(survivor).clone() },
             indexmap::indexmap! { minor => parts.nations.minor(minor).unwrap().clone() },
         );
@@ -370,7 +379,8 @@ mod tests {
             parts.map[tile].owner_nation = Some(TileOwnerTag::from_nation(owner));
         }
         let game = parts.with_loaded_stacks();
-        let owners = diplomacy_map_owners(&game.map, &game.nations);
+        let world = &game.clone().start();
+        let owners = diplomacy_map_owners(&game.map, world.resource());
         let picture = compose_diplomacy_map(|tile| {
             owners(tile).map_or(TileInk::Empty, |_| TileInk::Fill(0x16))
         });
@@ -378,7 +388,7 @@ mod tests {
             nation_at_normalized(
                 Vec2::new(x / DIPLOMACY_MAP_WIDTH as f32 - 0.5, -0.5),
                 &game.map,
-                &game.nations,
+                world.resource(),
             )
         };
         assert_eq!(picture.pixels[0], OFF_MAP);

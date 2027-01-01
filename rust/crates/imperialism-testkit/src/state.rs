@@ -167,7 +167,7 @@ fn semantic_state(game: &GameSnapshot, peer: &GameSnapshot) -> Result<Value> {
 }
 
 fn omit_uninitialized_town_flags(game: &GameSnapshot, state: &mut Value) -> Result<()> {
-    for id in MajorNationId::all().filter(|&id| game.nations.major_is_present(id)) {
+    for id in MajorNationId::all().filter(|&id| game.nations.try_major(id).is_some()) {
         for (tile, town) in &game.nations.major(id).towns {
             // TTown::ITown leaves this byte uninitialized until the first yield calculation.
             if town.created_turn > 0
@@ -350,7 +350,7 @@ mod tests {
 
     #[test]
     fn only_a_new_town_without_yields_can_have_an_uninitialized_city_flag() -> Result<()> {
-        use imperialism_core::{MajorNationTable, Nations, ResourceKind};
+        use imperialism_core::{MajorNationTable, NationRecords, ResourceKind};
 
         let parts = load(START)?;
         let game = |created_turn, amount, flag| {
@@ -361,7 +361,7 @@ mod tests {
             town.resource_yield_by_type = Default::default();
             town.resource_yield_by_type[ResourceKind::Timber] = amount;
             town.has_adjacent_city = flag;
-            parts.nations = Nations::new(majors, []);
+            parts.nations = NationRecords::new(majors, []);
             parts.with_loaded_stacks()
         };
         assert_game_state_eq(&game(1, 0, 0), &game(1, 0, 99))?;

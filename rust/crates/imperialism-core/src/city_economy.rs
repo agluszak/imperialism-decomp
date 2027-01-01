@@ -1,118 +1,116 @@
-use crate::{CityFacilitySlot, CityState, GreatPowerState, ResourceKind, ResourceTable};
+use crate::{
+    CityCondition, CityFacilitySlot, CityOrders, CityPhase, NationCapacities, Production,
+    ResourceKind, ResourceTable, Stockpile, TransportNeeds, Workforce,
+};
 
-impl CityState {
-    /// Mirrors the pointer-taking `TCity::AddTransportedItems` overload.
+impl Stockpile {
+    /// Mirrors both `TCity::AddTransportedItems` overloads.
     pub fn add_transported_items(&mut self, amounts: &ResourceTable<i16>) {
         for (resource, amount) in amounts {
-            self.stockpile.wrapping_add(resource, *amount);
+            self.wrapping_add(resource, *amount);
         }
-        self.clear_precious_metal_stock();
-    }
-
-    /// Mirrors the no-argument `TCity::AddTransportedItems` overload.
-    pub fn add_nation_target_items(&mut self, nation: &GreatPowerState) {
-        self.add_transported_items(&nation.need_target_by_type)
-    }
-
-    /// Mirrors `TCity::DirectTransport`, including surplus and remaining-capacity
-    /// limits and the target/reservation update.
-    pub(crate) fn direct_transport(
-        &mut self,
-        nation: &mut GreatPowerState,
-        resource: ResourceKind,
-        requested: i16,
-    ) -> i16 {
-        let mut amount = requested;
-        let surplus = nation.need_current_by_type[resource] - nation.need_target_by_type[resource];
-        if surplus < amount {
-            amount = surplus;
-        }
-        let available_capacity = nation.capacities.transport - nation.capacities.reserved_transport;
-        if available_capacity < amount {
-            amount = available_capacity;
-        }
-
-        self.stockpile.wrapping_add(resource, amount);
-        nation.update_need_target(resource, nation.need_target_by_type[resource] + amount);
-        amount
+        self[ResourceKind::Gold] = 0;
+        self[ResourceKind::Gems] = 0;
     }
 
     /// Mirrors `TGreatPower::IncreaseRollingStock` against the owning city's
     /// lumber and steel stockpile.
-    pub(crate) fn increase_rolling_stock(&mut self, nation: &mut GreatPowerState) -> bool {
-        if self.stockpile[ResourceKind::Lumber] == 0 || self.stockpile[ResourceKind::Steel] == 0 {
+    pub(crate) fn increase_rolling_stock(&mut self, capacities: &mut NationCapacities) -> bool {
+        if self[ResourceKind::Lumber] == 0 || self[ResourceKind::Steel] == 0 {
             return false;
         }
 
-        self.stockpile
-            .wrapping_add_and_verify(ResourceKind::Lumber, -1);
-        self.stockpile
-            .wrapping_add_and_verify(ResourceKind::Steel, -1);
-        nation.capacities.transport += 1;
+        self.wrapping_add_and_verify(ResourceKind::Lumber, -1);
+        self.wrapping_add_and_verify(ResourceKind::Steel, -1);
+        capacities.transport += 1;
         true
     }
 
     /// Mirrors `TGreatPower::IncreaseMerchantMarine` against the owning
     /// city's lumber and fabric stockpile.
-    pub(crate) fn increase_merchant_marine(&mut self, nation: &mut GreatPowerState) -> bool {
-        if self.stockpile[ResourceKind::Lumber] <= 2 || self.stockpile[ResourceKind::Fabric] == 0 {
+    pub(crate) fn increase_merchant_marine(&mut self, capacities: &mut NationCapacities) -> bool {
+        if self[ResourceKind::Lumber] <= 2 || self[ResourceKind::Fabric] == 0 {
             return false;
         }
 
-        self.stockpile
-            .wrapping_add_and_verify(ResourceKind::Lumber, -3);
-        self.stockpile
-            .wrapping_add_and_verify(ResourceKind::Fabric, -1);
-        nation.capacities.trade_offer += 1;
+        self.wrapping_add_and_verify(ResourceKind::Lumber, -3);
+        self.wrapping_add_and_verify(ResourceKind::Fabric, -1);
+        capacities.trade_offer += 1;
         true
     }
+}
 
+/// Mirrors `TCity::DirectTransport`, including surplus and remaining-capacity
+/// limits and the target/reservation update.
+pub(crate) fn transport_directly(
+    resource: ResourceKind,
+    requested: i16,
+    capacities: &mut NationCapacities,
+    needs: &mut TransportNeeds,
+    stockpile: &mut Stockpile,
+) -> i16 {
+    let mut amount = requested;
+    let surplus = needs.need_current_by_type[resource] - needs.need_target_by_type[resource];
+    if surplus < amount {
+        amount = surplus;
+    }
+    let available_capacity = capacities.transport - capacities.reserved_transport;
+    if available_capacity < amount {
+        amount = available_capacity;
+    }
+
+    stockpile.wrapping_add(resource, amount);
+    let target = needs.need_target_by_type[resource] + amount;
+    needs.update_need_target(resource, target, capacities);
+    amount
+}
+
+impl Workforce {
     /// One projected TCity::GetUnmetNeeds entry, without publishing a new
     /// population summary to transport or the save file.
-    pub(crate) fn unreserved_need(&self, resource: ResourceKind) -> i16 {
-        let predicted = self
-            .population
-            .predicted_need_after_refresh(resource, self.orders.population_growth.quantity);
-        after_reservations(resource, predicted, &self.reserved_by_type)
+    pub(crate) fn unreserved_need(
+        &self,
+        resource: ResourceKind,
+        orders: &CityOrders,
+        phase: &CityPhase,
+    ) -> i16 {
+        let predicted =
+            self.predicted_need_after_refresh(resource, orders.population_growth.quantity);
+        after_reservations(resource, predicted, &phase.reserved_by_type)
     }
 
     /// The AI needs the full summary and leaves it in the population's cache.
-    pub(crate) fn refresh_unreserved_city_needs(&mut self) -> &ResourceTable<i16> {
-        let summary = self
-            .population
-            .refresh_predicted_needs(self.orders.population_growth.quantity);
+    pub(crate) fn refresh_unreserved_needs(
+        &mut self,
+        orders: &CityOrders,
+        phase: &CityPhase,
+    ) -> &ResourceTable<i16> {
+        let summary = self.refresh_predicted_needs(orders.population_growth.quantity);
         for (resource, need) in summary.iter_mut() {
-            *need = after_reservations(resource, *need, &self.reserved_by_type);
+            *need = after_reservations(resource, *need, &phase.reserved_by_type);
         }
         summary
     }
+}
 
+impl CityCondition {
     /// Ports the local flag calculation in `TCity::PredictedNeeds`. The
     /// original's subsequent nation-stockpile publication belongs to the event
     /// boundary that will call this method.
-    pub fn refresh_local_summary_flags(&mut self) {
-        self.low_stock = self.population.strength >= 2;
-        let mut shortage_count = if self.production_accum[CityFacilitySlot::LumberMill] > 0 {
+    pub fn refresh_summary_flags(&mut self, production: &Production, workforce: &Workforce) {
+        self.low_stock = workforce.strength >= 2;
+        let mut shortage_count = if production.production_accum[CityFacilitySlot::LumberMill] > 0 {
             2_i16
         } else {
             3_i16
         };
-        if self.production_accum[CityFacilitySlot::SteelMill] > 0 {
+        if production.production_accum[CityFacilitySlot::SteelMill] > 0 {
             shortage_count -= 1;
         }
-        if self.production_accum[CityFacilitySlot::TextileMill] > 0 {
+        if production.production_accum[CityFacilitySlot::TextileMill] > 0 {
             shortage_count -= 1;
         }
         self.low_production = shortage_count < 2;
-    }
-
-    fn clear_precious_metal_stock(&mut self) {
-        self.stockpile[ResourceKind::Gold] = 0;
-        self.stockpile[ResourceKind::Gems] = 0;
-    }
-
-    pub(crate) fn adjust_stock(&mut self, resource: ResourceKind, delta: i16) {
-        self.stockpile.wrapping_add(resource, delta);
     }
 }
 
@@ -144,7 +142,9 @@ mod tests {
     fn transported_items_cover_all_resources_then_clear_precious_metals() {
         let mut state = city();
         state.stockpile = crate::Stockpile::from_table(ResourceTable::from_fn(|_| 1));
-        state.add_transported_items(&ResourceTable::from_fn(|_| 2));
+        state
+            .stockpile
+            .add_transported_items(&ResourceTable::from_fn(|_| 2));
         assert_eq!(state.stockpile[ResourceKind::Cotton], 3);
         assert_eq!(state.stockpile[ResourceKind::Livestock], 3);
         assert_eq!(state.stockpile[ResourceKind::Gems], 0);
@@ -157,10 +157,18 @@ mod tests {
         let mut owner = trading_nation();
         state.stockpile[ResourceKind::Lumber] = 2;
         state.stockpile[ResourceKind::Fabric] = 1;
-        assert!(!state.increase_merchant_marine(&mut owner));
+        assert!(
+            !state
+                .stockpile
+                .increase_merchant_marine(&mut owner.capacities)
+        );
 
         state.stockpile[ResourceKind::Lumber] = 3;
-        assert!(state.increase_merchant_marine(&mut owner));
+        assert!(
+            state
+                .stockpile
+                .increase_merchant_marine(&mut owner.capacities)
+        );
         assert_eq!(state.stockpile[ResourceKind::Lumber], 0);
         assert_eq!(state.stockpile[ResourceKind::Fabric], 0);
         assert_eq!(owner.capacities.trade_offer, 1);
@@ -169,10 +177,12 @@ mod tests {
     #[test]
     fn city_summary_subtracts_both_animal_food_reservations() {
         let mut state = city();
-        state.reserved_by_type[ResourceKind::Grain] = 1;
-        state.reserved_by_type[ResourceKind::Fruit] = 3;
-        state.reserved_by_type[ResourceKind::Fish] = 1;
-        let summary = state.refresh_unreserved_city_needs();
+        state.phase.reserved_by_type[ResourceKind::Grain] = 1;
+        state.phase.reserved_by_type[ResourceKind::Fruit] = 3;
+        state.phase.reserved_by_type[ResourceKind::Fish] = 1;
+        let summary = state
+            .population
+            .refresh_unreserved_needs(&state.orders, &state.phase);
         assert_eq!(summary[ResourceKind::Grain], 3);
         assert_eq!(summary[ResourceKind::Fruit], 0);
         assert_eq!(summary[ResourceKind::Fish], 0);
@@ -184,14 +194,18 @@ mod tests {
         let mut state = city();
         state.orders.population_growth.quantity = 5;
         state.population.predicted_need_by_resource = ResourceTable::from_fn(|_| 9);
-        state.reserved_by_type[ResourceKind::Grain] = 2;
-        state.reserved_by_type[ResourceKind::Fruit] = 4;
-        state.reserved_by_type[ResourceKind::Fish] = 1;
-        state.reserved_by_type[ResourceKind::Livestock] = 1;
-        state.reserved_by_type[ResourceKind::Arms] = 2;
-        state.reserved_by_type[ResourceKind::Hardware] = -1;
+        state.phase.reserved_by_type[ResourceKind::Grain] = 2;
+        state.phase.reserved_by_type[ResourceKind::Fruit] = 4;
+        state.phase.reserved_by_type[ResourceKind::Fish] = 1;
+        state.phase.reserved_by_type[ResourceKind::Livestock] = 1;
+        state.phase.reserved_by_type[ResourceKind::Arms] = 2;
+        state.phase.reserved_by_type[ResourceKind::Hardware] = -1;
 
-        let projected = ResourceTable::from_fn(|kind| state.unreserved_need(kind));
+        let projected = ResourceTable::from_fn(|kind| {
+            state
+                .population
+                .unreserved_need(kind, &state.orders, &state.phase)
+        });
         assert_eq!(projected[ResourceKind::Grain], 4);
         assert_eq!(projected[ResourceKind::Fruit], 0);
         assert_eq!(projected[ResourceKind::Livestock], 1);
@@ -204,11 +218,18 @@ mod tests {
                 .values()
                 .all(|&need| need == 9)
         );
-        assert_eq!(state.refresh_unreserved_city_needs(), &projected);
+        assert_eq!(
+            state
+                .population
+                .refresh_unreserved_needs(&state.orders, &state.phase),
+            &projected
+        );
 
         // Only food and the strike resources are rebuilt. Reservations on
         // other resources continue to apply to the previously published need.
-        let second = state.refresh_unreserved_city_needs();
+        let second = state
+            .population
+            .refresh_unreserved_needs(&state.orders, &state.phase);
         assert_eq!(second[ResourceKind::Grain], 4);
         assert_eq!(second[ResourceKind::Livestock], 1);
         assert_eq!(second[ResourceKind::Arms], 5);
@@ -218,16 +239,20 @@ mod tests {
     fn refreshes_the_retail_local_summary_flags() {
         let mut state = city();
         state.population.strength = 1;
-        state.production_accum[slot(4)] = 1;
-        state.production_accum[slot(2)] = 1;
-        state.refresh_local_summary_flags();
-        assert!(!state.low_stock);
-        assert!(state.low_production);
+        state.production.production_accum[slot(4)] = 1;
+        state.production.production_accum[slot(2)] = 1;
+        state
+            .condition
+            .refresh_summary_flags(&state.production, &state.population);
+        assert!(!state.condition.low_stock);
+        assert!(state.condition.low_production);
 
         state.population.strength = 2;
-        state.production_accum = crate::ProductionTable::default();
-        state.refresh_local_summary_flags();
-        assert!(state.low_stock);
-        assert!(!state.low_production);
+        state.production.production_accum = crate::ProductionTable::default();
+        state
+            .condition
+            .refresh_summary_flags(&state.production, &state.population);
+        assert!(state.condition.low_stock);
+        assert!(!state.condition.low_production);
     }
 }

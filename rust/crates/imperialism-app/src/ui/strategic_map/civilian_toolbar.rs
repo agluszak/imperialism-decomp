@@ -214,7 +214,11 @@ impl CivilianToolbarView {
         forts: &Query<&Fortification>,
         technology: &TechnologyState,
         diplomacy: &DiplomacyState,
-        nations: &Nations,
+        nations: &NationEntities,
+        holdings: &Query<&Holdings>,
+        towns: &Query<&Towns>,
+        town_tiles: &Query<&TownTile>,
+        town_states: &Query<&TownState>,
         civilians: &StandingCivilians,
         work: &CurrentWork,
     ) {
@@ -245,6 +249,10 @@ impl CivilianToolbarView {
                     technology,
                     diplomacy,
                     nations,
+                    holdings,
+                    towns,
+                    town_tiles,
+                    town_states,
                 )
             }
             _ => [0; 5],
@@ -283,7 +291,11 @@ fn civilian_legend_target_counts(
     forts: &Query<&Fortification>,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    holdings: &Query<&Holdings>,
+    towns: &Query<&Towns>,
+    town_tiles: &Query<&TownTile>,
+    town_states: &Query<&TownState>,
 ) -> [i16; 5] {
     let mut counts = [0; 5];
     let Some(tile) = location.tile() else {
@@ -292,19 +304,30 @@ fn civilian_legend_target_counts(
     let Some(owner) = map[tile].owner_nation.and_then(TileOwnerTag::nation) else {
         return counts;
     };
-    let Some(common) = nations.common(owner) else {
+    if !nations.contains(owner) {
         return counts;
-    };
+    }
     let profiles = TARGET_TILE_PROFILES[kind];
-    for &province in common.owned_regions() {
+    for &province in &nations.read(owner, holdings).0 {
         for &linked in &map.provinces[province].linked_tiles {
             let profile = i16::from(map[linked].gate);
             if let Some(slot) = profiles
                 .iter()
                 .position(|&expected| expected == Some(profile))
                 && is_civilian_target_eligible(
-                    nation, kind, location, linked, map, provinces, forts, technology, diplomacy,
+                    nation,
+                    kind,
+                    location,
+                    linked,
+                    map,
+                    provinces,
+                    forts,
+                    technology,
+                    diplomacy,
                     nations,
+                    towns,
+                    town_tiles,
+                    town_states,
                 )
             {
                 counts[slot] += 1;
@@ -758,7 +781,11 @@ mod tests {
              forts: Query<&Fortification>,
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
-             nations: Res<Nations>,
+             nations: Res<NationEntities>,
+             holdings: Query<&Holdings>,
+             towns: Query<&Towns>,
+             town_tiles: Query<&TownTile>,
+             town_states: Query<&TownState>,
              civilians: StandingCivilians,
              work: CurrentWork| {
                 use CivilianUnitKind::*;
@@ -778,6 +805,10 @@ mod tests {
                     &technology,
                     &diplomacy,
                     &nations,
+                    &holdings,
+                    &towns,
+                    &town_tiles,
+                    &town_states,
                 );
                 (kind, counts)
             },

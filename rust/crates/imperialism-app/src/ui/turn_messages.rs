@@ -14,11 +14,11 @@ use crate::ui::generated;
 use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
 use imperialism_core::{
-    CityGap, CivilianCompletion, DebtNotice, Difficulty, FightingShips, FightingUnits, LandSale,
-    MapMgr, MilitaryUnitKind, Nations, NewsState, Ocean, PendingWorkState, ProducedUnit,
-    ProvinceEntities, ProvinceName, TechnologyState, TurnAdvice, TurnAlert, TurnAnswer,
-    TurnContinuation, TurnState, TurnSummary, city_advice, current_debt_notice, newspaper_advice,
-    newspaper_messages_due,
+    CityGap, CivilianCompletion, CountryName, CountryStatus, DebtNotice, Difficulty, FightingShips,
+    FightingUnits, LandSale, MapMgr, MilitaryUnitKind, NationCapacities, NationEntities, NewsState,
+    Ocean, PendingWorkState, ProducedUnit, Production, ProvinceEntities, ProvinceName,
+    TechnologyState, TurnAdvice, TurnAlert, TurnAnswer, TurnContinuation, TurnState, TurnSummary,
+    Workforce, city_advice, current_debt_notice, newspaper_advice, newspaper_messages_due,
 };
 use imperialism_formats::SoundId;
 use std::collections::VecDeque;
@@ -137,7 +137,11 @@ fn queue_city_advice(
     mut commands: Commands,
     turn: Res<TurnState>,
     technology: Res<TechnologyState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    statuses: Query<&CountryStatus>,
+    capacities: Query<&NationCapacities>,
+    production: Query<&Production>,
+    workforces: Query<&Workforce>,
     units: FightingUnits,
     navy: FightingShips,
     preferences: Res<GamePreferences>,
@@ -146,7 +150,17 @@ fn queue_city_advice(
     let tick = turn.economic_turn;
     if preferences.turn_alerts_enabled()
         && last_shown.0 < tick
-        && let Some(message) = city_advice(&turn, &technology, &nations, &units, &navy)
+        && let Some(message) = city_advice(
+            &turn,
+            &technology,
+            &nations,
+            &statuses,
+            &capacities,
+            &production,
+            &workforces,
+            &units,
+            &navy,
+        )
     {
         last_shown.0 = tick;
         PendingTurnMessages {
@@ -160,7 +174,8 @@ fn queue_city_advice(
 fn queue_newspaper(
     mut commands: Commands,
     turn: Res<TurnState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    capacities: Query<&NationCapacities>,
     news: Res<NewsState>,
     pending_state: Res<PendingWorkState>,
     continuation: Res<TurnContinuation>,
@@ -178,7 +193,7 @@ fn queue_newspaper(
     if let Some(body) = production_report(
         &pending_state.nations[nation].turn_summary,
         turn.economic_turn - 1,
-        nations.major(nation).economy.capacities.trade_offer,
+        nations.read(nation, &capacities).trade_offer,
         assets.assets().language(),
         |group, offset| assets.get_string(group, offset),
     ) {
@@ -259,9 +274,10 @@ fn bind_notice(
     turn: Res<TurnState>,
     map: Res<MapMgr>,
     provinces: Res<ProvinceEntities>,
-    names: Query<&ProvinceName>,
+    province_names: Query<&ProvinceName>,
     ocean: Res<Ocean>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    names: Query<&CountryName>,
     continuation: Res<TurnContinuation>,
     scenes: SceneParts<generated::Linger2020>,
     mut assets: RetailUiAssets,
@@ -272,9 +288,10 @@ fn bind_notice(
         &assets,
         &map,
         &provinces,
-        &names,
+        &province_names,
         &ocean,
         &nations,
+        &names,
         &continuation,
     );
     linger.set_minister_heading(
@@ -300,12 +317,18 @@ impl Notice {
         provinces: &ProvinceEntities,
         province_names: &Query<&ProvinceName>,
         ocean: &Ocean,
-        nations: &Nations,
+        nations: &NationEntities,
+        names: &Query<&CountryName>,
         continuation: &TurnContinuation,
     ) -> (Minister, MinisterHeading, String) {
         use Minister::*;
         use MinisterHeading::*;
-        let name = |nation| nations.display_name(nation).unwrap_or_default();
+        let name = |nation| {
+            nations
+                .get(nation, names)
+                .map(|name| name.0.as_str())
+                .unwrap_or_default()
+        };
         let pair = |minister, kind: fn(String) -> MinisterHeading, offset: u16, names: &[&str]| {
             let title = assets.get_string(0x2753, offset);
             let mut body = assets.get_string(0x2753, offset + 1);

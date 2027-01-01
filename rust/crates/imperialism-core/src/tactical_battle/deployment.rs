@@ -45,7 +45,8 @@ impl Battle {
         provinces: &ProvinceEntities,
         forts: &Query<&Fortification>,
         rng: &mut RngState,
-        nations: &Nations,
+        nations: &NationEntities,
+        homes: &Query<&HomeTile>,
         units: &DeployedUnits,
         continuation_state: &TurnContinuation,
     ) -> Self {
@@ -60,7 +61,8 @@ impl Battle {
             ready: false,
             auto_play: nation != turn.active_nation,
             at_home_capital: nations
-                .home_tile(nation)
+                .get(nation, homes)
+                .and_then(|home| home.0)
                 .is_some_and(|home| map[home].province == Some(battle.province)),
             nation,
             deployment_cursor: 0,

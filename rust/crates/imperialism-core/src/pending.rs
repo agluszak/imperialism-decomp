@@ -1,9 +1,10 @@
 use crate::diplomacy_phase::event_eligible;
 use crate::{
-    ArmyUnitCategory, MajorNationId, MilitaryUnitKind, NationId, Nations, NewsState,
-    PendingActionKind, PendingActionTable, ProvinceId, ResourceKind, ShipType, Technology,
-    TechnologyResearchStatus, TechnologyState, TurnState,
+    ArmyUnitCategory, CountryStatus, MajorNationId, MilitaryUnitKind, NationEntities, NationId,
+    NewsState, PendingActionKind, PendingActionTable, PendingActions, ProvinceId, ResourceKind,
+    ShipType, Stockpile, Technology, TechnologyResearchStatus, TechnologyState, TurnState,
 };
+use bevy_ecs::prelude::Query;
 use serde::{Deserialize, Serialize};
 
 /// One status prompt captured before the turn consumes the pending flags.
@@ -136,7 +137,9 @@ impl PendingActionStatus {
 pub(crate) fn dispatch_pending_status_prompts(
     turn: &mut TurnState,
     technology: &TechnologyState,
-    nations: &mut Nations,
+    nations: &NationEntities,
+    pending_actions: &Query<&PendingActions>,
+    stockpiles: &mut Query<&mut Stockpile>,
     news: &mut NewsState,
 ) {
     use PendingActionKind::*;
@@ -149,10 +152,10 @@ pub(crate) fn dispatch_pending_status_prompts(
     let Some(id) = MajorNationId::from_nation(turn.active_nation) else {
         return;
     };
-    let Some(player) = nations.majors.get_mut(&id) else {
+    if !nations.contains(id) {
         return;
-    };
-    let actions = &player.economy.pending_actions;
+    }
+    let actions = &nations.read(id, pending_actions).0;
     let queued = |kind: PendingActionKind| actions[kind].status().is_queued();
     let payload = |kind: PendingActionKind| actions[kind].payload().filter(|_| queued(kind));
     let nation = |kind| NationId::try_new(u8::try_from(payload(kind)?).ok()?);
@@ -162,9 +165,8 @@ pub(crate) fn dispatch_pending_status_prompts(
             == TechnologyResearchStatus::Researched;
     let university = match payload(UniversityExpansion) {
         Some(level @ (2 | 3)) => {
-            player
-                .city
-                .stockpile
+            nations
+                .city_mut(id, stockpiles)
                 .wrapping_add_and_verify(ResourceKind::Paper, 10);
             Some(TurnReward::UniversityExpansion { second: level == 3 })
         }
@@ -201,15 +203,20 @@ pub(crate) fn dispatch_pending_status_prompts(
 }
 
 /// Retail `TGreatPower::MarkAllPendingStatusFlagsHandled` for every event-eligible major.
-pub fn mark_all_pending_status_flags_handled(technology: &TechnologyState, nations: &mut Nations) {
+pub fn mark_all_pending_status_flags_handled(
+    technology: &TechnologyState,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
+    pending_actions: &mut Query<&mut PendingActions>,
+) {
     for nation in MajorNationId::all() {
-        if !event_eligible(nation.nation(), nations) {
+        if !event_eligible(nation.nation(), nations, statuses) {
             continue;
         }
         let ironworking_researched = technology.research_status_by_nation[nation]
             [Technology::AdvancedIronWorking]
             == TechnologyResearchStatus::Researched;
-        let actions = &mut nations.majors[&nation].economy.pending_actions;
+        let actions = &mut nations.write(nation, pending_actions).into_inner().0;
         mark_pending_status_flags_handled(actions, ironworking_researched);
     }
 }
@@ -285,13 +292,33 @@ fn mark_queued_as_payload_plus_handled(action: &mut PendingActionState) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::WorldAccess;
+    use crate::NationAccess;
     use crate::news::can_reopen_newspaper;
     use crate::test_support::{OPTIONS, game_state};
     use crate::turn_flow::advance_turn;
     use crate::turn_tail::return_to_map;
-    use crate::{PhaseCode, TurnStop};
-    use bevy_ecs::prelude::{Res, ResMut};
+    use crate::{PhaseCode, RngState, TurnStop, WorldAccess};
+    use bevy_ecs::prelude::{Res, ResMut, World};
+
+    fn dispatch_pending_status_prompts(world: &mut World) {
+        world.access(
+            |mut turn: ResMut<TurnState>,
+             technology: Res<TechnologyState>,
+             nations: Res<NationEntities>,
+             pending_actions: Query<&PendingActions>,
+             mut stockpiles: Query<&mut Stockpile>,
+             mut news: ResMut<NewsState>| {
+                super::dispatch_pending_status_prompts(
+                    &mut turn,
+                    &technology,
+                    &nations,
+                    &pending_actions,
+                    &mut stockpiles,
+                    &mut news,
+                )
+            },
+        )
+    }
 
     #[test]
     fn fresh_issue_captures_rewards_in_retail_order_before_consuming_the_flags() {
@@ -307,7 +334,7 @@ mod tests {
             MilitaryUnitKind::GeneralEra2;
         state.technology.research_status_by_nation[player][Technology::AdvancedIronWorking] =
             TechnologyResearchStatus::Researched;
-        let actions = &mut state.nations.major_mut(player).economy.pending_actions;
+        let actions = &mut state.nations.major_mut(player).economy.pending_actions.0;
         for (kind, action) in actions.iter_mut() {
             if kind != ShipyardIronworkingUpgrade {
                 action.queue();
@@ -341,11 +368,7 @@ mod tests {
                 TurnReward::TownDevelopment(ProvinceId::new(82)),
             ]
         );
-        let actions = &world
-            .resource::<Nations>()
-            .major(player)
-            .economy
-            .pending_actions;
+        let actions = &world.nation::<PendingActions>(player).0;
         for reward in &world.resource::<NewsState>().rewards {
             assert!(!actions[reward.kind()].status().is_queued());
         }
@@ -379,9 +402,9 @@ mod tests {
             state.turn.active_nation = player.nation();
             state.turn.phase = PhaseCode::NEWSPAPER;
             for nation in [player, other] {
-                state.nations.major_mut(nation).economy.pending_actions[university]
+                state.nations.major_mut(nation).economy.pending_actions.0[university]
                     .queue_with_payload(level);
-                state.nations.city_mut(nation).stockpile[ResourceKind::Paper] = 4;
+                state.nations.major_mut(nation).city.stockpile[ResourceKind::Paper] = 4;
             }
             let world = &mut state.start();
             assert_eq!(advance_turn(OPTIONS, world), TurnStop::Newspaper);
@@ -389,37 +412,17 @@ mod tests {
                 world.resource::<NewsState>().rewards,
                 [TurnReward::UniversityExpansion { second: level == 3 }]
             );
-            assert_eq!(
-                world.resource::<Nations>().city(player).stockpile[ResourceKind::Paper],
-                14
-            );
-            assert_eq!(
-                world.resource::<Nations>().city(other).stockpile[ResourceKind::Paper],
-                4
-            );
+            assert_eq!(world.city::<Stockpile>(player)[ResourceKind::Paper], 14);
+            assert_eq!(world.city::<Stockpile>(other)[ResourceKind::Paper], 4);
             for nation in [player, other] {
                 assert_eq!(
-                    world
-                        .resource::<Nations>()
-                        .major(nation)
-                        .economy
-                        .pending_actions[university],
+                    world.nation::<PendingActions>(nation).0[university],
                     PendingActionState::new(PendingActionStatus::from_retail(status), payload)
                 );
             }
-            world.access(
-                |mut turn: ResMut<TurnState>,
-                 technology: Res<TechnologyState>,
-                 mut nations: ResMut<Nations>,
-                 mut news: ResMut<NewsState>| {
-                    dispatch_pending_status_prompts(&mut turn, &technology, &mut nations, &mut news)
-                },
-            );
+            dispatch_pending_status_prompts(world);
             assert!(world.resource::<NewsState>().rewards.is_empty());
-            assert_eq!(
-                world.resource::<Nations>().city(player).stockpile[ResourceKind::Paper],
-                14
-            );
+            assert_eq!(world.city::<Stockpile>(player)[ResourceKind::Paper], 14);
         }
     }
 
@@ -429,46 +432,34 @@ mod tests {
         let rng = state.rng;
         let player = MajorNationId::new(0);
         let university = PendingActionKind::UniversityExpansion;
-        state.nations.city_mut(player).stockpile[ResourceKind::Paper] = i16::MAX;
-        state.nations.major_mut(player).economy.pending_actions[university].queue_with_payload(2);
+        state.nations.major_mut(player).city.stockpile[ResourceKind::Paper] = i16::MAX;
+        state.nations.major_mut(player).economy.pending_actions.0[university].queue_with_payload(2);
         state.turn.turn_cooldown_defer_counter = 1;
-        dispatch_pending_status_prompts(
-            &mut state.turn,
-            &state.technology,
-            &mut state.nations,
-            &mut state.news,
-        );
-        assert_eq!(state.turn.turn_cooldown_defer_counter, 1);
-        assert!(state.news.rewards.is_empty());
+        let world = &mut state.start();
+        dispatch_pending_status_prompts(world);
+        assert_eq!(world.resource::<TurnState>().turn_cooldown_defer_counter, 1);
+        assert!(world.resource::<NewsState>().rewards.is_empty());
         assert_eq!(
-            state.nations.city(player).stockpile[ResourceKind::Paper],
+            world.city::<Stockpile>(player)[ResourceKind::Paper],
             i16::MAX
         );
 
-        state.turn.turn_cooldown_defer_counter = -1;
-        state.nations.major_mut(player).economy.pending_actions[university].queue_with_payload(1);
-        dispatch_pending_status_prompts(
-            &mut state.turn,
-            &state.technology,
-            &mut state.nations,
-            &mut state.news,
-        );
-        assert_eq!(state.turn.turn_cooldown_defer_counter, 0);
-        assert!(state.news.rewards.is_empty());
+        world
+            .resource_mut::<TurnState>()
+            .turn_cooldown_defer_counter = -1;
+        world.nation_mut::<PendingActions>(player).0[university].queue_with_payload(1);
+        dispatch_pending_status_prompts(world);
+        assert_eq!(world.resource::<TurnState>().turn_cooldown_defer_counter, 0);
+        assert!(world.resource::<NewsState>().rewards.is_empty());
         assert_eq!(
-            state.nations.city(player).stockpile[ResourceKind::Paper],
+            world.city::<Stockpile>(player)[ResourceKind::Paper],
             i16::MAX
         );
 
-        state.nations.major_mut(player).economy.pending_actions[university].queue_with_payload(3);
-        dispatch_pending_status_prompts(
-            &mut state.turn,
-            &state.technology,
-            &mut state.nations,
-            &mut state.news,
-        );
-        assert_eq!(state.nations.city(player).stockpile[ResourceKind::Paper], 0);
-        assert_eq!(state.rng, rng);
+        world.nation_mut::<PendingActions>(player).0[university].queue_with_payload(3);
+        dispatch_pending_status_prompts(world);
+        assert_eq!(world.city::<Stockpile>(player)[ResourceKind::Paper], 0);
+        assert_eq!(*world.resource::<RngState>(), rng);
     }
 
     #[test]

@@ -9,5 +9,6 @@ impl Plugin for SimulationPlugin {
     fn build(&self, app: &mut App) {
         crate::army::observe_commands(app.world_mut());
         crate::navy::observe_commands(app.world_mut());
+        crate::player::observe_commands(app.world_mut());
     }
 }

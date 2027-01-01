@@ -8,13 +8,13 @@ use crate::ai::interior::{
 use crate::city::production::pipeline::{end_city_phase, produce_city_units};
 use crate::city_tasks::{process_city_tasks, process_city_transport_requests};
 use crate::civilian_phase::rebuild_nation_resource_yields;
+use crate::diplomacy_phase::is_auto;
 use crate::military::{insert_named_admiral, insert_named_ship};
 use crate::military_phase::{insert_land_unit, nation_is_eligible_for_optional_phase};
 use crate::news::announce_later;
 use crate::ocean::first_port_zone_for_nation;
-use crate::recruitment::UnnamedUnits;
 use crate::recruitment::{
-    find_reachable_recruit_spawn_tile, insert_idle_civilian, name_land_units,
+    UnnamedUnits, find_reachable_recruit_spawn_tile, insert_idle_civilian, name_land_units,
 };
 use crate::technology::UpgradableUnits;
 use crate::trade::refresh_merchant_capacity;
@@ -47,83 +47,287 @@ const LIQUIDATION_ORDER: [TradeCommodity; TradeCommodity::LENGTH] = [
 pub fn do_city_and_transport(world: &mut World) -> VecDeque<DebtNotice> {
     let mut notices = VecDeque::new();
     for nation in MajorNationId::all().rev() {
-        if world.access(|nations: Res<Nations>| {
-            !nation_is_eligible_for_optional_phase(nation.nation(), &nations)
-        }) {
+        if world.access(
+            |nations: Res<NationEntities>, statuses: Query<&CountryStatus>| {
+                !nation_is_eligible_for_optional_phase(nation.nation(), &nations, &statuses)
+            },
+        ) {
             continue;
         }
         fill_interior_minister_orders(nation, world);
-        world.access(|mut nations: ResMut<Nations>| {
-            process_city_tasks(nation, &mut nations);
-            process_city_transport_requests(nation, &mut nations);
-            nations.city_mut(nation).refresh_local_summary_flags();
-        });
+        world.access(
+            |nations: Res<NationEntities>,
+             mut treasuries: Query<&mut Treasury>,
+             eligible: Query<&DiplomacyEligible>,
+             mut foreign_trade: Query<&mut ForeignTradeState>,
+             mut capacities: Query<&mut NationCapacities>,
+             mut needs: Query<&mut TransportNeeds>,
+             credits: Query<&Credit>,
+             mut city_orders: Query<&mut CityOrders>,
+             mut city_tasks: Query<&mut CityTasks>,
+             mut production: Query<&mut Production>,
+             mut stockpiles: Query<&mut Stockpile>,
+             mut workforces: Query<&mut Workforce>,
+             mut conditions: Query<&mut CityCondition>| {
+                process_city_tasks(
+                    nation,
+                    &nations,
+                    &mut treasuries,
+                    &eligible,
+                    &mut foreign_trade,
+                    &mut capacities,
+                    &mut needs,
+                    &credits,
+                    &mut city_orders,
+                    &mut city_tasks,
+                    &mut production,
+                    &mut stockpiles,
+                    &mut workforces,
+                );
+                process_city_transport_requests(
+                    nation,
+                    &nations,
+                    &mut capacities,
+                    &mut needs,
+                    &mut city_tasks,
+                    &mut stockpiles,
+                );
+                nations
+                    .city_mut(nation, &mut conditions)
+                    .refresh_summary_flags(
+                        nations.city(nation, &production),
+                        nations.city(nation, &workforces),
+                    );
+            },
+        );
         produce_units_and_apply_rewards(nation, world);
         notices.extend(resolve_province_yields_and_city_output(nation, world));
-        world
-            .access(|mut nations: ResMut<Nations>| refresh_merchant_capacity(nation, &mut nations));
+        world.access(
+            |nations: Res<NationEntities>,
+             mut capacities: Query<&mut NationCapacities>,
+             output_counts: Query<&OutputCounts>| {
+                refresh_merchant_capacity(nation, &nations, &mut capacities, &output_counts)
+            },
+        );
     }
     notices
 }
 
 /// `TGreatPower::FillInteriorMinisterOrders` / `TAutoGreatPower` override.
 fn fill_interior_minister_orders(nation: MajorNationId, world: &mut World) {
-    if world.resource::<Nations>().major(nation).auto.is_none() {
+    if !world.access(
+        |nations: Res<NationEntities>, autos: Query<&AutoGreatPowerState>| {
+            is_auto(nation, &nations, &autos)
+        },
+    ) {
         return;
     }
-    let previous_allocation = world.resource::<Nations>().majors[&nation]
-        .economy
-        .interior_civilian
+    let previous_allocation = world
+        .nation::<InteriorCivilianState>(nation)
         .previous_item_allocation_by_facility;
-    world.access(|mut nations: ResMut<Nations>| {
-        for resource in all_resources() {
-            nations.majors[&nation]
-                .economy
-                .update_need_target(resource, 0);
-        }
-        rebalance_ai_transport(nation, &mut nations);
-    });
+    world.access(
+        |nations: Res<NationEntities>,
+         mut treasuries: Query<&mut Treasury>,
+         mut capacities: Query<&mut NationCapacities>,
+         mut needs: Query<&mut TransportNeeds>,
+         mut interior: Query<&mut InteriorCivilianState>,
+         city_orders: Query<&CityOrders>,
+         mut stockpiles: Query<&mut Stockpile>,
+         mut workforces: Query<&mut Workforce>,
+         city_phases: Query<&CityPhase>| {
+            for resource in all_resources() {
+                nations.write(nation, &mut needs).update_need_target(
+                    resource,
+                    0,
+                    &mut nations.write(nation, &mut capacities),
+                );
+            }
+            rebalance_ai_transport(
+                nation,
+                &nations,
+                &mut treasuries,
+                &mut capacities,
+                &mut needs,
+                &mut interior,
+                &city_orders,
+                &mut stockpiles,
+                &mut workforces,
+                &city_phases,
+            );
+        },
+    );
     end_city_phase(nation, world);
     world.access(
         |turn: Res<TurnState>,
          technology: Res<TechnologyState>,
-         mut nations: ResMut<Nations>,
+         nations: Res<NationEntities>,
+         mut treasuries: Query<&mut Treasury>,
+         eligible: Query<&DiplomacyEligible>,
+         mut capacities: Query<&mut NationCapacities>,
+         mut needs: Query<&mut TransportNeeds>,
+         credits: Query<&Credit>,
+         mut interior: Query<&mut InteriorCivilianState>,
+         mut pending_ships: Query<&mut PendingShip>,
+         mut city_orders: Query<&mut CityOrders>,
+         mut production: Query<&mut Production>,
+         mut stockpiles: Query<&mut Stockpile>,
+         mut workforces: Query<&mut Workforce>,
          mut units: UpgradableUnits| {
-            clear_ai_city_orders(nation, &mut nations);
-            process_ai_city_orders(nation, &turn, &technology, &mut nations, &mut units);
+            clear_ai_city_orders(
+                nation,
+                &nations,
+                &mut treasuries,
+                &eligible,
+                &credits,
+                &mut city_orders,
+                &mut production,
+                &mut stockpiles,
+                &mut workforces,
+            );
+            process_ai_city_orders(
+                nation,
+                &turn,
+                &technology,
+                &nations,
+                &mut treasuries,
+                &eligible,
+                &mut capacities,
+                &mut needs,
+                &credits,
+                &mut interior,
+                &mut pending_ships,
+                &mut city_orders,
+                &mut production,
+                &mut stockpiles,
+                &mut workforces,
+                &mut units,
+            );
         },
     );
-    let (temporary_lumber, low_skill_shortfall) =
-        world.access(|mut nations: ResMut<Nations>| rebalance_ai_labor(nation, &mut nations));
+    let (temporary_lumber, low_skill_shortfall) = world.access(
+        |nations: Res<NationEntities>,
+         mut treasuries: Query<&mut Treasury>,
+         eligible: Query<&DiplomacyEligible>,
+         mut capacities: Query<&mut NationCapacities>,
+         mut needs: Query<&mut TransportNeeds>,
+         credits: Query<&Credit>,
+         mut interior: Query<&mut InteriorCivilianState>,
+         mut city_orders: Query<&mut CityOrders>,
+         mut production: Query<&mut Production>,
+         mut stockpiles: Query<&mut Stockpile>,
+         mut workforces: Query<&mut Workforce>| {
+            rebalance_ai_labor(
+                nation,
+                &nations,
+                &mut treasuries,
+                &eligible,
+                &mut capacities,
+                &mut needs,
+                &credits,
+                &mut interior,
+                &mut city_orders,
+                &mut production,
+                &mut stockpiles,
+                &mut workforces,
+            )
+        },
+    );
     world.access(
         |turn: Res<TurnState>,
          mut rng: ResMut<RngState>,
          technology: Res<TechnologyState>,
-         mut nations: ResMut<Nations>| {
+         nations: Res<NationEntities>,
+         mut treasuries: Query<&mut Treasury>,
+         eligible: Query<&DiplomacyEligible>,
+         mut foreign_trade: Query<&mut ForeignTradeState>,
+         mut capacities: Query<&mut NationCapacities>,
+         mut needs: Query<&mut TransportNeeds>,
+         credits: Query<&Credit>,
+         mut interior: Query<&mut InteriorCivilianState>,
+         mut city_orders: Query<&mut CityOrders>,
+         mut production: Query<&mut Production>,
+         mut stockpiles: Query<&mut Stockpile>,
+         mut workforces: Query<&mut Workforce>| {
             choose_ai_expansion(
                 nation,
                 previous_allocation.as_ref(),
                 &turn,
                 &mut rng,
                 &technology,
-                &mut nations,
+                &nations,
+                &mut treasuries,
+                &eligible,
+                &mut capacities,
+                &mut needs,
+                &credits,
+                &mut interior,
+                &mut city_orders,
+                &mut production,
+                &mut stockpiles,
+                &mut workforces,
             );
-            compute_ai_item_demands(nation, &turn, &mut rng, &mut nations);
+            compute_ai_item_demands(
+                nation,
+                &turn,
+                &mut rng,
+                &nations,
+                &treasuries.as_readonly(),
+                &mut interior,
+                &production.as_readonly(),
+                &stockpiles.as_readonly(),
+            );
             if temporary_lumber != 0 {
                 nations
-                    .city_mut(nation)
-                    .adjust_stock(ResourceKind::Lumber, temporary_lumber);
+                    .city_mut(nation, &mut stockpiles)
+                    .wrapping_add(ResourceKind::Lumber, temporary_lumber);
             }
             issue_ai_item_orders(
                 nation,
                 low_skill_shortfall,
                 &turn,
                 &technology,
-                &mut nations,
+                &nations,
+                &mut treasuries,
+                &eligible,
+                &mut capacities,
+                &mut needs,
+                &credits,
+                &mut interior,
+                &mut city_orders,
+                &mut production,
+                &mut stockpiles,
+                &mut workforces,
             );
-            fill_ai_transport_capacity(nation, &mut nations);
-            rebuild_ai_allocation_average(nation, &mut nations);
-            determine_ai_trade_bid(nation, &mut rng, &mut nations);
+            fill_ai_transport_capacity(
+                nation,
+                &nations,
+                &mut treasuries,
+                &eligible,
+                &mut capacities,
+                &mut needs,
+                &credits,
+                &mut interior,
+                &mut city_orders,
+                &mut production,
+                &mut stockpiles,
+                &mut workforces,
+            );
+            rebuild_ai_allocation_average(
+                nation,
+                &nations,
+                &mut interior,
+                &city_orders.as_readonly(),
+            );
+            determine_ai_trade_bid(
+                nation,
+                &mut rng,
+                &nations,
+                &mut foreign_trade,
+                &needs.as_readonly(),
+                &interior.as_readonly(),
+                &stockpiles.as_readonly(),
+                &workforces.as_readonly(),
+            );
         },
     );
 }
@@ -132,61 +336,54 @@ fn fill_interior_minister_orders(nation: MajorNationId, world: &mut World) {
 fn produce_units_and_apply_rewards(nation: MajorNationId, world: &mut World) {
     produce_city_units(nation, world);
 
-    let army_queued = world
-        .resource::<Nations>()
-        .major(nation)
-        .economy
-        .pending_actions[PendingActionKind::ArmyGrowthReward]
+    let army_queued = world.nation::<PendingActions>(nation).0[PendingActionKind::ArmyGrowthReward]
         .status()
         == PendingActionStatus::QUEUED;
     if army_queued {
         spawn_pending_army_growth_unit(nation, world);
     }
 
-    let navy_queued = world
-        .resource::<Nations>()
-        .major(nation)
-        .economy
-        .pending_actions[PendingActionKind::NavyGrowthReward]
+    let navy_queued = world.nation::<PendingActions>(nation).0[PendingActionKind::NavyGrowthReward]
         .status()
         == PendingActionStatus::QUEUED;
     if navy_queued {
         spawn_pending_navy_growth_unit(nation, world);
     }
 
-    let overseas = world
-        .resource::<Nations>()
-        .major(nation)
-        .economy
-        .pending_actions[PendingActionKind::OverseasDeveloperReward]
+    let overseas = world.nation::<PendingActions>(nation).0
+        [PendingActionKind::OverseasDeveloperReward]
         .status();
-    if world.access(|diplomacy: Res<DiplomacyState>, nations: Res<Nations>| {
-        overseas < PendingActionStatus::HANDLED
-            && needs_overseas_developer(nation, &diplomacy, &nations)
-    }) {
+    if world.access(
+        |diplomacy: Res<DiplomacyState>,
+         nations: Res<NationEntities>,
+         statuses: Query<&CountryStatus>| {
+            overseas < PendingActionStatus::HANDLED
+                && needs_overseas_developer(nation, &diplomacy, &nations, &statuses)
+        },
+    ) {
         spawn_pending_overseas_developer(nation, world);
-        world.resource_mut::<Nations>().majors[&nation]
-            .economy
-            .pending_actions[PendingActionKind::OverseasDeveloperReward]
+        world.nation_mut::<PendingActions>(nation).0[PendingActionKind::OverseasDeveloperReward]
             .queue();
     }
 
-    let monument_queued = world
-        .resource::<Nations>()
-        .major(nation)
-        .economy
-        .pending_actions[PendingActionKind::ColonyMonumentMerchantCapacity]
+    let monument_queued = world.nation::<PendingActions>(nation).0
+        [PendingActionKind::ColonyMonumentMerchantCapacity]
         .status()
         == PendingActionStatus::QUEUED;
     world.access(
         |turn: Res<TurnState>,
          mut rng: ResMut<RngState>,
-         mut nations: ResMut<Nations>,
+         nations: Res<NationEntities>,
+         mut unit_names: Query<&mut UnitNaming>,
+         autos: Query<&AutoGreatPowerState>,
+         mut output_counts: Query<&mut OutputCounts>,
          mut units: UnnamedUnits,
          mut pending: ResMut<PendingWorkState>| {
             if monument_queued {
-                let count =
-                    &mut nations.city_mut(nation).ship_order_count_by_type[ShipType::Clipper];
+                let count = &mut nations
+                    .city_mut(nation, &mut output_counts)
+                    .into_inner()
+                    .ship_order_count_by_type[ShipType::Clipper];
                 *count = count.wrapping_add(2);
                 announce_later(
                     nation,
@@ -194,11 +391,18 @@ fn produce_units_and_apply_rewards(nation: MajorNationId, world: &mut World) {
                     2,
                     &turn,
                     &nations,
+                    &autos,
                     &mut pending,
                 );
             }
 
-            name_land_units(nation.nation(), &mut rng, &mut nations, &mut units);
+            name_land_units(
+                nation.nation(),
+                &mut rng,
+                &nations,
+                &mut unit_names,
+                &mut units,
+            );
         },
     );
 }
@@ -206,10 +410,8 @@ fn produce_units_and_apply_rewards(nation: MajorNationId, world: &mut World) {
 fn spawn_pending_army_growth_unit(nation: MajorNationId, world: &mut World) {
     let nation_id = nation.nation();
     let home = world
-        .resource::<Nations>()
-        .major(nation)
-        .common
-        .home_tile
+        .nation::<HomeTile>(nation)
+        .0
         .expect("army-growth pending requires a home tile");
     let province = world.resource::<MapMgr>()[home]
         .province
@@ -225,13 +427,17 @@ fn spawn_pending_army_growth_unit(nation: MajorNationId, world: &mut World) {
         world,
     );
     world.access(
-        |turn: Res<TurnState>, nations: Res<Nations>, mut pending: ResMut<PendingWorkState>| {
+        |turn: Res<TurnState>,
+         nations: Res<NationEntities>,
+         autos: Query<&AutoGreatPowerState>,
+         mut pending: ResMut<PendingWorkState>| {
             announce_later(
                 nation,
                 ProducedUnit::MilitaryRecruit(unit_kind),
                 1,
                 &turn,
                 &nations,
+                &autos,
                 &mut pending,
             )
         },
@@ -241,7 +447,8 @@ fn spawn_pending_army_growth_unit(nation: MajorNationId, world: &mut World) {
 fn needs_overseas_developer(
     nation: MajorNationId,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
 ) -> bool {
     let nation_id = nation.nation();
     for minor in MinorNationId::all() {
@@ -249,9 +456,9 @@ fn needs_overseas_developer(
         if diplomacy.standings[nation_id][minor_id] <= 0xa9 {
             continue;
         }
-        if let Some(common) = nations.common(minor_id)
+        if nations.contains(minor_id)
             && matches!(
-                common.status(),
+                *nations.read(minor_id, statuses),
                 CountryStatus::ProtectorateOf(master) if master == nation_id
             )
         {
@@ -265,10 +472,8 @@ fn needs_overseas_developer(
 fn spawn_pending_overseas_developer(nation: MajorNationId, world: &mut World) {
     let nation_id = nation.nation();
     let home = world
-        .resource::<Nations>()
-        .major(nation)
-        .common
-        .home_tile
+        .nation::<HomeTile>(nation)
+        .0
         .expect("overseas-developer pending requires a home tile");
     let Some(tile) = world.access(|map: Res<MapMgr>, civilians: StandingCivilians| {
         find_reachable_recruit_spawn_tile(home, false, &map, &civilians)
@@ -296,7 +501,22 @@ fn resolve_province_yields_and_city_output(
          mut development: Query<&mut Development>,
          technology: Res<TechnologyState>,
          diplomacy: Res<DiplomacyState>,
-         mut nations: ResMut<Nations>,
+         nations: Res<NationEntities>,
+         (holdings, homes, mut capacities): (
+            Query<&Holdings>,
+            Query<&HomeTile>,
+            Query<&mut NationCapacities>,
+        ),
+         (mut needs, mut pending_actions): (
+            Query<&mut TransportNeeds>,
+            Query<&mut PendingActions>,
+        ),
+         (autos, towns, town_tiles): (
+            Query<&AutoGreatPowerState>,
+            Query<&Towns>,
+            Query<&TownTile>,
+        ),
+         (mut town_states, production): (Query<&mut TownState>, Query<&Production>),
          patrols: SeaPatrols| {
             rebuild_nation_resource_yields(
                 nation,
@@ -305,7 +525,14 @@ fn resolve_province_yields_and_city_output(
                 &provinces,
                 &development.as_readonly(),
                 &diplomacy,
-                &mut nations,
+                &nations,
+                &homes,
+                &mut capacities,
+                &mut needs,
+                &autos,
+                &towns,
+                &town_tiles,
+                &mut town_states,
                 &patrols,
             );
             advance_owned_region_development_counters_and_handle_events(
@@ -315,15 +542,41 @@ fn resolve_province_yields_and_city_output(
                 &provinces,
                 &mut development,
                 &technology,
-                &mut nations,
+                &nations,
+                &holdings,
+                &homes,
+                &mut pending_actions,
+                &production,
             );
         },
     );
-    if world.resource::<Nations>().major(nation).auto.is_none() {
-        world.access(|mut nations: ResMut<Nations>| add_created_items(nation, &mut nations));
+    if !world.access(
+        |nations: Res<NationEntities>, autos: Query<&AutoGreatPowerState>| {
+            is_auto(nation, &nations, &autos)
+        },
+    ) {
+        world.access(
+            |nations: Res<NationEntities>,
+             mut treasuries: Query<&mut Treasury>,
+             needs: Query<&TransportNeeds>,
+             mut stockpiles: Query<&mut Stockpile>| {
+                add_created_items(nation, &nations, &mut treasuries, &needs, &mut stockpiles)
+            },
+        );
         let sale = world.access(
-            |market: Res<TradeMarketState>, mut nations: ResMut<Nations>| {
-                liquidate_stock_to_cover_deficit(nation, &market, &mut nations)
+            |market: Res<TradeMarketState>,
+             nations: Res<NationEntities>,
+             mut treasuries: Query<&mut Treasury>,
+             credits: Query<&Credit>,
+             mut stockpiles: Query<&mut Stockpile>| {
+                liquidate_stock_to_cover_deficit(
+                    nation,
+                    &market,
+                    &nations,
+                    &mut treasuries,
+                    &credits,
+                    &mut stockpiles,
+                )
             },
         );
         end_city_phase(nation, world);
@@ -340,18 +593,21 @@ pub fn advance_owned_region_development_counters_and_handle_events(
     provinces: &ProvinceEntities,
     development: &mut Query<&mut Development>,
     technology: &TechnologyState,
-    nations: &mut Nations,
+    nations: &NationEntities,
+    holdings: &Query<&Holdings>,
+    homes: &Query<&HomeTile>,
+    pending_actions: &mut Query<&mut PendingActions>,
+    production: &Query<&Production>,
 ) {
-    let major = nations.major_mut(nation);
-    let home_tile = major.common.home_tile;
+    let home_tile = nations.read(nation, homes).0;
     let economic_turn = turn.economic_turn;
     let advanced_production_unlocked = technology.advanced_production_unlocked();
-    let orders = &major.city.production_orders;
+    let orders = &nations.city(nation, production).production_orders;
     let clothing_limit = building_type_limit(orders[CityFacilitySlot::ClothingFactory]);
     let furniture_limit = building_type_limit(orders[CityFacilitySlot::FurnitureFactory]);
     let steel_limit = building_type_limit(orders[CityFacilitySlot::Metalworks]);
 
-    for &province_id in major.common.owned_regions() {
+    for &province_id in &nations.read(nation, holdings).0 {
         let city_tile = map.provinces[province_id].city_tile;
         if city_tile == home_tile {
             continue;
@@ -415,15 +671,17 @@ pub fn advance_owned_region_development_counters_and_handle_events(
         development.stage = pending_stage;
 
         if pending_stage == ProvinceDevelopmentStage::Town {
-            major.economy.pending_actions[PendingActionKind::TownDevelopment]
+            nations.write(nation, pending_actions).0[PendingActionKind::TownDevelopment]
                 .queue_with_payload(province_id.get() as i16);
         } else if pending_stage == ProvinceDevelopmentStage::Village {
-            major.economy.pending_actions[PendingActionKind::VillageDevelopment]
+            nations.write(nation, pending_actions).0[PendingActionKind::VillageDevelopment]
                 .queue_with_payload(province_id.get() as i16);
-            if major.economy.pending_actions[PendingActionKind::RailyardExpansion].status()
+            if nations.read(nation, pending_actions).0[PendingActionKind::RailyardExpansion]
+                .status()
                 < PendingActionStatus::HANDLED
             {
-                major.economy.pending_actions[PendingActionKind::RailyardExpansion].queue();
+                nations.write(nation, pending_actions).0[PendingActionKind::RailyardExpansion]
+                    .queue();
             }
         }
     }
@@ -433,18 +691,20 @@ pub fn advance_owned_region_development_counters_and_handle_events(
 pub(crate) fn liquidate_stock_to_cover_deficit(
     nation: MajorNationId,
     market: &TradeMarketState,
-    nations: &mut Nations,
+    nations: &NationEntities,
+    treasuries: &mut Query<&mut Treasury>,
+    credits: &Query<&Credit>,
+    stockpiles: &mut Query<&mut Stockpile>,
 ) -> Option<DebtNotice> {
-    let major = nations.major_mut(nation);
-    if major.economy.pressure_counter < turn_tail::LIQUIDATION_PRESSURE {
+    if nations.read(nation, credits).pressure_counter < turn_tail::LIQUIDATION_PRESSURE {
         return None;
     }
 
     let mut proceeds = 0;
     let mut sold = Vec::new();
-    let stockpile = &mut major.city.stockpile;
+    let stockpile = nations.city_mut(nation, stockpiles).into_inner();
     for commodity in LIQUIDATION_ORDER {
-        if proceeds + major.common.treasury >= 0 {
+        if proceeds + nations.read(nation, treasuries).0 >= 0 {
             break;
         }
         let resource = commodity.resource();
@@ -460,7 +720,7 @@ pub(crate) fn liquidate_stock_to_cover_deficit(
         let price = market.rows[commodity].price;
         proceeds = (proceeds as f32 + (price * i32::from(stock)) as f32 * 0.25) as i32;
     }
-    major.common.treasury += proceeds;
+    nations.write(nation, treasuries).0 += proceeds;
     (proceeds > 0).then_some(DebtNotice::Sale { proceeds, sold })
 }
 
@@ -491,20 +751,26 @@ fn spawn_pending_navy_growth_unit(nation: MajorNationId, world: &mut World) {
         None
     };
 
-    let mut nations = world.resource_mut::<Nations>();
-    let count = &mut nations.city_mut(nation).ship_order_count_by_type[ship_type];
+    let count = &mut world
+        .city_mut::<OutputCounts>(nation)
+        .into_inner()
+        .ship_order_count_by_type[ship_type];
     *count = count.wrapping_add(1);
 
     insert_named_admiral(nation_id, ship, world);
 
     world.access(
-        |turn: Res<TurnState>, nations: Res<Nations>, mut pending: ResMut<PendingWorkState>| {
+        |turn: Res<TurnState>,
+         nations: Res<NationEntities>,
+         autos: Query<&AutoGreatPowerState>,
+         mut pending: ResMut<PendingWorkState>| {
             announce_later(
                 nation,
                 ProducedUnit::Admiral,
                 1,
                 &turn,
                 &nations,
+                &autos,
                 &mut pending,
             );
             announce_later(
@@ -513,6 +779,7 @@ fn spawn_pending_navy_growth_unit(nation: MajorNationId, world: &mut World) {
                 1,
                 &turn,
                 &nations,
+                &autos,
                 &mut pending,
             );
         },
@@ -527,9 +794,57 @@ fn building_type_limit(production: i16) -> i32 {
 mod tests {
     use super::*;
     use crate::army::raise_unit;
-    use crate::city::production::api::{city_order_quantity, set_city_order_quantity};
-    use crate::test_support::game_state;
-    use crate::test_support::{navy_record, province_records, unit_records};
+    use crate::city::production::api::set_city_order_quantity;
+    use crate::test_support::{game_state, navy_record, province_records, unit_records};
+
+    fn city_order_quantity(nation: MajorNationId, order: CityOrderId, world: &mut World) -> i16 {
+        world.access(
+            |nations: Res<NationEntities>, city_orders: Query<&CityOrders>| {
+                crate::city::production::api::city_order_quantity(
+                    nation,
+                    order,
+                    &nations,
+                    &city_orders,
+                )
+            },
+        )
+    }
+
+    fn issue_ai_item_orders(nation: MajorNationId, low_skill_shortfall: i16, world: &mut World) {
+        world.access(
+            |turn: Res<TurnState>,
+             technology: Res<TechnologyState>,
+             nations: Res<NationEntities>,
+             mut treasuries: Query<&mut Treasury>,
+             eligible: Query<&DiplomacyEligible>,
+             mut capacities: Query<&mut NationCapacities>,
+             mut needs: Query<&mut TransportNeeds>,
+             credits: Query<&Credit>,
+             mut interior: Query<&mut InteriorCivilianState>,
+             mut city_orders: Query<&mut CityOrders>,
+             mut production: Query<&mut Production>,
+             mut stockpiles: Query<&mut Stockpile>,
+             mut workforces: Query<&mut Workforce>| {
+                super::issue_ai_item_orders(
+                    nation,
+                    low_skill_shortfall,
+                    &turn,
+                    &technology,
+                    &nations,
+                    &mut treasuries,
+                    &eligible,
+                    &mut capacities,
+                    &mut needs,
+                    &credits,
+                    &mut interior,
+                    &mut city_orders,
+                    &mut production,
+                    &mut stockpiles,
+                    &mut workforces,
+                )
+            },
+        )
+    }
 
     fn seed_owned_province(
         state: &mut GameSnapshot,
@@ -541,7 +856,11 @@ mod tests {
     ) {
         state
             .nations
-            .append_owned_region_during_construction(nation.nation(), province);
+            .common_mut(nation.nation())
+            .unwrap()
+            .owned_regions
+            .0
+            .push(province);
         let mut development = ResourceTable::default();
         development[ResourceKind::Fabric] = 0;
         state.map.provinces[province] = ProvinceLand {
@@ -577,9 +896,29 @@ mod tests {
             state.rng.seed_crt(seed);
             let mut expected_rng = state.rng;
             expected_rng.next_crt_rand();
-            determine_ai_trade_bid(nation, &mut state.rng, &mut state.nations);
-            let major = state.nations.major(nation);
-            let priority = &major.economy.foreign_trade.purchase_priority;
+            let world = &mut state.start();
+            world.access(
+                |mut rng: ResMut<RngState>,
+                 nations: Res<NationEntities>,
+                 mut foreign_trade: Query<&mut ForeignTradeState>,
+                 needs: Query<&TransportNeeds>,
+                 interior: Query<&InteriorCivilianState>,
+                 stockpiles: Query<&Stockpile>,
+                 workforces: Query<&Workforce>| {
+                    determine_ai_trade_bid(
+                        nation,
+                        &mut rng,
+                        &nations,
+                        &mut foreign_trade,
+                        &needs,
+                        &interior,
+                        &stockpiles,
+                        &workforces,
+                    )
+                },
+            );
+
+            let priority = &world.nation::<ForeignTradeState>(nation).purchase_priority;
             assert_eq!(
                 (
                     priority[TradeCommodity::Cotton],
@@ -587,7 +926,7 @@ mod tests {
                 ),
                 expected
             );
-            assert_eq!(state.rng, expected_rng);
+            assert_eq!(*world.resource::<RngState>(), expected_rng);
         }
     }
 
@@ -601,20 +940,48 @@ mod tests {
         deficits[CityFacilitySlot::LumberMill] = 1;
         deficits[CityFacilitySlot::FurnitureFactory] = 2;
         state.rng.seed_crt(1_053_939_610);
-        choose_ai_expansion(
-            nation,
-            None,
-            &state.turn,
-            &mut state.rng,
-            &state.technology,
-            &mut state.nations,
+        let world = &mut state.start();
+        world.access(
+            |turn: Res<TurnState>,
+             mut rng: ResMut<RngState>,
+             technology: Res<TechnologyState>,
+             nations: Res<NationEntities>,
+             mut treasuries: Query<&mut Treasury>,
+             eligible: Query<&DiplomacyEligible>,
+             mut capacities: Query<&mut NationCapacities>,
+             mut needs: Query<&mut TransportNeeds>,
+             credits: Query<&Credit>,
+             mut interior: Query<&mut InteriorCivilianState>,
+             mut city_orders: Query<&mut CityOrders>,
+             mut production: Query<&mut Production>,
+             mut stockpiles: Query<&mut Stockpile>,
+             mut workforces: Query<&mut Workforce>| {
+                choose_ai_expansion(
+                    nation,
+                    None,
+                    &turn,
+                    &mut rng,
+                    &technology,
+                    &nations,
+                    &mut treasuries,
+                    &eligible,
+                    &mut capacities,
+                    &mut needs,
+                    &credits,
+                    &mut interior,
+                    &mut city_orders,
+                    &mut production,
+                    &mut stockpiles,
+                    &mut workforces,
+                )
+            },
         );
-        let minister = &state.nations.major(nation).economy.interior_civilian;
+        let minister = &world.nation::<InteriorCivilianState>(nation);
         assert_eq!(
             minister.city_order_demand.expansions[ExpandableFacility::LumberMill],
             1
         );
-        assert_eq!(state.rng.next_crt_rand(), 22_565);
+        assert_eq!(world.resource_mut::<RngState>().next_crt_rand(), 22_565);
     }
 
     #[test]
@@ -641,36 +1008,91 @@ mod tests {
         world.access(
             |turn: Res<TurnState>,
              technology: Res<TechnologyState>,
-             mut nations: ResMut<Nations>,
+             nations: Res<NationEntities>,
+             mut treasuries: Query<&mut Treasury>,
+             eligible: Query<&DiplomacyEligible>,
+             mut capacities: Query<&mut NationCapacities>,
+             mut needs: Query<&mut TransportNeeds>,
+             credits: Query<&Credit>,
+             mut interior: Query<&mut InteriorCivilianState>,
+             mut pending_ships: Query<&mut PendingShip>,
+             mut city_orders: Query<&mut CityOrders>,
+             mut production: Query<&mut Production>,
+             mut stockpiles: Query<&mut Stockpile>,
+             mut workforces: Query<&mut Workforce>,
              mut units: UpgradableUnits| {
-                process_ai_city_orders(nation, &turn, &technology, &mut nations, &mut units)
+                process_ai_city_orders(
+                    nation,
+                    &turn,
+                    &technology,
+                    &nations,
+                    &mut treasuries,
+                    &eligible,
+                    &mut capacities,
+                    &mut needs,
+                    &credits,
+                    &mut interior,
+                    &mut pending_ships,
+                    &mut city_orders,
+                    &mut production,
+                    &mut stockpiles,
+                    &mut workforces,
+                    &mut units,
+                )
             },
         );
-        assert_eq!(city_order_quantity(nation, cavalry, world.resource()), 0);
-        assert_eq!(city_order_quantity(nation, trader, world.resource()), 0);
+        assert_eq!(city_order_quantity(nation, cavalry, world), 0);
+        assert_eq!(city_order_quantity(nation, trader, world), 0);
 
         world.resource_mut::<TurnState>().economic_turn = 16;
         world.access(
             |turn: Res<TurnState>,
              technology: Res<TechnologyState>,
-             mut nations: ResMut<Nations>,
+             nations: Res<NationEntities>,
+             mut treasuries: Query<&mut Treasury>,
+             eligible: Query<&DiplomacyEligible>,
+             mut capacities: Query<&mut NationCapacities>,
+             mut needs: Query<&mut TransportNeeds>,
+             credits: Query<&Credit>,
+             mut interior: Query<&mut InteriorCivilianState>,
+             mut pending_ships: Query<&mut PendingShip>,
+             mut city_orders: Query<&mut CityOrders>,
+             mut production: Query<&mut Production>,
+             mut stockpiles: Query<&mut Stockpile>,
+             mut workforces: Query<&mut Workforce>,
              mut units: UpgradableUnits| {
-                process_ai_city_orders(nation, &turn, &technology, &mut nations, &mut units)
+                process_ai_city_orders(
+                    nation,
+                    &turn,
+                    &technology,
+                    &nations,
+                    &mut treasuries,
+                    &eligible,
+                    &mut capacities,
+                    &mut needs,
+                    &credits,
+                    &mut interior,
+                    &mut pending_ships,
+                    &mut city_orders,
+                    &mut production,
+                    &mut stockpiles,
+                    &mut workforces,
+                    &mut units,
+                )
             },
         );
-        assert_eq!(city_order_quantity(nation, cavalry, world.resource()), 1);
-        assert_eq!(city_order_quantity(nation, trader, world.resource()), 1);
-        let major = world.resource::<Nations>().major(nation);
+        assert_eq!(city_order_quantity(nation, cavalry, world), 1);
+        assert_eq!(city_order_quantity(nation, trader, world), 1);
+
         assert!(
-            major
-                .economy
-                .interior_civilian
+            world
+                .nation::<InteriorCivilianState>(nation)
                 .pending_development_actions
                 .is_empty()
         );
-        assert_eq!(major.city.stockpile[ResourceKind::Arms], 0);
-        assert_eq!(major.city.stockpile[ResourceKind::Horses], 0);
-        assert_eq!(major.common.treasury, 900);
+        assert_eq!(world.city::<Stockpile>(nation)[ResourceKind::Arms], 0);
+        assert_eq!(world.city::<Stockpile>(nation)[ResourceKind::Horses], 0);
+        assert_eq!(world.nation::<Treasury>(nation).0, 900);
     }
 
     #[test]
@@ -686,21 +1108,49 @@ mod tests {
         let enabled = &mut technology.military_unit_ability_active_by_nation[nation];
         enabled[MilitaryUnitKind::RifleInfantry] = true;
         enabled[MilitaryUnitKind::Sharpshooters] = true;
-        let mut nations = world.resource_mut::<Nations>();
-        let major = nations.major_mut(nation);
-        major.city.population.count = 6;
-        major.common.treasury = 5_000;
-        major.city.stockpile[ResourceKind::Arms] = 2;
-        major.economy.interior_civilian.pending_development_actions =
-            vec![PendingDevelopmentAction::LandUnit {
-                unit_type: MilitaryUnitKind::Sharpshooters,
-            }];
+
+        world.city_mut::<Workforce>(nation).count = 6;
+        world.nation_mut::<Treasury>(nation).0 = 5_000;
+        world.city_mut::<Stockpile>(nation)[ResourceKind::Arms] = 2;
+        world
+            .nation_mut::<InteriorCivilianState>(nation)
+            .pending_development_actions = vec![PendingDevelopmentAction::LandUnit {
+            unit_type: MilitaryUnitKind::Sharpshooters,
+        }];
         world.access(
             |turn: Res<TurnState>,
              technology: Res<TechnologyState>,
-             mut nations: ResMut<Nations>,
+             nations: Res<NationEntities>,
+             mut treasuries: Query<&mut Treasury>,
+             eligible: Query<&DiplomacyEligible>,
+             mut capacities: Query<&mut NationCapacities>,
+             mut needs: Query<&mut TransportNeeds>,
+             credits: Query<&Credit>,
+             mut interior: Query<&mut InteriorCivilianState>,
+             mut pending_ships: Query<&mut PendingShip>,
+             mut city_orders: Query<&mut CityOrders>,
+             mut production: Query<&mut Production>,
+             mut stockpiles: Query<&mut Stockpile>,
+             mut workforces: Query<&mut Workforce>,
              mut units: UpgradableUnits| {
-                process_ai_city_orders(nation, &turn, &technology, &mut nations, &mut units)
+                process_ai_city_orders(
+                    nation,
+                    &turn,
+                    &technology,
+                    &nations,
+                    &mut treasuries,
+                    &eligible,
+                    &mut capacities,
+                    &mut needs,
+                    &credits,
+                    &mut interior,
+                    &mut pending_ships,
+                    &mut city_orders,
+                    &mut production,
+                    &mut stockpiles,
+                    &mut workforces,
+                    &mut units,
+                )
             },
         );
         assert!(
@@ -709,14 +1159,8 @@ mod tests {
                 .map(|unit| unit.unit_type)
                 .eq([MilitaryUnitKind::Regulars, MilitaryUnitKind::Sharpshooters])
         );
-        assert_eq!(
-            world.resource::<Nations>().major(nation).common.treasury,
-            2_000
-        );
-        assert_eq!(
-            world.resource::<Nations>().city(nation).stockpile[ResourceKind::Arms],
-            0
-        );
+        assert_eq!(world.nation::<Treasury>(nation).0, 2_000);
+        assert_eq!(world.city::<Stockpile>(nation)[ResourceKind::Arms], 0);
     }
 
     #[test]
@@ -725,8 +1169,8 @@ mod tests {
         let nation = MajorNationId::new(0);
         let category = MilitaryRecruitmentCategory::RegularInfantry;
         let major = state.nations.major_mut(nation);
-        major.common.treasury = -110_000;
-        major.economy.pending_ship = Some(ShipType::Trader);
+        major.common.treasury.0 = -110_000;
+        major.economy.pending_ship.0 = Some(ShipType::Trader);
         major
             .economy
             .interior_civilian
@@ -737,41 +1181,94 @@ mod tests {
         world.access(
             |turn: Res<TurnState>,
              technology: Res<TechnologyState>,
-             mut nations: ResMut<Nations>,
+             nations: Res<NationEntities>,
+             mut treasuries: Query<&mut Treasury>,
+             eligible: Query<&DiplomacyEligible>,
+             mut capacities: Query<&mut NationCapacities>,
+             mut needs: Query<&mut TransportNeeds>,
+             credits: Query<&Credit>,
+             mut interior: Query<&mut InteriorCivilianState>,
+             mut pending_ships: Query<&mut PendingShip>,
+             mut city_orders: Query<&mut CityOrders>,
+             mut production: Query<&mut Production>,
+             mut stockpiles: Query<&mut Stockpile>,
+             mut workforces: Query<&mut Workforce>,
              mut units: UpgradableUnits| {
-                process_ai_city_orders(nation, &turn, &technology, &mut nations, &mut units)
+                process_ai_city_orders(
+                    nation,
+                    &turn,
+                    &technology,
+                    &nations,
+                    &mut treasuries,
+                    &eligible,
+                    &mut capacities,
+                    &mut needs,
+                    &credits,
+                    &mut interior,
+                    &mut pending_ships,
+                    &mut city_orders,
+                    &mut production,
+                    &mut stockpiles,
+                    &mut workforces,
+                    &mut units,
+                )
             },
         );
-        let mut nations = world.resource_mut::<Nations>();
-        let major = nations.major_mut(nation);
-        assert_eq!(major.economy.pending_ship, Some(ShipType::Trader));
-        major.common.treasury = 2_000;
+
+        assert_eq!(
+            world.nation::<PendingShip>(nation).0,
+            Some(ShipType::Trader)
+        );
+        world.nation_mut::<Treasury>(nation).0 = 2_000;
         world.access(
             |turn: Res<TurnState>,
              technology: Res<TechnologyState>,
-             mut nations: ResMut<Nations>,
+             nations: Res<NationEntities>,
+             mut treasuries: Query<&mut Treasury>,
+             eligible: Query<&DiplomacyEligible>,
+             mut capacities: Query<&mut NationCapacities>,
+             mut needs: Query<&mut TransportNeeds>,
+             credits: Query<&Credit>,
+             mut interior: Query<&mut InteriorCivilianState>,
+             mut pending_ships: Query<&mut PendingShip>,
+             mut city_orders: Query<&mut CityOrders>,
+             mut production: Query<&mut Production>,
+             mut stockpiles: Query<&mut Stockpile>,
+             mut workforces: Query<&mut Workforce>,
              mut units: UpgradableUnits| {
-                process_ai_city_orders(nation, &turn, &technology, &mut nations, &mut units)
+                process_ai_city_orders(
+                    nation,
+                    &turn,
+                    &technology,
+                    &nations,
+                    &mut treasuries,
+                    &eligible,
+                    &mut capacities,
+                    &mut needs,
+                    &credits,
+                    &mut interior,
+                    &mut pending_ships,
+                    &mut city_orders,
+                    &mut production,
+                    &mut stockpiles,
+                    &mut workforces,
+                    &mut units,
+                )
             },
         );
         assert_eq!(
-            city_order_quantity(
-                nation,
-                CityOrderId::MilitaryRecruit(category),
-                world.resource()
-            ),
+            city_order_quantity(nation, CityOrderId::MilitaryRecruit(category), world),
             1
         );
-        let major = world.resource::<Nations>().major(nation);
+
         assert_eq!(
-            major
-                .economy
-                .interior_civilian
+            world
+                .nation::<InteriorCivilianState>(nation)
                 .city_order_demand
                 .military_recruitment[category],
             1
         );
-        assert_eq!(major.economy.pending_ship, None);
+        assert_eq!(world.nation::<PendingShip>(nation).0, None);
     }
 
     #[test]
@@ -788,40 +1285,88 @@ mod tests {
         world.access(
             |turn: Res<TurnState>,
              technology: Res<TechnologyState>,
-             mut nations: ResMut<Nations>,
+             nations: Res<NationEntities>,
+             mut treasuries: Query<&mut Treasury>,
+             eligible: Query<&DiplomacyEligible>,
+             mut capacities: Query<&mut NationCapacities>,
+             mut needs: Query<&mut TransportNeeds>,
+             credits: Query<&Credit>,
+             mut interior: Query<&mut InteriorCivilianState>,
+             mut pending_ships: Query<&mut PendingShip>,
+             mut city_orders: Query<&mut CityOrders>,
+             mut production: Query<&mut Production>,
+             mut stockpiles: Query<&mut Stockpile>,
+             mut workforces: Query<&mut Workforce>,
              mut units: UpgradableUnits| {
-                process_ai_city_orders(nation, &turn, &technology, &mut nations, &mut units)
+                process_ai_city_orders(
+                    nation,
+                    &turn,
+                    &technology,
+                    &nations,
+                    &mut treasuries,
+                    &eligible,
+                    &mut capacities,
+                    &mut needs,
+                    &credits,
+                    &mut interior,
+                    &mut pending_ships,
+                    &mut city_orders,
+                    &mut production,
+                    &mut stockpiles,
+                    &mut workforces,
+                    &mut units,
+                )
             },
         );
-        let minister = &world
-            .resource::<Nations>()
-            .major(nation)
-            .economy
-            .interior_civilian;
+        let minister = world.nation::<InteriorCivilianState>(nation);
         assert_eq!(minister.temporarily_reserved_ship_arms, 2);
         assert_eq!(minister.city_order_demand.ships[slot], 1);
         assert_eq!(
-            city_order_quantity(nation, CityOrderId::Ship(slot), world.resource()),
+            city_order_quantity(nation, CityOrderId::Ship(slot), world),
             0
         );
 
         world.access(
             |turn: Res<TurnState>,
              technology: Res<TechnologyState>,
-             mut nations: ResMut<Nations>,
+             nations: Res<NationEntities>,
+             mut treasuries: Query<&mut Treasury>,
+             eligible: Query<&DiplomacyEligible>,
+             mut capacities: Query<&mut NationCapacities>,
+             mut needs: Query<&mut TransportNeeds>,
+             credits: Query<&Credit>,
+             mut interior: Query<&mut InteriorCivilianState>,
+             mut pending_ships: Query<&mut PendingShip>,
+             mut city_orders: Query<&mut CityOrders>,
+             mut production: Query<&mut Production>,
+             mut stockpiles: Query<&mut Stockpile>,
+             mut workforces: Query<&mut Workforce>,
              mut units: UpgradableUnits| {
-                process_ai_city_orders(nation, &turn, &technology, &mut nations, &mut units)
+                process_ai_city_orders(
+                    nation,
+                    &turn,
+                    &technology,
+                    &nations,
+                    &mut treasuries,
+                    &eligible,
+                    &mut capacities,
+                    &mut needs,
+                    &credits,
+                    &mut interior,
+                    &mut pending_ships,
+                    &mut city_orders,
+                    &mut production,
+                    &mut stockpiles,
+                    &mut workforces,
+                    &mut units,
+                )
             },
         );
-        let minister = &world
-            .resource::<Nations>()
-            .major(nation)
-            .economy
-            .interior_civilian;
+        let minister = world.nation::<InteriorCivilianState>(nation);
         assert_eq!(minister.temporarily_reserved_ship_arms, 0);
         assert_eq!(minister.city_order_demand.ships[slot], 0);
         assert_eq!(
-            city_order_quantity(nation, CityOrderId::Ship(slot), world.resource()),
+            city_order_quantity(nation, CityOrderId::Ship(slot), world),
             1
         );
     }
@@ -840,33 +1385,42 @@ mod tests {
             .interior_civilian
             .previous_item_allocation_by_facility = Some(previous);
 
-        compute_ai_item_demands(nation, &state.turn, &mut state.rng, &mut state.nations);
-        let metrics = &state
-            .nations
-            .major(nation)
-            .economy
-            .interior_civilian
+        let world = &mut state.start();
+        world.access(
+            |turn: Res<TurnState>,
+             mut rng: ResMut<RngState>,
+             nations: Res<NationEntities>,
+             treasuries: Query<&Treasury>,
+             mut interior: Query<&mut InteriorCivilianState>,
+             production: Query<&Production>,
+             stockpiles: Query<&Stockpile>| {
+                compute_ai_item_demands(
+                    nation,
+                    &turn,
+                    &mut rng,
+                    &nations,
+                    &treasuries,
+                    &mut interior,
+                    &production,
+                    &stockpiles,
+                )
+            },
+        );
+        let metrics = &world
+            .nation::<InteriorCivilianState>(nation)
             .resource_order_metrics;
         assert_eq!(metrics[ResourceKind::Arms], 2);
         assert_eq!(metrics[ResourceKind::Hardware], -1);
-        issue_ai_item_orders(
-            nation,
-            0,
-            &state.turn,
-            &state.technology,
-            &mut state.nations,
-        );
-        let major = state.nations.major(nation);
+        issue_ai_item_orders(nation, 0, world);
+
         assert_eq!(
-            major.economy.interior_civilian.resource_order_metrics[ResourceKind::Hardware],
+            world
+                .nation::<InteriorCivilianState>(nation)
+                .resource_order_metrics[ResourceKind::Hardware],
             0
         );
         assert_eq!(
-            city_order_quantity(
-                nation,
-                CityOrderId::Item(ManufacturedItem::Hardware),
-                &state.nations
-            ),
+            city_order_quantity(nation, CityOrderId::Item(ManufacturedItem::Hardware), world),
             0
         );
     }
@@ -878,50 +1432,90 @@ mod tests {
         let order = CityOrderId::Item(ManufacturedItem::Fuel);
         let major = state.nations.major_mut(nation);
         major.city.stockpile[ResourceKind::Oil] = 4;
-        major.city.production_accum[CityFacilitySlot::OilRefinery] = 2;
+        major.city.production.production_accum[CityFacilitySlot::OilRefinery] = 2;
         major.economy.interior_civilian.resource_order_metrics[ResourceKind::Fuel] = 2;
 
-        issue_ai_item_orders(
-            nation,
-            0,
-            &state.turn,
-            &state.technology,
-            &mut state.nations,
-        );
-        assert_eq!(city_order_quantity(nation, order, &state.nations), 0);
-        assert_eq!(state.nations.city(nation).stockpile[ResourceKind::Oil], 4);
+        let world = &mut state.start();
+        issue_ai_item_orders(nation, 0, world);
+        assert_eq!(city_order_quantity(nation, order, world), 0);
+        assert_eq!(world.city::<Stockpile>(nation)[ResourceKind::Oil], 4);
 
-        state.technology.research_status_by_nation[nation][Technology::OilDrilling] =
+        world
+            .resource_mut::<TechnologyState>()
+            .research_status_by_nation[nation][Technology::OilDrilling] =
             TechnologyResearchStatus::Researched;
-        issue_ai_item_orders(
-            nation,
-            0,
-            &state.turn,
-            &state.technology,
-            &mut state.nations,
-        );
-        assert_eq!(city_order_quantity(nation, order, &state.nations), 2);
-        assert_eq!(state.nations.city(nation).stockpile[ResourceKind::Oil], 0);
-        assert_eq!(state.nations.city(nation).population.strength, 8);
+        issue_ai_item_orders(nation, 0, world);
+        assert_eq!(city_order_quantity(nation, order, world), 2);
+        assert_eq!(world.city::<Stockpile>(nation)[ResourceKind::Oil], 0);
+        assert_eq!(world.city::<Workforce>(nation).strength, 8);
     }
 
     #[test]
     fn ai_returns_only_whole_units_of_unused_power_plant_fuel() {
         let mut state = game_state();
         let nation = MajorNationId::new(0);
-        state.nations.city_mut(nation).stockpile[ResourceKind::Fuel] = 2;
+        state.nations.major_mut(nation).city.stockpile[ResourceKind::Fuel] = 2;
+        let world = &mut state.start();
         assert_eq!(
-            set_city_order_quantity(nation, CityOrderId::PowerPlant, 12, &mut state.nations),
+            world.access(
+                |nations: Res<NationEntities>,
+                 mut treasuries: Query<&mut Treasury>,
+                 eligible: Query<&DiplomacyEligible>,
+                 credits: Query<&Credit>,
+                 mut city_orders: Query<&mut CityOrders>,
+                 mut production: Query<&mut Production>,
+                 mut stockpiles: Query<&mut Stockpile>,
+                 mut workforces: Query<&mut Workforce>| set_city_order_quantity(
+                    nation,
+                    CityOrderId::PowerPlant,
+                    12,
+                    &nations,
+                    &mut treasuries,
+                    &eligible,
+                    &credits,
+                    &mut city_orders,
+                    &mut production,
+                    &mut stockpiles,
+                    &mut workforces
+                )
+            ),
             Ok(())
         );
-        state.nations.city_mut(nation).population.strength = 8;
-        fill_ai_transport_capacity(nation, &mut state.nations);
+        world.city_mut::<Workforce>(nation).strength = 8;
+        world.access(
+            |nations: Res<NationEntities>,
+             mut treasuries: Query<&mut Treasury>,
+             eligible: Query<&DiplomacyEligible>,
+             mut capacities: Query<&mut NationCapacities>,
+             mut needs: Query<&mut TransportNeeds>,
+             credits: Query<&Credit>,
+             mut interior: Query<&mut InteriorCivilianState>,
+             mut city_orders: Query<&mut CityOrders>,
+             mut production: Query<&mut Production>,
+             mut stockpiles: Query<&mut Stockpile>,
+             mut workforces: Query<&mut Workforce>| {
+                fill_ai_transport_capacity(
+                    nation,
+                    &nations,
+                    &mut treasuries,
+                    &eligible,
+                    &mut capacities,
+                    &mut needs,
+                    &credits,
+                    &mut interior,
+                    &mut city_orders,
+                    &mut production,
+                    &mut stockpiles,
+                    &mut workforces,
+                )
+            },
+        );
         assert_eq!(
-            city_order_quantity(nation, CityOrderId::PowerPlant, &state.nations),
+            city_order_quantity(nation, CityOrderId::PowerPlant, world),
             6
         );
-        assert_eq!(state.nations.city(nation).stockpile[ResourceKind::Fuel], 1);
-        assert_eq!(state.nations.city(nation).population.strength, 2);
+        assert_eq!(world.city::<Stockpile>(nation)[ResourceKind::Fuel], 1);
+        assert_eq!(world.city::<Workforce>(nation).strength, 2);
     }
 
     #[test]
@@ -930,10 +1524,10 @@ mod tests {
         let nation = MajorNationId::new(0);
         let major = state.nations.major_mut(nation);
         major.city.orders.population_growth.quantity = 1;
-        major.city.reserved_by_type[ResourceKind::Grain] = 1;
-        major.city.reserved_by_type[ResourceKind::Fish] = 1;
+        major.city.phase.reserved_by_type[ResourceKind::Grain] = 1;
+        major.city.phase.reserved_by_type[ResourceKind::Fish] = 1;
         major.city.population.predicted_need_by_resource[ResourceKind::Arms] = 6;
-        major.city.reserved_by_type[ResourceKind::Arms] = 2;
+        major.city.phase.reserved_by_type[ResourceKind::Arms] = 2;
         major.economy.capacities.transport = 16;
         for kind in [
             ResourceKind::Grain,
@@ -941,23 +1535,49 @@ mod tests {
             ResourceKind::Fish,
             ResourceKind::Livestock,
         ] {
-            major.economy.need_current_by_type[kind] = 5;
+            major.economy.needs.need_current_by_type[kind] = 5;
         }
 
-        rebalance_ai_transport(nation, &mut state.nations);
+        let world = &mut state.start();
+        world.access(
+            |nations: Res<NationEntities>,
+             mut treasuries: Query<&mut Treasury>,
+             mut capacities: Query<&mut NationCapacities>,
+             mut needs: Query<&mut TransportNeeds>,
+             mut interior: Query<&mut InteriorCivilianState>,
+             city_orders: Query<&CityOrders>,
+             mut stockpiles: Query<&mut Stockpile>,
+             mut workforces: Query<&mut Workforce>,
+             city_phases: Query<&CityPhase>| {
+                rebalance_ai_transport(
+                    nation,
+                    &nations,
+                    &mut treasuries,
+                    &mut capacities,
+                    &mut needs,
+                    &mut interior,
+                    &city_orders,
+                    &mut stockpiles,
+                    &mut workforces,
+                    &city_phases,
+                )
+            },
+        );
 
-        let major = state.nations.major(nation);
-        let cached = major.city.population.predicted_need_by_resource();
+        let cached = world.city::<Workforce>(nation).predicted_need_by_resource();
         assert_eq!(cached[ResourceKind::Grain], 3);
         assert_eq!(cached[ResourceKind::Fruit], 2);
         assert_eq!(cached[ResourceKind::Livestock], 1);
         assert_eq!(cached[ResourceKind::Arms], 4);
-        let targets = &major.economy.need_target_by_type;
+        let targets = &world.nation::<TransportNeeds>(nation).need_target_by_type;
         assert_eq!(targets[ResourceKind::Grain], 3);
         assert_eq!(targets[ResourceKind::Fruit], 2);
         assert_eq!(targets[ResourceKind::Fish], 1);
         assert_eq!(targets[ResourceKind::Livestock], 0);
-        assert_eq!(major.economy.capacities.reserved_transport, 6);
+        assert_eq!(
+            world.nation::<NationCapacities>(nation).reserved_transport,
+            6
+        );
     }
 
     #[test]
@@ -967,7 +1587,11 @@ mod tests {
         let province = ProvinceId::new(1);
         let tile = TileId::new(21);
         game.turn.economic_turn = 10;
-        game.nations.city_mut(nation).production_orders[CityFacilitySlot::ClothingFactory] = 4;
+        game.nations
+            .major_mut(nation)
+            .city
+            .production
+            .production_orders[CityFacilitySlot::ClothingFactory] = 4;
         seed_owned_province(&mut game, nation, province, TileId::new(50), tile, 4);
         game.map[tile].development.extractive = DevelopmentLevel::new(1);
         // A surface lookup at 0x10 reads the first iron column (zero).
@@ -988,7 +1612,11 @@ mod tests {
                  turn: Res<TurnState>,
                  mut map: ResMut<MapMgr>,
                  technology: Res<TechnologyState>,
-                 mut nations: ResMut<Nations>| {
+                 nations: Res<NationEntities>,
+                 holdings: Query<&Holdings>,
+                 homes: Query<&HomeTile>,
+                 mut pending_actions: Query<&mut PendingActions>,
+                 production: Query<&Production>| {
                     advance_owned_region_development_counters_and_handle_events(
                         nation,
                         &turn,
@@ -996,7 +1624,11 @@ mod tests {
                         &provinces,
                         &mut development,
                         &technology,
-                        &mut nations,
+                        &nations,
+                        &holdings,
+                        &homes,
+                        &mut pending_actions,
+                        &production,
                     )
                 },
             );
@@ -1016,7 +1648,12 @@ mod tests {
         let province = ProvinceId::new(1);
         let tile = TileId::new(21);
         game.turn.economic_turn = 10;
-        let orders = &mut game.nations.city_mut(nation).production_orders;
+        let orders = &mut game
+            .nations
+            .major_mut(nation)
+            .city
+            .production
+            .production_orders;
         orders[CityFacilitySlot::FurnitureFactory] = 4;
         orders[CityFacilitySlot::Metalworks] = 12;
         seed_owned_province(&mut game, nation, province, TileId::new(50), tile, 4);
@@ -1033,7 +1670,11 @@ mod tests {
                  turn: Res<TurnState>,
                  mut map: ResMut<MapMgr>,
                  technology: Res<TechnologyState>,
-                 mut nations: ResMut<Nations>| {
+                 nations: Res<NationEntities>,
+                 holdings: Query<&Holdings>,
+                 homes: Query<&HomeTile>,
+                 mut pending_actions: Query<&mut PendingActions>,
+                 production: Query<&Production>| {
                     advance_owned_region_development_counters_and_handle_events(
                         nation,
                         &turn,
@@ -1041,7 +1682,11 @@ mod tests {
                         &provinces,
                         &mut development,
                         &technology,
-                        &mut nations,
+                        &nations,
+                        &holdings,
+                        &homes,
+                        &mut pending_actions,
+                        &production,
                     )
                 },
             );
@@ -1056,9 +1701,14 @@ mod tests {
         let mut state = game_state();
         let nation = MajorNationId::new(0);
         let home = TileId::new(1);
-        state.nations.majors[&nation].common.home_tile = Some(home);
+        state.nations.majors[&nation].common.home_tile.0 = Some(home);
         state.turn.economic_turn = 10;
-        state.nations.city_mut(nation).production_orders[CityFacilitySlot::ClothingFactory] = 4;
+        state
+            .nations
+            .major_mut(nation)
+            .city
+            .production
+            .production_orders[CityFacilitySlot::ClothingFactory] = 4;
 
         let capital = ProvinceId::new(0);
         let other = ProvinceId::new(1);
@@ -1079,7 +1729,11 @@ mod tests {
              turn: Res<TurnState>,
              mut map: ResMut<MapMgr>,
              technology: Res<TechnologyState>,
-             mut nations: ResMut<Nations>| {
+             nations: Res<NationEntities>,
+             holdings: Query<&Holdings>,
+             homes: Query<&HomeTile>,
+             mut pending_actions: Query<&mut PendingActions>,
+             production: Query<&Production>| {
                 advance_owned_region_development_counters_and_handle_events(
                     nation,
                     &turn,
@@ -1087,7 +1741,11 @@ mod tests {
                     &provinces,
                     &mut development,
                     &technology,
-                    &mut nations,
+                    &nations,
+                    &holdings,
+                    &homes,
+                    &mut pending_actions,
+                    &production,
                 )
             },
         );
@@ -1106,14 +1764,12 @@ mod tests {
             province_records(world)[other].development_stage,
             ProvinceDevelopmentStage::Village
         );
-        let village = world.resource::<Nations>().majors[&nation]
-            .economy
-            .pending_actions[PendingActionKind::VillageDevelopment];
+        let village =
+            world.nation::<PendingActions>(nation).0[PendingActionKind::VillageDevelopment];
         assert_eq!(village.status(), PendingActionStatus::QUEUED);
         assert_eq!(village.payload(), Some(1));
-        let railyard = world.resource::<Nations>().majors[&nation]
-            .economy
-            .pending_actions[PendingActionKind::RailyardExpansion];
+        let railyard =
+            world.nation::<PendingActions>(nation).0[PendingActionKind::RailyardExpansion];
         assert_eq!(railyard.status(), PendingActionStatus::QUEUED);
         assert_eq!(railyard.payload(), None);
     }
@@ -1123,7 +1779,7 @@ mod tests {
         let mut state = game_state();
         let nation = MajorNationId::new(0);
         let home = TileId::new(1);
-        state.nations.majors[&nation].common.home_tile = Some(home);
+        state.nations.majors[&nation].common.home_tile.0 = Some(home);
         state.turn.economic_turn = 20;
 
         let other = ProvinceId::new(1);
@@ -1147,7 +1803,11 @@ mod tests {
              turn: Res<TurnState>,
              mut map: ResMut<MapMgr>,
              technology: Res<TechnologyState>,
-             mut nations: ResMut<Nations>| {
+             nations: Res<NationEntities>,
+             holdings: Query<&Holdings>,
+             homes: Query<&HomeTile>,
+             mut pending_actions: Query<&mut PendingActions>,
+             production: Query<&Production>| {
                 advance_owned_region_development_counters_and_handle_events(
                     nation,
                     &turn,
@@ -1155,7 +1815,11 @@ mod tests {
                     &provinces,
                     &mut development,
                     &technology,
-                    &mut nations,
+                    &nations,
+                    &holdings,
+                    &homes,
+                    &mut pending_actions,
+                    &production,
                 )
             },
         );
@@ -1172,9 +1836,7 @@ mod tests {
             province_records(world)[other].development_stage,
             ProvinceDevelopmentStage::Town
         );
-        let town = world.resource::<Nations>().majors[&nation]
-            .economy
-            .pending_actions[PendingActionKind::TownDevelopment];
+        let town = world.nation::<PendingActions>(nation).0[PendingActionKind::TownDevelopment];
         assert_eq!(town.status(), PendingActionStatus::QUEUED);
         assert_eq!(town.payload(), Some(1));
     }
@@ -1196,7 +1858,7 @@ mod tests {
         let mut state = game_state();
         let nation = MajorNationId::new(0);
         let home = TileId::new(1);
-        state.nations.majors[&nation].common.home_tile = Some(home);
+        state.nations.majors[&nation].common.home_tile.0 = Some(home);
         state.map[home].former_owner_nation = Some(TileOwnerTag::from_nation(nation.nation()));
         state.ocean.zones = vec![
             ZoneKind::Zone(empty_zone()),
@@ -1205,7 +1867,8 @@ mod tests {
                 port_tile: home,
             }),
         ];
-        state.nations.majors[&nation].economy.pending_actions[PendingActionKind::NavyGrowthReward]
+        state.nations.majors[&nation].economy.pending_actions.0
+            [PendingActionKind::NavyGrowthReward]
             .queue();
 
         let world = &mut state.start();
@@ -1219,10 +1882,7 @@ mod tests {
         assert_eq!(ship.nation, nation.nation());
         assert_eq!(ship.strength, 1700);
         assert_eq!(
-            world
-                .resource::<Nations>()
-                .city(nation)
-                .ship_order_count_by_type[ShipType::ShipOfTheLine],
+            world.city::<OutputCounts>(nation).ship_order_count_by_type[ShipType::ShipOfTheLine],
             1
         );
         assert_eq!(navy_record(world).admirals().len(), 1);
@@ -1251,14 +1911,15 @@ mod tests {
         let mut state = game_state();
         let nation = MajorNationId::new(0);
         let home = TileId::new(1);
-        state.nations.majors[&nation].common.home_tile = Some(home);
+        state.nations.majors[&nation].common.home_tile.0 = Some(home);
         state.map[home].former_owner_nation = Some(TileOwnerTag::from_nation(nation.nation()));
         state.ocean.zones = vec![ZoneKind::PortZone(PortZone {
             zone: empty_zone(),
             port_tile: home,
         })];
         state.technology.navy_growth_ship_type = ShipType::Ironclad;
-        state.nations.majors[&nation].economy.pending_actions[PendingActionKind::NavyGrowthReward]
+        state.nations.majors[&nation].economy.pending_actions.0
+            [PendingActionKind::NavyGrowthReward]
             .queue();
 
         let world = &mut state.start();
@@ -1274,10 +1935,7 @@ mod tests {
             ShipType::Ironclad
         );
         assert_eq!(
-            world
-                .resource::<Nations>()
-                .city(nation)
-                .ship_order_count_by_type[ShipType::Ironclad],
+            world.city::<OutputCounts>(nation).ship_order_count_by_type[ShipType::Ironclad],
             1
         );
     }
@@ -1288,11 +1946,12 @@ mod tests {
         let nation = MajorNationId::new(0);
         let home = TileId::new(1);
         let province = ProvinceId::new(0);
-        state.nations.majors[&nation].common.home_tile = Some(home);
+        state.nations.majors[&nation].common.home_tile.0 = Some(home);
         state.map[home].province = Some(province);
         state.technology.selected_capability_slots[nation][ArmyUnitCategory::Generals] =
             MilitaryUnitKind::GeneralEra2;
-        state.nations.majors[&nation].economy.pending_actions[PendingActionKind::ArmyGrowthReward]
+        state.nations.majors[&nation].economy.pending_actions.0
+            [PendingActionKind::ArmyGrowthReward]
             .queue();
 
         let world = &mut state.start();
@@ -1343,29 +2002,18 @@ mod tests {
         assert_eq!(unit_records(world)[&first].name, "1st Regulars");
         assert_eq!(unit_records(world)[&first].roster_id, 1);
         assert_eq!(
-            world.resource::<Nations>().majors[&nation]
-                .common
-                .unit_name_ordinal_by_type[MilitaryUnitKind::Regulars],
+            world.nation::<UnitNaming>(nation).unit_name_ordinal_by_type
+                [MilitaryUnitKind::Regulars],
             2
         );
-        assert_eq!(
-            world.resource::<Nations>().majors[&nation]
-                .common
-                .unit_name_counter,
-            2
-        );
+        assert_eq!(world.nation::<UnitNaming>(nation).unit_name_counter, 2);
 
         unnamed(world);
         produce_units_and_apply_rewards(nation, world);
         let second = *unit_records(world).last().expect("second unit").0;
         assert_eq!(unit_records(world)[&second].name, "2nd Regulars");
         assert_eq!(unit_records(world)[&second].roster_id, 2);
-        assert_eq!(
-            world.resource::<Nations>().majors[&nation]
-                .common
-                .unit_name_counter,
-            3
-        );
+        assert_eq!(world.nation::<UnitNaming>(nation).unit_name_counter, 3);
         assert_eq!(unit_records(world)[&first].roster_id, 1);
     }
 }

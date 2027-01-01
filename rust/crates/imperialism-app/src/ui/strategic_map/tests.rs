@@ -15,9 +15,9 @@ pub(super) fn map_root(app: &mut App) -> Entity {
 }
 
 use crate::ui::retail::palette::major_nation_palette;
-use crate::ui::test_support::civilian;
 use crate::ui::test_support::{
-    beginning_map_view_origin, beginning_of_game_parts_with, strategic_map_beginning_context,
+    beginning_map_view_origin, beginning_of_game_parts_with, civilian,
+    strategic_map_beginning_context,
 };
 use bevy::picking::pointer::PointerButton;
 use imperialism_core::{
@@ -40,7 +40,7 @@ pub(super) fn render_terrain(
     world.access(
         |turn: Res<TurnState>,
          map: Res<MapMgr>,
-         nations: Res<Nations>,
+         links: Query<(&TownTile, &TownState)>,
          provinces: Res<ProvinceEntities>,
          towns: Query<(&Development, &Fortification)>| {
             view.paint(
@@ -50,7 +50,7 @@ pub(super) fn render_terrain(
                 &map,
                 &provinces,
                 &towns,
-                &nations,
+                &unlinked_towns(&map, &links),
             );
         },
     );
@@ -202,11 +202,19 @@ fn compose_tile(world: &mut World, tile: TileId, art: &StrategicTerrainArt) -> I
     world.access(
         |turn: Res<TurnState>,
          map: Res<MapMgr>,
-         nations: Res<Nations>,
+         links: Query<(&TownTile, &TownState)>,
          provinces: Res<ProvinceEntities>,
          towns: Query<(&Development, &Fortification)>| {
             compose_strategic_tile(
-                tile, tile, None, art, &turn, &map, &provinces, &towns, &nations,
+                tile,
+                tile,
+                None,
+                art,
+                &turn,
+                &map,
+                &provinces,
+                &towns,
+                &unlinked_towns(&map, &links),
             )
         },
     )
@@ -255,7 +263,11 @@ fn engineer_same_tile_hover_frames_the_tile_and_construction_neighbors() {
          forts: Query<&Fortification>,
          technology: Res<TechnologyState>,
          diplomacy: Res<DiplomacyState>,
-         nations: Res<Nations>,
+         nations: Res<NationEntities>,
+         statuses: Query<&CountryStatus>,
+         towns: Query<&Towns>,
+         town_tiles: Query<&TownTile>,
+         town_states: Query<&TownState>,
          (mut civilians, work): (CivilianPlaces, CurrentWork)| {
             activate_civilian_selection(engineer, &mut civilians);
             civilian_tile_action(
@@ -267,6 +279,10 @@ fn engineer_same_tile_hover_frames_the_tile_and_construction_neighbors() {
                 &technology,
                 &diplomacy,
                 &nations,
+                &statuses,
+                &towns,
+                &town_tiles,
+                &town_states,
                 &civilians.as_readonly(),
                 &work,
             )
@@ -718,7 +734,7 @@ fn selected_survey_feedback_precedes_the_order_marker() {
     let surface = parts.clone().with_loaded_stacks().start().access(
         |turn: Res<TurnState>,
          map: Res<MapMgr>,
-         nations: Res<Nations>,
+         links: Query<(&TownTile, &TownState)>,
          provinces: Res<ProvinceEntities>,
          towns: Query<(&Development, &Fortification)>| {
             compose_strategic_tile(
@@ -730,7 +746,7 @@ fn selected_survey_feedback_precedes_the_order_marker() {
                 &map,
                 &provinces,
                 &towns,
-                &nations,
+                &unlinked_towns(&map, &links),
             )
         },
     );
@@ -744,7 +760,7 @@ fn selected_survey_feedback_precedes_the_order_marker() {
     let surface = parts.with_loaded_stacks().start().access(
         |turn: Res<TurnState>,
          map: Res<MapMgr>,
-         nations: Res<Nations>,
+         links: Query<(&TownTile, &TownState)>,
          provinces: Res<ProvinceEntities>,
          towns: Query<(&Development, &Fortification)>| {
             compose_strategic_tile(
@@ -756,7 +772,7 @@ fn selected_survey_feedback_precedes_the_order_marker() {
                 &map,
                 &provinces,
                 &towns,
-                &nations,
+                &unlinked_towns(&map, &links),
             )
         },
     );

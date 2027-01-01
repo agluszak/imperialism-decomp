@@ -520,46 +520,55 @@ impl LegacyCityState {
 
         Ok(CityState {
             orders: production.orders.city_orders()?,
-            tasks: self
-                .tasks
-                .iter()
-                .map(LegacyCityTask::task_state)
-                .collect::<LoadResult<_>>()?,
-            transport_requests: self
-                .transport_requests
-                .iter()
-                .map(|request| {
-                    Ok(CityTransportRequest {
-                        resource: ResourceKind::from_index(
-                            u8::try_from(request.resource_type)
-                                .map_err(|_| InvalidRecord("city transport resource type"))?,
-                        )
-                        .ok_or(InvalidRecord("city transport resource type"))?,
-                        requested_amount: request.requested_amount,
+            tasks: CityTasks {
+                tasks: self
+                    .tasks
+                    .iter()
+                    .map(LegacyCityTask::task_state)
+                    .collect::<LoadResult<_>>()?,
+                transport_requests: self
+                    .transport_requests
+                    .iter()
+                    .map(|request| {
+                        Ok(CityTransportRequest {
+                            resource: ResourceKind::from_index(
+                                u8::try_from(request.resource_type)
+                                    .map_err(|_| InvalidRecord("city transport resource type"))?,
+                            )
+                            .ok_or(InvalidRecord("city transport resource type"))?,
+                            requested_amount: request.requested_amount,
+                        })
                     })
-                })
-                .collect::<LoadResult<_>>()?,
-            power_plant_upgrade_queued: production.power_plant_upgrade_queued != 0,
-            food_substitution_count: production.food_substitution_count,
-            starvation_population_loss: production.starvation_population_loss,
-            serialized_state: production.serialized_state,
-            phase_counter: production.phase_counter,
-            military_recruit_count_by_kind: production.military_recruit_count_by_kind,
-            civilian_recruit_count_by_kind: production.civilian_recruit_count_by_kind,
-            ship_order_count_by_type: production.order_count_by_type,
-            rolling_item_production_score: production.rolling_item_production_score,
-            low_production: production.low_production != 0,
-            low_stock: production.low_stock != 0,
-            reserved_by_type: production.reserved_by_type,
-            power_available: production.power_available,
+                    .collect::<LoadResult<_>>()?,
+            },
+            production: Production {
+                production_orders: production.production_orders,
+                production_accum: production.production_accum,
+                consumed_production_input_by_type: production.consumed_production_input_by_type,
+                power_available: production.power_available,
+                power_plant_upgrade_queued: production.power_plant_upgrade_queued != 0,
+                rolling_item_production_score: production.rolling_item_production_score,
+            },
+            condition: CityCondition {
+                low_production: production.low_production != 0,
+                low_stock: production.low_stock != 0,
+                food_substitution_count: production.food_substitution_count,
+                starvation_population_loss: production.starvation_population_loss,
+            },
+            phase: CityPhase {
+                serialized_state: production.serialized_state,
+                phase_counter: production.phase_counter,
+                reserved_by_type: production.reserved_by_type, // This constructed cache is not persisted by TCity::ReadFrom.
+                population_growth_penalty_ticks: 0,
+                unmet_resource_retries: production.unmet_resource_retries,
+            },
+            output_counts: OutputCounts {
+                military_recruit_count_by_kind: production.military_recruit_count_by_kind,
+                civilian_recruit_count_by_kind: production.civilian_recruit_count_by_kind,
+                ship_order_count_by_type: production.order_count_by_type,
+            },
             stockpile: Stockpile::from_table(production.stockpile),
-            production_orders: production.production_orders,
-            production_accum: production.production_accum,
-            // This constructed cache is not persisted by TCity::ReadFrom.
-            population_growth_penalty_ticks: 0,
-            unmet_resource_retries: production.unmet_resource_retries,
-            consumed_production_input_by_type: production.consumed_production_input_by_type,
-            population: PopulationState::new(
+            population: Workforce::new(
                 production.population.count,
                 accumulator,
                 production.population.strength,
@@ -896,7 +905,7 @@ impl LegacySaveV62 {
                 self.simulation.game_setup.foreign_minister_policy_ids[slot],
             )?;
             let (city, economy) =
-                great_power_state(great_power, common.status(), foreign_minister_personality)?;
+                great_power_state(great_power, common.status, foreign_minister_personality)?;
             let auto = match nation {
                 LegacyMajorNationState::Auto(auto) => Some(AutoGreatPowerState {
                     defense_minister: defense_minister_from_retail(
@@ -962,10 +971,10 @@ impl LegacySaveV62 {
                 minor_id,
                 MinorNation {
                     common: country_common(&nation.country)?,
-                    consortium_members: try_map(
+                    consortium_members: Consortium(try_map(
                         nation.diplomacy_save_fields,
                         minor_nation_id_from_retail_i16,
-                    )?,
+                    )?),
                     trade: minor_trade_state(nation)?,
                 },
             );
@@ -1006,7 +1015,7 @@ impl LegacySaveV62 {
             market: self.market.clone(),
             technology: technology_state(&self.technology)?,
             diplomacy: diplomacy_state(&self.diplomacy)?,
-            nations: Nations::new(majors, minors),
+            nations: NationRecords::new(majors, minors),
             military_units,
             civilian_units,
             object_ids,
@@ -1272,66 +1281,86 @@ fn great_power_state(
         _ => return Err(InvalidRecord("city and minister records")),
     };
     let economy = GreatPowerState {
-        diplomacy_eligible: prefix.diplomacy_eligible != 0,
-        foreign_minister_personality,
-        foreign_minister_skill_index: foreign.map_or(0, |minister| minister.skill_index),
+        diplomacy_eligible: DiplomacyEligible(prefix.diplomacy_eligible != 0),
+        ministers: Ministers {
+            foreign_minister_personality,
+            foreign_minister_skill_index: foreign.map_or(0, |minister| minister.skill_index),
+            defense_minister_skill_index: defense.map_or(0, |minister| minister.skill_index),
+        },
         foreign_trade: foreign
             .map(foreign_trade_state)
             .transpose()?
             .unwrap_or_else(ForeignTradeState::inactive),
-        development_grant_by_nation: foreign
-            .map(|minister| NationTable::from_array(minister.development_grant_by_nation))
-            .unwrap_or_default(),
-        defense_minister_skill_index: defense.map_or(0, |minister| minister.skill_index),
-        capacities: NationCapacities::from_array(prefix.capacities),
-        grant_total_cost: prefix.grant_total_cost,
-        unfilled_trade_offer_count: prefix.unfilled_trade_offer_count,
-        diplomacy_policy_by_nation: diplomacy_policies_from_retail_entries(
-            prefix.diplomacy_policy_by_nation,
-        )?,
-        diplomacy_grants_by_nation: diplomacy_grants_from_retail_entries(
-            prefix.diplomacy_grant_by_nation,
-        ),
-        need_current_by_type: prefix.need_current_by_type,
-        need_target_by_type: prefix.need_target_by_type,
-        relation_delta_current: prefix.relation_delta_current,
-        purchased_items_by_resource: prefix.purchased_items_by_resource,
-        item_potentials: prefix.item_potentials,
-        unfilled_trade_turns_by_resource: prefix.unfilled_trade_turns_by_resource,
-        transported_items_by_resource: prefix.transported_items_by_resource,
-        remembered_trade_offers_by_resource: prefix.remembered_trade_offers_by_resource,
-        deal_book: deal_book_state(&prefix.diplomacy_tracked_slots)?,
-        pending_ship: interior.map(pending_ship).transpose()?.flatten(),
-        interior_civilian: Box::new(
-            interior
-                .map(interior_civilian_state)
-                .transpose()?
+        development_grant_by_nation: DevelopmentGrants(
+            foreign
+                .map(|minister| NationTable::from_array(minister.development_grant_by_nation))
                 .unwrap_or_default(),
         ),
-        aid_allocation_by_minor_nation: MinorNationTable::from_array(
-            prefix.aid_allocation_by_minor_nation,
-        ),
-        budget_pool_base: prefix.budget_pool_base,
-        budget_pool_delta: prefix.budget_pool_delta,
-        special_resource_trade_balance: post.special_resource_trade_balance,
-        // scenarioInitFlag is constructed as zero and is not part of the save stream.
-        scenario_initialized: false,
-        turn_finished: post.turn_finished_flag != 0,
-        pending_actions: PendingActionTable::from_array(std::array::from_fn(|action| {
-            pending_action_from_retail(
-                prefix.pending_action_status[action],
-                prefix.pending_action_payload_by_action[action],
-            )
-        })),
-        candidate_nation_flags: NationTable::from_array(post.candidate_nation_flags),
-        colony_boycott_flags: NationTable::from_array(post.colony_boycott_flags),
-        diplomacy_budget_base: post.diplomacy_budget_base,
-        escalation_counter: i16::from(post.escalation_counter),
-        pending_commitment_cost: post.pending_commitment_cost,
-        pressure_counter: i16::from(post.pressure_counter),
-        army_movement_budget: post.army_movement_budget,
-        aid_allocation_total: post.aid_allocation_total,
-        military_expenses: post.military_expenses,
+        capacities: NationCapacities::from_array(prefix.capacities),
+        foreign_policies: ForeignPolicies {
+            diplomacy_policy_by_nation: diplomacy_policies_from_retail_entries(
+                prefix.diplomacy_policy_by_nation,
+            )?,
+            diplomacy_grants_by_nation: diplomacy_grants_from_retail_entries(
+                prefix.diplomacy_grant_by_nation,
+            ),
+            grant_total_cost: prefix.grant_total_cost,
+        },
+        ledger: TradeLedger {
+            item_potentials: prefix.item_potentials,
+            purchased_items_by_resource: prefix.purchased_items_by_resource,
+            transported_items_by_resource: prefix.transported_items_by_resource,
+            remembered_trade_offers_by_resource: prefix.remembered_trade_offers_by_resource,
+            unfilled_trade_turns_by_resource: prefix.unfilled_trade_turns_by_resource,
+            unfilled_trade_offer_count: prefix.unfilled_trade_offer_count,
+            special_resource_trade_balance: post.special_resource_trade_balance,
+        },
+        needs: TransportNeeds {
+            need_current_by_type: prefix.need_current_by_type,
+            need_target_by_type: prefix.need_target_by_type,
+            relation_delta_current: prefix.relation_delta_current,
+        },
+        deal_book: DealBook(deal_book_state(&prefix.diplomacy_tracked_slots)?),
+        pending_ship: PendingShip(interior.map(pending_ship).transpose()?.flatten()),
+        interior_civilian: interior
+            .map(interior_civilian_state)
+            .transpose()?
+            .unwrap_or_default(),
+        aid: AidAllocation {
+            aid_allocation_by_minor_nation: MinorNationTable::from_array(
+                prefix.aid_allocation_by_minor_nation,
+            ),
+            aid_allocation_total: post.aid_allocation_total,
+        },
+        budget: BudgetPool {
+            budget_pool_base: prefix.budget_pool_base,
+            budget_pool_delta: prefix.budget_pool_delta,
+        },
+        progress: CampaignProgress {
+            // scenarioInitFlag is constructed as zero and is not part of the save stream.
+            scenario_initialized: false,
+            turn_finished: post.turn_finished_flag != 0,
+        },
+        pending_actions: PendingActions(PendingActionTable::from_array(std::array::from_fn(
+            |action| {
+                pending_action_from_retail(
+                    prefix.pending_action_status[action],
+                    prefix.pending_action_payload_by_action[action],
+                )
+            },
+        ))),
+        candidate_nation_flags: Rivals(NationTable::from_array(post.candidate_nation_flags)),
+        colony_boycott_flags: ColonyBoycotts(NationTable::from_array(post.colony_boycott_flags)),
+        credit: Credit {
+            diplomacy_budget_base: post.diplomacy_budget_base,
+            escalation_counter: i16::from(post.escalation_counter),
+            pressure_counter: i16::from(post.pressure_counter),
+            pending_commitment_cost: post.pending_commitment_cost,
+        },
+        military_budget: MilitaryBudget {
+            army_movement_budget: post.army_movement_budget,
+            military_expenses: post.military_expenses,
+        },
     };
     Ok((city, economy))
 }
@@ -1524,9 +1553,11 @@ fn country_common(country: &LegacyCountryBase) -> LoadResult<NationCommonState> 
                 .map(|score| TradePolicyScore::new(i32::from(score))),
         ),
     );
-    common.overlay_anchor_tile = optional_tile_id(country.overlay_anchor_tile)?;
-    common.unit_name_ordinal_by_type = country.unit_name_ordinal_by_type;
-    common.unit_name_counter = country.unit_name_counter;
+    common.overlay_anchor_tile = OverlayAnchor(optional_tile_id(country.overlay_anchor_tile)?);
+    common.unit_naming = UnitNaming {
+        unit_name_ordinal_by_type: country.unit_name_ordinal_by_type,
+        unit_name_counter: country.unit_name_counter,
+    };
     Ok(common)
 }
 

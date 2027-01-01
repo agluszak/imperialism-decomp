@@ -3,14 +3,13 @@ use super::{
     MapEdges, MapSelection, StrategicView, animate_civilian_work, animate_strategic_selection,
     armies_changed, bind_map_layers, bind_ocean_view, civilians_changed, on_strategic_map_click,
     project_map_layers, register_map_keys, register_map_modals, sync_strategic_selection,
-    view_or_game_changed,
 };
 use crate::AppState;
 use crate::ui::game_shell::{bind_game_status_display, bind_management_control, bind_map_nav};
 use crate::ui::hover_help::HoverHelpText;
 use crate::ui::input::{ScreenAction, bind_screen_action, screen_accepts_input};
 use crate::ui::linger::spawn_text_notice;
-use crate::ui::session::{TurnResponse, game_or_view_changed};
+use crate::ui::session::TurnResponse;
 use crate::ui::strategic_map::map_interaction::show_next_cycle;
 use crate::ui::widgets::RetailPictureSwap;
 use crate::ui::{RetailUiAssets, generated};
@@ -20,8 +19,9 @@ use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Activate;
 use bevy::window::PrimaryWindow;
 use imperialism_core::{
-    DiplomacyState, FleetMembers, JoinsOrder, ManagementScreen, MapMgr, Nations, NavalAggression,
-    Ocean, TechnologyState, TurnAnswer, TurnState,
+    CountryName, CountryStatus, DiplomacyState, FleetMembers, Fortification, Holdings, JoinsOrder,
+    ManagementScreen, MapMgr, NationEntities, NavalAggression, Ocean, OverlayAnchor,
+    TechnologyState, TownState, TurnAnswer, TurnState,
 };
 use imperialism_formats::PictureId;
 
@@ -56,15 +56,23 @@ impl Plugin for StrategicMapPlugin {
                             .or_eager(any_match_filter::<Added<MapSelection>>),
                     ),
                     sync_toolbars.run_if(
-                        game_or_view_changed::<
-                            (TurnState, MapMgr, TechnologyState, DiplomacyState, Nations),
-                            Or<(
-                                Changed<MapSelection>,
-                                Changed<FleetMembers>,
-                                Changed<JoinsOrder>,
-                                Changed<NavalAggression>,
-                            )>,
-                        >
+                        resource_exists_and_changed::<TurnState>
+                            .or_eager(resource_exists_and_changed::<MapMgr>)
+                            .or_eager(resource_exists_and_changed::<TechnologyState>)
+                            .or_eager(resource_exists_and_changed::<DiplomacyState>)
+                            .or_eager(
+                                any_match_filter::<
+                                    Or<(
+                                        Changed<Holdings>,
+                                        Changed<Fortification>,
+                                        Changed<TownState>,
+                                        Changed<MapSelection>,
+                                        Changed<FleetMembers>,
+                                        Changed<JoinsOrder>,
+                                        Changed<NavalAggression>,
+                                    )>,
+                                >,
+                            )
                             .or_eager(armies_changed())
                             .or_eager(civilians_changed()),
                     ),
@@ -81,7 +89,11 @@ impl Plugin for StrategicMapPlugin {
                         ),
                     )
                         .run_if(
-                            view_or_game_changed::<(TurnState, MapMgr, Ocean, TechnologyState)>
+                            resource_exists_and_changed::<StrategicView>
+                                .or_eager(resource_exists_and_changed::<TurnState>)
+                                .or_eager(resource_exists_and_changed::<MapMgr>)
+                                .or_eager(resource_exists_and_changed::<Ocean>)
+                                .or_eager(resource_exists_and_changed::<TechnologyState>)
                                 .or_eager(armies_changed())
                                 .or_eager(civilians_changed())
                                 .or_eager(any_match_filter::<Changed<super::MapHover>>),
@@ -172,7 +184,10 @@ fn bind_strategic_map(
     mut assets: RetailUiAssets,
     turn: Res<TurnState>,
     ocean: Res<Ocean>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    _statuses: Query<&CountryStatus>,
+    names: Query<&CountryName>,
+    anchors: Query<&OverlayAnchor>,
     unit_rows: UnitRowParts,
 ) {
     let (root, scene) = *scene;
@@ -188,7 +203,15 @@ fn bind_strategic_map(
     bind_screen_action(&mut commands, end, on_end_turn);
     commands.entity(scene.send).insert(Visibility::Hidden);
     bind_map_layers(&mut commands, scene.dlog, scene.tool, ZIndex(3));
-    bind_ocean_view(&mut commands, &assets, scene.doog, &ocean, &nations);
+    bind_ocean_view(
+        &mut commands,
+        &assets,
+        scene.doog,
+        &ocean,
+        &nations,
+        &names,
+        &anchors,
+    );
     for canvas in [scene.dlog, scene.doog] {
         commands
             .entity(canvas)
@@ -331,7 +354,8 @@ mod tests {
                 |turn: Res<TurnState>,
                  provinces: Res<ProvinceEntities>,
                  owners: ProvinceOwners,
-                 nations: Res<Nations>,
+                 nations: Res<NationEntities>,
+                 statuses: Query<&CountryStatus>,
                  units: StandingOrders| {
                     find_next_selectable_army_province(
                         turn.active_nation,
@@ -339,6 +363,7 @@ mod tests {
                         &provinces,
                         &owners,
                         &nations,
+                        &statuses,
                         &units,
                     )
                 }

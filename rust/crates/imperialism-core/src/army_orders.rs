@@ -210,7 +210,8 @@ pub fn find_next_selectable_army_province(
     from: Option<ProvinceId>,
     provinces: &ProvinceEntities,
     owners: &ProvinceOwners,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
     units: &StandingOrders,
 ) -> Option<ProvinceId> {
     let waiting: HashSet<_> = units
@@ -222,7 +223,9 @@ pub fn find_next_selectable_army_province(
         .filter(|&province| from.is_none_or(|start| province >= start))
         .find(|&province| {
             waiting.contains(&provinces[province])
-                && province_permits_army_selection(province, nation, provinces, owners, nations)
+                && province_permits_army_selection(
+                    province, nation, provinces, owners, nations, statuses,
+                )
         })
 }
 
@@ -230,14 +233,16 @@ pub fn find_next_selectable_army_province(
 pub(crate) fn clear_nation_army_action_modes(
     nation: NationId,
     provinces: &ProvinceEntities,
-    nations: &Nations,
+    nations: &NationEntities,
+    holdings: &Query<&Holdings>,
     units: &mut ArmyOrders,
 ) {
-    let Some(owner) = nations.common(nation) else {
+    if !nations.contains(nation) {
         return;
-    };
-    let owned: HashSet<_> = owner
-        .owned_regions()
+    }
+    let owned: HashSet<_> = nations
+        .read(nation, holdings)
+        .0
         .iter()
         .map(|&province| provinces[province])
         .collect();
@@ -264,7 +269,8 @@ pub fn army_map_cursor_state(
     owners: &ProvinceOwners,
     explored: &Query<&ExploredBy>,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
     units: &StandingOrders,
     civilians: &StandingCivilians,
 ) -> ArmyMapCursorState {
@@ -279,10 +285,11 @@ pub fn army_map_cursor_state(
             has_active_selection,
             map,
             nations,
+            statuses,
             civilians,
         ),
         Some(source) => selected_army_cursor(
-            source, tile, map, provinces, owners, explored, diplomacy, nations, units,
+            source, tile, map, provinces, owners, explored, diplomacy, nations, statuses, units,
         ),
     }
 }
@@ -298,7 +305,8 @@ pub(crate) fn apply_army_map_action(
     province_ids: &Query<&ProvinceId>,
     owners: &ProvinceOwners,
     diplomacy: &DiplomacyState,
-    nations: &mut Nations,
+    nations: &NationEntities,
+    military_budgets: &mut Query<&mut MilitaryBudget>,
     units: &mut ArmyOrders,
     landings: &Landings,
     patrols: &SeaPatrols,
@@ -314,6 +322,7 @@ pub(crate) fn apply_army_map_action(
             owners,
             diplomacy,
             nations,
+            military_budgets,
             units,
         );
         return StrategicMapClick::Marched;
@@ -337,7 +346,14 @@ pub(crate) fn apply_army_map_action(
         }
         (ArmyMapCursorState::FriendlyNonAdjacent, Some(source)) => {
             commit_non_adjacent_friendly_move(
-                nation, source, target, map, provinces, nations, units,
+                nation,
+                source,
+                target,
+                map,
+                provinces,
+                nations,
+                military_budgets,
+                units,
             )
         }
         (ArmyMapCursorState::Hostile, Some(source)) => issue_army_hostile_order(
@@ -378,7 +394,8 @@ fn unselected_army_cursor(
     input_flags: i32,
     has_active_selection: bool,
     map: &MapMgr,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
     civilians: &StandingCivilians,
 ) -> ArmyMapCursorState {
     let rec = &map[tile];
@@ -388,13 +405,13 @@ fn unselected_army_cursor(
     if !rec.flags.contains(TileFlags::CITY_MARKER) {
         return ArmyMapCursorState::None;
     }
-    if !event_eligible(nation, nations) {
+    if !event_eligible(nation, nations, statuses) {
         return ArmyMapCursorState::SpyReport;
     }
     let Some(owner) = rec.owner_nation.and_then(TileOwnerTag::nation) else {
         return ArmyMapCursorState::SpyReport;
     };
-    if owner != nation && !status_of(owner, nations).is_colony_of(nation) {
+    if owner != nation && !status_of(owner, nations, statuses).is_colony_of(nation) {
         return ArmyMapCursorState::SpyReport;
     }
     ArmyMapCursorState::SelectProvince
@@ -408,7 +425,8 @@ fn selected_army_cursor(
     owners: &ProvinceOwners,
     explored: &Query<&ExploredBy>,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
     units: &StandingOrders,
 ) -> ArmyMapCursorState {
     let rec = &map[tile];
@@ -424,11 +442,12 @@ fn selected_army_cursor(
         };
     }
 
-    let owners = normalized_province_owner(source, provinces, owners, nations).zip(
-        normalized_province_owner(target, provinces, owners, nations),
+    let owners = normalized_province_owner(source, provinces, owners, nations, statuses).zip(
+        normalized_province_owner(target, provinces, owners, nations, statuses),
     );
-    let friendly =
-        owners.is_some_and(|(from, to)| from == to || status_of(to, nations).is_colony_of(from));
+    let friendly = owners.is_some_and(|(from, to)| {
+        from == to || status_of(to, nations, statuses).is_colony_of(from)
+    });
     if city {
         return if friendly {
             ArmyMapCursorState::SelectProvince
@@ -488,7 +507,8 @@ fn commit_non_adjacent_friendly_move(
     to: ProvinceId,
     map: &mut MapMgr,
     provinces: &ProvinceEntities,
-    nations: &mut Nations,
+    nations: &NationEntities,
+    military_budgets: &mut Query<&mut MilitaryBudget>,
     units: &mut ArmyOrders,
 ) -> ArmyOrderIssue {
     let cost = idle_movable_arms_cost(provinces[from], &units.as_readonly());
@@ -498,13 +518,13 @@ fn commit_non_adjacent_friendly_move(
     let Some(major) = MajorNationId::from_nation(nation) else {
         return ArmyOrderIssue::NoMovableUnits;
     };
-    let budget = nations.majors[&major].economy.army_movement_budget;
+    let budget = nations.read(major, military_budgets).army_movement_budget;
     if cost > budget {
         return ArmyOrderIssue::InsufficientMovementBudget { budget, cost };
     }
     let issued = issue_army_redeploy(from, to, map, provinces, units);
     if issued == ArmyOrderIssue::Issued {
-        nations.majors[&major].economy.army_movement_budget -= cost;
+        nations.write(major, military_budgets).army_movement_budget -= cost;
     }
     issued
 }
@@ -563,7 +583,8 @@ fn march_selected_armies(
     province_ids: &Query<&ProvinceId>,
     owners: &ProvinceOwners,
     diplomacy: &DiplomacyState,
-    nations: &mut Nations,
+    nations: &NationEntities,
+    military_budgets: &mut Query<&mut MilitaryBudget>,
     units: &mut ArmyOrders,
 ) {
     let direction = (i32::from(map[tile].per_tile_visited) - 1).rem_euclid(6);
@@ -590,7 +611,7 @@ fn march_selected_armies(
     if refund != 0
         && let Some(major) = MajorNationId::from_nation(nation)
     {
-        nations.majors[&major].economy.army_movement_budget += refund;
+        nations.write(major, military_budgets).army_movement_budget += refund;
     }
     let neighbors = map.geometry().neighbors(tile);
     for (i, neighbor) in neighbors.iter().copied().enumerate() {
@@ -704,12 +725,13 @@ fn province_permits_army_selection(
     nation: NationId,
     provinces: &ProvinceEntities,
     owners: &ProvinceOwners,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
 ) -> bool {
     let Some(owner) = provinces.read(province, owners).0 else {
         return false;
     };
-    owner == nation || status_of(owner, nations).is_colony_of(nation)
+    owner == nation || status_of(owner, nations, statuses).is_colony_of(nation)
 }
 
 fn province_has_linked_sea_access(
@@ -787,9 +809,7 @@ mod tests {
     use super::*;
     use crate::MilitaryOrderRecord;
     use crate::strategic_map::resolve_strategic_click;
-    use crate::test_support::entity;
-    use crate::test_support::game_state;
-    use crate::test_support::unit_records;
+    use crate::test_support::{entity, game_state, unit_records};
     use MilitaryOrderCode::{Done, Idle, Latr, Redeploy, Sleep};
 
     fn place_unit(
@@ -868,10 +888,11 @@ mod tests {
         world.access(
             |provinces: Res<ProvinceEntities>,
              owners: ProvinceOwners,
-             nations: Res<Nations>,
+             nations: Res<NationEntities>,
+             statuses: Query<&CountryStatus>,
              units: StandingOrders| {
                 find_next_selectable_army_province(
-                    nation, from, &provinces, &owners, &nations, &units,
+                    nation, from, &provinces, &owners, &nations, &statuses, &units,
                 )
             },
         )
@@ -890,7 +911,8 @@ mod tests {
              owners: ProvinceOwners,
              explored: Query<&ExploredBy>,
              diplomacy: Res<DiplomacyState>,
-             nations: Res<Nations>,
+             nations: Res<NationEntities>,
+             statuses: Query<&CountryStatus>,
              units: StandingOrders,
              civilians: StandingCivilians| {
                 army_map_cursor_state(
@@ -905,6 +927,7 @@ mod tests {
                     &explored,
                     &diplomacy,
                     &nations,
+                    &statuses,
                     &units,
                     &civilians,
                 )

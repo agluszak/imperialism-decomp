@@ -251,7 +251,8 @@ fn show_engineer_order(
     forts: Query<&Fortification>,
     ocean: Res<Ocean>,
     technology: Res<TechnologyState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    homes: Query<&HomeTile>,
     (places, standing, work): (Query<&CivilianLocation>, StandingCivilians, CurrentWork),
     zones: Query<&SeaZone, With<TaskForceId>>,
     mut commands: Commands,
@@ -268,6 +269,7 @@ fn show_engineer_order(
                 &map_state,
                 &ocean,
                 &nations,
+                &homes,
                 &places,
                 &zones,
             );
@@ -306,7 +308,9 @@ fn bind_engineer_dialog(
     development: Query<&Development>,
     technology: Res<TechnologyState>,
     diplomacy: Res<DiplomacyState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    homes: Query<&HomeTile>,
+    (towns, town_tiles, town_states): (Query<&Towns>, Query<&TownTile>, Query<&TownState>),
     (places, standing, work): (Query<&CivilianLocation>, StandingCivilians, CurrentWork),
     patrols: SeaPatrols,
 ) {
@@ -333,6 +337,10 @@ fn bind_engineer_dialog(
         &technology,
         &diplomacy,
         &nations,
+        &homes,
+        &towns,
+        &town_tiles,
+        &town_states,
         &standing,
         &work,
         &patrols,
@@ -581,7 +589,8 @@ fn show_purchase(
     turn: Res<TurnState>,
     map_state: Res<MapMgr>,
     ocean: Res<Ocean>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    homes: Query<&HomeTile>,
     civilians: Query<&CivilianLocation>,
     zones: Query<&SeaZone, With<TaskForceId>>,
     mut commands: Commands,
@@ -595,6 +604,7 @@ fn show_purchase(
         &map_state,
         &ocean,
         &nations,
+        &homes,
         &civilians,
         &zones,
     );
@@ -609,7 +619,9 @@ fn bind_purchase_dialog(
     provinces: Res<ProvinceEntities>,
     names: Query<&ProvinceName>,
     market: Res<TradeMarketState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    treasuries: Query<&Treasury>,
+    credits: Query<&Credit>,
     owners: Query<&Owner>,
 ) {
     let linger = bind_linger_dialog(&mut commands, root, scenes.of(root));
@@ -617,7 +629,15 @@ fn bind_purchase_dialog(
     let city = city_name(tile, &map, &provinces, &names);
     let cost = format_currency(developer_tile_purchase_cost(tile, &map, &market));
     let affordable = owners.get(unit).is_ok_and(|owner| {
-        can_afford_developer_tile_purchase(tile, &map, &market, &nations, owner.0)
+        can_afford_developer_tile_purchase(
+            tile,
+            &map,
+            &market,
+            &nations,
+            &treasuries,
+            &credits,
+            owner.0,
+        )
     });
     let body = assets.fill_brackets(
         &assets.get_string(0x274d, if affordable { 1 } else { 2 }),
@@ -686,7 +706,11 @@ fn escape_declines_an_affordable_developer_purchase() -> anyhow::Result<()> {
              forts: Query<&Fortification>,
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
-             nations: Res<Nations>,
+             nations: Res<NationEntities>,
+             statuses: Query<&CountryStatus>,
+             towns: Query<&Towns>,
+             town_tiles: Query<&TownTile>,
+             town_states: Query<&TownState>,
              (civilians, work): (StandingCivilians, CurrentWork)| {
                 civilian_tile_action(
                     engineer,
@@ -697,6 +721,10 @@ fn escape_declines_an_affordable_developer_purchase() -> anyhow::Result<()> {
                     &technology,
                     &diplomacy,
                     &nations,
+                    &statuses,
+                    &towns,
+                    &town_tiles,
+                    &town_states,
                     &civilians,
                     &work,
                 )
@@ -704,12 +732,8 @@ fn escape_declines_an_affordable_developer_purchase() -> anyhow::Result<()> {
         ),
         CivilianTileAction::PurchaseLand
     );
-    assert!(can_afford_developer_tile_purchase(
-        target,
-        &game.map,
-        &game.market,
-        &game.nations,
-        nation
+    assert!(test_support::can_afford_developer_tile_purchase(
+        target, nation, world
     ));
 
     let mut app = test_support::retail_app(AppState::StrategicMap)?;
@@ -761,12 +785,13 @@ fn bind_army_report(
     provinces: Res<ProvinceEntities>,
     owners: ProvinceOwners,
     names: Query<&ProvinceName>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    statuses: Query<&CountryStatus>,
     units: Query<(&MilitaryUnitKind, &StationedIn)>,
 ) {
     let scene = scenes.of(root);
     let report = army_report_model(
-        province, &turn, &provinces, &owners, &names, &nations, &units,
+        province, &turn, &provinces, &owners, &names, &nations, &statuses, &units,
     );
     let composition = army_composition_text(&assets, &report.composition);
     let order_template = assets.get_string(0x2744, if report.owned_by_viewer { 0xa } else { 0xe });

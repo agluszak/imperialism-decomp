@@ -63,42 +63,25 @@ pub(super) const RAW_TRADE: [TradeCommodity; 7] = [
 ///
 /// Store the resume position once. Only readers of the current letter
 /// need the source and policy from the pending proposal.
-pub fn do_diplomacy(
-    turn: &mut TurnState,
-    map: &mut MapMgr,
-    provinces: &ProvinceEntities,
-    owners: &ProvinceOwners,
-    forts: &Query<&Fortification>,
-    ocean: &Ocean,
-    rng: &mut RngState,
-    market: &TradeMarketState,
-    technology: &TechnologyState,
-    diplomacy: &mut DiplomacyState,
-    nations: &mut Nations,
-    units: &mut Armies,
-    civilians: &mut CivilianPlaces,
-    commands: &mut Commands,
-    navy: &FightingShips,
-    landings: &Landings,
-    pending: &mut PendingWorkState,
-    continuation: &mut TurnContinuation,
-) {
-    apply_diplomacy_inter_nation_states(
-        turn, map, provinces, owners, ocean, rng, market, technology, diplomacy, nations, units,
-        civilians, commands, navy, pending,
-    );
+pub fn do_diplomacy(world: &mut World) {
+    apply_diplomacy_inter_nation_states(world);
     // The standalone diplomacy map opens once, before the first reply.
-    if MajorNationId::all().any(|nation| {
-        nations.major_is_present(nation)
-            && nations.majors[&nation].economy.diplomacy_eligible
-            && !pending.nations[nation].proposals.is_empty()
-    }) {
-        request_diplomacy_music(turn, rng);
-    }
-    *continuation = reply_to_diplomacy_offers_from(
-        0, 0, turn, map, provinces, owners, forts, ocean, rng, technology, diplomacy, nations,
-        units, civilians, commands, navy, landings, pending,
+    world.access(
+        |mut turn: ResMut<TurnState>,
+         mut rng: ResMut<RngState>,
+         pending: Res<PendingWorkState>,
+         nations: Res<NationEntities>,
+         eligible: Query<&DiplomacyEligible>| {
+            if MajorNationId::all().any(|nation| {
+                nations.contains(nation)
+                    && nations.read(nation, &eligible).0
+                    && !pending.nations[nation].proposals.is_empty()
+            }) {
+                request_diplomacy_music(&mut turn, &mut rng);
+            }
+        },
     );
+    *world.resource_mut::<TurnContinuation>() = reply_to_diplomacy_offers_from(0, 0, world);
 }
 
 /// The same continuation drives both the visible letter and its reply.
@@ -122,208 +105,130 @@ pub fn diplomacy_phase_result(
     }
 }
 
-pub(crate) fn resolve_diplomacy_prompt(
-    accept: bool,
-    turn: &mut TurnState,
-    map: &mut MapMgr,
-    provinces: &ProvinceEntities,
-    owners: &ProvinceOwners,
-    forts: &Query<&Fortification>,
-    ocean: &Ocean,
-    rng: &mut RngState,
-    technology: &TechnologyState,
-    diplomacy: &mut DiplomacyState,
-    nations: &mut Nations,
-    units: &mut Armies,
-    civilians: &mut CivilianPlaces,
-    commands: &mut Commands,
-    navy: &FightingShips,
-    landings: &Landings,
-    pending: &mut PendingWorkState,
-    continuation: &mut TurnContinuation,
-) {
-    *continuation = match *continuation {
+pub(crate) fn resolve_diplomacy_prompt(accept: bool, world: &mut World) {
+    *world.resource_mut::<TurnContinuation>() = match *world.resource::<TurnContinuation>() {
         TurnContinuation::DiplomacyOffer { nation, index } => {
-            let proposal = pending.nations[nation].proposals[index];
-            apply_offer_decision(
-                nation, proposal, accept, turn, map, ocean, rng, diplomacy, nations, units,
-                civilians, commands, pending,
-            );
-            reply_to_diplomacy_offers_from(
-                nation.get(),
-                index + 1,
-                turn,
-                map,
-                provinces,
-                owners,
-                forts,
-                ocean,
-                rng,
-                technology,
-                diplomacy,
-                nations,
-                units,
-                civilians,
-                commands,
-                navy,
-                landings,
-                pending,
-            )
+            let proposal = world.resource::<PendingWorkState>().nations[nation].proposals[index];
+            apply_offer_decision(nation, proposal, accept, world);
+            reply_to_diplomacy_offers_from(nation.get(), index + 1, world)
         }
         TurnContinuation::DiplomacyWarJoin(prompt) => {
-            apply_war_join_decision(
-                prompt, accept, turn, map, ocean, rng, diplomacy, nations, units, civilians,
-                commands, pending,
-            );
-            continue_war_reactions(
-                prompt.source,
-                prompt.target,
-                prompt.cursor,
-                turn,
-                map,
-                provinces,
-                owners,
-                ocean,
-                rng,
-                technology,
-                diplomacy,
-                nations,
-                units,
-                civilians,
-                commands,
-                navy,
-                pending,
-            )
+            apply_war_join_decision(prompt, accept, world);
+            continue_war_reactions(prompt.source, prompt.target, prompt.cursor, world)
         }
         ref other => panic!("diplomacy reply requires a pending letter, got {other:?}"),
     };
 }
 
-fn apply_diplomacy_inter_nation_states(
-    turn: &TurnState,
-    map: &mut MapMgr,
-    provinces: &ProvinceEntities,
-    owners: &ProvinceOwners,
-    ocean: &Ocean,
-    rng: &mut RngState,
-    market: &TradeMarketState,
-    technology: &TechnologyState,
-    diplomacy: &mut DiplomacyState,
-    nations: &mut Nations,
-    units: &mut Armies,
-    civilians: &mut CivilianPlaces,
-    commands: &mut Commands,
-    navy: &FightingShips,
-    pending: &mut PendingWorkState,
-) {
+fn apply_diplomacy_inter_nation_states(world: &mut World) {
     for nation in MajorNationId::all().rev() {
-        if !nation_is_present(nation.nation(), nations) {
+        if world
+            .access(|nations: Res<NationEntities>| !nation_is_present(nation.nation(), &nations))
+        {
             continue;
         }
-        if is_auto(nation, nations) {
-            set_ai_diplomacy_policies(
-                nation, turn, map, provinces, owners, ocean, rng, market, technology, diplomacy,
-                nations, units, civilians, commands, navy, pending,
-            );
+        if world.access(
+            |nations: Res<NationEntities>, autos: Query<&AutoGreatPowerState>| {
+                is_auto(nation, &nations, &autos)
+            },
+        ) {
+            set_ai_diplomacy_policies(nation, world);
         }
     }
 
     for source in majors() {
-        if !nation_is_present(source.nation(), nations) {
+        if world
+            .access(|nations: Res<NationEntities>| !nation_is_present(source.nation(), &nations))
+        {
             continue;
         }
         for target in NationId::all() {
-            if !nation_is_present(target, nations) {
+            if world.access(|nations: Res<NationEntities>| !nation_is_present(target, &nations)) {
                 continue;
             }
-            let grant = nations.majors[&source].economy.diplomacy_grants_by_nation[target];
+            let grant = world.access(
+                |nations: Res<NationEntities>, foreign_policies: Query<&ForeignPolicies>| {
+                    nations
+                        .read(source, &foreign_policies)
+                        .diplomacy_grants_by_nation[target]
+                },
+            );
             if let Some(grant) = grant {
                 if let Some(major) = MajorNationId::from_nation(target) {
-                    add_diplomacy_notice(
-                        major,
-                        source.nation(),
-                        grant_notice_code(grant),
-                        turn,
-                        map,
-                        ocean,
-                        rng,
-                        diplomacy,
-                        nations,
-                        units,
-                        civilians,
-                        commands,
-                        pending,
-                    );
+                    add_diplomacy_notice(major, source.nation(), grant_notice_code(grant), world);
                 }
-                give_grant_to(source, target, diplomacy, nations);
+                world.access(
+                    |mut diplomacy: ResMut<DiplomacyState>,
+                     nations: Res<NationEntities>,
+                     statuses: Query<&CountryStatus>,
+                     mut treasuries: Query<&mut Treasury>,
+                     mut foreign_policies: Query<&mut ForeignPolicies>| {
+                        give_grant_to(
+                            source,
+                            target,
+                            &mut diplomacy,
+                            &nations,
+                            &statuses,
+                            &mut treasuries,
+                            &mut foreign_policies,
+                        );
+                    },
+                );
             }
-            let Some(policy) = nations.majors[&source].economy.diplomacy_policy_by_nation[target]
-            else {
+            let Some(policy) = world.access(
+                |nations: Res<NationEntities>, foreign_policies: Query<&ForeignPolicies>| {
+                    nations
+                        .read(source, &foreign_policies)
+                        .diplomacy_policy_by_nation[target]
+                },
+            ) else {
                 continue;
             };
             match policy {
                 DiplomacyPolicy::BuildConsulate => {
-                    set_mission_level(
-                        source.nation(),
-                        target,
-                        DiplomaticMissionLevel::TradeConsulate,
-                        diplomacy,
-                    );
-                    add_treaty_event(
-                        InterNationNewsKind::TradeConsulateEstablished,
-                        source.nation(),
-                        target,
-                        pending,
+                    world.access(
+                        |mut diplomacy: ResMut<DiplomacyState>,
+                         mut pending: ResMut<PendingWorkState>| {
+                            set_mission_level(
+                                source.nation(),
+                                target,
+                                DiplomaticMissionLevel::TradeConsulate,
+                                &mut diplomacy,
+                            );
+                            add_treaty_event(
+                                InterNationNewsKind::TradeConsulateEstablished,
+                                source.nation(),
+                                target,
+                                &mut pending,
+                            );
+                        },
                     );
                 }
                 DiplomacyPolicy::BuildEmbassy => {
-                    set_mission_level(
-                        source.nation(),
-                        target,
-                        DiplomaticMissionLevel::Embassy,
-                        diplomacy,
-                    );
-                    add_treaty_event(
-                        InterNationNewsKind::EmbassyEstablished,
-                        source.nation(),
-                        target,
-                        pending,
+                    world.access(
+                        |mut diplomacy: ResMut<DiplomacyState>,
+                         mut pending: ResMut<PendingWorkState>| {
+                            set_mission_level(
+                                source.nation(),
+                                target,
+                                DiplomaticMissionLevel::Embassy,
+                                &mut diplomacy,
+                            );
+                            add_treaty_event(
+                                InterNationNewsKind::EmbassyEstablished,
+                                source.nation(),
+                                target,
+                                &mut pending,
+                            );
+                        },
                     );
                 }
                 DiplomacyPolicy::DeclareWar => {
-                    if !at_war(source.nation(), target, diplomacy) {
-                        queue_war(
-                            source.nation(),
-                            target,
-                            None,
-                            turn,
-                            map,
-                            ocean,
-                            rng,
-                            diplomacy,
-                            nations,
-                            units,
-                            civilians,
-                            commands,
-                            pending,
-                        );
+                    if !at_war(source.nation(), target, world.resource()) {
+                        queue_war(source.nation(), target, None, world);
                     }
                 }
-                _ => add_diplomacy_offer(
-                    target,
-                    source.nation(),
-                    policy,
-                    turn,
-                    map,
-                    ocean,
-                    rng,
-                    diplomacy,
-                    nations,
-                    units,
-                    civilians,
-                    commands,
-                    pending,
-                ),
+                _ => add_diplomacy_offer(target, source.nation(), policy, world),
             }
         }
     }
@@ -347,9 +252,10 @@ pub(super) fn minor_would_accept_join_empire(
     minor: NationId,
     source: NationId,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
 ) -> bool {
-    if !is_independent(minor, nations) {
+    if !is_independent(minor, nations, statuses) {
         return false;
     }
     let standing = diplomacy.standings[minor][source];
@@ -364,11 +270,15 @@ pub(super) fn minor_would_accept_join_empire(
     })
 }
 
-pub(super) fn manufactured_offers_exhausted(nation: MajorNationId, nations: &Nations) -> bool {
+pub(super) fn manufactured_offers_exhausted(
+    nation: MajorNationId,
+    nations: &NationEntities,
+    ledgers: &Query<&TradeLedger>,
+) -> bool {
     !MANUFACTURED.into_iter().any(|resource| {
-        let potential = nations.majors[&nation].economy.item_potentials[resource];
+        let potential = nations.read(nation, ledgers).item_potentials[resource];
         potential > 0
-            && nations.majors[&nation].economy.purchased_items_by_resource[resource] + potential > 0
+            && nations.read(nation, ledgers).purchased_items_by_resource[resource] + potential > 0
     })
 }
 
@@ -386,9 +296,10 @@ pub(super) fn owns_former_province_of(
     owner: MajorNationId,
     former: NationId,
     map: &MapMgr,
-    nations: &Nations,
+    nations: &NationEntities,
+    holdings: &Query<&Holdings>,
 ) -> bool {
-    let regions = nations.majors[&owner].common.owned_regions();
+    let regions = &nations.read(owner, holdings).0;
     regions
         .iter()
         .take(regions.len().saturating_sub(1))
@@ -399,9 +310,10 @@ pub(super) fn recovered_province_count(
     owner: MajorNationId,
     former: NationId,
     map: &MapMgr,
-    nations: &Nations,
+    nations: &NationEntities,
+    holdings: &Query<&Holdings>,
 ) -> i32 {
-    let regions = nations.majors[&owner].common.owned_regions();
+    let regions = &nations.read(owner, holdings).0;
     regions
         .iter()
         .take(regions.len().saturating_sub(1))
@@ -414,13 +326,14 @@ pub(super) fn ranked_independents(
     majors_only: bool,
     rng: &mut RngState,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
 ) -> Vec<NationId> {
     let mut ranked = Vec::new();
     let mut consider = |nation: NationId| {
         if nation == source
             || !nation_is_present(nation, nations)
-            || !is_independent(nation, nations)
+            || !is_independent(nation, nations, statuses)
         {
             return;
         }
@@ -443,9 +356,10 @@ pub(super) fn favorite_with_embassy(
     minor: NationId,
     rng: &mut RngState,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
 ) -> Option<MajorNationId> {
-    ranked_independents(minor, true, rng, diplomacy, nations)
+    ranked_independents(minor, true, rng, diplomacy, nations, statuses)
         .into_iter()
         .rev()
         .find(|&nation| diplomacy.mission_levels[minor][nation] == DiplomaticMissionLevel::Embassy)
@@ -456,13 +370,18 @@ pub(super) fn has_active_candidates(
     nation: MajorNationId,
     turn: &TurnState,
     diplomacy: &mut DiplomacyState,
-    nations: &mut Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
+    holdings: &Query<&Holdings>,
+    trade_policies: &mut Query<&mut TradePolicies>,
+    rivals: &mut Query<&mut Rivals>,
+    consortiums: &Query<&Consortium>,
     pending: &mut PendingWorkState,
 ) -> bool {
     let mut any = false;
     for candidate in majors() {
-        let present = nations.major_is_present(candidate);
-        let flag = &mut nations.majors[&nation].economy.candidate_nation_flags[candidate.nation()];
+        let present = nations.contains(candidate);
+        let flag = &mut nations.write(nation, rivals).into_inner().0[candidate.nation()];
         if !present {
             *flag = 0;
         } else if *flag != 0 {
@@ -470,14 +389,14 @@ pub(super) fn has_active_candidates(
         }
     }
     for minor in MinorNationId::all().map(MinorNationId::nation) {
-        if nations.majors[&nation].economy.candidate_nation_flags[minor] == 0 {
+        if nations.read(nation, rivals).0[minor] == 0 {
             continue;
         }
         let empty = nations
-            .common(minor)
-            .is_none_or(|common| common.owned_regions().is_empty());
+            .get(minor, holdings)
+            .is_none_or(|common| common.0.is_empty());
         if empty {
-            nations.majors[&nation].economy.candidate_nation_flags[minor] = 0;
+            nations.write(nation, rivals).0[minor] = 0;
             if at_war(nation.nation(), minor, diplomacy) {
                 set_nation_pair_relationship(
                     nation.nation(),
@@ -487,6 +406,10 @@ pub(super) fn has_active_candidates(
                     turn,
                     diplomacy,
                     nations,
+                    statuses,
+                    trade_policies,
+                    rivals,
+                    consortiums,
                     pending,
                 );
             }
@@ -501,9 +424,12 @@ pub(crate) fn set_colony_boycott(
     nation: MajorNationId,
     target: NationId,
     enabled: bool,
-    nations: &mut Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
+    trade_policies: &mut Query<&mut TradePolicies>,
+    boycotts: &mut Query<&mut ColonyBoycotts>,
 ) {
-    nations.majors[&nation].economy.colony_boycott_flags[target] = u8::from(enabled);
+    nations.write(nation, boycotts).0[target] = u8::from(enabled);
     let policy = if enabled {
         TradePolicyScore::new(0x64 + 0xc8)
     } else {
@@ -511,10 +437,10 @@ pub(crate) fn set_colony_boycott(
     };
     for minor in MinorNationId::all().map(MinorNationId::nation) {
         if nations
-            .common(minor)
-            .is_some_and(|common| common.status() == CountryStatus::ColonyOf(nation.nation()))
+            .get(minor, statuses)
+            .is_some_and(|common| *common == CountryStatus::ColonyOf(nation.nation()))
         {
-            set_one_trade(minor, target, policy, nations);
+            set_one_trade(minor, target, policy, nations, trade_policies);
         }
     }
 }
@@ -523,51 +449,64 @@ pub(crate) fn at_war(source: NationId, target: NationId, diplomacy: &DiplomacySt
     diplomacy.relationships[source][target] == DiplomaticRelationship::War
 }
 
-pub(crate) fn is_auto(nation: MajorNationId, nations: &Nations) -> bool {
-    nations.major_is_present(nation) && nations.majors[&nation].is_auto()
+pub(crate) fn is_auto(
+    nation: MajorNationId,
+    nations: &NationEntities,
+    autos: &Query<&AutoGreatPowerState>,
+) -> bool {
+    nations.contains(nation) && nations.get(nation, autos).is_some()
 }
 
-pub(super) fn is_independent(nation: NationId, nations: &Nations) -> bool {
+pub(super) fn is_independent(
+    nation: NationId,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
+) -> bool {
     nations
-        .common(nation)
-        .is_some_and(|common| common.status() == CountryStatus::Independent)
+        .get(nation, statuses)
+        .is_some_and(|common| *common == CountryStatus::Independent)
 }
 
-pub(crate) fn status_of(nation: NationId, nations: &Nations) -> CountryStatus {
+pub(crate) fn status_of(
+    nation: NationId,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
+) -> CountryStatus {
     nations
-        .common(nation)
-        .map(|common| common.status())
+        .get(nation, statuses)
+        .copied()
         .unwrap_or(CountryStatus::Independent)
 }
 
-pub(crate) fn owner_slot(nation: NationId, nations: &Nations) -> NationId {
-    match status_of(nation, nations) {
+pub(crate) fn owner_slot(
+    nation: NationId,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
+) -> NationId {
+    match status_of(nation, nations, statuses) {
         CountryStatus::ColonyOf(master) | CountryStatus::ProtectorateOf(master) => master,
         CountryStatus::Independent => nation,
     }
 }
 
-pub(crate) fn event_eligible(nation: NationId, nations: &Nations) -> bool {
-    nation_is_eligible_for_optional_phase(nation, nations)
+pub(crate) fn event_eligible(
+    nation: NationId,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
+) -> bool {
+    nation_is_eligible_for_optional_phase(nation, nations, statuses)
 }
 
-pub(crate) fn select_priority_nations_for_minor_relations(
-    turn: &TurnState,
-    map: &mut MapMgr,
-    ocean: &Ocean,
-    rng: &mut RngState,
-    diplomacy: &mut DiplomacyState,
-    nations: &mut Nations,
-    units: &mut Armies,
-    civilians: &mut CivilianPlaces,
-    commands: &mut Commands,
-    pending: &mut PendingWorkState,
-) {
-    for nation in MajorNationId::all() {
-        if nations.major_is_present(nation) {
-            pending.nations[nation].proposals.clear();
-        }
-    }
+pub(crate) fn select_priority_nations_for_minor_relations(world: &mut World) {
+    world.access(
+        |mut pending: ResMut<PendingWorkState>, nations: Res<NationEntities>| {
+            for nation in MajorNationId::all() {
+                if nations.contains(nation) {
+                    pending.nations[nation].proposals.clear();
+                }
+            }
+        },
+    );
 
     let mut offer_tied = true;
     let mut relation_tied = true;
@@ -580,143 +519,138 @@ pub(crate) fn select_priority_nations_for_minor_relations(
         let mut offer_seed = 0_u32;
         let mut relation_seed = 0_u32;
 
-        for major in MajorNationId::all() {
-            let major_nation = major.nation();
-            if !event_eligible(major_nation, nations) {
-                continue;
-            }
-            let mission = diplomacy.mission_levels[major_nation][minor_nation];
-            let standing = diplomacy.standings[minor_nation][major_nation];
-            let colony_of_major =
-                status_of(minor_nation, nations) == CountryStatus::ColonyOf(major_nation);
+        world.access(
+            |turn: Res<TurnState>,
+             diplomacy: Res<DiplomacyState>,
+             nations: Res<NationEntities>,
+             statuses: Query<&CountryStatus>| {
+                for major in MajorNationId::all() {
+                    let major_nation = major.nation();
+                    if !event_eligible(major_nation, &nations, &statuses) {
+                        continue;
+                    }
+                    let mission = diplomacy.mission_levels[major_nation][minor_nation];
+                    let standing = diplomacy.standings[minor_nation][major_nation];
+                    let colony_of_major = status_of(minor_nation, &nations, &statuses)
+                        == CountryStatus::ColonyOf(major_nation);
 
-            if mission != DiplomaticMissionLevel::None {
-                if best_offer_score < standing {
-                    offer_tied = false;
-                    best_offer_nation = Some(major);
-                    best_offer_score = standing;
-                } else if standing == best_offer_score {
-                    offer_tied = true;
-                    if colony_of_major {
-                        best_offer_nation = Some(major);
-                        best_offer_score = standing;
-                    } else {
-                        let seed = (i32::from(standing)
-                            + 0x31
-                            + turn.economic_turn
-                            + i32::from(major.get())) as u32;
-                        let seed = if seed == 0 { offer_seed } else { seed };
-                        offer_seed = seed.wrapping_mul(0x015a_4e35).wrapping_add(1);
-                        if offer_seed >> 12 & 1 != 0 {
+                    if mission != DiplomaticMissionLevel::None {
+                        if best_offer_score < standing {
+                            offer_tied = false;
                             best_offer_nation = Some(major);
                             best_offer_score = standing;
+                        } else if standing == best_offer_score {
+                            offer_tied = true;
+                            if colony_of_major {
+                                best_offer_nation = Some(major);
+                                best_offer_score = standing;
+                            } else {
+                                let seed = (i32::from(standing)
+                                    + 0x31
+                                    + turn.economic_turn
+                                    + i32::from(major.get()))
+                                    as u32;
+                                let seed = if seed == 0 { offer_seed } else { seed };
+                                offer_seed = seed.wrapping_mul(0x015a_4e35).wrapping_add(1);
+                                if offer_seed >> 12 & 1 != 0 {
+                                    best_offer_nation = Some(major);
+                                    best_offer_score = standing;
+                                }
+                            }
+                        }
+                    }
+
+                    let score = if mission == DiplomaticMissionLevel::None {
+                        0
+                    } else {
+                        (200 - i32::from(mission.retail())) * i32::from(standing)
+                    };
+                    if best_relation_score < score {
+                        relation_tied = false;
+                        best_relation_nation = Some(major);
+                        best_relation_score = score;
+                    } else if score == best_relation_score {
+                        relation_tied = true;
+                        if colony_of_major {
+                            best_relation_nation = Some(major);
+                            best_relation_score = score;
+                        } else {
+                            let seed = (i32::from(standing)
+                                + 0x31
+                                + turn.economic_turn
+                                + i32::from(major.get()))
+                                as u32;
+                            let seed = if seed == 0 { relation_seed } else { seed };
+                            relation_seed = seed.wrapping_mul(0x015a_4e35).wrapping_add(1);
+                            if relation_seed >> 12 & 1 != 0 {
+                                // Retail writes the offer winner in this tie branch.
+                                best_offer_nation = Some(major);
+                                best_relation_score = score;
+                            }
                         }
                     }
                 }
-            }
-
-            let score = if mission == DiplomaticMissionLevel::None {
-                0
-            } else {
-                (200 - i32::from(mission.retail())) * i32::from(standing)
-            };
-            if best_relation_score < score {
-                relation_tied = false;
-                best_relation_nation = Some(major);
-                best_relation_score = score;
-            } else if score == best_relation_score {
-                relation_tied = true;
-                if colony_of_major {
-                    best_relation_nation = Some(major);
-                    best_relation_score = score;
-                } else {
-                    let seed =
-                        (i32::from(standing) + 0x31 + turn.economic_turn + i32::from(major.get()))
-                            as u32;
-                    let seed = if seed == 0 { relation_seed } else { seed };
-                    relation_seed = seed.wrapping_mul(0x015a_4e35).wrapping_add(1);
-                    if relation_seed >> 12 & 1 != 0 {
-                        // Retail writes the offer winner in this tie branch.
-                        best_offer_nation = Some(major);
-                        best_relation_score = score;
-                    }
-                }
-            }
-        }
+            },
+        );
 
         if let Some(best) = best_offer_nation {
-            let prior = diplomacy.special_relation_sources[minor];
-            if !offer_tied
-                && prior != Some(best)
-                && prior.is_some_and(|prior| {
-                    diplomacy.mission_levels[prior.nation()][minor_nation]
-                        != DiplomaticMissionLevel::None
-                        && event_eligible(prior.nation(), nations)
-                })
-            {
-                add_diplomacy_notice(
-                    prior.unwrap(),
-                    minor_nation,
-                    0x13a,
-                    turn,
-                    map,
-                    ocean,
-                    rng,
-                    diplomacy,
-                    nations,
-                    units,
-                    civilians,
-                    commands,
-                    pending,
-                );
+            let prior = world.resource::<DiplomacyState>().special_relation_sources[minor];
+            if world.access(
+                |diplomacy: Res<DiplomacyState>,
+                 nations: Res<NationEntities>,
+                 statuses: Query<&CountryStatus>| {
+                    !offer_tied
+                        && prior != Some(best)
+                        && prior.is_some_and(|prior| {
+                            diplomacy.mission_levels[prior.nation()][minor_nation]
+                                != DiplomaticMissionLevel::None
+                                && event_eligible(prior.nation(), &nations, &statuses)
+                        })
+                },
+            ) {
+                add_diplomacy_notice(prior.unwrap(), minor_nation, 0x13a, world);
             }
-            diplomacy.special_relation_sources[minor] = Some(best);
+            world.access(|mut diplomacy: ResMut<DiplomacyState>| {
+                diplomacy.special_relation_sources[minor] = Some(best);
+            });
         }
         if let Some(best) = best_relation_nation {
-            let prior = diplomacy.special_relation_targets[minor];
-            if !relation_tied
-                && prior != Some(best)
-                && prior.is_some_and(|prior| {
-                    diplomacy.mission_levels[prior.nation()][minor_nation]
-                        != DiplomaticMissionLevel::None
-                        && event_eligible(prior.nation(), nations)
-                })
-            {
-                add_diplomacy_notice(
-                    prior.unwrap(),
-                    minor_nation,
-                    0x13b,
-                    turn,
-                    map,
-                    ocean,
-                    rng,
-                    diplomacy,
-                    nations,
-                    units,
-                    civilians,
-                    commands,
-                    pending,
-                );
+            let prior = world.resource::<DiplomacyState>().special_relation_targets[minor];
+            if world.access(
+                |diplomacy: Res<DiplomacyState>,
+                 nations: Res<NationEntities>,
+                 statuses: Query<&CountryStatus>| {
+                    !relation_tied
+                        && prior != Some(best)
+                        && prior.is_some_and(|prior| {
+                            diplomacy.mission_levels[prior.nation()][minor_nation]
+                                != DiplomaticMissionLevel::None
+                                && event_eligible(prior.nation(), &nations, &statuses)
+                        })
+                },
+            ) {
+                add_diplomacy_notice(prior.unwrap(), minor_nation, 0x13b, world);
             }
-            diplomacy.special_relation_targets[minor] = Some(best);
+            world.access(|mut diplomacy: ResMut<DiplomacyState>| {
+                diplomacy.special_relation_targets[minor] = Some(best);
+            });
         }
     }
 }
 
-pub(super) fn in_consortium_with(minor: NationId, source: NationId, nations: &Nations) -> bool {
+pub(super) fn in_consortium_with(
+    minor: NationId,
+    source: NationId,
+    nations: &NationEntities,
+    consortiums: &Query<&Consortium>,
+) -> bool {
     nations
-        .minors
-        .get(&MinorNationId::new(minor.get()))
-        .is_some_and(|nation| {
-            nation
-                .consortium_members
-                .iter()
-                .any(|member| member.nation() == source)
-        })
+        .get(MinorNationId::new(minor.get()), consortiums)
+        .is_some_and(|nation| nation.0.iter().any(|member| member.nation() == source))
 }
 
-pub(super) fn nation_is_present(nation: NationId, nations: &Nations) -> bool {
-    nations.common(nation).is_some()
+pub(super) fn nation_is_present(nation: NationId, nations: &NationEntities) -> bool {
+    nations.contains(nation)
 }
 
 pub(super) fn insert_sorted_proposal(

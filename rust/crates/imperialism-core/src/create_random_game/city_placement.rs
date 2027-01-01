@@ -5,7 +5,7 @@ use crate::civilian_work::civilian_gate_qualifies;
 /// Accept-time `CreateFrogCityAtHomeRegionAndAttach` placement.
 pub(super) fn place_initial_frog_cities(
     world: &mut MapMgr,
-    nations: &mut Nations,
+    nations: &mut NationRecords,
     technology: &TechnologyState,
     ocean: &mut Ocean,
     difficulty: Difficulty,
@@ -13,11 +13,11 @@ pub(super) fn place_initial_frog_cities(
     zone_status_rng: &mut RetailLcg,
 ) {
     for nation in MajorNationId::all().rev() {
-        let auto = nations.major(nation).is_auto();
+        let auto = nations.major(nation).auto.is_some();
         if !localized_names {
             let generated = generate_random_nation_name(zone_status_rng, nation.nation());
             if auto {
-                nations.major_mut(nation).common.display_name = generated;
+                nations.major_mut(nation).common.display_name.0 = generated;
             }
         }
         if !auto && requires_capital_site_selection(difficulty) {
@@ -32,14 +32,30 @@ pub(super) fn place_initial_frog_cities(
         };
         place_ai_capital(world, home, nation);
         ensure_fresh_port_zone(world, ocean, home, zone_status_rng);
-        nations.bind_home_city_tile(nation, home);
+        bind_home_city_tile(nation, home, nations);
     }
+}
+
+pub(super) fn bind_home_city_tile(
+    nation: MajorNationId,
+    tile: TileId,
+    nations: &mut NationRecords,
+) {
+    let major = nations.major_mut(nation);
+    major.common.home_tile.0 = Some(tile);
+    let (_, mut home_town) = major
+        .towns
+        .shift_remove_index(0)
+        .expect("great power capital placement requires its FrogCity marker");
+    home_town.name = "FrogCity".to_owned();
+    home_town.owner_nation = nation.nation();
+    major.towns.insert(tile, home_town);
 }
 
 /// `RebuildSecondaryNationStateForSlot` places the minor homes in slot order.
 pub(super) fn place_minor_homes(
     world: &mut MapMgr,
-    nations: &mut Nations,
+    nations: &mut NationRecords,
     ocean: &mut Ocean,
     localized_names: bool,
     rng: &mut RngState,
@@ -47,7 +63,7 @@ pub(super) fn place_minor_homes(
     for minor_id in MinorNationId::all() {
         let minor = &mut nations.minors[&minor_id];
         if !localized_names {
-            minor.common.display_name =
+            minor.common.display_name.0 =
                 generate_random_nation_name(&mut rng.zone_status, minor_id.nation());
         }
         let owner = TileOwnerTag::from_nation(minor_id.nation());
@@ -56,7 +72,7 @@ pub(super) fn place_minor_homes(
         };
         reset_tile_to_base_transport_flag(world, home);
         ensure_fresh_port_zone(world, ocean, home, &mut rng.zone_status);
-        minor.common.home_tile = Some(home);
+        minor.common.home_tile.0 = Some(home);
     }
 }
 

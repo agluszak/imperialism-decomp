@@ -140,7 +140,8 @@ pub fn army_report_model(
     provinces: &ProvinceEntities,
     owners: &ProvinceOwners,
     names: &Query<&ProvinceName>,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
     units: &Query<(&MilitaryUnitKind, &StationedIn)>,
 ) -> ArmyReportModel {
     let mut counts = ArmyCategoryTable::<i32>::default();
@@ -158,7 +159,7 @@ pub fn army_report_model(
     ArmyReportModel {
         province,
         city_name: province_display_name(province, provinces, names),
-        owned_by_viewer: normalized_province_owner(province, provinces, owners, nations)
+        owned_by_viewer: normalized_province_owner(province, provinces, owners, nations, statuses)
             == Some(turn.active_nation),
         composition,
     }
@@ -222,12 +223,13 @@ pub fn army_roster_model(
     owners: ProvinceOwners,
     names: Query<&ProvinceName>,
     technology: Res<TechnologyState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    statuses: Query<&CountryStatus>,
     stationed: StationedUnits,
     units: Query<(Entity, ListedUnit)>,
 ) -> ArmyRosterModel {
     let held = ProvinceId::all().filter(|&province| {
-        normalized_province_owner(province, &provinces, &owners, &nations)
+        normalized_province_owner(province, &provinces, &owners, &nations, &statuses)
             == Some(turn.active_nation)
     });
     let units = held
@@ -268,7 +270,8 @@ pub fn fleet_report_model(
     provinces: Res<ProvinceEntities>,
     province_names: Query<&ProvinceName>,
     ocean: Res<Ocean>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    country_names: Query<&CountryName>,
     roster: Res<FleetRoster>,
     forces: Query<FleetOrders>,
     ships: Query<(Entity, &Owner, &SeaZone), With<ShipId>>,
@@ -307,7 +310,11 @@ pub fn fleet_report_model(
     let intelligence = |zone, nation, source, ships| {
         FleetReportModel::Intelligence(EnemyFleetReport {
             nation,
-            nation_name: nations.display_name(nation).unwrap_or("").to_owned(),
+            nation_name: nations
+                .get(nation, &country_names)
+                .map(|name| name.0.as_str())
+                .unwrap_or("")
+                .to_owned(),
             zone,
             zone_name: zone_display_name(zone, &ocean).to_owned(),
             source,
@@ -472,8 +479,7 @@ fn zone_display_name(zone: OceanZoneId, ocean: &Ocean) -> &str {
 mod tests {
     use super::*;
     use crate::MilitaryOrderRecord;
-    use crate::test_support::unit_records;
-    use crate::test_support::{entity, game_state};
+    use crate::test_support::{entity, game_state, unit_records};
     use indexmap::IndexMap;
 
     fn place_unit(
@@ -624,10 +630,11 @@ mod tests {
              provinces: Res<ProvinceEntities>,
              owners: ProvinceOwners,
              names: Query<&ProvinceName>,
-             nations: Res<Nations>,
+             nations: Res<NationEntities>,
+             statuses: Query<&CountryStatus>,
              units: Query<(&MilitaryUnitKind, &StationedIn)>| {
                 army_report_model(
-                    province, &turn, &provinces, &owners, &names, &nations, &units,
+                    province, &turn, &provinces, &owners, &names, &nations, &statuses, &units,
                 )
             },
         );
@@ -768,24 +775,26 @@ mod tests {
             true;
         let price = garrison(world, province)[0].upgrade.unwrap();
         assert!(price.arms > 0 && price.fuel > 0 && price.cash > 0);
-        let mut nations = world.resource_mut::<Nations>();
-        let power = nations.major_mut(nation);
-        power.common.treasury = 5000;
-        power.city.stockpile[ResourceKind::Arms] = price.arms;
-        power.city.stockpile[ResourceKind::Fuel] = price.fuel - 1;
+
+        world.nation_mut::<Treasury>(nation).0 = 5000;
+        world.city_mut::<Stockpile>(nation)[ResourceKind::Arms] = price.arms;
+        world.city_mut::<Stockpile>(nation)[ResourceKind::Fuel] = price.fuel - 1;
         let before = GameSnapshot::capture(world);
         upgrade(world, id);
         assert_eq!(GameSnapshot::capture(world), before);
-        world.resource_mut::<Nations>().city_mut(nation).stockpile[ResourceKind::Fuel] = price.fuel;
+        world.city_mut::<Stockpile>(nation)[ResourceKind::Fuel] = price.fuel;
         upgrade(world, id);
         let units = unit_records(world);
         let unit = units.get(&id).unwrap();
         assert_eq!(unit.unit_type, MilitaryUnitKind::MechanizedInfantry);
         assert_eq!(unit.name, name);
-        let power = world.resource::<Nations>().major(nation);
-        assert_eq!(power.common.treasury, 5000 - i32::from(price.cash));
-        assert_eq!(power.city.stockpile[ResourceKind::Arms], 0);
-        assert_eq!(power.city.stockpile[ResourceKind::Fuel], 0);
+
+        assert_eq!(
+            world.nation::<Treasury>(nation).0,
+            5000 - i32::from(price.cash)
+        );
+        assert_eq!(world.city::<Stockpile>(nation)[ResourceKind::Arms], 0);
+        assert_eq!(world.city::<Stockpile>(nation)[ResourceKind::Fuel], 0);
         let upgraded = GameSnapshot::capture(world);
         upgrade(world, id);
         assert_eq!(GameSnapshot::capture(world), upgraded);
@@ -812,18 +821,17 @@ mod tests {
         upgrade(game, id);
         assert_eq!(GameSnapshot::capture(game), before);
         let cost = roster(game).units[0].upgrade.unwrap();
-        let mut nations = game.resource_mut::<Nations>();
-        let power = nations.major_mut(nation);
-        power.common.treasury = 5000;
-        power.city.stockpile[ResourceKind::Arms] = cost.arms;
-        power.city.stockpile[ResourceKind::Fuel] = cost.fuel;
+
+        game.nation_mut::<Treasury>(nation).0 = 5000;
+        game.city_mut::<Stockpile>(nation)[ResourceKind::Arms] = cost.arms;
+        game.city_mut::<Stockpile>(nation)[ResourceKind::Fuel] = cost.fuel;
         upgrade(game, id);
         let units = unit_records(game);
         let upgraded = units.get(&id).unwrap();
         assert_eq!(upgraded.unit_type, MilitaryUnitKind::MechanizedInfantry);
         assert_eq!(upgraded.order.code, MilitaryOrderCode::Redeploy);
         assert_eq!(
-            game.resource::<Nations>().major(nation).common.treasury,
+            game.nation::<Treasury>(nation).0,
             5000 - i32::from(cost.cash)
         );
         assert!(roster(game).units[0].upgrade.is_none());

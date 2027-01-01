@@ -7,8 +7,8 @@ use crate::AppState;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 use imperialism_core::{
-    BattleReports, Nations, NewsState, TurnState, can_reopen_newspaper, has_battles_involving,
-    nation_is_eligible_for_optional_phase,
+    BattleReports, CountryStatus, NationEntities, NewsState, TurnState, can_reopen_newspaper,
+    has_battles_involving, nation_is_eligible_for_optional_phase,
 };
 use imperialism_formats::RetailTextStylePreset;
 
@@ -109,7 +109,8 @@ fn bind_query_floater(
 fn open_report(
     In((menu, report)): In<(Entity, AppState)>,
     turn: Res<TurnState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    statuses: Query<&CountryStatus>,
     news: Res<NewsState>,
     battle_reports: Res<BattleReports>,
     state: Res<State<AppState>>,
@@ -137,7 +138,7 @@ fn open_report(
             (root, notice)
         });
     } else if report != AppState::DealBook
-        || nation_is_eligible_for_optional_phase(player, &nations)
+        || nation_is_eligible_for_optional_phase(player, &nations, &statuses)
     {
         next.set(report);
     }

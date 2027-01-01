@@ -2,6 +2,7 @@ use crate::market::all_trade_commodities;
 use crate::resources::all_resources;
 use crate::trade_phase::active_trade_ranking;
 use crate::*;
+use bevy_ecs::prelude::Query;
 
 const PAGE_BOTTOM: i32 = 339;
 const LINE_HEIGHT: i32 = 30;
@@ -229,13 +230,17 @@ impl DealBookCategory {
 pub fn deal_book_history(
     nation: MajorNationId,
     market: &TradeMarketState,
-    nations: &Nations,
+    nations: &NationEntities,
+    deal_books: &Query<&DealBook>,
+    aid: &Query<&AidAllocation>,
+    credits: &Query<&Credit>,
+    budgets: &Query<&BudgetPool>,
+    military_budgets: &Query<&MilitaryBudget>,
 ) -> DealBookHistory {
-    let economy = &nations.major(nation).economy;
     let mut sold = Vec::new();
     let mut bought = Vec::new();
     for commodity in all_trade_commodities() {
-        let entries = &economy.deal_book[commodity];
+        let entries = &nations.read(nation, deal_books).0[commodity];
         if entries.is_empty() {
             continue;
         }
@@ -263,19 +268,22 @@ pub fn deal_book_history(
         }
     }
 
-    let aid_total = aid_allocation_total(economy);
+    let aid = nations.read(nation, aid);
+    let aid_total = all_resources()
+        .map(|resource| aid_column_total(aid, resource))
+        .sum();
     if aid_total != 0 {
         sold.push(DealBookHistoryGroup::AidHeading);
         for resource in all_resources() {
-            if aid_column_total(economy, resource) == 0 {
+            if aid_column_total(aid, resource) == 0 {
                 continue;
             }
             let mut lines = Vec::new();
             for minor in MinorNationId::all() {
-                if nations.minor(minor).is_none() {
+                if !nations.contains(minor) {
                     continue;
                 }
-                let amount = economy.aid_allocation_by_minor_nation[minor][resource];
+                let amount = aid.aid_allocation_by_minor_nation[minor][resource];
                 if amount == 0 {
                     continue;
                 }
@@ -296,17 +304,19 @@ pub fn deal_book_history(
         sold,
         bought,
         totals: DealBookTotals {
-            budget_pool_base: economy.budget_pool_base,
-            budget_pool_delta: economy.budget_pool_delta,
-            military_expenses: economy.military_expenses,
+            budget_pool_base: nations.read(nation, budgets).budget_pool_base,
+            budget_pool_delta: nations.read(nation, budgets).budget_pool_delta,
+            military_expenses: nations.read(nation, military_budgets).military_expenses,
             aid_total,
-            pressure_counter: economy.pressure_counter,
-            escalation_counter: economy.escalation_counter,
-            pending_commitment_cost: economy.pending_commitment_cost,
-            remaining: aid_total + economy.budget_pool_base + economy.budget_pool_delta
-                - economy.military_expenses
-                - economy.pending_commitment_cost,
-            diplomacy_budget_base: economy.diplomacy_budget_base,
+            pressure_counter: nations.read(nation, credits).pressure_counter,
+            escalation_counter: nations.read(nation, credits).escalation_counter,
+            pending_commitment_cost: nations.read(nation, credits).pending_commitment_cost,
+            remaining: aid_total
+                + nations.read(nation, budgets).budget_pool_base
+                + nations.read(nation, budgets).budget_pool_delta
+                - nations.read(nation, military_budgets).military_expenses
+                - nations.read(nation, credits).pending_commitment_cost,
+            diplomacy_budget_base: nations.read(nation, credits).diplomacy_budget_base,
         },
     }
 }
@@ -315,7 +325,8 @@ pub fn deal_book_category(
     nation: MajorNationId,
     commodity: TradeCommodity,
     market: &TradeMarketState,
-    nations: &Nations,
+    nations: &NationEntities,
+    deal_books: &Query<&DealBook>,
     continuation: &TurnContinuation,
 ) -> DealBookCategory {
     let current = &market.rows[commodity].current_offer_by_nation;
@@ -329,8 +340,8 @@ pub fn deal_book_category(
         }
     } else {
         // Once trading is finished, a sale may appear in both ledgers.
-        for (&owner, major) in &nations.majors {
-            for entry in &major.economy.deal_book[commodity] {
+        for owner in nations.majors() {
+            for entry in &nations.read(owner, deal_books).0[commodity] {
                 let (seller, buyer) = match entry.kind {
                     DealBookEntryKind::Accept => (owner.nation(), entry.nation),
                     DealBookEntryKind::Offer => (entry.nation, owner.nation()),
@@ -382,17 +393,10 @@ fn header_price(resource: ResourceKind, market: &TradeMarketState) -> i32 {
     }
 }
 
-fn aid_column_total(economy: &GreatPowerState, resource: ResourceKind) -> i32 {
-    economy
-        .aid_allocation_by_minor_nation
+fn aid_column_total(aid: &AidAllocation, resource: ResourceKind) -> i32 {
+    aid.aid_allocation_by_minor_nation
         .iter()
         .map(|row| row[resource])
-        .sum()
-}
-
-fn aid_allocation_total(economy: &GreatPowerState) -> i32 {
-    all_resources()
-        .map(|resource| aid_column_total(economy, resource))
         .sum()
 }
 
@@ -517,6 +521,52 @@ fn start_new_page_if_needed<T>(pages: &mut Vec<Vec<T>>, y: &mut i32, needed: i32
 mod tests {
     use super::*;
     use crate::test_support::game_state;
+    use bevy_ecs::prelude::{Res, World};
+
+    fn deal_book_category(
+        nation: MajorNationId,
+        commodity: TradeCommodity,
+        world: &mut World,
+    ) -> DealBookCategory {
+        world.access(
+            |market: Res<TradeMarketState>,
+             nations: Res<NationEntities>,
+             deal_books: Query<&DealBook>,
+             continuation: Res<TurnContinuation>| {
+                super::deal_book_category(
+                    nation,
+                    commodity,
+                    &market,
+                    &nations,
+                    &deal_books,
+                    &continuation,
+                )
+            },
+        )
+    }
+
+    fn deal_book_history(nation: MajorNationId, world: &mut World) -> DealBookHistory {
+        world.access(
+            |market: Res<TradeMarketState>,
+             nations: Res<NationEntities>,
+             deal_books: Query<&DealBook>,
+             aid: Query<&AidAllocation>,
+             credits: Query<&Credit>,
+             budgets: Query<&BudgetPool>,
+             military_budgets: Query<&MilitaryBudget>| {
+                super::deal_book_history(
+                    nation,
+                    &market,
+                    &nations,
+                    &deal_books,
+                    &aid,
+                    &credits,
+                    &budgets,
+                    &military_budgets,
+                )
+            },
+        )
+    }
 
     fn nation(slot: u8) -> NationId {
         NationId::new(slot)
@@ -544,15 +594,16 @@ mod tests {
     fn first_entry_kind_splits_bought_from_sold_and_keeps_the_commodity_together() {
         let mut state = game_state();
         let economy = &mut state.nations.major_mut(major(0)).economy;
-        economy.deal_book[TradeCommodity::Cotton] = vec![
+        economy.deal_book.0[TradeCommodity::Cotton] = vec![
             entry(DealBookEntryKind::Accept, 3, 2, 100),
             entry(DealBookEntryKind::Offer, 4, 1, 100),
         ];
-        economy.deal_book[TradeCommodity::Wool] = vec![entry(DealBookEntryKind::Offer, 2, 5, 90)];
-        economy.deal_book[TradeCommodity::Arms] =
+        economy.deal_book.0[TradeCommodity::Wool] = vec![entry(DealBookEntryKind::Offer, 2, 5, 90)];
+        economy.deal_book.0[TradeCommodity::Arms] =
             vec![entry(DealBookEntryKind::Accept, 1, 0, -123_456)];
 
-        let history = deal_book_history(major(0), &state.market, &state.nations);
+        let world = &mut state.start();
+        let history = deal_book_history(major(0), world);
         assert!(matches!(
             &history.sold[..],
             [
@@ -581,7 +632,8 @@ mod tests {
     #[test]
     fn empty_bought_page_still_exists_and_sold_always_has_totals() {
         let state = game_state();
-        let history = deal_book_history(major(0), &state.market, &state.nations);
+        let world = &mut state.start();
+        let history = deal_book_history(major(0), world);
         assert!(history.bought.is_empty());
         let pages = history.into_pages();
         assert_eq!(pages.bought.len(), 1);
@@ -598,14 +650,15 @@ mod tests {
     fn totals_include_the_pressure_line_and_remaining_budget() {
         let mut state = game_state();
         let economy = &mut state.nations.major_mut(major(0)).economy;
-        economy.budget_pool_base = 200;
-        economy.budget_pool_delta = 50;
-        economy.military_expenses = 20;
-        economy.pending_commitment_cost = 10;
-        economy.pressure_counter = 1;
-        economy.escalation_counter = 8;
-        economy.diplomacy_budget_base = 50_000;
-        let totals = deal_book_history(major(0), &state.market, &state.nations).totals;
+        economy.budget.budget_pool_base = 200;
+        economy.budget.budget_pool_delta = 50;
+        economy.military_budget.military_expenses = 20;
+        economy.credit.pending_commitment_cost = 10;
+        economy.credit.pressure_counter = 1;
+        economy.credit.escalation_counter = 8;
+        economy.credit.diplomacy_budget_base = 50_000;
+        let world = &mut state.start();
+        let totals = deal_book_history(major(0), world).totals;
         assert_eq!(totals.remaining, 220);
         assert_eq!(totals.height(), 150);
         assert_eq!(totals.diplomacy_budget_base, 50_000);
@@ -625,15 +678,16 @@ mod tests {
                     None,
                     NationTable::default(),
                 ),
-                consortium_members: [MinorNationId::new(7); 4],
+                consortium_members: Consortium([MinorNationId::new(7); 4]),
                 trade: MinorTradeState::default(),
             },
         );
         let economy = &mut state.nations.major_mut(major(0)).economy;
-        economy.aid_allocation_by_minor_nation[MinorNationId::new(7)][ResourceKind::Grain] = 40;
-        economy.aid_allocation_by_minor_nation[MinorNationId::new(8)][ResourceKind::Grain] = 15;
+        economy.aid.aid_allocation_by_minor_nation[MinorNationId::new(7)][ResourceKind::Grain] = 40;
+        economy.aid.aid_allocation_by_minor_nation[MinorNationId::new(8)][ResourceKind::Grain] = 15;
 
-        let history = deal_book_history(major(0), &state.market, &state.nations);
+        let world = &mut state.start();
+        let history = deal_book_history(major(0), world);
         assert!(matches!(
             &history.sold[..],
             [
@@ -655,10 +709,11 @@ mod tests {
     fn commodity_headers_repeat_when_a_group_continues_on_the_next_page() {
         let mut state = game_state();
         let economy = &mut state.nations.major_mut(major(0)).economy;
-        economy.deal_book[TradeCommodity::Cotton] = (0..12)
+        economy.deal_book.0[TradeCommodity::Cotton] = (0..12)
             .map(|index| entry(DealBookEntryKind::Accept, 1, index + 1, 100))
             .collect();
-        let history = deal_book_history(major(0), &state.market, &state.nations).into_pages();
+        let world = &mut state.start();
+        let history = deal_book_history(major(0), world).into_pages();
         assert_eq!(history.last_page_index(), 1);
         assert_eq!(history.bought.len(), 1);
         let pages = history.sold;
@@ -716,13 +771,8 @@ mod tests {
         row.current_offer_by_nation[nation(3)] = 4;
         row.current_offer_by_nation[nation(22)] = 1;
         row.current_offer_by_nation[nation(5)] = -1;
-        let category = deal_book_category(
-            major(0),
-            TradeCommodity::Cotton,
-            &state.market,
-            &state.nations,
-            &state.continuation,
-        );
+        let world = &mut state.start();
+        let category = deal_book_category(major(0), TradeCommodity::Cotton, world);
         assert!(category.player_participated);
         assert_eq!(
             category
@@ -751,24 +801,20 @@ mod tests {
         use DealBookEntryKind::{Accept, Offer};
         let mut game = game_state();
         let commodity = TradeCommodity::Cotton;
-        game.nations.remove_major(major(2));
+        game.nations.majors.shift_remove(&major(2));
         game.market.rows[commodity].current_offer_by_nation[nation(3)] = 9;
         game.market.rows[commodity].current_offer_by_nation[nation(12)] = 2;
-        game.nations.major_mut(major(3)).economy.deal_book[commodity] = [11, 10, 9, 8, 7, 5, 4, 3]
-            .map(|id| entry(Accept, id, 1, 100))
-            .into();
-        game.nations.major_mut(major(4)).economy.deal_book[commodity] =
+        game.nations.major_mut(major(3)).economy.deal_book.0[commodity] =
+            [11, 10, 9, 8, 7, 5, 4, 3]
+                .map(|id| entry(Accept, id, 1, 100))
+                .into();
+        game.nations.major_mut(major(4)).economy.deal_book.0[commodity] =
             vec![entry(Offer, 3, 1, 100), entry(Offer, 12, 0, 100)];
-        game.nations.major_mut(major(1)).economy.deal_book[commodity] =
+        game.nations.major_mut(major(1)).economy.deal_book.0[commodity] =
             vec![entry(Offer, 3, 0, 100)];
 
-        let category = deal_book_category(
-            major(0),
-            commodity,
-            &game.market,
-            &game.nations,
-            &game.continuation,
-        );
+        let world = &mut game.start();
+        let category = deal_book_category(major(0), commodity, world);
         assert_eq!(category.offers[0].nation, nation(12));
         assert_eq!(category.offers[0].bidder_nations, [nation(4)]);
         assert_eq!(category.offers[1].nation, nation(3));
@@ -785,14 +831,8 @@ mod tests {
         for bidder in NationId::all().take(11) {
             offers[bidder] = -1;
         }
-        let pages = deal_book_category(
-            major(0),
-            TradeCommodity::Wool,
-            &state.market,
-            &state.nations,
-            &state.continuation,
-        )
-        .into_pages();
+        let world = &mut state.start();
+        let pages = deal_book_category(major(0), TradeCommodity::Wool, world).into_pages();
         assert_eq!(pages.last_page_index(), 1);
         assert_eq!(pages.sold, [vec![DealBookCategoryRow::Header]]);
         assert_eq!(pages.bought[0].len(), 11);
@@ -808,13 +848,8 @@ mod tests {
     fn category_sell_uses_the_fallback_header_when_the_player_did_not_participate() {
         let mut state = game_state();
         state.market.rows[TradeCommodity::Wool].current_offer_by_nation[nation(3)] = 2;
-        let category = deal_book_category(
-            major(0),
-            TradeCommodity::Wool,
-            &state.market,
-            &state.nations,
-            &state.continuation,
-        );
+        let world = &mut state.start();
+        let category = deal_book_category(major(0), TradeCommodity::Wool, world);
         assert!(!category.player_participated);
         let pages = category.into_pages();
         assert!(matches!(

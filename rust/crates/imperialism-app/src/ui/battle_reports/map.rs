@@ -22,7 +22,10 @@ pub(super) fn spawn_battle_report_map(
     turn: &TurnState,
     map: &MapMgr,
     ocean: &Ocean,
-    nations: &Nations,
+    nations: &NationEntities,
+    names: &Query<&CountryName>,
+    statuses: &Query<&CountryStatus>,
+    anchors: &Query<&OverlayAnchor>,
     battle_reports: &BattleReports,
 ) {
     let marker_atlas = assets.keyed_picture(MARKER_ATLAS, KEYED_TRANSPARENT);
@@ -44,6 +47,9 @@ pub(super) fn spawn_battle_report_map(
         NationId::all(),
         map,
         nations,
+        names,
+        statuses,
+        anchors,
     );
     let picture = compose_diplomacy_map(|tile| {
         map[tile]

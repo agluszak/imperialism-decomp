@@ -152,7 +152,7 @@ fn history_and_tab_images_survive_paging_hover_and_category_changes() -> anyhow:
     let mut parts = test_support::beginning_of_game_parts();
     let majors = MajorNationTable::from_fn(|nation| {
         let mut major = parts.nations.major(nation).clone();
-        major.economy.deal_book[TradeCommodity::Cotton] = (1..=12)
+        major.economy.deal_book.0[TradeCommodity::Cotton] = (1..=12)
             .map(|amount| TradeDealBookEntry {
                 kind: DealBookEntryKind::Accept,
                 nation: NationId::new(1),
@@ -162,7 +162,7 @@ fn history_and_tab_images_survive_paging_hover_and_category_changes() -> anyhow:
             .collect();
         major
     });
-    parts.nations = Nations::new(majors, indexmap::IndexMap::new());
+    parts.nations = NationRecords::new(majors, indexmap::IndexMap::new());
     let mut app = test_support::retail_app(AppState::DealBook)?;
     insert_game_session_world(app.world_mut(), parts.with_loaded_stacks());
     app.world_mut().register_component::<Window>();

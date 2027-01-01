@@ -16,7 +16,10 @@ pub(crate) fn reassess_navy_mission(
     ocean: &Ocean,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
+    homes: &Query<&HomeTile>,
+    capacities: &Query<&NationCapacities>,
     units: &FightingUnits,
     navy: &FightingShips,
     missions: &mut ReviewedMissions,
@@ -69,6 +72,7 @@ pub(crate) fn reassess_navy_mission(
                 forts,
                 scores,
                 nations,
+                statuses,
                 units,
             );
             return;
@@ -94,7 +98,7 @@ pub(crate) fn reassess_navy_mission(
     }));
     if objective == MissionObjective::Escort {
         importance.set_if_neq(Importance(escort_importance(
-            nation, map, provinces, scores, ocean, nations,
+            nation, map, provinces, scores, ocean, nations, statuses, homes, capacities,
         )));
         write_escort_needs(
             nation,
@@ -105,6 +109,7 @@ pub(crate) fn reassess_navy_mission(
             technology,
             diplomacy,
             nations,
+            statuses,
             navy,
         );
     } else {
@@ -112,7 +117,7 @@ pub(crate) fn reassess_navy_mission(
             && let Some(major) = MajorNationId::from_nation(nation)
         {
             importance.set_if_neq(Importance(control_sea_zone_importance(
-                major, target, map, provinces, scores, ocean, nations,
+                major, target, map, provinces, scores, ocean, nations, statuses, homes,
             )));
         }
         write_control_sea_needs(
@@ -169,12 +174,15 @@ fn escort_importance(
     provinces: &ProvinceEntities,
     scores: &Query<&CityScore>,
     ocean: &Ocean,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
+    homes: &Query<&HomeTile>,
+    capacities: &Query<&NationCapacities>,
 ) -> f32 {
     let Some(major) = MajorNationId::from_nation(nation) else {
         return 0.0;
     };
-    let mut need_cap = nations.majors[&major].economy.capacities.transport;
+    let mut need_cap = nations.read(major, capacities).transport;
     if need_cap == 0 {
         need_cap = 1;
     }
@@ -184,9 +192,9 @@ fn escort_importance(
     let Some(&cached) = base_zone(home, ocean).primary_neighbors.first() else {
         return 0.0;
     };
-    let merchant = nations.majors[&major].economy.capacities.trade_offer;
+    let merchant = nations.read(major, capacities).trade_offer;
     (f64::from(sea_zone_importance_score(
-        nation, cached, map, provinces, scores, ocean, nations,
+        nation, cached, map, provinces, scores, ocean, nations, statuses, homes,
     )) / f64::from(crate::advisory_missions::MISSION_SCORE_DIVISOR)
         * f64::from(merchant)
         / f64::from(need_cap)) as f32
@@ -200,7 +208,7 @@ fn write_control_sea_needs(
     ocean: &Ocean,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
     navy_state: &FightingShips,
 ) {
     let Some(target) = assignment.target_zone else {
@@ -235,7 +243,7 @@ fn port_defense_score(
     ocean: &Ocean,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
     navy: &FightingShips,
 ) -> f32 {
     let Some(ZoneKind::PortZone(port)) = ocean.zones.get(usize::from(port_zone.get())) else {
@@ -249,7 +257,7 @@ fn port_defense_score(
     };
     if MajorNationId::from_nation(owner).is_none()
         && !MajorNationId::all()
-            .any(|peer| nations.major_is_present(peer) && at_war(nation, peer.nation(), diplomacy))
+            .any(|peer| nations.contains(peer) && at_war(nation, peer.nation(), diplomacy))
     {
         return 0.0;
     }
@@ -273,13 +281,21 @@ fn write_escort_needs(
     ocean: &Ocean,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
     navy_state: &FightingShips,
 ) {
     let year_threshold = (turn.economic_turn / 4) as f32 + 110.0;
     let mut total = 1.0_f32;
     for minor in MinorNationId::all() {
-        if !escort_minor_eligible(minor.nation(), nation, year_threshold, diplomacy, nations) {
+        if !escort_minor_eligible(
+            minor.nation(),
+            nation,
+            year_threshold,
+            diplomacy,
+            nations,
+            statuses,
+        ) {
             continue;
         }
         let Some(home) = first_port_zone_for_nation(minor.nation(), map, ocean) else {
@@ -305,12 +321,13 @@ fn escort_minor_eligible(
     mission_nation: NationId,
     year_threshold: f32,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
 ) -> bool {
-    if nations.common(minor).is_none() {
+    if !nations.contains(minor) {
         return false;
     }
-    match status_of(minor, nations) {
+    match status_of(minor, nations, statuses) {
         CountryStatus::ProtectorateOf(master) => master == mission_nation,
         CountryStatus::Independent | CountryStatus::ColonyOf(_) => {
             f32::from(diplomacy.standings[minor][mission_nation]) > year_threshold
@@ -468,8 +485,7 @@ mod tests {
     use super::super::tests::{frigate, zone};
     use super::*;
     use crate::military_cleanup::{NationOrderPriorityMetrics, reassess_missions};
-    use crate::test_support::mission_records;
-    use crate::test_support::{add_ship, game_state};
+    use crate::test_support::{add_ship, game_state, mission_records};
     use bevy_ecs::prelude::Res;
 
     #[test]
@@ -498,7 +514,7 @@ mod tests {
                  ocean: Res<Ocean>,
                  technology: Res<TechnologyState>,
                  diplomacy: Res<DiplomacyState>,
-                 nations: Res<Nations>,
+                 nations: Res<NationEntities>,
                  navy: FightingShips| port_defense_score(
                     NationId::new(0),
                     port,

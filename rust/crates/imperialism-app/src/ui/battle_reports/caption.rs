@@ -5,12 +5,13 @@ pub(super) fn generate_battle_report_caption(
     report: &BattleReport,
     slot: BattleReportSideSlot,
     ocean: &Ocean,
-    nations: &Nations,
+    nations: &NationEntities,
+    names: &Query<&CountryName>,
 ) -> BattleReportCaption {
     let side = &report.sides[slot];
     let nation_name = nations
-        .common(side.nation)
-        .map(|nation| nation.display_name.as_str())
+        .get(side.nation, names)
+        .map(|nation| nation.0.as_str())
         .unwrap_or("");
     match report.kind {
         BattleReportKind::Land(..) => {
@@ -24,7 +25,7 @@ pub(super) fn generate_battle_report_caption(
         BattleReportKind::MerchantInterception(_) if slot == BattleReportSideSlot::Right => {
             BattleReportCaption {
                 name: nation_name.to_owned(),
-                overlay: generated_merchant_overlay(assets, side, nations),
+                overlay: generated_merchant_overlay(assets, side, nations, names),
             }
         }
         BattleReportKind::SeaBattle(zone) | BattleReportKind::MerchantInterception(zone) => {
@@ -73,7 +74,8 @@ fn generated_land_overlay(assets: &RetailAssetsResource, side: &BattleReportSide
 fn generated_merchant_overlay(
     assets: &RetailAssetsResource,
     side: &BattleReportSide,
-    nations: &Nations,
+    nations: &NationEntities,
+    names: &Query<&CountryName>,
 ) -> String {
     let Some((deal, losses)) = side.children.split_first() else {
         return String::new();
@@ -81,7 +83,7 @@ fn generated_merchant_overlay(
     let partner = u8::try_from(deal.strength_bucket)
         .ok()
         .and_then(NationId::try_new)
-        .and_then(|nation| nations.display_name(nation))
+        .and_then(|nation| nations.get(nation, names).map(|name| name.0.as_str()))
         .unwrap_or_default();
     let commodity = assets.get_string(0x2711, u16::from(deal.kind.retail()));
     let mut text = assets.fill_brackets(

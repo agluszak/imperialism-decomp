@@ -11,9 +11,10 @@ use crate::media::RetailAudioAssets;
 use bevy::prelude::*;
 use bevy::ui_widgets::ScrollArea;
 use imperialism_core::{
-    DiplomacyState, FightingShips, FightingUnits, MajorNationId, Nations, NewsArgument, NewsPage,
-    NewsState, Ocean, PendingWorkState, ProvinceEntities, ProvinceName, TradeMarketState,
-    TurnAnswer, TurnState, newspaper_commodity_power, newspaper_military_power, pending_land_sales,
+    CityOrders, CountryName, CountryStatus, Credit, DiplomacyState, FightingShips, FightingUnits,
+    Holdings, MajorNationId, NationEntities, NewsArgument, NewsPage, NewsState, Ocean,
+    PendingWorkState, ProvinceEntities, ProvinceName, TradeMarketState, TurnAnswer, TurnState,
+    Workforce, newspaper_commodity_power, newspaper_military_power, pending_land_sales,
 };
 use imperialism_formats::{RetailTextStylePreset, SoundId};
 use std::borrow::Cow;
@@ -43,11 +44,18 @@ fn bind_newspaper(
     mut audio: RetailAudioAssets,
     turn_state: Res<TurnState>,
     provinces: Res<ProvinceEntities>,
-    names: Query<&ProvinceName>,
+    province_names: Query<&ProvinceName>,
     ocean: Res<Ocean>,
     market: Res<TradeMarketState>,
     diplomacy: Res<DiplomacyState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    (names, statuses, holdings, credits): (
+        Query<&CountryName>,
+        Query<&CountryStatus>,
+        Query<&Holdings>,
+        Query<&Credit>,
+    ),
+    (city_orders, workforces): (Query<&CityOrders>, Query<&Workforce>),
     units: FightingUnits,
     navy: FightingShips,
     news: Res<NewsState>,
@@ -57,8 +65,8 @@ fn bind_newspaper(
     audio.play(&mut commands, SoundId::new(0x14b4));
 
     let turn = turn_state.economic_turn;
-    let nation = MajorNationId::from_nation(turn_state.active_nation)
-        .filter(|&id| nations.major_is_present(id));
+    let nation =
+        MajorNationId::from_nation(turn_state.active_nation).filter(|&id| nations.contains(id));
     commands
         .entity(scene.date)
         .insert(Text::new(assets.turn_date(turn, ", ")));
@@ -71,6 +79,11 @@ fn bind_newspaper(
                 &market,
                 &diplomacy,
                 &nations,
+                &statuses,
+                &holdings,
+                &credits,
+                &city_orders,
+                &workforces,
                 &units,
                 &navy,
             )
@@ -84,9 +97,10 @@ fn bind_newspaper(
             scene.main,
             page,
             &provinces,
-            &names,
+            &province_names,
             &ocean,
             &nations,
+            &names,
         );
     }
 
@@ -99,19 +113,46 @@ fn seasonal_summary(
     turn: &TurnState,
     market: &TradeMarketState,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
+    holdings: &Query<&Holdings>,
+    credits: &Query<&Credit>,
+    city_orders: &Query<&CityOrders>,
+    workforces: &Query<&Workforce>,
     units: &FightingUnits,
     navy: &FightingShips,
 ) -> String {
     let season = (turn.economic_turn % 4) as u16;
     let value = match season {
-        0 => nations.major(nation).economy.escalation_counter.to_string(),
+        0 => nations.read(nation, credits).escalation_counter.to_string(),
         1 => match market.price_change() {
             change if change > 0 => format!("+{change}"),
             change => change.to_string(),
         },
-        2 => newspaper_commodity_power(nation, diplomacy, nations, units, navy).to_string(),
-        3 => newspaper_military_power(nation, diplomacy, nations, units, navy).to_string(),
+        2 => newspaper_commodity_power(
+            nation,
+            diplomacy,
+            nations,
+            statuses,
+            holdings,
+            city_orders,
+            workforces,
+            units,
+            navy,
+        )
+        .to_string(),
+        3 => newspaper_military_power(
+            nation,
+            diplomacy,
+            nations,
+            statuses,
+            holdings,
+            city_orders,
+            workforces,
+            units,
+            navy,
+        )
+        .to_string(),
         _ => unreachable!("economic turn modulo four is in range"),
     };
     assets.fill_brackets(&assets.get_string(0x275e, season), &[&value])
@@ -123,9 +164,10 @@ fn populate_stories(
     main: Entity,
     page: &NewsPage,
     provinces: &ProvinceEntities,
-    names: &Query<&ProvinceName>,
+    province_names: &Query<&ProvinceName>,
     ocean: &Ocean,
-    nations: &Nations,
+    nations: &NationEntities,
+    names: &Query<&CountryName>,
 ) {
     let newspaper = assets.assets().news_table();
     let conjunction = assets.get_string(0x275e, 4);
@@ -151,7 +193,16 @@ fn populate_stories(
             .id();
         for story in stories.iter().flatten().filter(|story| story.story_id != 0) {
             let tokens = story.arguments.each_ref().map(|arg| {
-                story_token(assets, arg, &conjunction, provinces, names, ocean, nations)
+                story_token(
+                    assets,
+                    arg,
+                    &conjunction,
+                    provinces,
+                    province_names,
+                    ocean,
+                    nations,
+                    names,
+                )
             });
             let args = tokens.each_ref().map(AsRef::as_ref);
             let (headline, article) = newspaper.template(story.template_index);
@@ -182,16 +233,17 @@ fn story_token<'a>(
     argument: &NewsArgument,
     conjunction: &str,
     provinces: &ProvinceEntities,
-    names: &'a Query<&ProvinceName>,
+    province_names: &'a Query<&ProvinceName>,
     ocean: &'a Ocean,
-    nations_state: &'a Nations,
+    nation_entities: &NationEntities,
+    names: &'a Query<&CountryName>,
 ) -> Cow<'a, str> {
     match argument {
         NewsArgument::NationMask { nations } => {
-            let names = nations_state
-                .common_states()
-                .filter(|(id, _)| nations[*id])
-                .map(|(_, nation)| nation.display_name.as_str());
+            let names = nation_entities
+                .ids()
+                .filter(|&id| nations[id])
+                .map(|id| nation_entities.read(id, names).0.as_str());
             join_names(names, conjunction)
         }
         // Parameter kind 2 is a 23-bit resource list, indexed into STR#10001.
@@ -201,7 +253,9 @@ fn story_token<'a>(
                 .map(|resource| assets.get_string(0x2711, resource.retail().into()));
             join_names(names, " and ")
         }
-        NewsArgument::Province { province } => Cow::Borrowed(&provinces.read(*province, names).0),
+        NewsArgument::Province { province } => {
+            Cow::Borrowed(&provinces.read(*province, province_names).0)
+        }
         NewsArgument::Zone { ordinal } => {
             let index =
                 usize::try_from(*ordinal).expect("newspaper ocean-zone ordinal is nonnegative");
@@ -234,16 +288,17 @@ fn join_names<'a>(
 fn close_newspaper(
     _: On<ScreenAction>,
     turn_state: Res<TurnState>,
-    nations: Res<Nations>,
     pending: Res<PendingWorkState>,
     mut commands: Commands,
     turn: TurnResponse,
+    nations: Res<NationEntities>,
+    statuses: Query<&CountryStatus>,
 ) {
     // A back issue opened from the map leaves the turn alone.
     if player_map(&turn_state).is_none() {
         super::turn_messages::queue_land_sales(
             &mut commands,
-            pending_land_sales(&turn_state, &nations, &pending),
+            pending_land_sales(&turn_state, &nations, &statuses, &pending),
         );
     }
     turn.close_report(TurnAnswer::CloseNewspaper);
@@ -344,7 +399,7 @@ mod tests {
         let text = |index: usize| world.get::<Text>(blocks[index]).unwrap().0.as_str();
         assert_eq!(text(0), "Attack on Ironbridge Repulsed");
         assert!(text(1).contains("Ironbridge"));
-        assert!(text(1).contains(game.nations.display_name(nation).unwrap()));
+        assert!(text(1).contains(game.nations.common(nation).unwrap().display_name.0.as_str()));
         assert!(!text(1).contains('['));
         assert_eq!((text(2), text(3)), ("", ""));
         assert_eq!(

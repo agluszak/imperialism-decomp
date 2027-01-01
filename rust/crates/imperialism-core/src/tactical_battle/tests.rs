@@ -2,8 +2,7 @@ use super::*;
 use crate::army::raise_unit;
 use crate::combat_moves::pending_land_battle;
 use crate::military::stationed_unit_scores;
-use crate::test_support::unit_records;
-use crate::test_support::{OPTIONS, game_state, push_unit, seed_province};
+use crate::test_support::{OPTIONS, game_state, push_unit, seed_province, unit_records};
 
 fn side() -> Side {
     Side {
@@ -184,7 +183,8 @@ fn init(world: &mut World) -> Battle {
          provinces: Res<ProvinceEntities>,
          forts: Query<&Fortification>,
          mut rng: ResMut<RngState>,
-         nations: Res<Nations>,
+         nations: Res<NationEntities>,
+         homes: Query<&HomeTile>,
          units: DeployedUnits,
          continuation: Res<TurnContinuation>| {
             Battle::init(
@@ -194,6 +194,7 @@ fn init(world: &mut World) -> Battle {
                 &forts,
                 &mut rng,
                 &nations,
+                &homes,
                 &units,
                 &continuation,
             )
@@ -908,7 +909,8 @@ fn live_and_auto_commit_casualties_before_the_next_stack_attacks_the_same_provin
          provinces: Res<ProvinceEntities>,
          forts: Query<&Fortification>,
          mut rng: ResMut<RngState>,
-         nations: Res<Nations>,
+         nations: Res<NationEntities>,
+         homes: Query<&HomeTile>,
          units: DeployedUnits,
          mut continuation: ResMut<TurnContinuation>| {
             start_army_battle(
@@ -919,6 +921,7 @@ fn live_and_auto_commit_casualties_before_the_next_stack_attacks_the_same_provin
                 &forts,
                 &mut rng,
                 &nations,
+                &homes,
                 &units,
                 &mut continuation,
             );

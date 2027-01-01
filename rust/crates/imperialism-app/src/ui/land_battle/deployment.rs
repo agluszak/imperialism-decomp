@@ -10,8 +10,9 @@ pub(super) fn bind_deployment_choice(
     turn: Res<TurnState>,
     map_state: Res<MapMgr>,
     provinces: Res<ProvinceEntities>,
-    names: Query<&ProvinceName>,
-    nations: Res<Nations>,
+    province_names: Query<&ProvinceName>,
+    nations: Res<NationEntities>,
+    names: Query<&CountryName>,
     continuation: Res<TurnContinuation>,
 ) {
     let pending = pending_land_battle(&continuation).expect("pending deployment");
@@ -24,7 +25,7 @@ pub(super) fn bind_deployment_choice(
             assets.picture(tactical_coat_picture(nation)),
         ));
     }
-    let name = provinces.read(pending.province, &names);
+    let name = provinces.read(pending.province, &province_names);
     let (index, enemy) = if pending.attacker_nation == turn.active_nation {
         (0xc, pending.defender_nation)
     } else {
@@ -32,7 +33,13 @@ pub(super) fn bind_deployment_choice(
     };
     let text = assets.fill_brackets(
         &assets.get_string(0x273d, index),
-        &[&name.0, nations.display_name(enemy).unwrap_or_default()],
+        &[
+            &name.0,
+            nations
+                .get(enemy, &names)
+                .map(|name| name.0.as_str())
+                .unwrap_or_default(),
+        ],
     );
     let (font, layout, height, _) = assets.text_style(RetailTextStylePreset::built(12, 0));
     let frame = scene.info;

@@ -5,7 +5,7 @@
 use super::input::{ScreenAction, bind_control_action, screen_accepts_input};
 use super::retail::absolute_node;
 use super::retail::resources::{SHIP_ROSTER_ATLAS, ShipTypeRetailResources};
-use super::session::{TurnNavigation, game_or_view_changed};
+use super::session::TurnNavigation;
 #[cfg(test)]
 use super::tactical_viewport::BATTLEFIELD_HEIGHT_PX;
 use super::tactical_viewport::{
@@ -106,10 +106,14 @@ impl Plugin for NavalBattlePlugin {
             (
                 synchronize_interactive_navy_battle,
                 scroll_naval_battle.run_if(screen_accepts_input()),
-                project_naval_battle
-                    .run_if(game_or_view_changed::<(TurnContinuation,), Added<NavalBattlefield>>),
-                project_naval_portraits
-                    .run_if(game_or_view_changed::<(TurnContinuation,), NavalPortraitInput>),
+                project_naval_battle.run_if(
+                    resource_exists_and_changed::<TurnContinuation>
+                        .or_eager(any_match_filter::<Added<NavalBattlefield>>),
+                ),
+                project_naval_portraits.run_if(
+                    resource_exists_and_changed::<TurnContinuation>
+                        .or_eager(any_match_filter::<NavalPortraitInput>),
+                ),
                 animate_naval_battle,
                 position_naval_battle,
             )
@@ -121,7 +125,8 @@ impl Plugin for NavalBattlePlugin {
 
 fn synchronize_interactive_navy_battle(
     mut commands: Commands,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    names: Query<&CountryName>,
     roster: Res<FleetRoster>,
     owners: Query<&Owner, With<TaskForceId>>,
     continuation: Res<TurnContinuation>,
@@ -137,7 +142,7 @@ fn synchronize_interactive_navy_battle(
     commands.entity(field.surface).despawn_children();
     field.viewport.origin = IVec2::ZERO;
     captions.get_mut(field.caption).expect("caption").0 =
-        navy_battle_caption(pending, &nations, &roster, &owners);
+        navy_battle_caption(pending, &nations, &names, &roster, &owners);
     commands.queue(|world: &mut World| {
         let options = world.resource::<GamePreferences>().turn_options();
         let completion = imperialism_core::synchronize_navy_battle(options, world);
@@ -521,7 +526,8 @@ fn scroll_naval_battle(
 
 fn navy_battle_caption(
     battle: &PendingNavalBattle,
-    nations: &Nations,
+    nations: &NationEntities,
+    names: &Query<&CountryName>,
     roster: &FleetRoster,
     owners: &Query<&Owner, With<TaskForceId>>,
 ) -> String {
@@ -529,7 +535,7 @@ fn navy_battle_caption(
         roster
             .task_force(force)
             .and_then(|force| owners.get(force).ok())
-            .and_then(|owner| nations.display_name(owner.0))
+            .and_then(|owner| nations.get(owner.0, names).map(|name| name.0.as_str()))
             .unwrap_or("")
     });
     format!("{attacker} engages {defender}")
@@ -859,11 +865,12 @@ mod tests {
         assert_eq!(projected, expected);
         let expected_caption = app.world_mut().access(
             |continuation: Res<TurnContinuation>,
-             nations: Res<Nations>,
+             nations: Res<NationEntities>,
+             names: Query<&CountryName>,
              roster: Res<FleetRoster>,
              owners: Query<&Owner, With<TaskForceId>>| {
                 let pending = pending_naval_battle(&continuation).expect("pending encounter");
-                navy_battle_caption(pending, &nations, &roster, &owners)
+                navy_battle_caption(pending, &nations, &names, &roster, &owners)
             },
         );
         assert_eq!(caption(&mut app), expected_caption);

@@ -5,11 +5,53 @@ use crate::recruitment::produce_military_recruits;
 use crate::test_support::{WITHOUT_MUSIC, game_state};
 use crate::turn_flow::answer;
 use crate::turn_tail::{advance_season_phase, show_turn_alerts};
-use bevy_ecs::prelude::Query;
-use bevy_ecs::prelude::{Res, ResMut};
+use bevy_ecs::prelude::{Query, Res, ResMut, World};
 
 const PLAYER: MajorNationId = MajorNationId::new(0);
 const RIVAL: MajorNationId = MajorNationId::new(2);
+
+fn advice(alerts: bool, world: &mut World) -> Vec<TurnAdvice> {
+    world.access(
+        |turn: Res<TurnState>,
+         map: Res<MapMgr>,
+         provinces: Res<ProvinceEntities>,
+         owners: ProvinceOwners,
+         ocean: Res<Ocean>,
+         mut rng: ResMut<RngState>,
+         technology: Res<TechnologyState>,
+         diplomacy: Res<DiplomacyState>,
+         nations: Res<NationEntities>,
+         (statuses, trade_policies, conditions): (
+            Query<&CountryStatus>,
+            Query<&TradePolicies>,
+            Query<&CityCondition>,
+        ),
+         (towns, town_tiles, town_states): (Query<&Towns>, Query<&TownTile>, Query<&TownState>),
+         navy: FightingShips,
+         pending: Res<PendingWorkState>| {
+            choose_newspaper_advice(
+                alerts,
+                &turn,
+                &map,
+                &provinces,
+                &owners,
+                &ocean,
+                &mut rng,
+                &technology,
+                &diplomacy,
+                &nations,
+                &statuses,
+                &trade_policies,
+                &towns,
+                &town_tiles,
+                &town_states,
+                &conditions,
+                &navy,
+                &pending,
+            )
+        },
+    )
+}
 
 #[test]
 fn visits_accumulate_once_and_suppress_only_their_own_warnings() {
@@ -30,44 +72,12 @@ fn visits_accumulate_once_and_suppress_only_their_own_warnings() {
     game.turn.economic_turn = 3;
     game.diplomacy.last_diplomatic_effort_turn = 0;
     let world = &mut game.start();
-    assert_eq!(
-        world.access(
-            |mut turn: ResMut<TurnState>,
-             map: Res<MapMgr>,
-             provinces: Res<ProvinceEntities>,
-             owners: ProvinceOwners,
-             forts: Query<&Fortification>,
-             ocean: Res<Ocean>,
-             technology: Res<TechnologyState>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<Nations>,
-             units: FightingUnits,
-             navy: FightingShips,
-             landings: Landings| show_turn_alerts(
-                true,
-                &mut turn,
-                &map,
-                &provinces,
-                &owners,
-                &forts,
-                &ocean,
-                &technology,
-                &diplomacy,
-                &nations,
-                &units,
-                &navy,
-                &landings,
-            )
-        ),
-        vec![TurnAlert::Starvation]
-    );
+    assert_eq!(show_turn_alerts(true, world), vec![TurnAlert::Starvation]);
     advance_season_phase(&mut world.resource_mut());
     enter_terrain_map(world);
     assert_eq!(world.resource::<TurnState>().turn_flow_status_flags, 0);
-    world.resource_mut::<Nations>().set_country_status(
-        PLAYER.nation(),
-        CountryStatus::ProtectorateOf(RIVAL.nation()),
-    );
+    *world.nation_mut::<CountryStatus>(PLAYER.nation()) =
+        CountryStatus::ProtectorateOf(RIVAL.nation());
     enter_terrain_map(world);
     assert_eq!(
         world.resource::<TurnState>().turn_flow_status_flags,
@@ -89,35 +99,7 @@ fn voluntary_diplomacy_updates_effort_across_seasons_but_incoming_offers_do_not(
     assert!(!game.turn.visited(ManagementScreen::Diplomacy));
     let world = &mut game.start();
     assert!(
-        !world
-            .access(
-                |mut turn: ResMut<TurnState>,
-                 map: Res<MapMgr>,
-                 provinces: Res<ProvinceEntities>,
-                 owners: ProvinceOwners,
-                 forts: Query<&Fortification>,
-                 ocean: Res<Ocean>,
-                 technology: Res<TechnologyState>,
-                 diplomacy: Res<DiplomacyState>,
-                 nations: Res<Nations>,
-                 units: FightingUnits,
-                 navy: FightingShips,
-                 landings: Landings| show_turn_alerts(
-                    true,
-                    &mut turn,
-                    &map,
-                    &provinces,
-                    &owners,
-                    &forts,
-                    &ocean,
-                    &technology,
-                    &diplomacy,
-                    &nations,
-                    &units,
-                    &navy,
-                    &landings,
-                )
-            )
+        !show_turn_alerts(true, world)
             .iter()
             .any(|a| matches!(a, TurnAlert::Treasury { .. }))
     );
@@ -156,42 +138,8 @@ fn treasury_prompts_use_the_signed_effort_difference_and_inclusive_cash_boundary
         world
             .resource_mut::<DiplomacyState>()
             .last_diplomatic_effort_turn = effort;
-        world
-            .resource_mut::<Nations>()
-            .major_mut(PLAYER)
-            .common
-            .treasury = cash;
-        let actual = world
-            .access(
-                |mut turn: ResMut<TurnState>,
-                 map: Res<MapMgr>,
-                 provinces: Res<ProvinceEntities>,
-                 owners: ProvinceOwners,
-                 forts: Query<&Fortification>,
-                 ocean: Res<Ocean>,
-                 technology: Res<TechnologyState>,
-                 diplomacy: Res<DiplomacyState>,
-                 nations: Res<Nations>,
-                 units: FightingUnits,
-                 navy: FightingShips,
-                 landings: Landings| {
-                    show_turn_alerts(
-                        true,
-                        &mut turn,
-                        &map,
-                        &provinces,
-                        &owners,
-                        &forts,
-                        &ocean,
-                        &technology,
-                        &diplomacy,
-                        &nations,
-                        &units,
-                        &navy,
-                        &landings,
-                    )
-                },
-            )
+        world.nation_mut::<Treasury>(PLAYER).0 = cash;
+        let actual = show_turn_alerts(true, world)
             .into_iter()
             .find_map(|alert| match alert {
                 TurnAlert::Treasury { prompt_code } => Some(prompt_code),
@@ -219,18 +167,16 @@ fn labor_metric_counts_available_workers_and_power() {
 }
 
 fn set_capacity(world: &mut bevy_ecs::world::World, id: MajorNationId, value: i16) {
-    let mut nations = world.resource_mut::<Nations>();
-    let power = nations.major_mut(id);
-    power.economy.capacities.transport = value;
-    power.economy.capacities.trade_offer = value;
-    power.city.population.production_labor = LaborPool::new(value, 0, 0);
+    world.nation_mut::<NationCapacities>(id).transport = value;
+    world.nation_mut::<NationCapacities>(id).trade_offer = value;
+    world.city_mut::<Workforce>(id).production_labor = LaborPool::new(value, 0, 0);
     for slot in [
         CityFacilitySlot::TextileMill,
         CityFacilitySlot::SteelMill,
         CityFacilitySlot::LumberMill,
         CityFacilitySlot::OilRefinery,
     ] {
-        power.city.production_orders[slot] = value;
+        world.city_mut::<Production>(id).production_orders[slot] = value;
     }
 }
 
@@ -258,12 +204,20 @@ fn city_compares_eligible_leaders_in_slot_order_without_rolling_ties() {
             world.access(
                 |turn: Res<TurnState>,
                  technology: Res<TechnologyState>,
-                 nations: Res<Nations>,
+                 nations: Res<NationEntities>,
+                 statuses: Query<&CountryStatus>,
+                 capacities: Query<&NationCapacities>,
+                 production: Query<&Production>,
+                 workforces: Query<&Workforce>,
                  units: FightingUnits,
                  navy: crate::FightingShips| city_advice(
                     &turn,
                     &technology,
                     &nations,
+                    &statuses,
+                    &capacities,
+                    &production,
+                    &workforces,
                     &units,
                     &navy
                 )
@@ -277,12 +231,20 @@ fn city_compares_eligible_leaders_in_slot_order_without_rolling_ties() {
             world.access(
                 |turn: Res<TurnState>,
                  technology: Res<TechnologyState>,
-                 nations: Res<Nations>,
+                 nations: Res<NationEntities>,
+                 statuses: Query<&CountryStatus>,
+                 capacities: Query<&NationCapacities>,
+                 production: Query<&Production>,
+                 workforces: Query<&Workforce>,
                  units: FightingUnits,
                  navy: crate::FightingShips| city_advice(
                     &turn,
                     &technology,
                     &nations,
+                    &statuses,
+                    &capacities,
+                    &production,
+                    &workforces,
                     &units,
                     &navy
                 )
@@ -295,12 +257,20 @@ fn city_compares_eligible_leaders_in_slot_order_without_rolling_ties() {
         world.access(
             |turn: Res<TurnState>,
              technology: Res<TechnologyState>,
-             nations: Res<Nations>,
+             nations: Res<NationEntities>,
+             statuses: Query<&CountryStatus>,
+             capacities: Query<&NationCapacities>,
+             production: Query<&Production>,
+             workforces: Query<&Workforce>,
              units: FightingUnits,
              navy: crate::FightingShips| city_advice(
                 &turn,
                 &technology,
                 &nations,
+                &statuses,
+                &capacities,
+                &production,
+                &workforces,
                 &units,
                 &navy
             )
@@ -309,20 +279,27 @@ fn city_compares_eligible_leaders_in_slot_order_without_rolling_ties() {
     );
     world.resource_mut::<TurnState>().economic_turn = 20;
     for id in [RIVAL, second] {
-        world
-            .resource_mut::<Nations>()
-            .set_country_status(id.nation(), CountryStatus::ProtectorateOf(PLAYER.nation()));
+        *world.nation_mut::<CountryStatus>(id.nation()) =
+            CountryStatus::ProtectorateOf(PLAYER.nation());
     }
     assert_eq!(
         world.access(
             |turn: Res<TurnState>,
              technology: Res<TechnologyState>,
-             nations: Res<Nations>,
+             nations: Res<NationEntities>,
+             statuses: Query<&CountryStatus>,
+             capacities: Query<&NationCapacities>,
+             production: Query<&Production>,
+             workforces: Query<&Workforce>,
              units: FightingUnits,
              navy: crate::FightingShips| city_advice(
                 &turn,
                 &technology,
                 &nations,
+                &statuses,
+                &capacities,
+                &production,
+                &workforces,
                 &units,
                 &navy
             )
@@ -360,12 +337,20 @@ fn oil_requires_a_global_unlock_then_distinguishes_absent_and_undersized_refiner
             world.access(
                 |turn: Res<TurnState>,
                  technology: Res<TechnologyState>,
-                 nations: Res<Nations>,
+                 nations: Res<NationEntities>,
+                 statuses: Query<&CountryStatus>,
+                 capacities: Query<&NationCapacities>,
+                 production: Query<&Production>,
+                 workforces: Query<&Workforce>,
                  units: FightingUnits,
                  navy: crate::FightingShips| city_advice(
                     &turn,
                     &technology,
                     &nations,
+                    &statuses,
+                    &capacities,
+                    &production,
+                    &workforces,
                     &units,
                     &navy
                 )
@@ -392,34 +377,7 @@ fn capability_reminder_checks_the_latest_unlock_every_fifth_turn() {
         let latest = technology.latest_global_unlock;
         technology.research_status_by_nation[PLAYER][latest] = status;
         assert_eq!(
-            world
-                .access(
-                    |turn: Res<TurnState>,
-                     map: Res<MapMgr>,
-                     provinces: Res<ProvinceEntities>,
-                     owners: ProvinceOwners,
-                     ocean: Res<Ocean>,
-                     mut rng: ResMut<RngState>,
-                     technology: Res<TechnologyState>,
-                     diplomacy: Res<DiplomacyState>,
-                     nations: Res<Nations>,
-                     navy: FightingShips,
-                     pending: Res<PendingWorkState>| choose_newspaper_advice(
-                        true,
-                        &turn,
-                        &map,
-                        &provinces,
-                        &owners,
-                        &ocean,
-                        &mut rng,
-                        &technology,
-                        &diplomacy,
-                        &nations,
-                        &navy,
-                        &pending,
-                    )
-                )
-                .contains(&TurnAdvice::TechnologyReminder),
+            advice(true, world).contains(&TurnAdvice::TechnologyReminder),
             shown
         );
     }
@@ -440,64 +398,9 @@ fn the_ministers_draw_from_the_random_stream_only_when_alerts_are_enabled() {
 
     let before = game.rng;
     let world = &mut game.start();
-    assert_eq!(
-        world.access(
-            |turn: Res<TurnState>,
-             map: Res<MapMgr>,
-             provinces: Res<ProvinceEntities>,
-             owners: ProvinceOwners,
-             ocean: Res<Ocean>,
-             mut rng: ResMut<RngState>,
-             technology: Res<TechnologyState>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<Nations>,
-             navy: FightingShips,
-             pending: Res<PendingWorkState>| choose_newspaper_advice(
-                false,
-                &turn,
-                &map,
-                &provinces,
-                &owners,
-                &ocean,
-                &mut rng,
-                &technology,
-                &diplomacy,
-                &nations,
-                &navy,
-                &pending,
-            )
-        ),
-        []
-    );
+    assert_eq!(advice(false, world), []);
     assert_eq!(*world.resource::<RngState>(), before);
-    world.access(
-        |turn: Res<TurnState>,
-         map: Res<MapMgr>,
-         provinces: Res<ProvinceEntities>,
-         owners: ProvinceOwners,
-         ocean: Res<Ocean>,
-         mut rng: ResMut<RngState>,
-         technology: Res<TechnologyState>,
-         diplomacy: Res<DiplomacyState>,
-         nations: Res<Nations>,
-         navy: FightingShips,
-         pending: Res<PendingWorkState>| {
-            choose_newspaper_advice(
-                true,
-                &turn,
-                &map,
-                &provinces,
-                &owners,
-                &ocean,
-                &mut rng,
-                &technology,
-                &diplomacy,
-                &nations,
-                &navy,
-                &pending,
-            )
-        },
-    );
+    advice(true, world);
     assert_ne!(*world.resource::<RngState>(), before);
 }
 
@@ -526,71 +429,21 @@ fn newspaper_orders_reports_and_suppresses_reminders_after_two_warnings() {
             code: DiplomacyPolicy::DeclareWar.retail(),
         },
     ];
-    game.nations.major_mut(PLAYER).city.food_substitution_count = 1;
+    game.nations
+        .major_mut(PLAYER)
+        .city
+        .condition
+        .food_substitution_count = 1;
     let rng = game.rng;
     game.turn.turn_cooldown_defer_counter = 1;
     let world = &mut game.start();
-    assert!(
-        world
-            .access(
-                |turn: Res<TurnState>,
-                 map: Res<MapMgr>,
-                 provinces: Res<ProvinceEntities>,
-                 owners: ProvinceOwners,
-                 ocean: Res<Ocean>,
-                 mut rng: ResMut<RngState>,
-                 technology: Res<TechnologyState>,
-                 diplomacy: Res<DiplomacyState>,
-                 nations: Res<Nations>,
-                 navy: FightingShips,
-                 pending: Res<PendingWorkState>| choose_newspaper_advice(
-                    true,
-                    &turn,
-                    &map,
-                    &provinces,
-                    &owners,
-                    &ocean,
-                    &mut rng,
-                    &technology,
-                    &diplomacy,
-                    &nations,
-                    &navy,
-                    &pending,
-                )
-            )
-            .is_empty()
-    );
+    assert!(advice(true, world).is_empty());
     assert_eq!(*world.resource::<RngState>(), rng);
     world
         .resource_mut::<TurnState>()
         .turn_cooldown_defer_counter = 0;
     assert_eq!(
-        world.access(
-            |turn: Res<TurnState>,
-             map: Res<MapMgr>,
-             provinces: Res<ProvinceEntities>,
-             owners: ProvinceOwners,
-             ocean: Res<Ocean>,
-             mut rng: ResMut<RngState>,
-             technology: Res<TechnologyState>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<Nations>,
-             navy: FightingShips,
-             pending: Res<PendingWorkState>| choose_newspaper_advice(
-                true,
-                &turn,
-                &map,
-                &provinces,
-                &owners,
-                &ocean,
-                &mut rng,
-                &technology,
-                &diplomacy,
-                &nations,
-                &navy,
-                &pending,
-            )
-        ),
+        advice(true, world),
         vec![
             LostTrade {
                 minor,
@@ -608,66 +461,14 @@ fn newspaper_orders_reports_and_suppresses_reminders_after_two_warnings() {
         .turn_events
         .drain(0..2);
     assert_eq!(
-        world.access(
-            |turn: Res<TurnState>,
-             map: Res<MapMgr>,
-             provinces: Res<ProvinceEntities>,
-             owners: ProvinceOwners,
-             ocean: Res<Ocean>,
-             mut rng: ResMut<RngState>,
-             technology: Res<TechnologyState>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<Nations>,
-             navy: FightingShips,
-             pending: Res<PendingWorkState>| choose_newspaper_advice(
-                true,
-                &turn,
-                &map,
-                &provinces,
-                &owners,
-                &ocean,
-                &mut rng,
-                &technology,
-                &diplomacy,
-                &nations,
-                &navy,
-                &pending,
-            )
-        ),
+        advice(true, world),
         vec![WarDeclared(RIVAL.nation()), FoodSubstitution]
     );
     world
-        .resource_mut::<Nations>()
-        .major_mut(PLAYER)
-        .city
+        .city_mut::<CityCondition>(PLAYER)
         .starvation_population_loss = 1;
     assert_eq!(
-        world.access(
-            |turn: Res<TurnState>,
-             map: Res<MapMgr>,
-             provinces: Res<ProvinceEntities>,
-             owners: ProvinceOwners,
-             ocean: Res<Ocean>,
-             mut rng: ResMut<RngState>,
-             technology: Res<TechnologyState>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<Nations>,
-             navy: FightingShips,
-             pending: Res<PendingWorkState>| choose_newspaper_advice(
-                true,
-                &turn,
-                &map,
-                &provinces,
-                &owners,
-                &ocean,
-                &mut rng,
-                &technology,
-                &diplomacy,
-                &nations,
-                &navy,
-                &pending,
-            )
-        ),
+        advice(true, world),
         vec![WarDeclared(RIVAL.nation()), TechnologyReminder]
     );
 }
@@ -695,12 +496,20 @@ fn military_comparisons_use_the_nations_army_and_navy_separately() {
         world.access(
             |turn: Res<TurnState>,
              technology: Res<TechnologyState>,
-             nations: Res<Nations>,
+             nations: Res<NationEntities>,
+             statuses: Query<&CountryStatus>,
+             capacities: Query<&NationCapacities>,
+             production: Query<&Production>,
+             workforces: Query<&Workforce>,
              units: FightingUnits,
              navy: crate::FightingShips| city_advice(
                 &turn,
                 &technology,
                 &nations,
+                &statuses,
+                &capacities,
+                &production,
+                &workforces,
                 &units,
                 &navy
             )
@@ -715,12 +524,20 @@ fn military_comparisons_use_the_nations_army_and_navy_separately() {
         world.access(
             |turn: Res<TurnState>,
              technology: Res<TechnologyState>,
-             nations: Res<Nations>,
+             nations: Res<NationEntities>,
+             statuses: Query<&CountryStatus>,
+             capacities: Query<&NationCapacities>,
+             production: Query<&Production>,
+             workforces: Query<&Workforce>,
              units: FightingUnits,
              navy: crate::FightingShips| city_advice(
                 &turn,
                 &technology,
                 &nations,
+                &statuses,
+                &capacities,
+                &production,
+                &workforces,
                 &units,
                 &navy
             )
@@ -732,12 +549,20 @@ fn military_comparisons_use_the_nations_army_and_navy_separately() {
         world.access(
             |turn: Res<TurnState>,
              technology: Res<TechnologyState>,
-             nations: Res<Nations>,
+             nations: Res<NationEntities>,
+             statuses: Query<&CountryStatus>,
+             capacities: Query<&NationCapacities>,
+             production: Query<&Production>,
+             workforces: Query<&Workforce>,
              units: FightingUnits,
              navy: crate::FightingShips| city_advice(
                 &turn,
                 &technology,
                 &nations,
+                &statuses,
+                &capacities,
+                &production,
+                &workforces,
                 &units,
                 &navy
             )
@@ -780,66 +605,13 @@ fn wartime_reports_list_only_exposed_places_and_do_not_count_toward_reminder_lim
         insert_ship(frigate(RIVAL.nation(), OceanZoneId::new(id)), world);
     }
     insert_ship(frigate(PLAYER.nation(), OceanZoneId::new(1)), world);
-    assert_eq!(
-        world.access(
-            |turn: Res<TurnState>,
-             map: Res<MapMgr>,
-             provinces: Res<ProvinceEntities>,
-             owners: ProvinceOwners,
-             ocean: Res<Ocean>,
-             mut rng: ResMut<RngState>,
-             technology: Res<TechnologyState>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<Nations>,
-             navy: FightingShips,
-             pending: Res<PendingWorkState>| choose_newspaper_advice(
-                true,
-                &turn,
-                &map,
-                &provinces,
-                &owners,
-                &ocean,
-                &mut rng,
-                &technology,
-                &diplomacy,
-                &nations,
-                &navy,
-                &pending,
-            )
-        ),
-        vec![TechnologyReminder]
-    );
+    assert_eq!(advice(true, world), vec![TechnologyReminder]);
     world.resource_mut::<DiplomacyState>().relationships[PLAYER.nation()][RIVAL.nation()] =
         DiplomaticRelationship::War;
     world.resource_mut::<DiplomacyState>().relationships[RIVAL.nation()][PLAYER.nation()] =
         DiplomaticRelationship::War;
     assert_eq!(
-        world.access(
-            |turn: Res<TurnState>,
-             map: Res<MapMgr>,
-             provinces: Res<ProvinceEntities>,
-             owners: ProvinceOwners,
-             ocean: Res<Ocean>,
-             mut rng: ResMut<RngState>,
-             technology: Res<TechnologyState>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<Nations>,
-             navy: FightingShips,
-             pending: Res<PendingWorkState>| choose_newspaper_advice(
-                true,
-                &turn,
-                &map,
-                &provinces,
-                &owners,
-                &ocean,
-                &mut rng,
-                &technology,
-                &diplomacy,
-                &nations,
-                &navy,
-                &pending,
-            )
-        ),
+        advice(true, world),
         vec![
             UndefendedCoast(vec![OceanZoneId::new(2), OceanZoneId::new(0)]),
             DisconnectedTowns(vec![province]),
@@ -862,11 +634,18 @@ fn sale_events_are_available_in_order_until_the_newspaper_closes() {
             .turn_start_events
             .push(TurnStartEvent::land_sale(sale));
     }
-    assert!(pending_land_sales(&game.turn, &game.nations, &game.pending).eq(sales));
     let world = &mut game.start();
+    let available = |world: &mut World| {
+        world.access(
+            |turn: Res<TurnState>,
+             nations: Res<NationEntities>,
+             statuses: Query<&CountryStatus>,
+             pending: Res<PendingWorkState>| {
+                pending_land_sales(&turn, &nations, &statuses, &pending).collect::<Vec<_>>()
+            },
+        )
+    };
+    assert_eq!(available(world), sales);
     answer(crate::TurnAnswer::CloseNewspaper, WITHOUT_MUSIC, world).unwrap();
-    assert_eq!(
-        pending_land_sales(world.resource(), world.resource(), world.resource()).count(),
-        0
-    );
+    assert!(available(world).is_empty());
 }

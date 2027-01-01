@@ -1,5 +1,5 @@
 use crate::*;
-use bevy_ecs::prelude::Resource;
+use bevy_ecs::prelude::{Query, Resource};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -332,10 +332,11 @@ pub(crate) fn announce_later(
     unit: ProducedUnit,
     count: i16,
     turn: &TurnState,
-    nations: &Nations,
+    nations: &NationEntities,
+    autos: &Query<&AutoGreatPowerState>,
     pending: &mut PendingWorkState,
 ) {
-    if nations.major(nation).is_auto() {
+    if nations.get(nation, autos).is_some() {
         return;
     }
     let entry = TurnSummary {
@@ -382,7 +383,8 @@ pub fn can_reopen_newspaper(turn: &TurnState, news: &NewsState) -> bool {
 pub fn construct_newspaper_pages(
     turn: &TurnState,
     rng: &mut RngState,
-    nations: &Nations,
+    nations: &NationEntities,
+    eligible: &Query<&DiplomacyEligible>,
     news: &mut NewsState,
     pending: &mut PendingWorkState,
     battle_reports: &BattleReports,
@@ -396,10 +398,7 @@ pub fn construct_newspaper_pages(
 
     let active = MajorNationId::from_nation(turn.active_nation);
     news.pages = MajorNationTable::from_fn(|nation| {
-        if active != Some(nation)
-            && !nations
-                .try_major(nation)
-                .is_some_and(|major| major.economy.diplomacy_eligible)
+        if active != Some(nation) && !(nations.contains(nation) && nations.read(nation, eligible).0)
         {
             return None;
         }
@@ -616,14 +615,14 @@ impl PageBuilder {
     fn fill_features(
         &mut self,
         nation: MajorNationId,
-        nations: &Nations,
+        nations: &NationEntities,
         turn: i32,
         ids: &[i32],
         ticks: &mut [i16; NEWS_TEMPLATE_COUNT],
         rng: &mut RngState,
     ) {
         // A feature requires a second live power for the companion draw.
-        if self.full() || !nations.majors.keys().any(|&id| id != nation) {
+        if self.full() || !nations.majors().any(|id| id != nation) {
             return;
         }
         let tick = turn as i16;
@@ -709,13 +708,13 @@ fn nation_mask_arg(bits: i32) -> NewsArgument {
 
 fn random_other_major(
     rng: &mut RngState,
-    nations: &Nations,
+    nations: &NationEntities,
     nation: MajorNationId,
 ) -> MajorNationId {
     loop {
         let other =
             MajorNationId::new((rng.next_crt_rand() % i32::from(MajorNationId::COUNT)) as u8);
-        if other != nation && nations.major_is_present(other) {
+        if other != nation && nations.contains(other) {
             return other;
         }
     }

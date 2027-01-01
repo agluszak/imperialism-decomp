@@ -132,10 +132,20 @@ pub fn apply_scenario_script(instructions: &[ScenarioInstruction], world: &mut W
         apply_scenario_instruction(instruction, world);
     }
     world.access(
-        |mut rng: ResMut<RngState>, mut nations: ResMut<Nations>, mut units: UnnamedUnits| {
+        |mut rng: ResMut<RngState>,
+         nations: Res<NationEntities>,
+         mut unit_names: Query<&mut UnitNaming>,
+         mut progress: Query<&mut CampaignProgress>,
+         mut units: UnnamedUnits| {
             for nation in MajorNationId::all() {
-                name_land_units(nation.nation(), &mut rng, &mut nations, &mut units);
-                nations.major_mut(nation).economy.scenario_initialized = true;
+                name_land_units(
+                    nation.nation(),
+                    &mut rng,
+                    &nations,
+                    &mut unit_names,
+                    &mut units,
+                );
+                nations.write(nation, &mut progress).scenario_initialized = true;
             }
         },
     )
@@ -155,9 +165,17 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
                  provinces: Res<ProvinceEntities>,
                  development: Query<&Development>,
                  diplomacy: Res<DiplomacyState>,
-                 mut nations: ResMut<Nations>,
+                 nations: Res<NationEntities>,
+                 homes: Query<&HomeTile>,
+                 mut capacities: Query<&mut NationCapacities>,
+                 mut needs: Query<&mut TransportNeeds>,
+                 autos: Query<&AutoGreatPowerState>,
+                 towns: Query<&Towns>,
+                 town_tiles: Query<&TownTile>,
+                 mut town_states: Query<&mut TownState>,
+                 mut workforces: Query<&mut Workforce>,
                  patrols: SeaPatrols| {
-                    nations.city_mut(*nation).population.set_population(
+                    nations.city_mut(*nation, &mut workforces).set_population(
                         *unskilled,
                         *skilled,
                         *professionals,
@@ -169,7 +187,14 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
                         &provinces,
                         &development,
                         &diplomacy,
-                        &mut nations,
+                        &nations,
+                        &homes,
+                        &mut capacities,
+                        &mut needs,
+                        &autos,
+                        &towns,
+                        &town_tiles,
+                        &mut town_states,
                         &patrols,
                     );
                 },
@@ -182,19 +207,19 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
         } => {
             let slot = CityFacilitySlot::from_index(*slot as u8)
                 .expect("scenario production-capacity slot");
-            let mut nations = world.resource_mut::<Nations>();
-            let city = nations.city_mut(*nation);
-            let delta = value.wrapping_sub(city.production_orders[slot]);
-            city.production_accum[slot] = city.production_accum[slot].wrapping_add(delta);
-            city.production_orders[slot] = *value;
+
+            let delta =
+                value.wrapping_sub(world.city::<Production>(*nation).production_orders[slot]);
+            world.city_mut::<Production>(*nation).production_accum[slot] =
+                world.city_mut::<Production>(*nation).production_accum[slot].wrapping_add(delta);
+            world.city_mut::<Production>(*nation).production_orders[slot] = *value;
         }
         ScenarioInstruction::SetStockpile {
             nation,
             resource,
             value,
         } => {
-            let mut nations = world.resource_mut::<Nations>();
-            let stockpile = &mut nations.city_mut(*nation).stockpile;
+            let stockpile = world.city_mut::<Stockpile>(*nation).into_inner();
             stockpile[*resource] = *value;
             stockpile.verify_stocks();
         }
@@ -230,10 +255,12 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
             zone,
             count,
         } => {
-            let mut nations = world.resource_mut::<Nations>();
-            let city = nations.city_mut(*nation);
-            city.ship_order_count_by_type[*kind] =
-                city.ship_order_count_by_type[*kind].wrapping_add(*count as i16);
+            world
+                .city_mut::<OutputCounts>(*nation)
+                .ship_order_count_by_type[*kind] = world
+                .city_mut::<OutputCounts>(*nation)
+                .ship_order_count_by_type[*kind]
+                .wrapping_add(*count as i16);
             for _ in 0..*count {
                 insert_named_ship(
                     ShipRecord {
@@ -251,12 +278,7 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
             }
         }
         ScenarioInstruction::SetTransportCapacity { nation, value } => {
-            world
-                .resource_mut::<Nations>()
-                .major_mut(*nation)
-                .economy
-                .capacities
-                .transport = *value;
+            world.nation_mut::<NationCapacities>(*nation).transport = *value;
         }
         ScenarioInstruction::SetDevelopment { tile, value } => {
             let state = &mut world.resource_mut::<MapMgr>()[*tile];
@@ -279,20 +301,28 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
         ScenarioInstruction::BuildDepot { tile } => {
             let nation = scenario_tile_major(world.resource::<MapMgr>(), *tile);
             queue_depot_construction(*tile, nation, world);
-            world.access(|mut nations: ResMut<Nations>| {
-                if !nations.major(nation).economy.diplomacy_eligible {
-                    nations.major_mut(nation).common.treasury += 2_000;
-                }
-            })
+            world.access(
+                |nations: Res<NationEntities>,
+                 mut treasuries: Query<&mut Treasury>,
+                 eligible: Query<&DiplomacyEligible>| {
+                    if !nations.read(nation, &eligible).0 {
+                        nations.write(nation, &mut treasuries).0 += 2_000;
+                    }
+                },
+            )
         }
         ScenarioInstruction::BuildPort { tile } => {
             let nation = scenario_tile_major(world.resource::<MapMgr>(), *tile);
             queue_port_construction(*tile, nation, world);
-            world.access(|mut nations: ResMut<Nations>| {
-                if !nations.major(nation).economy.diplomacy_eligible {
-                    nations.major_mut(nation).common.treasury += 3_000;
-                }
-            })
+            world.access(
+                |nations: Res<NationEntities>,
+                 mut treasuries: Query<&mut Treasury>,
+                 eligible: Query<&DiplomacyEligible>| {
+                    if !nations.read(nation, &eligible).0 {
+                        nations.write(nation, &mut treasuries).0 += 3_000;
+                    }
+                },
+            )
         }
         ScenarioInstruction::UnlockTechnology { nation, technology } => {
             apply_scenario_technology(*technology, *nation, world);
@@ -316,17 +346,26 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
             score,
         } => {
             if owner.nation() != *target {
-                world
-                    .resource_mut::<Nations>()
-                    .major_mut(*owner)
-                    .common
-                    .trade_policy_by_nation[*target] = *score;
+                world.nation_mut::<TradePolicies>(*owner).0[*target] = *score;
             }
-            world.access(|mut nations: ResMut<Nations>| {
-                if score.get() == 300 {
-                    let _ = set_diplomacy_grant(*owner, *target, None, &mut nations);
-                }
-            })
+            world.access(
+                |nations: Res<NationEntities>,
+                 mut treasuries: Query<&mut Treasury>,
+                 mut foreign_policies: Query<&mut ForeignPolicies>,
+                 credits: Query<&Credit>| {
+                    if score.get() == 300 {
+                        let _ = set_diplomacy_grant(
+                            *owner,
+                            *target,
+                            None,
+                            &nations,
+                            &mut treasuries,
+                            &mut foreign_policies,
+                            &credits,
+                        );
+                    }
+                },
+            )
         }
         ScenarioInstruction::SetTreaty {
             source,
@@ -336,7 +375,11 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
             world.access(
                 |turn: Res<TurnState>,
                  mut diplomacy: ResMut<DiplomacyState>,
-                 mut nations: ResMut<Nations>,
+                 nations: Res<NationEntities>,
+                 statuses: Query<&CountryStatus>,
+                 mut trade_policies: Query<&mut TradePolicies>,
+                 mut rivals: Query<&mut Rivals>,
+                 consortiums: Query<&Consortium>,
                  mut pending: ResMut<PendingWorkState>| {
                     set_nation_pair_relationship(
                         *source,
@@ -345,15 +388,17 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
                         false,
                         &turn,
                         &mut diplomacy,
-                        &mut nations,
+                        &nations,
+                        &statuses,
+                        &mut trade_policies,
+                        &mut rivals,
+                        &consortiums,
                         &mut pending,
                     )
                 },
             );
             if *relationship == DiplomaticRelationship::JoinedEmpire {
-                world
-                    .resource_mut::<Nations>()
-                    .set_country_status(*target, CountryStatus::ColonyOf(*source));
+                *world.nation_mut::<CountryStatus>(*target) = CountryStatus::ColonyOf(*source);
             }
         }
         ScenarioInstruction::SetYear(year) => {
@@ -373,19 +418,25 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
                 ZoneKind::PortZone(port) => port.zone.display_name.clone_from(name),
             }
         }
-        ScenarioInstruction::SetCountryName { nation, name } => world
-            .resource_mut::<Nations>()
-            .common_mut(*nation)
-            .expect("scenario country exists")
-            .display_name
-            .clone_from(name),
+        ScenarioInstruction::SetCountryName { nation, name } => {
+            world.nation_mut::<CountryName>(*nation).0.clone_from(name)
+        }
         ScenarioInstruction::SetStanding {
             source,
             target,
             value,
         } => world.access(
-            |mut diplomacy: ResMut<DiplomacyState>, nations: Res<Nations>| {
-                set_relationship(*source, *target, *value, &mut diplomacy, &nations)
+            |mut diplomacy: ResMut<DiplomacyState>,
+             nations: Res<NationEntities>,
+             statuses: Query<&CountryStatus>| {
+                set_relationship(
+                    *source,
+                    *target,
+                    *value,
+                    &mut diplomacy,
+                    &nations,
+                    &statuses,
+                )
             },
         ),
         ScenarioInstruction::SetProvinceName { tile, name } => {
@@ -397,11 +448,7 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
             }
         }
         ScenarioInstruction::SetCash { nation, value } => {
-            world
-                .resource_mut::<Nations>()
-                .major_mut(*nation)
-                .common
-                .treasury = *value;
+            world.nation_mut::<Treasury>(*nation).0 = *value;
         }
         ScenarioInstruction::SetFlag(index) => {
             world.resource_mut::<TurnState>().selected_asset_set = *index as i16
@@ -422,7 +469,14 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
              provinces: Res<ProvinceEntities>,
              development: Query<&Development>,
              diplomacy: Res<DiplomacyState>,
-             mut nations: ResMut<Nations>,
+             nations: Res<NationEntities>,
+             homes: Query<&HomeTile>,
+             mut capacities: Query<&mut NationCapacities>,
+             mut needs: Query<&mut TransportNeeds>,
+             autos: Query<&AutoGreatPowerState>,
+             towns: Query<&Towns>,
+             town_tiles: Query<&TownTile>,
+             mut town_states: Query<&mut TownState>,
              patrols: SeaPatrols| {
                 apply_scenario_need_target(
                     *nation,
@@ -433,7 +487,14 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
                     &provinces,
                     &development,
                     &diplomacy,
-                    &mut nations,
+                    &nations,
+                    &homes,
+                    &mut capacities,
+                    &mut needs,
+                    &autos,
+                    &towns,
+                    &town_tiles,
+                    &mut town_states,
                     &patrols,
                 )
             },
@@ -445,7 +506,14 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
                  provinces: Res<ProvinceEntities>,
                  development: Query<&Development>,
                  diplomacy: Res<DiplomacyState>,
-                 mut nations: ResMut<Nations>,
+                 nations: Res<NationEntities>,
+                 homes: Query<&HomeTile>,
+                 mut capacities: Query<&mut NationCapacities>,
+                 mut needs: Query<&mut TransportNeeds>,
+                 autos: Query<&AutoGreatPowerState>,
+                 towns: Query<&Towns>,
+                 town_tiles: Query<&TownTile>,
+                 mut town_states: Query<&mut TownState>,
                  patrols: SeaPatrols| {
                     rebuild_nation_resource_yields(
                         *nation,
@@ -454,18 +522,29 @@ fn apply_scenario_instruction(instruction: &ScenarioInstruction, world: &mut Wor
                         &provinces,
                         &development,
                         &diplomacy,
-                        &mut nations,
+                        &nations,
+                        &homes,
+                        &mut capacities,
+                        &mut needs,
+                        &autos,
+                        &towns,
+                        &town_tiles,
+                        &mut town_states,
                         &patrols,
                     )
                 },
             );
-            for resource in crate::all_resources() {
-                world
-                    .resource_mut::<Nations>()
-                    .major_mut(*nation)
-                    .economy
-                    .update_need_target(resource, 0);
-            }
+            world.access(
+                |nations: Res<NationEntities>,
+                 mut capacities: Query<&mut NationCapacities>,
+                 mut needs: Query<&mut TransportNeeds>| {
+                    let mut needs = nations.write(*nation, &mut needs);
+                    let mut capacities = nations.write(*nation, &mut capacities);
+                    for resource in crate::all_resources() {
+                        needs.update_need_target(resource, 0, &mut capacities);
+                    }
+                },
+            );
         }
         ScenarioInstruction::SetCouncilState { decade, state } => {
             world.resource_mut::<TurnState>().phase_state_by_decade[usize::from(*decade)] = *state;
@@ -486,10 +565,17 @@ fn apply_scenario_need_target(
     provinces: &ProvinceEntities,
     development: &Query<&Development>,
     diplomacy: &DiplomacyState,
-    nations: &mut Nations,
+    nations: &NationEntities,
+    homes: &Query<&HomeTile>,
+    capacities: &mut Query<&mut NationCapacities>,
+    needs: &mut Query<&mut TransportNeeds>,
+    autos: &Query<&AutoGreatPowerState>,
+    towns: &Query<&Towns>,
+    town_tiles: &Query<&TownTile>,
+    town_states: &mut Query<&mut TownState>,
     patrols: &SeaPatrols,
 ) {
-    let current = nations.major(nation).economy.need_current_by_type[resource];
+    let current = nations.read(nation, needs).need_current_by_type[resource];
     if current < value {
         rebuild_nation_resource_yields(
             nation,
@@ -499,6 +585,13 @@ fn apply_scenario_need_target(
             development,
             diplomacy,
             nations,
+            homes,
+            capacities,
+            needs,
+            autos,
+            towns,
+            town_tiles,
+            town_states,
             patrols,
         );
     }
@@ -509,17 +602,19 @@ fn apply_scenario_need_target(
             ResourceKind::Fish
         };
         if current < value {
-            nations
-                .major_mut(nation)
-                .economy
-                .update_need_target(mapped, value - current);
+            nations.write(nation, needs).update_need_target(
+                mapped,
+                value - current,
+                &mut nations.write(nation, capacities),
+            );
             value = current;
         }
     }
-    nations
-        .major_mut(nation)
-        .economy
-        .update_need_target(resource, value);
+    nations.write(nation, needs).update_need_target(
+        resource,
+        value,
+        &mut nations.write(nation, capacities),
+    );
 }
 
 fn scenario_tile_major(map: &MapMgr, tile: TileId) -> MajorNationId {

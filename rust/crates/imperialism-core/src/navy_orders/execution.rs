@@ -216,7 +216,7 @@ pub(crate) fn clear_all_transient_navy_orders(world: &mut World) {
          provinces: Res<ProvinceEntities>,
          owners: ProvinceOwners,
          diplomacy: Res<DiplomacyState>,
-         nations: Res<Nations>,
+         nations: Res<NationEntities>,
          roster: Res<FleetRoster>,
          forces: Query<(
             Entity,
@@ -259,7 +259,7 @@ fn order_is_straggling(
     provinces: &ProvinceEntities,
     owners: &ProvinceOwners,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
 ) -> bool {
     match (order, target) {
         (
@@ -475,7 +475,7 @@ fn navy_encounter(
     In((pass, outer, inner)): In<(NavyPass, Entity, Entity)>,
     turn: Res<TurnState>,
     diplomacy: Res<DiplomacyState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
     mut rng: ResMut<RngState>,
     orders: Query<(&Owner, &SeaZone, &TaskForceOrder, &TaskForceTarget)>,
     members: Query<&FleetMembers>,
@@ -752,7 +752,7 @@ fn navy_pair_matches(
     ),
     turn: &TurnState,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
 ) -> bool {
     if !nation_pair_war_stamp_out_of_date(other_owner.0, Some(owner.0), turn, diplomacy, nations) {
         return false;
@@ -1233,38 +1233,14 @@ fn give_navy_action_orders(force: Entity, mission: Entity, world: &mut World) {
             if at_war(nation, owner, world.resource()) {
                 return;
             }
-            world.access(
-                |turn: Res<TurnState>,
-                 mut map: ResMut<MapMgr>,
-                 ocean: Res<Ocean>,
-                 mut rng: ResMut<RngState>,
-                 mut diplomacy: ResMut<DiplomacyState>,
-                 mut nations: ResMut<Nations>,
-                 mut units: Armies,
-                 (mut civilians, mut commands): (CivilianPlaces, Commands),
-                 mut pending: ResMut<PendingWorkState>| {
-                    if let Some(major) = MajorNationId::from_nation(nation)
-                        && nations.majors[&major].economy.diplomacy_policy_by_nation[owner]
-                            != Some(DiplomacyPolicy::DeclareWar)
-                    {
-                        post_policy(
-                            major,
-                            owner,
-                            DiplomacyPolicy::DeclareWar,
-                            &turn,
-                            &mut map,
-                            &ocean,
-                            &mut rng,
-                            &mut diplomacy,
-                            &mut nations,
-                            &mut units,
-                            &mut civilians,
-                            &mut commands,
-                            &mut pending,
-                        );
-                    }
-                },
-            );
+            if let Some(major) = MajorNationId::from_nation(nation)
+                && world
+                    .nation::<ForeignPolicies>(major)
+                    .diplomacy_policy_by_nation[owner]
+                    != Some(DiplomacyPolicy::DeclareWar)
+            {
+                post_policy(major, owner, DiplomacyPolicy::DeclareWar, world);
+            }
         }
         _ => {}
     }
@@ -1353,13 +1329,12 @@ mod tests {
     use super::*;
     use crate::military::insert_named_ship;
     use crate::military_phase::do_military;
-    use crate::missions::plan_mission;
-    use crate::missions::remove_mission;
+    use crate::missions::{plan_mission, remove_mission};
     use crate::navy_orders::map_action::navy_map_action;
     use crate::navy_orders::naval_battle::{ensure_navy_battle, navy_battle};
-    use crate::test_support::entity;
-    use crate::test_support::{OPTIONS, add_ship, force, game_state, ship};
-    use crate::test_support::{mission_records, navy_record};
+    use crate::test_support::{
+        OPTIONS, add_ship, entity, force, game_state, mission_records, navy_record, ship,
+    };
 
     fn join(id: ShipId, into: TaskForceId, world: &mut World) {
         crate::navy::assign_ship(ship(id, world), force(into, world), world);
@@ -1399,10 +1374,10 @@ mod tests {
                 zone: zone(vec![sea]),
             }));
             let major = state.nations.major_mut(nation);
-            major.city.ship_order_count_by_type[ShipType::Trader] = 2;
+            major.city.output_counts.ship_order_count_by_type[ShipType::Trader] = 2;
             major.economy.capacities.trade_offer = 4;
             major.economy.capacities.available_merchant = 0;
-            major.economy.deal_book[GOODS].push(TradeDealBookEntry {
+            major.economy.deal_book.0[GOODS].push(TradeDealBookEntry {
                 kind,
                 nation: partner.nation(),
                 amount: 4,
@@ -1428,17 +1403,24 @@ mod tests {
         let world = &mut state.start();
         assert_eq!(carry_out_navy_orders_without_tactical_battles(world), None);
         assert_eq!(*world.resource::<RngState>(), expected);
-        let buyer = world.resource::<Nations>().major(BUYER);
-        let seller = world.resource::<Nations>().major(SELLER);
-        assert_eq!((buyer.common.treasury, seller.common.treasury), (1100, 900));
-        assert_eq!(buyer.economy.budget_pool_delta, -100);
-        assert_eq!(seller.economy.budget_pool_base, -100);
+
         assert_eq!(
-            seller.economy.purchased_items_by_resource[GOODS.resource()],
+            (
+                world.nation::<Treasury>(BUYER).0,
+                world.nation::<Treasury>(SELLER).0
+            ),
+            (1100, 900)
+        );
+        assert_eq!(world.nation::<BudgetPool>(BUYER).budget_pool_delta, -100);
+        assert_eq!(world.nation::<BudgetPool>(SELLER).budget_pool_base, -100);
+        assert_eq!(
+            world
+                .nation::<TradeLedger>(SELLER)
+                .purchased_items_by_resource[GOODS.resource()],
             4
         );
-        for (nation, status) in [(buyer, -123_459), (seller, -123_457)] {
-            let line = nation.economy.deal_book[GOODS][0];
+        for (nation, status) in [(BUYER, -123_459), (SELLER, -123_457)] {
+            let line = world.nation::<DealBook>(nation).0[GOODS][0];
             assert_eq!((line.amount, line.unit_price), (0, status));
         }
         assert_eq!(navy_record(world)[ship].experience, 12);
@@ -1466,23 +1448,32 @@ mod tests {
             let world = &mut state.start();
             carry_out_navy_orders_without_tactical_battles(world);
             assert_eq!(*world.resource::<RngState>(), expected);
-            let buyer = world.resource::<Nations>().major(BUYER);
-            let raider = world.resource::<Nations>().major(RAIDER);
-            assert_eq!(buyer.city.ship_order_count_by_type[ShipType::Trader], 0);
+
             assert_eq!(
-                raider.city.ship_order_count_by_type[ShipType::Trader],
+                world.city::<OutputCounts>(BUYER).ship_order_count_by_type[ShipType::Trader],
+                0
+            );
+            assert_eq!(
+                world.city::<OutputCounts>(RAIDER).ship_order_count_by_type[ShipType::Trader],
                 if captured { 2 } else { 0 }
             );
             assert_eq!(
-                buyer.economy.purchased_items_by_resource[GOODS.resource()],
+                world
+                    .nation::<TradeLedger>(BUYER)
+                    .purchased_items_by_resource[GOODS.resource()],
                 -4
             );
             assert_eq!(
-                raider.economy.purchased_items_by_resource[GOODS.resource()],
+                world
+                    .nation::<TradeLedger>(RAIDER)
+                    .purchased_items_by_resource[GOODS.resource()],
                 if captured { 4 } else { 0 }
             );
-            assert_eq!(buyer.common.treasury, 1000);
-            assert_eq!(buyer.economy.deal_book[GOODS][0].unit_price, -123_456);
+            assert_eq!(world.nation::<Treasury>(BUYER).0, 1000);
+            assert_eq!(
+                world.nation::<DealBook>(BUYER).0[GOODS][0].unit_price,
+                -123_456
+            );
             assert_eq!(navy_record(world)[ship].experience, 48);
             let report = &world.resource::<BattleReports>()[0];
             let details = &report.sides[BattleReportSideSlot::Right].children;
@@ -1514,10 +1505,7 @@ mod tests {
         carry_out_navy_orders_without_tactical_battles(world);
         assert_eq!(*world.resource::<RngState>(), expected);
         assert!(!navy_record(world).task_forces().any(|(id, _)| id == escort));
-        assert_eq!(
-            world.resource::<Nations>().major(BUYER).economy.deal_book[GOODS][0].amount,
-            4
-        );
+        assert_eq!(world.nation::<DealBook>(BUYER).0[GOODS][0].amount, 4);
         assert_eq!(world.resource::<BattleReports>().len(), 1);
         let report = &world.resource::<BattleReports>()[0];
         assert_eq!(
@@ -1561,9 +1549,8 @@ mod tests {
         );
         assert!(!navy_record(world).ships().any(|(id, _)| id == guard));
         for nation in [BUYER, SELLER] {
-            let party = world.resource::<Nations>().major(nation);
-            assert_eq!(party.economy.deal_book[GOODS][0].amount, 4);
-            assert_eq!(party.common.treasury, 1000);
+            assert_eq!(world.nation::<DealBook>(nation).0[GOODS][0].amount, 4);
+            assert_eq!(world.nation::<Treasury>(nation).0, 1000);
         }
     }
 
@@ -1596,12 +1583,7 @@ mod tests {
         prepare_to_carry_out_navy_orders(world);
         let raider = force(raider, world);
         world.entity_mut(raider).insert(Defeated(true));
-        world
-            .resource_mut::<Nations>()
-            .major_mut(BUYER)
-            .economy
-            .capacities
-            .trade_offer = 8;
+        world.nation_mut::<NationCapacities>(BUYER).trade_offer = 8;
         let escort = navy_record(world).task_force_of_ship(frigate).unwrap();
         let mut expected = *world.resource::<RngState>();
         // The second pass rolls 69, 24, 78, 58 at a 50% chance.

@@ -53,16 +53,17 @@ pub(in crate::ui::city) fn bind_shipyard(
     scenes: SceneParts<generated::Shipyard9207>,
     mut assets: RetailUiAssets,
     turn: Res<TurnState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    city_orders: Query<&CityOrders>,
 ) {
     let scene = scenes.of(root);
     let labels = [scene.titl, scene.fix0, scene.fix1];
     bind_recruitment_labels(&mut commands, &assets, labels, 0x2736, 0xe);
     let nation = turn.active_major_nation();
-    let city = &nations.major(nation).city;
+
     let queue_icons = assets.indexed_picture(PictureId::new(9807));
     for (slot, row) in shipyard_rows(scene) {
-        let ship_type = city.orders.ships[slot].ship_type;
+        let ship_type = nations.city(nation, &city_orders).ships[slot].ship_type;
         let available = ship_type != ShipType::NoShip;
         bind_recruitment_order_row(
             &mut commands,
@@ -132,7 +133,9 @@ fn shipyard_queue_pictures(
 pub(in crate::ui::city) fn render_shipyard(
     dialog: Single<(&generated::Shipyard9207, Ref<ShipyardUi>)>,
     turn: Res<TurnState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    city_orders: Query<&CityOrders>,
+    stockpiles: Query<&Stockpile>,
     mut assets: RetailUiAssets,
     mut ui: CityUi,
 ) {
@@ -142,12 +145,11 @@ pub(in crate::ui::city) fn render_shipyard(
         row.render(
             &mut ui,
             slot == view.selected,
-            city_order_quantity(nation, CityOrderId::Ship(slot), &nations),
+            city_order_quantity(nation, CityOrderId::Ship(slot), &nations, &city_orders),
         );
     }
-    let major = nations.major(nation);
-    let city = &major.city;
-    let ship_type = city.orders.ships[view.selected].ship_type;
+
+    let ship_type = nations.city(nation, &city_orders).ships[view.selected].ship_type;
     if ship_type == ShipType::NoShip {
         return;
     }
@@ -164,7 +166,7 @@ pub(in crate::ui::city) fn render_shipyard(
         }
         let Some(resource) = resource else { continue };
         let required = costs[resource];
-        let available = city.stockpile[resource];
+        let available = nations.city(nation, &stockpiles)[resource];
         if view.is_changed() {
             ui.text(required_label, required.to_string());
         }

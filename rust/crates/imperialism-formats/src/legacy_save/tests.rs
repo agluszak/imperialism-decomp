@@ -6,8 +6,7 @@ use super::parse::*;
 use super::write::{write_city_tasks, write_city_transport_requests, write_navy_mission};
 use super::*;
 use crate::legacy_stream::{LegacyStream, LegacyWriter};
-use bevy_ecs::prelude::Res;
-use bevy_ecs::prelude::World;
+use bevy_ecs::prelude::{Query, Res, World};
 use imperialism_core::*;
 
 fn parse_fixture(bytes: &[u8]) -> LegacySaveV62 {
@@ -1320,11 +1319,11 @@ fn projects_exact_fixture_phase_ten_inputs_and_ocean() {
             };
             assert_eq!(province_targets[province], expected);
         }
-        assert_eq!(major.economy.army_movement_budget, 15);
+        assert_eq!(major.economy.military_budget.army_movement_budget, 15);
     }
     let human = state.nations.major(MajorNationId::new(6));
     assert!(human.auto.is_none());
-    assert_eq!(human.economy.army_movement_budget, 15);
+    assert_eq!(human.economy.military_budget.army_movement_budget, 15);
     for province in ProvinceId::all() {
         assert_eq!(
             state.provinces[province].development_stage,
@@ -1474,7 +1473,7 @@ fn retail_projection_preserves_minister_identity_and_direct_state() {
         state
             .nations
             .majors()
-            .map(|nation| nation.economy.foreign_minister_personality)
+            .map(|nation| nation.economy.ministers.foreign_minister_personality)
             .collect::<Vec<_>>(),
         [
             ForeignMinisterPersonality::Trader,
@@ -1490,7 +1489,7 @@ fn retail_projection_preserves_minister_identity_and_direct_state() {
         state
             .nations
             .majors()
-            .map(|nation| nation.economy.foreign_minister_skill_index)
+            .map(|nation| nation.economy.ministers.foreign_minister_skill_index)
             .collect::<Vec<_>>(),
         [0, 4, 0, 4, 0, 5, 0]
     );
@@ -1502,9 +1501,9 @@ fn retail_projection_preserves_minister_identity_and_direct_state() {
         };
         let mut expected_interior = InteriorCivilianState::default();
         expected_interior.city_order_demand.expansions = expansions;
-        nation.economy.development_grant_by_nation == NationTable::<i16>::default()
-            && nation.economy.defense_minister_skill_index == 0
-            && *nation.economy.interior_civilian == expected_interior
+        nation.economy.development_grant_by_nation == DevelopmentGrants::default()
+            && nation.economy.ministers.defense_minister_skill_index == 0
+            && nation.economy.interior_civilian == expected_interior
     }));
     assert_eq!(
         state
@@ -1519,6 +1518,7 @@ fn retail_projection_preserves_minister_identity_and_direct_state() {
             .nations
             .major(MajorNationId::new(6))
             .economy
+            .ministers
             .foreign_minister_personality,
         ForeignMinisterPersonality::Base,
         "the human constructs the base minister even though setup policy 3 names Diplomat"
@@ -1575,9 +1575,9 @@ fn retail_projection_preserves_country_and_province_semantics() {
     let state = save.game_state(game_context()).unwrap();
 
     let nation_zero = &state.nations.major(MajorNationId::new(0)).common;
-    assert_eq!(nation_zero.status(), CountryStatus::Independent);
+    assert_eq!(nation_zero.status, CountryStatus::Independent);
     assert_eq!(
-        nation_zero.owned_regions(),
+        nation_zero.owned_regions.0,
         [79, 80, 89, 90, 91, 100, 101, 111]
             .map(ProvinceId::new)
             .to_vec()
@@ -1630,23 +1630,33 @@ fn retail_projection_preserves_country_and_province_semantics() {
         );
     }
 
-    let share_region_class = |other| {
-        do_nation_territories_share_region_class(
-            NationId::new(0),
-            NationId::new(other),
-            &state.map,
-            &state.nations,
+    let world = &mut state.start();
+    let mut share_region_class = |other| {
+        world.access(
+            |map: Res<MapMgr>,
+             nations: Res<NationEntities>,
+             statuses: Query<&CountryStatus>,
+             holdings: Query<&Holdings>| {
+                do_nation_territories_share_region_class(
+                    NationId::new(0),
+                    NationId::new(other),
+                    &map,
+                    &nations,
+                    &statuses,
+                    &holdings,
+                )
+            },
         )
     };
     assert!(share_region_class(19));
     assert!(!share_region_class(1));
-    let world = &mut state.start();
     let mut border_linked = |other| {
         world.access(
             |map: Res<MapMgr>,
              provinces: Res<ProvinceEntities>,
              owners: ProvinceOwners,
-             nations: Res<Nations>| {
+             nations: Res<NationEntities>,
+             holdings: Query<&Holdings>| {
                 are_nations_border_linked(
                     NationId::new(0),
                     NationId::new(other),
@@ -1654,6 +1664,7 @@ fn retail_projection_preserves_country_and_province_semantics() {
                     &provinces,
                     &owners,
                     &nations,
+                    &holdings,
                 )
             },
         )
@@ -1717,7 +1728,8 @@ fn semantic_projection_preserves_inactive_pending_action_payload() {
             .next()
             .unwrap()
             .economy
-            .pending_actions[PendingActionKind::NavyGrowthReward]
+            .pending_actions
+            .0[PendingActionKind::NavyGrowthReward]
             .payload(),
         Some(0)
     );
@@ -1736,7 +1748,8 @@ fn navy_growth_handled_reward_levels_round_trip_through_retail_save() {
         .nations
         .major(MajorNationId::new(0))
         .economy
-        .pending_actions[PendingActionKind::NavyGrowthReward];
+        .pending_actions
+        .0[PendingActionKind::NavyGrowthReward];
     assert_eq!(pending.status(), PendingActionStatus::from_retail(0x34));
     assert_eq!(pending.growth_reward_level(), Some(1));
     assert_eq!(pending.payload(), Some(1));
@@ -1757,7 +1770,8 @@ fn navy_growth_handled_reward_levels_round_trip_through_retail_save() {
         .nations
         .major(MajorNationId::new(0))
         .economy
-        .pending_actions[PendingActionKind::NavyGrowthReward];
+        .pending_actions
+        .0[PendingActionKind::NavyGrowthReward];
     assert_eq!(pending.status(), PendingActionStatus::from_retail(0x34));
     assert_eq!(pending.growth_reward_level(), Some(1));
 
@@ -1773,7 +1787,8 @@ fn navy_growth_handled_reward_levels_round_trip_through_retail_save() {
         .nations
         .major(MajorNationId::new(0))
         .economy
-        .pending_actions[PendingActionKind::NavyGrowthReward];
+        .pending_actions
+        .0[PendingActionKind::NavyGrowthReward];
     assert_eq!(pending.status(), PendingActionStatus::from_retail(0x39));
     assert_eq!(pending.growth_reward_level(), Some(6));
 }
@@ -1797,7 +1812,12 @@ fn deal_book_projection_reconstructs_retail_sorted_load_order() {
 
     let state = save.game_state(game_context()).unwrap();
     assert_eq!(
-        state.nations.major(MajorNationId::new(0)).economy.deal_book[TradeCommodity::Cotton],
+        state
+            .nations
+            .major(MajorNationId::new(0))
+            .economy
+            .deal_book
+            .0[TradeCommodity::Cotton],
         vec![
             TradeDealBookEntry {
                 kind: DealBookEntryKind::Accept,
@@ -2124,10 +2144,19 @@ fn retained_battle_report_sides_keep_captions_through_load_and_resave() {
 fn cached_overlay_anchor_round_trips_through_save_and_load() {
     let save = parse_fixture(RETAIL_FIXTURE);
     let parts = save.game_state_parts(game_context()).unwrap();
-    let mut game = parts.with_loaded_stacks();
+    let world = &mut parts.with_loaded_stacks().start();
     let nation = NationId::new(0);
-    let anchor = overlay_anchor_for_nation(nation, &game.map, &mut game.nations)
+    let anchor = world
+        .access(
+            |map: Res<MapMgr>,
+             nations: Res<NationEntities>,
+             homes: Query<&HomeTile>,
+             mut anchors: Query<&mut OverlayAnchor>| {
+                overlay_anchor_for_nation(nation, &map, &nations, &homes, &mut anchors)
+            },
+        )
         .expect("the active nation has an overlay anchor");
+    let game = GameSnapshot::capture(world);
     let bytes = LegacySaveV62::from_game_state(
         &game,
         TileId::new(1),
@@ -2139,8 +2168,13 @@ fn cached_overlay_anchor_round_trips_through_save_and_load() {
     .to_bytes();
     let loaded = load_game_from_bytes(&bytes, game_context()).expect("rust-written save loads");
     assert_eq!(
-        loaded.game.nations.overlay_anchor_tile(nation),
-        Some(anchor)
+        loaded
+            .game
+            .nations
+            .common(nation)
+            .unwrap()
+            .overlay_anchor_tile,
+        OverlayAnchor(Some(anchor))
     );
 }
 
@@ -2155,8 +2189,8 @@ fn eliminated_major_slot_stays_absent_through_save_and_load() {
     let state = parse_fixture(&save.to_bytes())
         .game_state(game_context())
         .unwrap();
-    assert!(!state.nations.major_is_present(eliminated));
-    assert!(state.nations.major_is_present(MajorNationId::new(1)));
+    assert!(!state.nations.try_major(eliminated).is_some());
+    assert!(state.nations.try_major(MajorNationId::new(1)).is_some());
 
     let bytes = LegacySaveV62::from_game_state(
         &state,
@@ -2168,7 +2202,7 @@ fn eliminated_major_slot_stays_absent_through_save_and_load() {
     )
     .to_bytes();
     let round_tripped = parse_fixture(&bytes).game_state(game_context()).unwrap();
-    assert!(!round_tripped.nations.major_is_present(eliminated));
+    assert!(!round_tripped.nations.try_major(eliminated).is_some());
 }
 
 #[test]
@@ -2196,10 +2230,10 @@ fn protectorate_keeps_its_slot_without_city_or_ministers_after_an_elimination() 
 
     let loaded = load_game_from_bytes(&save.to_bytes(), game_context()).unwrap();
     let nations = &loaded.game.nations;
-    assert!(!nations.major_is_present(eliminated));
+    assert!(!nations.try_major(eliminated).is_some());
     let subject = nations.major(protectorate);
     assert_eq!(
-        subject.common.status(),
+        subject.common.status,
         CountryStatus::ProtectorateOf(player.nation())
     );
     assert_eq!(subject.city, CityState::inactive());

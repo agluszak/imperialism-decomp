@@ -376,13 +376,13 @@ impl MapMgr {
     /// Retail `TMapMgr::SetOwner`.
     ///
     /// The owner-border cache is rebuilt for the changed tile and its six
-    /// neighbors. A town marker on a port/city tile moves between the two
-    /// great powers' ordered town lists before province-level country dispatch.
-    pub fn set_owner(&mut self, nations: &mut Nations, tile: TileId, new_owner: NationId) {
+    /// neighbors. Returns the old owner of a port/city tile, whose town
+    /// marker changes hands too.
+    pub(crate) fn set_owner(&mut self, tile: TileId, new_owner: NationId) -> Option<NationId> {
         let old_owner = self[tile].owner_nation;
         let new_owner_tag = Some(TileOwnerTag::from_nation(new_owner));
         if old_owner == new_owner_tag {
-            return;
+            return None;
         }
 
         self[tile].owner_nation = new_owner_tag;
@@ -402,21 +402,9 @@ impl MapMgr {
         }
 
         if self[tile].flags.bits() & 0x14 == 0 {
-            return;
+            return None;
         }
-        let Some(old_owner) = old_owner.and_then(TileOwnerTag::nation) else {
-            return;
-        };
-        let Some(old_owner) = MajorNationId::from_nation(old_owner) else {
-            return;
-        };
-        let Some((_, mut town)) = nations.majors[&old_owner].towns.shift_remove_entry(&tile) else {
-            return;
-        };
-        town.owner_nation = new_owner;
-        let new_owner = MajorNationId::from_nation(new_owner)
-            .expect("town-bearing tile transfer requires a great-power destination");
-        nations.majors[&new_owner].towns.insert(tile, town);
+        old_owner.and_then(TileOwnerTag::nation)
     }
 
     /// Retail `TMapMgr::UpdateTileNeighborBorderInfluenceCounters`.
@@ -1034,7 +1022,24 @@ impl TileDevelopment {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::diplomacy::overlay_anchor_for_nation;
+    use bevy_ecs::prelude::{Query, Res, World};
+
+    fn overlay_anchor_for_nation(nation: NationId, world: &mut World) -> Option<TileId> {
+        world.access(
+            |map: Res<MapMgr>,
+             nations: Res<NationEntities>,
+             homes: Query<&HomeTile>,
+             mut anchors: Query<&mut OverlayAnchor>| {
+                crate::diplomacy::overlay_anchor_for_nation(
+                    nation,
+                    &map,
+                    &nations,
+                    &homes,
+                    &mut anchors,
+                )
+            },
+        )
+    }
 
     #[test]
     fn tile_yield_uses_the_retail_offset_even_after_a_fourth_development() {
@@ -1201,7 +1206,8 @@ mod tests {
             .nations
             .major_mut(MajorNationId::new(0))
             .common
-            .home_tile = Some(TileId::new(1));
+            .home_tile
+            .0 = Some(TileId::new(1));
         let home = TileId::new(1);
         state.map[home].province = Some(ProvinceId::new(0));
         state.map.provinces[ProvinceId::new(0)].region_class = Some(1);
@@ -1209,18 +1215,16 @@ mod tests {
             state.map[tile].owner_nation = Some(owner);
             state.map[tile].province = Some(ProvinceId::new(0));
         }
-        let cached = overlay_anchor_for_nation(nation, &state.map, &mut state.nations)
-            .expect("nation 0 has an overlay anchor");
+        let world = &mut state.start();
+        let cached =
+            overlay_anchor_for_nation(nation, world).expect("nation 0 has an overlay anchor");
 
         // A second, far-away owned tile in the same home region would shift a
         // fresh representative-tile average; the cached anchor must stay put.
         let far = TileId::new(400);
-        state.map[far].owner_nation = Some(owner);
-        state.map[far].province = Some(ProvinceId::new(0));
-        assert_eq!(
-            overlay_anchor_for_nation(nation, &state.map, &mut state.nations),
-            Some(cached)
-        );
+        world.resource_mut::<MapMgr>()[far].owner_nation = Some(owner);
+        world.resource_mut::<MapMgr>()[far].province = Some(ProvinceId::new(0));
+        assert_eq!(overlay_anchor_for_nation(nation, world), Some(cached));
         assert_ne!(cached, far);
     }
 }

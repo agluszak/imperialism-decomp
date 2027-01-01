@@ -1,15 +1,16 @@
 use bevy_ecs::prelude::{Entity, Query, Res, With, World};
 use imperialism_core::{
-    ArmyOrders, ArmyUnitCategory, BattleReports, CouncilDecision, CouncilStage, Difficulty,
-    DiplomacyState, EliminationOutcome, FocusedFleet, GameSnapshot, JoinsOrder, MajorNationId,
-    MapMgr, MapTopology, NationId, Nations, NavalBattleAction, Ocean, PhaseCode, ProvinceEntities,
-    ProvinceId, ProvinceName, ProvinceOwner, ProvinceOwners, RandomGameNames, RetailCrtRng,
-    ScenarioMapId, ShipType, StandingOrders, TaskForceId, TechnologyState, TurnAnswer, TurnOptions,
-    TurnState, TurnStop, WorldAccess, ZoneKind, advance_turn, answer,
-    apply_army_province_selection, apply_navy_action, army_action_at, army_toolbar_counts,
-    begin_campaign, change_province_owner, click_strategic_map, council_stage, create_random_game,
-    create_scenario_game, do_elimination_phase, generate_random_setup_preview_with_clock_seed,
-    navy_map_action, pending_land_battle, synchronize_army_battle,
+    ArmyOrders, ArmyUnitCategory, BattleReports, CouncilDecision, CouncilStage, CountryName,
+    Difficulty, DiplomacyState, EliminationOutcome, FocusedFleet, GameSnapshot, Holdings,
+    JoinsOrder, MajorNationId, MapMgr, MapTopology, NationAccess, NationEntities, NationId,
+    NavalBattleAction, Ocean, PhaseCode, ProvinceEntities, ProvinceId, ProvinceName, ProvinceOwner,
+    ProvinceOwners, RandomGameNames, RetailCrtRng, ScenarioMapId, ShipType, StandingOrders,
+    TaskForceId, TechnologyState, TurnAnswer, TurnOptions, TurnState, TurnStop, WorldAccess,
+    ZoneKind, advance_turn, answer, apply_army_province_selection, apply_navy_action,
+    army_action_at, army_toolbar_counts, begin_campaign, change_province_owner,
+    click_strategic_map, council_stage, create_random_game, create_scenario_game,
+    do_elimination_phase, generate_random_setup_preview_with_clock_seed, navy_map_action,
+    pending_land_battle, synchronize_army_battle,
 };
 use imperialism_formats::RetailAssets;
 use std::sync::LazyLock;
@@ -91,12 +92,7 @@ fn all_playable_scenario_nations_advance_at_least_four_seasons() -> anyhow::Resu
 }
 
 fn enter_scenario(world: &mut World, scenario: ScenarioMapId) {
-    assert!(NationId::all().all(|nation| {
-        world
-            .resource::<Nations>()
-            .display_name(nation)
-            .is_some_and(|name| !name.is_empty())
-    }));
+    assert!(NationId::all().all(|nation| !world.nation::<CountryName>(nation).0.is_empty()));
     assert_eq!(world.resource::<MapMgr>().topology, MapTopology::Bounded);
     assert!(!world.resource::<Ocean>().routes.is_empty());
     if scenario.index() == 13 {
@@ -156,12 +152,7 @@ fn military_tutorial_starts_with_defense_missions_and_visible_fleets() -> anyhow
     // before assigning the scripted garrisons to them.
     let missions = GameSnapshot::capture(world).missions;
     for ai in MajorNationId::all().filter(|&nation| nation != player) {
-        for &province in world
-            .resource::<Nations>()
-            .common(ai.nation())
-            .unwrap()
-            .owned_regions()
-        {
+        for &province in &world.nation::<Holdings>(ai.nation()).0 {
             assert!(missions.entries().any(|(_, mission)| {
                 mission.nation == ai.nation()
                     && matches!(mission.data, MissionData::DefendProvince { province: p, .. } if p == province)
@@ -322,22 +313,17 @@ fn campaign_continues_for_forty_years_after_a_major_power_is_eliminated() -> any
     let world = &mut game.start();
     let stop = begin_campaign(OPTIONS, world);
     return_to_orders(world, stop);
-    let provinces = world
-        .resource::<Nations>()
-        .common(eliminated)
-        .unwrap()
-        .owned_regions()
-        .to_vec();
+    let provinces = world.nation::<Holdings>(eliminated).0.to_vec();
     assert!(!provinces.is_empty());
     for province in provinces {
         change_province_owner(province, player.nation(), world);
     }
     assert_eq!(do_elimination_phase(world), EliminationOutcome::Continue);
-    assert!(world.resource::<Nations>().common(eliminated).is_none());
+    assert!(!world.resource::<NationEntities>().contains(eliminated));
     let stop = advance_turn(OPTIONS, world);
     return_to_orders(world, stop);
     advance_seasons(world, player, 160);
-    assert!(world.resource::<Nations>().common(eliminated).is_none());
+    assert!(!world.resource::<NationEntities>().contains(eliminated));
     Ok(())
 }
 

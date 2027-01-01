@@ -6,8 +6,9 @@ use crate::combat_moves::normalized_province_owner;
 use crate::components::{Owner, UnitName};
 use crate::technology::upgrade_military_unit;
 use crate::{
-    ArmyAssignment, ArmyUnitCategory, MajorNationId, MilitaryOrderCode, MilitaryUnitKind, Nations,
-    ProvinceEntities, ProvinceId, ProvinceOwners, TechnologyState, TurnState,
+    ArmyAssignment, ArmyUnitCategory, CountryStatus, Credit, DiplomacyEligible, MajorNationId,
+    MilitaryOrderCode, MilitaryUnitKind, NationEntities, ProvinceEntities, ProvinceId,
+    ProvinceOwners, Stockpile, TechnologyState, Treasury, TurnState,
 };
 use bevy_ecs::prelude::*;
 
@@ -111,17 +112,31 @@ fn upgrade_unit(
     province_ids: Query<&ProvinceId>,
     province_owners: ProvinceOwners,
     technology: Res<TechnologyState>,
-    mut nations: ResMut<Nations>,
+    nations: Res<NationEntities>,
+    statuses: Query<&CountryStatus>,
+    mut treasuries: Query<&mut Treasury>,
+    eligible: Query<&DiplomacyEligible>,
+    credits: Query<&Credit>,
+    mut stockpiles: Query<&mut Stockpile>,
     mut units: Query<(&Owner, &StationedIn, &mut MilitaryUnitKind)>,
 ) {
     if let Some(nation) = MajorNationId::from_nation(turn.active_nation)
         && let Ok((owner, station, mut kind)) = units.get_mut(command.unit)
         && owner.0 == nation.nation()
         && let Ok(&province) = province_ids.get(station.0)
-        && normalized_province_owner(province, &provinces, &province_owners, &nations)
+        && normalized_province_owner(province, &provinces, &province_owners, &nations, &statuses)
             == Some(nation.nation())
     {
-        upgrade_military_unit(nation, &mut kind, &technology, &mut nations);
+        upgrade_military_unit(
+            nation,
+            &mut kind,
+            &technology,
+            &nations,
+            &mut treasuries,
+            &eligible,
+            &credits,
+            &mut stockpiles,
+        );
     }
 }
 

@@ -37,7 +37,9 @@ pub(super) fn bind_ocean_view(
     assets: &RetailTextAssets,
     ocean: Entity,
     ocean_state: &Ocean,
-    nations: &Nations,
+    nations: &NationEntities,
+    names: &Query<&CountryName>,
+    anchors: &Query<&OverlayAnchor>,
 ) {
     // The retail order is terrain, hover outlines, then captions. Only the
     // outlines need clipping for the half-cells along the viewport edges.
@@ -46,7 +48,15 @@ pub(super) fn bind_ocean_view(
         ocean,
         assets.palette_color(MAP_SELECTION_PALETTE_INDEX),
     );
-    let labels = spawn_ocean_labels(commands, assets, ocean, ocean_state, nations);
+    let labels = spawn_ocean_labels(
+        commands,
+        assets,
+        ocean,
+        ocean_state,
+        nations,
+        names,
+        anchors,
+    );
     commands.entity(ocean).insert((
         OceanMapCanvas {
             labels,
@@ -233,7 +243,9 @@ fn spawn_ocean_labels(
     assets: &RetailTextAssets,
     canvas: Entity,
     ocean: &Ocean,
-    nations: &Nations,
+    nations: &NationEntities,
+    names: &Query<&CountryName>,
+    anchors: &Query<&OverlayAnchor>,
 ) -> Vec<OceanLabel> {
     let (zone_font, zone_layout, zone_line_height, _) =
         assets.text_style(RetailTextStylePreset::explicit(3, 2, 12, 1));
@@ -266,8 +278,8 @@ fn spawn_ocean_labels(
 
         // Retail draws the nation name once in the main color with a +1,+1
         // shadow copy; model it as a single Text + TextShadow entity.
-        for (_, common) in nations.common_states() {
-            let Some(tile) = common.overlay_anchor_tile else {
+        for nation in nations.ids() {
+            let Some(tile) = nations.read(nation, anchors).0 else {
                 continue;
             };
             labels.push(spawn_ocean_label(
@@ -276,7 +288,7 @@ fn spawn_ocean_labels(
                 assets
                     .assets()
                     .language()
-                    .plain_country_name(&common.display_name),
+                    .plain_country_name(&nations.read(nation, names).0),
                 Vec2::new(0.0, -14.0),
                 assets.palette_color(0),
                 assets.palette_color(0x13),
@@ -623,6 +635,23 @@ mod tests {
         );
     }
 
+    fn overlay_anchor_for_nation(nation: NationId, world: &mut World) -> Option<TileId> {
+        world.access(
+            |map: Res<MapMgr>,
+             nations: Res<NationEntities>,
+             homes: Query<&HomeTile>,
+             mut anchors: Query<&mut OverlayAnchor>| {
+                imperialism_core::overlay_anchor_for_nation(
+                    nation,
+                    &map,
+                    &nations,
+                    &homes,
+                    &mut anchors,
+                )
+            },
+        )
+    }
+
     #[test]
     fn nation_ocean_label_keeps_its_bind_time_overlay_anchor() {
         let nation = NationId::new(0);
@@ -646,17 +675,17 @@ mod tests {
             .expect("nation 0 owns another tile in the same ocean view");
 
         keep_only_owned_tile(&mut first_parts.map, owner, first_tile);
-        let mut first = first_parts.with_loaded_stacks();
+        let first = first_parts.with_loaded_stacks();
         assert_eq!(
-            overlay_anchor_for_nation(nation, &first.map, &mut first.nations),
+            overlay_anchor_for_nation(nation, &mut first.clone().start()),
             Some(first_tile)
         );
 
         let mut second_parts = beginning_of_game_parts_with(strategic_map_beginning_context());
         keep_only_owned_tile(&mut second_parts.map, owner, second_tile);
-        let mut second = second_parts.with_loaded_stacks();
+        let second = second_parts.with_loaded_stacks();
         assert_eq!(
-            overlay_anchor_for_nation(nation, &second.map, &mut second.nations),
+            overlay_anchor_for_nation(nation, &mut second.clone().start()),
             Some(second_tile)
         );
 

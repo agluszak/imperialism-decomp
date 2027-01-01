@@ -129,7 +129,8 @@ native!(army_click_blocked, |world, case: ArmyTileCase| {
              owners: ProvinceOwners,
              explored: Query<&ExploredBy>,
              diplomacy: Res<DiplomacyState>,
-             nations: Res<Nations>,
+             nations: Res<NationEntities>,
+             statuses: Query<&CountryStatus>,
              units: StandingOrders,
              civilians: StandingCivilians| {
                 army_map_cursor_state(
@@ -144,6 +145,7 @@ native!(army_click_blocked, |world, case: ArmyTileCase| {
                     &explored,
                     &diplomacy,
                     &nations,
+                    &statuses,
                     &units,
                     &civilians,
                 )
@@ -226,7 +228,8 @@ native!(army_selection_cycling, |world, case: ArmyProvinceCase| {
         world.access(
             |provinces: Res<ProvinceEntities>,
              owners: ProvinceOwners,
-             nations: Res<Nations>,
+             nations: Res<NationEntities>,
+             statuses: Query<&CountryStatus>,
              units: StandingOrders| {
                 find_next_selectable_army_province(
                     nation,
@@ -234,6 +237,7 @@ native!(army_selection_cycling, |world, case: ArmyProvinceCase| {
                     &provinces,
                     &owners,
                     &nations,
+                    &statuses,
                     &units,
                 )
             },

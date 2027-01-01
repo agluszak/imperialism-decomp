@@ -1,6 +1,7 @@
 pub(crate) mod interior;
 
 use crate::*;
+use bevy_ecs::prelude::Component;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -10,7 +11,7 @@ pub struct AiTradeState {
 }
 
 /// Persistent inputs and pending work owned by retail's city interior minister.
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Component, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct InteriorCivilianState {
     pub pending_recruitment: Option<CivilianUnitKind>,
     pub railhead_target: Option<TileId>,

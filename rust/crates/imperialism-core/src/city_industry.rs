@@ -1,5 +1,5 @@
 use crate::navy_orders::NAVY_DESCRIPTORS;
-use crate::{CityState, RngState, ShipType, ShipTypeTable};
+use crate::{OutputCounts, RngState, ShipType, ShipTypeTable};
 
 impl ShipType {
     /// TShip::GetTypeCargoHold, shared by production reports and merchant allocation.
@@ -12,7 +12,7 @@ impl ShipType {
     }
 }
 
-impl CityState {
+impl OutputCounts {
     pub(crate) fn merchant_capacity(&self) -> i16 {
         self.ship_order_count_by_type
             .iter()
@@ -108,20 +108,26 @@ mod tests {
     #[test]
     fn computes_both_retail_weighted_average_variants() {
         let mut state = city();
-        assert_eq!(state.average_descriptor_weight_times_ten(), 0);
-        assert_eq!(state.average_allocation_weight_times_ten(), 1);
+        assert_eq!(state.output_counts.average_descriptor_weight_times_ten(), 0);
+        assert_eq!(state.output_counts.average_allocation_weight_times_ten(), 1);
 
-        state.ship_order_count_by_type[ShipType::Trader] = 1;
-        state.ship_order_count_by_type[ShipType::Indiaman] = 2;
-        assert_eq!(state.average_descriptor_weight_times_ten(), 10);
-        assert_eq!(state.average_allocation_weight_times_ten(), 33);
+        state.output_counts.ship_order_count_by_type[ShipType::Trader] = 1;
+        state.output_counts.ship_order_count_by_type[ShipType::Indiaman] = 2;
+        assert_eq!(
+            state.output_counts.average_descriptor_weight_times_ten(),
+            10
+        );
+        assert_eq!(
+            state.output_counts.average_allocation_weight_times_ten(),
+            33
+        );
     }
 
     #[test]
     fn allocation_skips_blocked_rows_and_consumes_the_exact_crt_stream() {
         let mut state = city();
-        state.ship_order_count_by_type[ShipType::Trader] = 3;
-        state.ship_order_count_by_type[ShipType::Frigate] = 100;
+        state.output_counts.ship_order_count_by_type[ShipType::Trader] = 3;
+        state.output_counts.ship_order_count_by_type[ShipType::Frigate] = 100;
         let mut output = ShipTypeTable::default();
         let mut rng = RngState {
             crt_rand: RetailCrtRng::from_state(1),
@@ -130,13 +136,21 @@ mod tests {
         };
 
         assert_eq!(
-            state.allocate_random_resource_counts(5, &mut output, &mut rng),
+            state
+                .output_counts
+                .allocate_random_resource_counts(5, &mut output, &mut rng),
             5
         );
         assert_eq!(output[ShipType::Trader], 3);
         assert_eq!(output[ShipType::Frigate], 0);
-        assert_eq!(state.ship_order_count_by_type[ShipType::Trader], 0);
-        assert_eq!(state.ship_order_count_by_type[ShipType::Frigate], 100);
+        assert_eq!(
+            state.output_counts.ship_order_count_by_type[ShipType::Trader],
+            0
+        );
+        assert_eq!(
+            state.output_counts.ship_order_count_by_type[ShipType::Frigate],
+            100
+        );
         assert_eq!(rng.crt_rand, RetailCrtRng::from_state(415_139_642));
         assert_eq!(rng.map_generation, RetailLcg::from_state(2));
         assert_eq!(rng.zone_status, RetailLcg::from_state(3));
@@ -145,7 +159,7 @@ mod tests {
     #[test]
     fn zero_budget_leaves_counts_and_rng_untouched() {
         let mut state = city();
-        state.ship_order_count_by_type[ShipType::Trader] = 1;
+        state.output_counts.ship_order_count_by_type[ShipType::Trader] = 1;
         let mut output = ShipTypeTable::default();
         let mut rng = RngState {
             crt_rand: RetailCrtRng::from_state(1),
@@ -153,10 +167,15 @@ mod tests {
             zone_status: RetailLcg::from_state(3),
         };
         assert_eq!(
-            state.allocate_random_resource_counts(0, &mut output, &mut rng),
+            state
+                .output_counts
+                .allocate_random_resource_counts(0, &mut output, &mut rng),
             0
         );
-        assert_eq!(state.ship_order_count_by_type[ShipType::Trader], 1);
+        assert_eq!(
+            state.output_counts.ship_order_count_by_type[ShipType::Trader],
+            1
+        );
         assert_eq!(rng.crt_rand, RetailCrtRng::from_state(1));
     }
 }

@@ -183,7 +183,14 @@ pub(in crate::ui::city) fn bind_industry<T: IndustryScene>(
     scenes: SceneParts<T>,
     assets: RetailUiAssets,
     turn: Res<TurnState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    treasuries: Query<&Treasury>,
+    eligible: Query<&DiplomacyEligible>,
+    credits: Query<&Credit>,
+    city_orders: Query<&CityOrders>,
+    production: Query<&Production>,
+    stockpiles: Query<&Stockpile>,
+    workforces: Query<&Workforce>,
 ) {
     let controls = scenes.of(root).controls();
     let slot = T::FACILITY.slot();
@@ -202,7 +209,20 @@ pub(in crate::ui::city) fn bind_industry<T: IndustryScene>(
         bind_input_marker(&mut commands, &assets, control);
     }
     for &(item, row) in &controls.orders {
-        bind_order_bar(&mut commands, row, CityOrderId::Item(item), &turn, &nations);
+        bind_order_bar(
+            &mut commands,
+            row,
+            CityOrderId::Item(item),
+            &turn,
+            &nations,
+            &treasuries,
+            &eligible,
+            &credits,
+            &city_orders,
+            &production,
+            &stockpiles,
+            &workforces,
+        );
     }
     bind_screen_action(
         &mut commands,
@@ -217,25 +237,42 @@ pub(in crate::ui::city) fn bind_industry<T: IndustryScene>(
 pub(in crate::ui::city) fn render_industry(
     dialogs: Query<(&CityBuildingDialog, &IndustryControls)>,
     turn: Res<TurnState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    city_orders: Query<&CityOrders>,
+    production: Query<&Production>,
+    stockpiles: Query<&Stockpile>,
+    workforces: Query<&Workforce>,
     assets: Res<RetailAssetsResource>,
     mut ui: CityUi,
 ) {
     let nation = turn.active_major_nation();
     for (dialog, view) in &dialogs {
         let slot = dialog.slot;
-        let city = &nations.major(nation).city;
+
         let capacity_template = city_text(&assets, 0x10);
         ui.text(
             view.capacity,
-            format_retail_number(&assets, &capacity_template, city.production_orders[slot]),
+            format_retail_number(
+                &assets,
+                &capacity_template,
+                nations.city(nation, &production).production_orders[slot],
+            ),
         );
-        ui.visible(view.labor, city.population.strength() >= 2);
+        ui.visible(
+            view.labor,
+            nations.city(nation, &workforces).strength() >= 2,
+        );
         for &(resource, entity) in &view.stocks {
             let minimum = view.minimum_stock(resource);
-            ui.visible(entity, city.stockpile[resource] < minimum);
+            ui.visible(
+                entity,
+                nations.city(nation, &stockpiles)[resource] < minimum,
+            );
         }
-        ui.visible(view.expanding, city_is_expanding(city, slot));
+        ui.visible(
+            view.expanding,
+            city_is_expanding(nations.city(nation, &city_orders), slot),
+        );
     }
 }
 

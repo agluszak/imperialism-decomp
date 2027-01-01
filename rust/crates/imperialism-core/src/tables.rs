@@ -107,7 +107,17 @@ impl ShipType {
 pub type ShipTypeTable<T> = EnumMap<ShipType, T>;
 
 /// Fixed capacities maintained for every major nation.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(
+    bevy_ecs::component::Component,
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    Deserialize,
+    Eq,
+    PartialEq,
+    Serialize,
+)]
 pub struct NationCapacities {
     pub available_merchant: i16,
     pub trade_offer: i16,

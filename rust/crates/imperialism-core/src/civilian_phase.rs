@@ -34,11 +34,29 @@ pub fn rebuild_nation_resource_yields(
     provinces: &ProvinceEntities,
     development: &Query<&Development>,
     diplomacy: &DiplomacyState,
-    nations: &mut Nations,
+    nations: &NationEntities,
+    homes: &Query<&HomeTile>,
+    capacities: &mut Query<&mut NationCapacities>,
+    needs: &mut Query<&mut TransportNeeds>,
+    autos: &Query<&AutoGreatPowerState>,
+    towns: &Query<&Towns>,
+    town_tiles: &Query<&TownTile>,
+    town_states: &mut Query<&mut TownState>,
     patrols: &SeaPatrols,
 ) {
-    let mut influence = apply_town_transport_links(nation, turn, map, diplomacy, nations, patrols)
-        .expect("resource-yield rebuild requires the nation's home town marker");
+    let mut influence = apply_town_transport_links(
+        nation,
+        turn,
+        map,
+        diplomacy,
+        nations,
+        towns,
+        town_tiles,
+        town_states,
+        homes,
+        patrols,
+    )
+    .expect("resource-yield rebuild requires the nation's home town marker");
     // A reachable rail tile can lie outside every town's production radius.
     influence.fill(0);
     fill_resource_coverage(
@@ -47,6 +65,9 @@ pub fn rebuild_nation_resource_yields(
         |_, town| town.transport_linked,
         map,
         nations,
+        towns,
+        town_tiles,
+        &town_states.as_readonly(),
     );
 
     let mut current = ResourceTable::<i16>::default();
@@ -69,22 +90,22 @@ pub fn rebuild_nation_resource_yields(
         }
     }
 
-    let major = nations.major_mut(nation);
-    major.economy.need_current_by_type = current;
+    nations.write(nation, needs).need_current_by_type = current;
     for resource in all_resources() {
-        if major.economy.need_current_by_type[resource]
-            < major.economy.need_target_by_type[resource]
+        if nations.read(nation, needs).need_current_by_type[resource]
+            < nations.read(nation, needs).need_target_by_type[resource]
         {
-            major
-                .economy
-                .update_need_target(resource, major.economy.need_current_by_type[resource]);
+            let mut needs = nations.write(nation, needs);
+            let current = needs.need_current_by_type[resource];
+            needs.update_need_target(resource, current, &mut nations.write(nation, capacities));
         }
     }
-    if major.is_auto() {
-        let fish = major.economy.need_current_by_type[ResourceKind::Fish];
-        major.economy.need_current_by_type[ResourceKind::Fish] = 0;
-        major.economy.need_current_by_type[ResourceKind::Livestock] =
-            major.economy.need_current_by_type[ResourceKind::Livestock].wrapping_add(fish);
+    if nations.get(nation, autos).is_some() {
+        let fish = nations.read(nation, needs).need_current_by_type[ResourceKind::Fish];
+        nations.write(nation, needs).need_current_by_type[ResourceKind::Fish] = 0;
+        nations.write(nation, needs).need_current_by_type[ResourceKind::Livestock] =
+            nations.write(nation, needs).need_current_by_type[ResourceKind::Livestock]
+                .wrapping_add(fish);
     }
 }
 
@@ -94,10 +115,25 @@ pub(crate) fn resource_connection_map(
     turn: &TurnState,
     map: &MapMgr,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    towns: &Query<&Towns>,
+    town_tiles: &Query<&TownTile>,
+    town_states: &Query<&TownState>,
+    homes: &Query<&HomeTile>,
     patrols: &SeaPatrols,
 ) -> Option<Vec<u8>> {
-    let network = transport_network(nation, turn, map, diplomacy, nations, patrols)?;
+    let network = transport_network(
+        nation,
+        turn,
+        map,
+        diplomacy,
+        nations,
+        towns,
+        town_tiles,
+        town_states,
+        homes,
+        patrols,
+    )?;
     let mut coverage = vec![0; STRATEGIC_TILE_COUNT];
     fill_resource_coverage(
         nation,
@@ -105,6 +141,9 @@ pub(crate) fn resource_connection_map(
         |tile, town| network.links(tile, town),
         map,
         nations,
+        towns,
+        town_tiles,
+        town_states,
     );
     Some(coverage)
 }
@@ -115,10 +154,14 @@ fn fill_resource_coverage(
     influence: &mut [u8],
     linked: impl Fn(TileId, &TownState) -> bool,
     map: &MapMgr,
-    nations: &Nations,
+    nations: &NationEntities,
+    towns: &Query<&Towns>,
+    town_tiles: &Query<&TownTile>,
+    town_states: &Query<&TownState>,
 ) {
     let owner = Some(TileOwnerTag::from_nation(nation.nation()));
-    for (&town_tile, town) in &nations.major(nation).towns {
+    for (town_tile, town) in towns_of(nation, nations, towns, town_tiles) {
+        let town = town_states.get(town).expect("a town has its state");
         if !linked(town_tile, town) {
             continue;
         }
@@ -172,12 +215,28 @@ pub(crate) fn apply_town_transport_links(
     turn: &TurnState,
     map: &MapMgr,
     diplomacy: &DiplomacyState,
-    nations: &mut Nations,
+    nations: &NationEntities,
+    towns: &Query<&Towns>,
+    town_tiles: &Query<&TownTile>,
+    town_states: &mut Query<&mut TownState>,
+    homes: &Query<&HomeTile>,
     patrols: &SeaPatrols,
 ) -> Option<Vec<u8>> {
-    let network = transport_network(nation, turn, map, diplomacy, nations, patrols)?;
-    for (&tile, town) in &mut nations.major_mut(nation).towns {
-        town.transport_linked = network.links(tile, town);
+    let network = transport_network(
+        nation,
+        turn,
+        map,
+        diplomacy,
+        nations,
+        towns,
+        town_tiles,
+        &town_states.as_readonly(),
+        homes,
+        patrols,
+    )?;
+    for (tile, town) in towns_of(nation, nations, towns, town_tiles) {
+        let mut town = town_states.get_mut(town).expect("a town has its state");
+        town.transport_linked = network.links(tile, &town);
     }
     Some(network.routes)
 }
@@ -188,16 +247,24 @@ fn transport_network(
     turn: &TurnState,
     map: &MapMgr,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    towns: &Query<&Towns>,
+    town_tiles: &Query<&TownTile>,
+    town_states: &Query<&TownState>,
+    homes: &Query<&HomeTile>,
     patrols: &SeaPatrols,
 ) -> Option<TransportNetwork> {
-    let major = nations.major(nation);
-    let home_tile = major.common.home_tile?;
-    major.towns.get(&home_tile)?;
-    let mut unblocked_ports: Vec<_> = major
-        .towns
+    let home_tile = nations.read(nation, homes).0?;
+    let markers: Vec<_> = towns_of(nation, nations, towns, town_tiles)
+        .into_iter()
+        .map(|(tile, town)| (tile, town_states.get(town).expect("a town has its state")))
+        .collect();
+    if !markers.iter().any(|&(tile, _)| tile == home_tile) {
+        return None;
+    }
+    let mut unblocked_ports: Vec<_> = markers
         .iter()
-        .filter_map(|(&tile, town)| {
+        .filter_map(|&(tile, town)| {
             (town.enabled != 0
                 && has_reachable_sea_outside_beginning_turn_mask(
                     tile, turn, map, diplomacy, patrols,
@@ -216,8 +283,11 @@ fn transport_network(
     }
 
     if sea_access {
-        for &tile in &unblocked_ports {
-            if major.towns[&tile].active && influence[usize::from(tile.get())] == 0 {
+        for &(tile, town) in &markers {
+            if unblocked_ports.contains(&tile)
+                && town.active
+                && influence[usize::from(tile.get())] == 0
+            {
                 mark_transport_component(nation, tile, &mut influence, map);
             }
         }
@@ -336,8 +406,8 @@ fn sea_zone_allows_port_access(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    use bevy_ecs::prelude::{Res, ResMut};
+    use crate::test_support::{nation_records, town};
+    use bevy_ecs::prelude::{Res, World};
 
     #[test]
     fn transport_rebuild_updates_every_town_in_retail_list_order() {
@@ -360,9 +430,9 @@ mod tests {
             .insert(TileTransportLinks::for_direction(HexDirection::West));
 
         let major = &mut state.nations.majors[&nation];
-        major.common.home_tile = Some(home);
+        major.common.home_tile.0 = Some(home);
         major.towns = [
-            (home, TownState::for_frog_city(home, nation.nation())),
+            (home, TownState::for_frog_city(nation.nation())),
             (
                 second,
                 TownState {
@@ -388,7 +458,14 @@ mod tests {
              provinces: Res<ProvinceEntities>,
              development: Query<&Development>,
              diplomacy: Res<DiplomacyState>,
-             mut nations: ResMut<Nations>,
+             nations: Res<NationEntities>,
+             homes: Query<&HomeTile>,
+             mut capacities: Query<&mut NationCapacities>,
+             mut needs: Query<&mut TransportNeeds>,
+             autos: Query<&AutoGreatPowerState>,
+             towns: Query<&Towns>,
+             town_tiles: Query<&TownTile>,
+             mut town_states: Query<&mut TownState>,
              patrols: SeaPatrols| {
                 rebuild_nation_resource_yields(
                     nation,
@@ -397,14 +474,21 @@ mod tests {
                     &provinces,
                     &development,
                     &diplomacy,
-                    &mut nations,
+                    &nations,
+                    &homes,
+                    &mut capacities,
+                    &mut needs,
+                    &autos,
+                    &towns,
+                    &town_tiles,
+                    &mut town_states,
                     &patrols,
                 )
             },
         );
 
         assert_eq!(
-            world.resource::<Nations>().majors[&nation]
+            nation_records(world).majors[&nation]
                 .towns
                 .iter()
                 .map(|(_, town)| town.transport_linked)
@@ -436,9 +520,9 @@ mod tests {
             game.map[tile].edge_resources[0] = Some(ResourceKind::Cotton);
         }
         let major = game.nations.major_mut(nation);
-        major.common.home_tile = Some(home);
+        major.common.home_tile.0 = Some(home);
         major.towns = [home, depot]
-            .map(|tile| (tile, TownState::constructed(tile, nation.nation(), 0, 0)))
+            .map(|tile| (tile, TownState::constructed(nation.nation(), 0, 0)))
             .into_iter()
             .collect();
 
@@ -449,7 +533,14 @@ mod tests {
              provinces: Res<ProvinceEntities>,
              development: Query<&Development>,
              diplomacy: Res<DiplomacyState>,
-             mut nations: ResMut<Nations>,
+             nations: Res<NationEntities>,
+             homes: Query<&HomeTile>,
+             mut capacities: Query<&mut NationCapacities>,
+             mut needs: Query<&mut TransportNeeds>,
+             autos: Query<&AutoGreatPowerState>,
+             towns: Query<&Towns>,
+             town_tiles: Query<&TownTile>,
+             mut town_states: Query<&mut TownState>,
              patrols: SeaPatrols| {
                 rebuild_nation_resource_yields(
                     nation,
@@ -458,17 +549,40 @@ mod tests {
                     &provinces,
                     &development,
                     &diplomacy,
-                    &mut nations,
+                    &nations,
+                    &homes,
+                    &mut capacities,
+                    &mut needs,
+                    &autos,
+                    &towns,
+                    &town_tiles,
+                    &mut town_states,
                     &patrols,
                 )
             },
         );
-        let mut nations = world.resource_mut::<Nations>();
-        let major = nations.major_mut(nation);
-        assert!(major.towns[&depot].transport_linked);
-        assert_eq!(major.economy.need_current_by_type[ResourceKind::Cotton], 1);
-        major.economy.capacities.transport = 1;
-        major.economy.update_need_target(ResourceKind::Cotton, 1);
+
+        let linked = |tile, world: &World| {
+            let town = town(nation, tile, world).unwrap();
+            world.get::<TownState>(town).unwrap().transport_linked
+        };
+        assert!(linked(depot, world));
+        assert_eq!(
+            world.nation::<TransportNeeds>(nation).need_current_by_type[ResourceKind::Cotton],
+            1
+        );
+        world.nation_mut::<NationCapacities>(nation).transport = 1;
+        world.access(
+            |nations: Res<NationEntities>,
+             mut needs: Query<&mut TransportNeeds>,
+             mut capacities: Query<&mut NationCapacities>| {
+                nations.write(nation, &mut needs).update_need_target(
+                    ResourceKind::Cotton,
+                    1,
+                    &mut nations.write(nation, &mut capacities),
+                )
+            },
+        );
 
         world.resource_mut::<MapMgr>()[middle].transport_links = TileTransportLinks::empty();
         // An engineer sees the newly disconnected depot immediately. Previewing
@@ -479,9 +593,24 @@ mod tests {
                 |turn: Res<TurnState>,
                  map: Res<MapMgr>,
                  diplomacy: Res<DiplomacyState>,
-                 nations: Res<Nations>,
+                 nations: Res<NationEntities>,
+                 homes: Query<&HomeTile>,
+                 towns: Query<&Towns>,
+                 town_tiles: Query<&TownTile>,
+                 town_states: Query<&TownState>,
                  patrols: SeaPatrols| {
-                    resource_connection_map(nation, &turn, &map, &diplomacy, &nations, &patrols)
+                    resource_connection_map(
+                        nation,
+                        &turn,
+                        &map,
+                        &diplomacy,
+                        &nations,
+                        &towns,
+                        &town_tiles,
+                        &town_states,
+                        &homes,
+                        &patrols,
+                    )
                 },
             )
             .unwrap();
@@ -495,7 +624,14 @@ mod tests {
              provinces: Res<ProvinceEntities>,
              development: Query<&Development>,
              diplomacy: Res<DiplomacyState>,
-             mut nations: ResMut<Nations>,
+             nations: Res<NationEntities>,
+             homes: Query<&HomeTile>,
+             mut capacities: Query<&mut NationCapacities>,
+             mut needs: Query<&mut TransportNeeds>,
+             autos: Query<&AutoGreatPowerState>,
+             towns: Query<&Towns>,
+             town_tiles: Query<&TownTile>,
+             mut town_states: Query<&mut TownState>,
              patrols: SeaPatrols| {
                 rebuild_nation_resource_yields(
                     nation,
@@ -504,17 +640,33 @@ mod tests {
                     &provinces,
                     &development,
                     &diplomacy,
-                    &mut nations,
+                    &nations,
+                    &homes,
+                    &mut capacities,
+                    &mut needs,
+                    &autos,
+                    &towns,
+                    &town_tiles,
+                    &mut town_states,
                     &patrols,
                 )
             },
         );
-        let major = world.resource::<Nations>().major(nation);
-        assert!(major.towns[&home].transport_linked);
-        assert!(!major.towns[&depot].transport_linked);
-        assert_eq!(major.economy.need_current_by_type[ResourceKind::Cotton], 0);
-        assert_eq!(major.economy.need_target_by_type[ResourceKind::Cotton], 0);
-        assert_eq!(major.economy.capacities.reserved_transport, 0);
+
+        assert!(linked(home, world));
+        assert!(!linked(depot, world));
+        assert_eq!(
+            world.nation::<TransportNeeds>(nation).need_current_by_type[ResourceKind::Cotton],
+            0
+        );
+        assert_eq!(
+            world.nation::<TransportNeeds>(nation).need_target_by_type[ResourceKind::Cotton],
+            0
+        );
+        assert_eq!(
+            world.nation::<NationCapacities>(nation).reserved_transport,
+            0
+        );
     }
 
     #[test]
@@ -533,37 +685,46 @@ mod tests {
         game.map[port].transport_links = TileTransportLinks::EAST;
         game.map[depot].transport_links = TileTransportLinks::WEST;
         let major = game.nations.major_mut(nation);
-        major.common.home_tile = Some(home);
+        major.common.home_tile.0 = Some(home);
         major.towns = [
-            (home, TownState::for_frog_city(home, nation.nation())),
-            (port, TownState::constructed(port, nation.nation(), 1, 0)),
-            (depot, TownState::constructed(depot, nation.nation(), 0, 0)),
+            (home, TownState::for_frog_city(nation.nation())),
+            (port, TownState::constructed(nation.nation(), 1, 0)),
+            (depot, TownState::constructed(nation.nation(), 0, 0)),
         ]
         .into_iter()
         .collect();
 
         let world = &mut game.start();
         for active in [false, true] {
-            world.resource_mut::<Nations>().major_mut(nation).towns[&port].active = active;
+            let port_town = town(nation, port, world).unwrap();
+            world.get_mut::<TownState>(port_town).unwrap().active = active;
             let grid = world
                 .access(
                     |turn: Res<TurnState>,
                      map: Res<MapMgr>,
                      diplomacy: Res<DiplomacyState>,
-                     mut nations: ResMut<Nations>,
+                     nations: Res<NationEntities>,
+                     homes: Query<&HomeTile>,
+                     towns: Query<&Towns>,
+                     town_tiles: Query<&TownTile>,
+                     mut town_states: Query<&mut TownState>,
                      patrols: SeaPatrols| {
                         apply_town_transport_links(
                             nation,
                             &turn,
                             &map,
                             &diplomacy,
-                            &mut nations,
+                            &nations,
+                            &towns,
+                            &town_tiles,
+                            &mut town_states,
+                            &homes,
                             &patrols,
                         )
                     },
                 )
                 .unwrap();
-            let towns = &world.resource::<Nations>().major(nation).towns;
+            let towns = nation_records(world).major(nation).towns.clone();
             assert!(towns[&port].transport_linked);
             assert_eq!(grid[usize::from(port.get())], 1);
             assert_eq!(towns[&depot].transport_linked, active);

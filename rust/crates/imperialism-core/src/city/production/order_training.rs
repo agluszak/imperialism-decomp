@@ -6,23 +6,25 @@ use crate::*;
 pub(crate) fn training_limit(
     level: TrainingLevel,
     progress: &ProductionProgress,
-    city: &CityState,
-    owner: &GreatPowerState,
-    treasury: i32,
+    treasury: &Treasury,
+    eligible: &DiplomacyEligible,
+    credit: &Credit,
+    stockpile: &Stockpile,
+    workforce: &Workforce,
 ) -> OrderLimit {
-    let workforce_limit = city.population.available_workers(level.input_band());
+    let workforce_limit = workforce.available_workers(level.input_band());
 
-    let cash_limit = if !owner.diplomacy_eligible {
+    let cash_limit = if !eligible.0 {
         workforce_limit
     } else {
-        let affordable = (treasury + owner.diplomacy_budget_base / 100).max(0) / level.cash_cost();
+        let affordable = credit.available_diplomacy_budget(treasury.0) / level.cash_cost();
         if affordable < i32::from(workforce_limit) {
             affordable as i16
         } else {
             workforce_limit
         }
     };
-    let paper_limit = city.stockpile[ResourceKind::Paper] / level.paper_cost();
+    let paper_limit = stockpile[ResourceKind::Paper] / level.paper_cost();
 
     let mut limit = OrderLimit {
         maximum: workforce_limit,
@@ -43,8 +45,8 @@ pub(crate) fn set_training_quantity(
     level: TrainingLevel,
     progress: &mut ProductionProgress,
     stockpile: &mut Stockpile,
-    population: &mut PopulationState,
-    treasury: &mut i32,
+    workforce: &mut Workforce,
+    treasury: &mut Treasury,
     limit: OrderLimit,
     quantity: i16,
 ) -> bool {
@@ -55,21 +57,21 @@ pub(crate) fn set_training_quantity(
     let paper_change = delta * level.paper_cost();
     let cash_change = i32::from(delta) * level.cash_cost();
     stockpile.wrapping_add_and_verify(ResourceKind::Paper, paper_change.wrapping_neg());
-    *treasury -= cash_change;
-    population.make_unavailable(level.input_band(), delta);
+    treasury.0 -= cash_change;
+    workforce.make_unavailable(level.input_band(), delta);
     true
 }
 
 pub(crate) fn produce_training(
     level: TrainingLevel,
     progress: &mut ProductionProgress,
-    population: &mut PopulationState,
-    owner: &mut GreatPowerState,
+    workforce: &mut Workforce,
+    pending_actions: &mut PendingActions,
 ) {
     if progress.quantity == 0 {
         return;
     }
-    let baseline = &mut population.baseline_labor;
+    let baseline = &mut workforce.baseline_labor;
 
     match level {
         TrainingLevel::Medium => {
@@ -79,13 +81,12 @@ pub(crate) fn produce_training(
         TrainingLevel::High => {
             let new_level = i32::from(baseline.high) + i32::from(progress.quantity);
             if new_level >= 10 {
-                let payload = if owner.pending_actions[PendingActionKind::UniversityExpansion]
-                    .status()
+                let payload = if pending_actions.0[PendingActionKind::UniversityExpansion].status()
                     < crate::PendingActionStatus::QUEUED
                 {
                     Some(2)
                 } else if new_level >= 30
-                    && owner.pending_actions[PendingActionKind::UniversityExpansion].status()
+                    && pending_actions.0[PendingActionKind::UniversityExpansion].status()
                         <= crate::PendingActionStatus::HANDLED
                 {
                     Some(3)
@@ -93,7 +94,8 @@ pub(crate) fn produce_training(
                     None
                 };
                 if let Some(payload) = payload {
-                    set_pending_action(owner, PendingActionKind::UniversityExpansion, payload);
+                    pending_actions.0[PendingActionKind::UniversityExpansion]
+                        .queue_with_payload(payload);
                 }
             }
             baseline.medium -= progress.quantity;

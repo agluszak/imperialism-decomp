@@ -1040,8 +1040,7 @@ mod tests {
     use super::super::tests::opposing_forces;
     use super::*;
     use crate::navy_orders::execution::{carry_out_navy_orders, pending_naval_battle};
-    use crate::test_support::navy_record;
-    use crate::test_support::{OPTIONS, game_state};
+    use crate::test_support::{OPTIONS, game_state, navy_record};
 
     fn unit(ship: usize, side: BattleSide, tile: i32, unit_type: usize) -> NavyUnit {
         NavyUnit {

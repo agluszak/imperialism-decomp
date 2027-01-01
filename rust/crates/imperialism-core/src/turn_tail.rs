@@ -87,43 +87,50 @@ pub fn update_great_power_pressure(
     nation: MajorNationId,
     turn: &TurnState,
     market: &TradeMarketState,
-    nations: &mut Nations,
+    nations: &NationEntities,
+    treasuries: &mut Query<&mut Treasury>,
+    needs: &Query<&TransportNeeds>,
+    aid: &Query<&AidAllocation>,
+    credits: &mut Query<&mut Credit>,
+    budgets: &Query<&BudgetPool>,
+    autos: &Query<&AutoGreatPowerState>,
+    stockpiles: &mut Query<&mut Stockpile>,
 ) -> VecDeque<DebtNotice> {
     let mut notices = VecDeque::new();
-    if is_auto(nation, nations) {
+    if is_auto(nation, nations, autos) {
         return notices;
     }
 
     let difficulty = turn.difficulty;
-    let treasury = nations.majors[&nation].common.treasury;
-    let mut base_pressure = sum_aid_allocation(&nations.majors[&nation].economy);
-    let need = &nations.majors[&nation].economy.need_target_by_type;
+    let treasury = nations.read(nation, treasuries).0;
+    let mut base_pressure = sum_aid_allocation(nations.read(nation, aid));
+    let need = &nations.read(nation, needs).need_target_by_type;
     for (resource, value) in ResourceKind::PRECIOUS_METALS {
         base_pressure += i32::from(need[resource]) * value;
     }
-    base_pressure += nations.majors[&nation].economy.budget_pool_base;
+    base_pressure += nations.read(nation, budgets).budget_pool_base;
     let floor = BASE_PRESSURE[difficulty];
     if base_pressure < floor {
         base_pressure = floor;
     }
 
     let smoothed =
-        (nations.majors[&nation].economy.diplomacy_budget_base * 90 + base_pressure * 1000) / 100;
-    nations.majors[&nation].economy.diplomacy_budget_base = smoothed;
+        (nations.read(nation, credits).diplomacy_budget_base * 90 + base_pressure * 1000) / 100;
+    nations.write(nation, credits).diplomacy_budget_base = smoothed;
     let pressure_band = smoothed / 100;
 
     if treasury < 0 {
         let half_band = pressure_band / 2;
         if -half_band == treasury || -treasury < half_band {
-            nations.majors[&nation].economy.pressure_counter = 1;
+            nations.write(nation, credits).pressure_counter = 1;
         } else if -pressure_band == treasury || -treasury < pressure_band {
-            if nations.majors[&nation].economy.pressure_counter > 1 {
-                raise_escalation(&mut nations.majors[&nation].economy, difficulty);
+            if nations.read(nation, credits).pressure_counter > 1 {
+                raise_escalation(&mut nations.write(nation, credits), difficulty);
             }
-            nations.majors[&nation].economy.pressure_counter = 2;
+            nations.write(nation, credits).pressure_counter = 2;
         } else {
-            raise_escalation(&mut nations.majors[&nation].economy, difficulty);
-            let pressure = &mut nations.majors[&nation].economy.pressure_counter;
+            raise_escalation(&mut nations.write(nation, credits), difficulty);
+            let pressure = &mut nations.write(nation, credits).into_inner().pressure_counter;
             if *pressure < 3 {
                 *pressure = 3;
             } else {
@@ -135,31 +142,38 @@ pub fn update_great_power_pressure(
                 return notices;
             } else if *pressure >= LIQUIDATION_PRESSURE {
                 notices.push_back(DebtNotice::ForcedSale);
-                notices.extend(liquidate_stock_to_cover_deficit(nation, market, nations));
+                notices.extend(liquidate_stock_to_cover_deficit(
+                    nation,
+                    market,
+                    nations,
+                    treasuries,
+                    &credits.as_readonly(),
+                    stockpiles,
+                ));
             } else if *pressure == LIQUIDATION_PRESSURE - 1 {
                 notices.push_back(DebtNotice::LiquidationWarning);
             } else {
                 notices.push_back(DebtNotice::OverLimit);
             }
         }
-    } else if nations.majors[&nation].economy.pressure_counter != 0 {
-        let next = i32::from(nations.majors[&nation].economy.escalation_counter)
+    } else if nations.read(nation, credits).pressure_counter != 0 {
+        let next = i32::from(nations.read(nation, credits).escalation_counter)
             - PRESSURE_DECAY_STEP[difficulty];
-        nations.majors[&nation].economy.escalation_counter =
+        nations.write(nation, credits).escalation_counter =
             next.max(PRESSURE_MIN_FLOOR[difficulty]) as i16;
-        nations.majors[&nation].economy.pressure_counter = 0;
+        nations.write(nation, credits).pressure_counter = 0;
     }
 
-    let treasury = nations.majors[&nation].common.treasury;
+    let treasury = nations.read(nation, treasuries).0;
     if treasury >= 0 {
-        nations.majors[&nation].economy.pending_commitment_cost = 0;
+        nations.write(nation, credits).pending_commitment_cost = 0;
         return notices;
     }
 
     let drain =
-        (199 - i32::from(nations.majors[&nation].economy.escalation_counter) * treasury) / 200;
-    nations.majors[&nation].economy.pending_commitment_cost = drain;
-    nations.majors[&nation].common.treasury = treasury - drain;
+        (199 - i32::from(nations.read(nation, credits).escalation_counter) * treasury) / 200;
+    nations.write(nation, credits).pending_commitment_cost = drain;
+    nations.write(nation, treasuries).0 = treasury - drain;
     notices
 }
 
@@ -167,14 +181,24 @@ pub fn update_great_power_pressure(
 pub fn do_great_power_pressure_phase(
     turn: &TurnState,
     market: &TradeMarketState,
-    nations: &mut Nations,
+    nations: &NationEntities,
+    treasuries: &mut Query<&mut Treasury>,
+    needs: &Query<&TransportNeeds>,
+    aid: &Query<&AidAllocation>,
+    credits: &mut Query<&mut Credit>,
+    budgets: &Query<&BudgetPool>,
+    autos: &Query<&AutoGreatPowerState>,
+    stockpiles: &mut Query<&mut Stockpile>,
 ) -> VecDeque<DebtNotice> {
     let mut notices = VecDeque::new();
     for nation in MajorNationId::all().rev() {
-        if !nations.major_is_present(nation) {
+        if !nations.contains(nation) {
             continue;
         }
-        notices.extend(update_great_power_pressure(nation, turn, market, nations));
+        notices.extend(update_great_power_pressure(
+            nation, turn, market, nations, treasuries, needs, aid, credits, budgets, autos,
+            stockpiles,
+        ));
     }
     notices
 }
@@ -183,27 +207,35 @@ pub fn do_great_power_pressure_phase(
 /// diplomacy-phase offer replies.
 pub fn diplomacy_offer_gate(
     turn: &TurnState,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
     battle_reports: &BattleReports,
 ) -> bool {
-    battle_reports_pending(battle_reports) && event_eligible(turn.active_nation, nations)
+    battle_reports_pending(battle_reports) && event_eligible(turn.active_nation, nations, statuses)
 }
 
 /// Turn-machine case `0x19`.
 pub fn do_elimination_phase(world: &mut World) -> EliminationOutcome {
     world.resource_mut::<TurnState>().phase = PhaseCode::CITY_AND_TRANSPORT;
     for major in MajorNationId::all() {
-        if world
-            .resource::<Nations>()
-            .owned_region_count(major.nation())
-            == Some(0)
-        {
+        if world.access(|nations: Res<NationEntities>, holdings: Query<&Holdings>| {
+            nations
+                .get(major, &holdings)
+                .is_some_and(|holdings| holdings.0.is_empty())
+        }) {
             world.access(
                 |turn: Res<TurnState>,
                  map: Res<MapMgr>,
                  ocean: Res<Ocean>,
                  mut diplomacy: ResMut<DiplomacyState>,
-                 mut nations: ResMut<Nations>,
+                 nations: Res<NationEntities>,
+                 statuses: Query<&CountryStatus>,
+                 holdings: Query<&Holdings>,
+                 mut trade_policies: Query<&mut TradePolicies>,
+                 mut foreign_policies: Query<&mut ForeignPolicies>,
+                 mut rivals: Query<&mut Rivals>,
+                 mut autos: Query<&mut AutoGreatPowerState>,
+                 consortiums: Query<&Consortium>,
                  mut pending: ResMut<PendingWorkState>| {
                     notify_nation_eliminated(
                         major.nation(),
@@ -211,7 +243,14 @@ pub fn do_elimination_phase(world: &mut World) -> EliminationOutcome {
                         &map,
                         &ocean,
                         &mut diplomacy,
-                        &mut nations,
+                        &nations,
+                        &statuses,
+                        &holdings,
+                        &mut trade_policies,
+                        &mut foreign_policies,
+                        &mut rivals,
+                        &mut autos,
+                        &consortiums,
                         &mut pending,
                     )
                 },
@@ -224,17 +263,35 @@ pub fn do_elimination_phase(world: &mut World) -> EliminationOutcome {
          map: Res<MapMgr>,
          ocean: Res<Ocean>,
          mut diplomacy: ResMut<DiplomacyState>,
-         mut nations: ResMut<Nations>,
+         nations: Res<NationEntities>,
+         statuses: Query<&CountryStatus>,
+         holdings: Query<&Holdings>,
+         mut trade_policies: Query<&mut TradePolicies>,
+         mut foreign_policies: Query<&mut ForeignPolicies>,
+         mut rivals: Query<&mut Rivals>,
+         mut autos: Query<&mut AutoGreatPowerState>,
+         consortiums: Query<&Consortium>,
          mut pending: ResMut<PendingWorkState>| {
             for minor in MinorNationId::all() {
-                if nations.owned_region_count(minor.nation()) == Some(0) {
+                if nations
+                    .get(minor.nation(), &holdings)
+                    .map(|holdings| holdings.0.len())
+                    == Some(0)
+                {
                     notify_nation_eliminated(
                         minor.nation(),
                         &turn,
                         &map,
                         &ocean,
                         &mut diplomacy,
-                        &mut nations,
+                        &nations,
+                        &statuses,
+                        &holdings,
+                        &mut trade_policies,
+                        &mut foreign_policies,
+                        &mut rivals,
+                        &mut autos,
+                        &consortiums,
                         &mut pending,
                     );
                 }
@@ -242,17 +299,21 @@ pub fn do_elimination_phase(world: &mut World) -> EliminationOutcome {
         },
     );
 
-    if world.access(|turn: Res<TurnState>, nations: Res<Nations>| {
-        !event_eligible(turn.active_nation, &nations)
-    }) {
+    if world.access(
+        |turn: Res<TurnState>, nations: Res<NationEntities>, statuses: Query<&CountryStatus>| {
+            !event_eligible(turn.active_nation, &nations, &statuses)
+        },
+    ) {
         return EliminationOutcome::PlayerEliminated;
     }
 
-    let eligible = world.access(|nations: Res<Nations>| {
-        MajorNationId::all()
-            .filter(|&nation| event_eligible(nation.nation(), &nations))
-            .count()
-    });
+    let eligible = world.access(
+        |nations: Res<NationEntities>, statuses: Query<&CountryStatus>| {
+            MajorNationId::all()
+                .filter(|&nation| event_eligible(nation.nation(), &nations, &statuses))
+                .count()
+        },
+    );
     if eligible == 1 {
         EliminationOutcome::Victory
     } else {
@@ -298,7 +359,8 @@ pub fn return_to_map(
     provinces: Res<ProvinceEntities>,
     owners: ProvinceOwners,
     ocean: Res<Ocean>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    statuses: Query<&CountryStatus>,
     ships: Query<(&Owner, &SeaZone), With<ShipId>>,
     loose: LooseShips,
     mut news: ResMut<NewsState>,
@@ -310,7 +372,7 @@ pub fn return_to_map(
     update_naval_occupants(&turn, &mut map, &provinces, &owners, &ocean, &ships, &loose);
     news.rewards.clear();
     for nation in MajorNationId::all() {
-        if !event_eligible(nation.nation(), &nations) {
+        if !event_eligible(nation.nation(), &nations, &statuses) {
             continue;
         }
         pending.nations[nation].turn_events.clear();
@@ -319,73 +381,122 @@ pub fn return_to_map(
 }
 
 /// Retail `ShowTurnAlertsForActiveNation`.
-pub fn show_turn_alerts(
-    turn_alerts_enabled: bool,
-    turn: &mut TurnState,
-    map: &MapMgr,
-    provinces: &ProvinceEntities,
-    owners: &ProvinceOwners,
-    forts: &Query<&Fortification>,
-    ocean: &Ocean,
-    technology: &TechnologyState,
-    diplomacy: &DiplomacyState,
-    nations: &Nations,
-    units: &FightingUnits,
-    navy: &FightingShips,
-    landings: &Landings,
-) -> Vec<TurnAlert> {
+pub fn show_turn_alerts(turn_alerts_enabled: bool, world: &mut World) -> Vec<TurnAlert> {
     if !turn_alerts_enabled {
         return Vec::new();
     }
-    if turn.turn_cooldown_defer_counter >= 1 {
+    if world.resource::<TurnState>().turn_cooldown_defer_counter >= 1 {
         return Vec::new();
     }
-    turn.turn_cooldown_defer_counter = 0;
-    let tick = turn.economic_turn;
-    if tick == 1 || turn.last_turn_alert_tick == tick {
+    world.access(|mut turn: ResMut<TurnState>| {
+        turn.turn_cooldown_defer_counter = 0;
+    });
+    let tick = world.resource::<TurnState>().economic_turn;
+    if tick == 1 || world.resource::<TurnState>().last_turn_alert_tick == tick {
         return Vec::new();
     }
-    let Some(nation) = MajorNationId::from_nation(turn.active_nation) else {
-        turn.last_turn_alert_tick = tick;
+    let Some(nation) = MajorNationId::from_nation(world.resource::<TurnState>().active_nation)
+    else {
+        world.access(|mut turn: ResMut<TurnState>| {
+            turn.last_turn_alert_tick = tick;
+        });
         return Vec::new();
     };
 
-    turn.last_turn_alert_tick = tick;
+    world.access(|mut turn: ResMut<TurnState>| {
+        turn.last_turn_alert_tick = tick;
+    });
     let mut alerts = Vec::new();
-    if land_capitol_threatened(
-        nation, map, provinces, owners, forts, diplomacy, nations, units, landings,
-    ) {
-        alerts.push(TurnAlert::LandCapitolThreatened);
-    }
-    if navy_capitol_threatened(nation, map, ocean, technology, diplomacy, navy) {
-        alerts.push(TurnAlert::NavalCapitolThreatened);
-    }
+    world.access(
+        |map: Res<MapMgr>,
+         provinces: Res<ProvinceEntities>,
+         owners: ProvinceOwners,
+         forts: Query<&Fortification>,
+         ocean: Res<Ocean>,
+         technology: Res<TechnologyState>,
+         diplomacy: Res<DiplomacyState>,
+         units: FightingUnits,
+         navy: FightingShips,
+         landings: Landings,
+         nations: Res<NationEntities>,
+         homes: Query<&HomeTile>| {
+            if land_capitol_threatened(
+                nation, &map, &provinces, &owners, &forts, &diplomacy, &nations, &homes, &units,
+                &landings,
+            ) {
+                alerts.push(TurnAlert::LandCapitolThreatened);
+            }
+            if navy_capitol_threatened(nation, &map, &ocean, &technology, &diplomacy, &navy) {
+                alerts.push(TurnAlert::NavalCapitolThreatened);
+            }
+        },
+    );
     // An immediate threat to the capital supersedes all economic warnings.
     if !alerts.is_empty() {
         return alerts;
     }
 
-    if !turn.visited(ManagementScreen::Diplomacy) {
-        let prompt_code = treasury_status_prompt_code(nation, turn, diplomacy, nations);
-        if prompt_code != 0 {
-            alerts.push(TurnAlert::Treasury { prompt_code });
-        }
-    }
-    if !turn.visited(ManagementScreen::City) && commodity_record_below_step(nation, nations) {
-        alerts.push(TurnAlert::CommodityShortage);
-    }
-    if !turn.visited(ManagementScreen::Transport) && need_current_exceeds_target(nation, nations) {
-        alerts.push(TurnAlert::TransportShortage);
-    }
-    let major = nations.major(nation);
-    if major
-        .city
-        .forecast_population_food(&major.economy.need_target_by_type)
-        .starvation_count
-        != 0
-    {
-        alerts.push(TurnAlert::Starvation);
-    }
+    world.access(
+        |turn: Res<TurnState>,
+         diplomacy: Res<DiplomacyState>,
+         nations: Res<NationEntities>,
+         treasuries: Query<&Treasury>,
+         eligible: Query<&DiplomacyEligible>,
+         capacities: Query<&NationCapacities>,
+         needs: Query<&TransportNeeds>,
+         credits: Query<&Credit>,
+         city_orders: Query<&CityOrders>,
+         production: Query<&Production>,
+         stockpiles: Query<&Stockpile>,
+         workforces: Query<&Workforce>| {
+            if !turn.visited(ManagementScreen::Diplomacy) {
+                let prompt_code =
+                    treasury_status_prompt_code(nation, &turn, &diplomacy, &nations, &treasuries);
+                if prompt_code != 0 {
+                    alerts.push(TurnAlert::Treasury { prompt_code });
+                }
+            }
+            if !turn.visited(ManagementScreen::City)
+                && commodity_record_below_step(
+                    nation,
+                    &nations,
+                    &treasuries,
+                    &eligible,
+                    &credits,
+                    &city_orders,
+                    &production,
+                    &stockpiles,
+                    &workforces,
+                )
+            {
+                alerts.push(TurnAlert::CommodityShortage);
+            }
+            if !turn.visited(ManagementScreen::Transport)
+                && need_current_exceeds_target(nation, &nations, &capacities, &needs)
+            {
+                alerts.push(TurnAlert::TransportShortage);
+            }
+        },
+    );
+
+    world.access(
+        |nations: Res<NationEntities>,
+         needs: Query<&TransportNeeds>,
+         stockpiles: Query<&Stockpile>,
+         workforces: Query<&Workforce>| {
+            if nations
+                .city(nation, &workforces)
+                .forecast_food_from(
+                    &nations.read(nation, &needs).need_target_by_type,
+                    nations.city(nation, &stockpiles),
+                )
+                .starvation_count
+                != 0
+            {
+                alerts.push(TurnAlert::Starvation);
+            }
+        },
+    );
     alerts
 }
 
@@ -393,7 +504,8 @@ fn treasury_status_prompt_code(
     nation: MajorNationId,
     turn: &TurnState,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    treasuries: &Query<&Treasury>,
 ) -> i16 {
     let last_effort = diplomacy.last_diplomatic_effort_turn;
     let tick = turn.economic_turn as i16;
@@ -401,31 +513,59 @@ fn treasury_status_prompt_code(
         return 0x25;
     }
     if i32::from(last_effort) - turn.economic_turn > 4
-        && nations.majors[&nation].common.treasury >= 10_000
+        && nations.read(nation, treasuries).0 >= 10_000
     {
         return 0x27;
     }
     0
 }
 
-fn commodity_record_below_step(nation: MajorNationId, nations: &Nations) -> bool {
-    let city = nations.city(nation);
-    if city.population.strength <= 1 {
+fn commodity_record_below_step(
+    nation: MajorNationId,
+    nations: &NationEntities,
+    treasuries: &Query<&Treasury>,
+    eligible: &Query<&DiplomacyEligible>,
+    credits: &Query<&Credit>,
+    city_orders: &Query<&CityOrders>,
+    production: &Query<&Production>,
+    stockpiles: &Query<&Stockpile>,
+    workforces: &Query<&Workforce>,
+) -> bool {
+    if nations.city(nation, workforces).strength <= 1 {
         return false;
     }
     COMMODITY_ALERT_ITEMS.into_iter().any(|item| {
-        city_order_limit(nation, CityOrderId::Item(item), nations).maximum
-            > city_order_quantity(nation, CityOrderId::Item(item), nations)
+        city_order_limit(
+            nation,
+            CityOrderId::Item(item),
+            nations,
+            treasuries,
+            eligible,
+            credits,
+            city_orders,
+            production,
+            stockpiles,
+            workforces,
+        )
+        .maximum
+            > city_order_quantity(nation, CityOrderId::Item(item), nations, city_orders)
     })
 }
 
-fn need_current_exceeds_target(nation: MajorNationId, nations: &Nations) -> bool {
-    let economy = &nations.majors[&nation].economy;
-    if economy.capacities.transport == economy.capacities.reserved_transport {
+fn need_current_exceeds_target(
+    nation: MajorNationId,
+    nations: &NationEntities,
+    capacities: &Query<&NationCapacities>,
+    needs: &Query<&TransportNeeds>,
+) -> bool {
+    if nations.read(nation, capacities).transport
+        == nations.read(nation, capacities).reserved_transport
+    {
         return false;
     }
     all_resources().any(|resource| {
-        economy.need_current_by_type[resource] > economy.need_target_by_type[resource]
+        nations.read(nation, needs).need_current_by_type[resource]
+            > nations.read(nation, needs).need_target_by_type[resource]
     })
 }
 
@@ -438,20 +578,31 @@ fn notify_nation_eliminated(
     map: &MapMgr,
     ocean: &Ocean,
     diplomacy: &mut DiplomacyState,
-    nations: &mut Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
+    holdings: &Query<&Holdings>,
+    trade_policies: &mut Query<&mut TradePolicies>,
+    foreign_policies: &mut Query<&mut ForeignPolicies>,
+    rivals: &mut Query<&mut Rivals>,
+    autos: &mut Query<&mut AutoGreatPowerState>,
+    consortiums: &Query<&Consortium>,
     pending: &mut PendingWorkState,
 ) {
     for peer in MajorNationId::all() {
-        if peer.nation() == target || !event_eligible(peer.nation(), nations) {
+        if peer.nation() == target || !event_eligible(peer.nation(), nations, statuses) {
             continue;
         }
-        let major = nations.major_mut(peer);
-        major.common.trade_policy_by_nation[target] = TradePolicyScore::NEUTRAL;
+
+        nations.write(peer, trade_policies).0[target] = TradePolicyScore::NEUTRAL;
         // NewStatusFor removes the grant without a treasury refund.
         // Also release its reservation, which retail leaves in CanAfford
         // even though the grant can no longer be delivered.
-        major.economy.cancel_pending_grant(target);
-        major.economy.diplomacy_policy_by_nation[target] = None;
+        nations
+            .write(peer, foreign_policies)
+            .cancel_pending_grant(target);
+        nations
+            .write(peer, foreign_policies)
+            .diplomacy_policy_by_nation[target] = None;
         set_nation_pair_relationship(
             peer.nation(),
             target,
@@ -460,11 +611,15 @@ fn notify_nation_eliminated(
             turn,
             diplomacy,
             nations,
+            statuses,
+            trade_policies,
+            rivals,
+            consortiums,
             pending,
         );
         // SetTreatyStatus returns early for pairs already at peace.
-        if is_auto(peer, nations) {
-            stop_being_enemies_with(peer, target, map, ocean, nations);
+        if is_auto(peer, nations, &autos.as_readonly()) {
+            stop_being_enemies_with(peer, target, map, ocean, nations, holdings, rivals, autos);
         }
     }
 }
@@ -488,8 +643,7 @@ fn remove_major_nation(major: MajorNationId, world: &mut World) {
         remove_mission(mission, world);
     }
     world.access(
-        |mut nations: ResMut<Nations>,
-         units: Query<(Entity, &Owner), With<MilitaryUnitId>>,
+        |units: Query<(Entity, &Owner), With<MilitaryUnitId>>,
          mut civilians: CivilianPlaces,
          mut missions: Query<&mut ArmyAssignment>,
          mut pending: ResMut<PendingWorkState>,
@@ -504,9 +658,9 @@ fn remove_major_nation(major: MajorNationId, world: &mut World) {
                 .map(|(unit, _)| unit)
                 .collect();
             disband(&army, &mut missions, &mut commands);
-            nations.remove_major(major);
         },
     );
+    remove_major(major, world);
     world.access(|mut diplomacy: ResMut<DiplomacyState>| {
         for other in NationId::all() {
             diplomacy.relationships[removed][other] = DiplomaticRelationship::Peace;
@@ -517,9 +671,9 @@ fn remove_major_nation(major: MajorNationId, world: &mut World) {
     })
 }
 
-fn sum_aid_allocation(economy: &GreatPowerState) -> i32 {
+fn sum_aid_allocation(aid: &AidAllocation) -> i32 {
     let mut total = 0;
-    for amounts in economy.aid_allocation_by_minor_nation.iter() {
+    for amounts in aid.aid_allocation_by_minor_nation.iter() {
         for resource in all_resources() {
             total += amounts[resource];
         }
@@ -527,9 +681,9 @@ fn sum_aid_allocation(economy: &GreatPowerState) -> i32 {
     total
 }
 
-fn raise_escalation(economy: &mut GreatPowerState, difficulty: Difficulty) {
-    let next = i32::from(economy.escalation_counter) + PRESSURE_RISE_STEP[difficulty];
-    economy.escalation_counter = next.min(PRESSURE_RISE_CAP[difficulty]) as i16;
+fn raise_escalation(credit: &mut Credit, difficulty: Difficulty) {
+    let next = i32::from(credit.escalation_counter) + PRESSURE_RISE_STEP[difficulty];
+    credit.escalation_counter = next.min(PRESSURE_RISE_CAP[difficulty]) as i16;
 }
 
 #[cfg(test)]
@@ -537,28 +691,149 @@ mod tests {
     use super::*;
     use crate::MilitaryOrderRecord;
     use crate::army::raise_unit;
-    use crate::battle_report::ReportedUnits;
-    use crate::battle_report::append_land_battle_report;
+    use crate::battle_report::{ReportedUnits, append_land_battle_report};
     use crate::civilians::hire_civilian;
-    use crate::diplomacy::{
-        player_diplomacy_map_action_is_valid, toggle_player_colony_boycott,
-        toggle_player_diplomacy_policy,
-    };
+    use crate::diplomacy::toggle_player_diplomacy_policy;
     use crate::diplomacy_phase::diplomacy_phase_result;
     use crate::missions::plan_mission;
     use crate::territory::set_country_status;
-    use crate::test_support::run_diplomacy;
-    use crate::test_support::{OPTIONS, WITHOUT_MUSIC, game_state};
-    use crate::test_support::{civilian_records, mission_records, unit_records};
-    use crate::trade::set_diplomacy_grant;
+    use crate::test_support::{
+        OPTIONS, WITHOUT_MUSIC, civilian_records, game_state, mission_records, nation_records,
+        run_diplomacy, unit_records,
+    };
+
     use crate::turn_flow::{advance_turn, answer};
+
+    fn player_diplomacy_map_action_is_valid(
+        source: MajorNationId,
+        target: NationId,
+        action: DiplomacyMapAction,
+        world: &mut World,
+    ) -> bool {
+        world.access(
+            |turn: Res<TurnState>,
+             diplomacy: Res<DiplomacyState>,
+             nations: Res<NationEntities>,
+             statuses: Query<&CountryStatus>,
+             treasuries: Query<&Treasury>,
+             foreign_policies: Query<&ForeignPolicies>,
+             credits: Query<&Credit>| {
+                crate::player_diplomacy_map_action_is_valid(
+                    source,
+                    target,
+                    action,
+                    &turn,
+                    &diplomacy,
+                    &nations,
+                    &statuses,
+                    &treasuries,
+                    &foreign_policies,
+                    &credits,
+                )
+            },
+        )
+    }
+
+    fn toggle_player_colony_boycott(
+        source: MajorNationId,
+        target: NationId,
+        world: &mut World,
+    ) -> Result<(), PlayerDiplomacyRefusal> {
+        world.access(
+            |nations: Res<NationEntities>,
+             statuses: Query<&CountryStatus>,
+             mut trade_policies: Query<&mut TradePolicies>,
+             eligible: Query<&DiplomacyEligible>,
+             mut boycotts: Query<&mut ColonyBoycotts>| {
+                crate::toggle_player_colony_boycott(
+                    source,
+                    target,
+                    &nations,
+                    &statuses,
+                    &mut trade_policies,
+                    &eligible,
+                    &mut boycotts,
+                )
+            },
+        )
+    }
+
+    fn diplomacy_offer_gate(world: &mut World) -> bool {
+        world.access(
+            |turn: Res<TurnState>,
+             nations: Res<NationEntities>,
+             statuses: Query<&CountryStatus>,
+             battle_reports: Res<BattleReports>| {
+                super::diplomacy_offer_gate(&turn, &nations, &statuses, &battle_reports)
+            },
+        )
+    }
+
+    fn set_diplomacy_grant(
+        nation: MajorNationId,
+        target: NationId,
+        grant: Option<DiplomacyGrant>,
+        world: &mut World,
+    ) -> bool {
+        world.access(
+            |nations: Res<NationEntities>,
+             mut treasuries: Query<&mut Treasury>,
+             mut foreign_policies: Query<&mut ForeignPolicies>,
+             credits: Query<&Credit>| {
+                crate::trade::set_diplomacy_grant(
+                    nation,
+                    target,
+                    grant,
+                    &nations,
+                    &mut treasuries,
+                    &mut foreign_policies,
+                    &credits,
+                )
+            },
+        )
+    }
+
+    fn update_great_power_pressure(
+        nation: MajorNationId,
+        world: &mut World,
+    ) -> VecDeque<DebtNotice> {
+        world.access(
+            |turn: Res<TurnState>,
+             market: Res<TradeMarketState>,
+             nations: Res<NationEntities>,
+             mut treasuries: Query<&mut Treasury>,
+             needs: Query<&TransportNeeds>,
+             aid: Query<&AidAllocation>,
+             mut credits: Query<&mut Credit>,
+             budgets: Query<&BudgetPool>,
+             autos: Query<&AutoGreatPowerState>,
+             mut stockpiles: Query<&mut Stockpile>| {
+                super::update_great_power_pressure(
+                    nation,
+                    &turn,
+                    &market,
+                    &nations,
+                    &mut treasuries,
+                    &needs,
+                    &aid,
+                    &mut credits,
+                    &budgets,
+                    &autos,
+                    &mut stockpiles,
+                )
+            },
+        )
+    }
 
     fn keep_all_majors_alive(state: &mut GameSnapshot) {
         for nation in MajorNationId::all() {
-            state.nations.append_owned_region_during_construction(
-                nation.nation(),
-                ProvinceId::new(u16::from(nation.get())),
-            );
+            state
+                .nations
+                .common_mut(nation.nation())
+                .unwrap()
+                .owned_regions
+                .0
+                .push(ProvinceId::new(u16::from(nation.get())));
         }
     }
 
@@ -567,28 +842,30 @@ mod tests {
         let mut state = game_state();
         let nation = MajorNationId::new(0);
         state.nations.majors[&nation].auto = None;
-        state.nations.majors[&nation].common.treasury = -100;
-        state.nations.majors[&nation].economy.army_movement_budget = 15;
-        state.nations.majors[&nation].economy.diplomacy_budget_base = 50_000;
-        state.nations.majors[&nation].economy.escalation_counter = 10;
+        state.nations.majors[&nation].common.treasury.0 = -100;
+        state.nations.majors[&nation]
+            .economy
+            .military_budget
+            .army_movement_budget = 15;
+        state.nations.majors[&nation]
+            .economy
+            .credit
+            .diplomacy_budget_base = 50_000;
+        state.nations.majors[&nation]
+            .economy
+            .credit
+            .escalation_counter = 10;
         state.turn.difficulty = Difficulty::Easy;
 
-        assert!(
-            update_great_power_pressure(nation, &state.turn, &state.market, &mut state.nations)
-                .is_empty()
-        );
-        assert_eq!(state.nations.majors[&nation].economy.pressure_counter, 1);
-        assert_eq!(state.nations.majors[&nation].common.treasury, -105);
+        let world = &mut state.start();
+        assert!(update_great_power_pressure(nation, world).is_empty());
+        assert_eq!(world.nation::<Credit>(nation).pressure_counter, 1);
+        assert_eq!(world.nation::<Treasury>(nation).0, -105);
         assert_eq!(
-            state.nations.majors[&nation].economy.army_movement_budget,
+            world.nation::<MilitaryBudget>(nation).army_movement_budget,
             15
         );
-        assert_eq!(
-            state.nations.majors[&nation]
-                .economy
-                .pending_commitment_cost,
-            5
-        );
+        assert_eq!(world.nation::<Credit>(nation).pending_commitment_cost, 5);
     }
 
     #[test]
@@ -597,8 +874,8 @@ mod tests {
         for pressure in [3, 4, 5, 6] {
             let mut state = game_state();
             let major = state.nations.major_mut(nation);
-            major.economy.pressure_counter = pressure - 1;
-            major.common.treasury = -100;
+            major.economy.credit.pressure_counter = pressure - 1;
+            major.common.treasury.0 = -100;
             major.city.stockpile[ResourceKind::Hardware] = 3;
             major.city.stockpile[ResourceKind::Furniture] = 1;
             major.city.stockpile[ResourceKind::Clothing] = 5;
@@ -617,21 +894,19 @@ mod tests {
                 ],
                 _ => vec![DebtNotice::Bankruptcy],
             };
-            assert_eq!(
-                update_great_power_pressure(nation, &state.turn, &state.market, &mut state.nations),
-                expected
-            );
-            let major = state.nations.major(nation);
-            assert_eq!(major.economy.pressure_counter, pressure);
-            assert_eq!(major.city.stockpile[ResourceKind::Clothing], 5);
+            let world = &mut state.start();
+            assert_eq!(update_great_power_pressure(nation, world), expected);
+
+            assert_eq!(world.nation::<Credit>(nation).pressure_counter, pressure);
+            assert_eq!(world.city::<Stockpile>(nation)[ResourceKind::Clothing], 5);
             if pressure == 5 {
                 // Each sale is rounded down independently, crediting 75 + 26.
-                assert_eq!(major.common.treasury, 1);
-                assert_eq!(major.city.stockpile[ResourceKind::Hardware], 0);
-                assert_eq!(major.city.stockpile[ResourceKind::Furniture], 0);
+                assert_eq!(world.nation::<Treasury>(nation).0, 1);
+                assert_eq!(world.city::<Stockpile>(nation)[ResourceKind::Hardware], 0);
+                assert_eq!(world.city::<Stockpile>(nation)[ResourceKind::Furniture], 0);
             } else {
-                assert_eq!(major.city.stockpile[ResourceKind::Hardware], 3);
-                assert_eq!(major.city.stockpile[ResourceKind::Furniture], 1);
+                assert_eq!(world.city::<Stockpile>(nation)[ResourceKind::Hardware], 3);
+                assert_eq!(world.city::<Stockpile>(nation)[ResourceKind::Furniture], 1);
             }
         }
     }
@@ -641,18 +916,19 @@ mod tests {
         let nation = MajorNationId::new(0);
         let mut state = game_state();
         let major = state.nations.major_mut(nation);
-        major.economy.pressure_counter = 4;
-        major.common.treasury = -100;
+        major.economy.credit.pressure_counter = 4;
+        major.common.treasury.0 = -100;
         major.city.stockpile[ResourceKind::Hardware] = 1;
         state.market.rows[TradeCommodity::Hardware].price = 3;
 
+        let world = &mut state.start();
         assert_eq!(
-            update_great_power_pressure(nation, &state.turn, &state.market, &mut state.nations),
+            update_great_power_pressure(nation, world),
             [DebtNotice::ForcedSale]
         );
-        let major = state.nations.major(nation);
-        assert_eq!(major.city.stockpile[ResourceKind::Hardware], 0);
-        assert!(major.common.treasury < -100);
+
+        assert_eq!(world.city::<Stockpile>(nation)[ResourceKind::Hardware], 0);
+        assert!(world.nation::<Treasury>(nation).0 < -100);
     }
 
     #[test]
@@ -660,14 +936,15 @@ mod tests {
         let mut state = game_state();
         let nation = MajorNationId::new(1);
         state.nations.majors[&nation].auto = Some(AutoGreatPowerState::default());
-        state.nations.majors[&nation].common.treasury = -10_000;
-        state.nations.majors[&nation].economy.pressure_counter = 4;
-        assert!(
-            update_great_power_pressure(nation, &state.turn, &state.market, &mut state.nations)
-                .is_empty()
-        );
-        assert_eq!(state.nations.majors[&nation].economy.pressure_counter, 4);
-        assert_eq!(state.nations.majors[&nation].common.treasury, -10_000);
+        state.nations.majors[&nation].common.treasury.0 = -10_000;
+        state.nations.majors[&nation]
+            .economy
+            .credit
+            .pressure_counter = 4;
+        let world = &mut state.start();
+        assert!(update_great_power_pressure(nation, world).is_empty());
+        assert_eq!(world.nation::<Credit>(nation).pressure_counter, 4);
+        assert_eq!(world.nation::<Treasury>(nation).0, -10_000);
     }
 
     #[test]
@@ -675,26 +952,26 @@ mod tests {
         let mut state = game_state();
         let nation = MajorNationId::new(0);
         state.nations.majors[&nation].auto = None;
-        state.nations.majors[&nation].common.treasury = 500;
-        state.nations.majors[&nation].economy.pressure_counter = 2;
-        state.nations.majors[&nation].economy.escalation_counter = 10;
+        state.nations.majors[&nation].common.treasury.0 = 500;
         state.nations.majors[&nation]
             .economy
+            .credit
+            .pressure_counter = 2;
+        state.nations.majors[&nation]
+            .economy
+            .credit
+            .escalation_counter = 10;
+        state.nations.majors[&nation]
+            .economy
+            .credit
             .pending_commitment_cost = 12;
         state.turn.difficulty = Difficulty::Easy;
 
-        assert!(
-            update_great_power_pressure(nation, &state.turn, &state.market, &mut state.nations)
-                .is_empty()
-        );
-        assert_eq!(state.nations.majors[&nation].economy.pressure_counter, 0);
-        assert_eq!(state.nations.majors[&nation].economy.escalation_counter, 8);
-        assert_eq!(
-            state.nations.majors[&nation]
-                .economy
-                .pending_commitment_cost,
-            0
-        );
+        let world = &mut state.start();
+        assert!(update_great_power_pressure(nation, world).is_empty());
+        assert_eq!(world.nation::<Credit>(nation).pressure_counter, 0);
+        assert_eq!(world.nation::<Credit>(nation).escalation_counter, 8);
+        assert_eq!(world.nation::<Credit>(nation).pending_commitment_cost, 0);
     }
 
     #[test]
@@ -702,38 +979,7 @@ mod tests {
         let mut state = game_state();
         state.turn.economic_turn = 1;
         let world = &mut state.start();
-        assert!(
-            world
-                .access(
-                    |mut turn: ResMut<TurnState>,
-                     map: Res<MapMgr>,
-                     provinces: Res<ProvinceEntities>,
-                     owners: ProvinceOwners,
-                     forts: Query<&Fortification>,
-                     ocean: Res<Ocean>,
-                     technology: Res<TechnologyState>,
-                     diplomacy: Res<DiplomacyState>,
-                     nations: Res<Nations>,
-                     units: FightingUnits,
-                     navy: FightingShips,
-                     landings: Landings| show_turn_alerts(
-                        true,
-                        &mut turn,
-                        &map,
-                        &provinces,
-                        &owners,
-                        &forts,
-                        &ocean,
-                        &technology,
-                        &diplomacy,
-                        &nations,
-                        &units,
-                        &navy,
-                        &landings,
-                    )
-                )
-                .is_empty()
-        );
+        assert!(show_turn_alerts(true, world).is_empty());
         assert_eq!(world.resource::<TurnState>().last_turn_alert_tick, 0);
     }
 
@@ -745,72 +991,14 @@ mod tests {
         state.diplomacy.last_diplomatic_effort_turn = 0;
         let world = &mut state.start();
         assert_eq!(
-            world.access(
-                |mut turn: ResMut<TurnState>,
-                 map: Res<MapMgr>,
-                 provinces: Res<ProvinceEntities>,
-                 owners: ProvinceOwners,
-                 forts: Query<&Fortification>,
-                 ocean: Res<Ocean>,
-                 technology: Res<TechnologyState>,
-                 diplomacy: Res<DiplomacyState>,
-                 nations: Res<Nations>,
-                 units: FightingUnits,
-                 navy: FightingShips,
-                 landings: Landings| show_turn_alerts(
-                    true,
-                    &mut turn,
-                    &map,
-                    &provinces,
-                    &owners,
-                    &forts,
-                    &ocean,
-                    &technology,
-                    &diplomacy,
-                    &nations,
-                    &units,
-                    &navy,
-                    &landings,
-                )
-            ),
+            show_turn_alerts(true, world),
             vec![
                 TurnAlert::Treasury { prompt_code: 0x25 },
                 TurnAlert::Starvation,
             ]
         );
         assert_eq!(world.resource::<TurnState>().last_turn_alert_tick, 3);
-        assert!(
-            world
-                .access(
-                    |mut turn: ResMut<TurnState>,
-                     map: Res<MapMgr>,
-                     provinces: Res<ProvinceEntities>,
-                     owners: ProvinceOwners,
-                     forts: Query<&Fortification>,
-                     ocean: Res<Ocean>,
-                     technology: Res<TechnologyState>,
-                     diplomacy: Res<DiplomacyState>,
-                     nations: Res<Nations>,
-                     units: FightingUnits,
-                     navy: FightingShips,
-                     landings: Landings| show_turn_alerts(
-                        true,
-                        &mut turn,
-                        &map,
-                        &provinces,
-                        &owners,
-                        &forts,
-                        &ocean,
-                        &technology,
-                        &diplomacy,
-                        &nations,
-                        &units,
-                        &navy,
-                        &landings,
-                    )
-                )
-                .is_empty()
-        );
+        assert!(show_turn_alerts(true, world).is_empty());
     }
 
     #[test]
@@ -819,88 +1007,21 @@ mod tests {
         state.turn.economic_turn = 3;
         state.diplomacy.last_diplomatic_effort_turn = 0;
         let world = &mut state.start();
-        assert!(
-            world
-                .access(
-                    |mut turn: ResMut<TurnState>,
-                     map: Res<MapMgr>,
-                     provinces: Res<ProvinceEntities>,
-                     owners: ProvinceOwners,
-                     forts: Query<&Fortification>,
-                     ocean: Res<Ocean>,
-                     technology: Res<TechnologyState>,
-                     diplomacy: Res<DiplomacyState>,
-                     nations: Res<Nations>,
-                     units: FightingUnits,
-                     navy: FightingShips,
-                     landings: Landings| show_turn_alerts(
-                        false,
-                        &mut turn,
-                        &map,
-                        &provinces,
-                        &owners,
-                        &forts,
-                        &ocean,
-                        &technology,
-                        &diplomacy,
-                        &nations,
-                        &units,
-                        &navy,
-                        &landings,
-                    )
-                )
-                .is_empty()
-        );
+        assert!(show_turn_alerts(false, world).is_empty());
         assert_eq!(world.resource::<TurnState>().last_turn_alert_tick, 0);
 
         world
             .resource_mut::<TurnState>()
             .turn_cooldown_defer_counter = 2;
-        assert!(
-            world
-                .access(
-                    |mut turn: ResMut<TurnState>,
-                     map: Res<MapMgr>,
-                     provinces: Res<ProvinceEntities>,
-                     owners: ProvinceOwners,
-                     forts: Query<&Fortification>,
-                     ocean: Res<Ocean>,
-                     technology: Res<TechnologyState>,
-                     diplomacy: Res<DiplomacyState>,
-                     nations: Res<Nations>,
-                     units: FightingUnits,
-                     navy: FightingShips,
-                     landings: Landings| show_turn_alerts(
-                        true,
-                        &mut turn,
-                        &map,
-                        &provinces,
-                        &owners,
-                        &forts,
-                        &ocean,
-                        &technology,
-                        &diplomacy,
-                        &nations,
-                        &units,
-                        &navy,
-                        &landings,
-                    )
-                )
-                .is_empty()
-        );
+        assert!(show_turn_alerts(true, world).is_empty());
         assert_eq!(world.resource::<TurnState>().turn_cooldown_defer_counter, 2);
         assert_eq!(world.resource::<TurnState>().last_turn_alert_tick, 0);
     }
 
     #[test]
     fn diplomacy_offer_gate_follows_combat_reports_and_eligibility() {
-        let state = game_state();
-        assert!(!diplomacy_offer_gate(
-            &state.turn,
-            &state.nations,
-            &state.battle_reports
-        ));
-        let world = &mut state.start();
+        let world = &mut game_state().start();
+        assert!(!diplomacy_offer_gate(world));
         {
             let arg0 = world.resource::<TurnState>().active_nation;
             world.access(
@@ -919,20 +1040,11 @@ mod tests {
                 },
             )
         };
-        assert!(diplomacy_offer_gate(
-            world.resource(),
-            world.resource(),
-            world.resource()
-        ));
+        assert!(diplomacy_offer_gate(world));
         let player = world.resource::<TurnState>().active_nation;
-        world
-            .resource_mut::<Nations>()
-            .set_country_status(player, CountryStatus::ProtectorateOf(NationId::new(1)));
-        assert!(!diplomacy_offer_gate(
-            world.resource(),
-            world.resource(),
-            world.resource()
-        ));
+        *world.nation_mut::<CountryStatus>(player) =
+            CountryStatus::ProtectorateOf(NationId::new(1));
+        assert!(!diplomacy_offer_gate(world));
     }
 
     #[test]
@@ -1044,12 +1156,16 @@ mod tests {
         let ally = MajorNationId::new(1);
         let lost = MajorNationId::new(4);
         for id in [player, ally] {
-            state.nations.append_owned_region_during_construction(
-                id.nation(),
-                ProvinceId::new(u16::from(id.get())),
-            );
+            state
+                .nations
+                .common_mut(id.nation())
+                .unwrap()
+                .owned_regions
+                .0
+                .push(ProvinceId::new(u16::from(id.get())));
         }
-        state.nations.major_mut(player).common.treasury = 20_000;
+        state.nations.major_mut(player).common.treasury.0 = 20_000;
+        let state = &mut state.start();
         for (target, amount) in [(lost, 1_000), (ally, 3_000)] {
             assert!(set_diplomacy_grant(
                 player,
@@ -1058,48 +1174,41 @@ mod tests {
                     amount,
                     recurring: true,
                 }),
-                &mut state.nations
+                state
             ));
         }
         // The first payment has settled and the next payment is already reserved.
-        let world = &mut state.start();
-        run_diplomacy(world);
+        run_diplomacy(state);
         assert_eq!(
-            diplomacy_phase_result(world.resource(), world.resource()),
+            diplomacy_phase_result(state.resource(), state.resource()),
             DiplomacyPhaseResult::Resolved
         );
         assert_eq!(
-            world
-                .resource::<Nations>()
-                .major(player)
-                .economy
-                .grant_total_cost,
+            state.nation::<ForeignPolicies>(player).grant_total_cost,
             4_000
         );
-        assert_eq!(do_elimination_phase(world), EliminationOutcome::Continue);
-        let major = world.resource::<Nations>().major(player);
-        assert_eq!(major.common.treasury, 12_000);
+        assert_eq!(do_elimination_phase(state), EliminationOutcome::Continue);
+
+        assert_eq!(state.nation::<Treasury>(player).0, 12_000);
         assert_eq!(
-            major.economy.diplomacy_grants_by_nation[lost.nation()],
+            state
+                .nation::<ForeignPolicies>(player)
+                .diplomacy_grants_by_nation[lost.nation()],
             None
         );
-        assert_eq!(major.economy.grant_total_cost, 3_000);
-
-        run_diplomacy(world);
         assert_eq!(
-            diplomacy_phase_result(world.resource(), world.resource()),
+            state.nation::<ForeignPolicies>(player).grant_total_cost,
+            3_000
+        );
+
+        run_diplomacy(state);
+        assert_eq!(
+            diplomacy_phase_result(state.resource(), state.resource()),
             DiplomacyPhaseResult::Resolved
         );
+        assert_eq!(state.nation::<Treasury>(player).0, 9_000);
         assert_eq!(
-            world.resource::<Nations>().major(player).common.treasury,
-            9_000
-        );
-        assert_eq!(
-            world
-                .resource::<Nations>()
-                .major(player)
-                .economy
-                .grant_total_cost,
+            state.nation::<ForeignPolicies>(player).grant_total_cost,
             3_000
         );
     }
@@ -1109,14 +1218,18 @@ mod tests {
         let mut state = game_state();
         state
             .nations
-            .append_owned_region_during_construction(NationId::new(1), ProvinceId::new(0));
+            .common_mut(NationId::new(1))
+            .unwrap()
+            .owned_regions
+            .0
+            .push(ProvinceId::new(0));
         state.turn.phase = PhaseCode::ELIMINATION;
         let world = &mut state.start();
         assert_eq!(advance_turn(OPTIONS, world), TurnStop::PlayerEliminated);
         assert!(
             !world
-                .resource::<Nations>()
-                .major_is_present(MajorNationId::new(0))
+                .resource::<NationEntities>()
+                .contains(MajorNationId::new(0))
         );
         assert_eq!(
             answer(crate::TurnAnswer::CloseCinematic, OPTIONS, world).unwrap(),
@@ -1132,7 +1245,11 @@ mod tests {
         for id in [player.nation(), NationId::new(2)] {
             state
                 .nations
-                .append_owned_region_during_construction(id, ProvinceId::new(u16::from(id.get())));
+                .common_mut(id)
+                .unwrap()
+                .owned_regions
+                .0
+                .push(ProvinceId::new(u16::from(id.get())));
         }
         let world = &mut state.start();
         assert_eq!(do_elimination_phase(world), EliminationOutcome::Continue);
@@ -1140,46 +1257,23 @@ mod tests {
             player,
             eliminated,
             DiplomacyMapAction::InspectNation,
-            world.resource(),
-            world.resource(),
-            world.resource()
+            world
         ));
         let rejected = Err(PlayerDiplomacyRefusal::Rejected(
             PlayerDiplomacyRejection::TargetIsNotIndependent,
         ));
         assert_eq!(
-            world.access(
-                |turn: Res<TurnState>,
-                 mut map: ResMut<MapMgr>,
-                 ocean: Res<Ocean>,
-                 mut rng: ResMut<RngState>,
-                 mut diplomacy: ResMut<DiplomacyState>,
-                 mut nations: ResMut<Nations>,
-                 mut units: Armies,
-                 (mut civilians, mut commands): (CivilianPlaces, Commands),
-                 mut pending: ResMut<PendingWorkState>| {
-                    toggle_player_diplomacy_policy(
-                        player,
-                        eliminated,
-                        DiplomacyPolicy::DeclareWar,
-                        false,
-                        &turn,
-                        &mut map,
-                        &ocean,
-                        &mut rng,
-                        &mut diplomacy,
-                        &mut nations,
-                        &mut units,
-                        &mut civilians,
-                        &mut commands,
-                        &mut pending,
-                    )
-                }
+            toggle_player_diplomacy_policy(
+                player,
+                eliminated,
+                DiplomacyPolicy::DeclareWar,
+                false,
+                world
             ),
             rejected
         );
         assert_eq!(
-            toggle_player_colony_boycott(player, eliminated, &mut world.resource_mut()),
+            toggle_player_colony_boycott(player, eliminated, world),
             rejected
         );
     }
@@ -1195,75 +1289,77 @@ mod tests {
             let province = ProvinceId::new(u16::from(id.get()));
             state
                 .nations
-                .append_owned_region_during_construction(id.nation(), province);
+                .common_mut(id.nation())
+                .unwrap()
+                .owned_regions
+                .0
+                .push(province);
             state.map[tile].owner_nation = Some(TileOwnerTag::from_nation(id.nation()));
             state.map.provinces[province].region_class = Some(0);
             let power = state.nations.major_mut(id);
-            power.common.home_tile = Some(tile);
-            power.towns = [(tile, TownState::for_frog_city(tile, id.nation()))].into();
+            power.common.home_tile.0 = Some(tile);
+            power.towns = [(tile, TownState::for_frog_city(id.nation()))].into();
         }
-        set_country_status(
-            protectorate.nation(),
-            CountryStatus::ProtectorateOf(player.nation()),
-            &mut state.nations,
+        let state = &mut state.start();
+        state.access(
+            |nations: Res<NationEntities>, mut statuses: Query<&mut CountryStatus>| {
+                set_country_status(
+                    protectorate.nation(),
+                    CountryStatus::ProtectorateOf(player.nation()),
+                    &nations,
+                    &mut statuses,
+                )
+            },
         );
-        state.turn.active_nation = player.nation();
-        state.turn.phase = PhaseCode::ELIMINATION;
+        state.resource_mut::<TurnState>().active_nation = player.nation();
+        state.resource_mut::<TurnState>().phase = PhaseCode::ELIMINATION;
 
-        let world = &mut state.start();
-        assert_eq!(advance_turn(OPTIONS, world), TurnStop::DealBook);
+        assert_eq!(advance_turn(OPTIONS, state), TurnStop::DealBook);
         assert!(
-            !world
-                .resource::<Nations>()
-                .major_is_present(MajorNationId::new(0))
+            !state
+                .resource::<NationEntities>()
+                .contains(MajorNationId::new(0))
         );
-        assert_eq!(world.resource::<Nations>().city(player).phase_counter, 1);
-        assert_eq!(
-            world.resource::<Nations>().city(protectorate).phase_counter,
-            0
-        );
-        assert_eq!(world.resource::<Nations>().city(rival).phase_counter, 1);
+        assert_eq!(state.city::<CityPhase>(player).phase_counter, 1);
+        assert_eq!(state.city::<CityPhase>(protectorate).phase_counter, 0);
+        assert_eq!(state.city::<CityPhase>(rival).phase_counter, 1);
 
         for id in [protectorate, rival] {
-            world
-                .resource_mut::<Nations>()
-                .major_mut(id)
-                .economy
-                .diplomacy_eligible = false;
+            state.nation_mut::<DiplomacyEligible>(id).0 = false;
         }
-        world
+        state
             .resource_mut::<TechnologyState>()
             .global_unlocks_by_technology[Technology::CottonGin] = true;
         // Existing pending research still completes silently for a protectorate.
-        world
+        state
             .resource_mut::<TechnologyState>()
             .research_status_by_nation[protectorate][Technology::FeedGrasses] =
             TechnologyResearchStatus::Pending;
         assert_eq!(
-            answer(crate::TurnAnswer::CloseDealBook, OPTIONS, world).unwrap(),
+            answer(crate::TurnAnswer::CloseDealBook, OPTIONS, state).unwrap(),
             TurnStop::Newspaper
         );
         assert!(
-            world
+            state
                 .resource::<TechnologyState>()
                 .researched(rival, Technology::CottonGin)
         );
         assert!(
-            !world
+            !state
                 .resource::<TechnologyState>()
                 .researched(protectorate, Technology::CottonGin)
         );
         assert!(
-            world
+            state
                 .resource::<TechnologyState>()
                 .researched(protectorate, Technology::FeedGrasses)
         );
         assert_eq!(
-            answer(crate::TurnAnswer::CloseNewspaper, WITHOUT_MUSIC, world).unwrap(),
+            answer(crate::TurnAnswer::CloseNewspaper, WITHOUT_MUSIC, state).unwrap(),
             TurnStop::PlayerOrders
         );
         assert_eq!(
-            answer(crate::TurnAnswer::EndOrders, OPTIONS, world).unwrap(),
+            answer(crate::TurnAnswer::EndOrders, OPTIONS, state).unwrap(),
             TurnStop::DealBook
         );
     }
@@ -1275,20 +1371,22 @@ mod tests {
         state.turn.active_nation = survivor.nation();
         state
             .nations
-            .append_owned_region_during_construction(survivor.nation(), ProvinceId::new(0));
+            .common_mut(survivor.nation())
+            .unwrap()
+            .owned_regions
+            .0
+            .push(ProvinceId::new(0));
 
         let world = &mut state.start();
         assert_eq!(do_elimination_phase(world), EliminationOutcome::Victory);
-        assert!(world.resource::<Nations>().major_is_present(survivor));
+        assert!(world.resource::<NationEntities>().contains(survivor));
         for eliminated in MajorNationId::all().skip(1) {
-            assert!(!world.resource::<Nations>().major_is_present(eliminated));
-            assert!(!event_eligible(eliminated.nation(), world.resource()));
-            assert_eq!(
-                world
-                    .resource::<Nations>()
-                    .display_name(eliminated.nation()),
-                None
-            );
+            assert!(!world.resource::<NationEntities>().contains(eliminated));
+            assert!(!world.access(
+                |nations: Res<NationEntities>, statuses: Query<&CountryStatus>| {
+                    event_eligible(eliminated.nation(), &nations, &statuses)
+                }
+            ));
         }
     }
 
@@ -1300,10 +1398,13 @@ mod tests {
         let province = ProvinceId::new(1);
         let tile = TileId::new(2);
         for major in MajorNationId::all().filter(|&id| id != eliminated) {
-            state.nations.append_owned_region_during_construction(
-                major.nation(),
-                ProvinceId::new(u16::from(major.get())),
-            );
+            state
+                .nations
+                .common_mut(major.nation())
+                .unwrap()
+                .owned_regions
+                .0
+                .push(ProvinceId::new(u16::from(major.get())));
         }
         let world = &mut state.start();
         for (number, nation) in [
@@ -1362,7 +1463,13 @@ mod tests {
         let rng = *world.resource::<RngState>();
         assert_eq!(do_elimination_phase(world), EliminationOutcome::Continue);
         assert_eq!(*world.resource::<RngState>(), rng);
-        assert_eq!(world.resource::<Nations>().independent_major_count(), 6);
+        assert_eq!(
+            nation_records(world)
+                .majors()
+                .filter(|major| major.common.status == CountryStatus::Independent)
+                .count(),
+            6
+        );
         assert_eq!(
             world.resource::<PendingWorkState>().nations[eliminated],
             NationPendingWork::default()
@@ -1409,22 +1516,44 @@ mod tests {
         state.turn.active_nation = survivor.nation();
         state
             .nations
-            .append_owned_region_during_construction(survivor.nation(), ProvinceId::new(0));
+            .common_mut(survivor.nation())
+            .unwrap()
+            .owned_regions
+            .0
+            .push(ProvinceId::new(0));
         let world = &mut state.start();
         assert_eq!(do_elimination_phase(world), EliminationOutcome::Victory);
 
         assert!(
             !world
-                .resource::<Nations>()
-                .major_is_present(MajorNationId::new(1))
+                .resource::<NationEntities>()
+                .contains(MajorNationId::new(1))
         );
         assert!(
             world
                 .access(
                     |turn: Res<TurnState>,
                      market: Res<TradeMarketState>,
-                     mut nations: ResMut<Nations>| {
-                        do_great_power_pressure_phase(&turn, &market, &mut nations)
+                     nations: Res<NationEntities>,
+                     mut treasuries: Query<&mut Treasury>,
+                     needs: Query<&TransportNeeds>,
+                     aid: Query<&AidAllocation>,
+                     mut credits: Query<&mut Credit>,
+                     budgets: Query<&BudgetPool>,
+                     autos: Query<&AutoGreatPowerState>,
+                     mut stockpiles: Query<&mut Stockpile>| {
+                        do_great_power_pressure_phase(
+                            &turn,
+                            &market,
+                            &nations,
+                            &mut treasuries,
+                            &needs,
+                            &aid,
+                            &mut credits,
+                            &budgets,
+                            &autos,
+                            &mut stockpiles,
+                        )
                     }
                 )
                 .is_empty()
@@ -1447,7 +1576,7 @@ mod tests {
                     None,
                     NationTable::default(),
                 ),
-                consortium_members: [minor; 4],
+                consortium_members: Consortium([minor; 4]),
                 trade: MinorTradeState::default(),
             },
         );
@@ -1455,55 +1584,65 @@ mod tests {
         let rival = MajorNationId::new(1);
         let protectorate = MajorNationId::new(2);
         let peaceful = MajorNationId::new(3);
-        state.nations.set_country_status(
-            protectorate.nation(),
-            CountryStatus::ProtectorateOf(rival.nation()),
-        );
+        state
+            .nations
+            .common_mut(protectorate.nation())
+            .unwrap()
+            .status = CountryStatus::ProtectorateOf(rival.nation());
         let grant = Some(DiplomacyGrant {
             amount: 125,
             recurring: true,
         });
         for peer in [rival, protectorate, peaceful] {
-            assert!(set_diplomacy_grant(peer, target, grant, &mut state.nations));
-            let major = state.nations.major_mut(peer);
-            major.auto = Some(AutoGreatPowerState::default());
-            major.economy.candidate_nation_flags[target] = 1;
-            major.economy.diplomacy_policy_by_nation[target] = Some(DiplomacyPolicy::DeclareWar);
-            major.common.trade_policy_by_nation[target] = TradePolicyScore::BOYCOTT;
+            state.nations.major_mut(peer).auto = Some(AutoGreatPowerState::default());
+        }
+        let world = &mut state.start();
+        for peer in [rival, protectorate, peaceful] {
+            assert!(set_diplomacy_grant(peer, target, grant, world));
+
+            world.nation_mut::<Rivals>(peer).0[target] = 1;
+            world
+                .nation_mut::<ForeignPolicies>(peer)
+                .diplomacy_policy_by_nation[target] = Some(DiplomacyPolicy::DeclareWar);
+            world.nation_mut::<TradePolicies>(peer).0[target] = TradePolicyScore::BOYCOTT;
         }
         let unrelated = NationId::new(0);
-        state.nations.major_mut(rival).common.trade_policy_by_nation[unrelated] =
-            TradePolicyScore::new(75);
+        world.nation_mut::<TradePolicies>(rival).0[unrelated] = TradePolicyScore::new(75);
         for (first, second) in [(rival.nation(), target), (target, rival.nation())] {
-            state.diplomacy.relationships[first][second] = DiplomaticRelationship::War;
-            state.diplomacy.standings[first][second] = 10;
+            world.resource_mut::<DiplomacyState>().relationships[first][second] =
+                DiplomaticRelationship::War;
+            world.resource_mut::<DiplomacyState>().standings[first][second] = 10;
         }
-        let rng = state.rng;
-        let protected = state.nations.major(protectorate).clone();
+        let rng = *world.resource::<RngState>();
+        let protected = nation_records(world).major(protectorate).clone();
 
-        let world = &mut state.start();
         assert_eq!(do_elimination_phase(world), EliminationOutcome::Continue);
-        assert!(world.resource::<Nations>().minor(minor).is_some());
-        assert_eq!(world.resource::<Nations>().major(protectorate), &protected);
+        assert!(world.resource::<NationEntities>().contains(minor));
+        assert_eq!(nation_records(world).major(protectorate), &protected);
         assert_eq!(*world.resource::<RngState>(), rng);
         for peer in [rival, peaceful] {
-            let major = world.resource::<Nations>().major(peer);
             assert_eq!(
-                major.common.trade_policy_by_nation[target],
+                world.nation::<TradePolicies>(peer).0[target],
                 TradePolicyScore::NEUTRAL
             );
-            assert_eq!(major.economy.diplomacy_grants_by_nation[target], None);
-            assert_eq!(major.economy.grant_total_cost, 0);
-            assert_eq!(major.common.treasury, 875);
-            assert_eq!(major.economy.diplomacy_policy_by_nation[target], None);
-            assert_eq!(major.economy.candidate_nation_flags[target], 0);
+            assert_eq!(
+                world
+                    .nation::<ForeignPolicies>(peer)
+                    .diplomacy_grants_by_nation[target],
+                None
+            );
+            assert_eq!(world.nation::<ForeignPolicies>(peer).grant_total_cost, 0);
+            assert_eq!(world.nation::<Treasury>(peer).0, 875);
+            assert_eq!(
+                world
+                    .nation::<ForeignPolicies>(peer)
+                    .diplomacy_policy_by_nation[target],
+                None
+            );
+            assert_eq!(world.nation::<Rivals>(peer).0[target], 0);
         }
         assert_eq!(
-            world
-                .resource::<Nations>()
-                .major(rival)
-                .common
-                .trade_policy_by_nation[unrelated],
+            world.nation::<TradePolicies>(rival).0[unrelated],
             TradePolicyScore::new(75)
         );
         assert_eq!(
@@ -1529,10 +1668,11 @@ mod tests {
     #[test]
     fn protectorate_active_nation_is_eliminated() {
         let mut state = game_state();
-        state.nations.set_country_status(
-            state.turn.active_nation,
-            CountryStatus::ProtectorateOf(NationId::new(1)),
-        );
+        state
+            .nations
+            .common_mut(state.turn.active_nation)
+            .unwrap()
+            .status = CountryStatus::ProtectorateOf(NationId::new(1));
         let world = &mut state.start();
         assert_eq!(
             do_elimination_phase(world),

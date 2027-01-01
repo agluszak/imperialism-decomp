@@ -6,6 +6,7 @@ pub(crate) mod state;
 
 pub use buildings::{
     CityFacilitySlot, FacilityExpansion, IndustryCapabilitySlot, IndustryCapabilityTable,
+    POWER_PLANT_UPGRADE_COST,
 };
 pub use production::{
     CIVILIAN_RESOURCE_SPECIALTIES, CityOrderId, CityOrders, ExpandableFacility,
@@ -20,5 +21,6 @@ pub(crate) use production::{
     EXPANSION_INPUTS, resource_yield_at_offset, ship_creates_navy_object, ship_stock_cap,
 };
 pub use state::{
-    CityState, CityTaskOperation, CityTaskState, CityTransportRequest, Stockpile, TownState,
+    CityCondition, CityPhase, CityState, CityTaskOperation, CityTaskState, CityTasks,
+    CityTransportRequest, OutputCounts, Production, Stockpile, TownState,
 };

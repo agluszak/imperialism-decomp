@@ -119,10 +119,10 @@ fn compare_random_game_names(scenario: &str) -> anyhow::Result<()> {
             .filter_map(|nation| {
                 actual
                     .nations
-                    .display_name(nation)
-                    .map(|name| RandomNationNameCapture {
+                    .common(nation)
+                    .map(|common| RandomNationNameCapture {
                         slot: nation.get(),
-                        name_hex: retail_text_hex(name),
+                        name_hex: retail_text_hex(&common.display_name.0),
                     })
             })
             .collect(),

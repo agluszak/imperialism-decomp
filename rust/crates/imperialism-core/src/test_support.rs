@@ -86,6 +86,19 @@ pub(crate) fn force(id: TaskForceId, world: &World) -> Entity {
     roster.task_force(id).expect("the game has the force")
 }
 
+/// The town `nation` has on `tile`.
+pub(crate) fn town(nation: MajorNationId, tile: TileId, world: &World) -> Option<Entity> {
+    world
+        .nation::<Towns>(nation)
+        .iter()
+        .find(|&town| world.get::<TownTile>(town).unwrap().0 == tile)
+}
+
+/// The nations as a save would list them.
+pub(crate) fn nation_records(world: &World) -> NationRecords {
+    GamePart::capture(world)
+}
+
 /// The military units as a save would list them.
 pub(crate) fn unit_records(world: &World) -> MilitaryUnitRecords {
     GamePart::capture(world)
@@ -120,7 +133,7 @@ pub(crate) fn add_ship(game: &mut GameSnapshot, ship: ShipRecord) -> ShipId {
 /// A minimal city with a small three-band population and no stock.
 pub(crate) fn city() -> CityState {
     CityState {
-        population: PopulationState::from_labor(LaborPool::new(4, 2, 1)),
+        population: Workforce::from_labor(LaborPool::new(4, 2, 1)),
         ..CityState::inactive()
     }
 }
@@ -128,46 +141,29 @@ pub(crate) fn city() -> CityState {
 /// A neutral major-nation rule state with default tables and capacities.
 pub(crate) fn great_power_state() -> GreatPowerState {
     GreatPowerState {
-        diplomacy_eligible: true,
-        foreign_minister_personality: crate::ForeignMinisterPersonality::Base,
-        foreign_minister_skill_index: 0,
-        foreign_trade: crate::ForeignTradeState::for_random_start(
-            crate::ForeignMinisterPersonality::Base,
-        ),
-        development_grant_by_nation: NationTable::default(),
-        defense_minister_skill_index: 0,
+        diplomacy_eligible: DiplomacyEligible(true),
+        ministers: Ministers {
+            foreign_minister_personality: ForeignMinisterPersonality::Base,
+            foreign_minister_skill_index: 0,
+            defense_minister_skill_index: 0,
+        },
+        foreign_trade: ForeignTradeState::for_random_start(ForeignMinisterPersonality::Base),
         capacities: NationCapacities::default(),
-        grant_total_cost: 0,
-        unfilled_trade_offer_count: 0,
-        diplomacy_policy_by_nation: NationTable::default(),
-        diplomacy_grants_by_nation: NationTable::default(),
-        need_current_by_type: ResourceTable::default(),
-        need_target_by_type: ResourceTable::default(),
-        relation_delta_current: ResourceTable::default(),
-        purchased_items_by_resource: ResourceTable::default(),
-        item_potentials: ResourceTable::default(),
-        unfilled_trade_turns_by_resource: ResourceTable::default(),
-        transported_items_by_resource: ResourceTable::default(),
-        remembered_trade_offers_by_resource: ResourceTable::default(),
-        deal_book: crate::TradeCommodityTable::default(),
-        pending_ship: None,
-        interior_civilian: Box::default(),
-        aid_allocation_by_minor_nation: MinorNationTable::default(),
-        budget_pool_base: 0,
-        budget_pool_delta: 0,
-        special_resource_trade_balance: 0,
-        scenario_initialized: false,
-        turn_finished: false,
-        pending_actions: PendingActionTable::default(),
-        candidate_nation_flags: NationTable::default(),
-        colony_boycott_flags: NationTable::default(),
-        diplomacy_budget_base: 0,
-        escalation_counter: 0,
-        pending_commitment_cost: 0,
-        pressure_counter: 0,
-        army_movement_budget: 0,
-        aid_allocation_total: 0,
-        military_expenses: 0,
+        needs: TransportNeeds::default(),
+        ledger: TradeLedger::default(),
+        deal_book: DealBook::default(),
+        aid: AidAllocation::default(),
+        development_grant_by_nation: DevelopmentGrants::default(),
+        foreign_policies: ForeignPolicies::default(),
+        colony_boycott_flags: ColonyBoycotts::default(),
+        candidate_nation_flags: Rivals::default(),
+        credit: Credit::default(),
+        budget: BudgetPool::default(),
+        military_budget: MilitaryBudget::default(),
+        interior_civilian: InteriorCivilianState::default(),
+        pending_actions: PendingActions::default(),
+        pending_ship: PendingShip::default(),
+        progress: CampaignProgress::default(),
     }
 }
 
@@ -192,12 +188,9 @@ pub(crate) fn major_nation() -> MajorNation {
         ),
         economy: great_power_state(),
         city: city(),
-        towns: [(
-            TileId::new(1),
-            TownState::for_frog_city(TileId::new(1), NationId::new(0)),
-        )]
-        .into_iter()
-        .collect(),
+        towns: [(TileId::new(1), TownState::for_frog_city(NationId::new(0)))]
+            .into_iter()
+            .collect(),
     }
 }
 
@@ -207,7 +200,7 @@ pub(crate) fn game_with_home_provinces() -> GameSnapshot {
     for major in MajorNationId::all() {
         let home = TileId::new(u16::from(major.get()) + 1);
         let province = ProvinceId::new(u16::from(major.get()));
-        game.nations.major_mut(major).common.home_tile = Some(home);
+        game.nations.major_mut(major).common.home_tile.0 = Some(home);
         game.map[home].province = Some(province);
         game.map[home].owner_nation = Some(TileOwnerTag::from_nation(major.nation()));
         game.map.provinces[province].region_class = Some(1);
@@ -253,7 +246,7 @@ pub(crate) fn game_state() -> GameSnapshot {
             Difficulty::Normal,
             &mut diplomacy_rng,
         ),
-        nations: Nations::new(
+        nations: NationRecords::new(
             MajorNationTable::from_fn(|_nation| major_nation()),
             IndexMap::new(),
         ),
@@ -331,92 +324,11 @@ pub(crate) fn defend_mission(nation: NationId, province: ProvinceId) -> MissionR
 }
 
 pub(crate) fn run_diplomacy(world: &mut World) {
-    world.access(
-        |mut turn: ResMut<TurnState>,
-         mut map: ResMut<MapMgr>,
-         (provinces, owners, forts): (
-            Res<ProvinceEntities>,
-            ProvinceOwners,
-            Query<&Fortification>,
-        ),
-         ocean: Res<Ocean>,
-         mut rng: ResMut<RngState>,
-         market: Res<TradeMarketState>,
-         technology: Res<TechnologyState>,
-         mut diplomacy: ResMut<DiplomacyState>,
-         mut nations: ResMut<Nations>,
-         mut units: Armies,
-         (mut civilians, mut commands): (CivilianPlaces, Commands),
-         navy: FightingShips,
-         landings: Landings,
-         mut pending: ResMut<PendingWorkState>,
-         mut continuation: ResMut<TurnContinuation>| {
-            crate::diplomacy_phase::do_diplomacy(
-                &mut turn,
-                &mut map,
-                &provinces,
-                &owners,
-                &forts,
-                &ocean,
-                &mut rng,
-                &market,
-                &technology,
-                &mut diplomacy,
-                &mut nations,
-                &mut units,
-                &mut civilians,
-                &mut commands,
-                &navy,
-                &landings,
-                &mut pending,
-                &mut continuation,
-            );
-        },
-    );
+    crate::diplomacy_phase::do_diplomacy(world);
 }
 
 pub(crate) fn answer_diplomacy(accept: bool, world: &mut World) {
-    world.access(
-        |mut turn: ResMut<TurnState>,
-         mut map: ResMut<MapMgr>,
-         (provinces, owners, forts): (
-            Res<ProvinceEntities>,
-            ProvinceOwners,
-            Query<&Fortification>,
-        ),
-         ocean: Res<Ocean>,
-         mut rng: ResMut<RngState>,
-         technology: Res<TechnologyState>,
-         mut diplomacy: ResMut<DiplomacyState>,
-         mut nations: ResMut<Nations>,
-         mut units: Armies,
-         (mut civilians, mut commands): (CivilianPlaces, Commands),
-         navy: FightingShips,
-         landings: Landings,
-         mut pending: ResMut<PendingWorkState>,
-         mut continuation: ResMut<TurnContinuation>| {
-            crate::diplomacy_phase::resolve_diplomacy_prompt(
-                accept,
-                &mut turn,
-                &mut map,
-                &provinces,
-                &owners,
-                &forts,
-                &ocean,
-                &mut rng,
-                &technology,
-                &mut diplomacy,
-                &mut nations,
-                &mut units,
-                &mut civilians,
-                &mut commands,
-                &navy,
-                &landings,
-                &mut pending,
-                &mut continuation,
-            );
-        },
-    );
+    crate::diplomacy_phase::resolve_diplomacy_prompt(accept, world);
 }
 
 /// The entity of a unit, ship, mission or other object that a save identifies.

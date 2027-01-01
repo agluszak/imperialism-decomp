@@ -1,8 +1,7 @@
 use super::GamePreferences;
 use super::strategic_map::StrategicView;
 use crate::AppState;
-use bevy::ecs::query::QueryFilter;
-use bevy::ecs::system::{ReadOnlySystemParam, StaticSystemParam, SystemParam, SystemParamItem};
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use imperialism_core::{
     GameData, GameSnapshot, MajorNationId, MapMgr, PhaseCode, TileId, TurnAnswer, TurnState,
@@ -34,63 +33,6 @@ pub(super) fn clock_seed() -> u32 {
 /// The save format deliberately omits them.
 #[derive(Resource)]
 pub(crate) struct GameCatalog(pub GameData);
-
-/// Redraw condition for a view of the game: one of the parts `R` that it shows
-/// changed, or a view matches `F`. Bevy evaluates it every frame, even when
-/// another condition skips the system. Pair it with the screen's state, whose views are new on each entry.
-/// A system also held back by a modal must check its inputs itself, or it would
-/// miss what changed in the meantime.
-pub(super) fn game_or_view_changed<R: GameParts, F: QueryFilter + 'static>(
-    game: StaticSystemParam<R::Param>,
-    views: Query<(), F>,
-) -> bool {
-    R::changed(&game) || !views.is_empty()
-}
-
-/// The parts of the game that a view shows. None exist before a game starts.
-pub(super) trait GameParts {
-    type Param: ReadOnlySystemParam + 'static;
-
-    fn changed(parts: &SystemParamItem<Self::Param>) -> bool;
-}
-
-/// A resource of the game, or a kind of game object.
-pub(super) trait GamePart {
-    type Param: ReadOnlySystemParam + 'static;
-
-    fn changed(part: &SystemParamItem<Self::Param>) -> bool;
-}
-
-impl<R: Resource> GamePart for R {
-    type Param = Option<Res<'static, R>>;
-
-    fn changed(part: &SystemParamItem<Self::Param>) -> bool {
-        part.as_ref().is_some_and(|part| part.is_changed())
-    }
-}
-
-macro_rules! game_parts {
-    ($($part:ident)+) => {
-        impl<$($part: GamePart),+> GameParts for ($($part,)+) {
-            type Param = ($($part::Param,)+);
-
-            #[expect(non_snake_case)]
-            fn changed(($($part,)+): &SystemParamItem<Self::Param>) -> bool {
-                false $(|| $part::changed($part))+
-            }
-        }
-    };
-}
-
-game_parts!(A);
-game_parts!(A B);
-game_parts!(A B C);
-game_parts!(A B C D);
-game_parts!(A B C D E);
-game_parts!(A B C D E G);
-game_parts!(A B C D E G H);
-game_parts!(A B C D E G H I);
-game_parts!(A B C D E G H I J);
 
 /// Preferences and Load can be opened from either menu. Only the flag
 /// menu has a running game to return to.

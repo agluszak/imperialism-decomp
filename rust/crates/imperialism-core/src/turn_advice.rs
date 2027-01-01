@@ -6,6 +6,7 @@ use crate::diplomacy::favorite_trade_partner;
 use crate::diplomacy_phase::{at_war, event_eligible, ranked_independents};
 use crate::military::{army_unit_power, navy_arms};
 use crate::*;
+use bevy_ecs::prelude::Query;
 use serde::{Deserialize, Serialize};
 
 /// TSimMgr::SetFlags persists these visits until the next season.
@@ -94,7 +95,11 @@ pub fn visit_management_screen(
 pub fn city_advice(
     turn: &TurnState,
     technology: &TechnologyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
+    capacities: &Query<&NationCapacities>,
+    production: &Query<&Production>,
+    workforces: &Query<&Workforce>,
     units: &FightingUnits,
     navy: &FightingShips,
 ) -> Option<TurnAdvice> {
@@ -116,16 +121,15 @@ pub fn city_advice(
         _ => return None,
     };
     let score = |id: MajorNationId| {
-        let major = nations.major(id);
-        let orders = &major.city.production_orders;
+        let orders = &nations.city(id, production).production_orders;
         i32::from(match gap {
-            Transport => major.economy.capacities.transport,
+            Transport => nations.read(id, capacities).transport,
             Army => return army_unit_power(id.nation(), units),
             Textiles => orders[CityFacilitySlot::TextileMill],
-            MerchantFleet => major.economy.capacities.trade_offer,
+            MerchantFleet => nations.read(id, capacities).trade_offer,
             Navy => return navy_arms(id.nation(), navy),
             Steel => orders[CityFacilitySlot::SteelMill],
-            Labor => major.city.population.available_labor(),
+            Labor => nations.city(id, workforces).available_labor(),
             Lumber => orders[CityFacilitySlot::LumberMill],
             Refining | MissingRefinery | OilDrilling => orders[CityFacilitySlot::OilRefinery],
         })
@@ -137,7 +141,7 @@ pub fn city_advice(
     let mut leader = player;
     // A tie retains the first power. No diplomatic tiebreaker or random draw.
     for id in MajorNationId::all() {
-        if id != player && event_eligible(id.nation(), nations) {
+        if id != player && event_eligible(id.nation(), nations, statuses) {
             let value = score(id);
             if value > i32::from(best) {
                 (leader, best) = (id, value as i16);
@@ -175,13 +179,35 @@ pub(crate) fn choose_newspaper_advice(
     rng: &mut RngState,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
+    trade_policies: &Query<&TradePolicies>,
+    towns: &Query<&Towns>,
+    town_tiles: &Query<&TownTile>,
+    town_states: &Query<&TownState>,
+    conditions: &Query<&CityCondition>,
     navy: &FightingShips,
     pending: &PendingWorkState,
 ) -> Vec<TurnAdvice> {
     if alerts && turn.turn_cooldown_defer_counter < 1 {
         check_other_turn_start_warnings(
-            turn, map, provinces, owners, ocean, rng, technology, diplomacy, nations, navy, pending,
+            turn,
+            map,
+            provinces,
+            owners,
+            ocean,
+            rng,
+            technology,
+            diplomacy,
+            nations,
+            statuses,
+            trade_policies,
+            towns,
+            town_tiles,
+            town_states,
+            conditions,
+            navy,
+            pending,
         )
     } else {
         Vec::new()
@@ -205,7 +231,13 @@ fn check_other_turn_start_warnings(
     rng: &mut RngState,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
+    trade_policies: &Query<&TradePolicies>,
+    towns: &Query<&Towns>,
+    town_tiles: &Query<&TownTile>,
+    town_states: &Query<&TownState>,
+    conditions: &Query<&CityCondition>,
     navy: &FightingShips,
     pending: &PendingWorkState,
 ) -> Vec<TurnAdvice> {
@@ -214,7 +246,16 @@ fn check_other_turn_start_warnings(
         return messages;
     };
     for &notice in &pending.nations[player].turn_events {
-        if let Some(message) = diplomatic_advice(player, notice, turn, rng, diplomacy, nations) {
+        if let Some(message) = diplomatic_advice(
+            player,
+            notice,
+            turn,
+            rng,
+            diplomacy,
+            nations,
+            statuses,
+            trade_policies,
+        ) {
             messages.push(message);
         }
     }
@@ -229,10 +270,16 @@ fn check_other_turn_start_warnings(
         ocean,
         diplomacy,
         nations,
+        statuses,
+        towns,
+        town_tiles,
+        town_states,
         navy,
     );
-    let city = nations.city(player);
-    if city.food_substitution_count != 0 && city.starvation_population_loss == 0 {
+
+    if nations.city(player, conditions).food_substitution_count != 0
+        && nations.city(player, conditions).starvation_population_loss == 0
+    {
         messages.push(TurnAdvice::FoodSubstitution);
         count += 1;
     }
@@ -252,7 +299,9 @@ fn diplomatic_advice(
     turn: &TurnState,
     rng: &mut RngState,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
+    trade_policies: &Query<&TradePolicies>,
 ) -> Option<TurnAdvice> {
     if notice.code == DiplomacyPolicy::DeclareWar.retail() {
         return Some(TurnAdvice::WarDeclared(notice.source));
@@ -264,12 +313,14 @@ fn diplomatic_advice(
     match notice.code {
         0x13a => {
             let favorite = MajorNationId::from_nation(
-                ranked_independents(notice.source, true, rng, diplomacy, nations).pop()?,
+                ranked_independents(notice.source, true, rng, diplomacy, nations, statuses)
+                    .pop()?,
             )?;
             (favorite != player).then_some(TurnAdvice::LostInfluence { minor, favorite })
         }
         0x13b => {
-            let favorite = favorite_trade_partner(minor, turn, diplomacy, nations)?;
+            let favorite =
+                favorite_trade_partner(minor, turn, diplomacy, nations, statuses, trade_policies)?;
             (favorite != player).then_some(TurnAdvice::LostTrade { minor, favorite })
         }
         _ => None,
@@ -284,13 +335,17 @@ fn wartime_advice(
     owners: &ProvinceOwners,
     ocean: &Ocean,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
+    towns: &Query<&Towns>,
+    town_tiles: &Query<&TownTile>,
+    town_states: &Query<&TownState>,
     navy: &FightingShips,
 ) {
     let nation = player.nation();
-    if !MajorNationId::all()
-        .any(|id| at_war(id.nation(), nation, diplomacy) && event_eligible(id.nation(), nations))
-    {
+    if !MajorNationId::all().any(|id| {
+        at_war(id.nation(), nation, diplomacy) && event_eligible(id.nation(), nations, statuses)
+    }) {
         return;
     }
     let enemies = MajorNationId::all()
@@ -310,27 +365,29 @@ fn wartime_advice(
     if !zones.is_empty() {
         messages.push(TurnAdvice::UndefendedCoast(zones));
     }
-    let towns: Vec<_> = nations
-        .major(player)
-        .towns
-        .iter()
-        .filter(|(_, town)| town.enabled != 0 && !town.transport_linked)
-        .filter_map(|(tile, _)| map[*tile].province)
+    let disconnected: Vec<_> = towns_of(player, nations, towns, town_tiles)
+        .into_iter()
+        .filter(|&(_, town)| {
+            let town = town_states.get(town).expect("a town has its state");
+            town.enabled != 0 && !town.transport_linked
+        })
+        .filter_map(|(tile, _)| map[tile].province)
         .collect();
-    if !towns.is_empty() {
-        messages.push(TurnAdvice::DisconnectedTowns(towns));
+    if !disconnected.is_empty() {
+        messages.push(TurnAdvice::DisconnectedTowns(disconnected));
     }
 }
 
 /// TLandSaleEvent::Execute runs on return to the map, before the event
 /// lists are cleared. Only the player who lost the purchase sees the notice.
-pub fn pending_land_sales<'a>(
-    turn: &'a TurnState,
-    nations: &'a Nations,
-    pending: &'a PendingWorkState,
-) -> impl Iterator<Item = LandSale> + 'a {
+pub fn pending_land_sales(
+    turn: &TurnState,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
+    pending: &PendingWorkState,
+) -> impl Iterator<Item = LandSale> {
     MajorNationId::from_nation(turn.active_nation)
-        .filter(|id| event_eligible(id.nation(), nations))
+        .filter(|id| event_eligible(id.nation(), nations, statuses))
         .into_iter()
         .flat_map(|id| &pending.nations[id].turn_start_events)
         .filter_map(|event| match event {

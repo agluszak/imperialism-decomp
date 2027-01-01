@@ -221,7 +221,7 @@ pub fn load_game_from_bytes(bytes: &[u8], rng: RngState) -> Result<LoadedGame, L
     }
     // Every supported resume screen reads the active great power immediately.
     if !MajorNationId::from_nation(game.turn.active_nation)
-        .is_some_and(|id| game.nations.major_is_present(id))
+        .is_some_and(|id| game.nations.try_major(id).is_some())
     {
         return Err(LoadGameError::InvalidRecord("active great power"));
     }

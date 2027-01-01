@@ -107,7 +107,13 @@ fn spawn_opening_cinematic(
 fn record_victory(
     turn: Res<TurnState>,
     diplomacy: Res<DiplomacyState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    names: Query<&CountryName>,
+    statuses: Query<&CountryStatus>,
+    holdings: Query<&Holdings>,
+    capacities: Query<&NationCapacities>,
+    production: Query<&Production>,
+    workforces: Query<&Workforce>,
     units: FightingUnits,
     navy: FightingShips,
     retail: Res<RetailAssetsResource>,
@@ -116,12 +122,28 @@ fn record_victory(
     let Some(nation) = MajorNationId::from_nation(turn.active_nation) else {
         return;
     };
-    let name = nations.display_name(nation.nation()).unwrap_or_default();
+    let name = nations
+        .get(nation.nation(), &names)
+        .map(|name| name.0.as_str())
+        .unwrap_or_default();
     let name = retail.assets().language().plain_country_name(name);
     let path = save_dir.scores_path(retail.assets().root());
     if let Err(error) = persist_high_score(
         &path,
-        generate_game_score(nation, &turn, &diplomacy, &nations, &units, &navy).total,
+        generate_game_score(
+            nation,
+            &turn,
+            &diplomacy,
+            &nations,
+            &statuses,
+            &holdings,
+            &capacities,
+            &production,
+            &workforces,
+            &units,
+            &navy,
+        )
+        .total,
         name,
     ) {
         warn!("could not save high score in {}: {error}", path.display());
@@ -185,7 +207,13 @@ fn bind_game_score(
     scene: Single<&generated::Startup1515, Added<generated::Startup1515>>,
     turn: Res<TurnState>,
     diplomacy: Res<DiplomacyState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    names: Query<&CountryName>,
+    statuses: Query<&CountryStatus>,
+    holdings: Query<&Holdings>,
+    capacities: Query<&NationCapacities>,
+    production: Query<&Production>,
+    workforces: Query<&Workforce>,
     units: FightingUnits,
     navy: FightingShips,
     assets: RetailTextAssets,
@@ -195,7 +223,10 @@ fn bind_game_score(
     let Some(nation) = MajorNationId::from_nation(turn.active_nation) else {
         return;
     };
-    let name = nations.display_name(nation.nation()).unwrap_or_default();
+    let name = nations
+        .get(nation.nation(), &names)
+        .map(|name| name.0.as_str())
+        .unwrap_or_default();
     let mut set_text = |control, text: String, size| {
         // TDropShadowText draws the brown copy last, one pixel up and left.
         // Keep the picture's per-control alignment (labels left, values right).
@@ -217,7 +248,20 @@ fn bind_game_score(
         24,
     );
     set_text(scene.ptfr, assets.get_string(0x2761, 1), 14);
-    let rows = generate_game_score(nation, &turn, &diplomacy, &nations, &units, &navy).rows();
+    let rows = generate_game_score(
+        nation,
+        &turn,
+        &diplomacy,
+        &nations,
+        &statuses,
+        &holdings,
+        &capacities,
+        &production,
+        &workforces,
+        &units,
+        &navy,
+    )
+    .rows();
     for (index, ((label_control, value_control), value)) in [
         (scene.scra, scene.numa),
         (scene.scrb, scene.numb),

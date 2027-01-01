@@ -573,7 +573,8 @@ pub(crate) fn army_battle_differential_snapshot(
 /// before a battle starts.
 pub(crate) fn next_land_battle_is_unwatched(
     tactical_battles: bool,
-    nations: &Nations,
+    nations: &NationEntities,
+    eligible: &Query<&DiplomacyEligible>,
     continuation_state: &TurnContinuation,
 ) -> bool {
     let TurnContinuation::LandBattle(continuation) = continuation_state else {
@@ -585,7 +586,7 @@ pub(crate) fn next_land_battle_is_unwatched(
             && [battle.attacker_nation, battle.defender_nation]
                 .into_iter()
                 .filter_map(MajorNationId::from_nation)
-                .any(|nation| nations.major(nation).economy.diplomacy_eligible))
+                .any(|nation| nations.read(nation, eligible).0))
 }
 
 pub(crate) fn start_army_battle(
@@ -595,7 +596,8 @@ pub(crate) fn start_army_battle(
     provinces: &ProvinceEntities,
     forts: &Query<&Fortification>,
     rng: &mut RngState,
-    nations: &Nations,
+    nations: &NationEntities,
+    homes: &Query<&HomeTile>,
     units: &DeployedUnits,
     continuation_state: &mut TurnContinuation,
 ) {
@@ -606,6 +608,7 @@ pub(crate) fn start_army_battle(
         forts,
         rng,
         nations,
+        homes,
         units,
         continuation_state,
     );
@@ -636,7 +639,8 @@ pub(crate) fn fight_land_battle(world: &mut World) {
          provinces: Res<ProvinceEntities>,
          forts: Query<&Fortification>,
          mut rng_state: ResMut<RngState>,
-         nations: Res<Nations>,
+         nations: Res<NationEntities>,
+         homes: Query<&HomeTile>,
          units: DeployedUnits,
          mut continuation: ResMut<TurnContinuation>| {
             if let Some((battle, rng)) = army_battle_mut(&mut rng_state, &mut continuation) {
@@ -655,6 +659,7 @@ pub(crate) fn fight_land_battle(world: &mut World) {
                     &forts,
                     &mut rng_state,
                     &nations,
+                    &homes,
                     &units,
                     &mut continuation,
                 );
@@ -743,7 +748,8 @@ pub fn synchronize_army_battle(
          provinces: Res<ProvinceEntities>,
          forts: Query<&Fortification>,
          mut rng: ResMut<RngState>,
-         nations: Res<Nations>,
+         nations: Res<NationEntities>,
+         homes: Query<&HomeTile>,
          units: DeployedUnits,
          mut continuation: ResMut<TurnContinuation>| {
             start_army_battle(
@@ -754,6 +760,7 @@ pub fn synchronize_army_battle(
                 &forts,
                 &mut rng,
                 &nations,
+                &homes,
                 &units,
                 &mut continuation,
             )

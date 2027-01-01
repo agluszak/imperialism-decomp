@@ -18,9 +18,9 @@ use crate::media::RetailAudioAssets;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 use imperialism_core::{
-    CouncilDecision, CouncilStage, DiplomacyState, MajorNationId, MapMgr, Nations,
-    ProvinceEntities, ProvinceOwners, TurnAnswer, TurnContinuation, TurnState, council_stage,
-    council_vote_counts,
+    CouncilDecision, CouncilStage, CountryName, CountryStatus, DiplomacyState, MajorNationId,
+    MapMgr, NationEntities, OverlayAnchor, ProvinceEntities, ProvinceOwners, TurnAnswer,
+    TurnContinuation, TurnState, council_stage, council_vote_counts,
 };
 use imperialism_formats::{PictureId, RetailTextStylePreset, SoundId};
 
@@ -94,7 +94,10 @@ fn bind_council(
     provinces: Res<ProvinceEntities>,
     owners: ProvinceOwners,
     diplomacy: Res<DiplomacyState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    names: Query<&CountryName>,
+    statuses: Query<&CountryStatus>,
+    anchors: Query<&OverlayAnchor>,
     continuation: Res<TurnContinuation>,
     mut assets: RetailUiAssets,
     mut audio: RetailAudioAssets,
@@ -116,7 +119,10 @@ fn bind_council(
 
     let title = if result {
         let winner = diplomacy.last_processed_nation.expect("decided ballot");
-        let name = nations.display_name(winner.nation()).unwrap_or_default();
+        let name = nations
+            .get(winner.nation(), &names)
+            .map(|name| name.0.as_str())
+            .unwrap_or_default();
         let sound = if stage == CouncilStage::Victory {
             0x1f43
         } else {
@@ -150,6 +156,9 @@ fn bind_council(
         &owners,
         &diplomacy,
         &nations,
+        &names,
+        &statuses,
+        &anchors,
     );
     bind_vote_counts(
         &mut commands,
@@ -159,6 +168,8 @@ fn bind_council(
         &owners,
         &diplomacy,
         &nations,
+        &names,
+        &statuses,
     );
     if !result {
         commands.entity(end).insert((
@@ -191,9 +202,11 @@ fn bind_vote_counts(
     provinces: &ProvinceEntities,
     owners: &ProvinceOwners,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    names: &Query<&CountryName>,
+    statuses: &Query<&CountryStatus>,
 ) {
-    let counts = council_vote_counts(provinces, owners, diplomacy, nations);
+    let counts = council_vote_counts(provinces, owners, diplomacy, nations, statuses);
     let congress = diplomacy.congress;
     let candidates = [
         (
@@ -231,7 +244,7 @@ fn bind_vote_counts(
         candidates.into_iter().enumerate()
     {
         let candidate = candidate.expect("council requires two candidates");
-        bind_candidate(commands, assets, name, coat, candidate, nations);
+        bind_candidate(commands, assets, name, coat, candidate, nations, names);
         commands.entity(score).insert((
             Text::new(total.to_string()),
             TextColor(label_color),
@@ -262,10 +275,14 @@ fn bind_candidate(
     name: Entity,
     coat: Entity,
     candidate: MajorNationId,
-    nations: &Nations,
+    nations: &NationEntities,
+    names: &Query<&CountryName>,
 ) {
     let (font, _, height, _) = assets.text_style(RetailTextStylePreset::built(14, 0));
-    let text = nations.display_name(candidate.nation()).unwrap_or_default();
+    let text = nations
+        .get(candidate.nation(), names)
+        .map(|name| name.0.as_str())
+        .unwrap_or_default();
     commands.entity(name).insert((
         Text::new(text),
         font,

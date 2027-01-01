@@ -117,7 +117,7 @@ game_snapshot! {
     market: TradeMarketState,
     technology: TechnologyState,
     diplomacy: DiplomacyState,
-    nations: Nations,
+    nations: NationRecords,
     military_units: MilitaryUnitRecords,
     civilian_units: CivilianUnitRecords,
     object_ids: ObjectIdAllocator,

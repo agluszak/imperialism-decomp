@@ -264,7 +264,7 @@ fn minor_home_garrison_preserves_the_base_state_and_marks_the_capital() {
 
     reset_tile_to_base_transport_flag(&mut state.map, tile);
     assert_eq!(state.map[tile].flags, TileFlags::MINOR_HOME_STATE);
-    state.nations.minors[&minor].common.home_tile = Some(tile);
+    state.nations.minors[&minor].common.home_tile.0 = Some(tile);
     state.map.scenario_tag = "+".to_owned(); // Bonus Regulars apply to majors only.
     let world = &mut state.start();
     grant_minor_starting_units(world);
@@ -285,8 +285,8 @@ fn minor_home_garrison_preserves_the_base_state_and_marks_the_capital() {
     assert_eq!(last.name, "4th Regulars");
     assert_eq!(last.roster_id, 8);
     let common = &state.nations.minors[&minor].common;
-    assert_eq!(common.unit_name_counter, 1);
-    assert_eq!(common.unit_name_ordinal_by_type[Regulars], 1);
+    assert_eq!(common.unit_naming.unit_name_counter, 1);
+    assert_eq!(common.unit_naming.unit_name_ordinal_by_type[Regulars], 1);
     assert_eq!(state.provinces[province].fort_level, FortLevel::One);
     assert_eq!(
         state.map[tile].flags,
@@ -304,16 +304,16 @@ fn normal_random_start_reaches_capital_selection() {
     assert!(state.map.map_data_ready);
     assert!(state.nations.majors[&human].auto.is_none());
     assert!(
-        state.nations.majors[&human].common.home_tile.is_none(),
+        state.nations.majors[&human].common.home_tile.0.is_none(),
         "human capital awaits selection"
     );
 
     for nation in MajorNationId::all().filter(|&nation| nation != human) {
         assert!(
-            state.nations.majors[&nation].common.home_tile.is_some(),
+            state.nations.majors[&nation].common.home_tile.0.is_some(),
             "AI majors place a capital before capital selection"
         );
-        assert!(state.nations.majors[&nation].is_auto());
+        assert!(state.nations.majors[&nation].auto.is_some());
     }
 
     assert!(state.nations.minor_count() > 0);

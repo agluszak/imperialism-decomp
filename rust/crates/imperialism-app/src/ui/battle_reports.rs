@@ -78,15 +78,20 @@ fn spawn_battle_report(mut commands: Commands) {
 fn prepare_battle_report(
     map: Res<MapMgr>,
     ocean: Res<Ocean>,
-    mut nations: ResMut<Nations>,
+    nations: Res<NationEntities>,
+    names: Query<&CountryName>,
+    homes: Query<&HomeTile>,
+    mut anchors: Query<&mut OverlayAnchor>,
     mut battle_reports: ResMut<BattleReports>,
     assets: super::retail::RetailTextAssets,
 ) {
-    remember_overlay_anchors(&map, &mut nations);
+    remember_overlay_anchors(&map, &nations, &homes, &mut anchors);
     // Every surviving player with reports visits this screen before the
     // newspaper autosave. Reopening the book preserves the original captions.
     capture_battle_report_captions(
-        |report, side| generate_battle_report_caption(&assets, report, side, &ocean, &nations),
+        |report, side| {
+            generate_battle_report_caption(&assets, report, side, &ocean, &nations, &names)
+        },
         &mut battle_reports,
     );
 }
@@ -98,7 +103,10 @@ fn bind_battle_report(
     turn: Res<TurnState>,
     map: Res<MapMgr>,
     ocean: Res<Ocean>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    names: Query<&CountryName>,
+    statuses: Query<&CountryStatus>,
+    anchors: Query<&OverlayAnchor>,
     battle_reports: Res<BattleReports>,
 ) {
     let (root, scene) = *scene;
@@ -111,6 +119,9 @@ fn bind_battle_report(
         &map,
         &ocean,
         &nations,
+        &names,
+        &statuses,
+        &anchors,
         &battle_reports,
     );
     let okay = scene.okay;
@@ -161,7 +172,9 @@ fn render_battle_report(
     titles: Query<(&ProvinceName, &ProvinceOwner)>,
     map: Res<MapMgr>,
     ocean: Res<Ocean>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    names: Query<&CountryName>,
+    homes: Query<&HomeTile>,
     battle_reports: Res<BattleReports>,
     screen: Single<(&generated::Diplo1351, &BattleReportView), Changed<BattleReportView>>,
     mut assets: super::RetailUiAssets,
@@ -187,11 +200,19 @@ fn render_battle_report(
     let mut set_text = |entity, value| {
         texts.get_mut(entity).expect("bound battle-report text").0 = value;
     };
-    let (group, index) = battle_report_result_string_index(report, &turn, &map, &nations);
+    let (group, index) = battle_report_result_string_index(report, &turn, &map, &nations, &homes);
     set_text(scene.resu, assets.get_string(group, index));
     set_text(
         scene.loca,
-        battle_report_location_text(&assets, report.kind, &provinces, &titles, &ocean, &nations),
+        battle_report_location_text(
+            &assets,
+            report.kind,
+            &provinces,
+            &titles,
+            &ocean,
+            &nations,
+            &names,
+        ),
     );
     for (name, overlay, flag, slot) in [
         (scene.fadm, scene.fshp, scene.fflg, participant),
@@ -232,7 +253,8 @@ fn battle_report_location_text(
     provinces: &ProvinceEntities,
     titles: &Query<(&ProvinceName, &ProvinceOwner)>,
     ocean: &Ocean,
-    nations: &Nations,
+    nations: &NationEntities,
+    names: &Query<&CountryName>,
 ) -> String {
     match kind {
         BattleReportKind::SeaBattle(zone) | BattleReportKind::MerchantInterception(zone) => {
@@ -246,7 +268,7 @@ fn battle_report_location_text(
             // template has annotated fields such as "[1: provinceName]".
             let owner = owner
                 .0
-                .and_then(|nation| nations.display_name(nation))
+                .and_then(|nation| nations.get(nation, names).map(|name| name.0.as_str()))
                 .map(|name| assets.assets().language().plain_country_name(name))
                 .unwrap_or_default();
             assets.fill_brackets(&assets.get_string(0x273d, 7), &[&province.0, owner]) + " "
@@ -261,7 +283,8 @@ fn battle_report_result_string_index(
     report: &BattleReport,
     turn: &TurnState,
     map: &MapMgr,
-    nations: &Nations,
+    nations: &NationEntities,
+    homes: &Query<&HomeTile>,
 ) -> (u16, u16) {
     let active = turn.active_nation;
     let winner = report.participant.unwrap_or(report.displayed_side);
@@ -281,11 +304,11 @@ fn battle_report_result_string_index(
             (0x273d, (relation + 42) as u16)
         }
         BattleReportKind::Land(province, LandBattleOutcome::Fought) => {
-            let at_home = capitol_province(active, map, nations) == Some(province);
+            let at_home = capitol_province(active, map, nations, homes) == Some(province);
             let index = match (relation, report.displayed_side == winner) {
                 _ if at_home && report.sides[report.displayed_side].nation == active => 47,
                 (-1, _) if at_home => 48,
-                (1, true) if capitol_province(other, map, nations) == Some(province) => 47,
+                (1, true) if capitol_province(other, map, nations, homes) == Some(province) => 47,
                 (1, true) => 3,
                 (1, false) => 6,
                 (-1, true) => 4,

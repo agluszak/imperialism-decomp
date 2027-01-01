@@ -50,7 +50,13 @@ macro_rules! bounded_id {
     };
 }
 
-bounded_id!(NationId, u8, 23, "nation ID");
+bounded_id!(
+    #[derive(Component)]
+    NationId,
+    u8,
+    23,
+    "nation ID"
+);
 bounded_id!(MajorNationId, u8, 7, "major-nation ID");
 bounded_id!(TileId, u16, 6_480, "strategic tile ID");
 bounded_id!(
@@ -72,6 +78,18 @@ impl MajorNationId {
 
     pub const fn nation(self) -> NationId {
         NationId::new(self.0)
+    }
+}
+
+impl From<MajorNationId> for NationId {
+    fn from(nation: MajorNationId) -> Self {
+        nation.nation()
+    }
+}
+
+impl From<MinorNationId> for NationId {
+    fn from(nation: MinorNationId) -> Self {
+        nation.nation()
     }
 }
 

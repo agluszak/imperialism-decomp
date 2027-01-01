@@ -177,7 +177,8 @@ pub fn do_military_cleanup(world: &mut World) {
          mut scores: Query<&mut CityScore>,
          market: Res<TradeMarketState>,
          technology: Res<TechnologyState>,
-         nations: Res<Nations>| {
+         nations: Res<NationEntities>,
+         homes: Query<&HomeTile>| {
             recompute_tile_strategic_score_heatmap(
                 &mut map,
                 &provinces,
@@ -186,6 +187,7 @@ pub fn do_military_cleanup(world: &mut World) {
                 &market,
                 &technology,
                 &nations,
+                &homes,
             )
         },
     );
@@ -196,7 +198,11 @@ pub fn do_military_cleanup(world: &mut World) {
          ocean: Res<Ocean>,
          technology: Res<TechnologyState>,
          diplomacy: Res<DiplomacyState>,
-         nations: Res<Nations>,
+         nations: Res<NationEntities>,
+         statuses: Query<&CountryStatus>,
+         holdings: Query<&Holdings>,
+         homes: Query<&HomeTile>,
+         autos: Query<&AutoGreatPowerState>,
          units: FightingUnits,
          navy: FightingShips,
          missions: Query<(&Owner, &MissionObjective)>| {
@@ -208,6 +214,10 @@ pub fn do_military_cleanup(world: &mut World) {
                 &technology,
                 &diplomacy,
                 &nations,
+                &statuses,
+                &holdings,
+                &homes,
+                &autos,
                 &units,
                 &navy,
                 &missions,
@@ -215,12 +225,18 @@ pub fn do_military_cleanup(world: &mut World) {
         },
     );
     for nation in MajorNationId::all() {
-        if world.access(|nations: Res<Nations>| {
-            !nation_is_eligible_for_optional_phase(nation.nation(), &nations)
-        }) {
+        if world.access(
+            |nations: Res<NationEntities>, statuses: Query<&CountryStatus>| {
+                !nation_is_eligible_for_optional_phase(nation.nation(), &nations, &statuses)
+            },
+        ) {
             continue;
         }
-        if world.access(|nations: Res<Nations>| !is_auto(nation, &nations)) {
+        if world.access(
+            |nations: Res<NationEntities>, autos: Query<&AutoGreatPowerState>| {
+                !is_auto(nation, &nations, &autos)
+            },
+        ) {
             continue;
         }
         let owner = Owner(nation.nation());
@@ -285,7 +301,9 @@ pub fn do_military_cleanup(world: &mut World) {
              ocean: Res<Ocean>,
              market: Res<TradeMarketState>,
              technology: Res<TechnologyState>,
-             mut nations: ResMut<Nations>,
+             nations: Res<NationEntities>,
+             needs: Query<&TransportNeeds>,
+             mut interior: Query<&mut InteriorCivilianState>,
              units: FightingUnits,
              navy: FightingShips,
              roster: Res<MissionRoster>,
@@ -296,7 +314,9 @@ pub fn do_military_cleanup(world: &mut World) {
                     &ocean,
                     &market,
                     &technology,
-                    &mut nations,
+                    &nations,
+                    &needs,
+                    &mut interior,
                     &units,
                     &navy,
                     &roster,
@@ -305,13 +325,18 @@ pub fn do_military_cleanup(world: &mut World) {
             },
         );
     }
-    world.access(|mut nations: ResMut<Nations>| {
-        for nation in MajorNationId::all() {
-            if nation_is_eligible_for_optional_phase(nation.nation(), &nations) {
-                commit_purchased_items(nation, &mut nations);
+    world.access(
+        |nations: Res<NationEntities>,
+         statuses: Query<&CountryStatus>,
+         mut ledgers: Query<&mut TradeLedger>,
+         mut stockpiles: Query<&mut Stockpile>| {
+            for nation in MajorNationId::all() {
+                if nation_is_eligible_for_optional_phase(nation.nation(), &nations, &statuses) {
+                    commit_purchased_items(nation, &nations, &mut ledgers, &mut stockpiles);
+                }
             }
-        }
-    });
+        },
+    );
     world.access(
         |turn: Res<TurnState>,
          map: Res<MapMgr>,
@@ -319,7 +344,13 @@ pub fn do_military_cleanup(world: &mut World) {
          owners: ProvinceOwners,
          mut rng: ResMut<RngState>,
          mut diplomacy: ResMut<DiplomacyState>,
-         mut nations: ResMut<Nations>,
+         nations: Res<NationEntities>,
+         statuses: Query<&CountryStatus>,
+         holdings: Query<&Holdings>,
+         homes: Query<&HomeTile>,
+         mut pending_actions: Query<&mut PendingActions>,
+         city_orders: Query<&CityOrders>,
+         workforces: Query<&Workforce>,
          units: FightingUnits,
          navy: FightingShips| {
             if let Some(kind) = turn.council_this_turn() {
@@ -330,7 +361,13 @@ pub fn do_military_cleanup(world: &mut World) {
                     &owners,
                     &mut rng,
                     &mut diplomacy,
-                    &mut nations,
+                    &nations,
+                    &statuses,
+                    &holdings,
+                    &homes,
+                    &mut pending_actions,
+                    &city_orders,
+                    &workforces,
                     &units,
                     &navy,
                 );
@@ -348,7 +385,11 @@ pub(crate) fn recompute_nation_order_priority_metrics(
     ocean: &Ocean,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
+    holdings: &Query<&Holdings>,
+    homes: &Query<&HomeTile>,
+    autos: &Query<&AutoGreatPowerState>,
     units: &FightingUnits,
     navy: &FightingShips,
     missions: &Query<(&Owner, &MissionObjective)>,
@@ -356,7 +397,7 @@ pub(crate) fn recompute_nation_order_priority_metrics(
     let mut metrics = NationOrderPriorityMetrics::default();
     let baselines = navy_category_baselines(&technology.industry_enabled_by_slot);
     for nation in MajorNationId::all() {
-        if !nation_is_eligible_for_optional_phase(nation.nation(), nations) {
+        if !nation_is_eligible_for_optional_phase(nation.nation(), nations, statuses) {
             continue;
         }
         let slot = usize::from(nation.get());
@@ -392,8 +433,8 @@ pub(crate) fn recompute_nation_order_priority_metrics(
         );
     }
     for nation in MajorNationId::all() {
-        if !nation_is_eligible_for_optional_phase(nation.nation(), nations)
-            || !is_auto(nation, nations)
+        if !nation_is_eligible_for_optional_phase(nation.nation(), nations, statuses)
+            || !is_auto(nation, nations, autos)
         {
             continue;
         }
@@ -406,6 +447,10 @@ pub(crate) fn recompute_nation_order_priority_metrics(
             ocean,
             diplomacy,
             nations,
+            statuses,
+            holdings,
+            homes,
+            autos,
             navy,
             missions,
         );
@@ -421,7 +466,11 @@ fn write_ai_pressure_scores(
     owners: &ProvinceOwners,
     ocean: &Ocean,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
+    holdings: &Query<&Holdings>,
+    homes: &Query<&HomeTile>,
+    autos: &Query<&AutoGreatPowerState>,
     navy: &FightingShips,
     missions: &Query<(&Owner, &MissionObjective)>,
 ) {
@@ -437,12 +486,14 @@ fn write_ai_pressure_scores(
         owners,
         ocean,
         nations,
+        holdings,
+        homes,
         navy,
     );
     for minor in MinorNationId::all() {
         if nations
-            .common(minor.nation())
-            .is_some_and(|common| common.status().is_colony_of(nation.nation()))
+            .get(minor.nation(), statuses)
+            .is_some_and(|common| (*common).is_colony_of(nation.nation()))
         {
             count_pressure_regions(
                 minor.nation(),
@@ -453,6 +504,8 @@ fn write_ai_pressure_scores(
                 owners,
                 ocean,
                 nations,
+                holdings,
+                homes,
                 navy,
             );
         }
@@ -469,9 +522,7 @@ fn write_ai_pressure_scores(
     metrics.unit_divergence[slot] = unit_divergence;
 
     let (military_factor, mission_factor) = nations
-        .major(nation)
-        .auto
-        .as_ref()
+        .get(nation, autos)
         .expect("only AI nations assess expansion")
         .defense_minister
         .escalation_multipliers();
@@ -480,7 +531,7 @@ fn write_ai_pressure_scores(
     let mut maximum_raw_military = 0.0_f32;
     let mut minimum_peer_combined = PRESSURE_UNSET;
     for peer in MajorNationId::all() {
-        if peer == nation || !nations.major_is_present(peer) {
+        if peer == nation || !nations.contains(peer) {
             continue;
         }
         let peer_slot = usize::from(peer.get());
@@ -493,6 +544,8 @@ fn write_ai_pressure_scores(
             peer.nation(),
             map,
             nations,
+            statuses,
+            holdings,
         ) {
             metrics.mobile_score[peer_slot]
         } else {
@@ -548,15 +601,19 @@ fn count_pressure_regions(
     provinces: &ProvinceEntities,
     owners: &ProvinceOwners,
     ocean: &Ocean,
-    nations: &Nations,
+    nations: &NationEntities,
+    holdings: &Query<&Holdings>,
+    homes: &Query<&HomeTile>,
     navy: &FightingShips,
 ) {
-    let Some(common) = nations.common(nation) else {
+    if !nations.contains(nation) {
         return;
-    };
-    for &province in common.owned_regions() {
+    }
+    for &province in &nations.read(nation, holdings).0 {
         *total += 1;
-        if province_is_mission_compatible(province, map, provinces, owners, ocean, nations, navy) {
+        if province_is_mission_compatible(
+            province, map, provinces, owners, ocean, nations, homes, navy,
+        ) {
             *compatible += 1;
         }
     }
@@ -575,15 +632,19 @@ pub(crate) fn reassess_control_sea_missions(
     ocean: &Ocean,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
+    homes: &Query<&HomeTile>,
+    capacities: &Query<&NationCapacities>,
+    autos: &Query<&AutoGreatPowerState>,
     units: &FightingUnits,
     navy: &FightingShips,
     roster: &MissionRoster,
     missions: &mut ReviewedMissions,
 ) {
     for nation in MajorNationId::all() {
-        if !nation_is_eligible_for_optional_phase(nation.nation(), nations)
-            || !is_auto(nation, nations)
+        if !nation_is_eligible_for_optional_phase(nation.nation(), nations, statuses)
+            || !is_auto(nation, nations, autos)
         {
             continue;
         }
@@ -599,7 +660,7 @@ pub(crate) fn reassess_control_sea_missions(
             }) {
                 reassess_navy_mission(
                     mission, turn, map, provinces, owners, forts, scores, ocean, technology,
-                    diplomacy, nations, units, navy, missions,
+                    diplomacy, nations, statuses, homes, capacities, units, navy, missions,
                 );
             }
         }
@@ -618,7 +679,12 @@ pub(crate) fn reassess_missions(
     ocean: Res<Ocean>,
     technology: Res<TechnologyState>,
     diplomacy: Res<DiplomacyState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    (statuses, homes, capacities): (
+        Query<&CountryStatus>,
+        Query<&HomeTile>,
+        Query<&NationCapacities>,
+    ),
     units: FightingUnits,
     navy: FightingShips,
     landings: Landings,
@@ -643,6 +709,9 @@ pub(crate) fn reassess_missions(
                 &technology,
                 &diplomacy,
                 &nations,
+                &statuses,
+                &homes,
+                &capacities,
                 &units,
                 &navy,
                 &landings,
@@ -664,7 +733,10 @@ fn reassess_mission(
     ocean: &Ocean,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
+    homes: &Query<&HomeTile>,
+    capacities: &Query<&NationCapacities>,
     units: &FightingUnits,
     navy: &FightingShips,
     landings: &Landings,
@@ -674,14 +746,14 @@ fn reassess_mission(
         missions.get_mut(mission).expect("the mission is planned");
     match objective {
         MissionObjective::DefendProvince(province) => {
-            let capitol = capitol_province(nation, map, nations) == Some(province);
+            let capitol = capitol_province(nation, map, nations, homes) == Some(province);
             stage.set_if_neq(MissionStage(if capitol { 0 } else { 2 }));
             importance.set_if_neq(Importance(province_mission_importance(
-                province, nation, map, provinces, owners, scores, nations,
+                province, nation, map, provinces, owners, scores, nations, statuses,
             )));
             let required = defend_required_equipage(
                 nation, province, metrics, map, provinces, owners, forts, ocean, technology,
-                diplomacy, nations, units, navy, landings,
+                diplomacy, nations, homes, units, navy, landings,
             );
             army.expect("a defense has an army").required = required;
         }
@@ -698,6 +770,7 @@ fn reassess_mission(
             forts,
             scores,
             nations,
+            statuses,
             units,
         ),
         MissionObjective::ControlSeaZone
@@ -707,7 +780,7 @@ fn reassess_mission(
         | MissionObjective::Beachhead
         | MissionObjective::Invade(_) => reassess_navy_mission(
             mission, turn, map, provinces, owners, forts, scores, ocean, technology, diplomacy,
-            nations, units, navy, missions,
+            nations, statuses, homes, capacities, units, navy, missions,
         ),
     }
 }
@@ -724,12 +797,13 @@ pub(crate) fn reassess_attack_mission(
     owners: &ProvinceOwners,
     forts: &Query<&Fortification>,
     scores: &Query<&CityScore>,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
     units: &FightingUnits,
 ) {
     stage.set_if_neq(MissionStage(2));
     importance.set_if_neq(Importance(province_mission_importance(
-        target, nation, map, provinces, owners, scores, nations,
+        target, nation, map, provinces, owners, scores, nations, statuses,
     )));
     army.required = attack_required_equipage(target, turn, provinces, forts, units);
 }
@@ -745,13 +819,15 @@ fn defend_required_equipage(
     ocean: &Ocean,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    homes: &Query<&HomeTile>,
     units: &FightingUnits,
     navy: &FightingShips,
     landings: &Landings,
 ) -> [f32; 5] {
-    let compatible =
-        province_is_mission_compatible(province, map, provinces, owners, ocean, nations, navy);
+    let compatible = province_is_mission_compatible(
+        province, map, provinces, owners, ocean, nations, homes, navy,
+    );
     let pressure = defend_pressure_scale(nation, compatible, metrics);
     if !compatible {
         let kind = militia_kind(nation, technology);
@@ -817,11 +893,12 @@ fn province_is_mission_compatible(
     provinces: &ProvinceEntities,
     owners: &ProvinceOwners,
     ocean: &Ocean,
-    nations: &Nations,
+    nations: &NationEntities,
+    homes: &Query<&HomeTile>,
     navy: &FightingShips,
 ) -> bool {
     let owner = provinces.read(province, owners).0;
-    if owner.is_some_and(|owner| capitol_province(owner, map, nations) == Some(province)) {
+    if owner.is_some_and(|owner| capitol_province(owner, map, nations, homes) == Some(province)) {
         return true;
     }
     if map.provinces[province].adjacency.iter().any(|&neighbor| {
@@ -895,7 +972,8 @@ fn prune_invalid_missions(nation: NationId, world: &mut World) {
         |provinces: Res<ProvinceEntities>,
          owners: ProvinceOwners,
          ocean: Res<Ocean>,
-         nations: Res<Nations>,
+         nations: Res<NationEntities>,
+         statuses: Query<&CountryStatus>,
          roster: Res<MissionRoster>,
          missions: Query<(Entity, &Owner, &MissionObjective, Option<&NavyAssignment>)>| {
             let borders_empire = |zone: OceanZoneId| {
@@ -905,7 +983,8 @@ fn prune_invalid_missions(nation: NationId, world: &mut World) {
                     .iter()
                     .any(|&province| {
                         provinces.read(province, &owners).0.is_some_and(|owner| {
-                            owner == nation || status_of(owner, &nations).is_colony_of(nation)
+                            owner == nation
+                                || status_of(owner, &nations, &statuses).is_colony_of(nation)
                         })
                     })
             };
@@ -916,8 +995,9 @@ fn prune_invalid_missions(nation: NationId, world: &mut World) {
                     let has_port = navy.is_some_and(|navy| navy.resolved_port_zone.is_some());
                     let valid = match objective {
                         &&MissionObjective::DefendProvince(province) => {
-                            normalized_province_owner(province, &provinces, &owners, &nations)
-                                == Some(nation)
+                            normalized_province_owner(
+                                province, &provinces, &owners, &nations, &statuses,
+                            ) == Some(nation)
                         }
                         MissionObjective::ControlSeaZone | MissionObjective::Beachhead => {
                             has_port
@@ -1067,7 +1147,12 @@ fn assign_unassigned_units_to_army_missions(
     ocean: Res<Ocean>,
     technology: Res<TechnologyState>,
     diplomacy: Res<DiplomacyState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    (statuses, homes, capacities): (
+        Query<&CountryStatus>,
+        Query<&HomeTile>,
+        Query<&NationCapacities>,
+    ),
     (units, enlisted): (FightingUnits, EnlistedUnits),
     navy: FightingShips,
     landings: Landings,
@@ -1165,6 +1250,9 @@ fn assign_unassigned_units_to_army_missions(
             &technology,
             &diplomacy,
             &nations,
+            &statuses,
+            &homes,
+            &capacities,
             &units,
             &navy,
             &landings,
@@ -1187,7 +1275,9 @@ pub(crate) fn plan_ai_military_development(
     ocean: &Ocean,
     market: &TradeMarketState,
     technology: &TechnologyState,
-    nations: &mut Nations,
+    nations: &NationEntities,
+    needs: &Query<&TransportNeeds>,
+    interior: &mut Query<&mut InteriorCivilianState>,
     units: &FightingUnits,
     navy: &FightingShips,
     roster: &MissionRoster,
@@ -1215,9 +1305,8 @@ pub(crate) fn plan_ai_military_development(
         }
     }
 
-    let average = nations.majors[&nation]
-        .economy
-        .interior_civilian
+    let average = nations
+        .read(nation, interior)
         .average_development_order_allocation;
     let city_limit = average + 2;
     let industry_limit = average / 2 + 1;
@@ -1244,7 +1333,8 @@ pub(crate) fn plan_ai_military_development(
                 .fold(0_i32, |weighted, (cost, pool)| {
                     weighted.wrapping_add(i32::from(cost).wrapping_mul(pool))
                 });
-            let score = weighted as f32 / ai_city_action_cost(nation, kind, false, market, nations);
+            let score =
+                weighted as f32 / ai_city_action_cost(nation, kind, false, market, nations, needs);
             if score > best_score {
                 best_score = score;
                 selected = Some(AiDevelopmentSelection::LandUnit(kind));
@@ -1277,7 +1367,7 @@ pub(crate) fn plan_ai_military_development(
                 });
             let multiplier = (i32::from(quality / 100) + 10) / 10;
             let score = weighted.wrapping_mul(multiplier) as f32
-                / ai_city_action_cost(nation, upgrade, true, market, nations);
+                / ai_city_action_cost(nation, upgrade, true, market, nations, needs);
             if score > best_score {
                 best_score = score;
                 selected = Some(AiDevelopmentSelection::LandUnit(upgrade));
@@ -1338,9 +1428,8 @@ pub(crate) fn plan_ai_military_development(
                     PendingDevelopmentAction::Industry { slot }
                 }
             };
-            nations.majors[&nation]
-                .economy
-                .interior_civilian
+            nations
+                .write(nation, interior)
                 .pending_development_actions
                 .push(action);
         }
@@ -1378,10 +1467,11 @@ fn ai_city_action_cost(
     kind: MilitaryUnitKind,
     skip_context: bool,
     market: &TradeMarketState,
-    nations: &Nations,
+    nations: &NationEntities,
+    needs: &Query<&TransportNeeds>,
 ) -> f32 {
     let profile = AI_CITY_ACTION_COSTS[usize::from(kind.retail())];
-    let horses = nations.majors[&nation].economy.need_current_by_type[ResourceKind::Horses];
+    let horses = nations.read(nation, needs).need_current_by_type[ResourceKind::Horses];
     let mut cost = i32::from(profile.base);
     for (commodity, multiplier) in [profile.primary, profile.secondary].into_iter().flatten() {
         if commodity != TradeCommodity::Horses || horses < multiplier {
@@ -1675,8 +1765,9 @@ fn defend_pressure_scale(
 mod tests {
     use super::*;
     use crate::territory::set_country_status;
-    use crate::test_support::{add_ship, defend_mission, game_state};
-    use crate::test_support::{mission_records, navy_record, province_records};
+    use crate::test_support::{
+        add_ship, defend_mission, game_state, mission_records, navy_record, province_records,
+    };
 
     fn ship(_id: usize, selection: ShipSelection) -> ShipRecord {
         ShipRecord {
@@ -1720,19 +1811,27 @@ mod tests {
         let ineligible = MajorNationId::new(1);
         state.nations.majors[&eligible]
             .economy
+            .ledger
             .purchased_items_by_resource[ResourceKind::Food] = 5;
         state.nations.majors[&eligible].city.stockpile[ResourceKind::Food] = 1;
         state.nations.majors[&ineligible]
             .economy
+            .ledger
             .purchased_items_by_resource[ResourceKind::Food] = 7;
         state.nations.majors[&ineligible].city.stockpile[ResourceKind::Food] = 2;
-        set_country_status(
-            ineligible.nation(),
-            CountryStatus::ProtectorateOf(NationId::new(0)),
-            &mut state.nations,
+        let world = &mut state.start();
+        world.access(
+            |nations: Res<NationEntities>, mut statuses: Query<&mut CountryStatus>| {
+                set_country_status(
+                    ineligible.nation(),
+                    CountryStatus::ProtectorateOf(NationId::new(0)),
+                    &nations,
+                    &mut statuses,
+                )
+            },
         );
 
-        let expected = &mut state.clone().start();
+        let expected = &mut GameSnapshot::capture(world).start();
         expected.access(
             |provinces: Res<ProvinceEntities>,
              mut scores: Query<&mut CityScore>,
@@ -1740,7 +1839,8 @@ mod tests {
              mut map: ResMut<MapMgr>,
              market: Res<TradeMarketState>,
              technology: Res<TechnologyState>,
-             nations: Res<Nations>| {
+             nations: Res<NationEntities>,
+             homes: Query<&HomeTile>| {
                 recompute_tile_strategic_score_heatmap(
                     &mut map,
                     &provinces,
@@ -1749,57 +1849,54 @@ mod tests {
                     &market,
                     &technology,
                     &nations,
+                    &homes,
                 )
             },
         );
-        for province in ProvinceId::all() {
-            state.provinces[province].city_score = 1;
-        }
-        state.map.city_score_total = 1;
+        world.access(|mut scores: Query<&mut CityScore>| {
+            for mut score in &mut scores {
+                score.0 = 1;
+            }
+        });
+        world.resource_mut::<MapMgr>().city_score_total = 1;
 
-        let state = &mut state.start();
-        do_military_cleanup(state);
+        do_military_cleanup(world);
 
         assert_eq!(
-            navy_record(state)[ShipId::new(0)].selection,
+            navy_record(world)[ShipId::new(0)].selection,
             ShipSelection::Available
         );
         assert_eq!(
-            navy_record(state)[ShipId::new(1)].selection,
+            navy_record(world)[ShipId::new(1)].selection,
             ShipSelection::Reserved
         );
         assert_eq!(
-            state.resource::<MapMgr>().city_score_total,
+            world.resource::<MapMgr>().city_score_total,
             expected.resource::<MapMgr>().city_score_total,
             "cleanup must rebuild the heatmap, not keep a corrupted total"
         );
-        assert_ne!(state.resource::<MapMgr>().city_score_total, 1);
+        assert_ne!(world.resource::<MapMgr>().city_score_total, 1);
         for province in ProvinceId::all() {
             assert_eq!(
-                province_records(state)[province].city_score,
+                province_records(world)[province].city_score,
                 province_records(expected)[province].city_score
             );
         }
+        assert_eq!(world.city::<Stockpile>(eligible)[ResourceKind::Food], 6);
         assert_eq!(
-            state.resource::<Nations>().majors[&eligible].city.stockpile[ResourceKind::Food],
-            6
-        );
-        assert_eq!(
-            state.resource::<Nations>().majors[&eligible]
-                .economy
+            world
+                .nation::<TradeLedger>(eligible)
                 .purchased_items_by_resource[ResourceKind::Food],
             0
         );
         assert_eq!(
-            state.resource::<Nations>().majors[&ineligible]
-                .city
-                .stockpile[ResourceKind::Food],
+            world.city::<Stockpile>(ineligible)[ResourceKind::Food],
             2,
             "protectorates skip purchase commit"
         );
         assert_eq!(
-            state.resource::<Nations>().majors[&ineligible]
-                .economy
+            world
+                .nation::<TradeLedger>(ineligible)
                 .purchased_items_by_resource[ResourceKind::Food],
             7
         );
@@ -1810,6 +1907,7 @@ mod tests {
         use DefenseMinisterPersonality as Minister;
         let mut state = game_state();
         let nation = MajorNationId::new(0);
+        state.nations.major_mut(nation).auto = Some(AutoGreatPowerState::default());
         state.diplomacy.standings[nation.nation()][NationId::new(1)] = 99;
         state.diplomacy.standings[nation.nation()][NationId::new(2)] = 100;
         let mut metrics = NationOrderPriorityMetrics::default();
@@ -1824,17 +1922,20 @@ mod tests {
             (Minister::Defender, 75.0, 75.0),
             (Minister::Bully, 70.0, 80.0),
         ] {
-            world.resource_mut::<Nations>().major_mut(nation).auto = Some(AutoGreatPowerState {
-                defense_minister,
-                ..Default::default()
-            });
+            world
+                .nation_mut::<AutoGreatPowerState>(nation)
+                .defense_minister = defense_minister;
             world.access(
                 |map: Res<MapMgr>,
                  provinces: Res<ProvinceEntities>,
                  owners: ProvinceOwners,
                  ocean: Res<Ocean>,
                  diplomacy: Res<DiplomacyState>,
-                 nations: Res<Nations>,
+                 nations: Res<NationEntities>,
+                 statuses: Query<&CountryStatus>,
+                 holdings: Query<&Holdings>,
+                 homes: Query<&HomeTile>,
+                 autos: Query<&AutoGreatPowerState>,
                  navy: FightingShips,
                  missions: Query<(&Owner, &MissionObjective)>| {
                     write_ai_pressure_scores(
@@ -1846,6 +1947,10 @@ mod tests {
                         &ocean,
                         &diplomacy,
                         &nations,
+                        &statuses,
+                        &holdings,
+                        &homes,
+                        &autos,
                         &navy,
                         &missions,
                     )
@@ -2110,7 +2215,11 @@ mod tests {
              ocean: Res<Ocean>,
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
-             nations: Res<Nations>,
+             nations: Res<NationEntities>,
+             statuses: Query<&CountryStatus>,
+             holdings: Query<&Holdings>,
+             homes: Query<&HomeTile>,
+             autos: Query<&AutoGreatPowerState>,
              units: FightingUnits,
              navy: FightingShips,
              missions: Query<(&Owner, &MissionObjective)>| {
@@ -2122,6 +2231,10 @@ mod tests {
                     &technology,
                     &diplomacy,
                     &nations,
+                    &statuses,
+                    &holdings,
+                    &homes,
+                    &autos,
                     &units,
                     &navy,
                     &missions,

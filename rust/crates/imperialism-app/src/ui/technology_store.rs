@@ -8,7 +8,6 @@ use super::retail::resources::TechnologyRetailResources;
 use super::retail::{
     RetailTextAssets, RetailUiAssets, SceneParts, absolute_bounds, retail_text_style,
 };
-use super::session::game_or_view_changed;
 use super::widgets::{bind_paged_rows, retail_picture_swap};
 use super::window::{bind_modal_keys, dismiss_on_activate, open_dialog};
 use super::{format_currency, generated, map_help};
@@ -18,8 +17,8 @@ use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Button;
 use imperialism_core::{
-    ManagementScreen, Nations, Technology, TechnologyOffer, TechnologyResearchRejection,
-    TechnologyState, TurnState, toggle_technology_research,
+    CountryStatus, ManagementScreen, NationEntities, ResearchRefused, Technology, TechnologyOffer,
+    TechnologyResearchRejection, TechnologyState, ToggleResearch, TurnState,
 };
 use imperialism_formats::{PictureId, RetailTextStylePreset};
 
@@ -49,9 +48,12 @@ impl Plugin for TechnologyStorePlugin {
             render_research
                 .run_if(in_state(AppState::TechnologyStore))
                 .run_if(
-                    game_or_view_changed::<(TurnState, TechnologyState), Added<TechnologyAction>>,
+                    resource_exists_and_changed::<TurnState>
+                        .or_eager(resource_exists_and_changed::<TechnologyState>)
+                        .or_eager(any_match_filter::<Added<TechnologyAction>>),
                 ),
-        );
+        )
+        .add_observer(explain_refusal);
     }
 }
 
@@ -69,6 +71,8 @@ fn bind_technology_store(
     turn: Res<TurnState>,
     technology_state: Res<TechnologyState>,
     mut nodes: Query<&mut Node>,
+    _nations: Res<NationEntities>,
+    _statuses: Query<&CountryStatus>,
 ) {
     let (root, scene) = *scene;
     bind_management_nav(
@@ -189,11 +193,7 @@ fn bind_technology_buttons(
 
 fn on_technology_action(
     activate: On<ScreenAction>,
-    If(turn): If<Res<TurnState>>,
-    mut technologies: ResMut<TechnologyState>,
-    mut nations: ResMut<Nations>,
     buttons: Query<&TechnologyAction>,
-    assets: Res<RetailAssetsResource>,
     mut commands: Commands,
 ) {
     let &action = buttons
@@ -212,10 +212,15 @@ fn on_technology_action(
         }
         TechnologyAction::Purchase(technology) => technology,
     };
-    let nation = turn.active_major_nation();
-    if let Err(TechnologyResearchRejection::InsufficientFunds { cost }) =
-        toggle_technology_research(nation, technology, &turn, &mut technologies, &mut nations)
-    {
+    commands.trigger(ToggleResearch(technology));
+}
+
+fn explain_refusal(
+    refused: On<ResearchRefused>,
+    assets: Res<RetailAssetsResource>,
+    mut commands: Commands,
+) {
+    if let TechnologyResearchRejection::InsufficientFunds { cost } = refused.0 {
         let body = assets.fill_brackets(&assets.get_string(0x2745, 8), &[&format_currency(cost)]);
         spawn_text_notice(&mut commands, AppState::TechnologyStore, Some(""), body);
     }
@@ -320,12 +325,14 @@ fn on_technology_help(_activate: On<ScreenAction>, mut commands: Commands) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use imperialism_core::{Credit, Treasury};
+    use imperialism_core::{NationRecords, WorldAccess, toggle_technology_research};
 
     use crate::ui::{self, test_support, window::ModalWindow};
     use bevy::ecs::system::RunSystemOnce;
     use bevy::ui::Pressed;
     use bevy::ui_widgets::Activate;
-    use imperialism_core::{GameSnapshot, MajorNationId, Nations, TechnologyResearchStatus};
+    use imperialism_core::{GameSnapshot, MajorNationId, NationEntities, TechnologyResearchStatus};
 
     fn store_app(game: &GameSnapshot) -> anyhow::Result<App> {
         let mut app = test_support::retail_app(AppState::TechnologyStore)?;
@@ -438,9 +445,9 @@ mod tests {
         let mut parts = test_support::beginning_of_game_parts();
         let nation = MajorNationId::from_nation(parts.turn.active_nation).unwrap();
         let mut major = parts.nations.major(nation).clone();
-        major.common.treasury = 999;
-        major.economy.diplomacy_budget_base = 0;
-        parts.nations = Nations::new([(nation, major)], indexmap::IndexMap::new());
+        major.common.treasury.0 = 999;
+        major.economy.credit.diplomacy_budget_base = 0;
+        parts.nations = NationRecords::new([(nation, major)], indexmap::IndexMap::new());
         let tech = Technology::CottonGin;
         parts.technology.global_unlocks_by_technology[tech] = true;
         parts.technology.research_status_by_nation[nation][tech] =
@@ -462,6 +469,30 @@ mod tests {
         Ok(())
     }
 
+    fn toggle_research(
+        nation: MajorNationId,
+        technology: Technology,
+        world: &mut World,
+    ) -> Result<TechnologyOffer, TechnologyResearchRejection> {
+        world.access(
+            |turn: Res<TurnState>,
+             mut state: ResMut<TechnologyState>,
+             nations: Res<NationEntities>,
+             mut treasuries: Query<&mut Treasury>,
+             credits: Query<&Credit>| {
+                toggle_technology_research(
+                    nation,
+                    technology,
+                    &turn,
+                    &mut state,
+                    &nations,
+                    &mut treasuries,
+                    &credits,
+                )
+            },
+        )
+    }
+
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn history_and_funds_notices_block_same_flush_refunds_and_page_turns() -> anyhow::Result<()> {
@@ -477,15 +508,9 @@ mod tests {
         let status = &mut parts.technology.research_status_by_nation[nation];
         status[expensive] = TechnologyResearchStatus::NotStarted;
         status[pending] = TechnologyResearchStatus::Pending;
-        let mut game = parts.with_loaded_stacks();
+        let game = parts.with_loaded_stacks();
         assert!(matches!(
-            toggle_technology_research(
-                nation,
-                expensive,
-                &game.turn,
-                &mut game.technology,
-                &mut game.nations
-            ),
+            toggle_research(nation, expensive, &mut game.clone().start()),
             Err(TechnologyResearchRejection::InsufficientFunds { .. })
         ));
         let mut app = store_app(&game)?;
@@ -564,16 +589,7 @@ mod tests {
         assert_eq!(initial_price, format_currency(1000));
         // A research order can change without activating this particular button.
         for pending in [true, false] {
-            let mut game = GameSnapshot::capture(app.world());
-            toggle_technology_research(
-                nation,
-                Technology::CottonGin,
-                &game.turn,
-                &mut game.technology,
-                &mut game.nations,
-            )
-            .unwrap();
-            game.install(app.world_mut());
+            toggle_research(nation, Technology::CottonGin, app.world_mut()).unwrap();
             app.update();
             assert_eq!(
                 app.world().get::<Text>(selected).unwrap().0 != initial_price,
@@ -601,8 +617,8 @@ mod tests {
             );
             let session = GameSnapshot::capture(app.world());
             assert_eq!(
-                session.nations.major(nation).common.treasury,
-                game.nations.major(nation).common.treasury - if pending { 1000 } else { 0 }
+                session.nations.major(nation).common.treasury.0,
+                game.nations.major(nation).common.treasury.0 - if pending { 1000 } else { 0 }
             );
         }
         assert_eq!(GameSnapshot::capture(app.world()), game);

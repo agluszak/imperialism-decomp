@@ -3,11 +3,13 @@
 use crate::map_geometry::civilian_sea_scan_neighbor;
 use crate::military::capitol_province;
 use crate::{
-    Difficulty, GameData, HexDirection, MajorNationId, MapMgr, Nations, ProvinceEntities,
-    ProvinceName, ResourceKind, ResourceTable, TechnologyState, TerrainKind, TileFlags, TileId,
-    TileOwnerTag, all_resources,
+    CountryName, Difficulty, GameData, HexDirection, HomeTile, MajorNationId, MapMgr, NationAccess,
+    NationEntities, ProvinceEntities, ProvinceName, ResourceKind, ResourceTable, TechnologyState,
+    TerrainKind, TileFlags, TileId, TileOwnerTag, TownOf, TownState, TownTile, Towns,
+    all_resources,
 };
-use bevy_ecs::prelude::{Query, Res};
+use bevy_ecs::prelude::{Query, Res, World};
+use bevy_ecs::relationship::RelationshipTarget;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum CitySiteError {
@@ -169,23 +171,34 @@ pub fn place_city(world: &mut MapMgr, tile: TileId, owner_nation: TileOwnerTag) 
 
 /// Confirm the New City dialog. Retail follows with `StartNextPhase()` through
 /// season advance, technology, and the newspaper.
-pub(crate) fn place_capital(site: CapitalSite, map: &mut MapMgr, nations: &mut Nations) {
-    let tile = site.tile();
+pub(crate) fn place_capital(site: CapitalSite, world: &mut World) {
     let owner = TileOwnerTag::from_nation(site.nation().nation());
-    place_city(map, tile, owner);
-    nations.bind_home_city_tile(site.nation(), tile);
+    place_city(&mut world.resource_mut::<MapMgr>(), site.tile(), owner);
+    bind_home_city_tile(site.nation(), Some(site.tile()), world);
 }
 
 /// Introductory/Easy path: no city-site selector; bind the frog-city marker.
-pub(crate) fn keep_home_city(nation: MajorNationId, nations: &mut Nations) {
-    let home = nations
-        .major(nation)
-        .towns
-        .keys()
-        .next()
-        .copied()
-        .expect("generated Introductory/Easy game has a home town tile");
-    nations.bind_home_city_tile(nation, home);
+pub(crate) fn keep_home_city(nation: MajorNationId, world: &mut World) {
+    bind_home_city_tile(nation, None, world);
+}
+
+/// Turns the FrogCity marker, a nation's first town, into its capital. The
+/// marker stays where it is unless the capital is founded on another tile.
+fn bind_home_city_tile(nation: MajorNationId, tile: Option<TileId>, world: &mut World) {
+    let country = world.resource::<NationEntities>().nation(nation);
+    let country = country.expect("the nation is in the game");
+    let town = world
+        .get::<Towns>(country)
+        .and_then(|towns| towns.collection().first().copied())
+        .expect("great power capital placement requires its FrogCity marker");
+    let mut town = world.entity_mut(town);
+    let tile = tile.unwrap_or_else(|| town.get::<TownTile>().expect("a town stands on a tile").0);
+    let mut state = town.get_mut::<TownState>().expect("a town has its state");
+    state.name = "FrogCity".to_owned();
+    state.owner_nation = nation.nation();
+    // Relinking moves the marker to the end of the ordered town list.
+    town.insert((TownTile(tile), TownOf(country)));
+    world.nation_mut::<HomeTile>(nation).0 = Some(tile);
 }
 
 /// `TSimMgr::NameCapitals` (0x581c00) renames the province at each country's
@@ -193,32 +206,20 @@ pub(crate) fn keep_home_city(nation: MajorNationId, nations: &mut Nations) {
 pub(crate) fn name_capitals(
     map: Res<MapMgr>,
     provinces: Res<ProvinceEntities>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    country_names: Query<&CountryName>,
+    homes: Query<&HomeTile>,
     data: Res<GameData>,
     mut names: Query<&mut ProvinceName>,
 ) {
     let Some((prefix, suffix)) = data.capital_name_affixes.as_deref() else {
         return;
     };
-    for (nation, country) in nations.common_states() {
-        if let Some(province) = capitol_province(nation, &map, &nations) {
+    for nation in nations.ids() {
+        if let Some(province) = capitol_province(nation, &map, &nations, &homes) {
             provinces.write(province, &mut names).0 =
-                format!("{prefix}{}{suffix}", country.display_name);
+                format!("{prefix}{}{suffix}", nations.read(nation, &country_names).0);
         }
-    }
-}
-
-impl crate::Nations {
-    pub(crate) fn bind_home_city_tile(&mut self, nation: MajorNationId, tile: TileId) {
-        let nation_state = self.major_mut(nation);
-        nation_state.common.home_tile = Some(tile);
-        let (_, mut home_town) = nation_state
-            .towns
-            .shift_remove_index(0)
-            .expect("great power capital placement requires its FrogCity marker");
-        home_town.name = "FrogCity".to_owned();
-        home_town.owner_nation = nation.nation();
-        nation_state.towns.insert(tile, home_town);
     }
 }
 
@@ -238,12 +239,13 @@ fn flood_fill_region_marker(world: &mut MapMgr, tile: TileId, owner_nation: Tile
 mod tests {
     use super::*;
     use crate::civilian_phase::rebuild_nation_resource_yields;
-    use crate::test_support::civilian_records;
-    use crate::test_support::{OPTIONS, normal_start, random_start};
-    use crate::test_support::{province_records, unit_records};
+    use crate::test_support::{
+        OPTIONS, civilian_records, nation_records, normal_start, province_records, random_start,
+        unit_records,
+    };
     use crate::turn_flow::{answer, begin_campaign};
     use crate::*;
-    use bevy_ecs::prelude::{Res, ResMut};
+    use bevy_ecs::prelude::Res;
 
     fn assert_opening_civilians(
         world: &bevy_ecs::world::World,
@@ -276,10 +278,7 @@ mod tests {
         };
         let kinds: Vec<_> = units.iter().map(|unit| unit.unit_type).collect();
         assert_eq!(kinds, expected_kinds);
-        let trader = world
-            .resource::<Nations>()
-            .city(nation)
-            .ship_order_count_by_type[ShipType::Trader];
+        let trader = world.city::<OutputCounts>(nation).ship_order_count_by_type[ShipType::Trader];
         assert_eq!(trader, if count == 5 { 8 } else { 2 });
     }
 
@@ -302,8 +301,8 @@ mod tests {
             (22, 1, 2, "Sindel"),
         ] {
             let country = state.nations.common_mut(NationId::new(slot)).unwrap();
-            country.display_name = name.to_owned();
-            country.home_tile = Some(TileId::new(home));
+            country.display_name.0 = name.to_owned();
+            country.home_tile.0 = Some(TileId::new(home));
             state.map[TileId::new(home)].province = Some(ProvinceId::new(province));
         }
         for province in ProvinceId::all().take(7) {
@@ -339,7 +338,8 @@ mod tests {
         assert_eq!(
             state.nations.majors[&MajorNationId::new(6)]
                 .common
-                .home_tile,
+                .home_tile
+                .0,
             None
         );
 
@@ -390,7 +390,7 @@ mod tests {
         ));
         assert_eq!(world.resource::<TurnState>().economic_turn, 1);
         assert_eq!(
-            world.resource::<Nations>().majors[&MajorNationId::new(6)]
+            nation_records(world).majors[&MajorNationId::new(6)]
                 .towns
                 .get(&tile)
                 .unwrap()
@@ -412,9 +412,7 @@ mod tests {
             );
         }
         assert_eq!(
-            world.resource::<Nations>().majors[&MajorNationId::new(6)]
-                .common
-                .home_tile,
+            world.nation::<HomeTile>(MajorNationId::new(6)).0,
             Some(tile)
         );
         assert!(
@@ -422,7 +420,7 @@ mod tests {
             "PlaceCity flood-fills a region"
         );
         assert_eq!(
-            world.resource::<Nations>().majors[&MajorNationId::new(6)]
+            nation_records(world).majors[&MajorNationId::new(6)]
                 .towns
                 .keys()
                 .next()
@@ -437,22 +435,15 @@ mod tests {
             "SetHomeCityTileAndDisplayName runs InitialMilitia for the confirmed capital"
         );
         assert!(
-            world.resource::<Nations>().majors[&MajorNationId::new(6)]
-                .common
+            world
+                .nation::<UnitNaming>(MajorNationId::new(6))
                 .unit_name_counter
                 > 1,
             "InitialMilitia names opening units through persistent country counters"
         );
         for nation in (0..MajorNationId::COUNT)
             .map(MajorNationId::new)
-            .filter(|nation| {
-                world
-                    .resource::<Nations>()
-                    .major(*nation)
-                    .common
-                    .home_tile
-                    .is_some()
-            })
+            .filter(|nation| world.nation::<HomeTile>(*nation).0.is_some())
         {
             assert_eq!(
                 world.resource::<DiplomacyState>().standings[nation.nation()][nation.nation()],
@@ -497,9 +488,7 @@ mod tests {
         ));
         assert_eq!(world.resource::<TurnState>().economic_turn, 1);
         assert_eq!(
-            world.resource::<Nations>().majors[&MajorNationId::new(6)]
-                .common
-                .home_tile,
+            world.nation::<HomeTile>(MajorNationId::new(6)).0,
             Some(home)
         );
         assert!(
@@ -514,7 +503,14 @@ mod tests {
              provinces: Res<ProvinceEntities>,
              development: Query<&Development>,
              diplomacy: Res<DiplomacyState>,
-             mut nations: ResMut<Nations>,
+             nations: Res<NationEntities>,
+             homes: Query<&HomeTile>,
+             mut capacities: Query<&mut NationCapacities>,
+             mut needs: Query<&mut TransportNeeds>,
+             autos: Query<&AutoGreatPowerState>,
+             towns: Query<&Towns>,
+             town_tiles: Query<&TownTile>,
+             mut town_states: Query<&mut TownState>,
              patrols: SeaPatrols| {
                 rebuild_nation_resource_yields(
                     MajorNationId::new(6),
@@ -523,7 +519,14 @@ mod tests {
                     &provinces,
                     &development,
                     &diplomacy,
-                    &mut nations,
+                    &nations,
+                    &homes,
+                    &mut capacities,
+                    &mut needs,
+                    &autos,
+                    &towns,
+                    &town_tiles,
+                    &mut town_states,
                     &patrols,
                 )
             },
@@ -537,14 +540,7 @@ mod tests {
         begin_campaign(OPTIONS, world);
         assert_opening_civilians(world, MajorNationId::new(6), 5);
         for nation in MajorNationId::all() {
-            if nation == MajorNationId::new(6)
-                || world
-                    .resource::<Nations>()
-                    .major(nation)
-                    .common
-                    .home_tile
-                    .is_none()
-            {
+            if nation == MajorNationId::new(6) || world.nation::<HomeTile>(nation).0.is_none() {
                 continue;
             }
             assert_opening_civilians(world, nation, 2);

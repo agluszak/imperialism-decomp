@@ -55,7 +55,7 @@ impl LegacySaveV62 {
                 continue;
             };
             nation_availability[slot] = 1;
-            nation_names[slot] = nation.common.display_name.clone();
+            nation_names[slot] = nation.common.display_name.0.clone();
             // TSimMgr::CreateGreatPower (0x57cdf2) creates a local player for
             // mode 1. Mode 0 leaves the slot empty even when it is available.
             nation_control_modes[slot] = if nation.auto.is_some() { 2 } else { 1 };
@@ -63,8 +63,9 @@ impl LegacySaveV62 {
                 defense_minister_policy_ids[slot] =
                     defense_minister_to_retail(auto.defense_minister);
             }
-            foreign_minister_policy_ids[slot] =
-                foreign_minister_personality_to_retail(nation.economy.foreign_minister_personality);
+            foreign_minister_policy_ids[slot] = foreign_minister_personality_to_retail(
+                nation.economy.ministers.foreign_minister_personality,
+            );
             let pending = &state.pending.nations[major_id];
             major_nations.insert(
                 major_id,
@@ -89,7 +90,7 @@ impl LegacySaveV62 {
             };
             let slot = usize::from(minor_id.get());
             nation_availability[slot] = 1;
-            nation_names[slot] = minor.common.display_name.clone();
+            nation_names[slot] = minor.common.display_name.0.clone();
             minor_nations.insert(
                 minor_id,
                 minor_nation_dto(minor, minor_id, &military[minor_id.nation()]),
@@ -98,9 +99,8 @@ impl LegacySaveV62 {
 
         let active_name = state
             .nations
-            .display_name(turn.active_nation)
-            .unwrap_or("")
-            .to_owned();
+            .common(turn.active_nation)
+            .map_or_else(String::new, |common| common.display_name.0.clone());
         let header = LegacySaveHeader {
             // DoWrite stores the multiplayer synchronization word, independent
             // of which numbered or automatic file the player is writing.
@@ -130,7 +130,11 @@ impl LegacySaveV62 {
             mode: 0,
             previous_turn_state_code: 0,
             previous_mode: 0,
-            nation_count: state.nations.independent_major_count() as i32,
+            nation_count: state
+                .nations
+                .majors()
+                .filter(|major| major.common.status == CountryStatus::Independent)
+                .count() as i32,
             minor_nation_count: MINOR_NATION_COUNT as i32,
             turn_flow_status_flags: turn.turn_flow_status_flags,
             difficulty: turn.difficulty.retail(),
@@ -194,7 +198,7 @@ fn major_nation_dto(
 ) -> LegacyMajorNationState {
     // BecomeProtectorateOf frees all four objects. The country, towns and
     // remaining great-power fields still occupy their original nation slot.
-    let (ministers, city) = match nation.common.status() {
+    let (ministers, city) = match nation.common.status {
         CountryStatus::ProtectorateOf(_) => (LegacyGreatPowerMinisters::default(), None),
         _ => (
             ministers_dto(&nation.economy),
@@ -205,7 +209,7 @@ fn major_nation_dto(
         country: country_dto(
             &nation.common,
             military,
-            nation.common.display_name.clone(),
+            nation.common.display_name.0.clone(),
             i16::from(major_id.get()),
         ),
         prefix: great_power_prefix_dto(&nation.economy, pending),
@@ -235,7 +239,7 @@ fn minor_nation_dto(
         country: country_dto(
             &nation.common,
             military,
-            nation.common.display_name.clone(),
+            nation.common.display_name.0.clone(),
             i16::from(minor_id.get()),
         ),
         need_current_by_type: nation.trade.current_supply,
@@ -256,7 +260,7 @@ fn minor_nation_dto(
             nation.trade.primary_request_fulfilled,
             nation.trade.secondary_request_fulfilled,
         ],
-        diplomacy_save_fields: nation.consortium_members.map(|id| i16::from(id.get())),
+        diplomacy_save_fields: nation.consortium_members.0.map(|id| i16::from(id.get())),
         diplomacy_save_extension: nation.trade.independent_resource_counts,
     }
 }
@@ -271,13 +275,13 @@ fn country_dto(
         identity: identity.clone(),
         alternate_identity: identity,
         nation_slot,
-        encoded_country_status: country_status_to_retail(common.status()),
-        unit_name_ordinal_by_type: common.unit_name_ordinal_by_type,
-        unit_name_counter: common.unit_name_counter,
-        treasury: common.treasury,
-        home_tile: option_i32(common.home_tile.map(TileId::get)),
-        overlay_anchor_tile: option_i32(common.overlay_anchor_tile.map(TileId::get)),
-        need_level_by_nation: nation_i16_table(&common.trade_policy_by_nation, |score| {
+        encoded_country_status: country_status_to_retail(common.status),
+        unit_name_ordinal_by_type: common.unit_naming.unit_name_ordinal_by_type,
+        unit_name_counter: common.unit_naming.unit_name_counter,
+        treasury: common.treasury.0,
+        home_tile: option_i32(common.home_tile.0.map(TileId::get)),
+        overlay_anchor_tile: option_i32(common.overlay_anchor_tile.0.map(TileId::get)),
+        need_level_by_nation: nation_i16_table(&common.trade_policy_by_nation.0, |score| {
             score.get() as i16
         }),
         military_units: military
@@ -285,7 +289,8 @@ fn country_dto(
             .map(|(id, unit)| military_unit_dto(*id, unit))
             .collect(),
         owned_regions: common
-            .owned_regions()
+            .owned_regions
+            .0
             .iter()
             .map(|province| i32::from(province.get()))
             .collect(),
@@ -318,40 +323,41 @@ fn great_power_prefix_dto(
     pending: &NationPendingWork,
 ) -> LegacyGreatPowerPrefix {
     LegacyGreatPowerPrefix {
-        diplomacy_eligible: u8::from(economy.diplomacy_eligible),
+        diplomacy_eligible: u8::from(economy.diplomacy_eligible.0),
         capacities: [
             economy.capacities.available_merchant,
             economy.capacities.trade_offer,
             economy.capacities.transport,
             economy.capacities.reserved_transport,
         ],
-        grant_total_cost: economy.grant_total_cost,
-        unfilled_trade_offer_count: economy.unfilled_trade_offer_count,
+        grant_total_cost: economy.foreign_policies.grant_total_cost,
+        unfilled_trade_offer_count: economy.ledger.unfilled_trade_offer_count,
         diplomacy_policy_by_nation: nation_i16_table(
-            &economy.diplomacy_policy_by_nation,
+            &economy.foreign_policies.diplomacy_policy_by_nation,
             |policy| policy.map(DiplomacyPolicy::retail).unwrap_or(-1),
         ),
-        diplomacy_grant_by_nation: nation_i16_table(&economy.diplomacy_grants_by_nation, |grant| {
-            grant.map(grant_to_retail).unwrap_or(-1)
-        }),
-        need_current_by_type: economy.need_current_by_type,
-        need_target_by_type: economy.need_target_by_type,
-        relation_delta_current: economy.relation_delta_current,
-        purchased_items_by_resource: economy.purchased_items_by_resource,
-        item_potentials: economy.item_potentials,
-        unfilled_trade_turns_by_resource: economy.unfilled_trade_turns_by_resource,
-        transported_items_by_resource: economy.transported_items_by_resource,
-        remembered_trade_offers_by_resource: economy.remembered_trade_offers_by_resource,
-        budget_pool_base: economy.budget_pool_base,
-        budget_pool_delta: economy.budget_pool_delta,
-        aid_allocation_by_minor_nation: *economy.aid_allocation_by_minor_nation.as_array(),
+        diplomacy_grant_by_nation: nation_i16_table(
+            &economy.foreign_policies.diplomacy_grants_by_nation,
+            |grant| grant.map(grant_to_retail).unwrap_or(-1),
+        ),
+        need_current_by_type: economy.needs.need_current_by_type,
+        need_target_by_type: economy.needs.need_target_by_type,
+        relation_delta_current: economy.needs.relation_delta_current,
+        purchased_items_by_resource: economy.ledger.purchased_items_by_resource,
+        item_potentials: economy.ledger.item_potentials,
+        unfilled_trade_turns_by_resource: economy.ledger.unfilled_trade_turns_by_resource,
+        transported_items_by_resource: economy.ledger.transported_items_by_resource,
+        remembered_trade_offers_by_resource: economy.ledger.remembered_trade_offers_by_resource,
+        budget_pool_base: economy.budget.budget_pool_base,
+        budget_pool_delta: economy.budget.budget_pool_delta,
+        aid_allocation_by_minor_nation: *economy.aid.aid_allocation_by_minor_nation.as_array(),
         pending_action_status: std::array::from_fn(|index| {
-            economy.pending_actions[PendingActionKind::from_usize(index)]
+            economy.pending_actions.0[PendingActionKind::from_usize(index)]
                 .status()
                 .retail()
         }),
         pending_action_payload_by_action: std::array::from_fn(|index| {
-            economy.pending_actions[PendingActionKind::from_usize(index)]
+            economy.pending_actions.0[PendingActionKind::from_usize(index)]
                 .payload()
                 .unwrap_or(-1)
         }),
@@ -365,14 +371,14 @@ fn great_power_prefix_dto(
                 .map(|p| (p.policy.retail(), p.source)),
         ),
         diplomacy_tracked_slots: std::array::from_fn(|index| {
-            deal_book_records(&economy.deal_book[TradeCommodity::from_usize(index)])
+            deal_book_records(&economy.deal_book.0[TradeCommodity::from_usize(index)])
         }),
     }
 }
 
 fn ministers_dto(economy: &GreatPowerState) -> LegacyGreatPowerMinisters {
     let trade = &economy.foreign_trade;
-    let interior = economy.interior_civilian.as_ref();
+    let interior = &economy.interior_civilian;
     let mut scalar_fields = [0_i16; 7];
     match trade.interior_bid {
         Some(bid) => {
@@ -400,21 +406,21 @@ fn ministers_dto(economy: &GreatPowerState) -> LegacyGreatPowerMinisters {
         .collect();
     LegacyGreatPowerMinisters {
         foreign: Some(LegacyForeignMinisterState {
-            skill_index: economy.foreign_minister_skill_index,
+            skill_index: economy.ministers.foreign_minister_skill_index,
             scalar_fields,
             purchase_priority_by_resource: trade.purchase_priority.into_array(),
             preferred_resource_slots: trade.preferred_resources.map(optional_commodity_i16),
             status_flag: 0,
             trade_partner_enabled: trade.trade_partner_enabled.into_array().map(u8::from),
-            development_grant_by_nation: *economy.development_grant_by_nation.as_array(),
+            development_grant_by_nation: *economy.development_grant_by_nation.0.as_array(),
             bill_order_flag: matches!(
-                economy.foreign_minister_personality,
+                economy.ministers.foreign_minister_personality,
                 ForeignMinisterPersonality::Bill
             )
             .then_some(0),
         }),
         interior: Some(LegacyInteriorMinisterState {
-            pending_ship: match economy.pending_ship {
+            pending_ship: match economy.pending_ship.0 {
                 Some(ShipType::Trader) => 1,
                 Some(ShipType::Indiaman) => 2,
                 _ => 0,
@@ -442,7 +448,7 @@ fn ministers_dto(economy: &GreatPowerState) -> LegacyGreatPowerMinisters {
             ..Default::default()
         }),
         defense: Some(LegacyDefenseMinisterState {
-            skill_index: economy.defense_minister_skill_index,
+            skill_index: economy.ministers.defense_minister_skill_index,
             scalar_fields: [0; 2],
             recruit_order_count_by_type: [0; 30],
             order_weight_by_type: [0; 30],
@@ -459,27 +465,27 @@ fn city_dto(
         city_windows_to_retail(city_windows);
     LegacyCityState {
         production: LegacyCityProduction {
-            power_plant_upgrade_queued: u8::from(city.power_plant_upgrade_queued),
-            low_production: u8::from(city.low_production),
-            low_stock: u8::from(city.low_stock),
+            power_plant_upgrade_queued: u8::from(city.production.power_plant_upgrade_queued),
+            low_production: u8::from(city.condition.low_production),
+            low_stock: u8::from(city.condition.low_stock),
             production_flags,
-            food_substitution_count: city.food_substitution_count,
-            starvation_population_loss: city.starvation_population_loss,
-            serialized_state: city.serialized_state,
-            phase_counter: city.phase_counter,
-            power_available: city.power_available,
-            military_recruit_count_by_kind: city.military_recruit_count_by_kind,
-            civilian_recruit_count_by_kind: city.civilian_recruit_count_by_kind,
-            order_count_by_type: city.ship_order_count_by_type,
+            food_substitution_count: city.condition.food_substitution_count,
+            starvation_population_loss: city.condition.starvation_population_loss,
+            serialized_state: city.phase.serialized_state,
+            phase_counter: city.phase.phase_counter,
+            power_available: city.production.power_available,
+            military_recruit_count_by_kind: city.output_counts.military_recruit_count_by_kind,
+            civilian_recruit_count_by_kind: city.output_counts.civilian_recruit_count_by_kind,
+            order_count_by_type: city.output_counts.ship_order_count_by_type,
             stockpile: ResourceTable::from_fn(|resource| city.stockpile[resource]),
-            production_orders: city.production_orders,
-            production_accum: city.production_accum,
-            unmet_resource_retries: city.unmet_resource_retries,
-            reserved_by_type: city.reserved_by_type,
+            production_orders: city.production.production_orders,
+            production_accum: city.production.production_accum,
+            unmet_resource_retries: city.phase.unmet_resource_retries,
+            reserved_by_type: city.phase.reserved_by_type,
             production_current,
             production_progress,
-            consumed_production_input_by_type: city.consumed_production_input_by_type,
-            rolling_item_production_score: city.rolling_item_production_score,
+            consumed_production_input_by_type: city.production.consumed_production_input_by_type,
+            rolling_item_production_score: city.production.rolling_item_production_score,
             population: LegacyPopulationState {
                 count: city.population.count(),
                 strength: city.population.strength(),
@@ -493,8 +499,9 @@ fn city_dto(
             },
             orders: city_orders_dto(&city.orders),
         },
-        tasks: city.tasks.iter().map(city_task_dto).collect(),
+        tasks: city.tasks.tasks.iter().map(city_task_dto).collect(),
         transport_requests: city
+            .tasks
             .transport_requests
             .iter()
             .map(|request| LegacyCityTransportRequest {
@@ -600,17 +607,17 @@ fn post_city_dto(
             .iter()
             .map(|(id, unit)| civilian_unit_dto(*id, unit, topology))
             .collect(),
-        candidate_nation_flags: *economy.candidate_nation_flags.as_array(),
-        diplomacy_budget_base: economy.diplomacy_budget_base,
-        escalation_counter: economy.escalation_counter as i8,
-        pending_commitment_cost: economy.pending_commitment_cost,
-        pressure_counter: economy.pressure_counter as i8,
-        army_movement_budget: economy.army_movement_budget,
-        turn_finished_flag: u8::from(economy.turn_finished),
-        special_resource_trade_balance: economy.special_resource_trade_balance,
-        aid_allocation_total: economy.aid_allocation_total,
-        colony_boycott_flags: *economy.colony_boycott_flags.as_array(),
-        military_expenses: economy.military_expenses,
+        candidate_nation_flags: *economy.candidate_nation_flags.0.as_array(),
+        diplomacy_budget_base: economy.credit.diplomacy_budget_base,
+        escalation_counter: economy.credit.escalation_counter as i8,
+        pending_commitment_cost: economy.credit.pending_commitment_cost,
+        pressure_counter: economy.credit.pressure_counter as i8,
+        army_movement_budget: economy.military_budget.army_movement_budget,
+        turn_finished_flag: u8::from(economy.progress.turn_finished),
+        special_resource_trade_balance: economy.ledger.special_resource_trade_balance,
+        aid_allocation_total: economy.aid.aid_allocation_total,
+        colony_boycott_flags: *economy.colony_boycott_flags.0.as_array(),
+        military_expenses: economy.military_budget.military_expenses,
     }
 }
 

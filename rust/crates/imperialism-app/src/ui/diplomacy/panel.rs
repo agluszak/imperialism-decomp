@@ -326,7 +326,18 @@ pub(super) fn sync_diplomacy_panel_text(
     market: Res<TradeMarketState>,
     technology: Res<TechnologyState>,
     diplomacy: Res<DiplomacyState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    (names, statuses, holdings, trade_policies): (
+        Query<&CountryName>,
+        Query<&CountryStatus>,
+        Query<&Holdings>,
+        Query<&TradePolicies>,
+    ),
+    (foreign_policies, minor_trade, production): (
+        Query<&ForeignPolicies>,
+        Query<&MinorTradeState>,
+        Query<&Production>,
+    ),
     units: FightingUnits,
     navy: FightingShips,
     screen: Single<&DiplomacyScreen>,
@@ -350,13 +361,25 @@ pub(super) fn sync_diplomacy_panel_text(
                 &turn,
                 &diplomacy,
                 &nations,
+                &names,
+                &statuses,
+                &holdings,
+                &trade_policies,
+                &production,
                 &units,
                 &navy,
             );
             let exports = match screen.mode {
                 DiplomacyMode::Information {
                     overlay: DiplomacyInformationOverlay::Trade,
-                } => diplomacy_exports(screen.framed_nation, &market, &technology, &nations),
+                } => diplomacy_exports(
+                    screen.framed_nation,
+                    &market,
+                    &technology,
+                    &nations,
+                    &statuses,
+                    &minor_trade,
+                ),
                 _ => [None; 4],
             };
             for (entity, resource) in panels.export_icons.into_iter().zip(exports) {
@@ -400,18 +423,21 @@ pub(super) fn sync_diplomacy_panel_text(
             }
         }
         DiplomacyTopic::Grants => {
-            let economy = &nations.major(turn.active_major_nation()).economy;
             write(
                 panels.grants_total,
                 format!(
                     "{} {}",
                     assets.get_string(0x2733, 0x25),
-                    format_currency(economy.grant_total_cost)
+                    format_currency(
+                        nations
+                            .read(turn.active_major_nation(), &foreign_policies)
+                            .grant_total_cost
+                    )
                 ),
             );
         }
         DiplomacyTopic::Council => {
-            let council = council_panel_text(&assets, &turn, &diplomacy, &nations);
+            let council = council_panel_text(&assets, &turn, &diplomacy, &nations, &names);
             write(panels.council_title, council.title);
             let visible = if council.rows.is_some() {
                 Visibility::Inherited
@@ -448,7 +474,8 @@ fn council_panel_text(
     assets: &RetailAssetsResource,
     turn: &TurnState,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    names: &Query<&CountryName>,
 ) -> CouncilPanelText {
     let congress = &diplomacy.congress;
     if let (Some(chairman), Some(counterpart)) = (congress.chairman, congress.counterpart) {
@@ -457,13 +484,22 @@ fn council_panel_text(
             title: assets.fill_brackets(&assets.get_string(0x2733, 0x35), &[&decade.to_string()]),
             rows: Some([
                 (
-                    format!("{}:", nations.display_name(chairman.nation()).unwrap_or("")),
+                    format!(
+                        "{}:",
+                        nations
+                            .get(chairman.nation(), names)
+                            .map(|name| name.0.as_str())
+                            .unwrap_or("")
+                    ),
                     congress.chairman_support.to_string(),
                 ),
                 (
                     format!(
                         "{}:",
-                        nations.display_name(counterpart.nation()).unwrap_or("")
+                        nations
+                            .get(counterpart.nation(), names)
+                            .map(|name| name.0.as_str())
+                            .unwrap_or("")
                     ),
                     congress.counterpart_support.to_string(),
                 ),

@@ -169,7 +169,8 @@ fn location_title(
     provinces: &ProvinceEntities,
     titles: &Query<(&ProvinceName, &ProvinceOwner)>,
     ocean: &Ocean,
-    nations: &Nations,
+    nations: &NationEntities,
+    names: &Query<&CountryName>,
 ) -> String {
     let record = map[tile];
     if record.terrain == TerrainKind::Water {
@@ -198,11 +199,17 @@ fn location_title(
     };
     let mut title = assets.fill_brackets(
         &assets.get_string(0x2755, template),
-        &[&name.0, nations.display_name(owner).unwrap_or_default()],
+        &[
+            &name.0,
+            nations
+                .get(owner, names)
+                .map(|name| name.0.as_str())
+                .unwrap_or_default(),
+        ],
     );
     if let Some(former) = map.provinces[province].former_owner
         && former != owner
-        && let Some(name) = nations.display_name(former)
+        && let Some(name) = nations.get(former, names).map(|name| name.0.as_str())
     {
         title.push('\n');
         title.push_str(&assets.fill_brackets(&assets.get_string(0x2755, 0x1f), &[name]));
@@ -270,11 +277,15 @@ fn render_terrain(
     turn: Res<TurnState>,
     map: Res<MapMgr>,
     provinces: Res<ProvinceEntities>,
-    titles: Query<(&ProvinceName, &ProvinceOwner)>,
     towns: Query<(&Development, &Fortification)>,
+    town_links: Query<(&TownTile, &TownState)>,
     ocean: Res<Ocean>,
-    nations: Res<Nations>,
-    kinds: Query<&CivilianUnitKind>,
+    nations: Res<NationEntities>,
+    (titles, names, kinds): (
+        Query<(&ProvinceName, &ProvinceOwner)>,
+        Query<&CountryName>,
+        Query<&CivilianUnitKind>,
+    ),
     camera: Res<StrategicView>,
     selection: Single<&MapSelection>,
     mut assets: RetailUiAssets,
@@ -295,7 +306,7 @@ fn render_terrain(
         }
     }
     commands.entity(scene.titl).insert(Text::new(location_title(
-        help.tile, &assets, &map, &provinces, &titles, &ocean, &nations,
+        help.tile, &assets, &map, &provinces, &titles, &ocean, &nations, &names,
     )));
 
     // TLonelyTileView::Draw (0x00505b60). Only the first preview in
@@ -317,7 +328,7 @@ fn render_terrain(
                 &map,
                 &provinces,
                 &towns,
-                &nations,
+                &super::unlinked_towns(&map, &town_links),
             );
             let image = picture.to_image(assets.default_dib_palette());
             assets.add_image(image)

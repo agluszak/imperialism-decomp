@@ -63,11 +63,11 @@ Each stage is one pull request on top of the previous one.
 4. **Army.** Military units, missions and provinces become entities.
 5. **Civilians.** Civilian units and their assignments become entities.
 6. **Nations.** Nations, cities and towns become entities with separate components for
-   treasury, production, workforce and stockpile.
+   treasury, production, workforce and stockpile. Player commands on the management
+   screens become events, and every screen names the components and resources it shows.
 7. **Turn schedule.** Turn processing becomes a simulation schedule. The phase machine
    stays explicit, and a pending decision suspends it.
-8. **Crates and redraws.** The model and the simulation become separate crates, and
-   every screen declares the state it shows.
+8. **Crates.** The model and the simulation become separate crates.
 
 The order differs from a strictly subsystem-first migration in one way. The mutation
 wrapper and `GameState` go first, because every later stage would otherwise have to

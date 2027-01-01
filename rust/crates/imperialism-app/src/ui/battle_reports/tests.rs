@@ -43,14 +43,23 @@ fn battle_report_marker_spiral_matches_retail_placement_order() {
     );
 }
 
+fn result_string_index(report: &BattleReport, world: &mut World) -> (u16, u16) {
+    world.access(
+        |turn: Res<TurnState>,
+         map: Res<MapMgr>,
+         nations: Res<NationEntities>,
+         homes: Query<&HomeTile>| {
+            battle_report_result_string_index(report, &turn, &map, &nations, &homes)
+        },
+    )
+}
+
 #[test]
 fn battle_report_result_string_index_follows_retail_decision_tree() {
     let state = beginning_of_game();
+    let world = &mut state.clone().start();
     let report = land_report(state.turn.active_nation, NationId::new(0), 0);
-    assert_eq!(
-        battle_report_result_string_index(&report, &state.turn, &state.map, &state.nations),
-        (0x273d, 47)
-    );
+    assert_eq!(result_string_index(&report, world), (0x273d, 47));
     // The enemy's capitol, won by that enemy while the active nation is the
     // displayed other side.
     let report = BattleReport {
@@ -58,20 +67,14 @@ fn battle_report_result_string_index_follows_retail_decision_tree() {
         kind: BattleReportKind::Land(ProvinceId::new(80), LandBattleOutcome::Fought),
         ..report
     };
-    assert_eq!(
-        battle_report_result_string_index(&report, &state.turn, &state.map, &state.nations),
-        (0x273d, 1)
-    );
+    assert_eq!(result_string_index(&report, world), (0x273d, 1));
     // Sea-battle strings key off the winner/active relation alone.
     let report = BattleReport {
         participant: Some(BattleReportSideSlot::Left),
         kind: BattleReportKind::SeaBattle(OceanZoneId::new(0)),
         ..report
     };
-    assert_eq!(
-        battle_report_result_string_index(&report, &state.turn, &state.map, &state.nations),
-        (0x273c, 8)
-    );
+    assert_eq!(result_string_index(&report, world), (0x273c, 8));
 }
 
 #[test]
@@ -209,14 +212,30 @@ fn intercepted_convoys_list_the_partner_and_merchant_and_cargo_losses() -> anyho
         row(trader, 1, BATTLE_REPORT_MERC_IDENTITY),
         row(resource, 4, BATTLE_REPORT_ITEM_IDENTITY),
     ];
-    let overlay =
-        generate_battle_report_caption(assets, &report, convoy, &state.ocean, &state.nations)
-            .overlay;
+    let overlay = state
+        .clone()
+        .start()
+        .access(
+            |ocean: Res<Ocean>, nations: Res<NationEntities>, names: Query<&CountryName>| {
+                generate_battle_report_caption(assets, &report, convoy, &ocean, &nations, &names)
+            },
+        )
+        .overlay;
     let lines = overlay.lines().collect::<Vec<_>>();
     let timber = assets.get_string(0x2711, u16::from(ResourceKind::Timber.retail()));
     assert_eq!(lines.len(), 3);
     assert!(lines[0].contains(&timber));
-    assert!(lines[0].contains(state.nations.display_name(partner).unwrap()));
+    assert!(
+        lines[0].contains(
+            state
+                .nations
+                .common(partner)
+                .unwrap()
+                .display_name
+                .0
+                .as_str()
+        )
+    );
     assert!(lines[1].contains(&assets.get_string(0x271a, u16::from(ShipType::Trader.retail()))));
     assert!(lines[2].ends_with(&format!("4 {timber}")));
     Ok(())
@@ -272,7 +291,13 @@ fn land_report_resolves_the_province_and_country_in_the_location_caption() -> an
     let text = &app.world().get::<Text>(location).unwrap().0;
     let game = GameSnapshot::capture(app.world());
     let province = &game.provinces[ProvinceId::new(21)];
-    let name = game.nations.display_name(province.owner.unwrap()).unwrap();
+    let name = game
+        .nations
+        .common(province.owner.unwrap())
+        .unwrap()
+        .display_name
+        .0
+        .as_str();
     let assets = app.world().resource::<RetailAssetsResource>();
     let country = assets.assets().language().plain_country_name(name);
     assert!(

@@ -1,4 +1,4 @@
-use bevy::prelude::{IRect, IVec2};
+use bevy::prelude::{IRect, IVec2, Query};
 use imperialism_core::*;
 use imperialism_formats::*;
 
@@ -75,7 +75,7 @@ pub(super) fn compose_strategic_improvements(
     map: &MapMgr,
     stage: ProvinceDevelopmentStage,
     fort_level: FortLevel,
-    nations: &Nations,
+    unlinked_towns: &[TileId],
 ) {
     let tile_state = map[tile];
     let flags = tile_state.flags.bits();
@@ -90,8 +90,7 @@ pub(super) fn compose_strategic_improvements(
 
     if flags & 0x14 != 0
         && flags & 1 == 0
-        && let Some(offset) =
-            transport_marker_offset(flags, town_transport_linked(tile, map, nations))
+        && let Some(offset) = transport_marker_offset(flags, !unlinked_towns.contains(&tile))
     {
         blit_improvement_sprite(&sprites.improvements, offset, surface);
     }
@@ -251,14 +250,15 @@ fn fort_marker_offset(fort_level: FortLevel) -> Option<u16> {
 
 /// TMapMgr::GetTown returns no town for a missing owner. GetTownOffset
 /// uses the linked sprite whenever there is no corresponding town marker.
-fn town_transport_linked(tile: TileId, map: &MapMgr, nations: &Nations) -> bool {
-    map[tile]
-        .owner_nation
-        .and_then(TileOwnerTag::nation)
-        .and_then(MajorNationId::from_nation)
-        .and_then(|major| nations.try_major(major))
-        .and_then(|major| major.towns.get(&tile))
-        .is_none_or(|town| town.transport_linked)
+pub(super) fn unlinked_towns(map: &MapMgr, towns: &Query<(&TownTile, &TownState)>) -> Vec<TileId> {
+    towns
+        .iter()
+        .filter(|(tile, town)| {
+            !town.transport_linked
+                && map[tile.0].owner_nation == Some(TileOwnerTag::from_nation(town.owner_nation))
+        })
+        .map(|(tile, _)| tile.0)
+        .collect()
 }
 
 fn blit_improvement_sprite(pictures: &[IndexedPicture], offset: u16, surface: &mut IndexedPicture) {
@@ -405,6 +405,7 @@ fn blit_resource_overlay(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::prelude::{Res, World};
 
     #[test]
     fn transport_marker_uses_the_no_town_fallback_after_owner_elimination() {
@@ -417,16 +418,17 @@ mod tests {
         let stale = *parts.nations.major(removed).towns.keys().next().unwrap();
         parts.map[disconnected].owner_nation = Some(TileOwnerTag::from_nation(live.nation()));
         parts.map[stale].owner_nation = Some(TileOwnerTag::from_nation(removed.nation()));
-        parts.nations = Nations::new(
+        parts.nations = NationRecords::new(
             indexmap::indexmap! { live => major },
             indexmap::IndexMap::new(),
         );
         let game = parts.with_loaded_stacks();
-        assert!(!town_transport_linked(
-            disconnected,
-            &game.map,
-            &game.nations
-        ));
-        assert!(town_transport_linked(stale, &game.map, &game.nations));
+        let world = &mut World::new();
+        game.install(world);
+        let unlinked = world.access(|map: Res<MapMgr>, towns: Query<(&TownTile, &TownState)>| {
+            unlinked_towns(&map, &towns)
+        });
+        assert!(unlinked.contains(&disconnected));
+        assert!(!unlinked.contains(&stale));
     }
 }

@@ -5,7 +5,6 @@ use super::hover_help::HoverHelpText;
 use super::input::ScreenAction;
 use super::retail::RetailTextAssets;
 use super::retail::resources::ResourceKindRetailResources;
-use super::session::game_or_view_changed;
 use super::widgets::transport_gauge::{
     TRANSPORT_GAUGE_FULL_PALETTE, TRANSPORT_GAUGE_PARTIAL_PALETTE,
 };
@@ -81,11 +80,29 @@ impl Plugin for TransportPlugin {
             Update,
             render_transport
                 .run_if(in_state(AppState::Transport))
-                .run_if(
-                    game_or_view_changed::<(TurnState, Nations), Added<generated::Transport2014>>,
-                ),
-        );
+                .run_if(resource_exists_and_changed::<TurnState>.or_eager(
+                    any_match_filter::<
+                        Or<(
+                            Changed<Holdings>,
+                            Changed<NationCapacities>,
+                            Changed<TransportNeeds>,
+                            Changed<PendingActions>,
+                            Changed<CityOrders>,
+                            Changed<Production>,
+                            Changed<Stockpile>,
+                            Changed<Workforce>,
+                            Changed<CityPhase>,
+                            Added<generated::Transport2014>,
+                        )>,
+                    >,
+                )),
+        )
+        .add_observer(play_step);
     }
+}
+
+fn play_step(_: On<TransportStepped>, mut audio: RetailAudioAssets, mut commands: Commands) {
+    audio.play(&mut commands, SoundId::UI_CLICK);
 }
 
 fn enter_transport_screen(mut commands: Commands) {
@@ -99,6 +116,8 @@ fn bind_transport_screen(
     mut commands: Commands,
     scene: Single<(Entity, &generated::Transport2014), Added<generated::Transport2014>>,
     assets: RetailTextAssets,
+    _nations: Res<NationEntities>,
+    _statuses: Query<&CountryStatus>,
 ) {
     let (root, scene) = *scene;
     bind_management_nav(
@@ -120,48 +139,35 @@ fn bind_transport_screen(
     } in allocation_rows(scene)
     {
         bind_step_pair(&mut commands, [row.left, row.rght], move |delta| {
-            move |_: On<ScreenAction>,
-                  turn: Res<TurnState>,
-                  market: Res<TradeMarketState>,
-                  mut nations: ResMut<Nations>,
-                  mut audio: RetailAudioAssets,
-                  mut commands: Commands| {
-                let nation = turn.active_major_nation();
-                if step_transport_allocation(nation, allocation, delta, &market, &mut nations)
-                    .is_ok()
-                {
-                    audio.play(&mut commands, SoundId::UI_CLICK);
-                }
+            move |_: On<ScreenAction>, mut commands: Commands| {
+                commands.trigger(StepTransport {
+                    allocation,
+                    direction: delta,
+                });
             }
         });
     }
 }
 
-fn prepare_transport(
-    turn: Res<TurnState>,
-    map: Res<MapMgr>,
-    provinces: Res<ProvinceEntities>,
-    development: Query<&Development>,
-    diplomacy: Res<DiplomacyState>,
-    mut nations: ResMut<Nations>,
-    patrols: SeaPatrols,
-) {
-    let nation = turn.active_major_nation();
-    rebuild_nation_resource_yields(
-        nation,
-        &turn,
-        &map,
-        &provinces,
-        &development,
-        &diplomacy,
-        &mut nations,
-        &patrols,
-    );
+fn prepare_transport(mut commands: Commands) {
+    commands.trigger(OpenTransportBoard);
 }
 
 fn render_transport(
     turn: Res<TurnState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    (holdings, capacities, needs, pending_actions): (
+        Query<&Holdings>,
+        Query<&NationCapacities>,
+        Query<&TransportNeeds>,
+        Query<&PendingActions>,
+    ),
+    (city_orders, production, stockpiles): (
+        Query<&CityOrders>,
+        Query<&Production>,
+        Query<&Stockpile>,
+    ),
+    (workforces, city_phases): (Query<&Workforce>, Query<&CityPhase>),
     scene: Single<Ref<generated::Transport2014>>,
     gauges: Query<&TransportGaugeParts>,
     mut commands: Commands,
@@ -186,7 +192,20 @@ fn render_transport(
         money,
     } in allocation_rows(&scene)
     {
-        let status = transport_row_status(nation, allocation, &nations);
+        let status = transport_row_status(
+            nation,
+            allocation,
+            &nations,
+            &holdings,
+            &capacities,
+            &needs,
+            &pending_actions,
+            &city_orders,
+            &production,
+            &stockpiles,
+            &workforces,
+            &city_phases,
+        );
         let gauge = gauges.get(row.node).expect("transport row gauge");
         let limit = gauge.limit.zip(status.limit());
         // A step only reallocates current yields. Supply, requirements and
@@ -236,7 +255,7 @@ fn render_transport(
             color(entity, status.allocated >= limit);
         }
     }
-    let capacities = nations.major(nation).economy.capacities;
+    let capacities = nations.read(nation, &capacities);
     let current = capacities.reserved_transport;
     let total = capacities.transport;
     let gauge = gauges
@@ -396,7 +415,11 @@ mod tests {
             .map(|row| {
                 (
                     row,
-                    transport_row_status(nation, row.allocation, &session.nations),
+                    crate::ui::test_support::transport_row_status(
+                        nation,
+                        row.allocation,
+                        app.world_mut(),
+                    ),
                 )
             })
             .find(|(_, status)| status.can_decrease() || status.can_increase())
@@ -436,7 +459,8 @@ mod tests {
         app.update();
 
         let session = GameSnapshot::capture(app.world());
-        let status = transport_row_status(nation, allocation, &session.nations);
+        let status =
+            crate::ui::test_support::transport_row_status(nation, allocation, app.world_mut());
         assert_ne!(status.allocated, old.allocated);
         let caps = session.nations.major(nation).economy.capacities;
         for (node, caption, current, total) in [

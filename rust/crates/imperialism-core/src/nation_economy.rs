@@ -1,4 +1,5 @@
 use crate::*;
+use bevy_ecs::prelude::{Bundle, Component};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -12,7 +13,8 @@ pub struct MinorTradeThresholds {
     pub oil_offer_price: i16,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+/// What a minor nation sells and wants to buy.
+#[derive(Clone, Component, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct MinorTradeState {
     pub current_supply: ResourceTable<i16>,
     pub offers: ResourceTable<i16>,
@@ -31,7 +33,8 @@ pub struct ForeignTradeBid {
     pub amount: i16,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+/// What a foreign minister trades for.
+#[derive(Clone, Component, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ForeignTradeState {
     pub interior_bid: Option<ForeignTradeBid>,
     pub phase_counter: i16,
@@ -80,47 +83,144 @@ impl ForeignTradeState {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct GreatPowerState {
-    /// Retail `TGreatPower::diplomacyEligibilityA0`. Independent of auto-vs-human subclass.
-    pub diplomacy_eligible: bool,
+/// Whether the human plays a great power. Retail
+/// `TGreatPower::diplomacyEligibilityA0`, which is independent of the subclass.
+#[derive(Clone, Component, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct DiplomacyEligible(pub bool);
+
+/// Who advises a great power on foreign affairs and defense.
+#[derive(Clone, Component, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Ministers {
     pub foreign_minister_personality: ForeignMinisterPersonality,
     pub foreign_minister_skill_index: i16,
-    pub foreign_trade: ForeignTradeState,
-    pub development_grant_by_nation: NationTable<i16>,
     pub defense_minister_skill_index: i16,
-    pub capacities: NationCapacities,
-    pub grant_total_cost: i32,
-    pub unfilled_trade_offer_count: i16,
-    pub diplomacy_policy_by_nation: NationTable<Option<DiplomacyPolicy>>,
-    pub diplomacy_grants_by_nation: NationTable<Option<DiplomacyGrant>>,
+}
+
+/// What a great power wants to transport and what it has booked.
+#[derive(Clone, Component, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct TransportNeeds {
     pub need_current_by_type: ResourceTable<i16>,
     pub need_target_by_type: ResourceTable<i16>,
     pub relation_delta_current: ResourceTable<i16>,
-    pub purchased_items_by_resource: ResourceTable<i16>,
+}
+
+/// A great power's offers and bids, and the goods they brought.
+#[derive(Clone, Component, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct TradeLedger {
+    /// What the nation offers, or bids for when negative.
     pub item_potentials: ResourceTable<i16>,
-    pub unfilled_trade_turns_by_resource: ResourceTable<i16>,
+    pub purchased_items_by_resource: ResourceTable<i16>,
     pub transported_items_by_resource: ResourceTable<i16>,
     pub remembered_trade_offers_by_resource: ResourceTable<i16>,
-    pub deal_book: TradeCommodityTable<Vec<TradeDealBookEntry>>,
-    pub pending_ship: Option<ShipType>,
-    pub interior_civilian: Box<InteriorCivilianState>,
-    pub aid_allocation_by_minor_nation: MinorNationTable<ResourceTable<i32>>,
-    pub budget_pool_base: i32,
-    pub budget_pool_delta: i32,
+    pub unfilled_trade_turns_by_resource: ResourceTable<i16>,
+    pub unfilled_trade_offer_count: i16,
     pub special_resource_trade_balance: i32,
-    pub scenario_initialized: bool,
-    pub turn_finished: bool,
-    pub pending_actions: PendingActionTable<PendingActionState>,
-    pub candidate_nation_flags: NationTable<u8>,
-    pub colony_boycott_flags: NationTable<u8>,
+}
+
+/// The deals of the last trading session.
+#[derive(Clone, Component, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct DealBook(pub TradeCommodityTable<Vec<TradeDealBookEntry>>);
+
+/// What a great power paid minor nations above the market price.
+#[derive(Clone, Component, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct AidAllocation {
+    pub aid_allocation_by_minor_nation: MinorNationTable<ResourceTable<i32>>,
+    pub aid_allocation_total: i32,
+}
+
+#[derive(Clone, Component, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct DevelopmentGrants(pub NationTable<i16>);
+
+/// The diplomatic orders a great power gives for the next turn.
+#[derive(Clone, Component, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ForeignPolicies {
+    pub diplomacy_policy_by_nation: NationTable<Option<DiplomacyPolicy>>,
+    pub diplomacy_grants_by_nation: NationTable<Option<DiplomacyGrant>>,
+    pub grant_total_cost: i32,
+}
+
+/// The nations whose colonies a great power boycotts.
+#[derive(Clone, Component, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct ColonyBoycotts(pub NationTable<u8>);
+
+/// The nations a great power would fight.
+#[derive(Clone, Component, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct Rivals(pub NationTable<u8>);
+
+/// How far a great power can overdraw its treasury, and its debts.
+#[derive(Clone, Component, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Credit {
     pub diplomacy_budget_base: i32,
     pub escalation_counter: i16,
-    pub pending_commitment_cost: i32,
     pub pressure_counter: i16,
+    pub pending_commitment_cost: i32,
+}
+
+/// The cash that trade moved this turn.
+#[derive(Clone, Component, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct BudgetPool {
+    pub budget_pool_base: i32,
+    pub budget_pool_delta: i32,
+}
+
+#[derive(Clone, Component, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct MilitaryBudget {
     pub army_movement_budget: i32,
-    pub aid_allocation_total: i32,
     pub military_expenses: i32,
+}
+
+/// The rewards and events that wait for a great power.
+#[derive(Clone, Component, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct PendingActions(pub PendingActionTable<PendingActionState>);
+
+/// The ship that the computer plans to build next.
+#[derive(Clone, Component, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct PendingShip(pub Option<ShipType>);
+
+#[derive(Clone, Component, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct CampaignProgress {
+    pub scenario_initialized: bool,
+    pub turn_finished: bool,
+}
+
+/// The components that only great powers have.
+#[derive(Bundle, Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct GreatPowerState {
+    pub diplomacy_eligible: DiplomacyEligible,
+    #[serde(flatten)]
+    pub ministers: Ministers,
+    pub foreign_trade: ForeignTradeState,
+    pub capacities: NationCapacities,
+    #[serde(flatten)]
+    pub needs: TransportNeeds,
+    #[serde(flatten)]
+    pub ledger: TradeLedger,
+    pub deal_book: DealBook,
+    #[serde(flatten)]
+    pub aid: AidAllocation,
+    pub development_grant_by_nation: DevelopmentGrants,
+    #[serde(flatten)]
+    pub foreign_policies: ForeignPolicies,
+    pub colony_boycott_flags: ColonyBoycotts,
+    pub candidate_nation_flags: Rivals,
+    #[serde(flatten)]
+    pub credit: Credit,
+    #[serde(flatten)]
+    pub budget: BudgetPool,
+    #[serde(flatten)]
+    pub military_budget: MilitaryBudget,
+    pub interior_civilian: InteriorCivilianState,
+    pub pending_actions: PendingActions,
+    pub pending_ship: PendingShip,
+    #[serde(flatten)]
+    pub progress: CampaignProgress,
 }
 
 impl GreatPowerState {
@@ -140,44 +240,39 @@ impl GreatPowerState {
             Difficulty::NighOnImpossible => (1_000, 19),
         };
         Self {
-            diplomacy_eligible: human,
-            foreign_minister_personality,
-            foreign_minister_skill_index: foreign_minister_personality.initial_skill_index(),
+            diplomacy_eligible: DiplomacyEligible(human),
+            ministers: Ministers {
+                foreign_minister_personality,
+                foreign_minister_skill_index: foreign_minister_personality.initial_skill_index(),
+                defense_minister_skill_index: 0,
+            },
             foreign_trade: ForeignTradeState::for_random_start(foreign_minister_personality),
-            development_grant_by_nation: NationTable::default(),
-            defense_minister_skill_index: 0,
             capacities: NationCapacities::from_array([0, 0, 0x0f, 0]),
-            grant_total_cost: 0,
-            unfilled_trade_offer_count: 0,
-            diplomacy_policy_by_nation: NationTable::default(),
-            diplomacy_grants_by_nation: NationTable::default(),
-            need_current_by_type: ResourceTable::default(),
-            need_target_by_type: ResourceTable::default(),
-            relation_delta_current: ResourceTable::default(),
-            purchased_items_by_resource: ResourceTable::default(),
-            item_potentials: ResourceTable::default(),
-            unfilled_trade_turns_by_resource: ResourceTable::default(),
-            transported_items_by_resource: ResourceTable::default(),
-            remembered_trade_offers_by_resource: ResourceTable::default(),
-            deal_book: TradeCommodityTable::default(),
-            pending_ship: None,
-            interior_civilian: Box::new(InteriorCivilianState::for_random_start(human)),
-            aid_allocation_by_minor_nation: MinorNationTable::default(),
-            budget_pool_base: 0,
-            budget_pool_delta: 0,
-            special_resource_trade_balance: 0,
-            scenario_initialized: false,
-            turn_finished: true,
-            pending_actions: PendingActionTable::default(),
-            candidate_nation_flags: NationTable::default(),
-            colony_boycott_flags: NationTable::default(),
-            diplomacy_budget_base,
-            escalation_counter,
-            pending_commitment_cost: 0,
-            pressure_counter: 0,
-            army_movement_budget: 0x0f,
-            aid_allocation_total: 0,
-            military_expenses: 0,
+            needs: TransportNeeds::default(),
+            ledger: TradeLedger::default(),
+            deal_book: DealBook::default(),
+            aid: AidAllocation::default(),
+            development_grant_by_nation: DevelopmentGrants::default(),
+            foreign_policies: ForeignPolicies::default(),
+            colony_boycott_flags: ColonyBoycotts::default(),
+            candidate_nation_flags: Rivals::default(),
+            credit: Credit {
+                diplomacy_budget_base,
+                escalation_counter,
+                ..Credit::default()
+            },
+            budget: BudgetPool::default(),
+            military_budget: MilitaryBudget {
+                army_movement_budget: 0x0f,
+                military_expenses: 0,
+            },
+            interior_civilian: InteriorCivilianState::for_random_start(human),
+            pending_actions: PendingActions::default(),
+            pending_ship: PendingShip::default(),
+            progress: CampaignProgress {
+                scenario_initialized: false,
+                turn_finished: true,
+            },
         }
     }
 }
@@ -195,12 +290,14 @@ const TRANSPORT_NEED_PRIORITY: [ResourceKind; 10] = [
     ResourceKind::Horses,
 ];
 
-impl GreatPowerState {
+impl Credit {
     /// Mirrors the inline `TGreatPower::ComputeAvailableDiplomacyBudget` clamp.
     pub fn available_diplomacy_budget(&self, treasury: i32) -> i32 {
         (treasury + self.diplomacy_budget_base / 100).max(0)
     }
+}
 
+impl ForeignPolicies {
     /// Release a pending reservation and return the amount. A voluntary
     /// replacement refunds it, while elimination leaves the treasury alone.
     pub(crate) fn cancel_pending_grant(&mut self, target: NationId) -> i32 {
@@ -210,27 +307,42 @@ impl GreatPowerState {
         self.grant_total_cost -= amount;
         amount
     }
+}
 
-    pub(crate) fn update_need_target(&mut self, resource: ResourceKind, value: i16) {
+impl TransportNeeds {
+    pub(crate) fn update_need_target(
+        &mut self,
+        resource: ResourceKind,
+        value: i16,
+        capacities: &mut NationCapacities,
+    ) {
         let target = &mut self.need_target_by_type[resource];
-        self.capacities.reserved_transport += value - *target;
+        capacities.reserved_transport += value - *target;
         *target = value;
     }
 
-    pub(crate) fn allocate_transport_needs(&mut self) {
+    pub(crate) fn allocate_transport_needs(&mut self, capacities: &mut NationCapacities) {
         for resource in TRANSPORT_NEED_PRIORITY {
-            let headroom = self.capacities.transport - self.capacities.reserved_transport;
+            let headroom = capacities.transport - capacities.reserved_transport;
             if headroom == 0 {
                 break;
             }
-            self.update_need_target(resource, self.need_current_by_type[resource].min(headroom));
+            self.update_need_target(
+                resource,
+                self.need_current_by_type[resource].min(headroom),
+                capacities,
+            );
         }
     }
+}
 
+impl NationCapacities {
     pub fn deliver_item(&mut self, amount: i16) {
-        self.capacities.available_merchant -= amount;
+        self.available_merchant -= amount;
     }
+}
 
+impl TradeLedger {
     pub fn amount_unsold(&self, resource: ResourceKind) -> i16 {
         self.item_potentials[resource] + self.purchased_items_by_resource[resource]
     }
@@ -252,8 +364,13 @@ impl GreatPowerState {
         true
     }
 
-    pub(crate) fn set_item_potential(&mut self, resource: ResourceKind, value: i16) {
-        self.item_potentials[resource] = value.min(self.capacities.trade_offer);
+    pub(crate) fn set_item_potential(
+        &mut self,
+        resource: ResourceKind,
+        value: i16,
+        capacities: &NationCapacities,
+    ) {
+        self.item_potentials[resource] = value.min(capacities.trade_offer);
     }
 
     pub fn remember_trade_bids(&mut self) {
@@ -265,22 +382,22 @@ impl GreatPowerState {
         self.item_potentials[resource] = 0;
     }
 
-    pub fn is_still_buying(&self, resource: ResourceKind) -> bool {
-        self.capacities.available_merchant > 0 && self.item_potentials[resource] < 0
+    pub fn is_still_buying(&self, resource: ResourceKind, capacities: &NationCapacities) -> bool {
+        capacities.available_merchant > 0 && self.item_potentials[resource] < 0
     }
 
-    pub(crate) fn settle_transported_items(&mut self, city: &mut CityState) {
+    pub(crate) fn settle_transported_items(&mut self, stockpile: &mut Stockpile) {
         for resource in all_resources() {
             let amount = self.transported_items_by_resource[resource];
-            city.stockpile.wrapping_add_and_verify(resource, amount);
+            stockpile.wrapping_add_and_verify(resource, amount);
             self.transported_items_by_resource[resource] = 0;
         }
     }
 
-    pub(crate) fn settle_purchased_items(&mut self, city: &mut CityState) {
+    pub(crate) fn settle_purchased_items(&mut self, stockpile: &mut Stockpile) {
         for resource in all_resources() {
             let purchased = self.purchased_items_by_resource[resource];
-            city.stockpile.wrapping_add_and_verify(resource, purchased);
+            stockpile.wrapping_add_and_verify(resource, purchased);
             if self.remembered_trade_offers_by_resource[resource] == -1 && purchased == 0 {
                 self.unfilled_trade_turns_by_resource[resource] += 1;
             } else {
@@ -299,21 +416,25 @@ mod tests {
     #[test]
     fn clamps_the_available_diplomacy_budget() {
         let mut state = trading_nation();
-        state.diplomacy_budget_base = 250;
-        assert_eq!(state.available_diplomacy_budget(10), 12);
-        assert_eq!(state.available_diplomacy_budget(-2), 0);
-        assert_eq!(state.available_diplomacy_budget(-20), 0);
+        state.credit.diplomacy_budget_base = 250;
+        assert_eq!(state.credit.available_diplomacy_budget(10), 12);
+        assert_eq!(state.credit.available_diplomacy_budget(-2), 0);
+        assert_eq!(state.credit.available_diplomacy_budget(-20), 0);
     }
 
     #[test]
     fn updates_current_target_and_reserved_capacity() {
         let mut state = trading_nation();
         let resource = ResourceKind::Steel;
-        state.need_current_by_type[resource] = 10;
-        state.update_need_target(resource, 7);
-        assert_eq!(state.need_target_by_type[resource], 7);
+        state.needs.need_current_by_type[resource] = 10;
+        state
+            .needs
+            .update_need_target(resource, 7, &mut state.capacities);
+        assert_eq!(state.needs.need_target_by_type[resource], 7);
         assert_eq!(state.capacities.reserved_transport, 18);
-        state.update_need_target(resource, 3);
+        state
+            .needs
+            .update_need_target(resource, 3, &mut state.capacities);
         assert_eq!(state.capacities.reserved_transport, 14);
     }
 
@@ -322,30 +443,34 @@ mod tests {
         let mut state = trading_nation();
         state.capacities.available_merchant = 5;
         state.capacities.trade_offer = 3;
-        state.deliver_item(2);
+        state.capacities.deliver_item(2);
         assert_eq!(state.capacities.available_merchant, 3);
 
         let resource = ResourceKind::Coal;
-        state.set_item_potential(resource, 7);
-        assert_eq!(state.item_potentials[resource], 3);
-        state.set_item_potential(resource, -1);
-        assert!(state.is_still_buying(resource));
-        state.purchased_items_by_resource[resource] = 4;
-        assert_eq!(state.amount_unsold(resource), 3);
-        state.clear_trade_offer(resource);
-        assert!(!state.is_still_buying(resource));
+        state
+            .ledger
+            .set_item_potential(resource, 7, &state.capacities);
+        assert_eq!(state.ledger.item_potentials[resource], 3);
+        state
+            .ledger
+            .set_item_potential(resource, -1, &state.capacities);
+        assert!(state.ledger.is_still_buying(resource, &state.capacities));
+        state.ledger.purchased_items_by_resource[resource] = 4;
+        assert_eq!(state.ledger.amount_unsold(resource), 3);
+        state.ledger.clear_trade_offer(resource);
+        assert!(!state.ledger.is_still_buying(resource, &state.capacities));
     }
 
     #[test]
     fn advanced_manufactured_exhaustion_uses_only_resources_thirteen_through_sixteen() {
         let mut state = trading_nation();
-        state.item_potentials[ResourceKind::Steel] = 10;
-        state.item_potentials[ResourceKind::Clothing] = 2;
-        state.purchased_items_by_resource[ResourceKind::Clothing] = -2;
-        assert!(state.advanced_manufactured_offers_exhausted());
+        state.ledger.item_potentials[ResourceKind::Steel] = 10;
+        state.ledger.item_potentials[ResourceKind::Clothing] = 2;
+        state.ledger.purchased_items_by_resource[ResourceKind::Clothing] = -2;
+        assert!(state.ledger.advanced_manufactured_offers_exhausted());
 
-        state.purchased_items_by_resource[ResourceKind::Clothing] = -1;
-        assert!(!state.advanced_manufactured_offers_exhausted());
+        state.ledger.purchased_items_by_resource[ResourceKind::Clothing] = -1;
+        assert!(!state.ledger.advanced_manufactured_offers_exhausted());
     }
 
     #[test]
@@ -355,20 +480,23 @@ mod tests {
         let cotton = ResourceKind::Cotton;
         let wool = ResourceKind::Wool;
         let timber = ResourceKind::Timber;
-        state.remembered_trade_offers_by_resource[cotton] = -1;
-        state.unfilled_trade_turns_by_resource[cotton] = 3;
-        state.remembered_trade_offers_by_resource[wool] = -1;
-        state.purchased_items_by_resource[wool] = 2;
-        state.unfilled_trade_turns_by_resource[wool] = 9;
-        state.unfilled_trade_turns_by_resource[timber] = 9;
+        state.ledger.remembered_trade_offers_by_resource[cotton] = -1;
+        state.ledger.unfilled_trade_turns_by_resource[cotton] = 3;
+        state.ledger.remembered_trade_offers_by_resource[wool] = -1;
+        state.ledger.purchased_items_by_resource[wool] = 2;
+        state.ledger.unfilled_trade_turns_by_resource[wool] = 9;
+        state.ledger.unfilled_trade_turns_by_resource[timber] = 9;
 
-        state.settle_purchased_items(&mut owner_city);
-        assert_eq!(state.unfilled_trade_turns_by_resource[cotton], 4);
-        assert_eq!(state.unfilled_trade_turns_by_resource[wool], 0);
-        assert_eq!(state.unfilled_trade_turns_by_resource[timber], 0);
+        state
+            .ledger
+            .settle_purchased_items(&mut owner_city.stockpile);
+        assert_eq!(state.ledger.unfilled_trade_turns_by_resource[cotton], 4);
+        assert_eq!(state.ledger.unfilled_trade_turns_by_resource[wool], 0);
+        assert_eq!(state.ledger.unfilled_trade_turns_by_resource[timber], 0);
         assert_eq!(owner_city.stockpile[wool], 2);
         assert!(
             state
+                .ledger
                 .purchased_items_by_resource
                 .iter()
                 .all(|(_, amount)| *amount == 0)
@@ -380,15 +508,15 @@ mod tests {
         let mut state = trading_nation();
         state.capacities.transport = 8;
         state.capacities.reserved_transport = 2;
-        state.need_current_by_type[ResourceKind::Grain] = 4;
-        state.need_current_by_type[ResourceKind::Fruit] = 3;
-        state.need_current_by_type[ResourceKind::Livestock] = 6;
+        state.needs.need_current_by_type[ResourceKind::Grain] = 4;
+        state.needs.need_current_by_type[ResourceKind::Fruit] = 3;
+        state.needs.need_current_by_type[ResourceKind::Livestock] = 6;
 
-        state.allocate_transport_needs();
+        state.needs.allocate_transport_needs(&mut state.capacities);
 
-        assert_eq!(state.need_target_by_type[ResourceKind::Grain], 4);
-        assert_eq!(state.need_target_by_type[ResourceKind::Fruit], 2);
-        assert_eq!(state.need_target_by_type[ResourceKind::Livestock], 0);
+        assert_eq!(state.needs.need_target_by_type[ResourceKind::Grain], 4);
+        assert_eq!(state.needs.need_target_by_type[ResourceKind::Fruit], 2);
+        assert_eq!(state.needs.need_target_by_type[ResourceKind::Livestock], 0);
         assert_eq!(state.capacities.reserved_transport, 8);
     }
 }

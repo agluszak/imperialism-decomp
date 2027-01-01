@@ -754,7 +754,10 @@ mod tests {
         world.flush();
         assert!(world.get_entity(root).is_err());
         let game = GameSnapshot::capture(world);
-        assert_eq!(game.nations.display_name(nation), Some("BAtlantis"));
+        assert_eq!(
+            game.nations.common(nation).unwrap().display_name.0,
+            "BAtlantis"
+        );
         assert_eq!(game.turn.difficulty, Difficulty::Hard);
         assert_eq!(
             world.resource::<GamePreferences>().setup_difficulty(),

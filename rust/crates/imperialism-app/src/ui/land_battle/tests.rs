@@ -948,7 +948,13 @@ fn deployment_choice_preserves_manual_placement_or_deploys_without_surrendering_
         } else {
             pending.attacker_nation
         };
-        let opponent = initial.nations.display_name(enemy).unwrap();
+        let opponent = initial
+            .nations
+            .common(enemy)
+            .unwrap()
+            .display_name
+            .0
+            .as_str();
         assert!(
             world
                 .query::<&Text>()
@@ -1085,8 +1091,26 @@ fn retail_result_shows_both_sides_before_the_next_battle() -> anyhow::Result<()>
         .iter(app.world())
         .find_map(|text| text.split_once("\n\n"))
         .expect("one casualty line per side");
-    assert!(attacker.contains(game.nations.display_name(summary.attacker).unwrap()));
-    assert!(defender.contains(game.nations.display_name(summary.defender).unwrap()));
+    assert!(
+        attacker.contains(
+            game.nations
+                .common(summary.attacker)
+                .unwrap()
+                .display_name
+                .0
+                .as_str()
+        )
+    );
+    assert!(
+        defender.contains(
+            game.nations
+                .common(summary.defender)
+                .unwrap()
+                .display_name
+                .0
+                .as_str()
+        )
+    );
     let okay = test_support::scene::<generated::Tactical3821>(app.world_mut()).okay;
     assert!(app.world().get::<InteractionDisabled>(okay).is_none());
     app.world_mut().trigger(Activate { entity: okay });

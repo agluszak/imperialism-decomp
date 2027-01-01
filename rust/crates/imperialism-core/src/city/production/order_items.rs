@@ -93,9 +93,15 @@ impl RequestedCityOrderState {
         *tracked = tracked.wrapping_add(change);
     }
 
-    pub(super) fn limit(&self, city: &CityState, recipe: ProductionRecipe) -> OrderLimit {
+    pub(super) fn limit(
+        &self,
+        recipe: ProductionRecipe,
+        production: &Production,
+        stockpile: &Stockpile,
+        workforce: &Workforce,
+    ) -> OrderLimit {
         let (inputs, facility) = recipe.requirements();
-        let resources = inputs.available(self, &city.stockpile);
+        let resources = inputs.available(self, stockpile);
         let Some(slot) = facility else {
             return OrderLimit {
                 maximum: resources,
@@ -104,11 +110,11 @@ impl RequestedCityOrderState {
         };
 
         let mut limit = OrderLimit {
-            maximum: city.production_accum[slot] + self.progress.quantity,
+            maximum: production.production_accum[slot] + self.progress.quantity,
             constraint: ProductionConstraint::Capacity,
         };
         limit.min_with(
-            city.population.strength / 2 + self.progress.quantity,
+            workforce.strength / 2 + self.progress.quantity,
             ProductionConstraint::Workforce,
         );
         limit.min_with(resources, ProductionConstraint::Resources);
@@ -118,9 +124,9 @@ impl RequestedCityOrderState {
     pub(super) fn set_quantity(
         &mut self,
         recipe: ProductionRecipe,
+        production: &mut Production,
         stockpile: &mut Stockpile,
-        population: &mut PopulationState,
-        production_accum: &mut ProductionTable<i16>,
+        workforce: &mut Workforce,
         limit: OrderLimit,
         quantity: i16,
     ) -> bool {
@@ -132,8 +138,8 @@ impl RequestedCityOrderState {
         let (inputs, facility) = recipe.requirements();
         inputs.reserve(self, stockpile, delta);
         if let Some(slot) = facility {
-            population.strength -= delta * 2;
-            production_accum[slot] -= delta;
+            workforce.strength -= delta * 2;
+            production.production_accum[slot] -= delta;
         }
         true
     }
@@ -150,41 +156,49 @@ impl RequestedCityOrderState {
     }
 }
 
-impl CityState {
-    pub(super) fn produce_item(&mut self, item: ManufacturedItem) {
-        let order = &mut self.orders.items[item];
-        let quantity = order.progress.quantity;
-        self.production_accum[item.facility()] += quantity;
-        self.stockpile
-            .wrapping_add_and_verify(item.resource(), quantity);
-        self.rolling_item_production_score += i32::from(quantity);
-        item.inputs().consume(order);
-        order.accumulated_value += i32::from(quantity);
-    }
+pub(super) fn produce_item(
+    item: ManufacturedItem,
+    orders: &mut CityOrders,
+    production: &mut Production,
+    stockpile: &mut Stockpile,
+) {
+    let order = &mut orders.items[item];
+    let quantity = order.progress.quantity;
+    production.production_accum[item.facility()] += quantity;
+    stockpile.wrapping_add_and_verify(item.resource(), quantity);
+    production.rolling_item_production_score += i32::from(quantity);
+    item.inputs().consume(order);
+    order.accumulated_value += i32::from(quantity);
+}
 
-    pub(super) fn restock_item(&mut self, item: ManufacturedItem) {
-        let recipe = ProductionRecipe::Item(item);
-        let limit = self.orders.items[item].limit(self, recipe);
-        let desired = self.orders.items[item].requested_quantity;
-        let quantity = if limit.constraint == ProductionConstraint::Resources {
-            desired.min(limit.maximum)
-        } else {
-            desired
-        };
+pub(super) fn restock_item(
+    item: ManufacturedItem,
+    orders: &mut CityOrders,
+    production: &mut Production,
+    stockpile: &mut Stockpile,
+    workforce: &mut Workforce,
+) {
+    let recipe = ProductionRecipe::Item(item);
+    let order = &mut orders.items[item];
+    let limit = order.limit(recipe, production, stockpile, workforce);
+    let desired = order.requested_quantity;
+    let quantity = if limit.constraint == ProductionConstraint::Resources {
+        desired.min(limit.maximum)
+    } else {
+        desired
+    };
 
-        // Re-evaluate the limit without the completed order's capacity and
-        // labor credit. A resource shortage must not overwrite future demand.
-        self.orders.items[item].progress.quantity = 0;
-        let reset_limit = self.orders.items[item].limit(self, recipe);
-        let order = &mut self.orders.items[item];
-        order.set_quantity(
-            recipe,
-            &mut self.stockpile,
-            &mut self.population,
-            &mut self.production_accum,
-            reset_limit,
-            quantity,
-        );
-        order.requested_quantity = desired;
-    }
+    // Re-evaluate the limit without the completed order's capacity and
+    // labor credit. A resource shortage must not overwrite future demand.
+    order.progress.quantity = 0;
+    let reset_limit = order.limit(recipe, production, stockpile, workforce);
+    order.set_quantity(
+        recipe,
+        production,
+        stockpile,
+        workforce,
+        reset_limit,
+        quantity,
+    );
+    order.requested_quantity = desired;
 }

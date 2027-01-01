@@ -131,7 +131,8 @@ pub fn do_combat_moves(world: &mut World) -> Option<CombatMovesContinuation> {
         |provinces: Res<ProvinceEntities>,
          province_ids: Query<&ProvinceId>,
          mut rng: ResMut<RngState>,
-         nations: Res<Nations>,
+         nations: Res<NationEntities>,
+         eligible: Query<&DiplomacyEligible>,
          kinds: Query<&MilitaryUnitKind>,
          mut units: Query<(&Owner, &mut MilitaryOrder, &mut Strength)>| {
             form_stacks(
@@ -140,14 +141,18 @@ pub fn do_combat_moves(world: &mut World) -> Option<CombatMovesContinuation> {
                 &province_ids,
                 &mut rng,
                 &nations,
+                &eligible,
                 &kinds,
                 &mut units,
             )
         },
     );
     let owner_cache = world.access(
-        |provinces: Res<ProvinceEntities>, owners: ProvinceOwners, nations: Res<Nations>| {
-            normalized_owner_cache(&provinces, &owners, &nations)
+        |provinces: Res<ProvinceEntities>,
+         owners: ProvinceOwners,
+         nations: Res<NationEntities>,
+         statuses: Query<&CountryStatus>| {
+            normalized_owner_cache(&provinces, &owners, &nations, &statuses)
         },
     );
     resolve_next_move(garrisons, stacks.into(), owner_cache, world)
@@ -281,7 +286,8 @@ fn form_stacks(
     provinces: &ProvinceEntities,
     province_ids: &Query<&ProvinceId>,
     rng: &mut RngState,
-    nations: &Nations,
+    nations: &NationEntities,
+    eligible: &Query<&DiplomacyEligible>,
     kinds: &Query<&MilitaryUnitKind>,
     units: &mut Query<(&Owner, &mut MilitaryOrder, &mut Strength)>,
 ) -> Vec<ArmyStack> {
@@ -298,7 +304,7 @@ fn form_stacks(
                 };
                 strength.set_if_neq(Strength(rested));
                 if let Some(major) = MajorNationId::from_nation(owner)
-                    && !nations.majors[&major].economy.diplomacy_eligible
+                    && !nations.read(major, eligible).0
                 {
                     order.set_if_neq(MilitaryOrder::new(MilitaryOrderCode::Sleep));
                 }
@@ -517,10 +523,11 @@ fn march(
 fn normalized_owner_cache(
     provinces: &ProvinceEntities,
     owners: &ProvinceOwners,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
 ) -> ProvinceTable<Option<NationId>> {
     ProvinceTable::from_fn(|province| {
-        normalized_province_owner(province, provinces, owners, nations)
+        normalized_province_owner(province, provinces, owners, nations, statuses)
     })
 }
 
@@ -528,10 +535,11 @@ pub(crate) fn normalized_province_owner(
     province: ProvinceId,
     provinces: &ProvinceEntities,
     owners: &ProvinceOwners,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
 ) -> Option<NationId> {
     let owner = provinces.read(province, owners).0?;
-    Some(match nations.country_status(owner) {
+    Some(match nations.get(owner, statuses).copied() {
         Some(CountryStatus::ColonyOf(master)) => master,
         _ => owner,
     })
@@ -542,12 +550,12 @@ pub(crate) fn nation_pair_war_stamp_out_of_date(
     target: Option<NationId>,
     turn: &TurnState,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
 ) -> bool {
     let Some(target) = target else {
         return false;
     };
-    if nations.common(source).is_none() || nations.common(target).is_none() {
+    if !nations.contains(source) || !nations.contains(target) {
         return false;
     }
     if diplomacy.relationships[source][target] != DiplomaticRelationship::War {
@@ -598,8 +606,8 @@ fn apply_ownership_changes(owner_cache: &ProvinceTable<Option<NationId>>, world:
             continue;
         }
         if matches!(
-            world.resource::<Nations>().country_status(current),
-            Some(CountryStatus::ColonyOf(master)) if master == new_owner
+            *world.nation::<CountryStatus>(current),
+            CountryStatus::ColonyOf(master) if master == new_owner
         ) {
             continue;
         }
@@ -740,8 +748,9 @@ mod tests {
     use crate::MilitaryOrderRecord;
     use crate::battle_report::battle_reports_pending;
     use crate::tactical_battle::auto_resolve_land_battle;
-    use crate::test_support::{OPTIONS, entity, game_state, push_unit, seed_province};
-    use crate::test_support::{province_records, unit_records};
+    use crate::test_support::{
+        OPTIONS, entity, game_state, province_records, push_unit, seed_province, unit_records,
+    };
     use crate::turn_flow::advance_turn;
 
     #[test]
@@ -751,8 +760,11 @@ mod tests {
         let order = state.military_units[&id].order;
         let world = &mut state.start();
         let owners = world.access(
-            |provinces: Res<ProvinceEntities>, owners: ProvinceOwners, nations: Res<Nations>| {
-                normalized_owner_cache(&provinces, &owners, &nations)
+            |provinces: Res<ProvinceEntities>,
+             owners: ProvinceOwners,
+             nations: Res<NationEntities>,
+             statuses: Query<&CountryStatus>| {
+                normalized_owner_cache(&provinces, &owners, &nations, &statuses)
             },
         );
         finalize_military_units_without_ui(&owners, world);
@@ -835,29 +847,19 @@ mod tests {
         let later = push_unit(&mut state, 0, 3, MilitaryUnitKind::Hussars, Some(2));
         let world = &mut state.start();
         let owners = world.access(
-            |provinces: Res<ProvinceEntities>, owners: ProvinceOwners, nations: Res<Nations>| {
-                normalized_owner_cache(&provinces, &owners, &nations)
+            |provinces: Res<ProvinceEntities>,
+             owners: ProvinceOwners,
+             nations: Res<NationEntities>,
+             statuses: Query<&CountryStatus>| {
+                normalized_owner_cache(&provinces, &owners, &nations, &statuses)
             },
         );
         assert!(
             {
                 let garrisons = world.access(Garrisons::new);
                 let stacks = world.access(
-                        |provinces: Res<ProvinceEntities>,
-                         province_ids: Query<&ProvinceId>,
-                         mut rng: ResMut<RngState>,
-                         nations: Res<Nations>,
-                         kinds: Query<&MilitaryUnitKind>,
-                         mut units: Query<(&Owner, &mut MilitaryOrder, &mut Strength)>| {
-                            form_stacks(
-                                &garrisons,
-                                &provinces,
-                                &province_ids,
-                                &mut rng,
-                                &nations,
-                                &kinds,
-                                &mut units,
-                            )
+                        |provinces: Res<ProvinceEntities>, province_ids: Query<&ProvinceId>, mut rng: ResMut<RngState>, nations: Res<NationEntities>, eligible: Query<&DiplomacyEligible>, kinds: Query<&MilitaryUnitKind>, mut units: Query<(&Owner, &mut MilitaryOrder, &mut Strength)>| {
+                            form_stacks(&garrisons, &provinces, &province_ids, &mut rng, &nations, &eligible, &kinds, &mut units)
                         },
                     );
                 let changed = entity(later, world);
@@ -895,8 +897,9 @@ mod tests {
             let owners = world.access(
                 |provinces: Res<ProvinceEntities>,
                  owners: ProvinceOwners,
-                 nations: Res<Nations>| {
-                    normalized_owner_cache(&provinces, &owners, &nations)
+                 nations: Res<NationEntities>,
+                 statuses: Query<&CountryStatus>| {
+                    normalized_owner_cache(&provinces, &owners, &nations, &statuses)
                 },
             );
             {
@@ -1082,12 +1085,14 @@ mod tests {
             .nations
             .major_mut(MajorNationId::new(0))
             .economy
-            .diplomacy_eligible = false;
+            .diplomacy_eligible
+            .0 = false;
         ai_only
             .nations
             .major_mut(MajorNationId::new(1))
             .economy
-            .diplomacy_eligible = false;
+            .diplomacy_eligible
+            .0 = false;
         let world = &mut ai_only.start();
         assert_ne!(advance_turn(OPTIONS, world), crate::TurnStop::LandBattle);
         assert!(pending_land_battle(world.resource()).is_none());
@@ -1163,16 +1168,32 @@ mod tests {
         seed_province(&mut state, 4, 0, &[3]);
         state
             .nations
-            .append_owned_region_during_construction(NationId::new(0), ProvinceId::new(1));
+            .common_mut(NationId::new(0))
+            .unwrap()
+            .owned_regions
+            .0
+            .push(ProvinceId::new(1));
         state
             .nations
-            .append_owned_region_during_construction(NationId::new(1), ProvinceId::new(2));
+            .common_mut(NationId::new(1))
+            .unwrap()
+            .owned_regions
+            .0
+            .push(ProvinceId::new(2));
         state
             .nations
-            .append_owned_region_during_construction(NationId::new(0), ProvinceId::new(3));
+            .common_mut(NationId::new(0))
+            .unwrap()
+            .owned_regions
+            .0
+            .push(ProvinceId::new(3));
         state
             .nations
-            .append_owned_region_during_construction(NationId::new(0), ProvinceId::new(4));
+            .common_mut(NationId::new(0))
+            .unwrap()
+            .owned_regions
+            .0
+            .push(ProvinceId::new(4));
         let attacker = push_unit(&mut state, 0, 1, MilitaryUnitKind::Hussars, Some(2));
         let _defender = push_unit(&mut state, 1, 2, MilitaryUnitKind::Militia, None);
         let mover = push_unit(&mut state, 0, 3, MilitaryUnitKind::Regulars, Some(4));
@@ -1259,16 +1280,32 @@ mod tests {
         seed_province(&mut state, 4, 0, &[3]);
         state
             .nations
-            .append_owned_region_during_construction(NationId::new(0), ProvinceId::new(1));
+            .common_mut(NationId::new(0))
+            .unwrap()
+            .owned_regions
+            .0
+            .push(ProvinceId::new(1));
         state
             .nations
-            .append_owned_region_during_construction(NationId::new(1), ProvinceId::new(2));
+            .common_mut(NationId::new(1))
+            .unwrap()
+            .owned_regions
+            .0
+            .push(ProvinceId::new(2));
         state
             .nations
-            .append_owned_region_during_construction(NationId::new(0), ProvinceId::new(3));
+            .common_mut(NationId::new(0))
+            .unwrap()
+            .owned_regions
+            .0
+            .push(ProvinceId::new(3));
         state
             .nations
-            .append_owned_region_during_construction(NationId::new(0), ProvinceId::new(4));
+            .common_mut(NationId::new(0))
+            .unwrap()
+            .owned_regions
+            .0
+            .push(ProvinceId::new(4));
         let attacker = push_unit(&mut state, 0, 1, MilitaryUnitKind::Regulars, Some(2));
         state.military_units[0].strength = 500;
         let _defender = push_unit(&mut state, 1, 2, MilitaryUnitKind::Militia, None);

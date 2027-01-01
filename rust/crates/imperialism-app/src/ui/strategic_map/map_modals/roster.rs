@@ -252,7 +252,8 @@ fn show_roster_ship(
     turn: Res<TurnState>,
     map_state: Res<MapMgr>,
     ocean: Res<Ocean>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    homes: Query<&HomeTile>,
     civilians: Query<&CivilianLocation>,
     zones: Query<&SeaZone, With<TaskForceId>>,
 ) {
@@ -263,7 +264,7 @@ fn show_roster_ship(
         }
     } else {
         map.show_centered(
-            next, &turn, &map_state, &ocean, &nations, &civilians, &zones,
+            next, &turn, &map_state, &ocean, &nations, &homes, &civilians, &zones,
         );
     }
 }

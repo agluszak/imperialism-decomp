@@ -4,6 +4,7 @@ use crate::ocean::ensure_port_zone_for_tile;
 use crate::recruitment::grant_minor_starting_units;
 use crate::scenario::apply_scenario_script;
 use crate::*;
+use bevy_ecs::prelude::{Query, Res, ResMut};
 use enum_map::EnumMap;
 
 pub(crate) mod city_placement;
@@ -213,12 +214,13 @@ pub fn create_scenario_game(
             nations
                 .common_mut(nation)
                 .expect("scenario nation is present")
-                .home_tile = Some(tile);
+                .home_tile
+                .0 = Some(tile);
         }
     }
     for nation in MajorNationId::all() {
-        if let Some(home) = nations.home_tile(nation.nation()) {
-            nations.bind_home_city_tile(nation, home);
+        if let Some(home) = nations.major(nation).common.home_tile.0 {
+            bind_home_city_tile(nation, home, &mut nations);
         }
     }
 
@@ -248,6 +250,7 @@ pub fn create_scenario_game(
         3 => 2,
         _ => 0,
     };
+    let mut world = state.start();
     // Nation reconstruction creates each fixed-map home port context before the scenario
     // script runs: primary slots 6..0, then secondary slots 7..22.
     for nation in MajorNationId::all()
@@ -255,21 +258,33 @@ pub fn create_scenario_game(
         .map(MajorNationId::nation)
         .chain(MinorNationId::all().map(MinorNationId::nation))
     {
-        if let Some(home) = state.nations.home_tile(nation) {
-            let province = state.map[home].province;
-            ensure_port_zone_for_tile(
-                home,
-                province.map_or("", |id| &state.provinces[id].name),
-                &mut state.map,
-                &mut state.ocean,
-                &mut state.rng,
-                &mut state.nations,
-            );
-        }
+        world.access(
+            |mut map: ResMut<MapMgr>,
+             provinces: Res<ProvinceEntities>,
+             names: Query<&ProvinceName>,
+             mut ocean: ResMut<Ocean>,
+             mut rng: ResMut<RngState>,
+             nations: Res<NationEntities>,
+             homes: Query<&HomeTile>,
+             mut autos: Query<&mut AutoGreatPowerState>| {
+                if let Some(home) = nations.get(nation, &homes).and_then(|home| home.0) {
+                    let province = map[home].province;
+                    ensure_port_zone_for_tile(
+                        home,
+                        province.map_or("", |id| &provinces.read(id, &names).0),
+                        &mut map,
+                        &mut ocean,
+                        &mut rng,
+                        &nations,
+                        &homes,
+                        &mut autos,
+                    );
+                }
+            },
+        );
     }
 
     // The scenario script assigns militia to the defenses queued at startup.
-    let mut world = state.start();
     queue_initial_map_missions(&mut world);
     apply_scenario_script(instructions, &mut world);
     GameSnapshot::take(&mut world)
@@ -281,7 +296,7 @@ fn start_game(
     map: MapMgr,
     provinces: ProvinceRecords,
     ocean: Ocean,
-    mut nations: Nations,
+    mut nations: NationRecords,
     technology: TechnologyState,
     mut rng: RngState,
     human_nation: MajorNationId,

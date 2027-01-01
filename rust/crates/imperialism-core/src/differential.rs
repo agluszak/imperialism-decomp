@@ -17,13 +17,13 @@ use crate::navy_orders::player::coastal_tile_score;
 use crate::navy_orders::zone_hop_distances_from;
 use crate::tactical_battle::{DeployedUnits, army_battle_differential_snapshot, start_army_battle};
 use crate::{
-    ArmyAction, ArmyActionRejection, CombatMovesContinuation, DiplomacyState, FightingShips,
-    FightingUnits, FleetMembers, FleetRoster, JoinsOrder, MajorNationId, MapMgr, MilitaryUnitId,
-    MissionObjective, MissionRoster, Nations, Ocean, OceanZoneId, ProvinceId, RngState, SeaZone,
-    ShipId, ShipType, TacticalHex, TaskForceId, TechnologyState, TradeMarketState, TurnState,
-};
-use crate::{
-    CityScore, Fortification, ProvinceEntities, ProvinceOwners, TurnContinuation, WorldAccess,
+    ArmyAction, ArmyActionRejection, AutoGreatPowerState, CityScore, CombatMovesContinuation,
+    CountryStatus, DiplomacyState, FightingShips, FightingUnits, FleetMembers, FleetRoster,
+    Fortification, Holdings, HomeTile, InteriorCivilianState, JoinsOrder, MajorNationId, MapMgr,
+    MilitaryUnitId, MissionObjective, MissionRoster, NationAccess, NationCapacities,
+    NationEntities, Ocean, OceanZoneId, Production, ProvinceEntities, ProvinceId, ProvinceOwners,
+    RngState, SeaZone, ShipId, ShipType, Stockpile, TacticalHex, TaskForceId, TechnologyState,
+    TradeMarketState, TransportNeeds, TurnContinuation, TurnState, Workforce, WorldAccess,
 };
 use bevy_ecs::prelude::{Query, Res, ResMut, World};
 use serde::{Deserialize, Serialize};
@@ -51,7 +51,11 @@ pub fn diplomacy_ally_scores(
              owners: ProvinceOwners,
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
-             nations: Res<Nations>,
+             nations: Res<NationEntities>,
+             holdings: Query<&Holdings>,
+             production: Query<&Production>,
+             stockpiles: Query<&Stockpile>,
+             workforces: Query<&Workforce>,
              units: FightingUnits,
              navy: FightingShips| {
                 army_ratio_with_secondary(
@@ -64,6 +68,10 @@ pub fn diplomacy_ally_scores(
                     &technology,
                     &diplomacy,
                     &nations,
+                    &holdings,
+                    &production,
+                    &stockpiles,
+                    &workforces,
                     &units,
                     &navy,
                 )
@@ -75,7 +83,11 @@ pub fn diplomacy_ally_scores(
              owners: ProvinceOwners,
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
-             nations: Res<Nations>,
+             nations: Res<NationEntities>,
+             holdings: Query<&Holdings>,
+             production: Query<&Production>,
+             stockpiles: Query<&Stockpile>,
+             workforces: Query<&Workforce>,
              units: FightingUnits,
              navy: FightingShips| {
                 navy_ratio_with_secondary(
@@ -88,6 +100,10 @@ pub fn diplomacy_ally_scores(
                     &technology,
                     &diplomacy,
                     &nations,
+                    &holdings,
+                    &production,
+                    &stockpiles,
+                    &workforces,
                     &units,
                     &navy,
                 )
@@ -99,7 +115,12 @@ pub fn diplomacy_ally_scores(
              owners: ProvinceOwners,
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
-             nations: Res<Nations>,
+             nations: Res<NationEntities>,
+             statuses: Query<&CountryStatus>,
+             holdings: Query<&Holdings>,
+             production: Query<&Production>,
+             stockpiles: Query<&Stockpile>,
+             workforces: Query<&Workforce>,
              units: FightingUnits,
              navy: FightingShips| {
                 peace_threat(
@@ -111,6 +132,11 @@ pub fn diplomacy_ally_scores(
                     &technology,
                     &diplomacy,
                     &nations,
+                    &statuses,
+                    &holdings,
+                    &production,
+                    &stockpiles,
+                    &workforces,
                     &units,
                     &navy,
                 )
@@ -172,7 +198,8 @@ pub fn combat_moves(
          provinces: Res<ProvinceEntities>,
          forts: Query<&Fortification>,
          mut rng: ResMut<RngState>,
-         nations: Res<Nations>,
+         nations: Res<NationEntities>,
+         homes: Query<&HomeTile>,
          units: DeployedUnits,
          mut continuation: ResMut<TurnContinuation>| {
             start_army_battle(
@@ -183,6 +210,7 @@ pub fn combat_moves(
                 &forts,
                 &mut rng,
                 &nations,
+                &homes,
                 &units,
                 &mut continuation,
             );
@@ -308,7 +336,13 @@ pub fn reassess_control_sea_missions(world: &mut World) {
          ocean: Res<Ocean>,
          technology: Res<TechnologyState>,
          diplomacy: Res<DiplomacyState>,
-         nations: Res<Nations>,
+         nations: Res<NationEntities>,
+         (statuses, homes, capacities, autos): (
+            Query<&CountryStatus>,
+            Query<&HomeTile>,
+            Query<&NationCapacities>,
+            Query<&AutoGreatPowerState>,
+        ),
          units: FightingUnits,
          navy: FightingShips,
          roster: Res<MissionRoster>,
@@ -324,6 +358,10 @@ pub fn reassess_control_sea_missions(world: &mut World) {
                 &technology,
                 &diplomacy,
                 &nations,
+                &statuses,
+                &homes,
+                &capacities,
+                &autos,
                 &units,
                 &navy,
                 &roster,
@@ -369,7 +407,11 @@ pub fn recompute_nation_order_priority_metrics(world: &mut World) -> NationOrder
          ocean: Res<Ocean>,
          technology: Res<TechnologyState>,
          diplomacy: Res<DiplomacyState>,
-         nations: Res<Nations>,
+         nations: Res<NationEntities>,
+         statuses: Query<&CountryStatus>,
+         holdings: Query<&Holdings>,
+         homes: Query<&HomeTile>,
+         autos: Query<&AutoGreatPowerState>,
          units: FightingUnits,
          navy: FightingShips,
          missions: Query<(&Owner, &MissionObjective)>| {
@@ -381,6 +423,10 @@ pub fn recompute_nation_order_priority_metrics(world: &mut World) -> NationOrder
                 &technology,
                 &diplomacy,
                 &nations,
+                &statuses,
+                &holdings,
+                &homes,
+                &autos,
                 &units,
                 &navy,
                 &missions,
@@ -394,20 +440,20 @@ pub fn plan_ai_military_development(
     nation: MajorNationId,
     average_allocation: i32,
 ) {
-    let previous = world.resource::<Nations>().majors[&nation]
-        .economy
-        .interior_civilian
+    let previous = world
+        .nation::<InteriorCivilianState>(nation)
         .average_development_order_allocation;
-    world.resource_mut::<Nations>().majors[&nation]
-        .economy
-        .interior_civilian
+    world
+        .nation_mut::<InteriorCivilianState>(nation)
         .average_development_order_allocation = average_allocation;
     world.access(
         |provinces: Res<ProvinceEntities>,
          ocean: Res<Ocean>,
          market: Res<TradeMarketState>,
          technology: Res<TechnologyState>,
-         mut nations: ResMut<Nations>,
+         nations: Res<NationEntities>,
+         needs: Query<&TransportNeeds>,
+         mut interior: Query<&mut InteriorCivilianState>,
          units: FightingUnits,
          navy: FightingShips,
          roster: Res<MissionRoster>,
@@ -418,7 +464,9 @@ pub fn plan_ai_military_development(
                 &ocean,
                 &market,
                 &technology,
-                &mut nations,
+                &nations,
+                &needs,
+                &mut interior,
                 &units,
                 &navy,
                 &roster,
@@ -426,8 +474,7 @@ pub fn plan_ai_military_development(
             )
         },
     );
-    world.resource_mut::<Nations>().majors[&nation]
-        .economy
-        .interior_civilian
+    world
+        .nation_mut::<InteriorCivilianState>(nation)
         .average_development_order_allocation = previous;
 }

@@ -11,8 +11,9 @@ pub(super) fn bind_civilian_ledger(
     turn: Res<TurnState>,
     map: Res<MapMgr>,
     provinces: Res<ProvinceEntities>,
-    names: Query<&ProvinceName>,
-    nations: Res<Nations>,
+    province_names: Query<&ProvinceName>,
+    nations: Res<NationEntities>,
+    names: Query<&CountryName>,
     civilians: StandingCivilians,
     work: Query<(&CivilianUnitKind, &CivilianWorkOrder, &Registered)>,
 ) {
@@ -28,11 +29,11 @@ pub(super) fn bind_civilian_ledger(
             continue;
         };
         let row = roster.spawn_row_container(&mut commands);
-        let mut location = city_name(tile, &map, &provinces, &names);
+        let mut location = city_name(tile, &map, &provinces, &province_names);
         if let Some(country) = map[tile]
             .owner_nation
             .and_then(TileOwnerTag::nation)
-            .and_then(|owner| nations.display_name(owner))
+            .and_then(|owner| nations.get(owner, &names).map(|name| name.0.as_str()))
         {
             location.push_str(", ");
             location.push_str(country);
@@ -273,12 +274,10 @@ mod tests {
             ),
         );
         let game = parts.with_loaded_stacks();
-        assert!(can_afford_developer_tile_purchase(
+        assert!(test_support::can_afford_developer_tile_purchase(
             tile,
-            &game.map,
-            &game.market,
-            &game.nations,
-            nation
+            nation,
+            &mut game.clone().start()
         ));
         ui::insert_game_session_world(app.world_mut(), game.clone());
         let id = test_support::civilian(id, app.world_mut());
@@ -307,7 +306,7 @@ mod tests {
         let mut parts = test_support::beginning_of_game_parts();
         let nation = parts.turn.active_nation;
         let major = MajorNationId::from_nation(nation).unwrap();
-        let treasury = parts.nations.major(major).common.treasury;
+        let treasury = parts.nations.major(major).common.treasury.0;
         let tile = ProvinceId::all()
             .find_map(|p| parts.map.provinces[p].city_tile)
             .unwrap();
@@ -351,7 +350,7 @@ mod tests {
             }
             world.flush();
             assert!(world.get_entity(root).is_ok());
-            let money = |world: &World| world.resource::<Nations>().major(major).common.treasury;
+            let money = |world: &World| world.nation::<Treasury>(major).0;
             assert_eq!(world.get::<CivilianWorkOrder>(id), Some(&order));
             assert_eq!(money(world), treasury);
             world.despawn(cover);
@@ -391,7 +390,13 @@ mod tests {
         parts.map[tile].edge_resources = [Some(ResourceKind::Coal), Some(ResourceKind::Iron)];
         parts.map[tile].development.extractive = DevelopmentLevel::ZERO;
         let city = &parts.provinces[province].name;
-        let host = parts.nations.display_name(nation).unwrap();
+        let host = parts
+            .nations
+            .common(nation)
+            .unwrap()
+            .display_name
+            .0
+            .as_str();
         let location = format!("{city}, {host}");
         parts.civilian_units.clear();
         let other = TileId::new(if tile.get() == 1 { 2 } else { 1 });

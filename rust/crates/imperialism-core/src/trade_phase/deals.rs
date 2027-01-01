@@ -5,16 +5,29 @@ use crate::market::all_trade_commodities;
 use crate::trade::{add_aid_allocation, purchase_item};
 use crate::trade_phase::ai_replies::ai_reply_to_trade_offer;
 use crate::*;
+use bevy_ecs::prelude::Query;
 
 pub(super) fn calculate_deal_order(
     phase: &mut TradePhase,
     market: &mut TradeMarketState,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
+    trade_policies: &Query<&TradePolicies>,
 ) {
     for row in 0..7 {
         let commodity = TradeCommodity::from_retail(row).expect("raw commodity");
-        pair_deals(phase, commodity, 0..7, 0..7, market, diplomacy, nations);
+        pair_deals(
+            phase,
+            commodity,
+            0..7,
+            0..7,
+            market,
+            diplomacy,
+            nations,
+            statuses,
+            trade_policies,
+        );
         pair_deals(
             phase,
             commodity,
@@ -23,11 +36,23 @@ pub(super) fn calculate_deal_order(
             market,
             diplomacy,
             nations,
+            statuses,
+            trade_policies,
         );
     }
     for row in 7..0x0d {
         let commodity = TradeCommodity::from_retail(row).expect("processed commodity");
-        pair_deals(phase, commodity, 0..7, 0..7, market, diplomacy, nations);
+        pair_deals(
+            phase,
+            commodity,
+            0..7,
+            0..7,
+            market,
+            diplomacy,
+            nations,
+            statuses,
+            trade_policies,
+        );
         if row == 7 {
             pair_deals(
                 phase,
@@ -37,6 +62,8 @@ pub(super) fn calculate_deal_order(
                 market,
                 diplomacy,
                 nations,
+                statuses,
+                trade_policies,
             );
         }
     }
@@ -50,6 +77,8 @@ pub(super) fn calculate_deal_order(
             market,
             diplomacy,
             nations,
+            statuses,
+            trade_policies,
         );
     }
 }
@@ -61,7 +90,9 @@ pub(super) fn pair_deals(
     buyers: std::ops::Range<u8>,
     market: &mut TradeMarketState,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
+    trade_policies: &Query<&TradePolicies>,
 ) {
     for seller_slot in sellers {
         let seller = NationId::new(seller_slot);
@@ -81,7 +112,7 @@ pub(super) fn pair_deals(
             if market.rows[commodity].current_offer_by_nation[buyer] >= 0 {
                 continue;
             }
-            if has_boycott(buyer, seller, nations)
+            if has_boycott(buyer, seller, nations, trade_policies)
                 || nations_at_war(buyer, seller, diplomacy, nations)
             {
                 continue;
@@ -91,7 +122,16 @@ pub(super) fn pair_deals(
                 seller,
                 offer_amount: cell,
                 standing: diplomacy.standings[buyer][seller],
-                price: deal_price(buyer, seller, commodity, market, diplomacy, nations),
+                price: deal_price(
+                    buyer,
+                    seller,
+                    commodity,
+                    market,
+                    diplomacy,
+                    nations,
+                    statuses,
+                    trade_policies,
+                ),
             };
             phase.insert_deal(commodity, deal);
         }
@@ -104,22 +144,24 @@ pub(super) fn deal_price(
     commodity: TradeCommodity,
     market: &TradeMarketState,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
+    trade_policies: &Query<&TradePolicies>,
 ) -> i32 {
     if nations_at_war(buyer, seller, diplomacy, nations) {
         return -1;
     }
     let price = market.rows[commodity].price;
     let base = market.rows[commodity].base_price;
-    if preferred_nation(status_of(seller, nations), seller) == buyer {
+    if preferred_nation(status_of(seller, nations, statuses), seller) == buyer {
         return price.min(base);
     }
-    if preferred_nation(status_of(buyer, nations), buyer) == seller {
+    if preferred_nation(status_of(buyer, nations, statuses), buyer) == seller {
         return price.max(base);
     }
 
     if let Some(target) = MajorNationId::from_nation(seller) {
-        let relation = nations.majors[&target].common.trade_policy_by_nation[buyer].retail();
+        let relation = nations.read(target, trade_policies).0[buyer].retail();
         if relation == 100 {
             return price;
         }
@@ -131,7 +173,7 @@ pub(super) fn deal_price(
     let Some(source) = MajorNationId::from_nation(buyer) else {
         return price;
     };
-    let relation = nations.majors[&source].common.trade_policy_by_nation[seller].retail();
+    let relation = nations.read(source, trade_policies).0[seller].retail();
     if relation == 100 {
         return price;
     }
@@ -153,14 +195,26 @@ pub(super) fn settle_or_block_trade_offer(
     market: &TradeMarketState,
     technology: &TechnologyState,
     diplomacy: &mut DiplomacyState,
-    nations: &mut Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
+    treasuries: &mut Query<&mut Treasury>,
+    eligible: &Query<&DiplomacyEligible>,
+    ministers: &Query<&Ministers>,
+    foreign_trade: &mut Query<&mut ForeignTradeState>,
+    capacities: &mut Query<&mut NationCapacities>,
+    ledgers: &mut Query<&mut TradeLedger>,
+    deal_books: &mut Query<&mut DealBook>,
+    aid: &mut Query<&mut AidAllocation>,
+    budgets: &mut Query<&mut BudgetPool>,
+    autos: &mut Query<&mut AutoGreatPowerState>,
+    minor_trade: &mut Query<&mut MinorTradeState>,
 ) -> Option<PendingTradeOffer> {
     if let Some(major) = MajorNationId::from_nation(buyer) {
-        if nations.majors[&major]
-            .economy
-            .is_still_buying(commodity.resource())
+        if nations
+            .read(major, ledgers)
+            .is_still_buying(commodity.resource(), nations.read(major, capacities))
         {
-            if is_human(major, nations) {
+            if is_human(major, nations, eligible) {
                 return Some(PendingTradeOffer {
                     buyer,
                     seller,
@@ -170,8 +224,28 @@ pub(super) fn settle_or_block_trade_offer(
                 });
             }
             ai_reply_to_trade_offer(
-                major, seller, amount, price, commodity, phase, rng, market, technology, diplomacy,
+                major,
+                seller,
+                amount,
+                price,
+                commodity,
+                phase,
+                rng,
+                market,
+                technology,
+                diplomacy,
                 nations,
+                statuses,
+                treasuries,
+                ministers,
+                foreign_trade,
+                capacities,
+                ledgers,
+                deal_books,
+                aid,
+                budgets,
+                autos,
+                minor_trade,
             );
         } else {
             add_to_deal_book(
@@ -183,31 +257,58 @@ pub(super) fn settle_or_block_trade_offer(
                 0,
                 rng,
                 nations,
+                deal_books,
             );
         }
         return None;
     }
 
     let minor = MinorNationId::new(buyer.get());
-    if minor_still_buying(minor, commodity.resource(), nations) {
+    if minor_still_buying(
+        minor,
+        commodity.resource(),
+        nations,
+        &minor_trade.as_readonly(),
+    ) {
         set_deal_results(
-            buyer, seller, amount, price, commodity, true, phase, rng, diplomacy, nations,
+            buyer,
+            seller,
+            amount,
+            price,
+            commodity,
+            true,
+            phase,
+            rng,
+            diplomacy,
+            nations,
+            statuses,
+            treasuries,
+            capacities,
+            ledgers,
+            deal_books,
+            aid,
+            budgets,
+            autos,
+            minor_trade,
         );
     }
     None
 }
 
-pub(super) fn amount_unsold(nation: NationId, resource: ResourceKind, nations: &Nations) -> i16 {
+pub(super) fn amount_unsold(
+    nation: NationId,
+    resource: ResourceKind,
+    nations: &NationEntities,
+    ledgers: &Query<&TradeLedger>,
+    minor_trade: &Query<&MinorTradeState>,
+) -> i16 {
     if let Some(major) = MajorNationId::from_nation(nation) {
-        nations.majors[&major].economy.amount_unsold(resource)
+        nations.read(major, ledgers).amount_unsold(resource)
     } else {
         let minor = MinorNationId::new(nation.get());
         nations
-            .minors
-            .get(&minor)
-            .map(|state| {
-                (state.trade.current_supply[resource] + state.trade.grant_deltas[resource]).max(0)
-            })
+            .get(minor, minor_trade)
+            .map(|state| (state.current_supply[resource] + state.grant_deltas[resource]).max(0))
             .unwrap_or(0)
     }
 }
@@ -215,22 +316,31 @@ pub(super) fn amount_unsold(nation: NationId, resource: ResourceKind, nations: &
 pub(super) fn minor_still_buying(
     minor: MinorNationId,
     resource: ResourceKind,
-    nations: &Nations,
+    nations: &NationEntities,
+    minor_trade: &Query<&MinorTradeState>,
 ) -> bool {
-    let Some(state) = nations.minors.get(&minor) else {
+    if !nations.contains(minor) {
         return false;
-    };
+    }
     let Some(commodity) = TradeCommodity::from_resource(resource) else {
         return true;
     };
     if !MANUFACTURED_COMMODITIES.contains(&commodity) {
         return true;
     }
-    if state.trade.primary_manufactured_request == Some(commodity) {
-        return state.trade.primary_request_fulfilled == 0;
+    if nations
+        .read(minor, minor_trade)
+        .primary_manufactured_request
+        == Some(commodity)
+    {
+        return nations.read(minor, minor_trade).primary_request_fulfilled == 0;
     }
-    if state.trade.secondary_manufactured_request == Some(commodity) {
-        return state.trade.secondary_request_fulfilled == 0;
+    if nations
+        .read(minor, minor_trade)
+        .secondary_manufactured_request
+        == Some(commodity)
+    {
+        return nations.read(minor, minor_trade).secondary_request_fulfilled == 0;
     }
     true
 }
@@ -246,11 +356,20 @@ pub(super) fn set_deal_results(
     phase: &mut TradePhase,
     rng: &mut RngState,
     diplomacy: &mut DiplomacyState,
-    nations: &mut Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
+    treasuries: &mut Query<&mut Treasury>,
+    capacities: &mut Query<&mut NationCapacities>,
+    ledgers: &mut Query<&mut TradeLedger>,
+    deal_books: &mut Query<&mut DealBook>,
+    aid: &mut Query<&mut AidAllocation>,
+    budgets: &mut Query<&mut BudgetPool>,
+    autos: &mut Query<&mut AutoGreatPowerState>,
+    minor_trade: &mut Query<&mut MinorTradeState>,
 ) {
     if shortfall && let Some(major) = MajorNationId::from_nation(buyer) {
-        nations.majors[&major]
-            .economy
+        nations
+            .write(major, ledgers)
             .clear_trade_offer(commodity.resource());
     }
     if amount > 0 {
@@ -262,6 +381,13 @@ pub(super) fn set_deal_results(
             phase,
             diplomacy,
             nations,
+            treasuries,
+            capacities,
+            ledgers,
+            aid,
+            budgets,
+            autos,
+            minor_trade,
         );
         purchase_for_nation(
             seller,
@@ -271,15 +397,22 @@ pub(super) fn set_deal_results(
             phase,
             diplomacy,
             nations,
+            treasuries,
+            capacities,
+            ledgers,
+            aid,
+            budgets,
+            autos,
+            minor_trade,
         );
         if let Some(seller_major) = MajorNationId::from_nation(seller)
             && MajorNationId::from_nation(buyer).is_none()
         {
-            nations.majors[&seller_major].economy.deliver_item(amount);
+            nations.write(seller_major, capacities).deliver_item(amount);
         }
         if diplomacy.mission_levels[buyer][seller] != DiplomaticMissionLevel::None {
             let standing = diplomacy.standings[buyer][seller];
-            set_relationship(buyer, seller, standing + 1, diplomacy, nations);
+            set_relationship(buyer, seller, standing + 1, diplomacy, nations, statuses);
         }
         if let Some(seller_major) = MajorNationId::from_nation(seller) {
             add_to_deal_book(
@@ -291,6 +424,7 @@ pub(super) fn set_deal_results(
                 i32::from(price),
                 rng,
                 nations,
+                deal_books,
             );
         }
         if let Some(buyer_major) = MajorNationId::from_nation(buyer) {
@@ -303,6 +437,7 @@ pub(super) fn set_deal_results(
                 i32::from(price),
                 rng,
                 nations,
+                deal_books,
             );
         }
     } else if let Some(buyer_major) = MajorNationId::from_nation(buyer) {
@@ -315,6 +450,7 @@ pub(super) fn set_deal_results(
             i32::from(price),
             rng,
             nations,
+            deal_books,
         );
     }
 }
@@ -326,21 +462,41 @@ pub(super) fn purchase_for_nation(
     price: i16,
     phase: &TradePhase,
     diplomacy: &DiplomacyState,
-    nations: &mut Nations,
+    nations: &NationEntities,
+    treasuries: &mut Query<&mut Treasury>,
+    capacities: &mut Query<&mut NationCapacities>,
+    ledgers: &mut Query<&mut TradeLedger>,
+    aid: &mut Query<&mut AidAllocation>,
+    budgets: &mut Query<&mut BudgetPool>,
+    autos: &mut Query<&mut AutoGreatPowerState>,
+    minor_trade: &mut Query<&mut MinorTradeState>,
 ) {
     if let Some(major) = MajorNationId::from_nation(nation) {
         if amount < 0
             && let Some(processed) = ProcessedTradeCommodity::from_resource(resource)
-            && let Some(auto) = nations.majors[&major].auto.as_mut()
+            && let Some(mut auto) = nations.get_mut(major, autos)
         {
             auto.trade.temporary_processed_stock[processed] += amount;
         }
-        purchase_item(major, resource, amount, price, nations);
+        purchase_item(
+            major, resource, amount, price, nations, treasuries, capacities, ledgers, budgets,
+        );
         return;
     }
 
     let minor = MinorNationId::new(nation.get());
-    purchase_minor_item(minor, resource, amount, price, phase, diplomacy, nations);
+    purchase_minor_item(
+        minor,
+        resource,
+        amount,
+        price,
+        phase,
+        diplomacy,
+        nations,
+        treasuries,
+        aid,
+        minor_trade,
+    );
 }
 
 pub(super) fn purchase_minor_item(
@@ -350,25 +506,38 @@ pub(super) fn purchase_minor_item(
     price: i16,
     phase: &TradePhase,
     diplomacy: &DiplomacyState,
-    nations: &mut Nations,
+    nations: &NationEntities,
+    treasuries: &mut Query<&mut Treasury>,
+    aid: &mut Query<&mut AidAllocation>,
+    minor_trade: &mut Query<&mut MinorTradeState>,
 ) {
-    let Some(state) = nations.minors.get_mut(&minor) else {
+    if !nations.contains(minor) {
         return;
-    };
+    }
     if amount >= 1
         && let Some(commodity) = TradeCommodity::from_resource(resource)
         && MANUFACTURED_COMMODITIES.contains(&commodity)
     {
-        if state.trade.primary_manufactured_request == Some(commodity) {
-            state.trade.primary_request_fulfilled = amount;
-        } else if state.trade.secondary_manufactured_request == Some(commodity) {
-            state.trade.secondary_request_fulfilled = amount;
+        if nations
+            .read(minor, minor_trade)
+            .primary_manufactured_request
+            == Some(commodity)
+        {
+            nations.write(minor, minor_trade).primary_request_fulfilled = amount;
+        } else if nations
+            .read(minor, minor_trade)
+            .secondary_manufactured_request
+            == Some(commodity)
+        {
+            nations
+                .write(minor, minor_trade)
+                .secondary_request_fulfilled = amount;
         }
         return;
     }
 
     if resource == ResourceKind::Food {
-        state.trade.grant_deltas[ResourceKind::Food] += amount;
+        nations.write(minor, minor_trade).grant_deltas[ResourceKind::Food] += amount;
         return;
     }
     if !RAW_COMMODITIES
@@ -378,8 +547,8 @@ pub(super) fn purchase_minor_item(
         return;
     }
 
-    state.trade.grant_deltas[resource] += amount;
-    let need_current = state.trade.current_supply[resource];
+    nations.write(minor, minor_trade).grant_deltas[resource] += amount;
+    let need_current = nations.read(minor, minor_trade).current_supply[resource];
     for major in MajorNationId::all() {
         let link = phase.company_yield[minor][resource][major];
         if link == 0 {
@@ -403,7 +572,15 @@ pub(super) fn purchase_minor_item(
         if integer_grant > grant_amount {
             grant_amount = integer_grant;
         }
-        add_aid_allocation(major, minor, resource, grant_amount, nations);
+        add_aid_allocation(
+            major,
+            minor,
+            resource,
+            grant_amount,
+            nations,
+            treasuries,
+            aid,
+        );
     }
 }
 
@@ -415,7 +592,8 @@ pub(super) fn add_to_deal_book(
     commodity: TradeCommodity,
     price: i32,
     rng: &mut RngState,
-    nations: &mut Nations,
+    nations: &NationEntities,
+    deal_books: &mut Query<&mut DealBook>,
 ) {
     let entry = TradeDealBookEntry {
         kind,
@@ -425,16 +603,35 @@ pub(super) fn add_to_deal_book(
     };
 
     insert_sorted(
-        &mut nations.majors[&owner].economy.deal_book[commodity],
+        &mut nations.write(owner, deal_books).0[commodity],
         entry,
         |a, b| compare_by_nation(a, b, rng),
     );
 }
 
-pub(super) fn end_trade_offers(market: &mut TradeMarketState, nations: &mut Nations) {
+pub(super) fn end_trade_offers(
+    market: &mut TradeMarketState,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
+    eligible: &Query<&DiplomacyEligible>,
+    foreign_trade: &mut Query<&mut ForeignTradeState>,
+    capacities: &Query<&NationCapacities>,
+    ledgers: &mut Query<&mut TradeLedger>,
+    autos: &mut Query<&mut AutoGreatPowerState>,
+    stockpiles: &mut Query<&mut Stockpile>,
+) {
     for nation in MajorNationId::all() {
-        if nation_is_eligible_for_optional_phase(nation.nation(), nations) {
-            clear_trade_offers(nation, nations);
+        if nation_is_eligible_for_optional_phase(nation.nation(), nations, statuses) {
+            clear_trade_offers(
+                nation,
+                nations,
+                eligible,
+                foreign_trade,
+                capacities,
+                ledgers,
+                autos,
+                stockpiles,
+            );
         }
     }
     for commodity in all_trade_commodities() {
@@ -448,10 +645,19 @@ pub(super) fn end_trade_offers(market: &mut TradeMarketState, nations: &mut Nati
     }
 }
 
-pub(super) fn clear_trade_offers(nation: MajorNationId, nations: &mut Nations) {
-    if !is_human(nation, nations) {
-        end_ai_trade_phase(nation, nations);
-        if let Some(auto) = nations.majors[&nation].auto.as_mut() {
+pub(super) fn clear_trade_offers(
+    nation: MajorNationId,
+    nations: &NationEntities,
+    eligible: &Query<&DiplomacyEligible>,
+    foreign_trade: &mut Query<&mut ForeignTradeState>,
+    capacities: &Query<&NationCapacities>,
+    ledgers: &mut Query<&mut TradeLedger>,
+    autos: &mut Query<&mut AutoGreatPowerState>,
+    stockpiles: &mut Query<&mut Stockpile>,
+) {
+    if !is_human(nation, nations, eligible) {
+        end_ai_trade_phase(nation, nations, foreign_trade, capacities);
+        if let Some(auto) = nations.get_mut(nation, autos) {
             let pending = auto.trade.temporary_processed_stock;
             for processed in [
                 ProcessedTradeCommodity::Food,
@@ -464,36 +670,41 @@ pub(super) fn clear_trade_offers(nation: MajorNationId, nations: &mut Nations) {
                 let amount = pending[processed];
                 if amount > 0 {
                     let resource = processed.resource();
-                    let current = city_stock(nation, resource, nations);
+                    let current = city_stock(nation, resource, nations, &stockpiles.as_readonly());
                     let next = if current >= amount {
                         current - amount
                     } else {
                         0
                     };
                     nations
-                        .city_mut(nation)
-                        .adjust_stock(resource, next - current);
+                        .city_mut(nation, stockpiles)
+                        .wrapping_add(resource, next - current);
                 }
             }
-            if let Some(auto) = nations.majors[&nation].auto.as_mut() {
+            if let Some(mut auto) = nations.get_mut(nation, autos) {
                 auto.trade.temporary_processed_stock = ProcessedTradeCommodityTable::default();
             }
         }
     }
-    nations.majors[&nation].economy.item_potentials = ResourceTable::default();
+    nations.write(nation, ledgers).item_potentials = ResourceTable::default();
 }
 
-pub(super) fn end_ai_trade_phase(nation: MajorNationId, nations: &mut Nations) {
+pub(super) fn end_ai_trade_phase(
+    nation: MajorNationId,
+    nations: &NationEntities,
+    foreign_trade: &mut Query<&mut ForeignTradeState>,
+    capacities: &Query<&NationCapacities>,
+) {
     {
-        let trade = foreign_trade_mut(nation, nations);
+        let mut trade = nations.write(nation, foreign_trade);
         if let Some(bid) = trade.interior_bid.as_mut() {
             bid.amount = 0;
         }
         trade.capability_flag_14 = 0;
         trade.interior_bid = None;
     }
-    if available_merchant(nation, nations) == 0 {
-        foreign_trade_mut(nation, nations).phase_counter += 1;
+    if available_merchant(nation, nations, capacities) == 0 {
+        nations.write(nation, foreign_trade).phase_counter += 1;
     }
-    foreign_trade_mut(nation, nations).purchase_priority = TradeCommodityTable::default();
+    nations.write(nation, foreign_trade).purchase_priority = TradeCommodityTable::default();
 }

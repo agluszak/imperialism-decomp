@@ -63,20 +63,24 @@ pub(crate) fn navy_arms(nation: NationId, navy: &FightingShips) -> i32 {
 /// `TGreatPower::GetMilitaryPower`.
 pub(crate) fn military_power(
     nation: MajorNationId,
-    nations: &Nations,
+    nations: &NationEntities,
+    production: &Query<&Production>,
+    stockpiles: &Query<&Stockpile>,
+    workforces: &Query<&Workforce>,
     units: &FightingUnits,
 ) -> f32 {
     let army = army_unit_power(nation.nation(), units) as f32;
-    let city = &nations.majors[&nation].city;
+
     let reinforcement = {
-        let labor = i32::from(city.population.baseline_labor.low);
-        let budget = i32::from(city.population.strength).min(labor);
-        let arms = i32::from(city.stockpile[ResourceKind::Arms]);
+        let labor = i32::from(nations.city(nation, workforces).baseline_labor.low);
+        let budget = i32::from(nations.city(nation, workforces).strength).min(labor);
+        let arms = i32::from(nations.city(nation, stockpiles)[ResourceKind::Arms]);
         budget
             .min(arms)
             .min((army_unit_power(nation.nation(), units) / 2).max(0)) as f32
     };
-    let metalworks = i32::from(city.production_orders[CityFacilitySlot::Metalworks]);
+    let metalworks =
+        i32::from(nations.city(nation, production).production_orders[CityFacilitySlot::Metalworks]);
     let production = metalworks.min((army * 0.25) as i32);
     army + reinforcement + production as f32
 }
@@ -85,14 +89,14 @@ pub(crate) fn military_power(
 pub(crate) fn naval_force(
     nation: MajorNationId,
     technology: &TechnologyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    production: &Query<&Production>,
     units: &FightingUnits,
     navy_state: &FightingShips,
 ) -> f32 {
-    let city = &nations.majors[&nation].city;
     let ship_production = technology.naval_production_capacity(
-        i32::from(city.production_orders[CityFacilitySlot::LumberMill]),
-        i32::from(city.production_orders[CityFacilitySlot::SteelMill]),
+        i32::from(nations.city(nation, production).production_orders[CityFacilitySlot::LumberMill]),
+        i32::from(nations.city(nation, production).production_orders[CityFacilitySlot::SteelMill]),
     );
     let navy = navy_arms(nation.nation(), navy_state) as f32;
     let production = ship_production.min(navy as i32) as f32;
@@ -112,20 +116,17 @@ pub(crate) fn military_power_score(
 /// Charges one major nation for its current army and navy.
 pub fn pay_for_military(
     nation: MajorNationId,
-    nations: &mut Nations,
+    nations: &NationEntities,
+    treasuries: &mut Query<&mut Treasury>,
+    military_budgets: &mut Query<&mut MilitaryBudget>,
     units: &FightingUnits,
     navy: &FightingShips,
 ) {
     let arms = military_power_score(nation, units, navy) - 4;
     let charge = arms * MILITARY_MAINTENANCE_MULTIPLIER;
 
-    let MajorNation {
-        common,
-        economy: major,
-        ..
-    } = &mut nations.majors[&nation];
-    major.military_expenses = charge;
-    common.treasury -= charge;
+    nations.write(nation, military_budgets).military_expenses = charge;
+    nations.write(nation, treasuries).0 -= charge;
 }
 
 /// Inserts a ship. Retail newest-first traversal is explicit at its callers.
@@ -193,13 +194,14 @@ pub(crate) fn is_capitol_threatened(
     ocean: &Ocean,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    homes: &Query<&HomeTile>,
     units: &FightingUnits,
     navy: &FightingShips,
     landings: &Landings,
 ) -> bool {
     land_capitol_threatened(
-        nation, map, provinces, owners, forts, diplomacy, nations, units, landings,
+        nation, map, provinces, owners, forts, diplomacy, nations, homes, units, landings,
     ) || navy_capitol_threatened(nation, map, ocean, technology, diplomacy, navy)
 }
 
@@ -210,11 +212,12 @@ pub(crate) fn land_capitol_threatened(
     owners: &ProvinceOwners,
     forts: &Query<&Fortification>,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    homes: &Query<&HomeTile>,
     units: &FightingUnits,
     landings: &Landings,
 ) -> bool {
-    let Some(capitol) = capitol_province(nation.nation(), map, nations) else {
+    let Some(capitol) = capitol_province(nation.nation(), map, nations, homes) else {
         return false;
     };
     stationed_unit_scores(provinces[capitol], units).similarity(TACTICAL_COMPOSITION.baseline)
@@ -251,8 +254,13 @@ pub(crate) fn navy_capitol_threatened(
 }
 
 /// `TCountry::GetCapitolProvince`: the province/city record of the nation's home tile.
-pub fn capitol_province(nation: NationId, map: &MapMgr, nations: &Nations) -> Option<ProvinceId> {
-    let home = nations.home_tile(nation)?;
+pub fn capitol_province(
+    nation: NationId,
+    map: &MapMgr,
+    nations: &NationEntities,
+    homes: &Query<&HomeTile>,
+) -> Option<ProvinceId> {
+    let home = nations.get(nation, homes).and_then(|home| home.0)?;
     map[home].province
 }
 
@@ -263,7 +271,8 @@ pub(crate) fn province_mission_importance(
     provinces: &ProvinceEntities,
     owners: &ProvinceOwners,
     scores: &Query<&CityScore>,
-    nations: &Nations,
+    nations: &NationEntities,
+    statuses: &Query<&CountryStatus>,
 ) -> f32 {
     let record = &map.provinces[province];
     let city_score = provinces.read(province, scores).0;
@@ -273,7 +282,8 @@ pub(crate) fn province_mission_importance(
         let matches = adjacent
             .iter()
             .filter(|&&neighbor| {
-                normalized_province_owner(neighbor, provinces, owners, nations) == Some(nation)
+                normalized_province_owner(neighbor, provinces, owners, nations, statuses)
+                    == Some(nation)
             })
             .count();
         score = (f64::from(city_score) * (matches as f64 / adjacent.len() as f64 + 1.0)) as f32;

@@ -90,7 +90,9 @@ fn build(engineer: CivilianUnitId, choice: EngineerConstructionChoice, world: &m
                  provinces: Res<ProvinceEntities>,
                  forts: Query<&Fortification>,
                  technology: Res<TechnologyState>,
-                 mut nations: ResMut<Nations>,
+                 nations: Res<NationEntities>,
+                 mut treasuries: Query<&mut Treasury>,
+                 credits: Query<&Credit>,
                  civilians: StandingCivilians,
                  mut work: CivilianWork| {
                     queue_engineer_construction(
@@ -100,7 +102,9 @@ fn build(engineer: CivilianUnitId, choice: EngineerConstructionChoice, world: &m
                         &provinces,
                         &forts,
                         &technology,
-                        &mut nations,
+                        &nations,
+                        &mut treasuries,
+                        &credits,
                         &civilians,
                         &mut work,
                     )
@@ -155,7 +159,9 @@ native!(issued_rail_section, |world, case: IssuedRailSectionCase| {
         world.access(
             |mut map: ResMut<MapMgr>,
              technology: Res<TechnologyState>,
-             mut nations: ResMut<Nations>,
+             nations: Res<NationEntities>,
+             mut treasuries: Query<&mut Treasury>,
+             credits: Query<&Credit>,
              mut civilians: CivilianPlaces,
              mut work: CivilianWork| {
                 order_rail_construction(
@@ -163,7 +169,9 @@ native!(issued_rail_section, |world, case: IssuedRailSectionCase| {
                     case.destination,
                     &mut map,
                     &technology,
-                    &mut nations,
+                    &nations,
+                    &mut treasuries,
+                    &credits,
                     &mut civilians,
                     &mut work,
                 )

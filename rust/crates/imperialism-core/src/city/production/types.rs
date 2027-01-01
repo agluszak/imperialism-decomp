@@ -1,6 +1,7 @@
 //! City production-order state types.
 
 use crate::*;
+use bevy_ecs::prelude::Component;
 use enum_map::{Enum, EnumMap};
 use serde::{Deserialize, Serialize};
 
@@ -265,7 +266,7 @@ pub fn ship_capabilities(ship_type: ShipType) -> ShipCapabilities {
 /// The one authoritative mutable order set for a city. Collection keys are
 /// semantic retail identities; the private 61-pointer constructor layout is
 /// decoded only at the format and C++ capture boundaries.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Component, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct CityOrders {
     pub items: ItemOrderTable<RequestedCityOrderState>,
     pub civilian_recruitment: CivilianUnitTable<ProductionProgress>,

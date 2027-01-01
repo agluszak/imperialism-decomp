@@ -3,13 +3,14 @@ use bevy::ecs::system::RunSystemOnce;
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Activate;
 use imperialism_core::{
-    CivilianUnitKind, GameSnapshot, MajorNationId, ManagementScreen, MinorNationId, Nations,
+    CivilianUnitKind, GameSnapshot, MajorNationId, ManagementScreen, MinorNationId, NationEntities,
     PhaseCode, ResourceKind, ShipType, TileId, TurnContinuation, TurnStartEvent, TurnState,
     advance_civilian_work, pending_land_sales,
 };
 use indexmap::IndexMap;
 
 use super::*;
+use imperialism_core::{CountryName, NationAccess, NationRecords, WorldAccess};
 
 fn entry(unit: ProducedUnit, count: i16) -> TurnSummary {
     TurnSummary {
@@ -218,7 +219,7 @@ fn land_sales_cross_the_newspaper_boundary_once_and_center_each_tile() -> anyhow
         .find(|&id| id != player)
         .unwrap()
         .nation();
-    let buyer_name = parts.nations.display_name(buyer).unwrap().to_owned();
+    let buyer_name = parts.nations.common(buyer).unwrap().display_name.0.clone();
     let sales = [3487, 991].map(|tile| LandSale {
         tile: TileId::new(tile),
         nation: buyer,
@@ -241,7 +242,14 @@ fn land_sales_cross_the_newspaper_boundary_once_and_center_each_tile() -> anyhow
         );
         let session = GameSnapshot::capture(app.world());
         assert_eq!(
-            pending_land_sales(&session.turn, &session.nations, &session.pending).count(),
+            app.world_mut().access(
+                |turn: Res<TurnState>,
+                 pending: Res<PendingWorkState>,
+                 nations: Res<NationEntities>,
+                 statuses: Query<&CountryStatus>| {
+                    pending_land_sales(&turn, &nations, &statuses, &pending).count()
+                }
+            ),
             0
         );
         let map = app.world().resource::<StrategicView>();
@@ -266,9 +274,11 @@ fn outpaced_transport(economic_turn: i32) -> (GameSnapshot, String) {
         .unwrap();
     let name = parts
         .nations
-        .display_name(rival.nation())
+        .common(rival.nation())
         .unwrap()
-        .to_owned();
+        .display_name
+        .0
+        .clone();
     let majors: IndexMap<_, _> = MajorNationId::all()
         .map(|id| {
             let mut power = parts.nations.major(id).clone();
@@ -279,7 +289,7 @@ fn outpaced_transport(economic_turn: i32) -> (GameSnapshot, String) {
     let minors: IndexMap<_, _> = MinorNationId::all()
         .filter_map(|id| parts.nations.minor(id).cloned().map(|power| (id, power)))
         .collect();
-    parts.nations = Nations::new(majors, minors);
+    parts.nations = NationRecords::new(majors, minors);
     (parts.with_loaded_stacks(), name)
 }
 
@@ -526,9 +536,9 @@ fn concurrent_map_notices_stay_in_order_without_replacing_each_other() -> anyhow
     let body = body_text(&mut app);
     let buyer = app
         .world()
-        .resource::<Nations>()
-        .display_name(MajorNationId::new(0).nation())
-        .unwrap();
+        .nation::<CountryName>(MajorNationId::new(0))
+        .0
+        .as_str();
     assert!(body.contains(buyer));
     for offset in [0x33, 0x35] {
         dismiss(&mut app);

@@ -11,7 +11,7 @@ use super::linger::{bind_linger_dialog, open_linger_dialog};
 use super::retail::palette::view_mgr_color;
 use super::retail::resources::MilitaryUnitKindRetailResources;
 use super::retail::{RetailTextAssets, absolute_node};
-use super::session::{TurnNavigation, game_or_view_changed};
+use super::session::TurnNavigation;
 #[cfg(test)]
 use super::tactical_viewport::BATTLEFIELD_WIDTH_PX;
 use super::tactical_viewport::{
@@ -193,10 +193,9 @@ impl Plugin for LandBattlePlugin {
                 (project_land_battle, project_land_battle_toolbar)
                     .chain()
                     .run_if(
-                        game_or_view_changed::<
-                            (TurnState, TurnContinuation),
-                            Added<LandBattleVisuals>,
-                        >,
+                        resource_exists_and_changed::<TurnState>
+                            .or_eager(resource_exists_and_changed::<TurnContinuation>)
+                            .or_eager(any_match_filter::<Added<LandBattleVisuals>>),
                     ),
                 project_land_battle_portraits,
                 animate_land_battle_selection,
@@ -397,8 +396,9 @@ fn bind_land_battle_result(
     mut assets: RetailUiAssets,
     turn: Res<TurnState>,
     provinces: Res<ProvinceEntities>,
-    names: Query<&ProvinceName>,
-    nations: Res<Nations>,
+    province_names: Query<&ProvinceName>,
+    nations: Res<NationEntities>,
+    names: Query<&CountryName>,
 ) {
     let scene = scenes.of(root);
 
@@ -429,11 +429,16 @@ fn bind_land_battle_result(
         (false, true) => 6,
         (false, false) => 4,
     };
-    let name = |nation| nations.display_name(nation).unwrap_or_default();
+    let name = |nation| {
+        nations
+            .get(nation, &names)
+            .map(|name| name.0.as_str())
+            .unwrap_or_default()
+    };
     let location = assets.fill_brackets(
         &assets.get_string(0x273d, 7),
         &[
-            &provinces.read(summary.province, &names).0,
+            &provinces.read(summary.province, &province_names).0,
             name(summary.defender),
         ],
     );

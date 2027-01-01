@@ -1,6 +1,6 @@
 use crate::map_geometry::civilian_sea_scan_neighbor;
 use crate::*;
-use bevy_ecs::prelude::Resource;
+use bevy_ecs::prelude::{Query, Resource};
 use serde::{Deserialize, Serialize};
 
 const ACTION_STATE_ANCHOR: i16 = 3;
@@ -266,7 +266,9 @@ pub(crate) fn ensure_port_zone_for_tile(
     map: &mut MapMgr,
     ocean: &mut Ocean,
     rng: &mut RngState,
-    nations: &mut Nations,
+    nations: &NationEntities,
+    homes: &Query<&HomeTile>,
+    autos: &mut Query<&mut AutoGreatPowerState>,
 ) {
     if !map[tile].flags.has_base_transport() || ocean.port_zone_for_tile(tile).is_some() {
         return;
@@ -275,7 +277,7 @@ pub(crate) fn ensure_port_zone_for_tile(
         return;
     };
     if let Some(nation) = seed_owner.nation() {
-        let home = nations.home_tile(nation);
+        let home = nations.get(nation, homes).and_then(|home| home.0);
         if let Some(representative) = map.representative_tile_index_for_nation(nation, home, false)
         {
             map[representative].action = PORT_ZONE_MARKER;
@@ -288,10 +290,8 @@ pub(crate) fn ensure_port_zone_for_tile(
         return;
     };
     let ordinal = ocean.add_port(map, tile, province_name, sea, &mut rng.zone_status);
-    for nation in nations.majors.values_mut() {
-        if let Some(auto) = nation.auto.as_mut()
-            && auto.zone_targets.len() == usize::from(ordinal.get())
-        {
+    for mut auto in autos.iter_mut() {
+        if auto.zone_targets.len() == usize::from(ordinal.get()) {
             auto.zone_targets.push(AiTargetState::Unmarked);
         }
     }

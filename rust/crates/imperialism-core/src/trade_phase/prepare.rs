@@ -5,6 +5,7 @@ use crate::trade::{
 };
 use crate::trade_phase::ai_bids::{do_usual_subsidy_rule, set_ai_trade_bids};
 use crate::*;
+use bevy_ecs::prelude::{Query, Res, ResMut, World};
 
 // The capital-selection pass dispatches by the presence of a minister. During
 // normal trade the Board of Trade uses diplomacy eligibility instead.
@@ -14,72 +15,184 @@ enum TradeControl {
     Minister,
 }
 
-pub(super) fn prepare_nations_for_trade(
-    phase: &mut TradePhase,
-    turn: &TurnState,
-    map: &MapMgr,
-    rng: &mut RngState,
-    market: &TradeMarketState,
-    technology: &TechnologyState,
-    diplomacy: &DiplomacyState,
-    nations: &mut Nations,
-) {
-    for nation in MajorNationId::all() {
-        if !nation_is_eligible_for_optional_phase(nation.nation(), nations) {
-            continue;
-        }
-        if is_human(nation, nations) {
-            reset_player_trade_phase(nation, nations);
-        } else {
-            reset_trade_ledger(nation, TradeControl::Minister, nations);
-        }
-    }
-
-    prepare_minor_supply(phase, map, diplomacy, nations);
-
-    for nation in MajorNationId::all() {
-        if !nation_is_eligible_for_optional_phase(nation.nation(), nations) {
-            continue;
-        }
-        if is_human(nation, nations) {
-            if turn.phase == PhaseCode::CAPITAL_SELECTION {
-                prepare_trade_bids(
-                    nation,
-                    TradeControl::Player,
-                    turn,
-                    rng,
-                    market,
-                    technology,
-                    diplomacy,
-                    nations,
-                );
+pub(super) fn prepare_nations_for_trade(phase: &mut TradePhase, world: &mut World) {
+    world.access(
+        |nations: Res<NationEntities>,
+         statuses: Query<&CountryStatus>,
+         eligible: Query<&DiplomacyEligible>,
+         mut capacities: Query<&mut NationCapacities>,
+         mut ledgers: Query<&mut TradeLedger>,
+         mut aid: Query<&mut AidAllocation>,
+         mut budgets: Query<&mut BudgetPool>,
+         stockpiles: Query<&Stockpile>,
+         output_counts: Query<&OutputCounts>| {
+            for nation in MajorNationId::all() {
+                if !nation_is_eligible_for_optional_phase(nation.nation(), &nations, &statuses) {
+                    continue;
+                }
+                if is_human(nation, &nations, &eligible) {
+                    reset_player_trade_phase(
+                        nation,
+                        &nations,
+                        &eligible,
+                        &mut capacities,
+                        &mut ledgers,
+                        &mut aid,
+                        &mut budgets,
+                        &stockpiles,
+                        &output_counts,
+                    );
+                } else {
+                    reset_trade_ledger(
+                        nation,
+                        TradeControl::Minister,
+                        &nations,
+                        &mut capacities,
+                        &mut ledgers,
+                        &mut aid,
+                        &mut budgets,
+                        &stockpiles,
+                        &output_counts,
+                    );
+                }
             }
-        } else {
-            prepare_trade_bids(
-                nation,
-                TradeControl::Minister,
-                turn,
-                rng,
-                market,
-                technology,
-                diplomacy,
-                nations,
+        },
+    );
+
+    world.access(
+        |map: Res<MapMgr>,
+         diplomacy: Res<DiplomacyState>,
+         nations: Res<NationEntities>,
+         mut treasuries: Query<&mut Treasury>,
+         mut aid: Query<&mut AidAllocation>,
+         mut minor_trade: Query<&mut MinorTradeState>| {
+            prepare_minor_supply(
+                phase,
+                &map,
+                &diplomacy,
+                &nations,
+                &mut treasuries,
+                &mut aid,
+                &mut minor_trade,
             );
-        }
-    }
+        },
+    );
+
+    world.access(
+        |turn: Res<TurnState>,
+         mut rng: ResMut<RngState>,
+         market: Res<TradeMarketState>,
+         technology: Res<TechnologyState>,
+         diplomacy: Res<DiplomacyState>,
+         nations: Res<NationEntities>,
+         statuses: Query<&CountryStatus>,
+         treasuries: Query<&Treasury>,
+         eligible: Query<&DiplomacyEligible>,
+         ministers: Query<&Ministers>,
+         mut foreign_trade: Query<&mut ForeignTradeState>,
+         capacities: Query<&NationCapacities>,
+         mut ledgers: Query<&mut TradeLedger>,
+         mut pending_ships: Query<&mut PendingShip>,
+         stockpiles: Query<&Stockpile>| {
+            for nation in MajorNationId::all() {
+                if !nation_is_eligible_for_optional_phase(nation.nation(), &nations, &statuses) {
+                    continue;
+                }
+                if is_human(nation, &nations, &eligible) {
+                    if turn.phase == PhaseCode::CAPITAL_SELECTION {
+                        prepare_trade_bids(
+                            nation,
+                            TradeControl::Player,
+                            &turn,
+                            &mut rng,
+                            &market,
+                            &technology,
+                            &diplomacy,
+                            &nations,
+                            &treasuries,
+                            &ministers,
+                            &mut foreign_trade,
+                            &capacities,
+                            &mut ledgers,
+                            &mut pending_ships,
+                            &stockpiles,
+                        );
+                    }
+                } else {
+                    prepare_trade_bids(
+                        nation,
+                        TradeControl::Minister,
+                        &turn,
+                        &mut rng,
+                        &market,
+                        &technology,
+                        &diplomacy,
+                        &nations,
+                        &treasuries,
+                        &ministers,
+                        &mut foreign_trade,
+                        &capacities,
+                        &mut ledgers,
+                        &mut pending_ships,
+                        &stockpiles,
+                    );
+                }
+            }
+        },
+    );
 }
 
 /// Restore the player’s remembered orders before matching trade deals.
-pub fn reset_player_trade_phase(nation: MajorNationId, nations: &mut Nations) {
+pub fn reset_player_trade_phase(
+    nation: MajorNationId,
+    nations: &NationEntities,
+    eligible: &Query<&DiplomacyEligible>,
+    capacities: &mut Query<&mut NationCapacities>,
+    ledgers: &mut Query<&mut TradeLedger>,
+    aid: &mut Query<&mut AidAllocation>,
+    budgets: &mut Query<&mut BudgetPool>,
+    stockpiles: &Query<&Stockpile>,
+    output_counts: &Query<&OutputCounts>,
+) {
     assert!(
-        is_human(nation, nations),
+        is_human(nation, nations, eligible),
         "player trade phase requires a diplomacy-eligible major nation"
     );
-    reset_trade_ledger(nation, TradeControl::Player, nations);
+    reset_trade_ledger(
+        nation,
+        TradeControl::Player,
+        nations,
+        capacities,
+        ledgers,
+        aid,
+        budgets,
+        stockpiles,
+        output_counts,
+    );
 }
 
-pub(crate) fn reset_capital_trade_ledger(nation: MajorNationId, nations: &mut Nations) {
-    reset_trade_ledger(nation, capital_trade_control(nation, nations), nations);
+pub(crate) fn reset_capital_trade_ledger(
+    nation: MajorNationId,
+    nations: &NationEntities,
+    capacities: &mut Query<&mut NationCapacities>,
+    ledgers: &mut Query<&mut TradeLedger>,
+    aid: &mut Query<&mut AidAllocation>,
+    budgets: &mut Query<&mut BudgetPool>,
+    autos: &Query<&AutoGreatPowerState>,
+    stockpiles: &Query<&Stockpile>,
+    output_counts: &Query<&OutputCounts>,
+) {
+    reset_trade_ledger(
+        nation,
+        capital_trade_control(nation, nations, autos),
+        nations,
+        capacities,
+        ledgers,
+        aid,
+        budgets,
+        stockpiles,
+        output_counts,
+    );
 }
 
 pub fn prepare_capital_trade_bids(
@@ -89,22 +202,41 @@ pub fn prepare_capital_trade_bids(
     market: &TradeMarketState,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
-    nations: &mut Nations,
+    nations: &NationEntities,
+    treasuries: &Query<&Treasury>,
+    ministers: &Query<&Ministers>,
+    foreign_trade: &mut Query<&mut ForeignTradeState>,
+    capacities: &Query<&NationCapacities>,
+    ledgers: &mut Query<&mut TradeLedger>,
+    pending_ships: &mut Query<&mut PendingShip>,
+    autos: &Query<&AutoGreatPowerState>,
+    stockpiles: &Query<&Stockpile>,
 ) {
     prepare_trade_bids(
         nation,
-        capital_trade_control(nation, nations),
+        capital_trade_control(nation, nations, autos),
         turn,
         rng,
         market,
         technology,
         diplomacy,
         nations,
+        treasuries,
+        ministers,
+        foreign_trade,
+        capacities,
+        ledgers,
+        pending_ships,
+        stockpiles,
     );
 }
 
-fn capital_trade_control(nation: MajorNationId, nations: &Nations) -> TradeControl {
-    if is_auto(nation, nations) {
+fn capital_trade_control(
+    nation: MajorNationId,
+    nations: &NationEntities,
+    autos: &Query<&AutoGreatPowerState>,
+) -> TradeControl {
+    if is_auto(nation, nations, autos) {
         TradeControl::Minister
     } else {
         TradeControl::Player
@@ -113,17 +245,27 @@ fn capital_trade_control(nation: MajorNationId, nations: &Nations) -> TradeContr
 
 /// Retail `TGreatPower::ResetDiplomacyNeedScoresAndClearAidAllocationMatrix`
 /// and the `TAutoGreatPower` override.
-fn reset_trade_ledger(nation: MajorNationId, control: TradeControl, nations: &mut Nations) {
-    refresh_merchant_capacity(nation, nations);
-    let economy = &mut nations.major_mut(nation).economy;
-    economy.unfilled_trade_offer_count = 0;
-    economy.budget_pool_base = 0;
-    economy.budget_pool_delta = 0;
+fn reset_trade_ledger(
+    nation: MajorNationId,
+    control: TradeControl,
+    nations: &NationEntities,
+    capacities: &mut Query<&mut NationCapacities>,
+    ledgers: &mut Query<&mut TradeLedger>,
+    aid: &mut Query<&mut AidAllocation>,
+    budgets: &mut Query<&mut BudgetPool>,
+    stockpiles: &Query<&Stockpile>,
+    output_counts: &Query<&OutputCounts>,
+) {
+    refresh_merchant_capacity(nation, nations, capacities, output_counts);
+
+    nations.write(nation, ledgers).unfilled_trade_offer_count = 0;
+    nations.write(nation, budgets).budget_pool_base = 0;
+    nations.write(nation, budgets).budget_pool_delta = 0;
     match control {
-        TradeControl::Player => recall_trade_bids(nation, nations),
+        TradeControl::Player => recall_trade_bids(nation, nations, ledgers, aid, stockpiles),
         TradeControl::Minister => {
-            economy.item_potentials = ResourceTable::default();
-            economy.aid_allocation_by_minor_nation = Default::default();
+            nations.write(nation, ledgers).item_potentials = ResourceTable::default();
+            nations.write(nation, aid).aid_allocation_by_minor_nation = Default::default();
         }
     }
 }
@@ -138,12 +280,36 @@ fn prepare_trade_bids(
     market: &TradeMarketState,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
-    nations: &mut Nations,
+    nations: &NationEntities,
+    treasuries: &Query<&Treasury>,
+    ministers: &Query<&Ministers>,
+    foreign_trade: &mut Query<&mut ForeignTradeState>,
+    capacities: &Query<&NationCapacities>,
+    ledgers: &mut Query<&mut TradeLedger>,
+    pending_ships: &mut Query<&mut PendingShip>,
+    stockpiles: &Query<&Stockpile>,
 ) {
     match control {
         TradeControl::Minister => {
-            set_ai_trade_bids(nation, turn, rng, market, technology, diplomacy, nations);
-            do_usual_subsidy_rule(nation, rng, market, technology, nations);
+            set_ai_trade_bids(
+                nation,
+                turn,
+                rng,
+                market,
+                technology,
+                diplomacy,
+                nations,
+                treasuries,
+                ministers,
+                foreign_trade,
+                capacities,
+                ledgers,
+                pending_ships,
+                stockpiles,
+            );
+            do_usual_subsidy_rule(
+                nation, rng, market, technology, nations, capacities, ledgers, stockpiles,
+            );
         }
         TradeControl::Player if turn.difficulty == Difficulty::Introductory => {
             for resource in [
@@ -152,9 +318,9 @@ fn prepare_trade_bids(
                 ResourceKind::Wool,
                 ResourceKind::Timber,
             ] {
-                set_trade_potential(nation, resource, -1, nations);
+                set_trade_potential(nation, resource, -1, nations, capacities, ledgers);
             }
-            remember_trade_bids(nation, nations);
+            remember_trade_bids(nation, nations, ledgers);
         }
         TradeControl::Player => {}
     }
@@ -164,44 +330,45 @@ fn prepare_minor_supply(
     phase: &mut TradePhase,
     map: &MapMgr,
     diplomacy: &DiplomacyState,
-    nations: &mut Nations,
+    nations: &NationEntities,
+    treasuries: &mut Query<&mut Treasury>,
+    aid: &mut Query<&mut AidAllocation>,
+    minor_trade: &mut Query<&mut MinorTradeState>,
 ) {
-    if nations.minors.is_empty() {
-        return;
-    }
-
-    for state in nations.minors.values_mut() {
-        state.trade = MinorTradeState {
-            thresholds: state.trade.thresholds,
-            primary_manufactured_request: state.trade.primary_manufactured_request,
+    for mut trade in minor_trade.iter_mut() {
+        *trade = MinorTradeState {
+            thresholds: trade.thresholds,
+            primary_manufactured_request: trade.primary_manufactured_request,
             ..Default::default()
         };
-        state.trade.current_supply[ResourceKind::Food] = 2;
+        trade.current_supply[ResourceKind::Food] = 2;
     }
 
     // Per-minor edge order is unchanged when we visit all owners together.
     for (minor, tile) in map.minor_resource_tiles() {
-        let Some(state) = nations.minors.get_mut(&minor) else {
+        if !nations.contains(minor) {
             continue;
-        };
+        }
         for resource in tile.edge_resources.into_iter().flatten() {
             let amount = if let Some(company) = tile.secondary_owner_nation {
                 let amount = tile.development.developed_yield(resource);
                 phase.company_yield[minor][resource][company] += amount;
                 amount
             } else if tile.gate != 0x0f {
-                state.trade.independent_resource_counts[resource] += 1;
+                nations
+                    .write(minor, minor_trade)
+                    .independent_resource_counts[resource] += 1;
                 1
             } else {
                 continue;
             };
-            state.trade.current_supply[resource] += amount;
+            nations.write(minor, minor_trade).current_supply[resource] += amount;
         }
     }
 
     // Finish each company total before rounding its precious-metal grant.
     for minor in MinorNationId::all() {
-        if !nations.minors.contains_key(&minor) {
+        if !nations.contains(minor) {
             continue;
         }
         for major in MajorNationId::all() {
@@ -215,6 +382,8 @@ fn prepare_minor_supply(
                         resource,
                         i32::from(standing) * i32::from(amount) * scale / 255,
                         nations,
+                        treasuries,
+                        aid,
                     );
                 }
             }
@@ -235,53 +404,81 @@ mod tests {
         let nation = MajorNationId::new(0);
         let major = game.nations.major_mut(nation);
         major.auto = Some(Default::default());
-        major.economy.diplomacy_eligible = true;
-        major.economy.remembered_trade_offers_by_resource[Timber] = -1;
-        major.economy.item_potentials[Food] = 3;
-        major.economy.budget_pool_base = 10;
-        major.economy.budget_pool_delta = 15;
+        major.economy.diplomacy_eligible.0 = true;
+        major.economy.ledger.remembered_trade_offers_by_resource[Timber] = -1;
+        major.economy.ledger.item_potentials[Food] = 3;
+        major.economy.budget.budget_pool_base = 10;
+        major.economy.budget.budget_pool_delta = 15;
         game.turn.difficulty = Difficulty::Introductory;
 
-        reset_capital_trade_ledger(nation, &mut game.nations);
-        let economy = &game.nations.major(nation).economy;
-        assert_eq!(economy.item_potentials, ResourceTable::default());
-        assert_eq!(economy.unfilled_trade_offer_count, 0);
-        assert_eq!(economy.budget_pool_base, 0);
-        assert_eq!(economy.budget_pool_delta, 0);
-
-        prepare_nations_for_trade(
-            &mut TradePhase::default(),
-            &game.turn,
-            &game.map,
-            &mut game.rng,
-            &game.market,
-            &game.technology,
-            &game.diplomacy,
-            &mut game.nations,
+        let world = &mut game.start();
+        world.access(
+            |nations: Res<NationEntities>,
+             mut capacities: Query<&mut NationCapacities>,
+             mut ledgers: Query<&mut TradeLedger>,
+             mut aid: Query<&mut AidAllocation>,
+             mut budgets: Query<&mut BudgetPool>,
+             autos: Query<&AutoGreatPowerState>,
+             stockpiles: Query<&Stockpile>,
+             output_counts: Query<&OutputCounts>| {
+                reset_capital_trade_ledger(
+                    nation,
+                    &nations,
+                    &mut capacities,
+                    &mut ledgers,
+                    &mut aid,
+                    &mut budgets,
+                    &autos,
+                    &stockpiles,
+                    &output_counts,
+                )
+            },
         );
-        let economy = &game.nations.major(nation).economy;
-        assert_eq!(economy.item_potentials[Timber], -1);
-        assert_eq!(economy.item_potentials[Food], 0);
-        assert_eq!(economy.unfilled_trade_offer_count, 1);
 
-        game.turn.phase = PhaseCode::CAPITAL_SELECTION;
-        prepare_nations_for_trade(
-            &mut TradePhase::default(),
-            &game.turn,
-            &game.map,
-            &mut game.rng,
-            &game.market,
-            &game.technology,
-            &game.diplomacy,
-            &mut game.nations,
+        assert_eq!(
+            world.nation::<TradeLedger>(nation).item_potentials,
+            ResourceTable::default()
         );
-        let economy = &game.nations.major(nation).economy;
+        assert_eq!(
+            world
+                .nation::<TradeLedger>(nation)
+                .unfilled_trade_offer_count,
+            0
+        );
+        assert_eq!(world.nation::<BudgetPool>(nation).budget_pool_base, 0);
+        assert_eq!(world.nation::<BudgetPool>(nation).budget_pool_delta, 0);
+
+        prepare_nations_for_trade(&mut TradePhase::default(), world);
+
+        assert_eq!(
+            world.nation::<TradeLedger>(nation).item_potentials[Timber],
+            -1
+        );
+        assert_eq!(world.nation::<TradeLedger>(nation).item_potentials[Food], 0);
+        assert_eq!(
+            world
+                .nation::<TradeLedger>(nation)
+                .unfilled_trade_offer_count,
+            1
+        );
+
+        world.resource_mut::<TurnState>().phase = PhaseCode::CAPITAL_SELECTION;
+        prepare_nations_for_trade(&mut TradePhase::default(), world);
+
         let mut expected = ResourceTable::default();
         for resource in [Food, Cotton, Wool, Timber] {
             expected[resource] = -1;
         }
-        assert_eq!(economy.item_potentials, expected);
-        assert_eq!(economy.remembered_trade_offers_by_resource, expected);
+        assert_eq!(
+            world.nation::<TradeLedger>(nation).item_potentials,
+            expected
+        );
+        assert_eq!(
+            world
+                .nation::<TradeLedger>(nation)
+                .remembered_trade_offers_by_resource,
+            expected
+        );
     }
 
     #[test]
@@ -323,7 +520,7 @@ mod tests {
                         None,
                         NationTable::default(),
                     ),
-                    consortium_members: [id; 4],
+                    consortium_members: Consortium([id; 4]),
                     trade,
                 },
             );
@@ -364,19 +561,11 @@ mod tests {
         game.diplomacy.standings[colony.nation()][second.nation()] = 128;
         let mut expected = game.rng;
         let mut phase = TradePhase::default();
-        prepare_nations_for_trade(
-            &mut phase,
-            &game.turn,
-            &game.map,
-            &mut game.rng,
-            &game.market,
-            &game.technology,
-            &game.diplomacy,
-            &mut game.nations,
-        );
+        let world = &mut game.start();
+        prepare_nations_for_trade(&mut phase, world);
 
-        assert_eq!(game.rng, expected);
-        let trade = &game.nations.minors[&minor].trade;
+        assert_eq!(*world.resource::<RngState>(), expected);
+        let trade = &world.nation::<MinorTradeState>(minor);
         assert_eq!(trade.current_supply[Food], 2);
         assert_eq!(phase.company_yield[minor][Cotton][first], 3);
         assert_eq!(phase.company_yield[minor][Cotton][second], 3);
@@ -388,32 +577,48 @@ mod tests {
         assert_eq!(trade.grant_deltas[Gold], 0);
         assert_eq!(trade.primary_request_fulfilled, 0);
         assert_eq!(trade.secondary_request_fulfilled, 0);
-        assert_eq!(game.nations.minors[&colony].trade.current_supply[Gems], 3);
-        assert_eq!(game.nations.minors[&colony].trade.current_supply[Coal], 0);
-        assert_eq!(game.nations.major(first).common.treasury, 1600);
-        assert_eq!(game.nations.major(second).common.treasury, 1752);
         assert_eq!(
-            game.nations
-                .major(second)
-                .economy
+            world.nation::<MinorTradeState>(colony).current_supply[Gems],
+            3
+        );
+        assert_eq!(
+            world.nation::<MinorTradeState>(colony).current_supply[Coal],
+            0
+        );
+        assert_eq!(world.nation::<Treasury>(first).0, 1600);
+        assert_eq!(world.nation::<Treasury>(second).0, 1752);
+        assert_eq!(
+            world
+                .nation::<AidAllocation>(second)
                 .aid_allocation_by_minor_nation[colony][Gems],
             752
         );
 
         // Independent random offer, then reroll the previous Hardware request.
         // The colony skips the random offer and draws only a manufactured good.
-        set_minors_trade_bids(
-            &phase,
-            &game.turn,
-            &mut game.rng,
-            &mut game.market,
-            &mut game.nations,
+        world.access(
+            |turn: Res<TurnState>,
+             mut rng: ResMut<RngState>,
+             mut market: ResMut<TradeMarketState>,
+             nations: Res<NationEntities>,
+             statuses: Query<&CountryStatus>,
+             mut minor_trade: Query<&mut MinorTradeState>| {
+                set_minors_trade_bids(
+                    &phase,
+                    &turn,
+                    &mut rng,
+                    &mut market,
+                    &nations,
+                    &statuses,
+                    &mut minor_trade,
+                )
+            },
         );
         for draw in [41, 67, 34, 0] {
             assert_eq!(expected.next_crt_rand() % 100, draw);
         }
-        assert_eq!(game.rng, expected);
-        let trade = &game.nations.minors[&minor].trade;
+        assert_eq!(*world.resource::<RngState>(), expected);
+        let trade = &world.nation::<MinorTradeState>(minor);
         assert_eq!(trade.offers[Cotton], 6);
         assert_eq!(trade.offers[Coal], 6);
         assert_eq!(
@@ -421,35 +626,47 @@ mod tests {
             Some(TradeCommodity::Furniture)
         );
         assert_eq!(
-            game.nations.minors[&colony]
-                .trade
+            world
+                .nation::<MinorTradeState>(colony)
                 .primary_manufactured_request,
             Some(TradeCommodity::Clothing)
         );
 
-        purchase_minor_item(
-            minor,
-            Coal,
-            -2,
-            100,
-            &phase,
-            &game.diplomacy,
-            &mut game.nations,
+        world.access(
+            |diplomacy: Res<DiplomacyState>,
+             nations: Res<NationEntities>,
+             mut treasuries: Query<&mut Treasury>,
+             mut aid: Query<&mut AidAllocation>,
+             mut minor_trade: Query<&mut MinorTradeState>| {
+                purchase_minor_item(
+                    minor,
+                    Coal,
+                    -2,
+                    100,
+                    &phase,
+                    &diplomacy,
+                    &nations,
+                    &mut treasuries,
+                    &mut aid,
+                    &mut minor_trade,
+                )
+            },
         );
         assert_eq!(
-            game.nations
-                .major(first)
-                .economy
+            world
+                .nation::<AidAllocation>(first)
                 .aid_allocation_by_minor_nation[minor][Coal],
             0
         );
         assert_eq!(
-            game.nations
-                .major(second)
-                .economy
+            world
+                .nation::<AidAllocation>(second)
                 .aid_allocation_by_minor_nation[minor][Coal],
             200
         );
-        assert_eq!(game.nations.minors[&minor].trade.grant_deltas[Coal], -2);
+        assert_eq!(
+            world.nation::<MinorTradeState>(minor).grant_deltas[Coal],
+            -2
+        );
     }
 }

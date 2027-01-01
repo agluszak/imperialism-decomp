@@ -6,12 +6,16 @@ use bevy::ecs::world::{EntityMut, EntityRef};
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyCode, KeyboardInput};
 use bevy::input_focus::FocusedInput;
-use bevy::prelude::{App, Children, Entity, Or, Resource, With, World};
+use bevy::prelude::{App, Children, Entity, Or, Query, Res, Resource, With, World};
 use imperialism_core::{
-    BattleReports, CivilianUnitId, DiplomacyState, FleetRoster, GameSnapshot, MapMgr,
-    MilitaryUnitId, MissionObjective, MissionRoster, Nations, Ocean, Owner, PendingWorkState,
-    ProvinceOwner, RetailCrtRng, RetailLcg, RngState, ShipId, SimulationPlugin, TaskForceId,
-    TechnologyState, TileId, TradeMarketState, TurnContinuation, TurnOptions, TurnState,
+    BattleReports, CityOrderId, CityOrders, CityPhase, CivilianUnitId, Credit, DiplomacyEligible,
+    DiplomacyState, FleetRoster, GameSnapshot, Holdings, MajorNationId, MapMgr, MilitaryUnitId,
+    MissionObjective, MissionRoster, NationCapacities, NationEntities, NationId, Ocean, OrderLimit,
+    Owner, PendingActions, PendingWorkState, PlayerTradeOrder, Production, ProvinceOwner,
+    RetailCrtRng, RetailLcg, RngState, ShipId, SimulationPlugin, Stockpile, TaskForceId,
+    TechnologyState, TileId, TradeCommodity, TradeLedger, TradeMarketState, TransportAllocation,
+    TransportNeeds, TransportRowStatus, Treasury, TurnContinuation, TurnOptions, TurnState,
+    Workforce, WorldAccess,
 };
 use imperialism_formats::{LegacySaveV62, RetailAssets};
 use std::sync::LazyLock;
@@ -318,7 +322,7 @@ pub fn touch_game(world: &mut World) {
     touch::<TradeMarketState>(world);
     touch::<TechnologyState>(world);
     touch::<DiplomacyState>(world);
-    touch::<Nations>(world);
+    touch::<NationEntities>(world);
     touch::<MissionRoster>(world);
     touch::<PendingWorkState>(world);
     touch::<BattleReports>(world);
@@ -352,7 +356,7 @@ pub fn game_ticks(world: &mut World) -> ([Tick; 11], Vec<Tick>) {
         tick::<TradeMarketState>(world),
         tick::<TechnologyState>(world),
         tick::<DiplomacyState>(world),
-        tick::<Nations>(world),
+        tick::<NationEntities>(world),
         tick::<MissionRoster>(world),
         tick::<PendingWorkState>(world),
         tick::<BattleReports>(world),
@@ -370,4 +374,114 @@ pub fn game_ticks(world: &mut World) -> ([Tick; 11], Vec<Tick>) {
         })
         .collect();
     (resources, objects)
+}
+
+/// What the player does with a commodity on the trade board.
+pub fn player_trade_order(
+    nation: MajorNationId,
+    commodity: TradeCommodity,
+    world: &mut World,
+) -> PlayerTradeOrder {
+    world.access(
+        |nations: Res<NationEntities>, ledgers: Query<&TradeLedger>| {
+            imperialism_core::player_trade_order(nation, commodity, &nations, &ledgers)
+        },
+    )
+}
+
+/// How much the city makes or trains.
+pub fn city_order_quantity(nation: MajorNationId, order: CityOrderId, world: &mut World) -> i16 {
+    world.access(
+        |nations: Res<NationEntities>, city_orders: Query<&CityOrders>| {
+            imperialism_core::city_order_quantity(nation, order, &nations, &city_orders)
+        },
+    )
+}
+
+pub fn transport_row_status(
+    nation: MajorNationId,
+    allocation: TransportAllocation,
+    world: &mut World,
+) -> TransportRowStatus {
+    world.access(
+        |nations: Res<NationEntities>,
+         holdings: Query<&Holdings>,
+         capacities: Query<&NationCapacities>,
+         needs: Query<&TransportNeeds>,
+         pending_actions: Query<&PendingActions>,
+         city_orders: Query<&CityOrders>,
+         production: Query<&Production>,
+         stockpiles: Query<&Stockpile>,
+         workforces: Query<&Workforce>,
+         city_phases: Query<&CityPhase>| {
+            imperialism_core::transport_row_status(
+                nation,
+                allocation,
+                &nations,
+                &holdings,
+                &capacities,
+                &needs,
+                &pending_actions,
+                &city_orders,
+                &production,
+                &stockpiles,
+                &workforces,
+                &city_phases,
+            )
+        },
+    )
+}
+
+pub fn can_afford_developer_tile_purchase(
+    tile: TileId,
+    buyer: NationId,
+    world: &mut World,
+) -> bool {
+    world.access(
+        |map: Res<MapMgr>,
+         market: Res<TradeMarketState>,
+         nations: Res<NationEntities>,
+         treasuries: Query<&Treasury>,
+         credits: Query<&Credit>| {
+            imperialism_core::can_afford_developer_tile_purchase(
+                tile,
+                &map,
+                &market,
+                &nations,
+                &treasuries,
+                &credits,
+                buyer,
+            )
+        },
+    )
+}
+
+pub fn city_order_limit(
+    nation: MajorNationId,
+    order: CityOrderId,
+    world: &mut World,
+) -> OrderLimit {
+    world.access(
+        |nations: Res<NationEntities>,
+         treasuries: Query<&Treasury>,
+         eligible: Query<&DiplomacyEligible>,
+         credits: Query<&Credit>,
+         city_orders: Query<&CityOrders>,
+         production: Query<&Production>,
+         stockpiles: Query<&Stockpile>,
+         workforces: Query<&Workforce>| {
+            imperialism_core::city_order_limit(
+                nation,
+                order,
+                &nations,
+                &treasuries,
+                &eligible,
+                &credits,
+                &city_orders,
+                &production,
+                &stockpiles,
+                &workforces,
+            )
+        },
+    )
 }

@@ -55,7 +55,13 @@ fn bind_offer_sheet(
     turn: Res<TurnState>,
     market: Res<TradeMarketState>,
     technology: Res<TechnologyState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    names: Query<&CountryName>,
+    deal_books: Query<&DealBook>,
+    aid: Query<&AidAllocation>,
+    credits: Query<&Credit>,
+    budgets: Query<&BudgetPool>,
+    military_budgets: Query<&MilitaryBudget>,
 ) {
     let (root, scene) = *scene;
     bind_offer_book(
@@ -67,6 +73,12 @@ fn bind_offer_sheet(
         &market,
         &technology,
         &nations,
+        &names,
+        &deal_books,
+        &aid,
+        &credits,
+        &budgets,
+        &military_budgets,
     );
     bind_screen_action(
         &mut commands,
@@ -136,21 +148,73 @@ fn render_advice(
     scene: Single<&generated::Flagview8500>,
     turn: Res<TurnState>,
     diplomacy: Res<DiplomacyState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    (names, statuses, trade_policies): (
+        Query<&CountryName>,
+        Query<&CountryStatus>,
+        Query<&TradePolicies>,
+    ),
+    (holdings, needs, ledgers): (
+        Query<&Holdings>,
+        Query<&TransportNeeds>,
+        Query<&TradeLedger>,
+    ),
+    (pending_actions, city_orders): (Query<&PendingActions>, Query<&CityOrders>),
+    (production, stockpiles, workforces, city_phases): (
+        Query<&Production>,
+        Query<&Stockpile>,
+        Query<&Workforce>,
+        Query<&CityPhase>,
+    ),
     continuation: Res<TurnContinuation>,
     briefings: Res<Briefings>,
     assets: Res<crate::RetailAssetsResource>,
     mut advice: Query<(&mut Text, &mut TextLayout)>,
 ) {
     let (mut text, mut layout) = advice.get_mut(scene.info).expect("bound trade advice");
-    (text.0, layout.justify) = trade_advice(
-        &assets,
-        briefings.0.trade_advice_detail_level(),
-        &turn,
+    let level = briefings.0.trade_advice_detail_level();
+    if level == 0 {
+        text.0 = assets.get_string(OFFER_STRING_GROUP, 9);
+        layout.justify = Justify::Center;
+        return;
+    }
+    let offer = pending_trade_offer(&continuation).expect("trade advice requires an offer");
+    let name = |nation| {
+        nations
+            .get(nation, &names)
+            .map(|name| name.0.as_str())
+            .unwrap_or_default()
+    };
+    let advice = trade_advice(
+        offer,
         &diplomacy,
         &nations,
-        &continuation,
+        &statuses,
+        &holdings,
+        &needs,
+        &ledgers,
+        &pending_actions,
+        &city_orders,
+        &production,
+        &stockpiles,
+        &workforces,
+        &city_phases,
     );
+    let partner = MajorNationId::from_nation(offer.seller)
+        .is_none()
+        .then(|| MinorNationId::new(offer.seller.get()))
+        .and_then(|seller| {
+            favorite_trade_partner(
+                seller,
+                &turn,
+                &diplomacy,
+                &nations,
+                &statuses,
+                &trade_policies,
+            )
+        });
+    text.0 = trade_advice_text(&assets, level, offer, advice, partner, name);
+    layout.justify = Justify::Left;
 }
 
 fn render_offer_sheet(
@@ -162,7 +226,9 @@ fn render_offer_sheet(
     mut images: Query<&mut ImageNode>,
     mut assets: RetailUiAssets,
     turn: Res<TurnState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    names: Query<&CountryName>,
+    capacities: Query<&NationCapacities>,
     continuation: Res<TurnContinuation>,
 ) {
     // Enter and Escape can answer an offer while its book is open.
@@ -171,7 +237,10 @@ fn render_offer_sheet(
 
     let offer =
         pending_trade_offer(&continuation).expect("Offer Sheet requires a core trade continuation");
-    let seller = nations.display_name(offer.seller).unwrap_or_default();
+    let seller = nations
+        .get(offer.seller, &names)
+        .map(|name| name.0.as_str())
+        .unwrap_or_default();
     let commodity = assets.string(offer.commodity.resource().name_string());
     let amount = offer.amount.to_string();
     let price = format_currency(i32::from(offer.price));
@@ -181,11 +250,14 @@ fn render_offer_sheet(
     );
     texts.get_mut(scene.noof).expect("bound no-offer label").0 =
         assets.fill_brackets(&assets.get_string(OFFER_STRING_GROUP, 0xf), &[&commodity]);
-    let major = nations.major(turn.active_major_nation());
+
     texts
         .get_mut(scene.mcap)
         .expect("bound merchant capacity")
-        .0 = major.economy.capacities.available_merchant.to_string();
+        .0 = nations
+        .read(turn.active_major_nation(), &capacities)
+        .available_merchant
+        .to_string();
     *amounts.get_mut(scene.purc).expect("bound offer quantity") = EditableText {
         max_characters: Some(6),
         allow_newlines: false,
@@ -196,21 +268,16 @@ fn render_offer_sheet(
     commands.entity(scene.nomo).remove::<Checked>();
 }
 
-fn trade_advice(
+fn trade_advice_text<'a>(
     assets: &crate::RetailAssetsResource,
     level: i16,
-    turn: &TurnState,
-    diplomacy: &DiplomacyState,
-    nations: &Nations,
-    continuation: &TurnContinuation,
-) -> (String, Justify) {
-    if level == 0 {
-        return (assets.get_string(OFFER_STRING_GROUP, 9), Justify::Center);
-    }
-    let offer = pending_trade_offer(continuation).expect("trade advice requires an offer");
-    let seller = nations.display_name(offer.seller).unwrap_or_default();
+    offer: PendingTradeOffer,
+    advice: TradeAdvice,
+    partner: Option<MajorNationId>,
+    name: impl Fn(NationId) -> &'a str,
+) -> String {
+    let seller = name(offer.seller);
     let commodity = &*assets.string(offer.commodity.resource().name_string());
-    let advice = offer.advice(diplomacy, nations);
     let clause =
         |offset, args: &[&str]| assets.fill_brackets(&assets.get_string(0x2764, offset), args);
     if level == 1 {
@@ -237,25 +304,17 @@ fn trade_advice(
             }
             message += &clause(7, &[commodity]);
         }
-        return (message, Justify::Left);
+        return message;
     }
     let mut message = if MajorNationId::from_nation(offer.seller).is_some() {
         clause(8, &[seller])
+    } else if partner.map(MajorNationId::nation) == Some(offer.buyer) {
+        clause(14, &[seller])
     } else {
-        let partner = favorite_trade_partner(
-            MinorNationId::new(offer.seller.get()),
-            turn,
-            diplomacy,
-            nations,
-        );
-        if partner.map(MajorNationId::nation) == Some(offer.buyer) {
-            clause(14, &[seller])
-        } else {
-            let name = partner
-                .and_then(|id| nations.display_name(id.nation()))
-                .unwrap_or_default();
-            clause(9, &[seller, name])
-        }
+        let partner = partner
+            .map(|partner| name(partner.nation()))
+            .unwrap_or_default();
+        clause(9, &[seller, partner])
     };
     let verdict = match advice.mission {
         DiplomaticMissionLevel::Embassy if advice.colony => 15,
@@ -274,7 +333,7 @@ fn trade_advice(
             &advice.purchased.to_string(),
         ],
     );
-    (message, Justify::Left)
+    message
 }
 
 // TGreatPower::ReplyToTradeOffer passes the unit price as the fourth
@@ -336,7 +395,7 @@ fn bind_offer_answer(commands: &mut Commands, button: Entity, accept: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::test_support::{self, OPTIONS, beginning_of_game_parts};
+    use crate::ui::test_support::{self, OPTIONS, beginning_of_game_parts, player_trade_order};
     use bevy::ui_widgets::{Activate, CheckboxPlugin, ToggleChecked, ValueChange};
     use indexmap::IndexMap;
 
@@ -347,59 +406,31 @@ mod tests {
         let seller = MajorNationId::new(if buyer.get() == 0 { 1 } else { 0 });
         let majors = MajorNationTable::from_fn(|nation| {
             let mut major = parts.nations.major(nation).clone();
-            major.city.ship_order_count_by_type[ShipType::Trader] = 2;
-            major.city.ship_order_count_by_type[ShipType::Paddlewheeler] = 1;
-            major.city.ship_order_count_by_type[ShipType::Freighter] = 1;
+            major.city.output_counts.ship_order_count_by_type[ShipType::Trader] = 2;
+            major.city.output_counts.ship_order_count_by_type[ShipType::Paddlewheeler] = 1;
+            major.city.output_counts.ship_order_count_by_type[ShipType::Freighter] = 1;
             major.city.stockpile[ResourceKind::Clothing] = 10;
             major.city.stockpile[ResourceKind::Furniture] = 10;
             major.city.stockpile[ResourceKind::Timber] = 12;
-            major.common.treasury = 20_000;
+            major.common.treasury.0 = 20_000;
             if nation == buyer {
-                major.economy.remembered_trade_offers_by_resource[ResourceKind::Clothing] = -1;
-                major.economy.remembered_trade_offers_by_resource[ResourceKind::Furniture] = -1;
-                major.economy.remembered_trade_offers_by_resource[ResourceKind::Timber] = 5;
+                major.economy.ledger.remembered_trade_offers_by_resource[ResourceKind::Clothing] =
+                    -1;
+                major.economy.ledger.remembered_trade_offers_by_resource[ResourceKind::Furniture] =
+                    -1;
+                major.economy.ledger.remembered_trade_offers_by_resource[ResourceKind::Timber] = 5;
             }
             if nation == seller {
-                major.economy.remembered_trade_offers_by_resource[ResourceKind::Clothing] = 4;
-                major.economy.remembered_trade_offers_by_resource[ResourceKind::Furniture] = 2;
+                major.economy.ledger.remembered_trade_offers_by_resource[ResourceKind::Clothing] =
+                    4;
+                major.economy.ledger.remembered_trade_offers_by_resource[ResourceKind::Furniture] =
+                    2;
             }
             major
         });
-        parts.nations = Nations::new(majors, IndexMap::new());
+        parts.nations = NationRecords::new(majors, IndexMap::new());
         let state = &mut parts.with_loaded_stacks().start();
-        assert!(matches!(
-            state.access(
-                |turn: Res<TurnState>,
-                 mut map: ResMut<MapMgr>,
-                 ocean: Res<Ocean>,
-                 mut rng: ResMut<RngState>,
-                 mut market: ResMut<TradeMarketState>,
-                 technology: Res<TechnologyState>,
-                 mut diplomacy: ResMut<DiplomacyState>,
-                 mut nations: ResMut<Nations>,
-                 mut units: Armies,
-                 (mut civilians, mut commands): (CivilianPlaces, Commands),
-                 mut pending: ResMut<PendingWorkState>,
-                 mut continuation: ResMut<TurnContinuation>| {
-                    begin_trade_phase(
-                        &turn,
-                        &mut map,
-                        &ocean,
-                        &mut rng,
-                        &mut market,
-                        &technology,
-                        &mut diplomacy,
-                        &mut nations,
-                        &mut units,
-                        &mut civilians,
-                        &mut commands,
-                        &mut pending,
-                        &mut continuation,
-                    )
-                }
-            ),
-            TradeProgress::Offer(_)
-        ));
+        assert!(matches!(begin_trade_phase(state), TradeProgress::Offer(_)));
         let state = GameSnapshot::capture(state);
         let mut app = crate::ui::test_support::retail_app(AppState::OfferSheet)?;
         crate::ui::insert_game_session_world(app.world_mut(), state.clone());
@@ -562,7 +593,7 @@ mod tests {
         let offer = pending_trade_offer(&state.continuation).unwrap();
         let buyer = MajorNationId::from_nation(offer.buyer).unwrap();
         assert_eq!(
-            player_trade_order(buyer, offer.commodity, &state.nations),
+            player_trade_order(buyer, offer.commodity, world),
             PlayerTradeOrder::Buy
         );
         world.trigger(Activate { entity: accept });
@@ -576,7 +607,7 @@ mod tests {
         imperialism_core::answer(answer, OPTIONS, state).unwrap();
         let game = GameSnapshot::capture(world);
         assert_eq!(
-            player_trade_order(buyer, offer.commodity, &game.nations),
+            player_trade_order(buyer, offer.commodity, world),
             PlayerTradeOrder::None
         );
         assert_eq!(game, GameSnapshot::capture(state));

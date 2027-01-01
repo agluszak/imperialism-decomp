@@ -143,7 +143,8 @@ fn show_click(
     turn: Res<TurnState>,
     map_state: Res<MapMgr>,
     ocean: Res<Ocean>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    homes: Query<&HomeTile>,
     civilians: Query<&CivilianLocation>,
     zones: Query<&SeaZone, With<TaskForceId>>,
     mut map: MapInteraction,
@@ -166,7 +167,7 @@ fn show_click(
             map.show(selection, &map_state);
         }
         Click::SelectZone(_) => map.show_centered(
-            selection, &turn, &map_state, &ocean, &nations, &civilians, &zones,
+            selection, &turn, &map_state, &ocean, &nations, &homes, &civilians, &zones,
         ),
         Click::Garrison(province) => spawn_garrison(&mut commands, province),
         Click::SpyReport(province) => spawn_army_report(&mut commands, province),
@@ -199,6 +200,7 @@ fn show_click(
                 &map_state,
                 &ocean,
                 &nations,
+                &homes,
                 &civilians,
                 &zones,
             );
@@ -252,7 +254,13 @@ pub(super) fn sync_strategic_map_cursor(
     ocean: Res<Ocean>,
     technology: Res<TechnologyState>,
     diplomacy: Res<DiplomacyState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    (statuses, towns, town_tiles, town_states): (
+        Query<&CountryStatus>,
+        Query<&Towns>,
+        Query<&TownTile>,
+        Query<&TownState>,
+    ),
     units: StandingOrders,
     (civilians, work): (StandingCivilians, CurrentWork),
     forces: Query<FocusedFleet, With<TaskForceId>>,
@@ -290,6 +298,10 @@ pub(super) fn sync_strategic_map_cursor(
             &technology,
             &diplomacy,
             &nations,
+            &statuses,
+            &towns,
+            &town_tiles,
+            &town_states,
             &units,
             &civilians,
             &work,
@@ -368,7 +380,13 @@ mod tests {
              ocean: Res<Ocean>,
              technology: Res<TechnologyState>,
              diplomacy: Res<DiplomacyState>,
-             nations: Res<Nations>,
+             nations: Res<NationEntities>,
+             (statuses, towns, town_tiles, town_states): (
+                Query<&CountryStatus>,
+                Query<&Towns>,
+                Query<&TownTile>,
+                Query<&TownState>,
+            ),
              units: StandingOrders,
              (civilians, work): (StandingCivilians, CurrentWork),
              forces: Query<FocusedFleet, With<TaskForceId>>,
@@ -388,6 +406,10 @@ mod tests {
                             &technology,
                             &diplomacy,
                             &nations,
+                            &statuses,
+                            &towns,
+                            &town_tiles,
+                            &town_states,
                             &units,
                             &civilians,
                             &work,
@@ -821,11 +843,12 @@ mod tests {
             |turn: Res<TurnState>,
              map_state: Res<MapMgr>,
              ocean: Res<Ocean>,
-             nations: Res<Nations>,
+             nations: Res<NationEntities>,
+             homes: Query<&HomeTile>,
              civilians: Query<&CivilianLocation>,
              zones: Query<&SeaZone, With<TaskForceId>>| {
                 map.show_centered(
-                    fleet, &turn, &map_state, &ocean, &nations, &civilians, &zones,
+                    fleet, &turn, &map_state, &ocean, &nations, &homes, &civilians, &zones,
                 );
                 assert_eq!(map.selection.navy().unwrap().zone(&zones), Some(zone));
             },

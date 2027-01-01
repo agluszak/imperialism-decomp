@@ -30,17 +30,17 @@ pub(super) fn resolve_naval_interactions(world: &mut World) {
     }
     for port in [TradePort::Home, TradePort::Counterparty] {
         for major in MajorNationId::all() {
-            if world.access(|nations: Res<Nations>| {
-                !nation_is_eligible_for_optional_phase(major.nation(), &nations)
-            }) {
+            if world.access(
+                |nations: Res<NationEntities>, statuses: Query<&CountryStatus>| {
+                    !nation_is_eligible_for_optional_phase(major.nation(), &nations, &statuses)
+                },
+            ) {
                 continue;
             }
             for commodity in all_trade_commodities() {
-                let count =
-                    world.resource::<Nations>().major(major).economy.deal_book[commodity].len();
+                let count = world.nation::<DealBook>(major).0[commodity].len();
                 for i in 0..count {
-                    let deal =
-                        world.resource::<Nations>().major(major).economy.deal_book[commodity][i];
+                    let deal = world.nation::<DealBook>(major).0[commodity][i];
                     if deal.amount == 0 {
                         continue;
                     }
@@ -87,11 +87,12 @@ fn try_merchant_interception(
     });
     world.access(
         |mut rng: ResMut<RngState>,
-         nations: Res<Nations>,
+         nations: Res<NationEntities>,
+         capacities: Query<&NationCapacities>,
          forces: Query<&FleetMembers>,
          mut ships: Query<(&ShipType, &Strength, &mut JoinsOrder)>| {
             if let Some(escort) = escort {
-                let capacity = &nations.major(major).economy.capacities;
+                let capacity = nations.read(major, &capacities);
                 let used = capacity
                     .trade_offer
                     .wrapping_sub(capacity.available_merchant);
@@ -136,7 +137,7 @@ fn try_merchant_interception(
             continue;
         };
         let at_war = world.access(
-            |turn: Res<TurnState>, diplomacy: Res<DiplomacyState>, nations: Res<Nations>| {
+            |turn: Res<TurnState>, diplomacy: Res<DiplomacyState>, nations: Res<NationEntities>| {
                 attacker != nation
                     && nation_pair_war_stamp_out_of_date(
                         attacker,
@@ -148,7 +149,7 @@ fn try_merchant_interception(
             },
         );
         let blockaded_minor = world.access(
-            |turn: Res<TurnState>, diplomacy: Res<DiplomacyState>, nations: Res<Nations>| {
+            |turn: Res<TurnState>, diplomacy: Res<DiplomacyState>, nations: Res<NationEntities>| {
                 order == TaskForceOrder::Blockade
                     && owner.is_some_and(|id| MajorNationId::from_nation(id).is_none())
                     && nation_pair_war_stamp_out_of_date(
@@ -169,14 +170,19 @@ fn try_merchant_interception(
                 .count() as i32
         });
         let threshold = world.access(
-            |nations: Res<Nations>,
+            |nations: Res<NationEntities>,
+             output_counts: Query<&OutputCounts>,
              forces: Query<&FleetMembers>,
              ships: Query<(&ShipType, &JoinsOrder)>| {
-                let city = &nations.major(major).city;
-                let hold = city.average_allocation_weight_times_ten() as i16;
+                let hold = nations
+                    .city(major, &output_counts)
+                    .average_allocation_weight_times_ten() as i16;
                 let cargo = if hold > 0 { amount / hold } else { hold };
                 let speed = deci_speed(forces.get(id).expect("the raider has ships"), &ships);
-                (base + count + active + speed - city.average_descriptor_weight_times_ten()
+                (base + count + active + speed
+                    - nations
+                        .city(major, &output_counts)
+                        .average_descriptor_weight_times_ten()
                     + i32::from(cargo)
                     - 10) as i16
             },
@@ -185,7 +191,7 @@ fn try_merchant_interception(
             continue;
         }
         let hostile = world.access(
-            |turn: Res<TurnState>, diplomacy: Res<DiplomacyState>, nations: Res<Nations>| {
+            |turn: Res<TurnState>, diplomacy: Res<DiplomacyState>, nations: Res<NationEntities>| {
                 nation_pair_war_stamp_out_of_date(
                     nation,
                     Some(attacker),
@@ -279,12 +285,15 @@ fn intercept_deal(
     let lost = if outcome == Interception::TurnBack {
         0
     } else {
-        world.access(|mut rng: ResMut<RngState>, mut nations: ResMut<Nations>| {
-            nations
-                .major_mut(major)
-                .city
-                .allocate_random_resource_counts(deal.amount, &mut victims, &mut rng)
-        }) as i16
+        world.access(
+            |mut rng: ResMut<RngState>,
+             nations: Res<NationEntities>,
+             mut output_counts: Query<&mut OutputCounts>| {
+                nations
+                    .city_mut(major, &mut output_counts)
+                    .allocate_random_resource_counts(deal.amount, &mut victims, &mut rng)
+            },
+        ) as i16
     };
     let cargo_lost = !outbound && lost != 0;
     let resource = commodity.resource();
@@ -296,8 +305,7 @@ fn intercept_deal(
         detail_identity: BATTLE_REPORT_RUPT_IDENTITY,
     }];
     let captured = outcome == Interception::Capture;
-    let mut nations = world.resource_mut::<Nations>();
-    let nations = &mut *nations;
+
     for (ship, count) in victims {
         if count == 0 {
             continue;
@@ -312,15 +320,26 @@ fn intercept_deal(
             });
         }
         if captured && let Some(nation) = MajorNationId::from_nation(attacker) {
-            let held = &mut nations.major_mut(nation).city.ship_order_count_by_type[ship];
+            let held = &mut world
+                .city_mut::<OutputCounts>(nation)
+                .into_inner()
+                .ship_order_count_by_type[ship];
             *held = held.wrapping_add(count);
         }
     }
 
     if cargo_lost {
-        adjust_convoy_cargo(buyer, resource, -lost, nations);
+        world.access(
+            |nations: Res<NationEntities>, mut ledgers: Query<&mut TradeLedger>| {
+                adjust_convoy_cargo(buyer, resource, -lost, &nations, &mut ledgers)
+            },
+        );
         if captured {
-            adjust_convoy_cargo(attacker, resource, lost, nations);
+            world.access(
+                |nations: Res<NationEntities>, mut ledgers: Query<&mut TradeLedger>| {
+                    adjust_convoy_cargo(attacker, resource, lost, &nations, &mut ledgers)
+                },
+            );
             details.push(BattleReportUnit {
                 kind: BattleReportUnitKind::Resource(resource),
                 stock_or_required: lost,
@@ -354,44 +373,54 @@ fn intercept_deal(
         ]),
     });
 
-    let mut nations = world.resource_mut::<Nations>();
-    let nations = &mut *nations;
     // An outbound ship stopped at the buyer's port never completed the
     // purchase. A loaded ship turned back intact unwinds it the same way.
     let cancelled = !cargo_lost && (!outbound || port == TradePort::Home);
     if port == TradePort::Home || cancelled {
         let refund = i32::from(deal.amount).wrapping_mul(deal.unit_price);
-        for (nation, delta) in [(seller, refund.wrapping_neg()), (buyer, refund)] {
-            if let Some(common) = nations.common_mut(nation) {
-                common.treasury = common.treasury.wrapping_add(delta);
-            }
-            if let Some(power) = MajorNationId::from_nation(nation)
-                && let Some(major) = nations.majors.get_mut(&power)
-            {
-                let budget = if nation == buyer {
-                    &mut major.economy.budget_pool_delta
-                } else {
-                    &mut major.economy.budget_pool_base
-                };
-                *budget = budget.wrapping_sub(refund);
-            }
-        }
+        world.access(
+            |nations: Res<NationEntities>,
+             mut treasuries: Query<&mut Treasury>,
+             mut budgets: Query<&mut BudgetPool>| {
+                for (nation, delta) in [(seller, refund.wrapping_neg()), (buyer, refund)] {
+                    if let Some(mut treasury) = nations.get_mut(nation, &mut treasuries) {
+                        treasury.0 = treasury.0.wrapping_add(delta);
+                    }
+                    if let Some(mut budget) = nations.get_mut(nation, &mut budgets) {
+                        let pool = if nation == buyer {
+                            &mut budget.budget_pool_delta
+                        } else {
+                            &mut budget.budget_pool_base
+                        };
+                        *pool = pool.wrapping_sub(refund);
+                    }
+                }
+            },
+        );
     }
     if cancelled {
-        adjust_convoy_cargo(seller, resource, deal.amount, nations);
+        world.access(
+            |nations: Res<NationEntities>, mut ledgers: Query<&mut TradeLedger>| {
+                adjust_convoy_cargo(seller, resource, deal.amount, &nations, &mut ledgers)
+            },
+        );
     }
     if cargo_lost || cancelled {
-        for (nation, partner, status) in [(seller, buyer, -123_457), (buyer, seller, -123_459)] {
-            if let Some(power) = MajorNationId::from_nation(nation)
-                && let Some(major) = nations.majors.get_mut(&power)
-                && let Some(entry) = major.economy.deal_book[commodity]
-                    .iter_mut()
-                    .find(|e| e.nation == partner)
-            {
-                entry.amount = 0;
-                entry.unit_price = if cargo_lost { -123_456 } else { status };
-            }
-        }
+        world.access(
+            |nations: Res<NationEntities>, mut deal_books: Query<&mut DealBook>| {
+                for (nation, partner, status) in
+                    [(seller, buyer, -123_457), (buyer, seller, -123_459)]
+                {
+                    if let Some(mut deals) = nations.get_mut(nation, &mut deal_books)
+                        && let Some(entry) =
+                            deals.0[commodity].iter_mut().find(|e| e.nation == partner)
+                    {
+                        entry.amount = 0;
+                        entry.unit_price = if cargo_lost { -123_456 } else { status };
+                    }
+                }
+            },
+        );
     }
 }
 
@@ -399,12 +428,16 @@ fn adjust_convoy_cargo(
     nation: NationId,
     resource: ResourceKind,
     amount: i16,
-    nations: &mut Nations,
+    nations: &NationEntities,
+    ledgers: &mut Query<&mut TradeLedger>,
 ) {
     if let Some(power) = MajorNationId::from_nation(nation)
-        && let Some(major) = nations.majors.get_mut(&power)
+        && nations.contains(power)
     {
-        let cargo = &mut major.economy.purchased_items_by_resource[resource];
+        let cargo = &mut nations
+            .write(power, ledgers)
+            .into_inner()
+            .purchased_items_by_resource[resource];
         *cargo = cargo.wrapping_add(amount);
     }
 }

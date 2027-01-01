@@ -86,9 +86,10 @@ fn diplomacy_offer_message(
     assets: &RetailAssetsResource,
     prompt: DiplomacyOfferPrompt,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    names: &Query<&CountryName>,
 ) -> String {
-    let target = nation_label(prompt.source, nations);
+    let target = nation_label(prompt.source, nations, names);
     let (group, index) = match prompt.policy {
         DiplomacyPolicy::JoinEmpire => (0x274a, 0),
         DiplomacyPolicy::Alliance if prompt.warns_of_entanglements(diplomacy) => (0x274a, 8),
@@ -110,10 +111,11 @@ fn diplomacy_war_join_message(
     assets: &RetailAssetsResource,
     prompt: DiplomacyWarJoinPrompt,
     diplomacy: &DiplomacyState,
-    nations: &Nations,
+    nations: &NationEntities,
+    names: &Query<&CountryName>,
 ) -> String {
-    let minor = nation_label(prompt.target, nations);
-    let enemy = nation_label(prompt.source, nations);
+    let minor = nation_label(prompt.target, nations, names);
+    let enemy = nation_label(prompt.source, nations, names);
     let entangled = prompt.warns_of_entanglements(diplomacy);
     let (index, args): (u16, [&str; 4]) = match prompt.kind {
         DiplomacyWarJoinKind::DefendMinor => {
@@ -135,17 +137,18 @@ fn diplomacy_war_join_message(
 pub(super) fn render_diplomacy_letter(
     mut text: Single<&mut Text, With<DiplomacyLetter>>,
     diplomacy: Res<DiplomacyState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    names: Query<&CountryName>,
     pending: Res<PendingWorkState>,
     continuation: Res<TurnContinuation>,
     assets: Res<RetailAssetsResource>,
 ) {
     text.0 = match diplomacy_phase_result(&pending, &continuation) {
         DiplomacyPhaseResult::Offer(prompt) => {
-            diplomacy_offer_message(&assets, prompt, &diplomacy, &nations)
+            diplomacy_offer_message(&assets, prompt, &diplomacy, &nations, &names)
         }
         DiplomacyPhaseResult::WarJoin(prompt) => {
-            diplomacy_war_join_message(&assets, prompt, &diplomacy, &nations)
+            diplomacy_war_join_message(&assets, prompt, &diplomacy, &nations, &names)
         }
         DiplomacyPhaseResult::Resolved => unreachable!("bound letter requires a diplomacy prompt"),
     };

@@ -7,8 +7,28 @@ use imperialism_core::*;
 native!(great_power_pressure_human_debt, |world, (): ()| {
     world
         .access(
-            |turn: Res<TurnState>, market: Res<TradeMarketState>, mut nations: ResMut<Nations>| {
-                do_great_power_pressure_phase(&turn, &market, &mut nations)
+            |turn: Res<TurnState>,
+             market: Res<TradeMarketState>,
+             nations: Res<NationEntities>,
+             mut treasuries: Query<&mut Treasury>,
+             needs: Query<&TransportNeeds>,
+             aid: Query<&AidAllocation>,
+             mut credits: Query<&mut Credit>,
+             budgets: Query<&BudgetPool>,
+             autos: Query<&AutoGreatPowerState>,
+             mut stockpiles: Query<&mut Stockpile>| {
+                do_great_power_pressure_phase(
+                    &turn,
+                    &market,
+                    &nations,
+                    &mut treasuries,
+                    &needs,
+                    &aid,
+                    &mut credits,
+                    &budgets,
+                    &autos,
+                    &mut stockpiles,
+                )
             },
         )
         .contains(&DebtNotice::Bankruptcy)
@@ -16,8 +36,28 @@ native!(great_power_pressure_human_debt, |world, (): ()| {
 
 native!(great_power_pressure_forced_sale, |world, (): ()| {
     let notices = world.access(
-        |turn: Res<TurnState>, market: Res<TradeMarketState>, mut nations: ResMut<Nations>| {
-            do_great_power_pressure_phase(&turn, &market, &mut nations)
+        |turn: Res<TurnState>,
+         market: Res<TradeMarketState>,
+         nations: Res<NationEntities>,
+         mut treasuries: Query<&mut Treasury>,
+         needs: Query<&TransportNeeds>,
+         aid: Query<&AidAllocation>,
+         mut credits: Query<&mut Credit>,
+         budgets: Query<&BudgetPool>,
+         autos: Query<&AutoGreatPowerState>,
+         mut stockpiles: Query<&mut Stockpile>| {
+            do_great_power_pressure_phase(
+                &turn,
+                &market,
+                &nations,
+                &mut treasuries,
+                &needs,
+                &aid,
+                &mut credits,
+                &budgets,
+                &autos,
+                &mut stockpiles,
+            )
         },
     );
     assert_eq!(notices.front(), Some(&DebtNotice::ForcedSale));
@@ -31,8 +71,28 @@ native!(great_power_pressure_forced_sale, |world, (): ()| {
 
 native!(great_power_pressure_bankruptcy, |world, (): ()| {
     let notices = world.access(
-        |turn: Res<TurnState>, market: Res<TradeMarketState>, mut nations: ResMut<Nations>| {
-            do_great_power_pressure_phase(&turn, &market, &mut nations)
+        |turn: Res<TurnState>,
+         market: Res<TradeMarketState>,
+         nations: Res<NationEntities>,
+         mut treasuries: Query<&mut Treasury>,
+         needs: Query<&TransportNeeds>,
+         aid: Query<&AidAllocation>,
+         mut credits: Query<&mut Credit>,
+         budgets: Query<&BudgetPool>,
+         autos: Query<&AutoGreatPowerState>,
+         mut stockpiles: Query<&mut Stockpile>| {
+            do_great_power_pressure_phase(
+                &turn,
+                &market,
+                &nations,
+                &mut treasuries,
+                &needs,
+                &aid,
+                &mut credits,
+                &budgets,
+                &autos,
+                &mut stockpiles,
+            )
         },
     );
     assert_eq!(notices, [DebtNotice::Bankruptcy]);
@@ -42,8 +102,29 @@ native!(great_power_pressure_bankruptcy, |world, (): ()| {
 native!(great_power_pressure_ai_noop, |world, case: NationCase| {
     world
         .access(
-            |turn: Res<TurnState>, market: Res<TradeMarketState>, mut nations: ResMut<Nations>| {
-                update_great_power_pressure(case.nation, &turn, &market, &mut nations)
+            |turn: Res<TurnState>,
+             market: Res<TradeMarketState>,
+             nations: Res<NationEntities>,
+             mut treasuries: Query<&mut Treasury>,
+             needs: Query<&TransportNeeds>,
+             aid: Query<&AidAllocation>,
+             mut credits: Query<&mut Credit>,
+             budgets: Query<&BudgetPool>,
+             autos: Query<&AutoGreatPowerState>,
+             mut stockpiles: Query<&mut Stockpile>| {
+                update_great_power_pressure(
+                    case.nation,
+                    &turn,
+                    &market,
+                    &nations,
+                    &mut treasuries,
+                    &needs,
+                    &aid,
+                    &mut credits,
+                    &budgets,
+                    &autos,
+                    &mut stockpiles,
+                )
             },
         )
         .contains(&DebtNotice::Bankruptcy)
@@ -54,72 +135,11 @@ native!(season_advance_clears_status_flags, |world, (): ()| {
 });
 
 native!(turn_alerts_skip_first_economic_turn, |world, (): ()| {
-    !world
-        .access(
-            |mut turn: ResMut<TurnState>,
-             map: Res<MapMgr>,
-             provinces: Res<ProvinceEntities>,
-             owners: ProvinceOwners,
-             forts: Query<&Fortification>,
-             ocean: Res<Ocean>,
-             technology: Res<TechnologyState>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<Nations>,
-             units: FightingUnits,
-             navy: FightingShips,
-             landings: Landings| {
-                show_turn_alerts(
-                    true,
-                    &mut turn,
-                    &map,
-                    &provinces,
-                    &owners,
-                    &forts,
-                    &ocean,
-                    &technology,
-                    &diplomacy,
-                    &nations,
-                    &units,
-                    &navy,
-                    &landings,
-                )
-            },
-        )
-        .is_empty()
+    !show_turn_alerts(true, world).is_empty()
 });
 
 native!(turn_alerts_later_turn, |world, (): ()| {
-    world
-        .access(
-            |mut turn: ResMut<TurnState>,
-             map: Res<MapMgr>,
-             provinces: Res<ProvinceEntities>,
-             owners: ProvinceOwners,
-             forts: Query<&Fortification>,
-             ocean: Res<Ocean>,
-             technology: Res<TechnologyState>,
-             diplomacy: Res<DiplomacyState>,
-             nations: Res<Nations>,
-             units: FightingUnits,
-             navy: FightingShips,
-             landings: Landings| {
-                show_turn_alerts(
-                    true,
-                    &mut turn,
-                    &map,
-                    &provinces,
-                    &owners,
-                    &forts,
-                    &ocean,
-                    &technology,
-                    &diplomacy,
-                    &nations,
-                    &units,
-                    &navy,
-                    &landings,
-                )
-            },
-        )
+    show_turn_alerts(true, world)
         .into_iter()
         .map(|alert| match alert {
             TurnAlert::LandCapitolThreatened => 0x29,
@@ -133,7 +153,14 @@ native!(turn_alerts_later_turn, |world, (): ()| {
 });
 
 native!(diplomacy_offer_gate, |world, (): ()| {
-    imperialism_core::diplomacy_offer_gate(world.resource(), world.resource(), world.resource())
+    world.access(
+        |turn: Res<TurnState>,
+         nations: Res<NationEntities>,
+         statuses: Query<&CountryStatus>,
+         battle_reports: Res<BattleReports>| {
+            imperialism_core::diplomacy_offer_gate(&turn, &nations, &statuses, &battle_reports)
+        },
+    )
 });
 
 native!(quarter_gate_off_decade, |world, (): ()| {
@@ -157,8 +184,16 @@ native!(
     ],
     |world, (): ()| {
         world.access(
-            |technology: Res<TechnologyState>, mut nations: ResMut<Nations>| {
-                mark_all_pending_status_flags_handled(&technology, &mut nations)
+            |technology: Res<TechnologyState>,
+             nations: Res<NationEntities>,
+             statuses: Query<&CountryStatus>,
+             mut pending_actions: Query<&mut PendingActions>| {
+                mark_all_pending_status_flags_handled(
+                    &technology,
+                    &nations,
+                    &statuses,
+                    &mut pending_actions,
+                )
             },
         );
     }

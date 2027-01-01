@@ -11,9 +11,9 @@ use crate::ui::widgets::{NumberedArrowParts, PlacardParts};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use imperialism_core::{
-    CurrentWork, DiplomacyState, FleetMembers, Fortification, JoinsOrder, MapMgr, Nations,
-    NavalAggression, ProvinceEntities, ShipType, StandingCivilians, StandingOrders,
-    StrategicSelection, TaskForceId, TechnologyState, TurnState,
+    CurrentWork, DiplomacyState, FleetMembers, Fortification, Holdings, JoinsOrder, MapMgr,
+    NationEntities, NavalAggression, ProvinceEntities, ShipType, StandingCivilians, StandingOrders,
+    StrategicSelection, TaskForceId, TechnologyState, TownState, TownTile, Towns, TurnState,
 };
 use imperialism_formats::PictureId;
 
@@ -47,14 +47,17 @@ pub(super) fn sync_toolbars(
     map: Res<MapMgr>,
     technology: Res<TechnologyState>,
     diplomacy: Res<DiplomacyState>,
-    nations: Res<Nations>,
+    nations: Res<NationEntities>,
+    (forts, holdings, towns): (Query<&Fortification>, Query<&Holdings>, Query<&Towns>),
+    (town_tiles, town_states): (Query<&TownTile>, Query<&TownState>),
     provinces: Res<ProvinceEntities>,
-    forts: Query<&Fortification>,
     units: StandingOrders,
     (civilians, work): (StandingCivilians, CurrentWork),
-    forces: Query<&FleetMembers>,
+    (forces, aggression): (
+        Query<&FleetMembers>,
+        Query<&NavalAggression, With<TaskForceId>>,
+    ),
     ships: Query<(&ShipType, &JoinsOrder)>,
-    aggression: Query<&NavalAggression, With<TaskForceId>>,
     toolbar: Single<(&MapSelection, &mut MapToolbars)>,
     mut pages: Query<&mut Node>,
     mut widgets: ToolbarWidgets,
@@ -73,6 +76,10 @@ pub(super) fn sync_toolbars(
                 &technology,
                 &diplomacy,
                 &nations,
+                &holdings,
+                &towns,
+                &town_tiles,
+                &town_states,
                 &civilians,
                 &work,
             );
