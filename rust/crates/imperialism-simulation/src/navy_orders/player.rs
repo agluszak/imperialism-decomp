@@ -544,19 +544,31 @@ mod tests {
 
     #[test]
     fn assembly_and_refill_order_the_live_roster_by_toolbar_slot() {
-        let (mut world, old, first, second) = two_selected_frigates();
-        let world = &mut world;
-        world.despawn(old);
+        let world = &mut game_state().start();
         let nation = NationId::new(0);
-        let ironclad = ShipRecord {
-            ship_type: ShipType::AdvancedIronclad,
-            ..frigate(nation, "Gamma")
-        };
-        let ironclad = insert_ship(ironclad, world);
+        let [first, ironclad, second, line] = [
+            ShipType::Frigate,
+            ShipType::AdvancedIronclad,
+            ShipType::Frigate,
+            ShipType::ShipOfTheLine,
+        ]
+        .map(|ship_type| {
+            let ship = ShipRecord {
+                ship_type,
+                strength: ship_stock_cap(ship_type),
+                ..frigate(nation, "")
+            };
+            insert_ship(ship, world)
+        });
         let force = demand_task_force_for_zone(ZONE, nation, world).unwrap();
         assert_eq!(
             members(force, world),
-            [(ironclad, true), (first, true), (second, true)]
+            [
+                (ironclad, true),
+                (line, true),
+                (first, true),
+                (second, true)
+            ]
         );
         assert_eq!(world.get(force), Some(&Flagship(Some(ironclad))));
 
@@ -566,6 +578,7 @@ mod tests {
             members(force, world),
             [
                 (ironclad, false),
+                (line, false),
                 (reinforcement, true),
                 (first, false),
                 (second, false)
@@ -580,6 +593,7 @@ mod tests {
             members(force, world),
             [(ironclad, true), (reinforcement, true)]
         );
+        assert_eq!(force_of(line, world), None);
         assert_eq!(force_of(first, world), None);
         assert_eq!(force_of(second, world), None);
     }
