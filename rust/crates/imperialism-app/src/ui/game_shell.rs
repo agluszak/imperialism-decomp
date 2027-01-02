@@ -65,9 +65,10 @@ impl Plugin for GameShellPlugin {
             game_window_key.run_if(screen_accepts_input().and_then(resource_exists::<TurnState>)),
         )
         .add_observer(
-            apply_shortcut.run_if(screen_accepts_input().and_then(resource_exists::<TurnState>)),
-        )
-        .add_observer(open_management_screen);
+            apply_shortcut
+                .pipe(open_management_screen)
+                .run_if(screen_accepts_input().and_then(resource_exists::<TurnState>)),
+        );
         app.add_systems(
             Update,
             render_game_status
@@ -290,16 +291,16 @@ fn apply_shortcut(
     state: Res<State<AppState>>,
     mut audio: crate::media::RetailAudioAssets,
     mut commands: Commands,
-) {
+) -> Option<AppState> {
     audio.play(&mut commands, SoundId::UI_CLICK);
     match *shortcut {
-        GameShortcut::Help => map_help::spawn(&mut commands, *state.get()),
-        GameShortcut::Open(screen) => commands.trigger(OpenManagementScreen(screen)),
+        GameShortcut::Help => {
+            map_help::spawn(&mut commands, *state.get());
+            None
+        }
+        GameShortcut::Open(screen) => Some(screen),
     }
 }
-
-#[derive(Event)]
-struct OpenManagementScreen(AppState);
 
 pub(super) fn bind_management_control(
     commands: &mut Commands,
@@ -325,26 +326,26 @@ pub(super) fn bind_management_control(
     bind_screen_action(
         commands,
         entity,
-        move |_: On<ScreenAction>, mut commands: Commands| {
-            commands.trigger(OpenManagementScreen(destination));
-        },
+        (move |_: On<ScreenAction>| Some(destination)).pipe(open_management_screen),
     );
 }
 
 fn open_management_screen(
-    request: On<OpenManagementScreen>,
+    In(destination): In<Option<AppState>>,
     mut next_state: ResMut<NextState<AppState>>,
     turn: Res<TurnState>,
     nations: Res<NationEntities>,
     statuses: Query<&CountryStatus>,
 ) {
-    if nation_is_eligible_for_optional_phase(
-        turn.active_nation,
-        nations
-            .nation(turn.active_nation)
-            .and_then(|entity| statuses.get(entity).ok()),
-    ) {
-        next_state.set(request.0);
+    if let Some(destination) = destination
+        && nation_is_eligible_for_optional_phase(
+            turn.active_nation,
+            nations
+                .nation(turn.active_nation)
+                .and_then(|entity| statuses.get(entity).ok()),
+        )
+    {
+        next_state.set(destination);
     }
 }
 
