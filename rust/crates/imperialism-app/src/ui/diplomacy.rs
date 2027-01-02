@@ -1,14 +1,10 @@
-use super::GameSession;
-use super::RetailUiAssets;
 use super::council_map::{country_picture, spawn_vote_flags};
 use super::cursor::RequestedCursor;
 use super::diplomacy_map::{
     DIPLOMACY_MAP_HEIGHT, DIPLOMACY_MAP_WIDTH, TileInk, diplomacy_map_owners, map_bands,
     nation_at_normalized, paint_bands,
 };
-use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_management_nav};
-use super::generated;
 use super::hover_help::HoverHelpText;
 use super::input::{
     ScreenAction, bind_radio_action, bind_screen_action, ctrl_held, screen_accepts_input,
@@ -17,12 +13,12 @@ use super::input::{
 use super::linger::{Minister, MinisterHeading, bind_linger_dialog, open_linger_dialog};
 use super::retail::resources::ResourceKindRetailResources;
 use super::retail::{RetailTextAssets, SceneParts, absolute_node};
-use super::session::{GameActions, TurnResponse, game_or_view_changed, next_prompt};
+use super::session::{TurnResponse, next_prompt};
 use super::window::DialogChoice;
-use crate::AppState;
-use crate::RetailAssetsResource;
+use super::{RetailUiAssets, format_currency, generated};
 use crate::media::{ButtonClickSound, RetailAudioAssets};
 use crate::ui::game_shell::ManagementNav;
+use crate::{AppState, RetailAssetsResource};
 use bevy::input::{ButtonState, keyboard::KeyboardInput};
 use bevy::input_focus::FocusedInput;
 use bevy::math::Rect;
@@ -32,8 +28,9 @@ use bevy::ui::{Checked, InteractionDisabled, RelativeCursorPosition};
 use bevy::ui_widgets::Activate;
 use bevy::window::PrimaryWindow;
 use enum_map::{Enum, EnumMap, enum_map};
-use imperialism_core::*;
 use imperialism_formats::*;
+use imperialism_model::*;
+use imperialism_simulation::*;
 
 mod letter;
 mod map;
@@ -47,13 +44,13 @@ use letter::{
     enable_letter_controls, pose_next_letter, render_diplomacy_letter,
 };
 use map::{
-    DiplomacyMapPicture, bind_diplomacy_map, bind_diplomacy_map_key, diplomacy_information,
-    render_diplomacy_map, sync_diplomacy_information, sync_diplomacy_map_cursor,
+    DiplomacyMapPicture, bind_diplomacy_map, bind_diplomacy_map_key, render_diplomacy_map,
+    sync_diplomacy_information, sync_diplomacy_map_cursor,
 };
-use orders::{apply_diplomacy_target, on_diplomacy_map_click};
+use orders::{answer_order, apply_diplomacy_target, on_diplomacy_map_click};
 use panel::{
     bind_diplomacy_panel_text, layout_diplomacy_panel_text, spawn_panel_text,
-    sync_diplomacy_panel_text,
+    sync_country_information, sync_diplomacy_panel_text,
 };
 
 const PANEL_TOP: f32 = 354.0;
@@ -204,19 +201,19 @@ struct DiplomacyScreen {
 }
 
 impl DiplomacyScreen {
-    fn open(game: &GameState) -> Self {
+    fn open(turn: &TurnState, pending: &PendingWorkState, continuation: &TurnContinuation) -> Self {
         let mut screen = Self {
-            framed_nation: game.turn().active_nation,
+            framed_nation: turn.active_nation,
             mode: DiplomacyMode::from_topic(DiplomacyTopic::Information),
         };
-        screen.pose_pending(game);
+        screen.pose_pending(pending, continuation);
         screen
     }
 
     /// Pose once per turn stop. A war-join letter retains the map frame,
     /// while PoseOffer explicitly frames the nation making the proposal.
-    fn pose_pending(&mut self, game: &GameState) {
-        match game.diplomacy_phase_result() {
+    fn pose_pending(&mut self, pending: &PendingWorkState, continuation: &TurnContinuation) {
+        match diplomacy_phase_result(pending, continuation) {
             DiplomacyPhaseResult::Offer(prompt) => {
                 self.mode = DiplomacyMode::Offers;
                 self.framed_nation = prompt.source;
@@ -274,7 +271,7 @@ impl Plugin for DiplomacyPlugin {
         app.add_systems(
             OnEnter(AppState::Diplomacy),
             (
-                super::diplomacy_map::prepare_map_labels,
+                remember_overlay_anchors,
                 enter_diplomacy_screen,
                 bind_diplomacy_screen,
                 render_diplomacy_letter,
@@ -290,25 +287,96 @@ impl Plugin for DiplomacyPlugin {
             (
                 (render_diplomacy_chrome, enable_letter_controls)
                     .run_if(any_match_filter::<Changed<DiplomacyScreen>>),
-                (
-                    sync_diplomacy_panel_text,
-                    sync_diplomacy_information,
-                    render_diplomacy_map,
-                )
-                    .run_if(game_or_view_changed::<Changed<DiplomacyScreen>>),
+                sync_diplomacy_panel_text.run_if(
+                    resource_exists_and_changed::<TurnState>
+                        .or_eager(resource_exists_and_changed::<DiplomacyState>)
+                        .or_eager(resource_exists_and_changed::<NationEntities>)
+                        .or_eager(
+                            any_match_filter::<
+                                Or<(
+                                    Changed<DiplomacyScreen>,
+                                    Changed<CountryName>,
+                                    Changed<ForeignPolicies>,
+                                )>,
+                            >,
+                        ),
+                ),
+                military_arms
+                    .pipe(sync_country_information)
+                    .run_if(|screen: Single<&DiplomacyScreen>| {
+                        screen.topic() == DiplomacyTopic::Information
+                    })
+                    .run_if(
+                        resource_exists_and_changed::<TurnState>
+                            .or_eager(resource_exists_and_changed::<MapMgr>)
+                            .or_eager(resource_exists_and_changed::<TradeMarket>)
+                            .or_eager(resource_exists_and_changed::<TechnologyState>)
+                            .or_eager(resource_exists_and_changed::<DiplomacyState>)
+                            .or_eager(resource_exists_and_changed::<NationEntities>)
+                            .or_eager(resource_exists_and_changed::<FleetRoster>)
+                            .or_eager(
+                                any_match_filter::<
+                                    Or<(
+                                        Changed<CountryStatus>,
+                                        Changed<Holdings>,
+                                        Changed<TradePolicies>,
+                                        Changed<CountryName>,
+                                        Changed<MinorTradeState>,
+                                        Changed<Production>,
+                                        Changed<Owner>,
+                                        Changed<MilitaryUnitKind>,
+                                        Changed<ShipType>,
+                                        Changed<DiplomacyScreen>,
+                                    )>,
+                                >,
+                            ),
+                    ),
+                sync_diplomacy_information.run_if(
+                    resource_exists_and_changed::<DiplomacyState>
+                        .or_eager(resource_exists_and_changed::<NationEntities>)
+                        .or_eager(
+                            any_match_filter::<
+                                Or<(
+                                    Changed<HomeTile>,
+                                    Changed<OverlayAnchor>,
+                                    Changed<TradePolicies>,
+                                    Changed<ForeignPolicies>,
+                                    Changed<ColonyBoycotts>,
+                                    Changed<DiplomacyScreen>,
+                                )>,
+                            >,
+                        ),
+                ),
+                render_diplomacy_map.run_if(
+                    resource_exists_and_changed::<MapMgr>
+                        .or_eager(resource_exists_and_changed::<DiplomacyState>)
+                        .or_eager(resource_exists_and_changed::<NationEntities>)
+                        .or_eager(any_match_filter::<Changed<DiplomacyScreen>>),
+                ),
                 layout_diplomacy_panel_text,
                 super::diplomacy_map::layout_diplomacy_nation_label_entities,
                 sync_diplomacy_map_cursor.run_if(
-                    game_or_view_changed::<
-                        Or<(
-                            Changed<DiplomacyScreen>,
-                            (With<DiplomacyMapPicture>, Changed<RelativeCursorPosition>),
-                        )>,
-                    >,
+                    resource_exists_and_changed::<TurnState>
+                        .or_eager(resource_exists_and_changed::<MapMgr>)
+                        .or_eager(resource_exists_and_changed::<DiplomacyState>)
+                        .or_eager(resource_exists_and_changed::<NationEntities>)
+                        .or_eager(
+                            any_match_filter::<
+                                Or<(
+                                    Changed<CountryStatus>,
+                                    Changed<Treasury>,
+                                    Changed<ForeignPolicies>,
+                                    Changed<Credit>,
+                                    Changed<DiplomacyScreen>,
+                                    (With<DiplomacyMapPicture>, Changed<RelativeCursorPosition>),
+                                )>,
+                            >,
+                        ),
                 ),
             )
                 .run_if(in_state(AppState::Diplomacy)),
         )
+        .add_observer(answer_order)
         .add_observer(
             diplomacy_offer_key
                 .run_if(in_state(AppState::Diplomacy).and_then(screen_accepts_input())),
@@ -316,9 +384,14 @@ impl Plugin for DiplomacyPlugin {
     }
 }
 
-fn enter_diplomacy_screen(mut commands: Commands, session: Res<GameSession>) {
+fn enter_diplomacy_screen(
+    mut commands: Commands,
+    turn: Res<TurnState>,
+    pending: Res<PendingWorkState>,
+    continuation: Res<TurnContinuation>,
+) {
     let root = commands.spawn_scene(generated::diplo_2008()).id();
-    let screen = DiplomacyScreen::open(session.game());
+    let screen = DiplomacyScreen::open(&turn, &pending, &continuation);
     commands
         .entity(root)
         .insert((screen, DespawnOnExit(AppState::Diplomacy)));
@@ -328,23 +401,18 @@ fn bind_diplomacy_screen(
     mut commands: Commands,
     scene: Single<(Entity, &generated::Diplo2008), Added<generated::Diplo2008>>,
     mut assets: RetailUiAssets,
-    session: Res<GameSession>,
+    map: Res<MapMgr>,
+    provinces: Res<ProvinceEntities>,
+    owners: ProvinceOwners,
+    diplomacy: Res<DiplomacyState>,
+    nations: Res<NationEntities>,
+    labels: Query<super::diplomacy_map::CountryLabel>,
+    pending: Res<PendingWorkState>,
+    continuation: Res<TurnContinuation>,
 ) {
     let (root, scene) = *scene;
     bind_game_status_display(&mut commands, &assets, root, [scene.seas, scene.trea]);
-    let view = bind_diplomacy_controls(&mut commands, root, scene, &mut assets, session.game());
-    let panel_content = bind_diplomacy_panel_text(&mut commands, &assets, scene, &view);
-    commands.entity(root).insert((view, panel_content));
-}
-
-fn bind_diplomacy_controls(
-    commands: &mut Commands,
-    root: Entity,
-    scene: &generated::Diplo2008,
-    assets: &mut RetailUiAssets,
-    game: &GameState,
-) -> DiplomacyView {
-    let posing = game.diplomacy_phase_result() != DiplomacyPhaseResult::Resolved;
+    let posing = diplomacy_phase_result(&pending, &continuation) != DiplomacyPhaseResult::Resolved;
     let main = scene.main;
     if posing {
         for control in [scene.topb.node, scene.quer, scene.end] {
@@ -355,7 +423,7 @@ fn bind_diplomacy_controls(
             .insert(ImageNode::new(assets.picture(PictureId::new(8400))));
     } else {
         bind_management_nav(
-            commands,
+            &mut commands,
             root,
             &ManagementNav {
                 toolbar: scene.topb,
@@ -380,15 +448,15 @@ fn bind_diplomacy_controls(
         DiplomacyTopic::Offers => panel(scene.offr, 8410),
     };
 
-    bind_diplomacy_tabs(commands, scene, posing, assets);
-    bind_diplomacy_radios(commands, scene, assets);
+    bind_diplomacy_tabs(&mut commands, scene, posing, &assets);
+    bind_diplomacy_radios(&mut commands, scene, &assets);
 
     // The single-player view always uses the letter, never the multiplayer wait sheet.
     commands.entity(scene.wait).despawn();
     let accept = scene.acce;
     let reject = scene.reje;
     if posing {
-        let text = bind_offer_text(commands, assets, scene.prop);
+        let text = bind_offer_text(&mut commands, &assets, scene.prop);
         commands
             .entity(text)
             .insert(DiplomacyLetter { accept, reject });
@@ -399,29 +467,44 @@ fn bind_diplomacy_controls(
                 ButtonClickSound(SoundId::new(0x1388)),
             ));
         }
-        bind_screen_action(commands, accept, answer_diplomacy_offer::<true>);
-        bind_screen_action(commands, reject, answer_diplomacy_offer::<false>);
+        bind_screen_action(&mut commands, accept, answer_diplomacy_offer::<true>);
+        bind_screen_action(&mut commands, reject, answer_diplomacy_offer::<false>);
     } else {
         for button in [accept, reject] {
             commands.entity(button).insert(InteractionDisabled);
         }
     }
 
-    let vote_layer = bind_diplomacy_map(commands, main, assets, game);
+    let vote_layer = bind_diplomacy_map(
+        &mut commands,
+        main,
+        &mut assets,
+        &map,
+        ProvinceId::all().filter(|&id| owners.get(provinces[id]).unwrap().0.is_some()),
+        &diplomacy,
+        &nations,
+        labels.iter_many(nations.in_slot_order()).matched(),
+    );
     let map_keys = enum_map! {
         DiplomacyInformationOverlay::Owner => assets.picture(PictureId::new(0x1393)),
         DiplomacyInformationOverlay::RelationshipType => assets.picture(PictureId::new(0x1395)),
         DiplomacyInformationOverlay::RelationshipNotch => assets.picture(PictureId::new(0x1396)),
         DiplomacyInformationOverlay::Trade => assets.picture(PictureId::new(0x1397)),
     };
-    let map_key_labels = bind_diplomacy_map_key(commands, &scene.info, assets, game);
-
-    DiplomacyView {
+    let map_key_labels = bind_diplomacy_map_key(&mut commands, &scene.info, &assets, |id| {
+        nations
+            .nation(id)
+            .and_then(|entity| labels.get(entity).ok())
+            .map(|(_, name, ..)| name.0.as_str())
+    });
+    let view = DiplomacyView {
         vote_layer,
         panels,
         map_key_labels,
         map_keys,
-    }
+    };
+    let panel_content = bind_diplomacy_panel_text(&mut commands, &assets, scene, &view);
+    commands.entity(root).insert((view, panel_content));
 }
 
 fn bind_diplomacy_tabs(
@@ -452,8 +535,8 @@ fn bind_diplomacy_tabs(
         };
         let choose = move |_: On<ScreenAction>,
                            screen: Single<&mut DiplomacyScreen>,
-                           session: Res<GameSession>| {
-            let next = screen.with_topic(destination, session.game().turn().active_nation);
+                           turn: Res<TurnState>| {
+            let next = screen.with_topic(destination, turn.active_nation);
             screen.into_inner().set_if_neq(next);
         };
         entity
@@ -568,14 +651,6 @@ fn on_diplomacy_radio(
             .map_unchanged(|screen| &mut screen.mode)
             .set_if_neq(mode);
     }
-}
-
-fn nation_label(state: &GameState, nation: NationId) -> String {
-    state
-        .nations()
-        .display_name(nation)
-        .unwrap_or("")
-        .to_string()
 }
 
 fn render_diplomacy_chrome(

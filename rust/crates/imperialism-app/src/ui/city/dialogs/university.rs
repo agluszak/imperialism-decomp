@@ -26,13 +26,14 @@ pub(in crate::ui::city) fn bind_university(
     mut commands: Commands,
     scenes: SceneParts<generated::Univ9210>,
     mut assets: RetailUiAssets,
-    session: Res<GameSession>,
+    turn: Res<TurnState>,
+    technology: Res<TechnologyState>,
 ) {
     let scene = scenes.of(root);
     let labels = [scene.titl, scene.fix0, scene.fix1];
     bind_recruitment_labels(&mut commands, &assets, labels, 0x2723, 0xa);
-    let nation = session.active_major_nation();
-    let available = session.game().technology().university_by_nation[nation].available;
+    let nation = turn.active_major_nation();
+    let available = technology.university_by_nation[nation].available;
     for (kind, row) in university_rows(scene) {
         bind_recruitment_order_row(
             &mut commands,
@@ -85,32 +86,33 @@ pub(in crate::ui::city) fn bind_university(
 
 pub(in crate::ui::city) fn render_university(
     dialog: Single<(&generated::Univ9210, Ref<UniversityUi>)>,
-    session: Res<GameSession>,
+    turn: Res<TurnState>,
+    technology: Res<TechnologyState>,
+    nations: Res<NationEntities>,
+    cities: Query<CityEconomyReadOnly>,
     mut assets: RetailUiAssets,
     mut ui: CityUi,
 ) {
     let (scene, view) = dialog.into_inner();
     let normal_color = assets.palette_color(0xd2);
     let warning_color = assets.palette_color(0xcb);
-    let nation = session.active_major_nation();
+    let nation = turn.active_major_nation();
+    let city = cities.get(nations[nation]).unwrap();
     for (kind, row) in university_rows(scene) {
         row.render(
             &mut ui,
             kind == view.selected,
-            session
-                .game()
-                .city_order_quantity(nation, CityOrderId::CivilianRecruit(kind)),
+            city.quantity(CityOrderId::CivilianRecruit(kind)),
         );
     }
     let kind = view.selected;
-    let major = session.game().nations().major(nation);
-    let city = &major.city;
+
     let spec = civilian_recruitment_spec(kind);
-    let workforce_available = city.population.available_workers(spec.workforce);
+    let workforce_available = city.workforce.available_workers(spec.workforce);
     let available = [
         workforce_available.to_string(),
         city.stockpile[spec.primary.resource].to_string(),
-        format_currency(major.common.treasury),
+        format_currency(city.treasury.0),
     ];
     let available_labels = [scene.aexp, scene.apap, scene.trea];
     for (entity, value) in available_labels.into_iter().zip(available) {
@@ -119,7 +121,7 @@ pub(in crate::ui::city) fn render_university(
     let insufficiencies = [
         workforce_available < 1,
         city.stockpile[spec.primary.resource] < spec.primary.per_unit(),
-        major.common.treasury < i32::from(spec.cash_per_unit),
+        city.treasury.0 < i32::from(spec.cash_per_unit),
     ];
     for (entity, insufficient) in available_labels.iter().zip(&insufficiencies) {
         ui.color(
@@ -145,7 +147,7 @@ pub(in crate::ui::city) fn render_university(
         ui.text(entity, value);
     }
     let specialties = CIVILIAN_RESOURCE_SPECIALTIES[kind];
-    let levels = &session.game().technology().university_by_nation[nation].requirement_levels;
+    let levels = &technology.university_by_nation[nation].requirement_levels;
     let maximum = specialties
         .iter()
         .flatten()

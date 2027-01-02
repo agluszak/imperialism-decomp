@@ -139,7 +139,7 @@ fn bind_prompt(
     scenes: SceneParts<generated::Linger2020>,
     assets: RetailTextAssets,
 ) {
-    // `TViewMgr::DispatchGameStateEventIfLocalizedPromptAccepted` for single-player.
+    // `TViewMgr::DispatchGameSnapshotEventIfLocalizedPromptAccepted` for single-player.
     let index = match prompt {
         Prompt::NewGame => 0x2b,
         Prompt::Quit => 0x2a,
@@ -166,6 +166,8 @@ mod tests {
     use crate::ui::window::ModalWindow;
     use crate::ui::{LoadSavePlugin, SaveDirectory, insert_game_session_world, test_support};
     use bevy::ui_widgets::Activate;
+
+    use imperialism_model::TurnState;
 
     fn open_menu() -> anyhow::Result<(App, Entity)> {
         let mut app = test_support::retail_app(AppState::StrategicMap)?;
@@ -249,25 +251,25 @@ mod tests {
         app.world_mut().trigger(Activate { entity: dismiss });
         app.update();
         assert!(app.world().get_entity(prompt).is_err());
-        assert!(app.world().contains_resource::<crate::ui::GameSession>());
+        assert!(app.world().contains_resource::<TurnState>());
 
         for entity in [new_game, cancel, new_game] {
             app.world_mut().trigger(Activate { entity });
         }
         app.update();
         assert!(app.world().get_entity(root).is_ok());
-        assert!(app.world().contains_resource::<crate::ui::GameSession>());
+        assert!(app.world().contains_resource::<TurnState>());
         let prompt = test_support::nested_modal(app.world_mut(), root);
         let entity = test_support::scene_in::<generated::Linger2020>(app.world_mut(), prompt).okay;
         let cover = app.world_mut().spawn(crate::ui::window::ModalWindow).id();
         app.world_mut().trigger(Activate { entity });
         app.update();
         assert!(app.world().get_entity(prompt).is_ok());
-        assert!(app.world().contains_resource::<crate::ui::GameSession>());
+        assert!(app.world().contains_resource::<TurnState>());
         app.world_mut().despawn(cover);
         app.world_mut().trigger(Activate { entity });
         app.update();
-        assert!(!app.world().contains_resource::<crate::ui::GameSession>());
+        assert!(!app.world().contains_resource::<TurnState>());
         assert_eq!(
             *app.world().resource::<State<AppState>>().get(),
             AppState::MainMenu

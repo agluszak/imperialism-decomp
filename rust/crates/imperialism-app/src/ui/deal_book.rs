@@ -1,8 +1,4 @@
-use super::GameSession;
-use super::RetailUiAssets;
-use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_report_navigation};
-use super::generated;
 use super::hover_help::HoverHelpText;
 use super::input::{ScreenAction, bind_screen_action, screen_accepts_input};
 use super::retail::resources::ResourceKindRetailResources;
@@ -10,6 +6,7 @@ use super::retail::{RetailTextAssets, absolute_node};
 use super::session::TurnResponse;
 use super::widgets::{PageIndex, set_control_visible};
 use super::window::set_window_position;
+use super::{RetailUiAssets, format_currency, generated};
 use crate::AppState;
 use crate::media::{ButtonClickSound, RetailAudioAssets};
 use bevy::picking::events::PointerClick;
@@ -18,8 +15,9 @@ use bevy::ui::{InteractionDisabled, RelativeCursorPosition};
 #[cfg(test)]
 use bevy::ui_widgets::Activate;
 use bevy::ui_widgets::Button as UiButton;
-use imperialism_core::*;
 use imperialism_formats::*;
+use imperialism_model::*;
+use imperialism_simulation::*;
 
 mod pages;
 #[cfg(test)]
@@ -87,18 +85,16 @@ impl DealBookControls {
         }
     }
 
-    fn hide_corners(&self, visibility: &mut Query<&mut Visibility>) {
-        // A direct activation may follow in the same frame. Retire the
-        // old spread's corners immediately, before binding the new pages.
-        for button in [self.page_previous, self.page_next] {
-            set_visible(visibility, button, false);
-        }
+    fn corners(&self) -> [Entity; 2] {
+        [self.page_previous, self.page_next]
     }
 }
 
-fn last_page(hosts: [Entity; 2], children: &Query<&Children>) -> usize {
-    let [sold, bought] = hosts.map(|host| children.get(host).map_or(0, |pages| pages.len()));
-    sold.max(bought).saturating_sub(1)
+// A second activation can arrive in the same frame, before the next spread is bound.
+fn hide_corners(corners: [Mut<Visibility>; 2]) {
+    for mut corner in corners {
+        corner.set_if_neq(Visibility::Hidden);
+    }
 }
 
 pub(crate) struct DealBookPlugin;
@@ -129,7 +125,12 @@ fn bind_deal_book(
     mut commands: Commands,
     scene: Single<(Entity, &generated::Flagview8800), Added<generated::Flagview8800>>,
     mut assets: RetailUiAssets,
-    session: Res<GameSession>,
+    turn: Res<TurnState>,
+    market: Res<TradeMarket>,
+    technology: Res<TechnologyState>,
+    nations: Res<NationEntities>,
+    countries: Query<(&NationId, &CountryName)>,
+    accounts: Query<DealBookAccounts>,
 ) {
     let (root, scene) = *scene;
     let end = scene.end;
@@ -155,7 +156,32 @@ fn bind_deal_book(
         page_next: scene.rcor,
         tabs: scene.tabs,
     };
-    bind_book(&mut commands, root, controls, &mut assets, &session);
+    bind_book(&mut commands, root, controls, &mut assets, &technology);
+
+    let player = nations
+        .nation(turn.active_major_nation())
+        .expect("player nation");
+    let history = accounts
+        .get(player)
+        .expect("player accounts")
+        .history(&market, &nations);
+    let names = country_names(countries.iter());
+    spawn_pages(
+        &mut commands,
+        [scene.sold, scene.boug],
+        history.into_pages(),
+        |commands, host, _, rows| spawn_history_rows(commands, &mut assets, host, rows, &names),
+    );
+}
+
+fn country_names<'a>(
+    countries: impl Iterator<Item = (&'a NationId, &'a CountryName)>,
+) -> NationTable<&'a str> {
+    let mut names = NationTable::default();
+    for (&id, name) in countries {
+        names[id] = name.0.as_str();
+    }
+    names
 }
 
 pub(super) fn bind_offer_book(
@@ -163,7 +189,7 @@ pub(super) fn bind_offer_book(
     root: Entity,
     scene: &generated::Flagview8500,
     assets: &mut RetailUiAssets,
-    session: &GameSession,
+    technology: &TechnologyState,
 ) {
     let book = scene.book;
     // The generated category hosts are already positioned relative to this book.
@@ -191,7 +217,7 @@ pub(super) fn bind_offer_book(
         page_next: scene.rcor,
         tabs: scene.tabs,
     };
-    bind_book(commands, root, controls, assets, session);
+    bind_book(commands, root, controls, assets, technology);
 }
 
 fn bind_book(
@@ -199,9 +225,9 @@ fn bind_book(
     root: Entity,
     controls: DealBookControls,
     assets: &mut RetailUiAssets,
-    session: &GameSession,
+    technology: &TechnologyState,
 ) {
-    let advanced = session.game().technology().advanced_production_unlocked();
+    let advanced = technology.advanced_production_unlocked();
     let (base, history) = match controls.home {
         BookHome::Report(history) => (TAB_STRIP_BASE, Some(history)),
         BookHome::Offer { .. } => (OFFER_TAB_STRIP_BASE, None),
@@ -266,17 +292,6 @@ fn bind_book(
         }
     }
 
-    if let Some(hosts) = history {
-        let state = session.game();
-        spawn_pages(
-            commands,
-            hosts,
-            state
-                .deal_book_history(session.active_major_nation())
-                .into_pages(),
-            |commands, host, _, rows| spawn_history_rows(commands, assets, state, host, rows),
-        );
-    }
     commands
         .entity(root)
         .insert((DealBookView::Home, PageIndex::default(), controls));
@@ -292,7 +307,12 @@ fn bind_page_button(commands: &mut Commands, button: Entity, forward: bool) {
                 return;
             };
             // A second activation can arrive before the corners are redrawn.
-            if forward && page.0 < last_page(hosts, &children) {
+            if forward
+                && children
+                    .iter_many(hosts)
+                    .matched()
+                    .any(|pages| page.0 + 1 < pages.len())
+            {
                 page.0 += 1;
             } else if !forward && page.0 > 0 {
                 page.0 -= 1;
@@ -315,7 +335,11 @@ fn on_book_back(
 ) {
     let (screen, mut view) = book.into_inner();
     if view.set_if_neq(DealBookView::Home) {
-        screen.hide_corners(&mut visibility);
+        hide_corners(
+            visibility
+                .get_many_mut(screen.corners())
+                .expect("page corners"),
+        );
     }
 }
 
@@ -329,12 +353,12 @@ struct OpenDealBookSection {
 fn on_deal_book_tabs_click(
     mut click: On<PointerClick>,
     mut commands: Commands,
-    session: Res<GameSession>,
+    technology: Res<TechnologyState>,
 ) {
     let Some(hit) = click.hit.position else {
         return;
     };
-    let advanced = session.game().technology().advanced_production_unlocked();
+    let advanced = technology.advanced_production_unlocked();
     let Some(commodity) = tab_commodity(hit.y, advanced) else {
         return;
     };
@@ -359,7 +383,11 @@ fn open_deal_book_section(
         SoundId::new(if opening { 0x13ee } else { 0x13f0 }),
     );
     if view.set_if_neq(DealBookView::Category(press.commodity)) {
-        screen.hide_corners(&mut visibility);
+        hide_corners(
+            visibility
+                .get_many_mut(screen.corners())
+                .expect("page corners"),
+        );
     } else if page.0 != 0 {
         page.0 = 0;
     }
@@ -379,7 +407,7 @@ fn tab_band(row: u8) -> Rect {
 }
 
 fn hover_deal_book_tabs(
-    session: Res<GameSession>,
+    technology: Res<TechnologyState>,
     screen: Single<(&DealBookControls, Ref<DealBookView>)>,
     cursors: Query<Ref<RelativeCursorPosition>>,
     highlight: Single<(&mut Node, &mut Visibility, &mut ImageNode), With<TabHighlight>>,
@@ -389,7 +417,7 @@ fn hover_deal_book_tabs(
     if !view.is_changed() && !cursor.is_changed() {
         return;
     }
-    let advanced = session.game().technology().advanced_production_unlocked();
+    let advanced = technology.advanced_production_unlocked();
     let shown = cursor
         .normalized
         .filter(|_| cursor.cursor_over())
@@ -416,7 +444,12 @@ fn hover_deal_book_tabs(
 fn bind_section(
     mut commands: Commands,
     mut assets: RetailUiAssets,
-    session: Res<GameSession>,
+    turn: Res<TurnState>,
+    market: Res<TradeMarket>,
+    technology: Res<TechnologyState>,
+    countries: Query<(&NationId, &CountryName)>,
+    deal_books: Query<(&NationId, &DealBook)>,
+    continuation: Res<TurnContinuation>,
     screen: Single<(&DealBookControls, &DealBookView, &mut PageIndex), Changed<DealBookView>>,
     highlight: Single<Entity, With<TabHighlight>>,
     mut texts: Query<&mut Text>,
@@ -427,18 +460,17 @@ fn bind_section(
     // Even when the last spread was on its first page, show_page needs
     // to project the new spread after its children have been spawned.
     page.0 = 0;
-    let state = session.game();
     let at_home = *view == DealBookView::Home;
     // Only the active commodity needs a spread. Keep the report history
     // and offer editor alive under their own hosts.
     for host in screen.category {
-        set_visible(&mut visibilities, host, !at_home);
+        set_visible(visibilities.get_mut(host).unwrap(), !at_home);
         commands.entity(host).despawn_children();
     }
     let category_background = match screen.home {
         BookHome::Report(history) => {
             for host in history {
-                set_visible(&mut visibilities, host, at_home);
+                set_visible(visibilities.get_mut(host).unwrap(), at_home);
             }
             CATEGORY_BACKGROUND
         }
@@ -460,8 +492,8 @@ fn bind_section(
                 .and_modify(move |mut node| {
                     set_window_position(&mut node, position);
                 });
-            set_visible(&mut visibilities, minister, at_home);
-            set_visible(&mut visibilities, book, !at_home);
+            set_visible(visibilities.get_mut(minister).unwrap(), at_home);
+            set_visible(visibilities.get_mut(book).unwrap(), !at_home);
             commands.entity(screen.tabs).insert(HoverHelpText(
                 assets.ui_string(0x2740, if at_home { 2 } else { 4 }),
             ));
@@ -470,7 +502,7 @@ fn bind_section(
             } else {
                 TAB_STRIP_BASE
             };
-            let advanced = state.technology().advanced_production_unlocked();
+            let advanced = technology.advanced_production_unlocked();
             let strip = base.offset(i16::from(advanced));
             pictures.get_mut(screen.tabs).expect("offer tabs").image =
                 assets.picture(strip.offset(4));
@@ -502,14 +534,20 @@ fn bind_section(
             commands
                 .entity(screen.bookmark)
                 .remove::<InteractionDisabled>();
+            let names = country_names(countries.iter());
             spawn_pages(
                 &mut commands,
                 screen.category,
-                state
-                    .deal_book_category(session.active_major_nation(), commodity)
-                    .into_pages(),
+                deal_book_category(
+                    turn.active_major_nation(),
+                    commodity,
+                    &market,
+                    deal_books.iter(),
+                    &continuation,
+                )
+                .into_pages(),
                 |commands, host, sold, rows| {
-                    spawn_category_rows(commands, &mut assets, state, host, sold, rows)
+                    spawn_category_rows(commands, &mut assets, host, sold, rows, &names)
                 },
             );
             let template = assets.get_string(0x2741, 3);
@@ -517,7 +555,7 @@ fn bind_section(
             (
                 category_background,
                 assets.fill_brackets(&template, &[&name]),
-                assets.turn_date(state.turn().economic_turn, " "),
+                assets.turn_date(turn.economic_turn, " "),
             )
         }
     };
@@ -544,28 +582,23 @@ fn show_page(
     let Some(hosts) = screen.hosts(*view) else {
         return;
     };
+    let mut has_next = false;
     for host in hosts {
         let pages = children.get(host).expect("deal book pages");
-        set_visible(&mut visibilities, host, page < pages.len());
+        has_next |= page + 1 < pages.len();
+        set_visible(visibilities.get_mut(host).unwrap(), page < pages.len());
         for (index, entity) in pages.iter().enumerate() {
-            set_visible(&mut visibilities, entity, index == page);
+            set_visible(visibilities.get_mut(entity).unwrap(), index == page);
         }
     }
     set_control_visible(&mut commands, screen.page_previous, page > 0);
-    set_control_visible(
-        &mut commands,
-        screen.page_next,
-        page < last_page(hosts, &children),
-    );
+    set_control_visible(&mut commands, screen.page_next, has_next);
 }
 
-fn set_visible(visibilities: &mut Query<&mut Visibility>, entity: Entity, visible: bool) {
-    visibilities
-        .get_mut(entity)
-        .expect("bound deal book control")
-        .set_if_neq(if visible {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        });
+fn set_visible(mut visibility: Mut<Visibility>, visible: bool) {
+    visibility.set_if_neq(if visible {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    });
 }

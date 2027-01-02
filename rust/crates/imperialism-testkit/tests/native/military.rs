@@ -1,8 +1,9 @@
 //! Native transition differentials for recruitment, maintenance, and military phases.
 
 use super::{EmptyCase, NationCase};
-use imperialism_core::differential;
-use imperialism_core::*;
+use imperialism_model::*;
+use imperialism_simulation::differential;
+use imperialism_simulation::*;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize)]
@@ -20,14 +21,22 @@ struct SpecialistRecruitmentCase {
 
 native!(
     specialist_recruitment,
-    |state, case: SpecialistRecruitmentCase| {
-        state.produce_military_recruits(case.nation, case.unit_kind, case.quantity);
+    |world, case: SpecialistRecruitmentCase| {
+        produce_military_recruits(case.nation, case.unit_kind, case.quantity, world);
     }
 );
 
-native!(military_maintenance, |state, case: NationCase| {
-    state.pay_for_military(case.nation);
+native!(military_maintenance, |world, case: NationCase| {
+    differential::pay_for_military(world, case.nation);
 });
+
+fn military_result(world: &mut bevy_ecs::world::World) -> Option<NavyOrdersContinuation> {
+    world.run_schedule(RetailStep::Military);
+    match world.resource::<TurnContinuation>() {
+        TurnContinuation::NavalBattle(battle) => Some(battle.clone()),
+        _ => None,
+    }
+}
 
 native!(
     [
@@ -35,29 +44,23 @@ native!(
         second_turn_military_phase,
         military_phase_ships_without_orders
     ],
-    |state, _: EmptyCase| state.do_military()
+    |world, _: EmptyCase| military_result(world)
 );
 
-native!(second_turn_military_cleanup, |state, (): ()| {
-    state.do_military_cleanup();
+native!(second_turn_military_cleanup, |world, (): ()| {
+    world.run_schedule(RetailStep::MilitaryCleanup);
 });
 
 native!(
     ai_naval_industry_development,
-    |state, case: AiDevelopmentCase| {
-        let before = state
-            .nations()
-            .major(case.nation)
-            .economy
-            .interior_civilian
+    |world, case: AiDevelopmentCase| {
+        let before = world
+            .nation::<InteriorCivilianState>(case.nation)
             .pending_development_actions
             .len();
-        differential::plan_ai_military_development(state, case.nation, case.average_allocation);
-        let actions = &state
-            .nations()
-            .major(case.nation)
-            .economy
-            .interior_civilian
+        differential::plan_ai_military_development(world, case.nation, case.average_allocation);
+        let actions = &world
+            .nation::<InteriorCivilianState>(case.nation)
             .pending_development_actions;
         assert!(actions.len() >= before + 2);
         assert!(
@@ -68,7 +71,7 @@ native!(
     }
 );
 
-fn restore_naval_orders(before: &GameState, reports: &mut [BattleReport]) -> [TaskForceId; 2] {
+fn restore_naval_orders(before: &GameSnapshot, reports: &mut [BattleReport]) -> [TaskForceId; 2] {
     let [report] = reports else {
         panic!("retail strategic naval encounter appends one battle report");
     };
@@ -81,6 +84,7 @@ fn restore_naval_orders(before: &GameState, reports: &mut [BattleReport]) -> [Ta
     [BattleReportSideSlot::Left, BattleReportSideSlot::Right].map(|slot| {
         let side = &mut report.sides[slot];
         let mut forces = before
+            .navy
             .task_forces()
             .filter(|(_, force)| force.location == zone && force.nation == side.nation);
         let (id, force) = forces.next().expect("missing pre-battle task force");
@@ -97,9 +101,12 @@ fn compare_naval_encounter(
     let mut native =
         imperialism_testkit::run_native::<EmptyCase, Option<NavyOrdersContinuation>>(name)?;
     restore_naval_orders(&native.before, &mut native.after.battle_reports);
-    native.compare(|state, _| {
-        let result = state.do_military();
-        assert_eq!(state.battle_reports()[0].participant, participant);
+    native.compare(|world, _| {
+        let result = military_result(world);
+        assert_eq!(
+            world.resource::<BattleReports>()[0].participant,
+            participant
+        );
         result
     })
 }
@@ -157,16 +164,29 @@ oracle!(military_phase_naval_tier_exhaustion, |name| {
     let mut native =
         imperialism_testkit::run_native::<TierExhaustionCase, TierExhaustionResult>(name)?;
     let forces = restore_naval_orders(&native.before, &mut native.after.battle_reports);
-    let ships = forces.map(|id| native.before.task_force(id).unwrap().flagship().unwrap());
-    native.compare(|state, case| {
-        assert_eq!(state.battle_reports().len(), case.report_count_before);
-        assert!(state.do_military().is_none());
-        let report = &state.battle_reports()[case.report_count_before];
+    let ships = forces.map(|id| native.before.navy[id].flagship.unwrap());
+    native.compare(|world, case| {
+        assert_eq!(
+            world.resource::<BattleReports>().len(),
+            case.report_count_before
+        );
+        assert!(military_result(world).is_none());
+        let report = &world.resource::<BattleReports>()[case.report_count_before];
         let winner = report.participant.expect("one force withdrew");
+        let after = GameSnapshot::capture(world);
         let survivor = |index: usize| {
-            let force = state.task_force(forces[index]);
-            let ship = state.ship(ships[index]);
-            let admiral = state
+            let forces_left = after
+                .navy
+                .task_forces()
+                .collect::<std::collections::HashMap<_, _>>();
+            let ships_left = after
+                .navy
+                .ships()
+                .collect::<std::collections::HashMap<_, _>>();
+            let force = forces_left.get(&forces[index]);
+            let ship = ships_left.get(&ships[index]);
+            let admiral = after
+                .navy
                 .admirals()
                 .find(|(_, admiral)| admiral.ship == Some(ships[index]))
                 .expect("surviving flagship retains its admiral")
@@ -204,24 +224,12 @@ oracle!(military_phase_naval_tier_exhaustion, |name| {
     })
 });
 
-native!(advisory_map_missions_case16, |state, _: EmptyCase| {
-    differential::select_and_queue_advisory_map_missions(state);
+native!(advisory_map_missions_case16, |world, _: EmptyCase| {
+    world.run_schedule(RetailStep::AdvisoryMissions);
 });
 
-native!(army_movement_give_orders, |state, _: EmptyCase| {
-    for index in 0..MajorNationId::COUNT {
-        let nation = MajorNationId::new(index);
-        if !state.nations().major(nation).is_auto() {
-            continue;
-        }
-        if matches!(
-            state.nations().country_status(nation.nation()),
-            Some(CountryStatus::ProtectorateOf(_))
-        ) {
-            continue;
-        }
-        differential::do_army_movement(state, nation);
-    }
+native!(army_movement_give_orders, |world, _: EmptyCase| {
+    world.run_schedule(RetailStep::ArmyMovement);
 });
 
 native!(
@@ -229,12 +237,12 @@ native!(
         reassess_control_sea_missions,
         reassess_control_sea_missions_damaged_ship
     ],
-    |state, _: EmptyCase| {
-        differential::reassess_control_sea_missions(state);
+    |world, _: EmptyCase| {
+        world.run_schedule(RetailStep::HomeFleets);
     }
 );
 
 native!(
     recompute_nation_order_priority_metrics,
-    |state, _: EmptyCase| differential::recompute_nation_order_priority_metrics(state)
+    |world, _: EmptyCase| differential::recompute_nation_order_priority_metrics(world)
 );

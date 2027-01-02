@@ -4306,6 +4306,22 @@ def _drive_turn_stop_trade(
             "the active nation cannot receive trade offers"
         )
     _seed_trade_market(session, active_nation)
+    # Match RunTradeTurnStop. Rank the player ahead of the minors that
+    # would otherwise exhaust the clothing before the first Offer Sheet.
+    player = _s16(session, sim_mgr + 0x2E)
+    diplomacy_mgr = _u32(session, _DIPLOMACY_MGR)
+    for slot in range(_MAJOR_NATION_COUNT):
+        major = _nation_pointer(session, slot)
+        if major not in (0, active_nation) and _u32(session, major + 0x894) != 0:
+            _invoke_thiscall(
+                session,
+                0x004EFCB0,  # TDiplomacyMgr::SetRelationship
+                diplomacy_mgr,
+                records,
+                occurrences,
+                breakpoint_roles,
+                args=(player, slot, 255),
+            )
     session.assign(f"*(int*)0x{sim_mgr + 0x04:08x}", 7)
     _invoke_thiscall(
         session, _SRAND, 0, records, occurrences, breakpoint_roles,
@@ -4332,7 +4348,11 @@ def _drive_turn_stop_trade(
             breakpoint_roles,
             args=(_CONTROL_TAG_MAIN,),
         )
-    if sheet == 0 or _s16(session, sheet + 0x90) < 0:
+    if (
+        sheet == 0
+        or _s16(session, sheet + 0x90) != player
+        or _s16(session, sheet + 0x98) <= 0
+    ):
         raise RuntimeError("trade phase did not pose an Offer Sheet")
     row0 = trade_mgr + _TRADE_ROW_BASE
     category_index = _s16(session, row0)

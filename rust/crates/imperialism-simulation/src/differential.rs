@@ -1,0 +1,271 @@
+//! Retail-substep entry points and map-generation traces for C++ integration tests.
+//!
+//! Production runs the turn through `advance_turn` and `answer`.
+
+use crate::diplomacy_phase::scores::{MilitaryBalance, assess_forces};
+use crate::military_cleanup::{
+    NationOrderPriorityMetrics as Metrics, measure_forces, write_ai_pressure_scores,
+};
+use crate::navy_orders::player::coastal_tile_score;
+use crate::navy_orders::zone_hop_distances_from;
+use crate::tactical_battle::army_battle_differential_snapshot;
+use crate::{NationAccess, national_borders};
+use bevy_ecs::prelude::{IntoSystem, Res, ResMut, World};
+use bevy_ecs::relationship::RelationshipTarget;
+use bevy_ecs::system::RunSystemOnce;
+use imperialism_model::{
+    ArmyAction, ArmyActionRejection, CombatMovesContinuation, FleetMembers, FleetRoster,
+    MajorNationId, MilitaryUnitId, NationEntities, OceanZoneId, PhaseCode, ProvinceId, SeaZone,
+    SimulationRng, TacticalHex, TaskForceId, TurnContinuation, TurnState,
+};
+use serde::{Deserialize, Serialize};
+
+pub use crate::random_map::{
+    CoarseMapAttempt, CoarseMapGrid, CoarseMapTrace, trace_coarse_random_map,
+};
+pub use crate::random_map_terrain::{
+    RandomMapTerrainAttemptTrace, RandomMapTerrainStageTrace, RandomMapTerrainTrace,
+    trace_random_map_terrain,
+};
+
+pub use crate::trade_phase::take_first_category_deals;
+
+pub use crate::city_economy::transport_directly;
+pub use crate::civilian_work::advance_selected_workers;
+
+/// The native case calls `PayForMilitary` for exactly one power.
+pub fn pay_for_military(world: &mut World, nation: MajorNationId) {
+    use imperialism_model::{MilitaryBudget, Treasury};
+
+    let arms = world
+        .run_system_cached(crate::military::military_arms)
+        .unwrap();
+    let entity = world.resource::<NationEntities>().nation(nation).unwrap();
+    let mut power = world.entity_mut(entity);
+    let (mut treasury, mut budget) = power
+        .get_components_mut::<(&mut Treasury, &mut MilitaryBudget)>()
+        .unwrap();
+    crate::military::charge_maintenance(arms[nation.nation()], &mut treasury, &mut budget);
+}
+
+pub fn diplomacy_ally_scores(
+    world: &mut World,
+    nation: MajorNationId,
+    target: MajorNationId,
+    secondary: imperialism_model::NationId,
+) -> (f32, f32, f32) {
+    world
+        .run_system_once(national_borders.pipe(assess_forces))
+        .unwrap();
+    world
+        .resource::<MilitaryBalance>()
+        .ally_scores(nation, target, secondary, world.resource())
+}
+
+pub fn navy_coastal_score(
+    world: &World,
+    tile: imperialism_model::TileId,
+    zone: imperialism_model::OceanZoneId,
+    province: imperialism_model::ProvinceId,
+) -> i32 {
+    coastal_tile_score(tile, zone, province, world.resource(), world.resource())
+}
+
+/// The distance used for naval target checks, before comparing it to the slowest ship.
+pub fn zone_distance(
+    world: &World,
+    origin: imperialism_model::OceanZoneId,
+    destination: imperialism_model::OceanZoneId,
+) -> i16 {
+    zone_hop_distances_from(origin, world.resource())[usize::from(destination.get())]
+}
+
+/// Native `ResolveNextMove` captures the stacks after `StartBattle` has
+/// already deployed both unwatched sides, before the first tactical move.
+pub fn combat_moves(
+    world: &mut World,
+    continuation: Option<CombatMovesContinuation>,
+) -> Option<CombatMovesContinuation> {
+    if let Some(previous) = continuation {
+        *world.resource_mut::<TurnContinuation>() = TurnContinuation::LandBattle(previous);
+    }
+    world.run_schedule(crate::RetailStep::CombatMoves);
+    crate::pending_land_battle(world.resource())?;
+    world.trigger(crate::tactical_battle::StartArmyBattle { interactive: false });
+    let TurnContinuation::LandBattle(started) =
+        std::mem::take(&mut *world.resource_mut::<TurnContinuation>())
+    else {
+        unreachable!("StartBattle keeps the current march");
+    };
+    Some(started)
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ArmyBattleUnitSnapshot {
+    pub source: MilitaryUnitId,
+    pub side: u8,
+    pub tile: i32,
+    pub action_points: i32,
+    pub strength: i32,
+    pub morale: i32,
+    pub state: i32,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ArmyBattleSnapshot {
+    pub selected: Option<MilitaryUnitId>,
+    pub current_side: u8,
+    pub round: i32,
+    pub outcome: i32,
+    pub units: Vec<ArmyBattleUnitSnapshot>,
+    pub fort_strength: [i32; 8],
+    pub crt_rand: u32,
+}
+
+pub fn army_battle_snapshot(world: &World) -> Option<ArmyBattleSnapshot> {
+    army_battle_differential_snapshot(world.resource(), world.resource())
+}
+
+/// The native attack capture observes the terminal tactical grid before
+/// the next `NextMove` commits its outcome and releases the battle.
+pub fn army_action_before_commit(
+    world: &mut World,
+    target: TacticalHex,
+) -> Result<ArmyAction, ArmyActionRejection> {
+    world
+        .run_system_once(
+            move |turn: Res<TurnState>,
+                  mut rng: ResMut<SimulationRng>,
+                  mut continuation: ResMut<TurnContinuation>| {
+                crate::tactical_battle::army_action_before_commit(
+                    target,
+                    &turn,
+                    &mut rng,
+                    &mut continuation,
+                )
+            },
+        )
+        .unwrap()
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct NavyTacticalInitSnapshot {
+    pub column_count: i32,
+    pub current_side: i32,
+    pub side0_nation: i32,
+    pub side1_nation: i32,
+    pub side0_selected: i32,
+    pub side1_selected: i32,
+    pub side0_tiles: Vec<i32>,
+    pub side1_tiles: Vec<i32>,
+}
+
+/// Where the force can go with the ships that join its next order.
+fn sailing_range(world: &World, force: TaskForceId) -> (OceanZoneId, Option<i32>) {
+    let force = world
+        .resource::<FleetRoster>()
+        .task_force(force)
+        .expect("the force exists");
+    let members = world
+        .get::<FleetMembers>(force)
+        .expect("the force has ships");
+    let speed = crate::navy_orders::slowest_selected_speed(
+        members
+            .iter()
+            .map(|ship| (world.get(ship).unwrap(), world.get(ship).unwrap())),
+    );
+    (world.get::<SeaZone>(force).unwrap().0, speed)
+}
+
+pub fn navy_zone_is_valid_target(world: &World, force: TaskForceId, zone: OceanZoneId) -> bool {
+    let (from, range) = sailing_range(world, force);
+    crate::navy_orders::player::navy_zone_is_valid_target(from, range, zone, world.resource())
+}
+
+pub fn navy_province_is_valid_target(
+    world: &World,
+    force: TaskForceId,
+    province: ProvinceId,
+) -> bool {
+    let (_, range) = sailing_range(world, force);
+    crate::navy_orders::player::navy_province_is_valid_target(range, province, world.resource())
+}
+
+pub fn navy_tactical_init_snapshot(
+    world: &mut World,
+    our: TaskForceId,
+    enemy: TaskForceId,
+) -> NavyTacticalInitSnapshot {
+    world
+        .run_system_once_with(
+            crate::navy_orders::naval_battle::navy_tactical_init_snapshot,
+            [our, enemy],
+        )
+        .unwrap()
+}
+
+/// IEEE-754 bits of `RecomputeNationOrderPriorityMetrics` for native comparison.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct NationOrderPriorityMetrics {
+    pub queue_divergence: [u32; 7],
+    pub mobile_score: [u32; 7],
+    pub mobile_divergence: [u32; 7],
+    pub combined_divergence: [u32; 7],
+    pub weighted_military: [u32; 7],
+    pub expansion_pressure: [u32; 7],
+    pub unit_divergence: [u32; 7],
+    pub mission_pressure: [u32; 7],
+}
+
+impl From<&Metrics> for NationOrderPriorityMetrics {
+    fn from(metrics: &Metrics) -> Self {
+        Self {
+            queue_divergence: metrics.queue_divergence.map(f32::to_bits),
+            mobile_score: metrics.mobile_score.map(f32::to_bits),
+            mobile_divergence: metrics.mobile_divergence.map(f32::to_bits),
+            combined_divergence: metrics.combined_divergence.map(f32::to_bits),
+            weighted_military: metrics.weighted_military.map(f32::to_bits),
+            expansion_pressure: metrics.expansion_pressure.map(f32::to_bits),
+            unit_divergence: metrics.unit_divergence.map(f32::to_bits),
+            mission_pressure: metrics.mission_pressure.map(f32::to_bits),
+        }
+    }
+}
+
+pub fn recompute_nation_order_priority_metrics(world: &mut World) -> NationOrderPriorityMetrics {
+    world.run_system_cached(measure_forces).unwrap();
+    world
+        .run_system_cached(crate::military_cleanup::map_frontiers)
+        .unwrap();
+    world.run_system_cached(write_ai_pressure_scores).unwrap();
+    NationOrderPriorityMetrics::from(world.resource::<Metrics>())
+}
+
+pub fn plan_ai_military_development(
+    world: &mut World,
+    nation: MajorNationId,
+    average_allocation: i32,
+) {
+    let demand = world
+        .run_system_cached(crate::military_cleanup::military_needs)
+        .unwrap();
+    let actions = demand[nation].orders(
+        nation,
+        average_allocation,
+        world.resource(),
+        world.resource(),
+        world.nation(nation),
+    );
+    world
+        .nation_mut::<imperialism_model::InteriorCivilianState>(nation)
+        .pending_development_actions
+        .extend(actions);
+}
+
+/// Retail case 8 alone: posts the next phase, then `DoCityAndTransport`.
+pub fn city_and_transport_case(world: &mut World) {
+    world.resource_mut::<TurnState>().phase = PhaseCode::GREAT_POWER_PRESSURE;
+    world.run_schedule(crate::RetailStep::City);
+}
+
+pub use crate::city_transport_phase::advance_owned_regions;

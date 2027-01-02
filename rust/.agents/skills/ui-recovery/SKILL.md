@@ -16,5 +16,5 @@ just ui-codegen-check
 ```
 
 Wire the generated Bevy scene into the existing screen route in `imperialism-app` and bind interactions
-to typed core operations. Test the affected generator or interaction. Use a runtime comparison with
+to typed simulation operations. Test the affected generator or interaction. Use a runtime comparison with
 the original executable for claims about live retail behavior.

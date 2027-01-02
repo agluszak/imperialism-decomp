@@ -1,20 +1,20 @@
 //! Bevy projection for the retail `DOOG` alternate strategic view.
 
-use super::StrategicView;
 use super::map_projection::{OCEAN_CELL_SIZE, OceanProjection};
 use super::ocean_raster::{OceanRaster, OceanRenderAssets};
 use super::{
-    MAP_SELECTION_PALETTE_INDEX, MapHover, StrategicBaseTerrainCanvas, VIEWPORT_HEIGHT,
-    VIEWPORT_WIDTH,
+    MAP_SELECTION_PALETTE_INDEX, MapHover, StrategicBaseTerrainCanvas, StrategicView,
+    VIEWPORT_HEIGHT, VIEWPORT_WIDTH,
 };
-use crate::ui::GameSession;
+use crate::ui::generated;
 use crate::ui::retail::raster::{ShownPicture, draw_map_image};
 use crate::ui::retail::{RetailTextAssets, absolute_node};
 use bevy::prelude::*;
 use bevy::text::LineHeight;
 use bevy::ui::RelativeCursorPosition;
-use imperialism_core::*;
 use imperialism_formats::*;
+use imperialism_model::*;
+use std::collections::HashSet;
 
 const LAND_POS: Vec2 = Vec2::new(5.0, 0x1b as f32);
 
@@ -22,34 +22,34 @@ const LAND_POS: Vec2 = Vec2::new(5.0, 0x1b as f32);
 pub(super) struct OceanMapCanvas {
     last_view: Option<OceanProjection>,
     shown: ShownPicture,
-    labels: Vec<OceanLabel>,
     // The target tile and up to six engineer neighbors.
     frames: [Entity; 7],
 }
 
-struct OceanLabel {
-    entity: Entity,
+#[derive(Component)]
+pub(super) struct OceanLabel {
     tile: TileId,
     offset: Vec2,
 }
 
 pub(super) fn bind_ocean_view(
-    commands: &mut Commands,
-    assets: &RetailTextAssets,
-    ocean: Entity,
-    session: &GameSession,
+    mut commands: Commands,
+    scene: Single<&generated::Mapview2013, Added<generated::Mapview2013>>,
+    assets: RetailTextAssets,
+    ocean: Res<Ocean>,
+    nations: Res<NationEntities>,
+    names: Query<(&CountryName, &OverlayAnchor)>,
 ) {
+    let canvas = scene.doog;
     // The retail order is terrain, hover outlines, then captions. Only the
     // outlines need clipping for the half-cells along the viewport edges.
     let frames = spawn_hover_frames(
-        commands,
-        ocean,
+        &mut commands,
+        canvas,
         assets.palette_color(MAP_SELECTION_PALETTE_INDEX),
     );
-    let labels = spawn_ocean_labels(commands, assets, ocean, session);
-    commands.entity(ocean).insert((
+    commands.entity(canvas).insert((
         OceanMapCanvas {
-            labels,
             frames,
             last_view: None,
             shown: ShownPicture::default(),
@@ -58,6 +58,53 @@ pub(super) fn bind_ocean_view(
         RelativeCursorPosition::default(),
         absolute_node(LAND_POS.x, LAND_POS.y, VIEWPORT_WIDTH, VIEWPORT_HEIGHT),
     ));
+    let (zone_font, zone_layout, zone_line_height, _) =
+        assets.text_style(RetailTextStylePreset::explicit(3, 2, 12, 1));
+    let (nation_font, nation_layout, nation_line_height, _) =
+        assets.text_style(RetailTextStylePreset::explicit(1, 1, 12, 1));
+
+    commands.entity(canvas).with_children(|parent| {
+        for zone in ocean.zones.iter().rev() {
+            let Some(tile) = zone.zone().target_tile else {
+                continue;
+            };
+            let color = if matches!(zone, ZoneKind::PortZone(_)) {
+                assets.palette_color(0)
+            } else {
+                assets.palette_color(0x13)
+            };
+            spawn_ocean_label(
+                parent,
+                tile,
+                &zone.zone().display_name,
+                Vec2::new(0.0, 2.0),
+                color,
+                Color::NONE,
+                &zone_font,
+                &zone_layout,
+                zone_line_height,
+            );
+        }
+
+        // Retail draws the nation name once in the main color with a +1,+1
+        // shadow copy; model it as a single Text + TextShadow entity.
+        for (name, anchor) in names.iter_many(nations.in_slot_order()).matched() {
+            let Some(tile) = anchor.0 else {
+                continue;
+            };
+            spawn_ocean_label(
+                parent,
+                tile,
+                assets.assets().language().plain_country_name(&name.0),
+                Vec2::new(0.0, -14.0),
+                assets.palette_color(0),
+                assets.palette_color(0x13),
+                &nation_font,
+                &nation_layout,
+                nation_line_height,
+            );
+        }
+    });
 }
 
 fn spawn_hover_frames(commands: &mut Commands, ocean: Entity, color: Color) -> [Entity; 7] {
@@ -111,7 +158,13 @@ type OceanCanvas<'a> = (Entity, &'a mut OceanMapCanvas, Option<&'a ImageNode>);
 
 pub(super) fn sync_ocean_canvas(
     mut commands: Commands,
-    session: Res<GameSession>,
+    turn: Res<TurnState>,
+    map_state: Res<MapMgr>,
+    ocean_state: Res<Ocean>,
+    technology: Res<TechnologyState>,
+    provinces: Res<ProvinceEntities>,
+    stations: Query<&StationedIn>,
+    locations: Query<&CivilianLocation>,
     map: Res<StrategicView>,
     retail: Res<crate::RetailAssetsResource>,
     mut images: ResMut<Assets<Image>>,
@@ -130,13 +183,35 @@ pub(super) fn sync_ocean_canvas(
     };
     let (entity, mut canvas, image) = canvas.into_inner();
     let hover = hover.into_inner();
-    let projection = OceanProjection::new(session.game().map().geometry(), &ocean);
+    let projection = OceanProjection::new(map_state.geometry(), &ocean);
     let moved = canvas.last_view != Some(projection);
+    let garrisoned: HashSet<_> = stations.iter().map(|station| station.0).collect();
+    let garrisons = ProvinceTable::from_fn(|province| garrisoned.contains(&provinces[province]));
+    let regarrisoned = raster.garrisons != garrisons;
+    raster.garrisons = garrisons;
+    let civilians = locations.iter().filter_map(|place| place.tile()).collect();
+    let resettled = raster.civilians != civilians;
+    raster.civilians = civilians;
     // Hover and tool selection do not affect the raster. Decode the overview
     // art and allocate its image only when the player first zooms out.
-    if moved || session.is_changed() || retail.is_changed() {
+    if moved
+        || regarrisoned
+        || resettled
+        || (turn.is_changed()
+            || map_state.is_changed()
+            || ocean_state.is_changed()
+            || technology.is_changed())
+        || retail.is_changed()
+    {
         let art = art.get_or_insert_with(|| OceanRenderAssets::load(&retail));
-        let picture = raster.paint(session.game(), &projection, art);
+        let picture = raster.paint(
+            &projection,
+            art,
+            &turn,
+            &map_state,
+            &ocean_state,
+            &technology,
+        );
         if canvas.shown.replace(picture) || retail.is_changed() {
             draw_map_image(
                 &mut commands,
@@ -151,44 +226,39 @@ pub(super) fn sync_ocean_canvas(
     }
     if moved {
         canvas.last_view = Some(projection);
-        for label in &canvas.labels {
-            label.place(&projection, &mut widgets);
-        }
     }
     if moved || hover.is_changed() {
         let tiles = hover.0.into_iter().flat_map(|highlight| {
             std::iter::once(highlight.tile).chain(highlight.neighbors.into_iter().flatten())
         });
         let mut positions = tiles.filter_map(|tile| projection.tile_origin(tile));
-        for &frame in &canvas.frames {
-            place_ocean_widget(
-                &mut widgets,
-                frame,
-                positions.next().map(|pos| pos.as_vec2()),
-            );
+        for frame in widgets
+            .get_many_mut(canvas.frames)
+            .expect("bound overview frames")
+        {
+            place_ocean_widget(frame, positions.next().map(|pos| pos.as_vec2()));
         }
     }
 }
 
-impl OceanLabel {
-    fn place(
-        &self,
-        projection: &OceanProjection,
-        widgets: &mut Query<(&mut Node, &mut Visibility)>,
-    ) {
+pub(super) fn sync_ocean_labels(
+    map: Res<StrategicView>,
+    state: Res<MapMgr>,
+    mut labels: Query<(&OceanLabel, &mut Node, &mut Visibility)>,
+) {
+    let StrategicView::Overview(view) = *map else {
+        return;
+    };
+    let projection = OceanProjection::new(state.geometry(), &view);
+    for (label, node, visibility) in &mut labels {
         let at = projection
-            .tile_center(self.tile)
-            .map(|center| center + self.offset - Vec2::new(150.0, 0.0));
-        place_ocean_widget(widgets, self.entity, at);
+            .tile_center(label.tile)
+            .map(|center| center + label.offset - Vec2::new(150.0, 0.0));
+        place_ocean_widget((node, visibility), at);
     }
 }
 
-fn place_ocean_widget(
-    widgets: &mut Query<(&mut Node, &mut Visibility)>,
-    entity: Entity,
-    at: Option<Vec2>,
-) {
-    let (mut node, mut visibility) = widgets.get_mut(entity).expect("bound overview widget");
+fn place_ocean_widget((mut node, mut visibility): (Mut<Node>, Mut<Visibility>), at: Option<Vec2>) {
     let Some(at) = at else {
         visibility.set_if_neq(Visibility::Hidden);
         return;
@@ -198,66 +268,6 @@ fn place_ocean_widget(
         node.left = px(at.x);
         node.top = px(at.y);
     }
-}
-
-fn spawn_ocean_labels(
-    commands: &mut Commands,
-    assets: &RetailTextAssets,
-    canvas: Entity,
-    session: &GameSession,
-) -> Vec<OceanLabel> {
-    let (zone_font, zone_layout, zone_line_height, _) =
-        assets.text_style(RetailTextStylePreset::explicit(3, 2, 12, 1));
-    let (nation_font, nation_layout, nation_line_height, _) =
-        assets.text_style(RetailTextStylePreset::explicit(1, 1, 12, 1));
-    let mut labels = Vec::new();
-
-    commands.entity(canvas).with_children(|parent| {
-        for zone in session.game().ocean().zones.iter().rev() {
-            let Some(tile) = zone.zone().target_tile else {
-                continue;
-            };
-            let color = if matches!(zone, ZoneKind::PortZone(_)) {
-                assets.palette_color(0)
-            } else {
-                assets.palette_color(0x13)
-            };
-            labels.push(spawn_ocean_label(
-                parent,
-                tile,
-                &zone.zone().display_name,
-                Vec2::new(0.0, 2.0),
-                color,
-                Color::NONE,
-                &zone_font,
-                &zone_layout,
-                zone_line_height,
-            ));
-        }
-
-        // Retail draws the nation name once in the main color with a +1,+1
-        // shadow copy; model it as a single Text + TextShadow entity.
-        for (_, common) in session.game().nations().common_states() {
-            let Some(tile) = common.overlay_anchor_tile else {
-                continue;
-            };
-            labels.push(spawn_ocean_label(
-                parent,
-                tile,
-                assets
-                    .assets()
-                    .language()
-                    .plain_country_name(&common.display_name),
-                Vec2::new(0.0, -14.0),
-                assets.palette_color(0),
-                assets.palette_color(0x13),
-                &nation_font,
-                &nation_layout,
-                nation_line_height,
-            ));
-        }
-    });
-    labels
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -271,32 +281,26 @@ fn spawn_ocean_label(
     font: &TextFont,
     layout: &TextLayout,
     line_height: LineHeight,
-) -> OceanLabel {
-    let entity = parent
-        .spawn((
-            Pickable::IGNORE,
-            Visibility::Hidden,
-            Text::new(text),
-            font.clone(),
-            *layout,
-            line_height,
-            TextColor(color),
-            TextShadow {
-                offset: Vec2::ONE,
-                color: shadow_color,
-            },
-            Node {
-                position_type: PositionType::Absolute,
-                width: Val::Px(300.0),
-                ..default()
-            },
-        ))
-        .id();
-    OceanLabel {
-        entity,
-        tile,
-        offset,
-    }
+) {
+    parent.spawn((
+        OceanLabel { tile, offset },
+        Pickable::IGNORE,
+        Visibility::Hidden,
+        Text::new(text),
+        font.clone(),
+        *layout,
+        line_height,
+        TextColor(color),
+        TextShadow {
+            offset: Vec2::ONE,
+            color: shadow_color,
+        },
+        Node {
+            position_type: PositionType::Absolute,
+            width: Val::Px(300.0),
+            ..default()
+        },
+    ));
 }
 
 #[cfg(test)]
@@ -307,42 +311,32 @@ mod tests {
     use crate::ui::test_support::{
         beginning_of_game_parts_with, beginning_of_game_with, strategic_map_beginning_context,
     };
+    use imperialism_simulation::StrategicSelection;
 
     fn bind_test_label(app: &mut App, tile: TileId) -> Entity {
-        let entity = app
-            .world_mut()
-            .spawn((Node::default(), Visibility::Hidden))
-            .id();
-        let label = OceanLabel {
-            entity,
-            tile,
-            offset: Vec2::ZERO,
-        };
-        app.add_systems(
-            Update,
-            move |session: Res<GameSession>,
-                  map: Res<StrategicView>,
-                  mut widgets: Query<(&mut Node, &mut Visibility)>| {
-                if let StrategicView::Overview(ocean) = *map {
-                    label.place(
-                        &OceanProjection::new(session.game().map().geometry(), &ocean),
-                        &mut widgets,
-                    );
-                }
-            },
-        );
-        entity
+        app.add_systems(Update, sync_ocean_labels);
+        app.world_mut()
+            .spawn((
+                OceanLabel {
+                    tile,
+                    offset: Vec2::ZERO,
+                },
+                Node::default(),
+                Visibility::Hidden,
+            ))
+            .id()
     }
 
     #[test]
     fn zoom_uses_the_visible_cursor_sample_for_the_first_frame_in_both_directions() {
         use super::super::{map_click::sync_strategic_map_cursor, tests::two_engineers};
         use crate::ui::cursor::RequestedCursor;
+        use crate::ui::test_support::civilian;
 
         let (game, selected, origin, target) = two_engineers();
         let detailed = StrategicView::Detailed { origin };
         let overview = OceanViewport::default();
-        let geometry = game.map().geometry();
+        let geometry = game.map.geometry();
         let sea_point = OceanProjection::new(geometry, &overview)
             .tile_center(target)
             .unwrap();
@@ -353,17 +347,19 @@ mod tests {
             cursor_over: true,
         };
         let mut app = App::new();
+        app.add_plugins(imperialism_simulation::SimulationPlugin)
+            .add_observer(super::super::map_click::show_hover);
         crate::ui::test_support::enable_visibility(&mut app);
+        game.install(app.world_mut());
+        let selected = civilian(selected, app.world_mut());
         let root = app.world_mut().spawn(Visibility::Inherited).id();
         app.world_mut()
             .entity_mut(root)
             .insert(MapSelection(StrategicSelection::Civilian(Some(selected))));
-        app.insert_resource(GameSession::new(game))
-            .insert_resource(detailed)
-            .add_systems(
-                Update,
-                (sync_strategic_map_cursor, sync_ocean_view_frames).chain(),
-            );
+        app.insert_resource(detailed).add_systems(
+            Update,
+            (sync_strategic_map_cursor, sync_ocean_view_frames).chain(),
+        );
         let land = app
             .world_mut()
             .spawn((
@@ -379,7 +375,6 @@ mod tests {
             .spawn((
                 ChildOf(root),
                 OceanMapCanvas {
-                    labels: Vec::new(),
                     last_view: None,
                     shown: ShownPicture::default(),
                     frames: [Entity::PLACEHOLDER; 7],
@@ -449,13 +444,15 @@ mod tests {
     fn overview_hover_moves_only_the_frame_and_reuses_the_image() -> anyhow::Result<()> {
         use super::super::StrategicMapPlugin;
         use crate::AppState;
+        use crate::ui::test_support::civilian;
         use crate::ui::{insert_game_session_world, test_support};
         use bevy::window::PrimaryWindow;
 
         let mut app = test_support::retail_app(AppState::StrategicMap)?;
         let (game, selected, _, target) = super::super::tests::two_engineers();
-        let geometry = game.map().geometry();
+        let geometry = game.map.geometry();
         insert_game_session_world(app.world_mut(), game);
+        let selected = civilian(selected, app.world_mut());
         app.init_resource::<ButtonInput<KeyCode>>()
             .add_plugins(StrategicMapPlugin);
         app.world_mut().spawn((PrimaryWindow, Window::default()));
@@ -474,10 +471,10 @@ mod tests {
         app.update();
         let canvas = app.world().get::<OceanMapCanvas>(ocean).unwrap();
         let frame = canvas.frames[0];
-        let labels = canvas
-            .labels
-            .iter()
-            .map(|label| label.entity)
+        let labels = app
+            .world_mut()
+            .query_filtered::<Entity, With<OceanLabel>>()
+            .iter(app.world())
             .collect::<Vec<_>>();
         assert!(!labels.is_empty());
         let image = app.world().get::<ImageNode>(ocean).unwrap().image.clone();
@@ -554,11 +551,11 @@ mod tests {
             .map(|tile| parts.map[tile])
             .collect::<Vec<_>>();
         parts.map = MapMgr::from_parts(MapTopology::Bounded, tiles, parts.map.provinces.clone());
-        let state = GameState::from_parts(parts);
+        let state = parts.with_loaded_stacks();
 
         assert_eq!(
             OceanProjection::new(
-                state.map().geometry(),
+                state.map.geometry(),
                 &OceanViewport {
                     origin: IVec2::new(76, 0),
                 },
@@ -570,10 +567,10 @@ mod tests {
 
     #[test]
     fn ocean_labels_persist_when_the_viewport_moves() {
-        let session = GameSession::new(beginning_of_game_with(strategic_map_beginning_context()));
-        let tile = session.game().map().geometry().tile(10, 10).unwrap();
+        let session = beginning_of_game_with(strategic_map_beginning_context());
+        let tile = session.map.geometry().tile(10, 10).unwrap();
         let mut app = App::new();
-        app.insert_resource(session);
+        session.install(app.world_mut());
         app.insert_resource(StrategicView::Overview(default()));
         let label = bind_test_label(&mut app, tile);
         app.update();
@@ -614,22 +611,30 @@ mod tests {
             .expect("nation 0 owns another tile in the same ocean view");
 
         keep_only_owned_tile(&mut first_parts.map, owner, first_tile);
-        let mut first = GameSession::new(GameState::from_parts(first_parts));
+        let first = first_parts.with_loaded_stacks();
         assert_eq!(
-            first.edit(|game| game.overlay_anchor_for_nation(nation)),
+            first.map.representative_tile_index_for_nation(
+                nation,
+                first.nations.common(nation).unwrap().home_tile.0,
+                true
+            ),
             Some(first_tile)
         );
 
         let mut second_parts = beginning_of_game_parts_with(strategic_map_beginning_context());
         keep_only_owned_tile(&mut second_parts.map, owner, second_tile);
-        let mut second = GameSession::new(GameState::from_parts(second_parts));
+        let second = second_parts.with_loaded_stacks();
         assert_eq!(
-            second.edit(|game| game.overlay_anchor_for_nation(nation)),
+            second.map.representative_tile_index_for_nation(
+                nation,
+                second.nations.common(nation).unwrap().home_tile.0,
+                true
+            ),
             Some(second_tile)
         );
 
         let mut app = App::new();
-        app.insert_resource(first);
+        first.install(app.world_mut());
         app.insert_resource(StrategicView::Overview(ocean));
         let label = bind_test_label(&mut app, first_tile);
         app.update();
@@ -639,7 +644,7 @@ mod tests {
             Some(&Visibility::Inherited)
         );
 
-        app.insert_resource(second);
+        second.install(app.world_mut());
         app.update();
         assert_eq!(app.world().get::<Node>(label).unwrap().left, first_left);
         assert_eq!(

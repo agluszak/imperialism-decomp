@@ -1,18 +1,14 @@
 mod flag_menu;
 
-use crate::AppState;
-use crate::RetailAssetsResource;
-use crate::ui::GameSession;
-use crate::ui::format_currency;
 use crate::ui::generated::ManagementToolbar;
 use crate::ui::hover_help::HoverHelpText;
 use crate::ui::input::{ScreenAction, bind_screen_action, screen_accepts_input};
-use crate::ui::map_help;
 use crate::ui::query_floater::bind_query_floater_control;
 use crate::ui::retail::RetailTextAssets;
-use crate::ui::session::{GameActions, game_or_view_changed};
 use crate::ui::strategic_map::MapSelection;
 use crate::ui::widgets::EnabledControls;
+use crate::ui::{format_currency, map_help};
+use crate::{AppState, RetailAssetsResource};
 use bevy::ecs::system::IntoObserverSystem;
 use bevy::input::{ButtonState, keyboard::KeyboardInput};
 use bevy::input_focus::FocusedInput;
@@ -20,8 +16,11 @@ use bevy::prelude::*;
 use bevy::ui::{Checked, InteractionDisabled};
 use bevy::ui_widgets::Activate;
 use bevy::window::PrimaryWindow;
-use imperialism_core::{ManagementScreen, StrategicSelection};
 use imperialism_formats::SoundId;
+use imperialism_model::{CountryStatus, ManagementScreen, NationEntities, Treasury, TurnState};
+use imperialism_simulation::{
+    StrategicSelection, VisitScreen, nation_is_eligible_for_optional_phase,
+};
 
 #[derive(Component)]
 pub(crate) struct GameStatusView {
@@ -47,32 +46,38 @@ impl Plugin for GameShellPlugin {
         ] {
             app.add_systems(
                 OnEnter(state),
-                (move |mut session: ResMut<GameSession>,
+                (move |turn: Res<TurnState>,
                        mut audio: crate::media::RetailAudioAssets,
                        mut commands: Commands| {
                     // TViewMgr::DispatchTurnEvent plays these only for optional
                     // visits, never for a diplomatic response during turn processing.
-                    if session.game().turn().phase() == imperialism_core::PhaseCode::STRATEGIC_MAP
+                    if turn.phase() == imperialism_model::PhaseCode::STRATEGIC_MAP
                         && let Some(id) = sound
                     {
                         audio.play(&mut commands, SoundId::new(id));
                     }
-                    session.act(|player| player.visit_management_screen(screen));
+                    commands.trigger(VisitScreen(screen));
                 })
-                .run_if(resource_exists::<GameSession>),
+                .run_if(resource_exists::<TurnState>),
             );
         }
         app.add_observer(
-            game_window_key.run_if(screen_accepts_input().and_then(resource_exists::<GameSession>)),
+            game_window_key.run_if(screen_accepts_input().and_then(resource_exists::<TurnState>)),
         )
         .add_observer(
-            apply_shortcut.run_if(screen_accepts_input().and_then(resource_exists::<GameSession>)),
+            apply_shortcut
+                .pipe(open_management_screen)
+                .run_if(screen_accepts_input().and_then(resource_exists::<TurnState>)),
         );
         app.add_systems(
             Update,
             render_game_status
-                .run_if(resource_exists::<GameSession>)
-                .run_if(game_or_view_changed::<Added<GameStatusView>>),
+                .run_if(resource_exists::<TurnState>)
+                .run_if(
+                    resource_exists_and_changed::<TurnState>.or_eager(
+                        any_match_filter::<Or<(Changed<Treasury>, Added<GameStatusView>)>>,
+                    ),
+                ),
         )
         .add_systems(
             Update,
@@ -115,7 +120,9 @@ pub(crate) fn bind_game_status_display(
 }
 
 fn render_game_status(
-    session: Res<GameSession>,
+    turn: Res<TurnState>,
+    nations: Res<NationEntities>,
+    treasuries: Query<&Treasury>,
     retail: Res<RetailAssetsResource>,
     views: Query<&GameStatusView>,
     mut texts: Query<&mut Text>,
@@ -123,9 +130,9 @@ fn render_game_status(
     if views.is_empty() {
         return;
     }
-    let date = retail.turn_date(session.game().turn().economic_turn, ", ");
-    let nation = session.active_major_nation();
-    let treasury = format_currency(session.game().nations().major(nation).common.treasury);
+    let date = retail.turn_date(turn.economic_turn, ", ");
+    let nation = turn.active_major_nation();
+    let treasury = format_currency(treasuries.get(nations[nation]).unwrap().0);
     for view in &views {
         for (entity, value) in [(view.date, &date), (view.treasury, &treasury)] {
             let mut caption = texts.get_mut(entity).expect("bound status text");
@@ -282,15 +289,16 @@ fn game_window_key(
 fn apply_shortcut(
     shortcut: On<GameShortcut>,
     state: Res<State<AppState>>,
-    session: Res<GameSession>,
     mut audio: crate::media::RetailAudioAssets,
     mut commands: Commands,
-    mut next_state: ResMut<NextState<AppState>>,
-) {
+) -> Option<AppState> {
     audio.play(&mut commands, SoundId::UI_CLICK);
     match *shortcut {
-        GameShortcut::Help => map_help::spawn(&mut commands, *state.get()),
-        GameShortcut::Open(screen) => open_management_screen(&session, screen, &mut next_state),
+        GameShortcut::Help => {
+            map_help::spawn(&mut commands, *state.get());
+            None
+        }
+        GameShortcut::Open(screen) => Some(screen),
     }
 }
 
@@ -314,23 +322,28 @@ pub(super) fn bind_management_control(
             .insert(HoverHelpText(help(index)))
             .remove::<Checked>();
     }
-    let open = move |_: On<ScreenAction>,
-                     session: Res<GameSession>,
-                     mut next: ResMut<NextState<AppState>>| {
-        open_management_screen(&session, destination, &mut next);
-    };
     commands.entity(entity).remove::<InteractionDisabled>();
-    bind_screen_action(commands, entity, open);
+    bind_screen_action(
+        commands,
+        entity,
+        (move |_: On<ScreenAction>| Some(destination)).pipe(open_management_screen),
+    );
 }
 
 fn open_management_screen(
-    session: &GameSession,
-    destination: AppState,
-    next_state: &mut NextState<AppState>,
+    In(destination): In<Option<AppState>>,
+    mut next_state: ResMut<NextState<AppState>>,
+    turn: Res<TurnState>,
+    nations: Res<NationEntities>,
+    statuses: Query<&CountryStatus>,
 ) {
-    if session
-        .game()
-        .nation_is_eligible_for_optional_phase(session.game().turn().active_nation)
+    if let Some(destination) = destination
+        && nation_is_eligible_for_optional_phase(
+            turn.active_nation,
+            nations
+                .nation(turn.active_nation)
+                .and_then(|entity| statuses.get(entity).ok()),
+        )
     {
         next_state.set(destination);
     }

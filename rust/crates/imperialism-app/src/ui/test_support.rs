@@ -1,13 +1,24 @@
 pub(super) use super::retail::stub_picture;
 use crate::RetailAssetsResource;
+use bevy::ecs::change_detection::{DetectChanges, DetectChangesMut, Tick};
+use bevy::ecs::component::Mutable;
+use bevy::ecs::world::{EntityMut, EntityRef};
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyCode, KeyboardInput};
 use bevy::input_focus::FocusedInput;
-use bevy::prelude::{App, Children, Entity, World};
-use imperialism_core::{
-    GameState, GameStateParts, RetailCrtRng, RetailLcg, RngState, TileId, TurnOptions,
-};
+use bevy::prelude::{App, Children, Entity, Or, Resource, With, World};
 use imperialism_formats::{LegacySaveV62, RetailAssets};
+use imperialism_model::{
+    BattleReports, CivilianUnitId, DiplomacyState, FleetRoster, GameSnapshot, MajorNationId,
+    MapMgr, MilitaryUnitId, MissionObjective, MissionRoster, NationCapacities, NationEntities,
+    NationId, Ocean, OrderLimit, Owner, PendingWorkState, ProvinceOwner, RetailCrtRng, RetailLcg,
+    ShipId, SimulationRng, TaskForceId, TechnologyState, TileId, TradeCommodity, TradeLedger,
+    TradeMarket, TransportAllocation, TransportNeeds, TurnContinuation, TurnState,
+};
+use imperialism_simulation::{
+    CityDemand, CityEconomyReadOnly, CityOrderId, PlayerTradeOrder, SimulationPlugin,
+    TransportRowStatus, TurnOptions,
+};
 use std::sync::LazyLock;
 
 /// The default preferences, with the player's land battles.
@@ -22,7 +33,7 @@ pub const BEGINNING_OF_GAME: &[u8] =
 
 // Decode the map and rosters once. Tests mutate their own copy and supply the
 // runtime RNG streams, which the save file does not store.
-static BEGINNING: LazyLock<(TileId, GameStateParts)> = LazyLock::new(|| {
+static BEGINNING: LazyLock<(TileId, GameSnapshot)> = LazyLock::new(|| {
     let save = LegacySaveV62::parse(BEGINNING_OF_GAME).expect("valid beginning-of-game fixture");
     (
         save.map_view_origin(),
@@ -30,15 +41,15 @@ static BEGINNING: LazyLock<(TileId, GameStateParts)> = LazyLock::new(|| {
     )
 });
 
-pub fn beginning_context() -> RngState {
-    RngState {
+pub fn beginning_context() -> SimulationRng {
+    SimulationRng {
         crt_rand: RetailCrtRng::from_state(1),
         map_generation: RetailLcg::from_state(0),
         zone_status: RetailLcg::from_state(0),
     }
 }
 
-pub fn beginning_of_game() -> GameState {
+pub fn beginning_of_game() -> GameSnapshot {
     beginning_of_game_with(beginning_context())
 }
 
@@ -46,24 +57,24 @@ pub fn beginning_map_view_origin() -> TileId {
     BEGINNING.0
 }
 
-pub fn beginning_of_game_parts() -> GameStateParts {
+pub fn beginning_of_game_parts() -> GameSnapshot {
     beginning_of_game_parts_with(beginning_context())
 }
 
-pub fn beginning_of_game_with(rng: RngState) -> GameState {
-    GameState::from_parts(beginning_of_game_parts_with(rng))
+pub fn beginning_of_game_with(rng: SimulationRng) -> GameSnapshot {
+    beginning_of_game_parts_with(rng).with_loaded_stacks()
 }
 
-pub fn beginning_of_game_parts_with(rng: RngState) -> GameStateParts {
-    GameStateParts {
+pub fn beginning_of_game_parts_with(rng: SimulationRng) -> GameSnapshot {
+    GameSnapshot {
         rng,
         ..BEGINNING.1.clone()
     }
 }
 
 /// Zone-status LCG used by strategic-map presentation tests.
-pub fn strategic_map_beginning_context() -> RngState {
-    RngState {
+pub fn strategic_map_beginning_context() -> SimulationRng {
+    SimulationRng {
         zone_status: RetailLcg::from_state(3_916_827_792),
         ..beginning_context()
     }
@@ -198,11 +209,34 @@ pub fn retail_app(initial: crate::AppState) -> anyhow::Result<bevy::prelude::App
         .insert_resource(retail_fonts)
         .init_resource::<ui::GamePreferences>()
         .add_plugins((
+            SimulationPlugin,
             ui::UiWindowPlugin,
             ui::RetailUiPlugin,
             crate::media::ImperialismMediaPlugin,
         ));
     Ok(app)
+}
+
+pub(crate) fn ship(id: ShipId, world: &World) -> Entity {
+    let roster = world.resource::<FleetRoster>();
+    roster.ship(id).expect("the game has the ship")
+}
+
+pub(crate) fn task_force(id: TaskForceId, world: &World) -> Entity {
+    let roster = world.resource::<FleetRoster>();
+    roster.task_force(id).expect("the game has the force")
+}
+
+pub(crate) fn military_unit(id: MilitaryUnitId, world: &mut World) -> Entity {
+    let mut units = world.query::<(Entity, &MilitaryUnitId)>();
+    let found = units.iter(world).find(|&(_, &unit)| unit == id);
+    found.expect("the game has the unit").0
+}
+
+pub(crate) fn civilian(id: CivilianUnitId, world: &mut World) -> Entity {
+    let mut units = world.query::<(Entity, &CivilianUnitId)>();
+    let found = units.iter(world).find(|&(_, &unit)| unit == id);
+    found.expect("the game has the civilian").0
 }
 
 /// Run Bevy visibility propagation in a headless app without a renderer.
@@ -276,4 +310,129 @@ pub fn key_event(window: Entity, key_code: KeyCode, letter: &str) -> FocusedInpu
         window,
     };
     FocusedInput::new(window, input, window)
+}
+
+/// Marks the whole game changed without changing its value.
+pub fn touch_game(world: &mut World) {
+    fn touch<T: Resource<Mutability = Mutable>>(world: &mut World) {
+        world.resource_mut::<T>().set_changed();
+    }
+    touch::<TurnState>(world);
+    touch::<MapMgr>(world);
+    touch::<Ocean>(world);
+    touch::<TradeMarket>(world);
+    touch::<TechnologyState>(world);
+    touch::<DiplomacyState>(world);
+    touch::<NationEntities>(world);
+    touch::<MissionRoster>(world);
+    touch::<PendingWorkState>(world);
+    touch::<BattleReports>(world);
+    touch::<TurnContinuation>(world);
+    for mut object in world
+        .query_filtered::<EntityMut, GameObject>()
+        .iter_mut(world)
+    {
+        let components = object.archetype().components().to_vec();
+        for id in components {
+            // Relationships are immutable: they can only be replaced.
+            if let Ok(mut component) = object.get_mut_by_id(id) {
+                component.set_changed();
+            }
+        }
+    }
+}
+
+type GameObject = Or<(With<Owner>, With<ProvinceOwner>, With<MissionObjective>)>;
+
+/// When each part of the running game last changed, apart from the random
+/// streams, which the worker animations draw on.
+pub fn game_ticks(world: &mut World) -> ([Tick; 11], Vec<Tick>) {
+    fn tick<T: Resource>(world: &World) -> Tick {
+        world.resource_ref::<T>().last_changed()
+    }
+    let resources = [
+        tick::<TurnState>(world),
+        tick::<MapMgr>(world),
+        tick::<Ocean>(world),
+        tick::<TradeMarket>(world),
+        tick::<TechnologyState>(world),
+        tick::<DiplomacyState>(world),
+        tick::<NationEntities>(world),
+        tick::<MissionRoster>(world),
+        tick::<PendingWorkState>(world),
+        tick::<BattleReports>(world),
+        tick::<TurnContinuation>(world),
+    ];
+    let objects = world
+        .query_filtered::<EntityRef, GameObject>()
+        .iter(world)
+        .flat_map(|object| {
+            let components = object.archetype().components();
+            components
+                .iter()
+                .filter_map(|&id| Some(object.get_change_ticks_by_id(id)?.changed))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    (resources, objects)
+}
+
+/// What the player does with a commodity on the trade board.
+pub fn player_trade_order(
+    nation: MajorNationId,
+    commodity: TradeCommodity,
+    world: &mut World,
+) -> PlayerTradeOrder {
+    use imperialism_simulation::NationAccess;
+    imperialism_simulation::player_trade_order(commodity, world.nation::<TradeLedger>(nation))
+}
+
+/// How much the city makes or trains.
+pub fn city_order_quantity(nation: MajorNationId, order: CityOrderId, world: &mut World) -> i16 {
+    let entity = world.resource::<NationEntities>().nation(nation).unwrap();
+    world
+        .query::<CityEconomyReadOnly>()
+        .get(world, entity)
+        .unwrap()
+        .quantity(order)
+}
+
+pub fn transport_row_status(
+    nation: MajorNationId,
+    allocation: TransportAllocation,
+    world: &mut World,
+) -> TransportRowStatus {
+    let entity = world.resource::<NationEntities>().nation(nation).unwrap();
+    let mut powers = world.query::<(CityDemand, &NationCapacities, &TransportNeeds)>();
+    let (city, capacities, needs) = powers.get(world, entity).unwrap();
+    imperialism_simulation::transport_row_status(allocation, &city, capacities, needs)
+}
+
+pub fn can_afford_developer_tile_purchase(tile: TileId, buyer: NationId, world: &World) -> bool {
+    let cost = imperialism_simulation::developer_tile_purchase_cost(
+        tile,
+        world.resource(),
+        world.resource(),
+    );
+    let Some(entity) = world.resource::<NationEntities>().nation(buyer) else {
+        return false;
+    };
+    imperialism_simulation::can_afford_developer_tile_purchase(
+        cost,
+        world.get(entity).unwrap(),
+        world.get(entity).unwrap(),
+    )
+}
+
+pub fn city_order_limit(
+    nation: MajorNationId,
+    order: CityOrderId,
+    world: &mut World,
+) -> OrderLimit {
+    let entity = world.resource::<NationEntities>().nation(nation).unwrap();
+    world
+        .query::<CityEconomyReadOnly>()
+        .get(world, entity)
+        .unwrap()
+        .limit(order)
 }

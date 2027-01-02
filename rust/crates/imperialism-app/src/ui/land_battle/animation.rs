@@ -314,11 +314,11 @@ pub(super) fn queue_land_battle_progress(
     timeline: &mut BattleTimeline,
     progress: ArmyBattleProgress,
     navigation: &mut TurnNavigation,
-    session: &GameSession,
     music: &mut ResMut<MusicDirector>,
+    turn: &TurnState,
 ) {
     let stop = progress.completion.map(|result| {
-        music.cue_tactical_result(session.game().turn().active_nation, result.winner);
+        music.cue_tactical_result(turn.active_nation, result.winner);
         result.stop
     });
     if progress.events.is_empty() {

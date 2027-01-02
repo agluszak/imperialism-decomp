@@ -2,7 +2,7 @@ use super::layout::{Field, ShortList};
 use super::model::*;
 use super::*;
 use crate::legacy_stream::LegacyWriter;
-use imperialism_core::*;
+use imperialism_model::*;
 
 impl LegacySaveV62 {
     pub fn to_bytes(&self) -> Vec<u8> {

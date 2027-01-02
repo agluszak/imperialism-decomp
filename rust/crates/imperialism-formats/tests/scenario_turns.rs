@@ -1,10 +1,19 @@
-use imperialism_core::{
-    CouncilDecision, CouncilStage, Difficulty, EliminationOutcome, GameState, MajorNationId,
-    MapTopology, NationId, NavalBattleAction, PhaseCode, ProvinceId, RandomGameNames, RetailCrtRng,
-    ScenarioMapId, TurnAnswer, TurnOptions, TurnStop, ZoneKind, create_random_game,
-    create_scenario_game, generate_random_setup_preview_with_clock_seed,
-};
+use bevy_ecs::prelude::{Entity, World};
+use bevy_ecs::system::RunSystemOnce;
 use imperialism_formats::RetailAssets;
+use imperialism_model::{
+    ArmyUnitCategory, BattleReports, CouncilStage, CountryName, Difficulty, GameSnapshot, Holdings,
+    MajorNationId, MapMgr, MapTopology, NationEntities, NationId, NavalBattleAction, Ocean,
+    PhaseCode, ProvinceEntities, ProvinceId, ProvinceName, ProvinceOwner, RandomGameNames,
+    RetailCrtRng, ScenarioMapId, TurnState, TurnStop, ZoneKind,
+};
+use imperialism_simulation::StartGame;
+use imperialism_simulation::{
+    ArmyToolbar, ChangeProvinceOwner, CouncilDecision, NationAccess, SelectArmy, TurnAnswer,
+    TurnOptions, advance_turn, answer, apply_navy_action, army_action_at, begin_campaign,
+    council_stage, create_random_game, create_scenario_game,
+    generate_random_setup_preview_with_clock_seed, pending_land_battle, synchronize_army_battle,
+};
 use std::sync::LazyLock;
 
 const OPTIONS: TurnOptions = TurnOptions {
@@ -38,7 +47,7 @@ fn all_playable_scenario_nations_advance_at_least_four_seasons() -> anyhow::Resu
     let mut active_art = 0;
     for info in scenarios {
         assert!(MajorNationId::all().any(|nation| info.difficulty_by_nation[nation].is_some()));
-        let map = assets.scenario_map(info.scenario)?;
+        let (map, provinces) = assets.scenario_map(info.scenario)?;
         let instructions = assets.scenario_script(info.scenario)?;
         let art = match info.scenario.index() {
             0 | 13 | 14 => 1,
@@ -58,6 +67,7 @@ fn all_playable_scenario_nations_advance_at_least_four_seasons() -> anyhow::Resu
             eprintln!("{} / nation {}", info.title, nation.get());
             let mut game = create_scenario_game(
                 map.clone(),
+                provinces.clone(),
                 info.scenario,
                 &instructions,
                 nation,
@@ -65,9 +75,10 @@ fn all_playable_scenario_nations_advance_at_least_four_seasons() -> anyhow::Resu
                 1,
                 &NAMES.localized_nation_names,
             );
-            assert_eq!(game.turn().selected_asset_set, art);
-            game.set_game_data(data.clone());
-            enter_scenario(&mut game, info.scenario);
+            assert_eq!(game.turn.selected_asset_set, art);
+            game.data = data.clone();
+            let world = &mut game.start();
+            enter_scenario(world, info.scenario);
             // Exercise the mission regrouping and resource-table lookups
             // that failed only after several years of play on these starts.
             let seasons = match (info.scenario.index(), nation.get()) {
@@ -75,42 +86,38 @@ fn all_playable_scenario_nations_advance_at_least_four_seasons() -> anyhow::Resu
                 (1, 0) => 60, // Naval Competition
                 _ => 4,
             };
-            advance_seasons(&mut game, nation, seasons);
+            advance_seasons(world, nation, seasons);
         }
     }
     Ok(())
 }
 
-fn enter_scenario(game: &mut GameState, scenario: ScenarioMapId) {
-    assert!(NationId::all().all(|nation| {
-        game.nations()
-            .display_name(nation)
-            .is_some_and(|name| !name.is_empty())
-    }));
-    assert_eq!(game.map().topology, MapTopology::Bounded);
-    assert!(!game.ocean().routes.is_empty());
+fn enter_scenario(world: &mut World, scenario: ScenarioMapId) {
+    assert!(NationId::all().all(|nation| !world.nation::<CountryName>(nation).0.is_empty()));
+    assert_eq!(world.resource::<MapMgr>().topology, MapTopology::Bounded);
+    assert!(!world.resource::<Ocean>().routes.is_empty());
     if scenario.index() == 13 {
         // Retail NumberProvincesAndBuildBorders and BuildRoutes (0x52e413).
-        let sea_zones = game
-            .ocean()
+        let sea_zones = world
+            .resource::<Ocean>()
             .zones
             .iter()
             .filter(|kind| matches!(kind, ZoneKind::Zone(_)))
             .count();
         assert_eq!(sea_zones, 40);
-        assert_eq!(game.ocean().routes.len(), 68);
+        assert_eq!(world.resource::<Ocean>().routes.len(), 68);
     }
     let names: Vec<_> = ProvinceId::all()
-        .map(|id| game.map().provinces[id].name.clone())
+        .map(|id| province_name(id, world))
         .collect();
-    let stop = game.begin_campaign(OPTIONS);
+    let stop = begin_campaign(OPTIONS, world);
     for (id, name) in ProvinceId::all().zip(names) {
-        assert_eq!(game.map().provinces[id].name, name, "{scenario:?} {id:?}");
+        assert_eq!(province_name(id, world), name, "{scenario:?} {id:?}");
     }
-    return_to_orders(game, stop);
+    return_to_orders(world, stop);
 }
 
-fn military_tutorial() -> anyhow::Result<(GameState, MajorNationId)> {
+fn military_tutorial() -> anyhow::Result<(World, MajorNationId)> {
     let scenario = ScenarioMapId::new(10);
     let player = MajorNationId::new(0);
     let info = ASSETS
@@ -118,8 +125,10 @@ fn military_tutorial() -> anyhow::Result<(GameState, MajorNationId)> {
         .into_iter()
         .find(|info| info.scenario == scenario)
         .expect("Tutorial Two: Military Units");
+    let (map, provinces) = ASSETS.scenario_map(scenario)?;
     let mut game = create_scenario_game(
-        ASSETS.scenario_map(scenario)?,
+        map,
+        provinces,
         scenario,
         &ASSETS.scenario_script(scenario)?,
         player,
@@ -127,22 +136,26 @@ fn military_tutorial() -> anyhow::Result<(GameState, MajorNationId)> {
         1,
         &NAMES.localized_nation_names,
     );
-    game.set_game_data(ASSETS.game_data());
-    enter_scenario(&mut game, scenario);
-    Ok((game, player))
+    game.data = ASSETS.game_data();
+    let mut world = game.start();
+    enter_scenario(&mut world, scenario);
+    Ok((world, player))
 }
 
 #[test]
 #[ignore = "requires IMPERIALISM_RETAIL_DIR with the military tutorial"]
 fn military_tutorial_starts_with_defense_missions_and_visible_fleets() -> anyhow::Result<()> {
-    use imperialism_core::{MissionData, NavyMapAction, OceanZoneId, TileId};
+    use imperialism_model::{MissionData, OceanZoneId, TileId};
+    use imperialism_simulation::NavyMapAction;
 
-    let (game, player) = military_tutorial()?;
+    let (mut world, player) = military_tutorial()?;
+    let world = &mut world;
     // Retail's first ReassessMissions looks up these defense missions
     // before assigning the scripted garrisons to them.
+    let missions = GameSnapshot::capture(world).missions;
     for ai in MajorNationId::all().filter(|&nation| nation != player) {
-        for &province in game.nation(ai.nation()).unwrap().owned_regions() {
-            assert!(game.missions().any(|(_, mission)| {
+        for &province in &world.nation::<Holdings>(ai.nation()).0 {
+            assert!(missions.entries().any(|(_, mission)| {
                 mission.nation == ai.nation()
                     && matches!(mission.data, MissionData::DefendProvince { province: p, .. } if p == province)
             }), "missing defense for {ai:?} in {province:?}");
@@ -151,13 +164,16 @@ fn military_tutorial_starts_with_defense_missions_and_visible_fleets() -> anyhow
 
     // All seven nations start with traders in the same port. Opening the
     // map shows our fleet and one intelligence flag per foreign nation.
+    let action = |tile| {
+        NavyMapAction::marker(TileId::new(tile), None, world.resource(), world.resource()).unwrap()
+    };
     assert_eq!(
-        game.navy_map_action(TileId::new(2340), None),
+        action(2340),
         NavyMapAction::SelectZone(Some(OceanZoneId::new(65)))
     );
     for (nation, tile) in (1..=6).zip([2448, 2447, 2446, 2445, 2443, 2442]) {
         assert_eq!(
-            game.navy_map_action(TileId::new(tile), None),
+            action(tile),
             NavyMapAction::Intelligence(NationId::new(nation))
         );
     }
@@ -167,14 +183,17 @@ fn military_tutorial_starts_with_defense_missions_and_visible_fleets() -> anyhow
 #[test]
 #[ignore = "requires IMPERIALISM_RETAIL_DIR with the military tutorial"]
 fn military_tutorial_resumes_campaign_after_manual_battle() -> anyhow::Result<()> {
-    use imperialism_core::{
-        ArmyAction, ArmyAvailabilityChange, ArmyUnitCategory, BattleReportKind,
-        BattleReportSideSlot, LandBattleOutcome, StrategicMapClick, StrategicSelection,
-        TacticalHex, TileId,
+    use imperialism_model::{
+        ArmyAction, BattleReportKind, BattleReportSideSlot, LandBattleOutcome, MilitaryOrder,
+        MilitaryUnitKind, StationedIn, TacticalHex, TileId,
+    };
+    use imperialism_simulation::{
+        AdjustAvailability, ArmyAvailabilityChange, MapPointer, StrategicSelection,
     };
 
-    let (mut game, player) = military_tutorial()?;
-    let start = game.turn().economic_turn;
+    let (mut world, player) = military_tutorial()?;
+    let world = &mut world;
+    let start = world.resource::<TurnState>().economic_turn;
 
     let watched = TurnOptions {
         tactical_battles: true,
@@ -184,50 +203,57 @@ fn military_tutorial_resumes_campaign_after_manual_battle() -> anyhow::Result<()
     // Wake both regulars in the starting garrison and attack the adjacent province.
     let origin = ProvinceId::new(26);
     let target = ProvinceId::new(27);
-    game.apply_army_province_selection(Some(origin));
-    for count in 1..=2 {
-        assert_eq!(
-            game.adjust_army_availability(
-                origin,
-                ArmyUnitCategory::LineInfantry,
-                ArmyAvailabilityChange::Increase
-            ),
-            count
-        );
-    }
-    assert_eq!(
-        game.act(|player| {
-            player.click_strategic_map(StrategicSelection::Army(origin), TileId::new(2132))
+    let toolbar = {
+        let province = world.resource::<ProvinceEntities>()[origin];
+        world.trigger(SelectArmy {
+            from: StrategicSelection::None,
+            province: origin,
+        });
+        std::array::from_fn(|_| {
+            world.trigger(AdjustAvailability {
+                province,
+                category: ArmyUnitCategory::LineInfantry,
+                change: ArmyAvailabilityChange::Increase,
+            });
+            available(province, world)
         })
-        .0
-        .click,
-        StrategicMapClick::OrdersIssued,
-    );
-    let mut stop = game.answer(TurnAnswer::EndOrders, watched).unwrap();
+    };
+    assert_eq!(toolbar, [1, 2]);
+    world.trigger(MapPointer::press(
+        StrategicSelection::Army(origin),
+        TileId::new(2132),
+    ));
+    world.flush();
+    let provinces = world.resource::<ProvinceEntities>();
+    let (source, destination) = (provinces[origin], provinces[target]);
+    let marching = world
+        .query::<(&StationedIn, &MilitaryUnitKind, &MilitaryOrder)>()
+        .iter(world)
+        .filter(|(at, kind, order)| {
+            at.0 == source
+                && **kind == MilitaryUnitKind::Regulars
+                && **order == MilitaryOrder::march(destination)
+        })
+        .count();
+    assert_eq!(marching, 2);
+    let mut stop = answer(TurnAnswer::EndOrders, watched, world).unwrap();
     for _ in 0..2 {
         assert_eq!(stop, TurnStop::DiplomacyOffer);
-        stop = game
-            .answer(TurnAnswer::Diplomacy { accept: false }, watched)
-            .unwrap();
+        stop = answer(TurnAnswer::Diplomacy { accept: false }, watched, world).unwrap();
     }
     assert_eq!(stop, TurnStop::LandBattle);
-    let battle = game.pending_land_battle().expect("pending encounter");
+    let battle = pending_land_battle(world.resource()).expect("pending encounter");
     assert_eq!(battle.province, target);
     let defender = battle.defender_nation;
 
     // Replay the local player's clicks for this seed, allowing the opponent
     // to act between them. The last attack should commit the result once.
-    let mut progress = game
-        .synchronize_army_battle(watched)
-        .expect("new encounter");
+    let mut progress = synchronize_army_battle(watched, world).expect("new encounter");
     let (mut deployments, mut moves, mut attacks) = (0, 0, 0);
     for tile in [32, 33, 122, 123, 185, 152, 185, 185, 214, 153, 214, 214] {
         assert!(progress.completion.is_none());
         let hex = TacticalHex::from_index(tile).unwrap();
-        let (action, next) = game
-            .act(|player| player.army_action_at(hex, watched))
-            .0
-            .expect("legal tactical click");
+        let (action, next) = army_action_at(hex, watched, world).expect("legal tactical click");
         match action {
             ArmyAction::Deploy { .. } => deployments += 1,
             ArmyAction::Move(_) => moves += 1,
@@ -240,9 +266,9 @@ fn military_tutorial_resumes_campaign_after_manual_battle() -> anyhow::Result<()
     let result = progress.completion.expect("battle finished");
     assert_eq!(result.winner, Some(defender));
     assert_eq!(result.stop, TurnStop::PostCombatReports);
-    assert!(game.pending_land_battle().is_none());
-    let mut reports = game
-        .battle_reports()
+    assert!(pending_land_battle(world.resource()).is_none());
+    let mut reports = world
+        .resource::<BattleReports>()
         .iter()
         .filter(|report| report.kind == BattleReportKind::Land(target, LandBattleOutcome::Fought));
     assert_eq!(
@@ -250,10 +276,16 @@ fn military_tutorial_resumes_campaign_after_manual_battle() -> anyhow::Result<()
         Some(BattleReportSideSlot::Right)
     );
     assert!(reports.next().is_none());
-    return_to_orders(&mut game, result.stop);
-    assert_eq!(game.turn().economic_turn, start + 1);
-    assert_eq!(game.map().provinces[target].owner(), Some(defender));
-    advance_seasons(&mut game, player, 20);
+    return_to_orders(world, result.stop);
+    assert_eq!(world.resource::<TurnState>().economic_turn, start + 1);
+    assert_eq!(
+        world
+            .get::<ProvinceOwner>(world.resource::<ProvinceEntities>()[target])
+            .unwrap()
+            .0,
+        Some(defender)
+    );
+    advance_seasons(world, player, 20);
     Ok(())
 }
 
@@ -275,35 +307,52 @@ fn campaign_continues_for_forty_years_after_a_major_power_is_eliminated() -> any
         1,
         &NAMES,
     );
-    game.set_game_data(ASSETS.game_data());
-    let stop = game.begin_campaign(OPTIONS);
-    return_to_orders(&mut game, stop);
-    let provinces = game.nation(eliminated).unwrap().owned_regions().to_vec();
+    game.data = ASSETS.game_data();
+    let world = &mut game.start();
+    let stop = begin_campaign(OPTIONS, world);
+    return_to_orders(world, stop);
+    let provinces = world.nation::<Holdings>(eliminated).0.to_vec();
     assert!(!provinces.is_empty());
     for province in provinces {
-        game.change_province_owner(province, player.nation());
+        world.trigger(ChangeProvinceOwner {
+            province,
+            new_owner: player.nation(),
+        });
+        world.flush();
     }
-    assert_eq!(game.do_elimination_phase(), EliminationOutcome::Continue);
-    assert!(game.nation(eliminated).is_none());
-    let stop = game.advance_turn(OPTIONS);
-    return_to_orders(&mut game, stop);
-    advance_seasons(&mut game, player, 160);
-    assert!(game.nation(eliminated).is_none());
+    world.resource_mut::<TurnState>().phase = PhaseCode::ELIMINATION;
+    let stop = advance_turn(OPTIONS, world);
+    assert!(!world.resource::<NationEntities>().contains(eliminated));
+    return_to_orders(world, stop);
+    advance_seasons(world, player, 160);
+    assert!(!world.resource::<NationEntities>().contains(eliminated));
     Ok(())
 }
 
-fn advance_seasons(game: &mut GameState, nation: MajorNationId, count: i32) {
-    let start = game.turn().economic_turn;
+/// Idle line infantry that the toolbar offers in a province.
+fn available(province: Entity, world: &mut World) -> i32 {
+    world
+        .run_system_once(move |toolbar: ArmyToolbar| {
+            toolbar.counts(province).available[ArmyUnitCategory::LineInfantry]
+        })
+        .unwrap()
+}
+
+fn advance_seasons(world: &mut World, nation: MajorNationId, count: i32) {
+    let start = world.resource::<TurnState>().economic_turn;
     for season in 1..=count {
-        let stop = game.answer(TurnAnswer::EndOrders, OPTIONS).unwrap();
-        return_to_orders(game, stop);
-        assert_eq!(game.turn().phase(), PhaseCode::STRATEGIC_MAP);
-        assert_eq!(game.turn().economic_turn, start + season);
-        assert_eq!(game.turn().active_nation, nation.nation());
+        let stop = answer(TurnAnswer::EndOrders, OPTIONS, world).unwrap();
+        return_to_orders(world, stop);
+        assert_eq!(
+            world.resource::<TurnState>().phase(),
+            PhaseCode::STRATEGIC_MAP
+        );
+        assert_eq!(world.resource::<TurnState>().economic_turn, start + season);
+        assert_eq!(world.resource::<TurnState>().active_nation, nation.nation());
     }
 }
 
-fn return_to_orders(game: &mut GameState, mut stop: TurnStop) {
+fn return_to_orders(world: &mut World, mut stop: TurnStop) {
     for _ in 0..256 {
         let answer = match stop {
             TurnStop::PlayerOrders => return,
@@ -321,9 +370,7 @@ fn return_to_orders(game: &mut GameState, mut stop: TurnStop) {
             TurnStop::TechnologyAdvance => TurnAnswer::AcknowledgeTechnology,
             TurnStop::Newspaper => TurnAnswer::CloseNewspaper,
             TurnStop::NavalBattle => {
-                stop = game
-                    .act(|player| player.apply_navy_action(NavalBattleAction::Auto, OPTIONS))
-                    .0
+                stop = apply_navy_action(NavalBattleAction::Auto, OPTIONS, world)
                     .expect("pending encounter")
                     .completion
                     .expect("naval result")
@@ -332,17 +379,22 @@ fn return_to_orders(game: &mut GameState, mut stop: TurnStop) {
             }
             TurnStop::DecadeCinematic => TurnAnswer::CloseCinematic,
             TurnStop::CouncilOfGovernors
-                if game.council_stage() == Some(CouncilStage::VictoryDecision) =>
+                if council_stage(world.resource()) == Some(CouncilStage::VictoryDecision) =>
             {
                 TurnAnswer::CouncilVictory(CouncilDecision::ContinuePlaying)
             }
             TurnStop::CouncilOfGovernors => TurnAnswer::CloseCouncil,
             other => panic!(
                 "unexpected stop {other:?} on turn {}",
-                game.turn().economic_turn
+                world.resource::<TurnState>().economic_turn
             ),
         };
-        stop = game.answer(answer, OPTIONS).unwrap();
+        stop = imperialism_simulation::answer(answer, OPTIONS, world).unwrap();
     }
     panic!("failed to reach player orders from {stop:?}");
+}
+
+fn province_name(id: ProvinceId, world: &World) -> String {
+    let province = world.resource::<ProvinceEntities>()[id];
+    world.get::<ProvinceName>(province).unwrap().0.clone()
 }

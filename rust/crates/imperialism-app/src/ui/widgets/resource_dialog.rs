@@ -4,7 +4,7 @@ use crate::ui::retail::{
 };
 use crate::ui::window::{bind_dialog_choice, bind_modal_keys};
 use bevy::prelude::*;
-use imperialism_core::{ResourceKind, ResourceTable};
+use imperialism_model::{ResourceKind, ResourceTable};
 
 const ROW_HEIGHT: i32 = 32;
 const CELL_WIDTH: i32 = 44;

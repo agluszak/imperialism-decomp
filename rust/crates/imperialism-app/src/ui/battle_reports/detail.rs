@@ -23,11 +23,12 @@ struct DetailArt {
 pub(super) fn on_battle_report_detail(
     _activate: On<ScreenAction>,
     mut commands: Commands,
-    session: Res<GameSession>,
+    turn: Res<TurnState>,
+    battle_reports: Res<BattleReports>,
     view: Single<&BattleReportView>,
 ) {
     // The info button may still reflect the prior selection until Update.
-    if !view.has_details(session.game()) {
+    if !view.has_details(&turn, &battle_reports) {
         return;
     }
     // The book stays on the engagement for which it was opened.
@@ -45,10 +46,12 @@ fn bind_detail(
     mut commands: Commands,
     scenes: SceneParts<generated::Diplo1352>,
     mut assets: crate::ui::RetailUiAssets,
-    session: Res<GameSession>,
+    nations: Res<NationEntities>,
+    names: Query<&CountryName>,
+    battle_reports: Res<BattleReports>,
 ) {
     let scene = scenes.of(root);
-    let report = &session.game().battle_reports()[selected];
+    let report = &battle_reports[selected];
     let page_panel = scene.page;
     let pagf_panel = scene.pagf;
     let okay = scene.okay;
@@ -90,15 +93,14 @@ fn bind_detail(
         (pagf_panel, BattleReportSideSlot::Right),
     ] {
         for (index, row) in report.sides[side].children.iter().enumerate() {
-            spawn_detail_row(
-                &mut commands,
-                &mut assets,
-                session.game(),
-                &art,
-                panel,
-                index,
-                row,
-            );
+            let owner = (row.detail_identity == BATTLE_REPORT_RUPT_IDENTITY).then(|| {
+                let id = NationId::new(row.strength_bucket as u8);
+                nations
+                    .nation(id)
+                    .and_then(|entity| names.get(entity).ok())
+                    .map_or("", |name| name.0.as_str())
+            });
+            spawn_detail_row(&mut commands, &mut assets, &art, panel, index, row, owner);
         }
     }
     bind_paged_rows(
@@ -113,11 +115,11 @@ fn bind_detail(
 fn spawn_detail_row(
     commands: &mut Commands,
     assets: &mut crate::ui::RetailUiAssets,
-    state: &GameState,
     detail: &DetailArt,
     panel: Entity,
     index: usize,
     row: &BattleReportUnit,
+    owner: Option<&str>,
 ) {
     commands
         .spawn((
@@ -134,8 +136,9 @@ fn spawn_detail_row(
             BATTLE_REPORT_ARMY_IDENTITY => spawn_army_detail_row(parent, assets, detail, row),
             BATTLE_REPORT_NAVY_IDENTITY => spawn_navy_detail_row(parent, assets, detail, row),
             BATTLE_REPORT_MERC_IDENTITY => spawn_merchant_detail_row(parent, assets, detail, row),
-            BATTLE_REPORT_ITEM_IDENTITY => spawn_item_detail_row(parent, assets, row, None),
-            BATTLE_REPORT_RUPT_IDENTITY => spawn_item_detail_row(parent, assets, row, Some(state)),
+            BATTLE_REPORT_ITEM_IDENTITY | BATTLE_REPORT_RUPT_IDENTITY => {
+                spawn_item_detail_row(parent, assets, row, owner);
+            }
             _ => spawn_detail_label(
                 parent,
                 assets,
@@ -360,20 +363,16 @@ fn spawn_item_detail_row(
     parent: &mut ChildSpawnerCommands,
     assets: &mut crate::ui::RetailUiAssets,
     row: &BattleReportUnit,
-    state: Option<&GameState>,
+    owner: Option<&str>,
 ) {
     let count = row.stock_or_required;
     let resource_type = i16::from(row.kind.retail());
     let kind_name = assets.get_string(0x2711, resource_type as u16);
     let count_text = count.to_string();
-    let header = if let Some(state) = state {
-        let nation_name = state
-            .nation(NationId::new(row.strength_bucket as u8))
-            .map(|nation| nation.display_name.as_str())
-            .unwrap_or("");
+    let header = if let Some(owner) = owner {
         assets.fill_brackets(
             &assets.get_string(0x273c, 0x1e),
-            &[&count_text, &kind_name, nation_name],
+            &[&count_text, &kind_name, owner],
         )
     } else {
         assets.fill_brackets(&assets.get_string(0x273c, 0x1d), &[&count_text, &kind_name])

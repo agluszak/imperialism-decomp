@@ -1,33 +1,34 @@
 use super::toolbar::{UnitRowParts, bind_toolbars, sync_toolbars};
 use super::{
-    MapEdges, MapInteraction, MapSelection, StrategicView, animate_civilian_work,
-    animate_strategic_selection, bind_map_layers, bind_ocean_view, on_strategic_map_click,
+    MapEdges, MapSelection, StrategicView, animate_civilian_work, animate_strategic_selection,
+    armies_changed, bind_map_layers, bind_ocean_view, civilians_changed, on_strategic_map_click,
     project_map_layers, register_map_keys, register_map_modals, sync_strategic_selection,
-    view_or_game_changed,
 };
 use crate::AppState;
-use crate::ui::GameSession;
-use crate::ui::RetailUiAssets;
 use crate::ui::game_shell::{bind_game_status_display, bind_management_control, bind_map_nav};
-use crate::ui::generated;
 use crate::ui::hover_help::HoverHelpText;
 use crate::ui::input::{ScreenAction, bind_screen_action, screen_accepts_input};
 use crate::ui::linger::spawn_text_notice;
-use crate::ui::session::{GameActions, TurnResponse, game_or_view_changed};
+use crate::ui::session::TurnResponse;
 use crate::ui::widgets::RetailPictureSwap;
+use crate::ui::{RetailUiAssets, generated};
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 #[cfg(test)]
 use bevy::ui_widgets::Activate;
 use bevy::window::PrimaryWindow;
-use imperialism_core::{ManagementScreen, TurnAnswer, TurnState};
 use imperialism_formats::PictureId;
+use imperialism_model::{ManagementScreen, MapMgr, Ocean, TechnologyState, TurnState};
+use imperialism_simulation::TurnAnswer;
 
 pub(crate) struct StrategicMapPlugin;
 
 impl Plugin for StrategicMapPlugin {
     fn build(&self, app: &mut App) {
         super::terrain_help::register(app);
+        super::map_interaction::register(app);
+        app.add_observer(super::map_click::show_click)
+            .add_observer(super::map_click::show_hover);
         register_map_keys(app);
         register_map_modals(app);
         app.add_systems(
@@ -35,7 +36,9 @@ impl Plugin for StrategicMapPlugin {
             (
                 spawn_strategic_map,
                 enter_strategic_map_view,
+                imperialism_simulation::remember_overlay_anchors,
                 bind_strategic_map,
+                bind_ocean_view,
             )
                 .chain(),
         )
@@ -49,11 +52,15 @@ impl Plugin for StrategicMapPlugin {
                         .before(super::ocean_view::sync_ocean_view_frames)
                         .run_if(screen_accepts_input()),
                     project_map_layers(),
-                    super::ocean_view::sync_ocean_view_frames.run_if(
-                        resource_exists_and_changed::<StrategicView>
-                            .or_eager(any_match_filter::<Added<MapSelection>>),
-                    ),
-                    sync_toolbars.run_if(game_or_view_changed::<Changed<MapSelection>>),
+                    (
+                        super::ocean_view::sync_ocean_view_frames,
+                        super::ocean_view::sync_ocean_labels,
+                    )
+                        .run_if(
+                            resource_exists_and_changed::<StrategicView>
+                                .or_eager(any_match_filter::<Added<MapSelection>>),
+                        ),
+                    sync_toolbars(),
                 ),
                 // The hover projections consume the current cursor. Animations
                 // see all unit spawns/removals from this frame's projection.
@@ -67,7 +74,13 @@ impl Plugin for StrategicMapPlugin {
                         ),
                     )
                         .run_if(
-                            view_or_game_changed
+                            resource_exists_and_changed::<StrategicView>
+                                .or_eager(resource_exists_and_changed::<TurnState>)
+                                .or_eager(resource_exists_and_changed::<MapMgr>)
+                                .or_eager(resource_exists_and_changed::<Ocean>)
+                                .or_eager(resource_exists_and_changed::<TechnologyState>)
+                                .or_eager(armies_changed())
+                                .or_eager(civilians_changed())
                                 .or_eager(any_match_filter::<Changed<super::MapHover>>),
                         ),
                     animate_strategic_selection
@@ -87,7 +100,7 @@ fn scroll_strategic_map(
     time: Res<Time>,
     mut last_scroll_tick: Local<Option<u128>>,
     window: Single<&Window, With<PrimaryWindow>>,
-    session: Res<GameSession>,
+    map_state: Res<MapMgr>,
     mut map: ResMut<StrategicView>,
 ) {
     let Some(cursor) = window.cursor_position() else {
@@ -103,7 +116,7 @@ fn scroll_strategic_map(
     }
     *last_scroll_tick = Some(tick16);
     let mut view = *map;
-    view.scroll(session.game(), edges);
+    view.scroll(edges, &map_state);
     map.set_if_neq(view);
 }
 
@@ -139,27 +152,26 @@ fn spawn_strategic_map(mut commands: Commands) {
 
 fn enter_strategic_map_view(
     mut commands: Commands,
-    mut session: ResMut<GameSession>,
-    mut map: MapInteraction,
+    map: Res<MapMgr>,
+    mut view: ResMut<StrategicView>,
 ) {
-    let origin = map.view.detailed_origin(session.game());
-    let result = session.act(|player| player.enter_terrain_map());
-    map.view.set_if_neq(StrategicView::Detailed { origin });
-    map.show_cycle(session.game(), &mut commands, result);
+    let origin = view.detailed_origin(&map);
+    view.set_if_neq(StrategicView::Detailed { origin });
+    commands.trigger(imperialism_simulation::EnterTerrainMap);
 }
 
 fn bind_strategic_map(
     mut commands: Commands,
     scene: Single<(Entity, &generated::Mapview2013), Added<generated::Mapview2013>>,
     mut assets: RetailUiAssets,
-    session: Res<GameSession>,
+    turn: Res<TurnState>,
     unit_rows: UnitRowParts,
 ) {
     let (root, scene) = *scene;
     bind_map_nav(&mut commands, root, scene.flag, scene.quer, |i| {
         assets.get_string(0x2730, i)
     });
-    bind_map_management_controls(&mut commands, &mut assets, scene, session.game().turn());
+    bind_map_management_controls(&mut commands, &mut assets, scene, &turn);
     let end = scene.done;
     commands
         .entity(end)
@@ -168,7 +180,6 @@ fn bind_strategic_map(
     bind_screen_action(&mut commands, end, on_end_turn);
     commands.entity(scene.send).insert(Visibility::Hidden);
     bind_map_layers(&mut commands, scene.dlog, scene.tool, ZIndex(3));
-    bind_ocean_view(&mut commands, &assets, scene.doog, &session);
     for canvas in [scene.dlog, scene.doog] {
         commands
             .entity(canvas)
@@ -193,11 +204,11 @@ fn on_ocean_toggle(
     press: On<ScreenAction>,
     mut commands: Commands,
     assets: Res<crate::RetailAssetsResource>,
-    session: Res<GameSession>,
+    map_state: Res<MapMgr>,
     mut map: ResMut<StrategicView>,
 ) {
     if press.ctrl {
-        let tag = session.game().map().scenario_tag.as_str();
+        let tag = map_state.scenario_tag.as_str();
         let mut body = String::new();
         if !tag.is_empty() {
             body = assets.fill_brackets(&assets.get_string(0x273f, 1), &[tag]);
@@ -218,7 +229,7 @@ fn on_ocean_toggle(
         }
         return;
     }
-    map.toggle_zoom(session.game());
+    map.toggle_zoom(&map_state);
 }
 
 // TAssetMgr::FormatVersionStringFromVersionResource omits trailing zeros.
@@ -262,56 +273,59 @@ mod tests {
     use crate::ui::test_support::OPTIONS;
     use crate::ui::{insert_game_session_world, test_support::beginning_of_game};
     use bevy::ecs::system::RunSystemOnce;
-    use imperialism_core::NationId;
+    use imperialism_model::{GameSnapshot, NationId, resume_retail_save_on_strategic_map};
+    use imperialism_simulation::StartGame;
+    use imperialism_simulation::answer;
 
     #[test]
     fn map_entry_skips_unavailable_civilians_and_centers_the_first_army() {
-        use imperialism_core::*;
+        use imperialism_model::*;
+        use imperialism_simulation::*;
         let mut parts = crate::ui::test_support::beginning_of_game_parts();
         parts.civilian_units.clear();
         let nation = parts.turn.active_nation;
         let province = ProvinceId::all()
             .find(|&id| {
-                let city = &parts.map.provinces[id];
-                city.owner() == Some(nation) && city.city_tile().is_some()
+                parts.provinces[id].owner == Some(nation)
+                    && parts.map.provinces[id].city_tile.is_some()
             })
             .unwrap();
         let id = MilitaryUnitId::from_serialized(parts.unit_ids.current() + 1);
         parts.military_units.insert(
             id,
-            MilitaryUnitState::new(
+            MilitaryUnitRecord {
                 nation,
-                MilitaryUnitKind::Regulars,
-                Some(province),
-                MilitaryOrder::at(MilitaryOrderCode::Latr, Some(province)),
-                nation,
-                0,
-                true,
-                String::new(),
-                400,
-                MilitaryEra::First,
-                0,
-                0,
-            ),
+                unit_type: MilitaryUnitKind::Regulars,
+                stationed_province: Some(province),
+                order: MilitaryOrderRecord::at(MilitaryOrderCode::Latr, Some(province)),
+                roster_id: 0,
+                registered: true,
+                name: String::new(),
+                strength: 400,
+                era: MilitaryEra::First,
+                experience: 0,
+                battle_flags: 0,
+            },
         );
-        let game = GameState::from_parts(parts);
-        let city = game.map().provinces[province].city_tile().unwrap();
-        let origin = game.map().viewport_origin_centered_on(city);
-        let mut world = World::new();
-        insert_game_session_world(&mut world, game);
+        let game = parts.with_loaded_stacks();
+        let city = game.map.provinces[province].city_tile.unwrap();
+        let origin = game.map.viewport_origin_centered_on(city);
+        let mut app = App::new();
+        app.add_plugins(imperialism_simulation::SimulationPlugin);
+        super::super::map_interaction::register(&mut app);
+        let world = app.world_mut();
+        insert_game_session_world(world, game);
         let root = world.spawn(MapSelection::default()).id();
         world.run_system_once(enter_strategic_map_view).unwrap();
-        let map = world.resource::<StrategicView>();
-        let game = world.resource::<GameSession>().game();
         assert_eq!(
             world.get::<MapSelection>(root).unwrap().0,
             StrategicSelection::Army(province)
         );
-        assert_eq!(map.detailed_origin(game), origin);
-        assert_eq!(
-            game.find_next_selectable_army_province(game.turn().active_nation, None),
-            Some(province)
-        );
+        let map = world.resource::<StrategicView>();
+        assert_eq!(map.detailed_origin(world.resource()), origin);
+        let mut orders = world.query::<(&MilitaryUnitId, &MilitaryOrder)>();
+        let (_, order) = orders.iter(world).find(|&(&unit, _)| unit == id).unwrap();
+        assert_eq!(*order, MilitaryOrder::default());
     }
 
     #[test]
@@ -323,12 +337,12 @@ mod tests {
         window.set_cursor_position(Some(Vec2::new(window.width() - 1.0, 100.0)));
         world.spawn((window, PrimaryWindow));
         let before = *world.resource::<StrategicView>();
-        world.clear_trackers();
+        let ticks = crate::ui::test_support::game_ticks(&mut world);
 
         world.run_system_once(scroll_strategic_map).unwrap();
 
         assert_ne!(*world.resource::<StrategicView>(), before);
-        assert!(!world.is_resource_changed::<GameSession>());
+        assert_eq!(crate::ui::test_support::game_ticks(&mut world), ticks);
     }
 
     #[test]
@@ -347,10 +361,7 @@ mod tests {
         let mut app = test_support::retail_app(AppState::StrategicMap)?;
         let mut parts = test_support::beginning_of_game_parts();
         parts.map.scenario_tag = "ATLANTIC".to_owned();
-        insert_game_session_world(
-            app.world_mut(),
-            imperialism_core::GameState::from_parts(parts),
-        );
+        insert_game_session_world(app.world_mut(), parts.with_loaded_stacks());
         app.init_resource::<ButtonInput<KeyCode>>()
             .add_plugins(StrategicMapPlugin);
         app.world_mut().spawn((PrimaryWindow, Window::default()));
@@ -416,6 +427,7 @@ mod tests {
     #[test]
     fn end_turn_only_accepts_one_activation_before_the_screen_changes() {
         let mut app = App::new();
+        app.add_plugins(imperialism_simulation::SimulationPlugin);
         app.init_resource::<ButtonInput<KeyCode>>();
         app.insert_resource(State::new(AppState::StrategicMap))
             .init_resource::<NextState<AppState>>()
@@ -431,24 +443,25 @@ mod tests {
             app.world().resource::<NextState<AppState>>(),
             NextState::Pending(_)
         ));
-        let after = app.world().resource::<GameSession>().game().clone();
+        let after = GameSnapshot::capture(app.world());
         app.world_mut().trigger(Activate { entity });
         app.world_mut().flush();
-        assert_eq!(*app.world().resource::<GameSession>().game(), after);
+        assert_eq!(GameSnapshot::capture(app.world()), after);
     }
 
     #[test]
     fn double_activation_cannot_skip_alerts_before_the_first_dialog_opens() {
         use crate::ui::{GamePreferences, test_support};
-        use imperialism_core::{GameState, TurnStop};
+        use imperialism_model::{GameSnapshot, TurnStop};
 
         let mut parts = test_support::beginning_of_game_parts();
         parts.turn.economic_turn = 3;
         parts.turn.turn_flow_status_flags = 0;
         parts.diplomacy.last_diplomatic_effort_turn = 0;
-        let mut expected = GameState::from_parts(parts);
-        expected.resume_retail_save_on_strategic_map();
+        let mut expected = parts.with_loaded_stacks();
+        resume_retail_save_on_strategic_map(&mut expected.turn);
         let mut app = App::new();
+        app.add_plugins(imperialism_simulation::SimulationPlugin);
         app.init_resource::<ButtonInput<KeyCode>>();
         app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
             .insert_state(AppState::StrategicMap)
@@ -456,31 +469,33 @@ mod tests {
         crate::ui::insert_game_session_world(app.world_mut(), expected.clone());
         let end = end_turn_control(app.world_mut());
         app.update();
+        let expected = &mut expected.start();
         assert!(matches!(
-            expected.answer(TurnAnswer::EndOrders, OPTIONS).unwrap(),
+            answer(TurnAnswer::EndOrders, OPTIONS, expected).unwrap(),
             TurnStop::TurnAlerts(_)
         ));
         for _ in 0..2 {
             app.world_mut().trigger(Activate { entity: end });
         }
         app.update();
-        assert!(*app.world().resource::<GameSession>().game() == expected);
+        assert!(GameSnapshot::capture(app.world()) == GameSnapshot::capture(expected));
         assert!(app.world().get_entity(end).is_ok());
         // The message queue takes over the guard after the transition.
         app.world_mut().trigger(Activate { entity: end });
-        assert!(*app.world().resource::<GameSession>().game() == expected);
+        assert!(GameSnapshot::capture(app.world()) == GameSnapshot::capture(expected));
     }
 
     #[test]
     fn loaded_report_captions_survive_a_resave_and_expire_with_their_reports() {
         use crate::ui::{GamePreferences, test_support};
-        use imperialism_core::{
+        use imperialism_model::{
             BattleReport, BattleReportCaption, BattleReportKind, BattleReportSide,
-            BattleReportSideSlot, BattleReportSideTable, GameState, LandBattleOutcome, ProvinceId,
+            BattleReportSideSlot, BattleReportSideTable, GameSnapshot, LandBattleOutcome,
+            ProvinceId,
         };
 
         let mut parts = test_support::beginning_of_game_parts();
-        parts.battle_reports = vec![BattleReport {
+        parts.battle_reports.push(BattleReport {
             participant: Some(BattleReportSideSlot::Left),
             displayed_side: BattleReportSideSlot::Left,
             kind: BattleReportKind::Land(ProvinceId::new(21), LandBattleOutcome::Fought),
@@ -493,8 +508,8 @@ mod tests {
                     overlay: "Imported".into(),
                 }),
             })),
-        }];
-        let game = GameState::from_parts(parts);
+        });
+        let game = parts.with_loaded_stacks();
         let bytes = imperialism_formats::write_game_state(
             &game,
             test_support::beginning_map_view_origin(),
@@ -507,27 +522,22 @@ mod tests {
         let loaded =
             imperialism_formats::load_game_from_bytes(&bytes, test_support::beginning_context())
                 .unwrap();
-        assert_eq!(loaded.game.battle_reports(), game.battle_reports());
+        assert_eq!(&loaded.game.battle_reports, &game.battle_reports);
 
         let mut app = App::new();
+        app.add_plugins(imperialism_simulation::SimulationPlugin);
         app.init_resource::<ButtonInput<KeyCode>>();
         app.insert_resource(State::new(AppState::StrategicMap))
             .init_resource::<NextState<AppState>>()
             .init_resource::<GamePreferences>()
-            .insert_resource(crate::ui::GameCatalog(game.game_data().clone()));
+            .insert_resource(crate::ui::GameCatalog(game.data.clone()));
         app.world_mut()
             .run_system_cached_with(crate::ui::restore_game, loaded)
             .unwrap();
         let entity = end_turn_control(app.world_mut());
         app.world_mut().trigger(Activate { entity });
         app.world_mut().flush();
-        assert!(
-            app.world()
-                .resource::<GameSession>()
-                .game()
-                .battle_reports()
-                .is_empty()
-        );
+        assert!(GameSnapshot::capture(app.world()).battle_reports.is_empty());
     }
 
     #[test]

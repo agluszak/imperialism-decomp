@@ -9,7 +9,9 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
-imperialism-core = { path = "../imperialism-core", features = ["oracle"] }
+bevy_ecs.workspace = true
+imperialism-model = { path = "../imperialism-model" }
+imperialism-simulation = { path = "../imperialism-simulation", features = ["oracle"] }
 imperialism-formats = { path = "../imperialism-formats" }
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }

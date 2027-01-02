@@ -3,12 +3,14 @@
 use super::generated;
 use super::linger::{Minister, insert_linger_text};
 use super::retail::{RetailUiAssets, SceneParts};
-use super::session::GameSession;
 use super::window::{bind_modal_keys, dismiss_on_activate, open_dialog};
 use crate::{AppState, media::RetailAudioAssets};
 use bevy::prelude::*;
-use imperialism_core::{GameState, MilitaryUnitKind, ShipType, TurnReward};
 use imperialism_formats::{PictureId, SoundId};
+use imperialism_model::{
+    CountryName, MilitaryUnitKind, NationEntities, ProvinceEntities, ProvinceName, ShipType,
+    TurnReward, TurnState,
+};
 
 pub(super) fn spawn(commands: &mut Commands, reward: TurnReward) {
     open_dialog(
@@ -26,7 +28,11 @@ fn bind(
     scenes: SceneParts<generated::Minister9480>,
     mut assets: RetailUiAssets,
     mut audio: RetailAudioAssets,
-    session: Res<GameSession>,
+    turn: Res<TurnState>,
+    provinces: Res<ProvinceEntities>,
+    province_names: Query<&ProvinceName>,
+    nations: Res<NationEntities>,
+    names: Query<&CountryName>,
 ) {
     let scene = scenes.of(root);
     let okay = scene.okay;
@@ -34,7 +40,7 @@ fn bind(
     bind_modal_keys(&mut commands, root, Some(okay), None);
 
     let (minister, illustration, sound) = presentation(reward);
-    let player = session.active_major_nation();
+    let player = turn.active_major_nation();
     for (control, id) in [
         (scene.dlog, 9514 + minister.context()),
         (scene.coat, 9500 + i16::from(player.get())),
@@ -44,25 +50,28 @@ fn bind(
             .entity(control)
             .insert(ImageNode::new(assets.picture(PictureId::new(id))));
     }
-    let body = reward_text(reward, &assets, session.game());
-    insert_linger_text(&mut commands, &assets, scene.info, body, 0);
-    audio.play(&mut commands, sound);
-}
-
-fn reward_text(reward: TurnReward, assets: &RetailUiAssets, game: &GameState) -> String {
     use TurnReward::*;
     let template = assets.get_string(0x273a, reward.kind().retail().into());
-    let insert = match reward {
-        NavyGrowthReward(ship) => assets.get_string(0x2716, ship.retail().into()),
-        VillageDevelopment(id) | TownDevelopment(id) => game.map().provinces[id].name.clone(),
-        ConqueredCapitalArmoryUpgrade(id) | ColonyMonumentMerchantCapacity(id) => game
-            .nations()
-            .display_name(id)
-            .unwrap_or_default()
-            .to_owned(),
-        _ => return template,
+    let body = match reward {
+        NavyGrowthReward(ship) => {
+            let name = assets.get_string(0x2716, ship.retail().into());
+            assets.fill_brackets(&template, &[&name])
+        }
+        VillageDevelopment(id) | TownDevelopment(id) => {
+            let name = province_names.get(provinces[id]).unwrap();
+            assets.fill_brackets(&template, &[&name.0])
+        }
+        ConqueredCapitalArmoryUpgrade(id) | ColonyMonumentMerchantCapacity(id) => {
+            let name = nations
+                .nation(id)
+                .and_then(|entity| names.get(entity).ok())
+                .map_or("", |name| name.0.as_str());
+            assets.fill_brackets(&template, &[name])
+        }
+        _ => template,
     };
-    assets.fill_brackets(&template, &[&insert])
+    insert_linger_text(&mut commands, &assets, scene.info, body, 0);
+    audio.play(&mut commands, sound);
 }
 
 fn presentation(reward: TurnReward) -> (Minister, i16, SoundId) {
@@ -107,7 +116,7 @@ mod tests {
     use crate::ui::{self, test_support};
     use bevy::ecs::system::RunSystemOnce;
     use bevy::ui_widgets::Activate;
-    use imperialism_core::{PhaseCode, ProvinceId, TurnState};
+    use imperialism_model::{GameSnapshot, PhaseCode, ProvinceId, TurnState};
 
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
@@ -127,7 +136,7 @@ mod tests {
             t.active_nation,
         );
         let province = ProvinceId::all()
-            .find(|&id| !parts.map.provinces[id].name.is_empty())
+            .find(|&id| !parts.provinces[id].name.is_empty())
             .unwrap();
         let rewards = [
             ShipyardIronworkingUpgrade,
@@ -150,9 +159,9 @@ mod tests {
             VillageDevelopment(province),
             TownDevelopment(province),
         ];
-        parts.continuation = imperialism_core::TurnContinuation::Newspaper { advice: Vec::new() };
+        parts.continuation = imperialism_model::TurnContinuation::Newspaper { advice: Vec::new() };
         parts.news.rewards.extend(rewards);
-        let game = GameState::from_parts(parts);
+        let game = parts.with_loaded_stacks();
         let mut app = test_support::retail_app(AppState::Newspaper)?;
         ui::insert_game_session_world(app.world_mut(), game.clone());
         app.add_plugins((ui::NewspaperPlugin, ui::TurnMessagesPlugin));
@@ -183,7 +192,7 @@ mod tests {
         }
         app.update();
         assert_eq!(notices.iter(app.world()).count(), 0);
-        assert_eq!(*app.world().resource::<GameSession>().game(), game);
+        assert_eq!(GameSnapshot::capture(app.world()), game);
         Ok(())
     }
 }

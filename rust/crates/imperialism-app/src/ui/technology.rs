@@ -3,12 +3,14 @@ use super::generated;
 use super::input::{ScreenAction, bind_screen_action};
 use super::retail::resources::TechnologyRetailResources;
 use super::retail::{RetailTextAssets, RetailUiAssets};
-use super::session::{GameSession, TurnResponse, next_prompt};
+use super::session::{TurnResponse, next_prompt};
 use crate::AppState;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 #[cfg(test)]
 use bevy::ui_widgets::Activate;
+use imperialism_model::TurnContinuation;
+use imperialism_simulation::current_technology_report;
 
 pub(crate) struct TechnologyAdvancePlugin;
 
@@ -34,7 +36,7 @@ fn spawn_technology_advance(mut commands: Commands) {
     let root = commands.spawn_scene(generated::tech_2200()).id();
     commands
         .entity(root)
-        .insert((DespawnOnExit(AppState::TechnologyAdvance),));
+        .insert(DespawnOnExit(AppState::TechnologyAdvance));
 }
 
 fn bind_technology_advance(
@@ -50,16 +52,13 @@ fn bind_technology_advance(
 }
 
 fn render_technology_advance(
-    session: Res<GameSession>,
+    continuation: Res<TurnContinuation>,
     scene: Single<&generated::Tech2200>,
     mut assets: RetailUiAssets,
     mut pictures: Query<&mut ImageNode>,
     mut texts: Query<&mut Text>,
 ) {
-    let tech = session
-        .game()
-        .current_technology_report()
-        .expect("technology report continuation");
+    let tech = current_technology_report(&continuation).expect("technology report continuation");
     let picture = assets.picture(tech.status_picture());
     let status = assets.string(tech.name_string());
     let prefix = assets.string(tech.description_string());
@@ -75,7 +74,7 @@ fn render_technology_advance(
 }
 
 fn on_technology_advance_activate(_activate: On<ScreenAction>, turn: TurnResponse) {
-    turn.answer(imperialism_core::TurnAnswer::AcknowledgeTechnology);
+    turn.answer(imperialism_simulation::TurnAnswer::AcknowledgeTechnology);
 }
 
 #[cfg(test)]
@@ -83,9 +82,12 @@ mod tests {
     use super::*;
     use crate::ui::test_support::OPTIONS;
     use crate::ui::{self, test_support};
-    use imperialism_core::{
-        GameState, MajorNationId, Technology, TechnologyResearchStatus, TurnContinuation,
+    use imperialism_model::{
+        GameSnapshot, MajorNationId, Technology, TechnologyResearchStatus, TurnContinuation,
+        resume_retail_save_on_strategic_map,
     };
+    use imperialism_simulation::StartGame;
+    use imperialism_simulation::answer;
 
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
@@ -95,8 +97,8 @@ mod tests {
         parts.continuation = TurnContinuation::TechnologyReport(Technology::SeedDrill);
         parts.technology.research_status_by_nation[nation][Technology::CottonGin] =
             TechnologyResearchStatus::Pending;
-        let mut expected = GameState::from_parts(parts);
-        expected.resume_retail_save_on_strategic_map();
+        let mut expected = parts.with_loaded_stacks();
+        resume_retail_save_on_strategic_map(&mut expected.turn);
         let mut app = test_support::retail_app(AppState::TechnologyAdvance)?;
         ui::insert_game_session_world(app.world_mut(), expected.clone());
         app.add_plugins(TechnologyAdvancePlugin);
@@ -105,24 +107,31 @@ mod tests {
         let modal = app.world_mut().spawn(crate::ui::window::ModalWindow).id();
         app.world_mut().trigger(Activate { entity: end });
         app.update();
-        assert!(*app.world().resource::<GameSession>().game() == expected);
+        assert!(GameSnapshot::capture(app.world()) == expected);
         app.world_mut().despawn(modal);
+        let expected = &mut expected.start();
         for next in [Some(Technology::CottonGin), None] {
-            let current = expected.current_technology_report().unwrap();
+            let current = current_technology_report(expected.resource()).unwrap();
             let title = app
                 .world()
                 .resource::<crate::RetailAssetsResource>()
                 .string(current.name_string());
             assert!(app.world().get::<Text>(text).unwrap().0.starts_with(&title));
-            expected
-                .answer(imperialism_core::TurnAnswer::AcknowledgeTechnology, OPTIONS)
-                .unwrap();
-            assert_eq!(expected.current_technology_report(), next);
+            answer(
+                imperialism_simulation::TurnAnswer::AcknowledgeTechnology,
+                OPTIONS,
+                expected,
+            )
+            .unwrap();
+            assert_eq!(current_technology_report(expected.resource()), next);
             for _ in 0..2 {
                 app.world_mut().trigger(Activate { entity: end });
             }
             app.world_mut().flush();
-            assert_eq!(*app.world().resource::<GameSession>().game(), expected);
+            assert_eq!(
+                GameSnapshot::capture(app.world()),
+                GameSnapshot::capture(expected)
+            );
             app.update();
         }
         Ok(())

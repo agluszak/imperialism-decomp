@@ -1,38 +1,64 @@
 use super::*;
 use crate::ui::generated;
 use crate::ui::retail::SceneParts;
-use crate::ui::session::GameActions;
+
+type LedgerEntry<'a> = (
+    Entity,
+    &'a CycleOrder,
+    &'a Owner,
+    &'a CivilianLocation,
+    &'a CivilianUnitKind,
+    &'a CivilianWorkOrder,
+    &'a Registered,
+);
 
 pub(super) fn bind_civilian_ledger(
     In(root): In<Entity>,
     mut commands: Commands,
     scenes: SceneParts<generated::Mapview3500>,
     mut assets: RetailUiAssets,
-    session: Res<GameSession>,
+    turn: Res<TurnState>,
+    map: Res<MapMgr>,
+    provinces: Res<ProvinceEntities>,
+    province_names: Query<&ProvinceName>,
+    nations: Res<NationEntities>,
+    names: Query<&CountryName>,
+    civilians: Query<LedgerEntry<'static>>,
 ) {
     let scene = scenes.of(root);
     let mut roster = RosterBuilder::new(scene, CIVILIAN_LAYOUT);
     spawn_roster_title(&mut commands, scene.dlog, &assets, 0x2746, 0xa);
-    let nation = session.game().turn().active_nation;
-    for (_, unit) in session.game().civilian_units() {
-        if unit.owner_nation() != nation {
-            continue;
-        }
-        let Some(tile) = unit.location().tile() else {
-            continue;
-        };
+    let mut roster_units: Vec<_> = civilians
+        .iter()
+        .filter(|(_, _, owner, ..)| owner.0 == turn.active_nation)
+        .collect();
+    roster_units.sort_unstable_by_key(|&(unit, &cycle, ..)| (cycle, unit));
+    for (_, _, _, place, &kind, order, registered) in roster_units {
+        let Some(tile) = place.tile() else { continue };
         let row = roster.spawn_row_container(&mut commands);
-        let mut location = city_name(session.game(), tile);
-        if let Some(country) = session.game().map()[tile]
+        let mut location = map[tile]
+            .province
+            .map(|id| {
+                province_names
+                    .get(provinces[id])
+                    .expect("province name")
+                    .0
+                    .clone()
+            })
+            .unwrap_or_default();
+        if let Some(country) = map[tile]
             .owner_nation
             .and_then(TileOwnerTag::nation)
-            .and_then(|owner| session.game().nations().display_name(owner))
+            .and_then(|owner| nations.nation(owner))
+            .and_then(|id| names.get(id).ok())
         {
             location.push_str(", ");
-            location.push_str(country);
+            location.push_str(&country.0);
         }
-        let (work, _) = work_description(&assets, session.game(), unit, tile, "");
-        if let Some(picture) = super::super::units::civilian_ledger_picture(unit) {
+        let (work, _) = work_description(&assets, kind, order, &map[tile], "");
+        if let Some(picture) =
+            super::super::units::civilian_ledger_picture(kind, order, registered.0)
+        {
             commands.spawn((
                 ChildOf(row),
                 rect(0, 0, 64, 64),
@@ -42,7 +68,7 @@ pub(super) fn bind_civilian_ledger(
         }
         // TMiniCivView::Draw places the three baselines at y=24, 38 and 52.
         for (top, line, color) in [
-            (10, assets.string(unit.unit_type().name_string()), 0),
+            (10, assets.string(kind.name_string()), 0),
             (24, location, 0x5c),
             (38, work, 0x5c),
         ] {
@@ -69,15 +95,13 @@ pub(super) fn bind_civilian_ledger(
         commands.entity(row).insert(Button).observe(
             move |_: On<DialogChoice>,
                   mut map: MapInteraction,
-                  mut session: ResMut<GameSession>,
-                  mut commands: Commands,
-                  mut audio: RetailAudioAssets| {
-                map.center_on(session.game(), tile);
-                let from = map.selection.0;
-                if let Ok(next) = session.act(|player| player.select_civilian_on_tile(from, tile)) {
-                    map.show(session.game(), next);
-                    audio.play(&mut commands, SoundId::new(0x2338));
-                }
+                  map_state: Res<MapMgr>,
+                  mut commands: Commands| {
+                map.center_on(tile, &map_state);
+                commands.trigger(SelectCivilian {
+                    from: map.selection.0,
+                    tile,
+                });
             },
         );
         bind_dialog_choice(&mut commands, row, root);
@@ -85,12 +109,25 @@ pub(super) fn bind_civilian_ledger(
     roster.bind(&mut commands, root, scene, &assets);
 }
 
+pub(super) fn civilian_selected(
+    event: On<SelectionChanged>,
+    mut commands: Commands,
+    mut audio: RetailAudioAssets,
+) {
+    if event.selection.civilian().is_some() && event.marker.is_some() {
+        audio.play(&mut commands, SoundId::new(0x2338));
+    }
+}
+
 pub(super) fn bind_civilian_report(
-    In((root, unit)): In<(Entity, CivilianUnitId)>,
+    In((root, unit)): In<(Entity, Entity)>,
     mut commands: Commands,
     scenes: SceneParts<generated::Mapview3012>,
     assets: RetailTextAssets,
-    session: Res<GameSession>,
+    map: Res<MapMgr>,
+    provinces: Res<ProvinceEntities>,
+    names: Query<&ProvinceName>,
+    civilians: Query<(&CivilianUnitKind, &CivilianWorkOrder, &CivilianLocation)>,
 ) {
     let scene = scenes.of(root);
     for (entity, text, size) in [
@@ -107,6 +144,16 @@ pub(super) fn bind_civilian_report(
             TextColor(assets.palette_color(0x5c)),
         ));
     }
+    let (&profession, order, location) = civilians
+        .get(unit)
+        .expect("civilian report retains its order");
+    let tile = &map[location
+        .tile()
+        .expect("reported civilian is on the strategic map")];
+    let city = tile
+        .province
+        .map(|id| names.get(provinces[id]).expect("province name").0.as_str())
+        .unwrap_or_default();
     let info = scene.info;
     commands
         .entity(info)
@@ -119,7 +166,7 @@ pub(super) fn bind_civilian_report(
             width: percent(100),
             ..default()
         },
-        Text::new(civilian_report_text(&assets, session.game(), unit)),
+        Text::new(civilian_report_text(&assets, profession, order, tile, city)),
         font,
         layout,
         height,
@@ -129,11 +176,11 @@ pub(super) fn bind_civilian_report(
     let okay = scene.okay;
     let cancel = scene.canc;
     commands.entity(cancel).observe(
-        move |_: On<DialogChoice>, mut map: MapInteraction, mut session: ResMut<GameSession>| {
-            let from = map.selection.0;
-            if let Ok(next) = session.act(|player| player.recall_civilian(from, unit)) {
-                map.show(session.game(), next);
-            }
+        move |_: On<DialogChoice>, selection: Single<&MapSelection>, mut commands: Commands| {
+            commands.trigger(RecallCivilian {
+                from: selection.0,
+                unit,
+            });
         },
     );
     bind_close_buttons(&mut commands, root, okay, Some(cancel));
@@ -141,21 +188,15 @@ pub(super) fn bind_civilian_report(
 
 fn civilian_report_text(
     assets: &crate::RetailAssetsResource,
-    state: &GameState,
-    unit: CivilianUnitId,
+    profession: CivilianUnitKind,
+    order: &CivilianWorkOrder,
+    tile: &TileState,
+    city: &str,
 ) -> String {
-    let civilian = state
-        .civilian_unit(unit)
-        .expect("civilian report retains its order");
-    let tile = civilian
-        .location()
-        .tile()
-        .expect("reported civilian is on the strategic map");
-    let kind = assets.string(civilian.unit_type().name_string());
-    let city = city_name(state, tile);
-    let mut report = assets.fill_brackets(&assets.get_string(0x2724, 0), &[&kind, &city]);
+    let kind = assets.string(profession.name_string());
+    let mut report = assets.fill_brackets(&assets.get_string(0x2724, 0), &[&kind, city]);
     report.push('\n');
-    let (line, turns) = work_description(assets, state, civilian, tile, &kind);
+    let (line, turns) = work_description(assets, profession, order, tile, &kind);
     report.push_str(&line);
     if let Some(turns) = turns {
         if !line.is_empty() {
@@ -174,22 +215,20 @@ fn civilian_report_text(
 // resource buffer starts with the profession and the ledger's starts empty.
 fn work_description(
     assets: &crate::RetailAssetsResource,
-    state: &GameState,
-    civilian: &CivilianUnitState,
-    tile: TileId,
+    profession: CivilianUnitKind,
+    order: &CivilianWorkOrder,
+    tile: &TileState,
     initial_resource_text: &str,
 ) -> (String, Option<i16>) {
-    match civilian.order() {
+    match order {
         CivilianWorkOrder::Redeploy { .. } => (assets.get_string(0x2724, 8), None),
         CivilianWorkOrder::LayRail { turns, .. } => (assets.get_string(0x2724, 1), Some(*turns)),
         CivilianWorkOrder::BuildDepot { turns, .. } => (assets.get_string(0x2724, 2), Some(*turns)),
         CivilianWorkOrder::BuildPort { turns, .. } => (assets.get_string(0x2724, 3), Some(*turns)),
         CivilianWorkOrder::Prospect { turns, .. } => (assets.get_string(0x2724, 4), Some(*turns)),
         CivilianWorkOrder::DevelopResource { turns, .. } => {
-            if civilian.unit_type() == CivilianUnitKind::Miner
-                && state.map()[tile].development.extractive.get() == 0
-            {
-                let names = state.map()[tile].edge_resources.map(|kind| {
+            if profession == CivilianUnitKind::Miner && tile.development.extractive.get() == 0 {
+                let names = tile.edge_resources.map(|kind| {
                     kind.filter(|kind| kind.is_extractive())
                         .map(|kind| assets.string(kind.name_string()))
                 });
@@ -204,8 +243,8 @@ fn work_description(
                 };
                 (line, Some(*turns))
             } else {
-                let action = assets.string(civilian.unit_type().work_action_string());
-                let template = assets.string(civilian.unit_type().work_report_template_string());
+                let action = assets.string(profession.work_action_string());
+                let template = assets.string(profession.work_report_template_string());
                 (assets.fill_brackets(&template, &[&action]), Some(*turns))
             }
         }
@@ -228,30 +267,31 @@ mod tests {
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn affordable_land_purchase_can_be_declined_without_issuing_an_order() -> anyhow::Result<()> {
         let mut app = test_support::retail_app(AppState::StrategicMap)?;
+        super::super::super::map_interaction::register(&mut app);
         let mut parts = test_support::beginning_of_game_parts();
         let nation = parts.turn.active_nation;
         let tile = ProvinceId::all()
-            .find_map(|p| parts.map.provinces[p].city_tile())
+            .find_map(|p| parts.map.provinces[p].city_tile)
             .unwrap();
         parts.map[tile].edge_resources = [None, None];
         let id = CivilianUnitId::from_serialized(1);
         parts.civilian_units.clear();
         parts.civilian_units.insert(
             id,
-            CivilianUnitState::new(
+            CivilianUnitRecord::idle(
                 nation,
                 CivilianUnitKind::Developer,
                 CivilianLocation::OnMap(tile),
-                CivilianWorkOrder::Idle,
-                nation,
-                0,
-                false,
-            )
-            .unwrap(),
+            ),
         );
-        let game = GameState::from_parts(parts);
-        assert!(game.can_afford_developer_tile_purchase(id, tile));
+        let game = parts.with_loaded_stacks();
+        assert!(test_support::can_afford_developer_tile_purchase(
+            tile,
+            nation,
+            &game.clone().start()
+        ));
         ui::insert_game_session_world(app.world_mut(), game.clone());
+        let id = test_support::civilian(id, app.world_mut());
         spawn_developer_purchase(&mut app.world_mut().commands(), id, tile);
         app.world_mut().flush();
         app.update();
@@ -265,7 +305,7 @@ mod tests {
         world.trigger(Activate { entity: cancel });
         world.flush();
         assert!(world.get_entity(root).is_err());
-        assert_eq!(*world.resource::<GameSession>().game(), game);
+        assert_eq!(GameSnapshot::capture(world), game);
         Ok(())
     }
 
@@ -274,12 +314,13 @@ mod tests {
     fn report_keeps_an_order_until_cancellation_then_refunds_and_reselects_the_engineer()
     -> anyhow::Result<()> {
         let mut app = test_support::retail_app(AppState::StrategicMap)?;
+        super::super::super::map_interaction::register(&mut app);
         let mut parts = test_support::beginning_of_game_parts();
         let nation = parts.turn.active_nation;
         let major = MajorNationId::from_nation(nation).unwrap();
-        let treasury = parts.nations.major(major).common.treasury;
+        let treasury = parts.nations.major(major).common.treasury.0;
         let tile = ProvinceId::all()
-            .find_map(|p| parts.map.provinces[p].city_tile())
+            .find_map(|p| parts.map.provinces[p].city_tile)
             .unwrap();
         let id = CivilianUnitId::from_serialized(1);
         let order = CivilianWorkOrder::BuildDepot {
@@ -289,18 +330,17 @@ mod tests {
         parts.civilian_units.clear();
         parts.civilian_units.insert(
             id,
-            CivilianUnitState::new(
-                nation,
-                CivilianUnitKind::Engineer,
-                CivilianLocation::OnMap(tile),
-                order.clone(),
-                nation,
-                0,
-                false,
-            )
-            .unwrap(),
+            CivilianUnitRecord {
+                order: order.clone(),
+                ..CivilianUnitRecord::idle(
+                    nation,
+                    CivilianUnitKind::Engineer,
+                    CivilianLocation::OnMap(tile),
+                )
+            },
         );
-        ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+        ui::insert_game_session_world(app.world_mut(), parts.with_loaded_stacks());
+        let id = test_support::civilian(id, app.world_mut());
         let map_root = app.world_mut().spawn(MapSelection::default()).id();
         for cancel_order in [false, true] {
             spawn_civilian_report(&mut app.world_mut().commands(), id);
@@ -322,23 +362,21 @@ mod tests {
             }
             world.flush();
             assert!(world.get_entity(root).is_ok());
-            let game = world.resource::<GameSession>().game();
-            assert_eq!(game.civilian_unit(id).unwrap().order(), &order);
-            assert_eq!(game.nations().major(major).common.treasury, treasury);
+            let money = |world: &World| world.nation::<Treasury>(major).0;
+            assert_eq!(world.get::<CivilianWorkOrder>(id), Some(&order));
+            assert_eq!(money(world), treasury);
             world.despawn(cover);
             world.commands().trigger(Activate { entity: first });
             world.commands().trigger(Activate { entity: cancel });
             world.flush();
             assert!(world.get_entity(root).is_err());
-            let game = world.resource::<GameSession>().game();
-            let unit = game.civilian_unit(id).unwrap();
-            let money = game.nations().major(major).common.treasury;
+            let current = world.get::<CivilianWorkOrder>(id);
             if !cancel_order {
-                assert_eq!(unit.order(), &order);
-                assert_eq!(money, treasury);
+                assert_eq!(current, Some(&order));
+                assert_eq!(money(world), treasury);
             } else {
-                assert_eq!(unit.order(), &CivilianWorkOrder::Idle);
-                assert_eq!(money, treasury + 2_000);
+                assert_eq!(current, Some(&CivilianWorkOrder::Idle));
+                assert_eq!(money(world), treasury + 2_000);
                 assert_eq!(
                     world.get::<MapSelection>(map_root).unwrap().0.civilian(),
                     Some(id)
@@ -352,19 +390,26 @@ mod tests {
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn ledger_shows_local_work_and_only_selects_available_civilians() -> anyhow::Result<()> {
         let mut app = test_support::retail_app(AppState::StrategicMap)?;
+        super::super::super::map_interaction::register(&mut app);
         let mut parts = test_support::beginning_of_game_parts();
         let nation = parts.turn.active_nation;
         let province = ProvinceId::all()
             .find(|&p| {
-                parts.map.provinces[p].owner() == Some(nation)
-                    && parts.map.provinces[p].city_tile().is_some()
+                parts.provinces[p].owner == Some(nation)
+                    && parts.map.provinces[p].city_tile.is_some()
             })
             .unwrap();
-        let tile = parts.map.provinces[province].city_tile().unwrap();
+        let tile = parts.map.provinces[province].city_tile.unwrap();
         parts.map[tile].edge_resources = [Some(ResourceKind::Coal), Some(ResourceKind::Iron)];
         parts.map[tile].development.extractive = DevelopmentLevel::ZERO;
-        let city = &parts.map.provinces[province].name;
-        let host = parts.nations.display_name(nation).unwrap();
+        let city = &parts.provinces[province].name;
+        let host = parts
+            .nations
+            .common(nation)
+            .unwrap()
+            .display_name
+            .0
+            .as_str();
         let location = format!("{city}, {host}");
         parts.civilian_units.clear();
         let other = TileId::new(if tile.get() == 1 { 2 } else { 1 });
@@ -389,31 +434,36 @@ mod tests {
         ] {
             parts.civilian_units.insert(
                 CivilianUnitId::from_serialized(index),
-                CivilianUnitState::new(
-                    nation,
-                    kind,
-                    CivilianLocation::OnMap(at),
+                CivilianUnitRecord {
                     order,
-                    nation,
-                    0,
-                    false,
-                )
-                .unwrap(),
+                    ..CivilianUnitRecord::idle(nation, kind, CivilianLocation::OnMap(at))
+                },
             );
         }
-        let game = GameState::from_parts(parts);
+        let game = parts.with_loaded_stacks();
         let assets = app.world().resource::<crate::RetailAssetsResource>();
         let coal = assets.string(ResourceKind::Coal.name_string());
         let iron = assets.string(ResourceKind::Iron.name_string());
         let description = assets.fill_brackets(&assets.get_string(0x2724, 6), &[&coal, &iron]);
-        let miner = CivilianUnitId::from_serialized(2);
-        let engineer = CivilianUnitId::from_serialized(4);
-        assert_eq!(game.civilian_chain_head_on_tile(tile), Some(miner));
-        assert_eq!(game.civilian_chain_head_on_tile(other), Some(engineer));
-        let report = civilian_report_text(assets, &game, miner);
-        assert!(report.contains(&description));
-        assert!(report.ends_with(&assets.fill_brackets(&assets.get_string(0x2724, 9), &["6"])));
+        let months = assets.fill_brackets(&assets.get_string(0x2724, 9), &["6"]);
         ui::insert_game_session_world(app.world_mut(), game);
+        let world = app.world_mut();
+        let miner = test_support::civilian(CivilianUnitId::from_serialized(2), world);
+        let engineer = test_support::civilian(CivilianUnitId::from_serialized(4), world);
+        assert_eq!(world.get::<StackDepth>(miner), Some(&StackDepth(0)));
+        assert_eq!(world.get::<StackDepth>(engineer), Some(&StackDepth(0)));
+        let report = civilian_report_text(
+            world.resource(),
+            *world.get(miner).unwrap(),
+            world.get(miner).unwrap(),
+            &world.resource::<MapMgr>()[tile],
+            &world
+                .get::<ProvinceName>(world.resource::<ProvinceEntities>()[province])
+                .unwrap()
+                .0,
+        );
+        assert!(report.contains(&description));
+        assert!(report.ends_with(&months));
         let map_root = app.world_mut().spawn(MapSelection::default()).id();
         app.update();
         // A loaded tile stack is in reverse file order. Either row targets its head.

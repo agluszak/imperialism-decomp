@@ -3,14 +3,17 @@
 This directory is an independent Cargo workspace and a first-class sibling of the C++
 reconstruction in `../decomp/`. Run Rust commands from this directory.
 
-- `imperialism-core` owns deterministic game state and direct typed rule operations. It has no Bevy
-  dependency and exposes non-state effects only when a current consumer requires them; there is no
-  universal command bus.
+- `imperialism-model` owns game state as [ECS components and resources](docs/ecs-migration.md),
+  with the calculations that need only those values.
+- `imperialism-simulation` owns the rules: systems, the turn schedule, player commands and the AI.
+  `SimulationPlugin` runs with or without the app. It exposes non-state effects only when a
+  current consumer requires them; there is no universal command bus.
 - `imperialism-formats` parses retail files and accesses retail assets directly, including movie
   paths, GOG music-track files, WAVE resources, and the host-frame chrome bitmap.
-- `imperialism-app` is the only Bevy-dependent crate and owns presentation, lifecycle, and media
-  playback. WAVE effects use Bevy audio; GStreamer stays behind `media::MovieBackend`. There is no
-  MCI/DirectSound/VfW reconstruction. See [docs/media.md](docs/media.md).
+- `imperialism-app` is the only crate that depends on the Bevy engine. It owns presentation,
+  lifecycle, and media playback. WAVE effects use Bevy audio; GStreamer stays behind
+  `media::MovieBackend`. There is no MCI/DirectSound/VfW reconstruction. See
+  [docs/media.md](docs/media.md).
 - `imperialism-testkit` reads named semantic captures and runs process-isolated differential
   checks.
 
@@ -18,7 +21,7 @@ Evidence classifications are retained: `retail_fixture_oracle` means Rust agrees
 reconstruction from a retail-derived fixture; it is not direct original-executable equivalence.
 `retail_differential` is the classification for behavior checked against the original executable.
 
-Core APIs distinguish malformed external input (`Result`), legal gameplay rejection (a typed outcome
+Simulation APIs distinguish malformed external input (`Result`), legal gameplay rejection (a typed outcome
 or narrow domain error), and broken internal invariants (structure, assertion, or `expect`).
 
 ## Verification
@@ -92,13 +95,13 @@ cargo test -p imperialism-testkit --test native -- --ignored diplomacy::
 cargo test -p imperialism-testkit --test native -- --ignored --exact city::city_item_order_increase
 ```
 
-Use the C++ case identifier once. For example, these two fixtures apply the same Rust
-operation. Each is still reported and filtered independently.
+Use each C++ case identifier once. The [city tests](crates/imperialism-testkit/tests/native/city.rs)
+share one Rust operation across two fixtures. Each case can still run independently.
 
 ```rust
 native!(
-    [rolling_stock, rolling_stock_insufficient_resources],
-    |state, case: NationCase| state.increase_rolling_stock(case.nation)
+    [city_item_order_increase, city_item_order_decrease],
+    set_item_order
 );
 ```
 

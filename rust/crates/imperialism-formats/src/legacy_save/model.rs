@@ -1,7 +1,7 @@
 use super::layout::*;
 use super::*;
 use crate::legacy_stream::{LegacyStream, LegacyWriter};
-use imperialism_core::*;
+use imperialism_model::*;
 
 // The declaration order is the retail stream order. Scalars default to little
 // endian, strings to MFC CString and vectors to a 32-bit count. Use an explicit

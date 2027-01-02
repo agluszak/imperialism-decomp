@@ -58,7 +58,9 @@ pub(in crate::ui::city) fn bind_training(
     mut commands: Commands,
     scenes: SceneParts<generated::Citydlog9209>,
     assets: RetailUiAssets,
-    session: Res<GameSession>,
+    turn: Res<TurnState>,
+    nations: Res<NationEntities>,
+    cities: Query<CityEconomyReadOnly>,
 ) {
     let scene = scenes.of(root);
     bind_dialog_name(
@@ -87,8 +89,9 @@ pub(in crate::ui::city) fn bind_training(
             .entity(control)
             .insert(HoverHelpText(city_text(&assets, index)));
     }
+    let city = cities.get(nations[turn.active_major_nation()]).unwrap();
     for (level, row) in TrainingOrderTable::from_array([scene.trai, scene.prof]) {
-        bind_order_bar(&mut commands, row, &session, CityOrderId::Training(level));
+        bind_order_bar(&mut commands, row, CityOrderId::Training(level), &city);
     }
     for control in [
         scene.pap1, scene.pap2, scene.mon1, scene.mon2, scene.untv, scene.trav,
@@ -102,11 +105,15 @@ pub(in crate::ui::city) fn bind_armory(
     mut commands: Commands,
     scenes: SceneParts<generated::Armory9208>,
     mut assets: RetailUiAssets,
-    session: Res<GameSession>,
+    turn: Res<TurnState>,
+    nations: Res<NationEntities>,
+    city_orders: Query<&CityOrders>,
 ) {
     let scene = scenes.of(root);
-    let nation = session.active_major_nation();
-    let city = &session.game().nations().major(nation).city;
+    let orders = city_orders
+        .get(nations[turn.active_major_nation()])
+        .unwrap();
+
     let normal_color = assets.palette_color(0xd2);
     let (title_font, _, title_line_height, _) = assets.text_style(ARMORY_TITLE_TEXT_STYLE);
     let (unit_font, _, unit_line_height, _) = assets.text_style(ARMORY_UNIT_TEXT_STYLE);
@@ -129,7 +136,7 @@ pub(in crate::ui::city) fn bind_armory(
                 view.map_unchanged(|v| &mut v.selected).set_if_neq(category);
             },
         );
-        let unit = city.orders.military_recruitment[category].unit_kind;
+        let unit = orders.military_recruitment[category].unit_kind;
         commands
             .entity(row.button)
             .insert(RetailPictureSwap::consecutive(
@@ -176,56 +183,51 @@ pub(in crate::ui::city) fn bind_armory(
 
 pub(in crate::ui::city) fn render_training(
     scene: Single<&generated::Citydlog9209>,
-    session: Res<GameSession>,
+    turn: Res<TurnState>,
+    nations: Res<NationEntities>,
+    cities: Query<(&Treasury, &Credit, &Stockpile, &Workforce)>,
     mut ui: CityUi,
 ) {
-    let nation = session.active_major_nation();
-    let major = session.game().nations().major(nation);
-    let city = &major.city;
-    let budget = major
-        .economy
-        .available_diplomacy_budget(major.common.treasury);
+    let (treasury, credit, stockpile, workforce) =
+        cities.get(nations[turn.active_major_nation()]).unwrap();
+    let budget = credit.available_diplomacy_budget(treasury.0);
     for (level, paper, cash, workers) in [
         (TrainingLevel::Medium, scene.pap1, scene.mon1, scene.untv),
         (TrainingLevel::High, scene.pap2, scene.mon2, scene.trav),
     ] {
-        ui.visible(
-            paper,
-            city.stockpile[ResourceKind::Paper] >= level.paper_cost(),
-        );
+        ui.visible(paper, stockpile[ResourceKind::Paper] >= level.paper_cost());
         ui.visible(cash, budget >= level.cash_cost());
         ui.visible(
             workers,
-            city.population.available_workers(level.input_band()) != 0,
+            workforce.available_workers(level.input_band()) != 0,
         );
     }
 }
 
 pub(in crate::ui::city) fn render_armory(
     dialog: Single<(&generated::Armory9208, Ref<ArmoryUi>)>,
-    session: Res<GameSession>,
+    turn: Res<TurnState>,
+    nations: Res<NationEntities>,
+    cities: Query<CityEconomyReadOnly>,
     mut assets: RetailUiAssets,
     mut ui: CityUi,
 ) {
     let (scene, view) = dialog.into_inner();
     let normal_color = assets.palette_color(0xd2);
     let warning_color = assets.palette_color(0xcb);
-    let nation = session.active_major_nation();
+    let city = cities.get(nations[turn.active_major_nation()]).unwrap();
     for (category, row) in armory_rows(scene) {
         row.render(
             &mut ui,
             category == view.selected,
-            session
-                .game()
-                .city_order_quantity(nation, CityOrderId::MilitaryRecruit(category)),
+            city.quantity(CityOrderId::MilitaryRecruit(category)),
         );
     }
-    let major = session.game().nations().major(nation);
-    let city = &major.city;
+
     let order = &city.orders.military_recruitment[view.selected];
     let spec = military_recruitment_spec(order.unit_kind).expect("recruit recipe");
     let secondary = spec.secondary;
-    let workforce_available = city.population.available_workers(spec.workforce);
+    let workforce_available = city.workforce.available_workers(spec.workforce);
     let primary_available = city.stockpile[spec.primary.resource];
     let secondary_available = secondary.map(|item| city.stockpile[item.resource]);
     let available = [
@@ -234,14 +236,14 @@ pub(in crate::ui::city) fn render_armory(
         secondary_available
             .map(|v| v.to_string())
             .unwrap_or_default(),
-        format_currency(major.common.treasury),
+        format_currency(city.treasury.0),
     ];
     // TArmoryView::UpdateFields compares both stock counts to the primary cost.
     let warnings = [
         workforce_available == 0,
         primary_available < spec.primary.per_unit(),
         secondary_available.is_some_and(|available| available < spec.primary.per_unit()),
-        major.common.treasury < i32::from(spec.cash_per_unit),
+        city.treasury.0 < i32::from(spec.cash_per_unit),
     ];
     for ((entity, value), warning) in [scene.ava0, scene.ava1, scene.ava2, scene.ava3]
         .into_iter()
@@ -353,8 +355,8 @@ mod tests {
     #[test]
     fn beginning_armory_rows_use_the_retail_unit_picture_sequence() {
         let state = beginning_of_game();
-        let nation = MajorNationId::from_nation(state.turn().active_nation).unwrap();
-        let city = &state.nations().major(nation).city;
+        let nation = MajorNationId::from_nation(state.turn.active_nation).unwrap();
+        let city = &state.nations.major(nation).city;
         let pictures: Vec<_> = (0..enum_map::enum_len::<MilitaryRecruitmentCategory>())
             .map(MilitaryRecruitmentCategory::from_usize)
             .map(|category| {

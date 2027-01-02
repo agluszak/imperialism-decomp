@@ -1,6 +1,7 @@
 //! Native transition differentials for ownership phase boundaries.
 
-use imperialism_core::*;
+use imperialism_model::*;
+use imperialism_simulation::*;
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -14,7 +15,11 @@ native!(
         province_loss_with_stationed_unit,
         province_owner_ocean_context
     ],
-    |state, case: ProvinceOwnerCase| {
-        state.change_province_owner(case.province, case.new_owner);
+    |world, case: ProvinceOwnerCase| {
+        world.trigger(ChangeProvinceOwner {
+            province: case.province,
+            new_owner: case.new_owner,
+        });
+        world.flush();
     }
 );

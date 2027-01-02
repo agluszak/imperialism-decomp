@@ -16,31 +16,41 @@ pub(super) fn map_root(app: &mut App) -> Entity {
 
 use crate::ui::retail::palette::major_nation_palette;
 use crate::ui::test_support::{
-    beginning_map_view_origin, beginning_of_game_parts_with, strategic_map_beginning_context,
+    beginning_map_view_origin, beginning_of_game_parts_with, civilian,
+    strategic_map_beginning_context,
 };
+use bevy::ecs::system::RunSystemOnce;
 use bevy::picking::pointer::PointerButton;
-use imperialism_core::{
-    GameState, GameStateParts, MapMgr, MapTopology, NationId, STRATEGIC_TILE_COUNT, TerrainKind,
-    TileId, TileOwnerTag, TileRendering, TileState,
+use imperialism_model::{
+    GameSnapshot, MapMgr, MapTopology, NationId, STRATEGIC_TILE_COUNT, TerrainKind, TileId,
+    TileOwnerTag, TileRendering, TileState,
 };
+use imperialism_simulation::StartGame;
 
 pub(super) fn render_terrain(
-    state: &GameState,
+    world: &mut World,
     origin: TileId,
     show_cities: bool,
     art: &StrategicTerrainArt,
 ) -> IndexedPicture {
     let mut picture = ViewportPixels::default();
-    TerrainView {
+    let view = TerrainView {
         origin,
         selected: None,
         show_cities,
-    }
-    .paint(state, art, &mut picture.0);
+    };
+    let improvements = world.run_system_once(terrain_improvements).unwrap();
+    view.paint(
+        art,
+        &mut picture.0,
+        world.resource(),
+        world.resource(),
+        &improvements,
+    );
     picture.0
 }
 
-fn fixture_parts() -> GameStateParts {
+fn fixture_parts() -> GameSnapshot {
     beginning_of_game_parts_with(strategic_map_beginning_context())
 }
 
@@ -73,7 +83,7 @@ pub(super) fn press_top_left_tile(app: &mut App, button: PointerButton) {
 }
 
 /// The idle engineer can inspect the completed order of the second.
-pub(super) fn two_engineers() -> (GameState, CivilianUnitId, TileId, TileId) {
+pub(super) fn two_engineers() -> (GameSnapshot, CivilianUnitId, TileId, TileId) {
     let mut parts = crate::ui::test_support::beginning_of_game_parts();
     let nation = parts.turn.active_nation;
     let origin = parts.map.geometry().tile(10, 10).unwrap();
@@ -92,19 +102,17 @@ pub(super) fn two_engineers() -> (GameState, CivilianUnitId, TileId, TileId) {
     ] {
         parts.civilian_units.insert(
             id,
-            CivilianUnitState::new(
-                nation,
-                CivilianUnitKind::Engineer,
-                CivilianLocation::OnMap(tile),
+            CivilianUnitRecord {
                 order,
-                nation,
-                0,
-                false,
-            )
-            .unwrap(),
+                ..CivilianUnitRecord::idle(
+                    nation,
+                    CivilianUnitKind::Engineer,
+                    CivilianLocation::OnMap(tile),
+                )
+            },
         );
     }
-    (GameState::from_parts(parts), selected, origin, hovered)
+    (parts.with_loaded_stacks(), selected, origin, hovered)
 }
 
 fn solid_frame(index: u8) -> IndexedPicture {
@@ -179,8 +187,21 @@ fn synthetic_sprites() -> StrategicTerrainArt {
     }
 }
 
-fn fixture_state() -> GameState {
-    GameState::from_parts(fixture_parts())
+fn fixture_state() -> GameSnapshot {
+    fixture_parts().with_loaded_stacks()
+}
+
+fn compose_tile(world: &mut World, tile: TileId, art: &StrategicTerrainArt) -> IndexedPicture {
+    let improvements = world.run_system_once(terrain_improvements).unwrap();
+    compose_strategic_tile(
+        tile,
+        tile,
+        None,
+        art,
+        world.resource(),
+        world.resource(),
+        &improvements,
+    )
 }
 
 #[test]
@@ -211,36 +232,32 @@ fn engineer_same_tile_hover_frames_the_tile_and_construction_neighbors() {
     let engineer = CivilianUnitId::from_serialized(9_999);
     parts.civilian_units.insert(
         engineer,
-        CivilianUnitState::new(
+        CivilianUnitRecord::idle(
             active,
             CivilianUnitKind::Engineer,
             CivilianLocation::OnMap(hovered),
-            CivilianWorkOrder::Idle,
-            active,
-            0,
-            false,
-        )
-        .unwrap(),
+        ),
     );
-    let mut state = GameState::from_parts(parts);
-    state.activate_civilian_selection(engineer);
-    assert_eq!(
-        state.civilian_tile_action(engineer, hovered),
-        CivilianTileAction::EngineerSameTile
-    );
+    let map = parts.map.clone();
+    let world = &mut parts.with_loaded_stacks().start();
+    let engineer = civilian(engineer, world);
+    world
+        .run_system_once(move |mut cycle: CivilianCycle| cycle.activate(engineer))
+        .unwrap();
+    let action = world
+        .run_system_once(move |cursor: CivilianCursor, targets: CivilianTargets| {
+            cursor.action(engineer, hovered, &targets)
+        })
+        .unwrap();
+    assert_eq!(action, CivilianTileAction::EngineerSameTile);
 
     let mut surface = indexed_picture(VIEWPORT_WIDTH as i32, VIEWPORT_HEIGHT as i32, 0xff);
-    let highlight = TileHighlight::for_action(
-        &state,
-        hovered,
-        state.civilian_tile_action(engineer, hovered),
-    )
-    .unwrap();
-    let projection = DetailedMapProjection::new(state.map().geometry(), view_origin);
+    let highlight = TileHighlight::for_action(hovered, action, world.resource(), &map).unwrap();
+    let projection = DetailedMapProjection::new(map.geometry(), view_origin);
     highlight.draw(&projection, &mut surface);
     let viewport = surface.pixels;
 
-    let hover_origin = DetailedMapProjection::new(state.map().geometry(), view_origin)
+    let hover_origin = DetailedMapProjection::new(map.geometry(), view_origin)
         .tile_origin(hovered)
         .unwrap();
     let (hover_x, hover_y) = (hover_origin.x, hover_origin.y);
@@ -277,7 +294,7 @@ fn engineer_same_tile_hover_frames_the_tile_and_construction_neighbors() {
 }
 
 struct MapFixture {
-    parts: GameStateParts,
+    parts: GameSnapshot,
     origin: TileId,
 }
 
@@ -292,8 +309,8 @@ impl MapFixture {
         edit(&mut self.parts.map, self.origin);
     }
 
-    fn state(&self) -> GameState {
-        GameState::from_parts(self.parts.clone())
+    fn start(&self) -> World {
+        self.parts.clone().with_loaded_stacks().start()
     }
 }
 
@@ -306,12 +323,12 @@ fn water_coast_corners_pull_distinct_frame_inks() {
         map[origin].terrain = TerrainKind::Water;
         map[origin].rendering = TileRendering::from_retail(0, 0, 0, 0b0000_0011).unwrap();
     });
-    let state = fixture.state();
+    let map = &fixture.parts.map;
 
     let mut pixels = solid_frame(0);
     terrain::paint_base(
-        state.map()[origin],
-        uses_bounded_seam_frame(&state, origin, origin),
+        map[origin],
+        uses_bounded_seam_frame(origin, origin, map),
         &art,
         &mut pixels,
     );
@@ -330,12 +347,12 @@ fn river_masks_replace_opaque_destination_indexes() {
         map[origin].gate = 0;
         map[origin].rendering = TileRendering::from_retail(0, 0x0b, 0, 0).unwrap();
     });
-    let state = fixture.state();
+    let map = &fixture.parts.map;
 
     let mut pixels = solid_frame(0);
     terrain::paint_base(
-        state.map()[origin],
-        uses_bounded_seam_frame(&state, origin, origin),
+        map[origin],
+        uses_bounded_seam_frame(origin, origin, map),
         &art,
         &mut pixels,
     );
@@ -351,12 +368,12 @@ fn bounded_seam_tiles_use_the_dedicated_seam_frame() {
     let seam = world.geometry().tile(10, 0).unwrap();
     let mut parts = fixture_parts();
     parts.map = world;
-    let state = GameState::from_parts(parts);
+    let state = parts.with_loaded_stacks();
 
     let mut pixels = solid_frame(0);
     terrain::paint_base(
-        state.map()[seam],
-        uses_bounded_seam_frame(&state, origin, seam),
+        state.map[seam],
+        uses_bounded_seam_frame(origin, seam, &state.map),
         &art,
         &mut pixels,
     );
@@ -383,18 +400,17 @@ fn city_site_selection_draws_retail_frame_and_neighbor_outline() {
             map[neighbor].terrain = TerrainKind::Plains;
         }
     });
-    let state = fixture.state();
 
     let art = synthetic_sprites();
-    let mut surface = render_terrain(&state, origin, true, &art);
+    let mut surface = render_terrain(&mut fixture.start(), origin, true, &art);
     let before = surface.pixels.clone();
-    TileHighlight::with_neighbors(&state, origin, nation.nation(), false).draw(
-        &DetailedMapProjection::new(state.map().geometry(), origin),
+    TileHighlight::with_neighbors(origin, nation.nation(), false, &fixture.parts.map).draw(
+        &DetailedMapProjection::new(fixture.parts.map.geometry(), origin),
         &mut surface,
     );
     let indices = surface.pixels;
     assert_ne!(indices, before);
-    let projected_origin = DetailedMapProjection::new(state.map().geometry(), origin)
+    let projected_origin = DetailedMapProjection::new(fixture.parts.map.geometry(), origin)
         .tile_origin(origin)
         .unwrap();
     let (x, y) = (projected_origin.x, projected_origin.y);
@@ -417,14 +433,14 @@ fn completed_rails_use_the_later_mask_family_than_pending_rails() {
         map[origin].edge_resources = [None, None];
     });
 
-    let completed = compose_strategic_tile(&fixture.state(), origin, origin, None, &art);
+    let completed = compose_tile(&mut fixture.start(), origin, &art);
     assert!(completed.pixels.contains(&(0x80 | 0x19)));
 
     fixture.edit(|map, origin| {
         map[origin].transport_links = TileTransportLinks::empty();
         map[origin].pending_rail_links = TileTransportLinks::EAST;
     });
-    let pending = compose_strategic_tile(&fixture.state(), origin, origin, None, &art);
+    let pending = compose_tile(&mut fixture.start(), origin, &art);
     assert!(pending.pixels.contains(&(0x80 | 0x1f)));
 }
 
@@ -433,7 +449,7 @@ fn prospectable_resources_use_extractive_overlay_or_undeveloped_icon() {
     let art = synthetic_sprites();
     let mut fixture = MapFixture::new();
     let origin = fixture.origin;
-    let nation = MajorNationId::from_nation(fixture.state().turn().active_nation).unwrap();
+    let nation = MajorNationId::from_nation(fixture.parts.turn.active_nation).unwrap();
     fixture.edit(|map, origin| {
         map[origin].terrain = TerrainKind::Hills;
         map[origin].gate = 2;
@@ -444,7 +460,7 @@ fn prospectable_resources_use_extractive_overlay_or_undeveloped_icon() {
         map[origin].development.resource_visible_to_majors[nation] = true;
     });
 
-    let undeveloped = compose_strategic_tile(&fixture.state(), origin, origin, None, &art);
+    let undeveloped = compose_tile(&mut fixture.start(), origin, &art);
     assert!(
         undeveloped
             .pixels
@@ -455,7 +471,7 @@ fn prospectable_resources_use_extractive_overlay_or_undeveloped_icon() {
     fixture.edit(|map, origin| {
         map[origin].development.extractive = DevelopmentLevel::new(1);
     });
-    let developed = compose_strategic_tile(&fixture.state(), origin, origin, None, &art);
+    let developed = compose_tile(&mut fixture.start(), origin, &art);
     assert!(developed.pixels.contains(&0xb0));
 }
 
@@ -472,7 +488,7 @@ fn city_tiles_blit_the_capital_improvement_ink() {
         map[origin].edge_resources = [None, None];
     });
 
-    let pixels = compose_strategic_tile(&fixture.state(), origin, origin, None, &art);
+    let pixels = compose_tile(&mut fixture.start(), origin, &art);
     assert!(pixels.pixels.contains(&0x90));
 }
 
@@ -488,7 +504,7 @@ fn nation_borders_use_the_owner_palette() {
     });
 
     let mut surface = indexed_picture(TILE_SIZE, TILE_SIZE, 1);
-    compose_strategic_borders(&fixture.state(), origin, &mut surface);
+    compose_strategic_borders(origin, &mut surface, &fixture.parts.map);
     let pixels = surface.pixels;
     assert!(
         pixels.contains(&major_nation_palette(MajorNationId::new(6))),
@@ -500,16 +516,20 @@ fn nation_borders_use_the_owner_palette() {
     );
 }
 
+fn opening_view_origin(turn: Res<TurnState>, map: Res<MapMgr>, civilians: CivilianCycle) -> TileId {
+    let (_, focus) = civilians
+        .first_idle(turn.active_nation)
+        .expect("opening save has an idle civilian");
+    map.viewport_origin_centered_on(focus)
+}
+
 #[test]
 fn beginning_of_game_viewport_paints_settlements_borders_and_resources() {
-    let state = fixture_state();
-    let focus = state
-        .first_idle_civilian_tile(state.turn().active_nation)
-        .expect("opening save has an idle civilian");
-    let view_origin = state.map().viewport_origin_centered_on(focus);
+    let world = &mut fixture_state().start();
+    let view_origin = world.run_system_once(opening_view_origin).unwrap();
 
     let art = synthetic_sprites();
-    let indices = render_terrain(&state, view_origin, true, &art).pixels;
+    let indices = render_terrain(world, view_origin, true, &art).pixels;
     assert!(
         (0x90..=0x93)
             .chain(0x9c..=0x9d)
@@ -533,15 +553,12 @@ fn beginning_of_game_viewport_paints_settlements_borders_and_resources() {
 
 #[test]
 fn city_site_mode_suppresses_city_art_but_keeps_fortifications() {
-    let state = fixture_state();
-    let focus = state
-        .first_idle_civilian_tile(state.turn().active_nation)
-        .expect("opening save has an idle civilian");
-    let view_origin = state.map().viewport_origin_centered_on(focus);
+    let world = &mut fixture_state().start();
+    let view_origin = world.run_system_once(opening_view_origin).unwrap();
     let art = synthetic_sprites();
 
-    let strategic = render_terrain(&state, view_origin, true, &art);
-    let city_site = render_terrain(&state, view_origin, false, &art);
+    let strategic = render_terrain(world, view_origin, true, &art);
+    let city_site = render_terrain(world, view_origin, false, &art);
 
     assert!(
         (0x90..=0x93)
@@ -589,7 +606,7 @@ fn strategic_activity_overlay_uses_the_secondary_owner_frame_on_minor_land() {
         map[origin].edge_resources = [None, None];
     });
 
-    let picture = compose_strategic_tile(&fixture.state(), origin, origin, None, &art);
+    let picture = compose_tile(&mut fixture.start(), origin, &art);
     let activity = ACTIVITY_OVERLAY_DESTINATION;
     assert_eq!(
         picture.pixels[(activity.y * TILE_SIZE + activity.x) as usize],
@@ -599,7 +616,7 @@ fn strategic_activity_overlay_uses_the_secondary_owner_frame_on_minor_land() {
     fixture.edit(|map, origin| {
         map[origin].owner_nation = Some(TileOwnerTag::from_nation(NationId::new(0)));
     });
-    let picture = compose_strategic_tile(&fixture.state(), origin, origin, None, &art);
+    let picture = compose_tile(&mut fixture.start(), origin, &art);
     assert_ne!(
         picture.pixels[(activity.y * TILE_SIZE + activity.x) as usize],
         0xd2,
@@ -611,7 +628,7 @@ fn strategic_activity_overlay_uses_the_secondary_owner_frame_on_minor_land() {
         map[origin].flags = TileFlags::from_bits_retain(1);
         map[origin].gate = 1;
     });
-    let picture = compose_strategic_tile(&fixture.state(), origin, origin, None, &art);
+    let picture = compose_tile(&mut fixture.start(), origin, &art);
     assert_ne!(
         picture.pixels[(activity.y * TILE_SIZE + activity.x) as usize],
         0xd2,
@@ -630,39 +647,24 @@ fn per_tile_marker_precedes_the_pending_river_mouth_point() {
         map.pending_river_mouth_tile = Some(origin);
     });
 
-    let marked = compose_strategic_tile(&fixture.state(), origin, origin, None, &art);
+    let marked = compose_tile(&mut fixture.start(), origin, &art);
     let center = (TILE_SIZE / 2 * TILE_SIZE + TILE_SIZE / 2) as usize;
     assert_eq!(marked.pixels[center], 0xc1);
 
     fixture.edit(|map, origin| map[origin].per_tile_visited = 0);
-    let pending = compose_strategic_tile(&fixture.state(), origin, origin, None, &art);
+    let pending = compose_tile(&mut fixture.start(), origin, &art);
     assert_eq!(pending.pixels[center], 3);
 }
 
 #[test]
 fn selected_survey_feedback_precedes_the_order_marker() {
     let mut parts = fixture_parts();
-    let active = parts.turn.active_nation;
     let view_origin = beginning_map_view_origin();
     let tile = view_origin;
-    let surveyor = CivilianUnitId::from_serialized(9_998);
     parts.map[tile].flags = TileFlags::empty();
     parts.map[tile].edge_resources = [None, None];
-    let active_major = MajorNationId::from_nation(active).unwrap();
+    let active_major = MajorNationId::from_nation(parts.turn.active_nation).unwrap();
     parts.map[tile].development.resource_visible_to_majors[active_major] = true;
-    parts.civilian_units.insert(
-        surveyor,
-        CivilianUnitState::new(
-            active,
-            CivilianUnitKind::Prospector,
-            CivilianLocation::OnMap(tile),
-            CivilianWorkOrder::Idle,
-            active,
-            0,
-            false,
-        )
-        .unwrap(),
-    );
     let mut atlas = indexed_picture(SURVEY_FEEDBACK_SOURCE_X + 0x14, 0x14, 0x10);
     atlas.fill_rect(
         IRect::new(
@@ -679,8 +681,19 @@ fn selected_survey_feedback_precedes_the_order_marker() {
         ..art
     };
 
-    let state = GameState::from_parts(parts.clone());
-    let surface = compose_strategic_tile(&state, view_origin, tile, Some(surveyor), &art);
+    let survey = |mut world: World| {
+        let improvements = world.run_system_once(terrain_improvements).unwrap();
+        compose_strategic_tile(
+            view_origin,
+            tile,
+            Some(CivilianUnitKind::Prospector),
+            &art,
+            world.resource(),
+            world.resource(),
+            &improvements,
+        )
+    };
+    let surface = survey(parts.clone().with_loaded_stacks().start());
     let feedback = SURVEY_FEEDBACK_DESTINATION;
     assert_eq!(
         surface.pixels[(feedback.y * TILE_SIZE + feedback.x) as usize],
@@ -688,8 +701,7 @@ fn selected_survey_feedback_precedes_the_order_marker() {
     );
 
     parts.map[tile].per_tile_visited = 2;
-    let marked = GameState::from_parts(parts);
-    let surface = compose_strategic_tile(&marked, view_origin, tile, Some(surveyor), &art);
+    let surface = survey(parts.with_loaded_stacks().start());
     assert_eq!(
         surface.pixels[(feedback.y * TILE_SIZE + feedback.x) as usize],
         0xc1,
@@ -707,7 +719,8 @@ fn the_map_projection_reflects_live_markers_and_river_outlets() {
         map[tile].per_tile_visited = 0;
         map.pending_river_mouth_tile = None;
     });
-    let render = |fixture: &MapFixture| render_terrain(&fixture.state(), origin, true, &art).pixels;
+    let render =
+        |fixture: &MapFixture| render_terrain(&mut fixture.start(), origin, true, &art).pixels;
     let initial = render(&fixture);
     fixture.edit(|map, tile| map[tile].per_tile_visited = 2);
     let marker = render(&fixture);
@@ -736,18 +749,16 @@ fn only_a_change_that_shows_on_the_map_sends_a_new_picture() -> anyhow::Result<(
         app.insert_resource(view);
         app.update();
         app.update();
-        let mut sends_picture = |change: &dyn Fn(&mut GameStateParts)| {
+        let mut sends_picture = |change: &dyn Fn(&mut GameSnapshot)| {
             let before = app.world().resource_ref::<Assets<Image>>().last_changed();
             let mut parts = test_support::beginning_of_game_parts();
             change(&mut parts);
-            app.world_mut()
-                .resource_mut::<GameSession>()
-                .edit(|game| *game = GameState::from_parts(parts));
+            parts.with_loaded_stacks().install(app.world_mut());
             app.update();
             app.world().resource_ref::<Assets<Image>>().last_changed() != before
         };
         assert!(!sends_picture(&|parts| parts.turn.economic_turn += 1));
-        let survey = |parts: &mut GameStateParts| {
+        let survey = |parts: &mut GameSnapshot| {
             for tile in TileId::all() {
                 parts.map[tile].per_tile_visited = 1;
             }

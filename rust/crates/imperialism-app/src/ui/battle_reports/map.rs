@@ -15,11 +15,15 @@ pub(super) struct BattleReportMarker {
 
 /// Reports and territory are fixed until the book closes. Only the marker
 /// highlight changes as the player pages through this snapshot.
-pub(super) fn spawn_battle_report_map(
+pub(super) fn spawn_battle_report_map<'a>(
     commands: &mut Commands,
     assets: &mut crate::ui::RetailUiAssets,
     main: Entity,
-    state: &GameState,
+    turn: &TurnState,
+    map: &MapMgr,
+    ocean: &Ocean,
+    labels: impl Iterator<Item = crate::ui::diplomacy_map::CountryLabel<'a>>,
+    battle_reports: &BattleReports,
 ) {
     let marker_atlas = assets.keyed_picture(MARKER_ATLAS, KEYED_TRANSPARENT);
     let map_entity = commands
@@ -34,14 +38,10 @@ pub(super) fn spawn_battle_report_map(
         .observe(select_report_marker.run_if(screen_accepts_input()))
         .id();
     crate::ui::diplomacy_map::spawn_diplomacy_nation_labels(
-        commands,
-        assets,
-        map_entity,
-        state,
-        NationId::all(),
+        commands, assets, map_entity, map, labels,
     );
     let picture = compose_diplomacy_map(|tile| {
-        state.map()[tile]
+        map[tile]
             .owner_nation
             .and_then(TileOwnerTag::nation)
             .map_or(TileInk::Empty, |id| TileInk::Fill(nation_owner_palette(id)))
@@ -51,18 +51,18 @@ pub(super) fn spawn_battle_report_map(
         .entity(map_entity)
         .insert(ImageNode::new(assets.add_image(image)));
     let mut crowd = vec![0u8; STRATEGIC_TILE_COUNT];
-    let geometry = state.map().geometry();
+    let geometry = map.geometry();
     // Retail walks this one-based list from count down to one. The crowd grid
     // is mutated after every marker. Spawning in that same order also puts
     // the lowest ordinal on top for overlapping picks, as in DoMouseCommand.
-    for (index, report) in state.battle_reports().iter().enumerate().rev() {
-        let Some(tile) = battle_report_tile(state, report.kind) else {
+    for (index, report) in battle_reports.iter().enumerate().rev() {
+        let Some(tile) = battle_report_tile(report.kind, map, ocean) else {
             continue;
         };
         let tile = battle_report_marker_tile(geometry, tile, &mut crowd);
         let (row, column) = geometry.row_column(tile);
         let point = crate::ui::diplomacy_map::diplomacy_tile_pixel(row, column) - IVec2::splat(9);
-        let sprite = battle_report_marker_sprite(state, report);
+        let sprite = battle_report_marker_sprite(report, turn);
         commands.spawn((
             absolute_node(point.x, point.y, MARKER_CELL, MARKER_CELL),
             ImageNode {
@@ -228,23 +228,22 @@ fn step_hex_row_col_by_wrap_rules(
     }
 }
 
-pub(super) fn battle_report_tile(state: &GameState, kind: BattleReportKind) -> Option<TileId> {
+pub(super) fn battle_report_tile(
+    kind: BattleReportKind,
+    map: &MapMgr,
+    ocean: &Ocean,
+) -> Option<TileId> {
     match kind {
-        BattleReportKind::Land(province, _) => state.map().provinces[province].city_tile(),
+        BattleReportKind::Land(province, _) => map.provinces[province].city_tile,
         // Retail places markers on `TZone::tileOrTerrainId0c`, projected to `target_tile`.
         BattleReportKind::SeaBattle(zone) | BattleReportKind::MerchantInterception(zone) => {
-            state
-                .ocean()
-                .zones
-                .get(usize::from(zone.get()))?
-                .zone()
-                .target_tile
+            ocean.zones.get(usize::from(zone.get()))?.zone().target_tile
         }
     }
 }
 
-fn battle_report_marker_sprite(state: &GameState, report: &BattleReport) -> i32 {
-    let active = state.turn().active_nation;
+fn battle_report_marker_sprite(report: &BattleReport, turn: &TurnState) -> i32 {
+    let active = turn.active_nation;
     let participant = report.participant.unwrap_or(BattleReportSideSlot::Left);
     let other = other_side(participant);
     let base = if report.sides[participant].nation == active {

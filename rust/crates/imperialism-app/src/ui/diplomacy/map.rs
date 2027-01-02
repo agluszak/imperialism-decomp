@@ -49,24 +49,22 @@ pub(super) struct DiplomacyNationIcon {
     pub(super) kind: DiplomacyNationIconKind,
 }
 
-impl DiplomacyNationIcon {
-    pub(super) fn anchor(self, nations: &Nations) -> Option<TileId> {
-        match self.kind {
-            DiplomacyNationIconKind::Compatibility => nations.home_tile(self.nation),
-            // CreateDrawGeometries places both policy icons at the same cached
-            // geopolitical center as the label, even after territory changes.
-            DiplomacyNationIconKind::Order | DiplomacyNationIconKind::Boycott => {
-                nations.overlay_anchor_tile(self.nation)
-            }
+impl DiplomacyNationIconKind {
+    pub(super) fn anchor(self, home: &HomeTile, anchor: &OverlayAnchor) -> Option<TileId> {
+        match self {
+            Self::Compatibility => home.0,
+            // CreateDrawGeometries places both policy icons at the same
+            // cached geopolitical center as the label.
+            Self::Order | Self::Boycott => anchor.0,
         }
     }
 }
 
-pub(super) fn bind_diplomacy_map_key(
+pub(super) fn bind_diplomacy_map_key<'a>(
     commands: &mut Commands,
     info: &generated::InfoPanelView,
     assets: &RetailTextAssets,
-    game: &GameState,
+    name: impl Fn(MajorNationId) -> Option<&'a str>,
 ) -> Vec<(DiplomacyInformationOverlay, Entity)> {
     use DiplomacyInformationOverlay::{Owner, RelationshipNotch, RelationshipType, Trade};
 
@@ -111,16 +109,16 @@ pub(super) fn bind_diplomacy_map_key(
         labels.push((overlay, entity));
     }
 
-    let names = [
+    let labels_by_major = [
         info.nam0, info.nam1, info.nam2, info.nam3, info.nam4, info.nam5, info.nam6,
     ];
-    for (index, entity) in names.into_iter().enumerate() {
+    for (index, entity) in labels_by_major.into_iter().enumerate() {
         let major = MajorNationId::new(index as u8);
         // TMapKey::DoPostCreate left-aligns each name beside its swatch.
         commands.entity(entity).insert((
             Visibility::Inherited,
             TextLayout::justify(Justify::Left),
-            Text::new(game.nations().display_name(major.nation()).map_or_else(
+            Text::new(name(major).map_or_else(
                 || assets.get_string(0x275d, 2),
                 |name| {
                     assets
@@ -136,11 +134,15 @@ pub(super) fn bind_diplomacy_map_key(
     labels
 }
 
-pub(super) fn bind_diplomacy_map(
+pub(super) fn bind_diplomacy_map<'a>(
     commands: &mut Commands,
     main: Entity,
     assets: &mut RetailUiAssets,
-    game: &GameState,
+    map_state: &MapMgr,
+    provinces: impl Iterator<Item = ProvinceId>,
+    diplomacy: &DiplomacyState,
+    nations: &NationEntities,
+    labels: impl Iterator<Item = crate::ui::diplomacy_map::CountryLabel<'a>>,
 ) -> Entity {
     let map = commands
         .spawn((
@@ -158,11 +160,7 @@ pub(super) fn bind_diplomacy_map(
         .entity(map)
         .observe(apply_diplomacy_target.run_if(screen_control_accepts_input(map)));
     crate::ui::diplomacy_map::spawn_diplomacy_nation_labels(
-        commands,
-        assets,
-        map,
-        game,
-        NationId::all(),
+        commands, assets, map, map_state, labels,
     );
     // Previous votes are a snapshot. Switching topics hides or reveals
     // the whole overlay without revisiting individual provinces.
@@ -173,9 +171,11 @@ pub(super) fn bind_diplomacy_map(
             ChildOf(map),
         ))
         .id();
-    spawn_vote_flags(commands, assets, votes, game, None);
+    spawn_vote_flags(
+        commands, assets, votes, None, map_state, provinces, diplomacy,
+    );
     let icon_atlas = assets.keyed_picture(PictureId::new(802), 0x10);
-    spawn_diplomacy_map_icons(commands, map, icon_atlas, game.nations());
+    spawn_diplomacy_map_icons(commands, map, icon_atlas, nations);
     votes
 }
 
@@ -183,9 +183,9 @@ fn spawn_diplomacy_map_icons(
     commands: &mut Commands,
     map: Entity,
     icon_atlas: Handle<Image>,
-    nations: &Nations,
+    nations: &NationEntities,
 ) {
-    for (nation, _) in nations.common_states() {
+    for nation in nations.ids() {
         for kind in [
             DiplomacyNationIconKind::Compatibility,
             DiplomacyNationIconKind::Order,
@@ -211,7 +211,12 @@ fn spawn_diplomacy_map_icons(
 pub(super) fn sync_diplomacy_map_cursor(
     map: Single<(&RelativeCursorPosition, &mut RequestedCursor), With<DiplomacyMapPicture>>,
     screen: Single<&DiplomacyScreen>,
-    session: Res<GameSession>,
+    turn: Res<TurnState>,
+    map_state: Res<MapMgr>,
+    diplomacy: Res<DiplomacyState>,
+    nations: Res<NationEntities>,
+    statuses: Query<&CountryStatus>,
+    accounts: Query<(&Treasury, &ForeignPolicies, &Credit)>,
 ) {
     let (cursor, mut requested) = map.into_inner();
     if !cursor.cursor_over() {
@@ -220,13 +225,25 @@ pub(super) fn sync_diplomacy_map_cursor(
     }
     let target = cursor
         .normalized
-        .and_then(|point| nation_at_normalized(session.game(), point));
+        .and_then(|point| nation_at_normalized(point, &map_state, &nations));
     let action = screen.map_action();
     let valid = target.is_some_and(|target| {
-        session.game().player_diplomacy_map_action_is_valid(
-            session.active_major_nation(),
+        let (treasury, policies, credit) = accounts
+            .get(nations.nation(turn.active_nation).unwrap())
+            .unwrap();
+        player_diplomacy_map_action_is_valid(
+            turn.active_major_nation(),
             target,
             action,
+            &turn,
+            &diplomacy,
+            nations
+                .nation(target)
+                .and_then(|entity| statuses.get(entity).ok())
+                .copied(),
+            treasury,
+            policies,
+            credit,
         )
     });
     let id = diplomacy_map_cursor_resource_id(action, screen.mode.cursor_offset(), valid);
@@ -255,7 +272,15 @@ pub(super) fn diplomacy_map_cursor_resource_id(
 }
 
 pub(super) fn sync_diplomacy_information(
-    session: Res<GameSession>,
+    map: Res<MapMgr>,
+    diplomacy: Res<DiplomacyState>,
+    nations: Res<NationEntities>,
+    locations: Query<(&HomeTile, &OverlayAnchor)>,
+    policies: Query<(
+        &TradePolicies,
+        Option<&ForeignPolicies>,
+        Option<&ColonyBoycotts>,
+    )>,
     screen: Single<&DiplomacyScreen>,
     mut icons: Query<(
         &DiplomacyNationIcon,
@@ -264,24 +289,23 @@ pub(super) fn sync_diplomacy_information(
         &mut Visibility,
     )>,
 ) {
-    let state = session.game();
-    let Some(framed) = state.nations().common(screen.framed_nation) else {
+    let Some((trade, framed_policies, framed_boycotts)) = nations
+        .nation(screen.framed_nation)
+        .and_then(|entity| policies.get(entity).ok())
+    else {
         for (_, _, _, mut visibility) in &mut icons {
             visibility.set_if_neq(Visibility::Hidden);
         }
         return;
     };
-    let framed_economy = MajorNationId::from_nation(screen.framed_nation)
-        .and_then(|major| state.nations().try_major(major))
-        .map(|major| &major.economy);
     let overlay = screen.mode.overlay();
     for (icon, image, mut node, mut visibility) in &mut icons {
-        let trade_policy = framed.trade_policy_by_nation[icon.nation];
+        let trade_policy = trade.0[icon.nation];
         let colony_boycott = overlay == DiplomacyInformationOverlay::Trade
-            && framed_economy.is_some_and(|economy| economy.colony_boycott_flags[icon.nation] != 0);
+            && framed_boycotts.is_some_and(|boycotts| boycotts.0[icon.nation] != 0);
         let (atlas_offset, left_offset, top_offset) = match icon.kind {
             DiplomacyNationIconKind::Compatibility => {
-                let level = state.diplomacy().mission_levels[screen.framed_nation][icon.nation];
+                let level = diplomacy.mission_levels[screen.framed_nation][icon.nation];
                 let atlas_offset = if overlay == DiplomacyInformationOverlay::Owner {
                     None
                 } else {
@@ -296,8 +320,8 @@ pub(super) fn sync_diplomacy_information(
             DiplomacyNationIconKind::Order => {
                 let atlas_offset = match overlay {
                     DiplomacyInformationOverlay::RelationshipType => {
-                        framed_economy.and_then(|economy| {
-                            economy.diplomacy_policy_by_nation[icon.nation]
+                        framed_policies.and_then(|policies| {
+                            policies.diplomacy_policy_by_nation[icon.nation]
                                 .map(diplomacy_policy_icon_offset)
                         })
                     }
@@ -308,8 +332,8 @@ pub(super) fn sync_diplomacy_information(
                     }
                     DiplomacyInformationOverlay::Trade => trade_policy_icon_offset(trade_policy),
                     DiplomacyInformationOverlay::RelationshipNotch => {
-                        framed_economy.and_then(|economy| {
-                            economy.diplomacy_grants_by_nation[icon.nation]
+                        framed_policies.and_then(|policies| {
+                            policies.diplomacy_grants_by_nation[icon.nation]
                                 .and_then(diplomacy_grant_icon_offset)
                         })
                     }
@@ -331,11 +355,12 @@ pub(super) fn sync_diplomacy_information(
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         };
-        let Some(anchor) = icon.anchor(state.nations()) else {
+        let (home, anchor) = locations.get(nations.nation(icon.nation).unwrap()).unwrap();
+        let Some(anchor) = icon.kind.anchor(home, anchor) else {
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         };
-        let (row, column) = state.map().geometry().row_column(anchor);
+        let (row, column) = map.geometry().row_column(anchor);
         let scale = crate::ui::diplomacy_map::DIPLOMACY_TILE_SCALE as f32;
         let left = px(f32::from(column) * scale - 8.0 + left_offset);
         let top = px(f32::from(row) * scale + top_offset);
@@ -357,30 +382,33 @@ pub(super) fn sync_diplomacy_information(
 
 pub(super) fn render_diplomacy_map(
     mut commands: Commands,
-    session: Res<GameSession>,
+    map_state: Res<MapMgr>,
+    diplomacy: Res<DiplomacyState>,
+    nations: Res<NationEntities>,
     assets: Res<RetailAssetsResource>,
     mut images: ResMut<Assets<Image>>,
     screen: Single<&DiplomacyScreen>,
     map: Single<(Entity, &mut DiplomacyMapPicture, Option<&ImageNode>)>,
 ) {
     let (entity, mut map, image_node) = map.into_inner();
-    let state = session.game();
+
     let framed = screen.framed_nation;
     let fills = match screen.mode.overlay() {
         DiplomacyInformationOverlay::RelationshipNotch => Some(NationTable::from_fn(|nation| {
-            standing_palette(state.diplomacy_standing(framed, nation))
+            standing_palette(diplomacy.standings[framed][nation])
         })),
         DiplomacyInformationOverlay::RelationshipType => Some(NationTable::from_fn(|nation| {
-            diplomacy_relationship_fill(state, framed, nation)
+            diplomacy_relationship_fill(framed, nation, &diplomacy)
         })),
         DiplomacyInformationOverlay::Owner | DiplomacyInformationOverlay::Trade => None,
     };
     let paint = MapPaint { framed, fills };
-    let owner = diplomacy_map_owners(state);
+    let owner = diplomacy_map_owners(&map_state, &nations);
     // Radio changes do not affect borders. A session change can affect them,
     // but submitting a grant or changing a subsidy usually leaves them alone.
     if map.paint.is_none()
-        || (session.is_changed() && !map.bands.iter().copied().eq(map_bands(&owner)))
+        || ((map_state.is_changed() || diplomacy.is_changed() || nations.is_changed())
+            && !map.bands.iter().copied().eq(map_bands(&owner)))
     {
         map.bands.clear();
         map.bands.extend(map_bands(&owner));
@@ -412,66 +440,6 @@ pub(super) fn render_diplomacy_map(
     );
 }
 
-// TInfoPanelView::Draw reports political status on its own line. Colonies
-// still display their favorite trading nation underneath the owner's name.
-pub(super) fn diplomacy_information(
-    state: &GameState,
-    nation: NationId,
-    assets: &RetailAssetsResource,
-) -> (String, String, [String; 3], [String; 3]) {
-    let get = |offset| assets.get_string(0x2733, offset);
-    let plain = |name| {
-        assets
-            .assets()
-            .language()
-            .plain_country_name(name)
-            .to_owned()
-    };
-    let name = state
-        .nations()
-        .display_name(nation)
-        .map(plain)
-        .unwrap_or_default();
-    let mut labels = [get(1), String::new(), String::new()];
-    let mut values = [
-        state
-            .nations()
-            .owned_region_count(nation)
-            .unwrap_or_default()
-            .to_string(),
-        String::new(),
-        String::new(),
-    ];
-    let Some(status) = state.nations().country_status(nation) else {
-        return (name, String::new(), labels, values);
-    };
-    let status_text = match status {
-        CountryStatus::ColonyOf(master) => {
-            let master = state.nations().display_name(master).unwrap_or_default();
-            assets.fill_brackets(&get(0x16), &[master])
-        }
-        CountryStatus::ProtectorateOf(_) => get(0x17),
-        CountryStatus::Independent => String::new(),
-    };
-    let anarchy = matches!(status, CountryStatus::ProtectorateOf(_));
-    if let Some(major) = MajorNationId::from_nation(nation) {
-        labels[1] = get(2);
-        labels[2] = get(3);
-        values[1] = get(0x19 + u16::from(state.diplomacy_military_power_band(major)));
-        if !anarchy {
-            values[2] = get(0x19 + u16::from(state.diplomacy_industry_band(major)));
-        }
-    } else if !anarchy {
-        labels[1] = get(0x61);
-        labels[2] = get(0x62);
-        values[2] = state
-            .favorite_trade_partner(MinorNationId::new(nation.get()))
-            .and_then(|partner| state.nations().display_name(partner.nation()))
-            .map_or_else(|| get(0x18), plain);
-    }
-    (name, status_text, labels, values)
-}
-
 pub(super) fn diplomacy_grant_icon_offset(grant: DiplomacyGrant) -> Option<usize> {
     let row = DiplomacyGrant::PLAYER_AMOUNTS
         .iter()
@@ -498,11 +466,15 @@ pub(super) fn trade_policy_icon_offset(policy: TradePolicyScore) -> Option<usize
         .map(|row| (row + 5) * 16)
 }
 
-fn diplomacy_relationship_fill(state: &GameState, framed: NationId, nation: NationId) -> u8 {
+fn diplomacy_relationship_fill(
+    framed: NationId,
+    nation: NationId,
+    diplomacy: &DiplomacyState,
+) -> u8 {
     if nation == framed {
         return RELATIONSHIP_SELF_PALETTE;
     }
-    relationship_type_palette(state.diplomacy().relationships[framed][nation])
+    relationship_type_palette(diplomacy.relationships[framed][nation])
 }
 
 pub(super) fn relationship_type_palette(relationship: DiplomaticRelationship) -> u8 {

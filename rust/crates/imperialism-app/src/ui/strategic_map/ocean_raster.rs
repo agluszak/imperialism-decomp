@@ -3,8 +3,9 @@
 use super::ViewportPixels;
 use super::map_projection::{OCEAN_CELL_SIZE, OceanCell, OceanProjection, ProjectedTile};
 use bevy::prelude::{IRect, IVec2};
-use imperialism_core::*;
 use imperialism_formats::{IndexedPicture, PictureId};
+use imperialism_model::*;
+use std::collections::HashSet;
 
 use crate::ui::retail::raster::IndexedRasterExt;
 
@@ -58,22 +59,36 @@ impl OceanRenderAssets {
 pub(super) struct OceanRaster {
     pixels: ViewportPixels,
     cells: Vec<OceanCell>,
+    /// The provinces shown with troops.
+    pub(super) garrisons: ProvinceTable<bool>,
+    /// The tiles shown with civilians.
+    pub(super) civilians: HashSet<TileId>,
 }
 
 impl OceanRaster {
     pub(super) fn paint(
         &mut self,
-        state: &GameState,
         projection: &OceanProjection,
         assets: &OceanRenderAssets,
+        turn: &TurnState,
+        map: &MapMgr,
+        ocean: &Ocean,
+        technology: &TechnologyState,
     ) -> &IndexedPicture {
         self.cells.clear();
         self.cells.extend(projection.visible_cells());
         let picture = &mut self.pixels.0;
-        draw_base_ownership_and_borders(picture, state, &self.cells);
-        draw_improvements(picture, state, &self.cells, assets);
-        draw_unit_overlays(picture, state, projection, assets);
-        draw_routes(picture, state, projection);
+        draw_base_ownership_and_borders(picture, &self.cells, map);
+        draw_improvements(picture, &self.cells, assets, turn, map, technology);
+        draw_unit_overlays(
+            picture,
+            projection,
+            assets,
+            map,
+            &self.garrisons,
+            &self.civilians,
+        );
+        draw_routes(picture, projection, ocean);
         picture
     }
 }
@@ -98,8 +113,8 @@ fn blit_ocean_sprite(
 
 fn draw_base_ownership_and_borders(
     picture: &mut IndexedPicture,
-    state: &GameState,
     cells: &[OceanCell],
+    map: &MapMgr,
 ) {
     picture.pixels.fill(OCEAN_FILL);
     for &cell in cells {
@@ -108,7 +123,7 @@ fn draw_base_ownership_and_borders(
                 picture.fill_rect(ocean_cell(origin.x, origin.y), BOUNDED_MAP_BLANK);
             }
             OceanCell::Tile(ProjectedTile { tile, origin }) => {
-                let tile_state = state.map()[tile];
+                let tile_state = map[tile];
                 let owner = ocean_owner(tile_state.owner_nation);
                 let water = tile_state.terrain == TerrainKind::Water;
                 if !water {
@@ -116,7 +131,6 @@ fn draw_base_ownership_and_borders(
                 }
                 if origin.x >= 0 {
                     draw_ocean_borders(
-                        state,
                         tile,
                         origin.x,
                         origin.y,
@@ -124,6 +138,7 @@ fn draw_base_ownership_and_borders(
                         tile_state.province,
                         water,
                         picture,
+                        map,
                     );
                 }
             }
@@ -137,12 +152,14 @@ fn ocean_owner(owner: Option<TileOwnerTag>) -> usize {
 
 fn draw_improvements(
     surface: &mut IndexedPicture,
-    state: &GameState,
     cells: &[OceanCell],
     assets: &OceanRenderAssets,
+    turn: &TurnState,
+    map: &MapMgr,
+    technology: &TechnologyState,
 ) {
-    let active = MajorNationId::from_nation(state.turn().active_nation).map(|nation| {
-        let status = &state.technology().research_status_by_nation[nation];
+    let active = MajorNationId::from_nation(turn.active_nation).map(|nation| {
+        let status = &technology.research_status_by_nation[nation];
         let variant = if status[Technology::MarineEngineering]
             == TechnologyResearchStatus::Researched
         {
@@ -158,7 +175,7 @@ fn draw_improvements(
         let OceanCell::Tile(ProjectedTile { tile, origin }) = cell else {
             continue;
         };
-        let tile_state = state.map()[tile];
+        let tile_state = map[tile];
         let flags = tile_state.flags.bits();
         if tile_state.action.is_none()
             && tile_state.per_tile_visited <= 0
@@ -215,8 +232,8 @@ fn ocean_improvement_source_x(tile: &TileState) -> i32 {
     0
 }
 
-fn draw_routes(picture: &mut IndexedPicture, state: &GameState, projection: &OceanProjection) {
-    for route in &state.ocean().routes {
+fn draw_routes(picture: &mut IndexedPicture, projection: &OceanProjection, ocean: &Ocean) {
+    for route in &ocean.routes {
         let (start, end) = projection.route_segment(
             route.start_column,
             route.start_row,
@@ -229,34 +246,25 @@ fn draw_routes(picture: &mut IndexedPicture, state: &GameState, projection: &Oce
 
 fn draw_unit_overlays(
     picture: &mut IndexedPicture,
-    state: &GameState,
     projection: &OceanProjection,
     assets: &OceanRenderAssets,
+    map: &MapMgr,
+    garrisons: &ProvinceTable<bool>,
+    civilians: &HashSet<TileId>,
 ) {
-    for (_, civilian) in state.civilian_units() {
-        let Some(tile) = civilian.location().tile() else {
-            continue;
-        };
+    for &tile in civilians {
         let Some(origin) = projection.tile_origin(tile) else {
             continue;
         };
         picture.fill_rect(
             ocean_cell(origin.x, origin.y),
-            OWNER_PALETTE[ocean_owner(state.map()[tile].owner_nation)],
+            OWNER_PALETTE[ocean_owner(map[tile].owner_nation)],
         );
         blit_ocean_sprite(picture, &assets.base_a, 0xe0, origin);
     }
 
-    let mut drawn_provinces = ProvinceTable::<bool>::default();
-    for (_, unit) in state.military_units() {
-        let Some(province) = unit.stationed_province() else {
-            continue;
-        };
-        if drawn_provinces[province] {
-            continue;
-        }
-        drawn_provinces[province] = true;
-        let Some(tile) = state.map().provinces[province].city_tile() else {
+    for province in ProvinceId::all().filter(|&province| garrisons[province]) {
+        let Some(tile) = map.provinces[province].city_tile else {
             continue;
         };
         let Some(origin) = projection.tile_origin(tile) else {
@@ -264,9 +272,9 @@ fn draw_unit_overlays(
         };
         picture.fill_rect(
             ocean_cell(origin.x, origin.y),
-            OWNER_PALETTE[ocean_owner(state.map()[tile].owner_nation)],
+            OWNER_PALETTE[ocean_owner(map[tile].owner_nation)],
         );
-        let source_x = ocean_improvement_source_x(&state.map()[tile]);
+        let source_x = ocean_improvement_source_x(&map[tile]);
         if source_x < 1024 {
             blit_ocean_sprite(picture, &assets.base_a, source_x, origin);
         } else {
@@ -276,7 +284,6 @@ fn draw_unit_overlays(
 }
 
 fn draw_ocean_borders(
-    state: &GameState,
     tile: TileId,
     x: i32,
     y: i32,
@@ -284,16 +291,16 @@ fn draw_ocean_borders(
     province: Option<ProvinceId>,
     water: bool,
     picture: &mut IndexedPicture,
+    map: &MapMgr,
 ) {
-    let geometry = state.map().geometry();
+    let geometry = map.geometry();
     let neighbors = geometry.neighbors(tile);
     let owners = neighbors.map(|neighbor| {
         neighbor
-            .map(|neighbor| ocean_owner(state.map()[neighbor].owner_nation) as i32)
+            .map(|neighbor| ocean_owner(map[neighbor].owner_nation) as i32)
             .unwrap_or(-1)
     });
-    let provinces =
-        neighbors.map(|neighbor| neighbor.and_then(|neighbor| state.map()[neighbor].province));
+    let provinces = neighbors.map(|neighbor| neighbor.and_then(|neighbor| map[neighbor].province));
     let current = BORDER_PALETTE[owner];
     let mut put = |local_x: i32, local_y: i32, color: u8| {
         picture.put(IVec2::new(x + local_x, y + local_y), color);
@@ -501,16 +508,16 @@ mod tests {
         picture.pixels[y * VIEWPORT_WIDTH + x]
     }
 
-    fn render_base(state: &GameState, ocean: &OceanViewport) -> IndexedPicture {
-        let cells: Vec<_> = OceanProjection::new(state.map().geometry(), ocean)
+    fn render_base(state: &GameSnapshot, ocean: &OceanViewport) -> IndexedPicture {
+        let cells: Vec<_> = OceanProjection::new(state.map.geometry(), ocean)
             .visible_cells()
             .collect();
         let mut pixels = ViewportPixels::default();
-        draw_base_ownership_and_borders(&mut pixels.0, state, &cells);
+        draw_base_ownership_and_borders(&mut pixels.0, &cells, &state.map);
         pixels.0
     }
 
-    fn clear_map(parts: &mut GameStateParts) {
+    fn clear_map(parts: &mut GameSnapshot) {
         for index in 0..STRATEGIC_TILE_COUNT {
             let tile = TileId::new(index as u16);
             parts.map[tile].terrain = TerrainKind::Water;
@@ -519,7 +526,7 @@ mod tests {
         }
     }
 
-    fn make_bounded(parts: &mut GameStateParts) {
+    fn make_bounded(parts: &mut GameSnapshot) {
         let tiles = TileId::all()
             .map(|tile| parts.map[tile])
             .collect::<Vec<_>>();
@@ -533,7 +540,7 @@ mod tests {
         let land = parts.map.geometry().tile(2, 10).unwrap();
         parts.map[land].terrain = TerrainKind::Plains;
         parts.map[land].owner_nation = Some(TileOwnerTag::new(3));
-        let state = GameState::from_parts(parts);
+        let state = parts.with_loaded_stacks();
         let indices = render_base(&state, &OceanViewport::default());
 
         assert_eq!(pixel(&indices, 160, 40), OWNER_PALETTE[3]);
@@ -556,7 +563,7 @@ mod tests {
         parts.map[west].terrain = TerrainKind::Plains;
         parts.map[west].owner_nation = Some(TileOwnerTag::new(2));
         parts.map[west].province = Some(ProvinceId::new(2));
-        let state = GameState::from_parts(parts);
+        let state = parts.with_loaded_stacks();
         let indices = render_base(&state, &OceanViewport::default());
 
         for y in 32..48 {
@@ -577,7 +584,7 @@ mod tests {
         parts.map[tile].owner_nation = Some(TileOwnerTag::new(1));
         parts.map[west].terrain = TerrainKind::Plains;
         parts.map[west].owner_nation = Some(TileOwnerTag::new(2));
-        let state = GameState::from_parts(parts);
+        let state = parts.with_loaded_stacks();
         let indices = render_base(&state, &OceanViewport::default());
 
         assert_eq!(pixel(&indices, 152, 38), BORDER_PALETTE[1]);
@@ -597,7 +604,7 @@ mod tests {
         parts.map[left].owner_nation = Some(TileOwnerTag::new(0));
         parts.map[right].terrain = TerrainKind::Plains;
         parts.map[right].owner_nation = Some(TileOwnerTag::new(1));
-        let state = GameState::from_parts(parts);
+        let state = parts.with_loaded_stacks();
         let indices = render_base(&state, &OceanViewport::default());
 
         assert_eq!(pixel(&indices, 0, 48), BORDER_PALETTE[0]);
@@ -609,7 +616,7 @@ mod tests {
         let mut parts = beginning_of_game_parts_with(strategic_map_beginning_context());
         clear_map(&mut parts);
         make_bounded(&mut parts);
-        let state = GameState::from_parts(parts);
+        let state = parts.with_loaded_stacks();
         let ocean = OceanViewport {
             origin: bevy::math::IVec2::new(76, 0),
         };
@@ -660,11 +667,11 @@ mod tests {
             end_column: 2,
             end_row: 2,
         }];
-        let state = GameState::from_parts(parts);
+        let state = parts.with_loaded_stacks();
         let ocean = OceanViewport::default();
         let mut indices = indexed_picture(VIEWPORT_WIDTH as i32, VIEWPORT_HEIGHT as i32, 0);
-        let projection = OceanProjection::new(state.map().geometry(), &ocean);
-        draw_routes(&mut indices, &state, &projection);
+        let projection = OceanProjection::new(state.map.geometry(), &ocean);
+        draw_routes(&mut indices, &projection, &state.ocean);
         assert_eq!(pixel(&indices, 0, 32), BORDER_PALETTE[23]);
         assert_eq!(pixel(&indices, 8, 32), BORDER_PALETTE[23]);
         assert_eq!(pixel(&indices, 16, 32), 0);

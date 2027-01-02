@@ -1,7 +1,9 @@
 //! Typed transition replay. A single comparison path owns both assertions.
 
 use anyhow::{Context, Result};
-use imperialism_core::{GameState, GameStateParts};
+use bevy_ecs::world::World;
+use imperialism_model::GameSnapshot;
+use imperialism_simulation::StartGame;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -9,7 +11,7 @@ use crate::{RuntimeRun, assert_capture_eq, assert_game_state_eq, runtime_capture
 
 /// Apply one Rust operation to the native pre-state. Its return value must
 /// match the captured operation result, including any ordered effects.
-pub fn compare_native<C, R>(name: &str, apply: impl FnOnce(&mut GameState, C) -> R) -> Result<()>
+pub fn compare_native<C, R>(name: &str, apply: impl FnOnce(&mut World, C) -> R) -> Result<()>
 where
     C: DeserializeOwned,
     R: DeserializeOwned + Serialize + PartialEq,
@@ -23,8 +25,8 @@ where
 #[must_use = "call compare to check the native result and post-state"]
 pub struct NativeTransition<C, R> {
     name: String,
-    pub before: GameState,
-    pub after: GameStateParts,
+    pub before: GameSnapshot,
+    pub after: GameSnapshot,
     case: C,
     pub result: R,
 }
@@ -49,23 +51,24 @@ impl<C: DeserializeOwned, R: DeserializeOwned> NativeTransition<C, R> {
 }
 
 impl<C, R: PartialEq + Serialize> NativeTransition<C, R> {
-    pub fn compare(mut self, apply: impl FnOnce(&mut GameState, C) -> R) -> Result<()> {
-        let result = apply(&mut self.before, self.case);
+    pub fn compare(self, apply: impl FnOnce(&mut World, C) -> R) -> Result<()> {
+        let mut world = self.before.start();
+        let result = apply(&mut world, self.case);
         assert_capture_eq("result", &self.result, &result)
             .with_context(|| format!("native case {}", self.name))?;
-        compare_post_state(self.after, &self.before)
+        compare_post_state(self.after, &GameSnapshot::capture(&world))
             .with_context(|| format!("native case {} post-state", self.name))
     }
 }
 
-fn compare_post_state(mut native: GameStateParts, actual: &GameState) -> Result<()> {
+fn compare_post_state(mut native: GameSnapshot, actual: &GameSnapshot) -> Result<()> {
     // Retail writes localized strings during combat. Headless Rust operations
     // leave fresh sides pending until the client opens the report. Compare all
     // already captured strings and every gameplay field, including naval orders.
     for (expected, observed) in native
         .battle_reports
         .iter_mut()
-        .zip(actual.battle_reports())
+        .zip(actual.battle_reports.iter())
     {
         for (slot, side) in &mut expected.sides {
             if observed.sides[slot].caption.is_none() {
@@ -73,13 +76,16 @@ fn compare_post_state(mut native: GameStateParts, actual: &GameState) -> Result<
             }
         }
     }
-    assert_game_state_eq(&GameState::from_parts(native), actual)
+    assert_game_state_eq(&native.with_loaded_stacks(), actual)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use imperialism_core::{NewsState, PROVINCE_COUNT, PendingWorkState, PhaseCode};
+    use imperialism_model::{
+        DiplomacyState, NewsState, PROVINCE_COUNT, PendingWorkState, PhaseCode, SimulationRng,
+        TurnState,
+    };
     use serde_json::json;
     use std::fs;
 
@@ -135,26 +141,31 @@ mod tests {
         NativeTransition::decode("draws", &run)
     }
 
-    fn draw(game: &mut GameState, count: usize) -> Vec<i32> {
-        (0..count)
-            .map(|_| game.next_civilian_animation_rand())
-            .collect()
+    fn draw(world: &mut World, count: usize) -> Vec<i32> {
+        let mut rng = world.resource_mut::<SimulationRng>();
+        (0..count).map(|_| rng.next_crt_rand()).collect()
     }
 
     #[test]
     fn replays_draws_with_late_councils_and_province_vote_tiers() -> Result<()> {
-        sample(SAVE)?.compare(|game, count| {
-            assert_eq!(game.turn().phase_state_by_decade, SCHEDULE);
+        sample(SAVE)?.compare(|world, count| {
+            assert_eq!(
+                world.resource::<TurnState>().phase_state_by_decade,
+                SCHEDULE
+            );
             let mut tiers = vec![None; PROVINCE_COUNT];
             tiers[0] = Some(3);
             tiers[PROVINCE_COUNT - 1] = Some(27);
             assert_eq!(
-                game.diplomacy().council_vote_tiers.as_array(),
+                world
+                    .resource::<DiplomacyState>()
+                    .council_vote_tiers
+                    .as_array(),
                 tiers.as_slice()
             );
-            assert_eq!(game.rng().map_generation.state(), 2);
-            assert_eq!(game.rng().zone_status.state(), 3);
-            draw(game, count)
+            assert_eq!(world.resource::<SimulationRng>().map_generation.state(), 2);
+            assert_eq!(world.resource::<SimulationRng>().zone_status.state(), 3);
+            draw(world, count)
         })
     }
 
@@ -177,14 +188,14 @@ mod tests {
 
     #[test]
     fn only_pending_localization_is_excluded_from_combat_replay() -> Result<()> {
-        use imperialism_core::{
+        use imperialism_model::BattleReportSideSlot::{Left, Right};
+        use imperialism_model::{
             BattleReport, BattleReportCaption, BattleReportKind, BattleReportSide,
-            BattleReportSideSlot::{Left, Right},
             BattleReportSideTable, NationId, OceanZoneId, TaskForceOrder,
         };
 
         let mut native = sample(SAVE)?.after;
-        native.battle_reports = vec![BattleReport {
+        native.battle_reports.push(BattleReport {
             participant: Some(Left),
             displayed_side: Left,
             kind: BattleReportKind::SeaBattle(OceanZoneId::new(0)),
@@ -197,21 +208,21 @@ mod tests {
                     overlay: String::new(),
                 }),
             })),
-        }];
+        });
         let mut actual = native.clone();
         actual.battle_reports[0].sides[Left].caption = None;
-        let pending = GameState::from_parts(actual.clone());
+        let pending = actual.clone().with_loaded_stacks();
         // Direct save comparisons retain the full persisted report.
-        assert!(assert_game_state_eq(&GameState::from_parts(native.clone()), &pending).is_err());
+        assert!(assert_game_state_eq(&native.clone().with_loaded_stacks(), &pending).is_err());
         compare_post_state(native.clone(), &pending)?;
 
         actual.battle_reports[0].sides[Left].task_force_order = Some(TaskForceOrder::Sail);
         let error =
-            compare_post_state(native.clone(), &GameState::from_parts(actual.clone())).unwrap_err();
+            compare_post_state(native.clone(), &actual.clone().with_loaded_stacks()).unwrap_err();
         assert!(error.to_string().contains("task_force_order"), "{error}");
         actual.battle_reports[0].sides[Left].task_force_order = Some(TaskForceOrder::Patrol);
         actual.battle_reports[0].sides[Right].caption = Some(BattleReportCaption::default());
-        let error = compare_post_state(native, &GameState::from_parts(actual)).unwrap_err();
+        let error = compare_post_state(native, &actual.with_loaded_stacks()).unwrap_err();
         assert!(error.to_string().contains("caption"), "{error}");
         Ok(())
     }
@@ -223,8 +234,8 @@ mod tests {
         let mut after = sample(SAVE)?.after;
         after.turn.selected_asset_set += 1;
         let bytes = LegacySaveV62::from_game_state(
-            &GameState::from_parts(after),
-            imperialism_core::TileId::new(0),
+            &after.with_loaded_stacks(),
+            imperialism_model::TileId::new(0),
             &Default::default(),
             &Default::default(),
             Default::default(),

@@ -10,23 +10,29 @@ use super::hover_help::HoverHelpText;
 use super::input::{ScreenAction, bind_screen_action};
 use super::linger::{bind_linger_dialog, open_linger_dialog};
 use super::retail::{RetailUiAssets, SceneParts};
-use super::session::{GameSession, TurnResponse, next_prompt};
+use super::session::{TurnResponse, next_prompt};
 use super::widgets::RetailPictureSwap;
 use super::window::DialogChoice;
 use crate::AppState;
 use crate::media::RetailAudioAssets;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
-use imperialism_core::{CouncilDecision, CouncilStage, GameState, MajorNationId, TurnAnswer};
 use imperialism_formats::{PictureId, RetailTextStylePreset, SoundId};
+use imperialism_model::{
+    CouncilStage, DiplomacyState, MajorNationId, MapMgr, NationEntities, ProvinceEntities,
+    ProvinceId, TurnContinuation, TurnState,
+};
+use imperialism_simulation::{
+    CouncilDecision, ProvinceOwners, TurnAnswer, council_stage, council_vote_counts,
+};
 
 pub(super) fn register(app: &mut App) {
     app.add_systems(
         OnEnter(AppState::CouncilOfGovernors),
         (
-            super::diplomacy_map::prepare_map_labels,
+            imperialism_simulation::remember_overlay_anchors,
             spawn_council,
-            bind_council,
+            council_vote_counts.pipe(bind_council),
         )
             .chain(),
     )
@@ -64,8 +70,8 @@ struct CouncilTicker {
 }
 
 impl CouncilTicker {
-    fn new(game: &GameState) -> Self {
-        let tiers = game.diplomacy().council_vote_tiers.as_array();
+    fn new(diplomacy: &DiplomacyState) -> Self {
+        let tiers = diplomacy.council_vote_tiers.as_array();
         // GetTickCountDiv16 -> TAnimator::Install (2) -> TCouncilTickerAnimation (2).
         Self {
             tier: 0,
@@ -83,15 +89,23 @@ fn spawn_council(mut commands: Commands) {
 }
 
 fn bind_council(
+    In(counts): In<[[i16; 4]; 2]>,
     mut commands: Commands,
     scene: Single<(Entity, &generated::Diplo2016), Added<generated::Diplo2016>>,
-    session: Res<GameSession>,
+    turn: Res<TurnState>,
+    map: Res<MapMgr>,
+    provinces: Res<ProvinceEntities>,
+    owners: ProvinceOwners,
+    diplomacy: Res<DiplomacyState>,
+    nations: Res<NationEntities>,
+    labels: Query<super::diplomacy_map::CountryLabel>,
+    continuation: Res<TurnContinuation>,
     mut assets: RetailUiAssets,
     mut audio: RetailAudioAssets,
 ) {
     let (root, scene) = *scene;
-    let game = session.game();
-    let stage = game.council_stage().expect("council continuation");
+
+    let stage = council_stage(&continuation).expect("council continuation");
     let result = matches!(stage, CouncilStage::Victory | CouncilStage::Defeat);
     let end = scene.end;
     bind_screen_action(&mut commands, end, on_council_close);
@@ -104,15 +118,16 @@ fn bind_council(
         },
     );
 
+    let name_of = |nation: MajorNationId| {
+        nations
+            .nation(nation)
+            .and_then(|entity| labels.get(entity).ok())
+            .map(|(_, name, ..)| name.0.as_str())
+            .unwrap_or_default()
+    };
     let title = if result {
-        let winner = game
-            .diplomacy()
-            .last_processed_nation
-            .expect("decided ballot");
-        let name = game
-            .nations()
-            .display_name(winner.nation())
-            .unwrap_or_default();
+        let winner = diplomacy.last_processed_nation.expect("decided ballot");
+        let name = name_of(winner);
         let sound = if stage == CouncilStage::Victory {
             0x1f43
         } else {
@@ -139,10 +154,18 @@ fn bind_council(
         &mut commands,
         &mut assets,
         scene.main,
-        game,
         (!result).then_some(0),
+        &turn,
+        &map,
+        ProvinceId::all().filter(|&id| owners.get(provinces[id]).unwrap().0.is_some()),
+        &diplomacy,
+        &nations,
+        labels.iter_many(nations.in_slot_order()).matched(),
     );
-    bind_vote_counts(&mut commands, &mut assets, scene, game);
+    let congress = diplomacy.congress;
+    let names =
+        [congress.chairman, congress.counterpart].map(|id| id.map(name_of).unwrap_or_default());
+    bind_vote_counts(&mut commands, &mut assets, scene, &diplomacy, names, counts);
     if !result {
         commands.entity(end).insert((
             InteractionDisabled,
@@ -155,9 +178,10 @@ fn bind_council(
             commands.entity(entity).insert(Visibility::Hidden);
         }
         // TCouncilView holds turnEventCursors[26] for the life of the ballot.
-        commands
-            .entity(root)
-            .insert((CouncilTicker::new(game), RequestedCursor::TurnEvent(1026)));
+        commands.entity(root).insert((
+            CouncilTicker::new(&diplomacy),
+            RequestedCursor::TurnEvent(1026),
+        ));
     }
     // Score/Restart replace the End command after a result movie.
     commands.entity(root).insert(GameNavigation::Report {
@@ -170,10 +194,11 @@ fn bind_vote_counts(
     commands: &mut Commands,
     assets: &mut RetailUiAssets,
     scene: &generated::Diplo2016,
-    game: &GameState,
+    diplomacy: &DiplomacyState,
+    names: [&str; 2],
+    counts: [[i16; 4]; 2],
 ) {
-    let counts = game.council_vote_counts();
-    let congress = game.diplomacy().congress;
+    let congress = diplomacy.congress;
     let candidates = [
         (
             congress.chairman,
@@ -210,7 +235,7 @@ fn bind_vote_counts(
         candidates.into_iter().enumerate()
     {
         let candidate = candidate.expect("council requires two candidates");
-        bind_candidate(commands, assets, name, coat, game, candidate);
+        bind_candidate(commands, assets, name, coat, candidate, names[column]);
         commands.entity(score).insert((
             Text::new(total.to_string()),
             TextColor(label_color),
@@ -240,14 +265,10 @@ fn bind_candidate(
     assets: &mut RetailUiAssets,
     name: Entity,
     coat: Entity,
-    game: &GameState,
     candidate: MajorNationId,
+    text: &str,
 ) {
     let (font, _, height, _) = assets.text_style(RetailTextStylePreset::built(14, 0));
-    let text = game
-        .nations()
-        .display_name(candidate.nation())
-        .unwrap_or_default();
     commands.entity(name).insert((
         Text::new(text),
         font,
@@ -273,6 +294,7 @@ fn tick_ballot(time: Res<Time>, ticker: Single<&mut CouncilTicker>) -> Option<i1
 
 fn finish_ballot(
     ticker: Single<(Entity, &CouncilTicker, &generated::Diplo2016)>,
+    continuation: Res<TurnContinuation>,
     turn: TurnResponse,
     mut commands: Commands,
     mut audio: RetailAudioAssets,
@@ -284,7 +306,7 @@ fn finish_ballot(
     commands
         .entity(root)
         .remove::<(CouncilTicker, RequestedCursor)>();
-    match turn.game().council_stage().expect("council continuation") {
+    match council_stage(&continuation).expect("council continuation") {
         CouncilStage::Vote => reveal_stats(&mut commands, scene, &mut audio),
         CouncilStage::Decided => turn.answer(TurnAnswer::CloseCouncil),
         CouncilStage::VictoryDecision => {
@@ -315,7 +337,7 @@ fn reveal_stats(
 
 fn bind_victory_prompt(
     In(root): In<Entity>,
-    session: Res<GameSession>,
+    turn_state: Res<TurnState>,
     scenes: SceneParts<generated::Linger2020>,
     mut commands: Commands,
     mut assets: RetailUiAssets,
@@ -324,7 +346,7 @@ fn bind_victory_prompt(
     linger.set_minister(
         &mut commands,
         &mut assets,
-        session.game().turn().active_nation,
+        turn_state.active_nation,
         crate::ui::linger::Minister::Foreign,
     );
     let message = assets.ui_string(0x275d, 7);
@@ -349,7 +371,7 @@ mod tests {
     use super::*;
     use crate::ui::{self, test_support, window::ModalWindow};
     use bevy::ui_widgets::Activate;
-    use imperialism_core::TurnContinuation;
+    use imperialism_model::{GameSnapshot, TurnContinuation};
     use std::time::Duration;
 
     #[test]
@@ -357,15 +379,13 @@ mod tests {
     fn retail_council_reveals_votes_before_offering_the_player_victory() -> anyhow::Result<()> {
         use crate::ui::council_map::BallotFlag;
         use bevy::time::TimeUpdateStrategy;
-        use imperialism_core::ProvinceId;
 
         let mut parts = test_support::beginning_of_game_parts();
         let player = MajorNationId::from_nation(parts.turn.active_nation).unwrap();
         let opponent = MajorNationId::all().find(|&id| id != player).unwrap();
         let province = ProvinceId::all()
             .find(|&id| {
-                let region = &parts.map.provinces[id];
-                region.owner().is_some() && region.city_tile().is_some()
+                parts.provinces[id].owner.is_some() && parts.map.provinces[id].city_tile.is_some()
             })
             .unwrap();
         parts.diplomacy.congress.chairman = Some(player);
@@ -382,7 +402,7 @@ mod tests {
         app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
             64,
         )));
-        ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+        ui::insert_game_session_world(app.world_mut(), parts.with_loaded_stacks());
         register(&mut app);
         app.update();
         let flag = app
@@ -433,9 +453,9 @@ mod tests {
         app.world_mut().trigger(Activate { entity: cancel });
         app.update();
         assert!(app.world().get_entity(prompt).is_err());
-        let game = app.world().resource::<GameSession>().game();
-        assert_eq!(game.council_stage(), Some(CouncilStage::Vote));
-        assert_eq!(game.rng(), &rng);
+        let game = GameSnapshot::capture(app.world());
+        assert_eq!(council_stage(&game.continuation), Some(CouncilStage::Vote));
+        assert_eq!(&game.rng, &rng);
         assert!(app.world().get::<InteractionDisabled>(end).is_none());
         assert!(
             stats
@@ -454,6 +474,7 @@ mod tests {
             let mut parts = test_support::beginning_of_game_parts();
             parts.continuation = TurnContinuation::CouncilOfGovernors(stage);
             let mut app = App::new();
+            app.add_plugins(imperialism_simulation::SimulationPlugin);
             app.init_resource::<ButtonInput<KeyCode>>();
             app.add_plugins((
                 MinimalPlugins,
@@ -462,7 +483,7 @@ mod tests {
             ))
             .init_resource::<crate::ui::GamePreferences>()
             .insert_state(AppState::CouncilOfGovernors);
-            ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+            ui::insert_game_session_world(app.world_mut(), parts.with_loaded_stacks());
             let entity = app
                 .world_mut()
                 .spawn((Visibility::Inherited, InheritedVisibility::VISIBLE))
@@ -476,7 +497,7 @@ mod tests {
                 &destination
             );
             let scoring = stage == CouncilStage::Victory;
-            assert_eq!(app.world().contains_resource::<GameSession>(), scoring);
+            assert_eq!(app.world().contains_resource::<TurnState>(), scoring);
             assert_eq!(
                 app.world().contains_resource::<ui::StrategicView>(),
                 scoring

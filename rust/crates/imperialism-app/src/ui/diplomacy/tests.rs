@@ -6,8 +6,12 @@ use super::map::{
 use super::orders::{DiplomacyNotice, spawn_diplomacy_notice};
 use super::panel::DiplomacyPanelContent;
 use super::*;
+use crate::ui::test_support;
 use crate::ui::test_support::OPTIONS;
+use bevy::ecs::system::RunSystemOnce;
 use bevy::ui_widgets::ValueChange;
+use imperialism_model::GameSnapshot;
+use imperialism_simulation::StartGame;
 use indexmap::IndexMap;
 
 #[test]
@@ -70,10 +74,14 @@ fn treaty_radio_value_change_selects_that_pact() {
 fn idle_cursor_when_the_pointer_is_not_over_a_nation() {
     let mut parts = fixture_parts();
     parts.map[TileId::new(0)].owner_nation = None;
-    let game = GameState::from_parts(parts);
+    let game = parts.with_loaded_stacks();
     let mut app = App::new();
     app.init_resource::<ButtonInput<KeyCode>>();
-    app.world_mut().spawn(DiplomacyScreen::open(&game));
+    app.world_mut().spawn(DiplomacyScreen::open(
+        &game.turn,
+        &game.pending,
+        &game.continuation,
+    ));
     let map = app
         .world_mut()
         .spawn((
@@ -84,8 +92,8 @@ fn idle_cursor_when_the_pointer_is_not_over_a_nation() {
             },
         ))
         .id();
-    app.insert_resource(GameSession::new(game))
-        .add_systems(Update, sync_diplomacy_map_cursor);
+    game.install(app.world_mut());
+    app.add_systems(Update, sync_diplomacy_map_cursor);
     app.update();
     assert_eq!(
         *app.world().get::<RequestedCursor>(map).unwrap(),
@@ -155,11 +163,11 @@ fn diplomacy_choices_use_the_same_row_for_controls_cursors_and_icons() {
 
 use crate::ui::test_support::beginning_of_game_parts;
 
-fn fixture_parts() -> GameStateParts {
+fn fixture_parts() -> GameSnapshot {
     beginning_of_game_parts()
 }
 
-fn rebuild_nations(parts: &mut GameStateParts, mutate: impl Fn(MajorNationId, &mut MajorNation)) {
+fn rebuild_nations(parts: &mut GameSnapshot, mutate: impl Fn(MajorNationId, &mut MajorNation)) {
     let majors = MajorNationTable::from_fn(|id| {
         let mut major = parts.nations.major(id).clone();
         mutate(id, &mut major);
@@ -168,40 +176,29 @@ fn rebuild_nations(parts: &mut GameStateParts, mutate: impl Fn(MajorNationId, &m
     let minors = MinorNationId::all()
         .filter_map(|id| parts.nations.minor(id).cloned().map(|minor| (id, minor)))
         .collect::<IndexMap<_, _>>();
-    parts.nations = Nations::new(majors, minors);
+    parts.nations = NationRecords::new(majors, minors);
 }
 
 #[test]
 fn diplomacy_icons_share_the_saved_label_anchor_but_missions_stay_at_home() {
     use DiplomacyNationIconKind::*;
 
-    let mut parts = fixture_parts();
-    let home = TileId::new(53);
-    let saved = TileId::new(1400);
-    rebuild_nations(&mut parts, |id, major| {
-        major.common.home_tile = Some(home);
-        major.common.overlay_anchor_tile = (id.get() == 0).then_some(saved);
-    });
-    let anchor = |slot, kind| {
-        DiplomacyNationIcon {
-            nation: NationId::new(slot),
-            kind,
-        }
-        .anchor(&parts.nations)
-    };
+    let home = HomeTile(Some(TileId::new(53)));
+    let saved = OverlayAnchor(Some(TileId::new(1400)));
+    let unknown = OverlayAnchor(None);
     for kind in [Order, Boycott] {
-        assert_eq!(anchor(0, kind), Some(saved));
-        assert_eq!(anchor(1, kind), None);
+        assert_eq!(kind.anchor(&home, &saved), saved.0);
+        assert_eq!(kind.anchor(&home, &unknown), None);
     }
-    assert_eq!(anchor(0, Compatibility), Some(home));
-    assert_eq!(anchor(1, Compatibility), Some(home));
+    assert_eq!(Compatibility.anchor(&home, &saved), home.0);
+    assert_eq!(Compatibility.anchor(&home, &unknown), home.0);
 }
 
-fn alliance_offer_state() -> GameState {
+fn alliance_offer_state() -> GameSnapshot {
     alliance_offers(1)
 }
 
-fn alliance_offers(count: usize) -> GameState {
+fn alliance_offers(count: usize) -> GameSnapshot {
     let mut parts = fixture_parts();
     let player = MajorNationId::from_nation(parts.turn.active_nation)
         .expect("beginning-of-game fixture names a major nation");
@@ -214,19 +211,22 @@ fn alliance_offers(count: usize) -> GameState {
             return;
         }
         major.auto = Some(AutoGreatPowerState::default());
-        major.economy.diplomacy_policy_by_nation[player.nation()] = Some(DiplomacyPolicy::Alliance);
+        major.economy.foreign_policies.diplomacy_policy_by_nation[player.nation()] =
+            Some(DiplomacyPolicy::Alliance);
     });
-    let mut state = GameState::from_parts(parts);
-    let TurnStop::DiplomacyOffer = state
-        .answer(imperialism_core::TurnAnswer::EndOrders, OPTIONS)
-        .unwrap()
-    else {
+    let state = &mut parts.with_loaded_stacks().start();
+    let TurnStop::DiplomacyOffer = answer(
+        imperialism_simulation::TurnAnswer::EndOrders,
+        OPTIONS,
+        state,
+    )
+    .unwrap() else {
         panic!("alliance offer must stop for the diplomacy-offer dialog");
     };
-    state
+    GameSnapshot::capture(state)
 }
 
-fn war_join_state() -> GameState {
+fn war_join_state() -> GameSnapshot {
     let mut parts = fixture_parts();
     let player = MajorNationId::from_nation(parts.turn.active_nation)
         .expect("beginning-of-game fixture names a major nation");
@@ -237,7 +237,8 @@ fn war_join_state() -> GameState {
             return;
         }
         major.auto = Some(AutoGreatPowerState::default());
-        major.economy.diplomacy_policy_by_nation[minor] = Some(DiplomacyPolicy::DeclareWar);
+        major.economy.foreign_policies.diplomacy_policy_by_nation[minor] =
+            Some(DiplomacyPolicy::DeclareWar);
     });
     parts.diplomacy.mission_levels[player.nation()][minor] = DiplomaticMissionLevel::Embassy;
     parts.diplomacy.mission_levels[minor][player.nation()] = DiplomaticMissionLevel::Embassy;
@@ -250,26 +251,29 @@ fn war_join_state() -> GameState {
         parts.diplomacy.mission_levels[minor][other.nation()] = DiplomaticMissionLevel::None;
         parts.diplomacy.standings[minor][other.nation()] = 0x5a;
     }
-    let mut state = GameState::from_parts(parts);
-    state.set_country_status(minor, CountryStatus::Independent);
-    let TurnStop::DiplomacyWarJoin = state
-        .answer(imperialism_core::TurnAnswer::EndOrders, OPTIONS)
-        .unwrap()
-    else {
+    let state = &mut parts.with_loaded_stacks().start();
+    *state.nation_mut::<CountryStatus>(minor) = CountryStatus::Independent;
+    let TurnStop::DiplomacyWarJoin = answer(
+        imperialism_simulation::TurnAnswer::EndOrders,
+        OPTIONS,
+        state,
+    )
+    .unwrap() else {
         panic!("declare-war on the favorite's minor must stop for the war-join dialog");
     };
-    state
+    GameSnapshot::capture(state)
 }
 
-fn dialog_app(state: GameState) -> (App, Entity, Entity) {
-    let screen = DiplomacyScreen::open(&state);
+fn dialog_app(state: GameSnapshot) -> (App, Entity, Entity) {
+    let screen = DiplomacyScreen::open(&state.turn, &state.pending, &state.continuation);
     let mut app = App::new();
+    app.add_plugins(imperialism_simulation::SimulationPlugin);
     app.init_resource::<ButtonInput<KeyCode>>();
     app.add_plugins(MinimalPlugins)
         .add_plugins(bevy::state::app::StatesPlugin)
-        .insert_resource(GameSession::new(state))
         .init_resource::<crate::ui::GamePreferences>()
         .insert_state(AppState::Diplomacy);
+    state.install(app.world_mut());
     app.world_mut().spawn(screen);
     let world = app.world_mut();
     let [accept, reject] = std::array::from_fn(|_| world.spawn(InheritedVisibility::VISIBLE).id());
@@ -330,7 +334,7 @@ fn inspecting_another_nation_resets_the_overlay_but_preserves_the_letter() {
     assert_eq!(screen.mode, DiplomacyMode::Offers);
 }
 
-fn diplomacy_app(state: GameState) -> anyhow::Result<(App, Entity)> {
+fn diplomacy_app(state: GameSnapshot) -> anyhow::Result<(App, Entity)> {
     let mut app = crate::ui::test_support::retail_app(AppState::Diplomacy)?;
     crate::ui::insert_game_session_world(app.world_mut(), state);
     app.add_plugins(DiplomacyPlugin);
@@ -348,11 +352,13 @@ fn a_game_without_cached_anchors_still_labels_every_country() -> anyhow::Result<
     use crate::ui::diplomacy_map::DiplomacyNationLabel;
 
     let game = crate::ui::test_support::beginning_of_game();
-    assert!(NationId::all().all(|nation| game.nations().overlay_anchor_tile(nation).is_none()));
-    let mut labelled = game.clone();
-    labelled.remember_overlay_anchors();
-    let expected = NationId::all()
-        .filter(|&nation| labelled.nations().overlay_anchor_tile(nation).is_some())
+    let labelled = &mut game.clone().start();
+    let mut anchors = labelled.query::<&OverlayAnchor>();
+    assert!(anchors.iter(labelled).all(|anchor| anchor.0.is_none()));
+    labelled.run_system_once(remember_overlay_anchors).unwrap();
+    let expected = anchors
+        .iter(labelled)
+        .filter(|anchor| anchor.0.is_some())
         .count();
     assert_ne!(expected, 0);
 
@@ -406,20 +412,15 @@ fn only_the_first_foreground_choice_can_confirm_an_alliance() -> anyhow::Result<
     parts.diplomacy.mission_levels[player][target] = DiplomaticMissionLevel::Embassy;
     parts.diplomacy.relationships[target][enemy] = DiplomaticRelationship::War;
     parts.diplomacy.relationships[enemy][target] = DiplomaticRelationship::War;
-    let mut game = GameState::from_parts(parts);
+    let game = parts.with_loaded_stacks();
     let policy = DiplomacyPolicy::Alliance;
-    assert_eq!(
-        game.toggle_player_diplomacy_policy(source, target, policy, false),
-        Err(PlayerDiplomacyRefusal::NeedsEntanglementConfirmation)
-    );
     let (mut app, _) = diplomacy_app(game)?;
     let order = |app: &App| {
-        app.world()
-            .resource::<GameSession>()
-            .game()
-            .nations()
+        GameSnapshot::capture(app.world())
+            .nations
             .major(source)
             .economy
+            .foreign_policies
             .diplomacy_policy_by_nation[target]
     };
     let treaties = controls(&mut app).trtt;
@@ -475,7 +476,7 @@ fn switching_overlays_replaces_the_map_key_and_restores_owner_names() -> anyhow:
     ] {
         parts.market.rows[good].maximum_offer_by_nation[player] = count;
     }
-    let (mut app, _) = diplomacy_app(GameState::from_parts(parts))?;
+    let (mut app, _) = diplomacy_app(parts.with_loaded_stacks())?;
     let mut keys = app
         .world_mut()
         .query::<(&DiplomacyView, &DiplomacyPanelContent)>();
@@ -535,7 +536,7 @@ fn switching_overlays_replaces_the_map_key_and_restores_owner_names() -> anyhow:
 #[test]
 #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
 fn minister_notice_blocks_topic_changes_until_dismissed() -> anyhow::Result<()> {
-    let (mut app, _) = diplomacy_app(GameState::from_parts(fixture_parts()))?;
+    let (mut app, _) = diplomacy_app(fixture_parts().with_loaded_stacks())?;
     let treaties = controls(&mut app).trtt;
     let mut screens = app.world_mut().query::<&DiplomacyScreen>();
     let initial = screens.single(app.world())?.mode;
@@ -577,14 +578,17 @@ fn loaded_unilateral_order_keeps_an_empty_sheet_and_resumes_at_the_next_offer() 
         [DiplomacyPolicy::BuildEmbassy, DiplomacyPolicy::Alliance]
             .map(|policy| DiplomacyProposal { source, policy })
             .into();
-    let mut state = GameState::from_parts(parts);
+    let state = &mut parts.with_loaded_stacks().start();
     assert_eq!(
-        state
-            .answer(imperialism_core::TurnAnswer::EndOrders, OPTIONS)
-            .unwrap(),
+        answer(
+            imperialism_simulation::TurnAnswer::EndOrders,
+            OPTIONS,
+            state
+        )
+        .unwrap(),
         TurnStop::DiplomacyOffer
     );
-    let (mut app, _) = diplomacy_app(state)?;
+    let (mut app, _) = diplomacy_app(GameSnapshot::capture(state))?;
     let mut letters = app.world_mut().query::<(&DiplomacyLetter, &Text)>();
     let (letter, text) = letters.single(app.world())?;
     assert!(text.0.is_empty());
@@ -600,7 +604,7 @@ fn loaded_unilateral_order_keeps_an_empty_sheet_and_resumes_at_the_next_offer() 
 #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
 fn only_a_displayed_letter_can_be_answered() -> anyhow::Result<()> {
     let (mut app, _) = diplomacy_app(alliance_offers(2))?;
-    let mut expected = app.world().resource::<GameSession>().game().clone();
+    let expected = GameSnapshot::capture(app.world());
     let mut letters = app.world_mut().query::<(&DiplomacyLetter, &Text)>();
     let (letter, text) = letters.single(app.world())?;
     let first = text.0.clone();
@@ -611,13 +615,14 @@ fn only_a_displayed_letter_can_be_answered() -> anyhow::Result<()> {
             SoundId::new(5000)
         );
     }
+    let expected = &mut expected.start();
     assert_eq!(
-        expected
-            .answer(
-                imperialism_core::TurnAnswer::Diplomacy { accept: true },
-                OPTIONS
-            )
-            .unwrap(),
+        answer(
+            imperialism_simulation::TurnAnswer::Diplomacy { accept: true },
+            OPTIONS,
+            expected
+        )
+        .unwrap(),
         TurnStop::DiplomacyOffer
     );
     let info = controls(&mut app).inft;
@@ -625,36 +630,38 @@ fn only_a_displayed_letter_can_be_answered() -> anyhow::Result<()> {
         app.world_mut().trigger(Activate { entity });
     }
     app.update();
-    assert!(*app.world().resource::<GameSession>().game() == expected);
+    assert!(GameSnapshot::capture(app.world()) == GameSnapshot::capture(expected));
     let screen = app
         .world_mut()
         .query::<&DiplomacyScreen>()
         .single(app.world())?;
     assert_eq!(screen.mode, DiplomacyMode::Offers);
-    let DiplomacyPhaseResult::Offer(prompt) = expected.diplomacy_phase_result() else {
+    let DiplomacyPhaseResult::Offer(prompt) =
+        diplomacy_phase_result(expected.resource(), expected.resource())
+    else {
         panic!("expected second alliance offer");
     };
     assert_eq!(screen.framed_nation, prompt.source);
     let (letter, text) = letters.single(app.world())?;
     assert_eq!((letter.accept, letter.reject), (accept, reject));
     assert_ne!(text.0, first);
-    expected
-        .answer(
-            imperialism_core::TurnAnswer::Diplomacy { accept: false },
-            OPTIONS,
-        )
-        .unwrap();
+    answer(
+        imperialism_simulation::TurnAnswer::Diplomacy { accept: false },
+        OPTIONS,
+        expected,
+    )
+    .unwrap();
     activate(&mut app, reject);
-    assert!(*app.world().resource::<GameSession>().game() == expected);
+    assert!(GameSnapshot::capture(app.world()) == GameSnapshot::capture(expected));
     Ok(())
 }
 
 fn click_nation(world: &mut World, target: NationId) -> anyhow::Result<()> {
-    let game = world.resource::<GameSession>().game();
+    let game = GameSnapshot::capture(world);
     let tile = TileId::all()
-        .find(|&tile| game.map()[tile].owner_nation == Some(TileOwnerTag::from_nation(target)))
+        .find(|&tile| game.map[tile].owner_nation == Some(TileOwnerTag::from_nation(target)))
         .unwrap();
-    let (row, column) = game.map().geometry().row_column(tile);
+    let (row, column) = game.map.geometry().row_column(tile);
     let point =
         crate::ui::diplomacy_map::diplomacy_tile_pixel(row, column).as_vec2() + Vec2::splat(1.);
 
@@ -681,7 +688,7 @@ fn alliance_warning_blocks_map_orders_until_cancelled_or_confirmed() -> anyhow::
     parts.diplomacy.mission_levels[player.nation()][target] = DiplomaticMissionLevel::Embassy;
     parts.diplomacy.relationships[target][enemy] = DiplomaticRelationship::War;
     parts.diplomacy.relationships[enemy][target] = DiplomaticRelationship::War;
-    let (mut app, _) = diplomacy_app(GameState::from_parts(parts))?;
+    let (mut app, _) = diplomacy_app(parts.with_loaded_stacks())?;
     let treaties = controls(&mut app).trtt;
     activate(&mut app, treaties);
     let alliance = controls(&mut app).scr1;
@@ -691,12 +698,11 @@ fn alliance_warning_blocks_map_orders_until_cancelled_or_confirmed() -> anyhow::
         is_final: true,
     });
     let policy = |app: &App| {
-        app.world()
-            .resource::<GameSession>()
-            .game()
-            .nations()
+        GameSnapshot::capture(app.world())
+            .nations
             .major(player)
             .economy
+            .foreign_policies
             .diplomacy_policy_by_nation[target]
     };
     click_nation(app.world_mut(), target)?;
@@ -742,12 +748,12 @@ fn control_click_on_a_minor_sets_the_first_winning_subsidy() -> anyhow::Result<(
     for major in MajorNationId::all() {
         parts.diplomacy.standings[target][major.nation()] = if major == player { 80 } else { 110 };
     }
-    let mut state = GameState::from_parts(parts);
-    state.set_country_status(target, CountryStatus::Independent);
+    let state = &mut parts.with_loaded_stacks().start();
+    *state.nation_mut::<CountryStatus>(target) = CountryStatus::Independent;
     for major in MajorNationId::all() {
-        state.set_trade_policy(major, target, TradePolicyScore::NEUTRAL);
+        state.nation_mut::<TradePolicies>(major).0[target] = TradePolicyScore::NEUTRAL;
     }
-    let (mut app, _) = diplomacy_app(state)?;
+    let (mut app, _) = diplomacy_app(GameSnapshot::capture(state))?;
     let trade = controls(&mut app).trat;
     activate(&mut app, trade);
     let other_policy = controls(&mut app).trad.trab;
@@ -757,13 +763,12 @@ fn control_click_on_a_minor_sets_the_first_winning_subsidy() -> anyhow::Result<(
         .resource_mut::<ButtonInput<KeyCode>>()
         .press(KeyCode::ControlRight);
     let policy = |world: &World| {
-        world
-            .resource::<GameSession>()
-            .game()
-            .nations()
+        GameSnapshot::capture(world)
+            .nations
             .major(player)
             .common
-            .trade_policy_by_nation[target]
+            .trade_policy_by_nation
+            .0[target]
     };
     click_nation(world, target)?;
     world
@@ -792,21 +797,20 @@ fn a_country_click_issues_the_order_selected_by_the_presses_before_it() -> anyho
     let target = NationId::new(7);
     parts.diplomacy.mission_levels[player.nation()][target] =
         DiplomaticMissionLevel::TradeConsulate;
-    let mut state = GameState::from_parts(parts);
-    state.set_country_status(target, CountryStatus::Independent);
-    state.set_trade_policy(player, target, TradePolicyScore::NEUTRAL);
-    let (mut app, _) = diplomacy_app(state)?;
+    let state = &mut parts.with_loaded_stacks().start();
+    *state.nation_mut::<CountryStatus>(target) = CountryStatus::Independent;
+    state.nation_mut::<TradePolicies>(player).0[target] = TradePolicyScore::NEUTRAL;
+    let (mut app, _) = diplomacy_app(GameSnapshot::capture(state))?;
     let scene = controls(&mut app);
     activate(&mut app, scene.trat);
     let world = app.world_mut();
     let policy = |world: &World| {
-        world
-            .resource::<GameSession>()
-            .game()
-            .nations()
+        GameSnapshot::capture(world)
+            .nations
             .major(player)
             .common
-            .trade_policy_by_nation[target]
+            .trade_policy_by_nation
+            .0[target]
     };
     let screen = |world: &mut World| *world.query::<&DiplomacyScreen>().single(world).unwrap();
 
@@ -843,14 +847,13 @@ fn council_tab_reveals_previous_province_votes_only_while_open() -> anyhow::Resu
     let mut parts = fixture_parts();
     let province = ProvinceId::all()
         .find(|&id| {
-            let p = &parts.map.provinces[id];
-            p.owner().is_some() && p.city_tile().is_some()
+            parts.provinces[id].owner.is_some() && parts.map.provinces[id].city_tile.is_some()
         })
         .unwrap();
     parts.diplomacy.influence_sides = ProvinceTable::default();
     parts.diplomacy.influence_sides[province] = Some(MajorNationId::new(3));
     parts.diplomacy.council_vote_tiers[province] = Some(6);
-    let (mut app, _) = diplomacy_app(GameState::from_parts(parts))?;
+    let (mut app, _) = diplomacy_app(parts.with_loaded_stacks())?;
     let layer = app
         .world_mut()
         .query::<&DiplomacyView>()
@@ -876,7 +879,7 @@ fn treaty_radio_changes_keep_the_map_and_border_changes_refresh_picking() -> any
     let mut parts = fixture_parts();
     let tile = TileId::new(0);
     parts.map[tile].owner_nation = None;
-    let (mut app, _) = diplomacy_app(GameState::from_parts(parts))?;
+    let (mut app, _) = diplomacy_app(parts.with_loaded_stacks())?;
     let mut maps = app
         .world_mut()
         .query_filtered::<Entity, With<DiplomacyMapPicture>>();
@@ -892,7 +895,7 @@ fn treaty_radio_changes_keep_the_map_and_border_changes_refresh_picking() -> any
     // An unrelated simulation change should leave the country textures
     // untouched, just as selecting another treaty leaves the fills alone.
     let textured = map_tick(&app);
-    app.world_mut().resource_mut::<GameSession>().set_changed();
+    test_support::touch_game(app.world_mut());
     app.update();
     assert_eq!(map_tick(&app), textured);
     let treaties = controls(&mut app).trtt;
@@ -925,7 +928,7 @@ fn treaty_radio_changes_keep_the_map_and_border_changes_refresh_picking() -> any
     let tick = current.last_changed();
     assert_eq!(map_tick(&app), before);
     app.world_mut().trigger(click);
-    app.world_mut().resource_mut::<GameSession>().set_changed();
+    test_support::touch_game(app.world_mut());
     app.update();
     assert_eq!(
         app.world()
@@ -941,15 +944,13 @@ fn treaty_radio_changes_keep_the_map_and_border_changes_refresh_picking() -> any
     changed.map[tile].owner_nation = Some(TileOwnerTag::from_nation(owner));
     let top_left = Vec2::splat(-0.5);
     assert_eq!(
-        nation_at_normalized(app.world().resource::<GameSession>().game(), top_left),
+        nation_at_normalized(top_left, app.world().resource(), app.world().resource()),
         None
     );
-    app.world_mut()
-        .resource_mut::<GameSession>()
-        .edit(|game| *game = GameState::from_parts(changed));
+    changed.with_loaded_stacks().install(app.world_mut());
     // Input can arrive while the rendered image still shows the previous borders.
     assert_eq!(
-        nation_at_normalized(app.world().resource::<GameSession>().game(), top_left),
+        nation_at_normalized(top_left, app.world().resource(), app.world().resource()),
         Some(owner)
     );
     assert_eq!(map_tick(&app), before);
@@ -977,12 +978,12 @@ fn inspecting_an_eliminated_power_hides_its_orders_and_missions() -> anyhow::Res
         .find(|&id| id != player)
         .unwrap()
         .nation();
-    parts.nations = Nations::new(
+    parts.nations = NationRecords::new(
         indexmap::indexmap! { player => parts.nations.major(player).clone() },
         IndexMap::new(),
     );
     parts.diplomacy.mission_levels[eliminated][player.nation()] = DiplomaticMissionLevel::Embassy;
-    let (mut app, _) = diplomacy_app(GameState::from_parts(parts))?;
+    let (mut app, _) = diplomacy_app(parts.with_loaded_stacks())?;
     let root = app
         .world_mut()
         .query_filtered::<Entity, With<DiplomacyScreen>>()
@@ -1017,8 +1018,10 @@ fn browse_information_and_council_then_return_to_the_same_offer() -> anyhow::Res
         .query_filtered::<Entity, With<DiplomacyScreen>>()
         .single(app.world())?;
     let screen = |app: &App| *app.world().get::<DiplomacyScreen>(root).unwrap();
-    let mut expected = app.world().resource::<GameSession>().game().clone();
-    let DiplomacyPhaseResult::Offer(prompt) = expected.diplomacy_phase_result() else {
+    let expected = GameSnapshot::capture(app.world());
+    let DiplomacyPhaseResult::Offer(prompt) =
+        diplomacy_phase_result(&expected.pending, &expected.continuation)
+    else {
         panic!("expected alliance letter")
     };
     assert_eq!(screen(&app).framed_nation, prompt.source);
@@ -1058,15 +1061,16 @@ fn browse_information_and_council_then_return_to_the_same_offer() -> anyhow::Res
     activate(&mut app, letter);
     assert_eq!(screen(&app).topic(), DiplomacyTopic::Offers);
     assert_eq!(screen(&app).framed_nation, prompt.nation.nation());
-    assert!(*app.world().resource::<GameSession>().game() == expected);
-    expected
-        .answer(
-            imperialism_core::TurnAnswer::Diplomacy { accept: true },
-            OPTIONS,
-        )
-        .unwrap();
+    assert!(GameSnapshot::capture(app.world()) == expected);
+    let expected = &mut expected.start();
+    answer(
+        imperialism_simulation::TurnAnswer::Diplomacy { accept: true },
+        OPTIONS,
+        expected,
+    )
+    .unwrap();
     press_key(&mut app, window, KeyCode::NumpadEnter);
-    assert!(*app.world().resource::<GameSession>().game() == expected);
+    assert!(GameSnapshot::capture(app.world()) == GameSnapshot::capture(expected));
     Ok(())
 }
 
@@ -1074,33 +1078,35 @@ fn browse_information_and_council_then_return_to_the_same_offer() -> anyhow::Res
 #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
 fn escape_rejects_an_incoming_war_join() -> anyhow::Result<()> {
     let (mut app, window) = diplomacy_app(war_join_state())?;
-    let mut expected = app.world().resource::<GameSession>().game().clone();
-    expected
-        .answer(
-            imperialism_core::TurnAnswer::Diplomacy { accept: false },
-            OPTIONS,
-        )
-        .unwrap();
+    let expected = &mut GameSnapshot::capture(app.world()).start();
+    answer(
+        imperialism_simulation::TurnAnswer::Diplomacy { accept: false },
+        OPTIONS,
+        expected,
+    )
+    .unwrap();
     press_key(&mut app, window, KeyCode::Escape);
-    assert!(*app.world().resource::<GameSession>().game() == expected);
+    assert!(GameSnapshot::capture(app.world()) == GameSnapshot::capture(expected));
     Ok(())
 }
 
 #[test]
 fn accepting_a_diplomacy_offer_calls_the_core_offer_answer() {
     let state = alliance_offer_state();
-    let DiplomacyPhaseResult::Offer(prompt) = state.diplomacy_phase_result() else {
+    let DiplomacyPhaseResult::Offer(prompt) =
+        diplomacy_phase_result(&state.pending, &state.continuation)
+    else {
         panic!("alliance fixture poses an offer")
     };
     let (mut app, accept, _) = dialog_app(state);
     activate(&mut app, accept);
-    let game = app.world().resource::<GameSession>().game();
+    let game = GameSnapshot::capture(app.world());
     assert_eq!(
-        game.diplomacy_phase_result(),
+        diplomacy_phase_result(&game.pending, &game.continuation),
         DiplomacyPhaseResult::Resolved
     );
     assert_eq!(
-        game.diplomacy().relationships[prompt.nation.nation()][prompt.source],
+        game.diplomacy.relationships[prompt.nation.nation()][prompt.source],
         DiplomaticRelationship::Alliance
     );
 }
@@ -1109,14 +1115,14 @@ fn accepting_a_diplomacy_offer_calls_the_core_offer_answer() {
 fn rejecting_a_war_join_calls_the_core_war_join_answer() {
     let state = war_join_state();
     assert!(matches!(
-        state.diplomacy_phase_result(),
+        diplomacy_phase_result(&state.pending, &state.continuation),
         DiplomacyPhaseResult::WarJoin(_)
     ));
     let (mut app, _, reject) = dialog_app(state);
     activate(&mut app, reject);
-    let game = app.world().resource::<GameSession>().game();
+    let game = GameSnapshot::capture(app.world());
     assert_eq!(
-        game.diplomacy_phase_result(),
+        diplomacy_phase_result(&game.pending, &game.continuation),
         DiplomacyPhaseResult::Resolved
     );
 }

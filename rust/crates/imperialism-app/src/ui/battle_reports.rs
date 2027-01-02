@@ -7,15 +7,16 @@ use super::retail::raster::IndexedRasterExt;
 use super::retail::resources::{SHIP_ROSTER_ATLAS, ShipTypeRetailResources};
 use super::retail::{RetailTextAssets, SceneParts, absolute_node};
 use super::satellite_preview::nation_owner_palette;
-use super::session::{GameActions, GameSession, TurnResponse};
+use super::session::TurnResponse;
 use super::widgets::{bind_paged_rows, set_control_visible};
 use super::window::{bind_dialog_choice, bind_modal_keys, open_dialog};
 use crate::{AppState, RetailAssetsResource};
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
-use imperialism_core::*;
 use imperialism_formats::{PictureId, RetailTextStylePreset};
+use imperialism_model::*;
+use imperialism_simulation::*;
 
 mod caption;
 mod detail;
@@ -33,15 +34,13 @@ struct BattleReportView {
 }
 
 impl BattleReportView {
-    fn has_details(&self, game: &GameState) -> bool {
-        game.battle_reports()
-            .get(self.selected)
-            .is_some_and(|report| {
-                report
-                    .sides
-                    .values()
-                    .any(|side| side.nation == game.turn().active_nation)
-            })
+    fn has_details(&self, turn: &TurnState, battle_reports: &BattleReports) -> bool {
+        battle_reports.get(self.selected).is_some_and(|report| {
+            report
+                .sides
+                .values()
+                .any(|side| side.nation == turn.active_nation)
+        })
     }
 }
 
@@ -52,6 +51,7 @@ impl Plugin for BattleReportPlugin {
         app.add_systems(
             OnEnter(AppState::BattleReport),
             (
+                remember_overlay_anchors,
                 prepare_battle_report,
                 spawn_battle_report,
                 bind_battle_report,
@@ -65,7 +65,7 @@ impl Plugin for BattleReportPlugin {
                 super::diplomacy_map::layout_diplomacy_nation_label_entities,
                 blink_selected_battle_report_marker,
             )
-                .run_if(in_state(AppState::BattleReport).and_then(resource_exists::<GameSession>)),
+                .run_if(in_state(AppState::BattleReport).and_then(resource_exists::<TurnState>)),
         );
     }
 }
@@ -78,28 +78,46 @@ fn spawn_battle_report(mut commands: Commands) {
 }
 
 fn prepare_battle_report(
-    mut session: ResMut<GameSession>,
+    ocean: Res<Ocean>,
+    names: Query<(&NationId, &CountryName)>,
+    mut battle_reports: ResMut<BattleReports>,
     assets: super::retail::RetailTextAssets,
 ) {
-    session.act(|player| player.remember_overlay_anchors());
     // Every surviving player with reports visits this screen before the
     // newspaper autosave. Reopening the book preserves the original captions.
-    session.act(|player| {
-        player.capture_battle_report_captions(|game, report, side| {
-            generate_battle_report_caption(&assets, game, report, side)
-        })
-    });
+    let mut countries = NationTable::default();
+    for (&id, name) in &names {
+        countries[id] = name.0.as_str();
+    }
+    capture_battle_report_captions(
+        |report, side| generate_battle_report_caption(&assets, report, side, &ocean, &countries),
+        &mut battle_reports,
+    );
 }
 
 fn bind_battle_report(
     mut commands: Commands,
     scene: Single<(Entity, &generated::Diplo1351), Added<generated::Diplo1351>>,
     mut assets: super::RetailUiAssets,
-    session: Res<GameSession>,
+    turn: Res<TurnState>,
+    map: Res<MapMgr>,
+    ocean: Res<Ocean>,
+    nations: Res<NationEntities>,
+    labels: Query<super::diplomacy_map::CountryLabel>,
+    battle_reports: Res<BattleReports>,
 ) {
     let (root, scene) = *scene;
     let main = scene.main;
-    spawn_battle_report_map(&mut commands, &mut assets, main, session.game());
+    spawn_battle_report_map(
+        &mut commands,
+        &mut assets,
+        main,
+        &turn,
+        &map,
+        &ocean,
+        labels.iter_many(nations.in_slot_order()).matched(),
+        &battle_reports,
+    );
     let okay = scene.okay;
     let query = scene.quer;
     commands.entity(query).remove::<InteractionDisabled>();
@@ -112,7 +130,7 @@ fn bind_battle_report(
     );
     bind_modal_keys(&mut commands, root, Some(okay), None);
     bind_screen_action(&mut commands, scene.info, on_battle_report_detail);
-    let last = session.game().battle_reports().len().saturating_sub(1);
+    let last = battle_reports.len().saturating_sub(1);
     for (entity, is_previous) in [(scene.prev, true), (scene.next, false)] {
         bind_screen_action(
             &mut commands,
@@ -143,14 +161,21 @@ fn captured_caption(side: &BattleReportSide) -> &BattleReportCaption {
 /// Projects the selected report's text, flags, and step/info visibility.
 fn render_battle_report(
     mut commands: Commands,
-    session: Res<GameSession>,
+    turn: Res<TurnState>,
+    provinces: Res<ProvinceEntities>,
+    titles: Query<(&ProvinceName, &ProvinceOwner)>,
+    map: Res<MapMgr>,
+    ocean: Res<Ocean>,
+    nations: Res<NationEntities>,
+    countries: Query<(&CountryName, &HomeTile)>,
+    battle_reports: Res<BattleReports>,
     screen: Single<(&generated::Diplo1351, &BattleReportView), Changed<BattleReportView>>,
     mut assets: super::RetailUiAssets,
     mut texts: Query<&mut Text>,
     mut flags: Query<&mut ImageNode>,
 ) {
     let (scene, view) = *screen;
-    let reports = session.game().battle_reports();
+    let reports = &*battle_reports;
     let Some(report) = reports.get(view.selected) else {
         for entity in [
             scene.resu, scene.loca, scene.fadm, scene.eadm, scene.fshp, scene.eshp,
@@ -168,12 +193,37 @@ fn render_battle_report(
     let mut set_text = |entity, value| {
         texts.get_mut(entity).expect("bound battle-report text").0 = value;
     };
-    let (group, index) = battle_report_result_string_index(session.game(), report);
+    let (group, index) = battle_report_result_string_index(report, turn.active_nation, |nation| {
+        let (_, home) = nations
+            .nation(nation)
+            .and_then(|entity| countries.get(entity).ok())?;
+        map[home.0?].province
+    });
     set_text(scene.resu, assets.get_string(group, index));
-    set_text(
-        scene.loca,
-        battle_report_location_text(&assets, session.game(), report.kind),
-    );
+    let location = match report.kind {
+        BattleReportKind::SeaBattle(zone) | BattleReportKind::MerchantInterception(zone) => {
+            battle_report_zone_name(zone, &ocean).to_owned()
+        }
+        BattleReportKind::Land(id, _) => {
+            let (province, owner) = titles
+                .get(provinces[id])
+                .expect("a province has all its components");
+            // TBattleReportView uses the current province owner. The retail
+            // template has annotated fields such as "[1: provinceName]".
+            let owner = owner
+                .0
+                .and_then(|nation| {
+                    nations
+                        .nation(nation)
+                        .and_then(|entity| countries.get(entity).ok())
+                        .map(|(name, _)| name.0.as_str())
+                })
+                .map(|name| assets.assets().language().plain_country_name(name))
+                .unwrap_or_default();
+            assets.fill_brackets(&assets.get_string(0x273d, 7), &[&province.0, owner]) + " "
+        }
+    };
+    set_text(scene.loca, location);
     for (name, overlay, flag, slot) in [
         (scene.fadm, scene.fshp, scene.fflg, participant),
         (scene.eadm, scene.eshp, scene.eflg, other),
@@ -189,7 +239,7 @@ fn render_battle_report(
     for (entity, visible) in [
         (scene.prev, view.selected != 0),
         (scene.next, view.selected + 1 < count),
-        (scene.info, view.has_details(session.game())),
+        (scene.info, view.has_details(&turn, &battle_reports)),
     ] {
         set_control_visible(&mut commands, entity, visible);
     }
@@ -199,43 +249,22 @@ fn battle_report_flag_picture(nation: NationId) -> PictureId {
     PictureId::new(0x1130 + i16::from(nation.get()))
 }
 
-fn battle_report_zone_name(state: &GameState, zone: OceanZoneId) -> &str {
-    state
-        .ocean()
+fn battle_report_zone_name(zone: OceanZoneId, ocean: &Ocean) -> &str {
+    ocean
         .zones
         .get(usize::from(zone.get()))
         .map(|zone| zone.zone().display_name.as_str())
         .unwrap_or_default()
 }
 
-fn battle_report_location_text(
-    assets: &RetailAssetsResource,
-    state: &GameState,
-    kind: BattleReportKind,
-) -> String {
-    match kind {
-        BattleReportKind::SeaBattle(zone) | BattleReportKind::MerchantInterception(zone) => {
-            battle_report_zone_name(state, zone).to_owned()
-        }
-        BattleReportKind::Land(id, _) => {
-            let province = &state.map().provinces[id];
-            // TBattleReportView uses the current province owner. The retail
-            // template has annotated fields such as "[1: provinceName]".
-            let owner = province
-                .owner()
-                .and_then(|nation| state.nations().display_name(nation))
-                .map(|name| assets.assets().language().plain_country_name(name))
-                .unwrap_or_default();
-            assets.fill_brackets(&assets.get_string(0x273d, 7), &[&province.name, owner]) + " "
-        }
-    }
-}
-
 /// `RefreshMapContextSelectionPanelAndInfoLabels`: the `resu` string group and
 /// (0-based, pre-`GetString` increment) index recovered from the report kind,
 /// the winner/active-nation relation, and land-battle site ownership.
-fn battle_report_result_string_index(state: &GameState, report: &BattleReport) -> (u16, u16) {
-    let active = state.turn().active_nation;
+fn battle_report_result_string_index(
+    report: &BattleReport,
+    active: NationId,
+    capital: impl Fn(NationId) -> Option<ProvinceId>,
+) -> (u16, u16) {
     let winner = report.participant.unwrap_or(report.displayed_side);
     let other = report.sides[other_side(winner)].nation;
     let relation = if report.sides[winner].nation == active {
@@ -253,11 +282,11 @@ fn battle_report_result_string_index(state: &GameState, report: &BattleReport) -
             (0x273d, (relation + 42) as u16)
         }
         BattleReportKind::Land(province, LandBattleOutcome::Fought) => {
-            let at_home = state.capitol_province(active) == Some(province);
+            let at_home = capital(active) == Some(province);
             let index = match (relation, report.displayed_side == winner) {
                 _ if at_home && report.sides[report.displayed_side].nation == active => 47,
                 (-1, _) if at_home => 48,
-                (1, true) if state.capitol_province(other) == Some(province) => 47,
+                (1, true) if capital(other) == Some(province) => 47,
                 (1, true) => 3,
                 (1, false) => 6,
                 (-1, true) => 4,

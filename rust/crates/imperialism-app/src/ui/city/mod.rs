@@ -1,19 +1,16 @@
-use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_management_nav};
-use super::generated;
 use super::hover_help::HoverHelpText;
 use super::retail::resources::{
     CityFacilityRetailResources, CivilianUnitKindRetailResources, MilitaryUnitKindRetailResources,
     ResourceKindRetailResources, ShipTypeRetailResources,
 };
 use super::retail::{RetailUiAssets, SceneParts};
-use super::session::game_or_view_changed;
 use super::widgets::placard_text_layout;
 use super::window::{
     CaptionedWindow, CaptionedWindowParts, bind_captioned_close, bind_modal_keys, open_dialog,
     set_window_position, window_position,
 };
-use super::{CityWindows, GameSession, set_child_visible};
+use super::{CityWindows, format_currency, generated, set_child_visible};
 use crate::{AppState, RetailAssetsResource};
 use bevy::ecs::system::SystemParam;
 use bevy::log::warn;
@@ -23,8 +20,9 @@ use bevy::prelude::*;
 use bevy::ui::{Checked, InteractionDisabled, RelativeCursorPosition};
 #[cfg(test)]
 use bevy::ui_widgets::{Activate, ValueChange};
-use imperialism_core::*;
 use imperialism_formats::*;
+use imperialism_model::*;
+use imperialism_simulation::*;
 use std::time::Duration;
 
 mod building_layout_generated;
@@ -111,30 +109,160 @@ impl Plugin for CityPlugin {
         .add_systems(
             Update,
             (
-                (render_city_summary, render_city_summary_help)
-                    .chain()
-                    .run_if(game_or_view_changed::<Added<CitySummaryUi>>),
+                // A counter that appears or disappears changes its caption.
+                (
+                    render_city_summary.run_if(city_summary_changed()),
+                    render_city_summary_help.run_if(city_summary_changed().or_eager(
+                        any_match_filter::<Or<(Changed<TransportNeeds>, Changed<CityPhase>)>>,
+                    )),
+                )
+                    .chain(),
                 render_city_hover.run_if(
-                    game_or_view_changed::<(
-                        With<CityCanvas>,
-                        Or<(Changed<RelativeCursorPosition>, Changed<DirectlyHovered>)>,
-                    )>,
+                    resource_exists_and_changed::<TurnState>
+                        .or_eager(resource_exists_and_changed::<TechnologyState>)
+                        .or_eager(
+                            any_match_filter::<
+                                Or<(
+                                    Changed<Holdings>,
+                                    Changed<PendingActions>,
+                                    Changed<CityOrders>,
+                                    Changed<Production>,
+                                    (
+                                        With<CityCanvas>,
+                                        Or<(
+                                            Changed<RelativeCursorPosition>,
+                                            Changed<DirectlyHovered>,
+                                        )>,
+                                    ),
+                                )>,
+                            >,
+                        ),
                 ),
                 (
-                    render_city_buildings.run_if(game_or_view_changed::<Added<CityCanvas>>),
+                    render_city_buildings.run_if(
+                        resource_exists_and_changed::<TurnState>
+                            .or_eager(resource_exists_and_changed::<TechnologyState>)
+                            .or_eager(
+                                any_match_filter::<
+                                    Or<(
+                                        Changed<Holdings>,
+                                        Changed<PendingActions>,
+                                        Changed<CityOrders>,
+                                        Changed<Production>,
+                                        Added<CityCanvas>,
+                                    )>,
+                                >,
+                            ),
+                    ),
                     animate_city_building_actions,
                 )
                     .chain(),
-                render_industry.run_if(game_or_view_changed::<Added<IndustryControls>>),
-                render_training.run_if(game_or_view_changed::<Added<generated::Citydlog9209>>),
-                render_armory.run_if(game_or_view_changed::<Changed<ArmoryUi>>),
-                render_university.run_if(game_or_view_changed::<Changed<UniversityUi>>),
-                render_shipyard.run_if(game_or_view_changed::<Changed<ShipyardUi>>),
-                render_warehouse.run_if(game_or_view_changed::<Added<generated::Citydlog9213>>),
-                render_food.run_if(game_or_view_changed::<Added<generated::Citydlog9212>>),
-                render_order_bars.run_if(game_or_view_changed::<Added<OrderBar>>),
-                render_transport.run_if(game_or_view_changed::<Added<generated::Citydlog9214>>),
-                render_population.run_if(game_or_view_changed::<Added<generated::Citydlog9215>>),
+                render_industry.run_if(resource_exists_and_changed::<TurnState>.or_eager(
+                    any_match_filter::<
+                        Or<(
+                            Changed<CityOrders>,
+                            Changed<Production>,
+                            Changed<Stockpile>,
+                            Changed<Workforce>,
+                            Added<IndustryControls>,
+                        )>,
+                    >,
+                )),
+                render_training.run_if(resource_exists_and_changed::<TurnState>.or_eager(
+                    any_match_filter::<
+                        Or<(
+                            Changed<Treasury>,
+                            Changed<Credit>,
+                            Changed<Stockpile>,
+                            Changed<Workforce>,
+                            Added<generated::Citydlog9209>,
+                        )>,
+                    >,
+                )),
+                render_armory.run_if(resource_exists_and_changed::<TurnState>.or_eager(
+                    any_match_filter::<
+                        Or<(
+                            Changed<Treasury>,
+                            Changed<CityOrders>,
+                            Changed<Stockpile>,
+                            Changed<Workforce>,
+                            Changed<ArmoryUi>,
+                        )>,
+                    >,
+                )),
+                render_university.run_if(
+                    resource_exists_and_changed::<TurnState>
+                        .or_eager(resource_exists_and_changed::<TechnologyState>)
+                        .or_eager(
+                            any_match_filter::<
+                                Or<(
+                                    Changed<Treasury>,
+                                    Changed<CityOrders>,
+                                    Changed<Stockpile>,
+                                    Changed<Workforce>,
+                                    Changed<UniversityUi>,
+                                )>,
+                            >,
+                        ),
+                ),
+                render_shipyard.run_if(resource_exists_and_changed::<TurnState>.or_eager(
+                    any_match_filter::<
+                        Or<(Changed<CityOrders>, Changed<Stockpile>, Changed<ShipyardUi>)>,
+                    >,
+                )),
+                render_warehouse.run_if(resource_exists_and_changed::<TurnState>.or_eager(
+                    any_match_filter::<
+                        Or<(
+                            Changed<Production>,
+                            Changed<Stockpile>,
+                            Changed<Workforce>,
+                            Added<generated::Citydlog9213>,
+                        )>,
+                    >,
+                )),
+                render_food.run_if(resource_exists_and_changed::<TurnState>.or_eager(
+                    any_match_filter::<
+                        Or<(
+                            Changed<Stockpile>,
+                            Changed<Workforce>,
+                            Added<generated::Citydlog9212>,
+                        )>,
+                    >,
+                )),
+                render_order_bars.run_if(resource_exists_and_changed::<TurnState>.or_eager(
+                    any_match_filter::<
+                        Or<(
+                            Changed<Treasury>,
+                            Changed<DiplomacyEligible>,
+                            Changed<Credit>,
+                            Changed<CityOrders>,
+                            Changed<Production>,
+                            Changed<Stockpile>,
+                            Changed<Workforce>,
+                            Added<OrderBar>,
+                        )>,
+                    >,
+                )),
+                render_transport.run_if(resource_exists_and_changed::<TurnState>.or_eager(
+                    any_match_filter::<
+                        Or<(
+                            Changed<Stockpile>,
+                            Changed<Workforce>,
+                            Added<generated::Citydlog9214>,
+                        )>,
+                    >,
+                )),
+                render_population.run_if(resource_exists_and_changed::<TurnState>.or_eager(
+                    any_match_filter::<
+                        Or<(
+                            Changed<Holdings>,
+                            Changed<PendingActions>,
+                            Changed<Production>,
+                            Changed<Stockpile>,
+                            Added<generated::Citydlog9215>,
+                        )>,
+                    >,
+                )),
             )
                 .run_if(in_state(AppState::City)),
         );
@@ -150,7 +278,9 @@ fn generated_city_dialogs_bind_and_leave_text_unchanged_on_idle_frames() -> anyh
 
     let mut app = test_support::retail_app(AppState::City)?;
     insert_game_session_world(app.world_mut(), test_support::beginning_of_game());
-    let nation = app.world().resource::<GameSession>().active_major_nation();
+    let nation = GameSnapshot::capture(app.world())
+        .turn
+        .active_major_nation();
     for (_, position) in &mut app.world_mut().resource_mut::<CityWindows>().0[nation] {
         *position = Some(CityWindowPosition { left: 0, top: 0 });
     }
@@ -224,13 +354,8 @@ fn generated_city_dialogs_bind_and_leave_text_unchanged_on_idle_frames() -> anyh
     );
 
     let order = CityOrderId::Item(ManufacturedItem::Lumber);
-    let amount = |app: &App| {
-        app.world()
-            .resource::<GameSession>()
-            .game()
-            .city_order_quantity(nation, order)
-    };
-    let initial = amount(&app);
+    let amount = |app: &mut App| test_support::city_order_quantity(nation, order, app.world_mut());
+    let initial = amount(&mut app);
     app.world_mut().entity_mut(mill).insert(Visibility::Hidden);
     app.update();
     assert!(
@@ -240,31 +365,32 @@ fn generated_city_dialogs_bind_and_leave_text_unchanged_on_idle_frames() -> anyh
             .get()
     );
     app.world_mut().trigger(Step { entity: increase });
-    assert_eq!(amount(&app), initial);
+    assert_eq!(amount(&mut app), initial);
     app.world_mut()
         .entity_mut(mill)
         .insert(Visibility::Inherited);
     app.update();
     app.world_mut().trigger(Step { entity: increase });
     app.update();
-    let value = amount(&app);
+    let value = amount(&mut app);
     assert_eq!(value, initial + 1);
     assert_eq!(
         app.world().get::<Text>(quantity).unwrap().0,
         value.to_string()
     );
 
-    let game = app.world().resource::<GameSession>().game();
+    let game = GameSnapshot::capture(app.world());
     let capacity =
-        game.nations().major(nation).city.production_orders[CityFacilitySlot::LumberMill];
+        game.nations.major(nation).city.production.production_orders[CityFacilitySlot::LumberMill];
     let span = |value| px((150 * i32::from(value) / i32::from(capacity)).clamp(0, 150));
     assert_eq!(
         app.world().get::<Node>(parts.fill).unwrap().width,
         span(value)
     );
+    let limit = test_support::city_order_limit(nation, order, app.world_mut()).maximum;
     assert_eq!(
         app.world().get::<Node>(parts.limit).unwrap().left,
-        span(game.city_order_limit(nation, order).maximum)
+        span(limit)
     );
     assert!(text_ticks(app.world()).keys().eq(ticks.keys()));
     assert_eq!(images(app.world()), artwork);

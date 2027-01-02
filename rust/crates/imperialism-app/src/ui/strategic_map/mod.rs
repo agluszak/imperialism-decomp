@@ -1,12 +1,12 @@
 use super::retail::absolute_node;
 use super::retail::raster::{IndexedRasterExt, ShownPicture, draw_map_image, indexed_picture};
-use super::session::GameSession;
 use crate::RetailAssetsResource;
 use bevy::ecs::{schedule::ScheduleConfigs, system::ScheduleSystem};
 use bevy::prelude::*;
 use bevy::ui::RelativeCursorPosition;
-use imperialism_core::*;
 use imperialism_formats::*;
+use imperialism_model::*;
+use imperialism_simulation::*;
 
 mod army_toolbar;
 mod borders;
@@ -31,6 +31,8 @@ mod units;
 use borders::compose_strategic_borders;
 pub(super) use map_click::completion_sound;
 use map_click::on_strategic_map_click;
+#[cfg(test)]
+pub(super) use map_interaction::show_next_cycle;
 pub(crate) use map_interaction::{MapEdges, StrategicView};
 pub(super) use map_interaction::{MapInteraction, MapSelection};
 use map_keys::register as register_map_keys;
@@ -39,7 +41,8 @@ use map_projection::DetailedMapProjection;
 use minimap::{MiniMap, bind_minimap, sync_minimap};
 use ocean_view::bind_ocean_view;
 use overlays::{
-    IMPROVEMENT_PICTURE_IDS, compose_strategic_improvements, compose_strategic_railways,
+    IMPROVEMENT_PICTURE_IDS, Improvements, compose_strategic_improvements,
+    compose_strategic_railways, terrain_improvements,
 };
 pub(crate) use shell::StrategicMapPlugin;
 use terrain::uses_bounded_seam_frame;
@@ -71,14 +74,19 @@ struct TileHighlight {
 }
 
 impl TileHighlight {
-    fn for_action(game: &GameState, tile: TileId, action: CivilianTileAction) -> Option<Self> {
+    fn for_action(
+        tile: TileId,
+        action: CivilianTileAction,
+        turn: &TurnState,
+        map: &MapMgr,
+    ) -> Option<Self> {
         match action {
             CivilianTileAction::None
             | CivilianTileAction::Blocked
             | CivilianTileAction::SelectUnit(_) => None,
-            CivilianTileAction::EngineerSameTile if game.map()[tile].region.is_none() => Some(
-                Self::with_neighbors(game, tile, game.turn().active_nation, true),
-            ),
+            CivilianTileAction::EngineerSameTile if map[tile].region.is_none() => {
+                Some(Self::with_neighbors(tile, turn.active_nation, true, map))
+            }
             _ => Some(Self {
                 tile,
                 neighbors: [None; 6],
@@ -87,13 +95,13 @@ impl TileHighlight {
     }
 
     fn with_neighbors(
-        game: &GameState,
         tile: TileId,
         nation: NationId,
         exclude_regions: bool,
+        map_state: &MapMgr,
     ) -> Self {
         let owner = TileOwnerTag::from_nation(nation);
-        let map = game.map();
+        let map = map_state;
         let neighbors = map.geometry().neighbors(tile).map(|neighbor| {
             neighbor.filter(|&neighbor| {
                 let t = map[neighbor];
@@ -120,8 +128,8 @@ impl TileHighlight {
 pub(super) struct MapHover(Option<TileHighlight>);
 
 impl MapHover {
-    pub(super) fn city_site(game: &GameState, nation: MajorNationId, tile: Option<TileId>) -> Self {
-        Self(tile.map(|tile| TileHighlight::with_neighbors(game, tile, nation.nation(), false)))
+    pub(super) fn city_site(nation: MajorNationId, tile: Option<TileId>, map: &MapMgr) -> Self {
+        Self(tile.map(|tile| TileHighlight::with_neighbors(tile, nation.nation(), false, map)))
     }
 }
 
@@ -169,23 +177,69 @@ pub(super) fn bind_map_layers(
 
 pub(super) fn project_map_layers() -> ScheduleConfigs<ScheduleSystem> {
     (
-        (sync_strategic_base_terrain, sync_strategic_units).run_if(
-            view_or_game_changed
+        terrain_improvements
+            .pipe(sync_strategic_base_terrain)
+            .run_if(
+                resource_exists_and_changed::<StrategicView>
+                    .or_eager(resource_exists_and_changed::<TurnState>)
+                    .or_eager(resource_exists_and_changed::<MapMgr>)
+                    .or_eager(
+                        any_match_filter::<
+                            Or<(
+                                Changed<Development>,
+                                Changed<Fortification>,
+                                Changed<TownState>,
+                                Changed<MapSelection>,
+                                Added<StrategicBaseTerrainCanvas>,
+                            )>,
+                        >,
+                    ),
+            ),
+        units::project_units.pipe(sync_strategic_units).run_if(
+            resource_exists_and_changed::<StrategicView>
+                .or_eager(resource_exists_and_changed::<TurnState>)
+                .or_eager(resource_exists_and_changed::<MapMgr>)
+                .or_eager(resource_exists_and_changed::<Ocean>)
+                .or_eager(resource_exists_and_changed::<TechnologyState>)
+                .or_eager(armies_changed())
+                .or_eager(civilians_changed())
+                .or_eager(any_match_filter::<Changed<Fortification>>)
+                // The focused fleet decides which zone marker is highlighted.
+                .or_eager(any_match_filter::<Changed<SeaZone>>)
                 .or_eager(any_match_filter::<Changed<MapSelection>>)
                 .or_eager(any_match_filter::<Added<StrategicBaseTerrainCanvas>>),
         ),
-        sync_minimap.run_if(view_or_game_changed.or_eager(any_match_filter::<Changed<MiniMap>>)),
+        sync_minimap.run_if(
+            resource_exists_and_changed::<StrategicView>
+                .or_eager(resource_exists_and_changed::<MapMgr>)
+                .or_eager(any_match_filter::<Changed<MiniMap>>),
+        ),
     )
         .into_configs()
 }
 
-// Nested conditions can run outside the owning screen, before a game is installed.
-fn view_or_game_changed(
-    view: Option<Res<StrategicView>>,
-    session: Option<Res<GameSession>>,
-) -> bool {
-    view.is_some_and(|view| view.is_changed())
-        || session.is_some_and(|session| session.is_changed())
+/// Units joined, left or moved, took other orders or other weapons.
+fn armies_changed() -> impl SystemCondition<()> {
+    any_match_filter::<
+        Or<(
+            Changed<StationedIn>,
+            Changed<MilitaryOrder>,
+            Changed<MilitaryUnitKind>,
+        )>,
+    >
+        .or_eager(any_component_removed::<StationedIn>)
+}
+
+/// Civilians were hired, left or moved, or took other orders.
+fn civilians_changed() -> impl SystemCondition<()> {
+    any_match_filter::<
+        Or<(
+            Changed<CivilianLocation>,
+            Changed<StackDepth>,
+            Changed<CivilianWorkOrder>,
+        )>,
+    >
+        .or_eager(any_component_removed::<CivilianLocation>)
 }
 
 impl FromWorld for StrategicTerrainArt {
@@ -214,13 +268,16 @@ impl FromWorld for StrategicTerrainArt {
 #[derive(Clone, Copy)]
 struct TerrainView {
     origin: TileId,
-    selected: Option<CivilianUnitId>,
+    selected: Option<CivilianUnitKind>,
     show_cities: bool,
 }
 
 fn sync_strategic_base_terrain(
+    In(improvements): In<Improvements>,
     mut commands: Commands,
-    session: Res<GameSession>,
+    turn: Res<TurnState>,
+    map: Res<MapMgr>,
+    kinds: Query<&CivilianUnitKind>,
     camera: Res<StrategicView>,
     selection: Option<Single<&MapSelection>>,
     retail: Res<RetailAssetsResource>,
@@ -237,9 +294,11 @@ fn sync_strategic_base_terrain(
     let view = TerrainView {
         origin,
         show_cities: selection.is_some(),
-        selected: selection.and_then(|selection| selection.civilian()),
+        selected: selection
+            .and_then(|selection| selection.civilian())
+            .and_then(|unit| kinds.get(unit).ok().copied()),
     };
-    view.paint(session.game(), &art, &mut scratch.0);
+    view.paint(&art, &mut scratch.0, &turn, &map, &improvements);
     if !canvas.shown.replace(&scratch.0) {
         return;
     }
@@ -268,7 +327,7 @@ impl Default for ViewportPixels {
 
 pub(super) fn sync_strategic_selection(
     mut commands: Commands,
-    session: Res<GameSession>,
+    map: Res<MapMgr>,
     camera: Res<StrategicView>,
     retail: Res<RetailAssetsResource>,
     mut images: ResMut<Assets<Image>>,
@@ -288,7 +347,7 @@ pub(super) fn sync_strategic_selection(
     };
     scratch.0.pixels.fill(0);
     highlight.draw(
-        &DetailedMapProjection::new(session.game().map().geometry(), origin),
+        &DetailedMapProjection::new(map.geometry(), origin),
         &mut scratch.0,
     );
     draw_map_image(
@@ -334,52 +393,72 @@ fn river_mask_picture_id(mask: usize) -> PictureId {
 }
 
 impl TerrainView {
-    fn paint(self, state: &GameState, art: &StrategicTerrainArt, picture: &mut IndexedPicture) {
+    fn paint(
+        self,
+        art: &StrategicTerrainArt,
+        picture: &mut IndexedPicture,
+        turn: &TurnState,
+        map: &MapMgr,
+        improvements: &Improvements,
+    ) {
         picture.pixels.fill(0);
-        let projection = DetailedMapProjection::new(state.map().geometry(), self.origin);
+        let projection = DetailedMapProjection::new(map.geometry(), self.origin);
         // Each base tile fully overwrites the scratch pixels before any overlay.
         let mut tile = indexed_picture(TILE_SIZE, TILE_SIZE, 0);
         for projected in projection.visible_tiles() {
             if projected.origin.y >= VIEWPORT_HEIGHT as i32 {
                 continue;
             }
-            self.paint_tile(state, projected.tile, art, &mut tile);
+            self.paint_tile(projected.tile, art, &mut tile, turn, map, improvements);
             picture.copy_at(&tile, projected.origin);
         }
     }
 
     fn paint_tile(
         self,
-        state: &GameState,
         tile: TileId,
         art: &StrategicTerrainArt,
         picture: &mut IndexedPicture,
+        turn: &TurnState,
+        map: &MapMgr,
+        improvements: &Improvements,
     ) {
-        let seam = uses_bounded_seam_frame(state, self.origin, tile);
-        terrain::paint_base(state.map()[tile], seam, art, picture);
+        let seam = uses_bounded_seam_frame(self.origin, tile, map);
+        terrain::paint_base(map[tile], seam, art, picture);
         if !seam {
-            compose_strategic_borders(state, tile, picture);
+            compose_strategic_borders(tile, picture, map);
         }
-        compose_strategic_railways(&state.map()[tile], &art.river_masks, picture);
-        compose_strategic_improvements(state, tile, self.show_cities, art, picture);
+        compose_strategic_railways(&map[tile], &art.river_masks, picture);
+        compose_strategic_improvements(
+            tile,
+            self.show_cities,
+            art,
+            picture,
+            turn,
+            map,
+            improvements,
+        );
         overlays::compose_strategic_survey_feedback(
-            state,
             tile,
             self.selected,
             &art.survey_feedback,
             picture,
+            turn,
+            map,
         );
-        overlays::compose_strategic_activity_overlay(state, tile, &art.resource_overlays, picture);
-        overlays::compose_strategic_order_overlay(state, tile, art, picture);
+        overlays::compose_strategic_activity_overlay(tile, &art.resource_overlays, picture, map);
+        overlays::compose_strategic_order_overlay(tile, art, picture, map);
     }
 }
 
 fn compose_strategic_tile(
-    state: &GameState,
     origin: TileId,
     tile: TileId,
-    selected: Option<CivilianUnitId>,
+    selected: Option<CivilianUnitKind>,
     art: &StrategicTerrainArt,
+    turn: &TurnState,
+    map: &MapMgr,
+    improvements: &Improvements,
 ) -> IndexedPicture {
     let mut surface = indexed_picture(TILE_SIZE, TILE_SIZE, 0);
     TerrainView {
@@ -387,7 +466,7 @@ fn compose_strategic_tile(
         selected,
         show_cities: true,
     }
-    .paint_tile(state, tile, art, &mut surface);
+    .paint_tile(tile, art, &mut surface, turn, map, improvements);
     surface
 }
 
@@ -485,8 +564,8 @@ fn viewport_point(normalized: Vec2) -> IVec2 {
 }
 
 impl StrategicView {
-    pub(in crate::ui) fn tile_at(self, state: &GameState, normalized: Vec2) -> Option<TileId> {
-        let geometry = state.map().geometry();
+    pub(in crate::ui) fn tile_at(self, normalized: Vec2, map: &MapMgr) -> Option<TileId> {
+        let geometry = map.geometry();
         let point = viewport_point(normalized);
         match self {
             Self::Detailed { origin } => {

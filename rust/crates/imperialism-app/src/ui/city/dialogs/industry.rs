@@ -182,7 +182,9 @@ pub(in crate::ui::city) fn bind_industry<T: IndustryScene>(
     mut commands: Commands,
     scenes: SceneParts<T>,
     assets: RetailUiAssets,
-    session: Res<GameSession>,
+    turn: Res<TurnState>,
+    nations: Res<NationEntities>,
+    cities: Query<CityEconomyReadOnly>,
 ) {
     let controls = scenes.of(root).controls();
     let slot = T::FACILITY.slot();
@@ -200,8 +202,9 @@ pub(in crate::ui::city) fn bind_industry<T: IndustryScene>(
     for &(_, control) in &controls.stocks {
         bind_input_marker(&mut commands, &assets, control);
     }
+    let city = cities.get(nations[turn.active_major_nation()]).unwrap();
     for &(item, row) in &controls.orders {
-        bind_order_bar(&mut commands, row, &session, CityOrderId::Item(item));
+        bind_order_bar(&mut commands, row, CityOrderId::Item(item), &city);
     }
     bind_screen_action(
         &mut commands,
@@ -215,25 +218,32 @@ pub(in crate::ui::city) fn bind_industry<T: IndustryScene>(
 
 pub(in crate::ui::city) fn render_industry(
     dialogs: Query<(&CityBuildingDialog, &IndustryControls)>,
-    session: Res<GameSession>,
+    turn: Res<TurnState>,
+    nations: Res<NationEntities>,
+    cities: Query<(&CityOrders, &Production, &Stockpile, &Workforce)>,
     assets: Res<RetailAssetsResource>,
     mut ui: CityUi,
 ) {
-    let nation = session.active_major_nation();
+    let (orders, production, stockpile, workforce) =
+        cities.get(nations[turn.active_major_nation()]).unwrap();
     for (dialog, view) in &dialogs {
         let slot = dialog.slot;
-        let city = &session.game().nations().major(nation).city;
+
         let capacity_template = city_text(&assets, 0x10);
         ui.text(
             view.capacity,
-            format_retail_number(&assets, &capacity_template, city.production_orders[slot]),
+            format_retail_number(
+                &assets,
+                &capacity_template,
+                production.production_orders[slot],
+            ),
         );
-        ui.visible(view.labor, city.population.strength() >= 2);
+        ui.visible(view.labor, workforce.strength() >= 2);
         for &(resource, entity) in &view.stocks {
             let minimum = view.minimum_stock(resource);
-            ui.visible(entity, city.stockpile[resource] < minimum);
+            ui.visible(entity, stockpile[resource] < minimum);
         }
-        ui.visible(view.expanding, city_is_expanding(city, slot));
+        ui.visible(view.expanding, city_is_expanding(orders, slot));
     }
 }
 

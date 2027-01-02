@@ -1,16 +1,13 @@
-use super::GameSession;
-use super::RetailUiAssets;
-use super::format_currency;
 use super::game_shell::{bind_game_status_display, bind_management_nav};
 use super::generated::{self, TradeCluster};
 use super::input::{ScreenAction, bind_screen_action};
 use super::retail::absolute_node;
-use super::session::{GameActions, game_or_view_changed};
 use super::widgets::amount_bar::{
     AmountBarClick, amount_bar_x_from_normalized, bind_amount_bar_click,
     trade_amount_bar_click_value, trade_amount_bar_geometry,
 };
 use super::widgets::{AmountBarParts, bind_step_pair};
+use super::{RetailUiAssets, format_currency};
 use crate::AppState;
 use crate::media::ButtonClickSound;
 use crate::ui::game_shell::ManagementNav;
@@ -18,8 +15,9 @@ use bevy::prelude::*;
 use bevy::text::LineHeight;
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Button as UiButton;
-use imperialism_core::*;
 use imperialism_formats::*;
+use imperialism_model::*;
+use imperialism_simulation::*;
 
 /// All rows except Clothing share one set of retail tab pictures.
 struct TradeCardPictures {
@@ -71,15 +69,26 @@ impl Plugin for TradePlugin {
         .add_systems(OnExit(AppState::Trade), close_trade)
         .add_systems(
             Update,
-            render_trade
-                .run_if(in_state(AppState::Trade))
-                .run_if(game_or_view_changed::<Added<generated::Trade2009>>),
+            render_trade.run_if(in_state(AppState::Trade)).run_if(
+                resource_exists_and_changed::<TurnState>
+                    .or_eager(resource_exists_and_changed::<TechnologyState>)
+                    .or_eager(
+                        any_match_filter::<
+                            Or<(
+                                Changed<TradeLedger>,
+                                Changed<NationCapacities>,
+                                Changed<Stockpile>,
+                                Added<generated::Trade2009>,
+                            )>,
+                        >,
+                    ),
+            ),
         );
     }
 }
 
-fn enter_trade_screen(mut commands: Commands, session: Res<GameSession>) {
-    let root = if session.game().technology().advanced_production_unlocked() {
+fn enter_trade_screen(mut commands: Commands, technology: Res<TechnologyState>) {
+    let root = if technology.advanced_production_unlocked() {
         commands.spawn_scene(generated::trade_2010()).id()
     } else {
         commands.spawn_scene(generated::trade_2009()).id()
@@ -91,7 +100,11 @@ fn bind_trade_screen(
     mut commands: Commands,
     scene: Single<(Entity, &generated::Trade2009), Added<generated::Trade2009>>,
     amount_bars: Query<&AmountBarParts>,
-    session: Res<GameSession>,
+    turn: Res<TurnState>,
+    market: Res<TradeMarket>,
+    technology: Res<TechnologyState>,
+    nations: Res<NationEntities>,
+    buyers: Query<(CityDemand, &NationCapacities, &TransportNeeds, &TradeLedger)>,
     mut assets: RetailUiAssets,
 ) {
     let (root, scene) = *scene;
@@ -110,8 +123,9 @@ fn bind_trade_screen(
 
     // Editing orders leaves cargo capacity, stock, prices and supply needs
     // fixed until we leave the board. Bind those displays once.
-    let board = session.game().trade_board(session.active_major_nation());
-    let capacity = board.capacity;
+    let (city, capacities, needs, ledger) =
+        buyers.get(nations[turn.active_major_nation()]).unwrap();
+    let capacity = capacities.trade_offer;
     let geometry = trade_amount_bar_geometry(capacity);
     commands
         .entity(scene.mcap)
@@ -128,7 +142,7 @@ fn bind_trade_screen(
         (scene.lumb, TradeCommodity::Lumber, 0x1a),
         (scene.stee, TradeCommodity::Steel, 0x1b),
     ] {
-        let shortage = board.shortage(commodity);
+        let shortage = city.trade_shortage(commodity, needs);
         let mut icon = commands.entity(control);
         icon.insert(trade_visibility(shortage));
         if shortage {
@@ -139,7 +153,7 @@ fn bind_trade_screen(
     }
     let text_style = assets.text_style(RetailTextStylePreset::explicit(2, 0, 14, -1));
     for (commodity, row) in &trade_rows(scene) {
-        let status = board.row(commodity);
+        let status = trade_row_status(commodity, &market, &technology, ledger, city.stock);
         if !status.unlocked {
             commands.entity(row.node).insert(Visibility::Hidden);
         }
@@ -172,19 +186,12 @@ fn bind_trade_screen(
     });
 }
 
-fn open_trade(mut session: ResMut<GameSession>) {
-    let nation = session.active_major_nation();
-    session.act(|player| player.open_trade_board(nation));
+fn open_trade(mut commands: Commands) {
+    commands.trigger(OpenTradeBoard);
 }
 
-fn close_trade(mut session: ResMut<GameSession>) {
-    let nation = session.active_major_nation();
-    session.act(|player| player.remember_trade_bids(nation));
-}
-
-fn edit_order(session: &mut ResMut<GameSession>, commodity: TradeCommodity, edit: TradeOrderEdit) {
-    let nation = session.active_major_nation();
-    let _ = session.act(|player| player.edit_trade_order(nation, commodity, edit));
+fn close_trade(mut commands: Commands) {
+    commands.trigger(CloseTradeBoard);
 }
 
 fn bind_trade_row(
@@ -199,20 +206,22 @@ fn bind_trade_row(
     bind_trade_card(commands, row.offr, commodity, TradeCardKind::Offer);
 
     bind_step_pair(commands, [row.left, row.rght], move |delta| {
-        move |_: On<ScreenAction>, mut session: ResMut<GameSession>| {
-            edit_order(&mut session, commodity, TradeOrderEdit::StepOffer(delta));
+        move |_: On<ScreenAction>, mut commands: Commands| {
+            commands.trigger(EditTradeOrder {
+                commodity,
+                edit: TradeOrderEdit::StepOffer(delta),
+            });
         }
     });
 
     let geometry = trade_amount_bar_geometry(capacity);
-    let on_gauge_click = move |click: On<AmountBarClick>, mut session: ResMut<GameSession>| {
+    let on_gauge_click = move |click: On<AmountBarClick>, mut commands: Commands| {
         let x = amount_bar_x_from_normalized(geometry, click.x);
         let quantity = trade_amount_bar_click_value(geometry, x);
-        edit_order(
-            &mut session,
+        commands.trigger(EditTradeOrder {
             commodity,
-            TradeOrderEdit::SetOfferQuantity(quantity),
-        );
+            edit: TradeOrderEdit::SetOfferQuantity(quantity),
+        });
     };
     bind_amount_bar_click(commands, row.bar, on_gauge_click);
 }
@@ -241,7 +250,11 @@ fn spawn_trade_row_text(
 }
 
 fn render_trade(
-    session: Res<GameSession>,
+    turn: Res<TurnState>,
+    market: Res<TradeMarket>,
+    technology: Res<TechnologyState>,
+    nations: Res<NationEntities>,
+    buyers: Query<(&NationCapacities, &TradeLedger, &Stockpile)>,
     board_view: Single<(&generated::Trade2009, &TradeCards)>,
     amount_bars: Query<&AmountBarParts>,
     mut texts: Query<&mut Text>,
@@ -250,9 +263,10 @@ fn render_trade(
     mut visibility: Query<&mut Visibility>,
 ) {
     let (scene, cards) = *board_view;
-    let board = session.game().trade_board(session.active_major_nation());
-    let capacity = board.capacity;
+    let (capacities, ledger, stock) = buyers.get(nations[turn.active_major_nation()]).unwrap();
+    let capacity = capacities.trade_offer;
     let geometry = trade_amount_bar_geometry(capacity);
+    let can_add_bid = can_add_trade_bid(capacities, ledger);
     let mut show = |entity, visible| {
         visibility
             .get_mut(entity)
@@ -261,7 +275,7 @@ fn render_trade(
     };
 
     for (commodity, row) in &trade_rows(scene) {
-        let status = board.row(commodity);
+        let status = trade_row_status(commodity, &market, &technology, ledger, stock);
         let order = status.order;
         let buying = order == PlayerTradeOrder::Buy;
         let quantity = match order {
@@ -295,7 +309,7 @@ fn render_trade(
             }
         }
         // Retail hides every idle bid tab when the fourth bid is placed.
-        show(row.card, buying || board.can_add_bid);
+        show(row.card, buying || can_add_bid);
         show(
             row.offr,
             trade_offer_tab_visible(capacity, offering, status.stock),
@@ -368,8 +382,8 @@ fn bind_trade_card(
         // TTradeOrderPicture::DoMouseCommand uses this wave for both tabs.
         ButtonClickSound(SoundId::new(0x4269)),
     ));
-    let toggle = move |_: On<ScreenAction>, mut session: ResMut<GameSession>| {
-        edit_order(&mut session, commodity, edit);
+    let toggle = move |_: On<ScreenAction>, mut commands: Commands| {
+        commands.trigger(EditTradeOrder { commodity, edit });
     };
     bind_screen_action(commands, entity, toggle);
 }
@@ -384,7 +398,7 @@ const fn trade_offer_tab_visible(capacity: i16, active: bool, stockpile: i16) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::test_support::{beginning_of_game, enable_visibility};
+    use crate::ui::test_support::{beginning_of_game, enable_visibility, player_trade_order};
     use crate::ui::widgets::step_arrow::Step;
     use bevy::ui_widgets::Activate;
 
@@ -395,16 +409,17 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .init_resource::<NextState<AppState>>();
         enable_visibility(&mut app);
-        let mut session = GameSession::new(beginning_of_game());
-        let nation = session.active_major_nation();
+        beginning_of_game().install(app.world_mut());
+        app.add_plugins(SimulationPlugin);
+        let world = app.world_mut();
+        let nation = world.resource::<TurnState>().active_major_nation();
         // Exercise an unlocked commodity so a core technology check cannot mask an input bug.
         let commodity = TradeCommodity::Timber;
-        session.edit(|game| game.refresh_merchant_capacity(nation));
-        let _ = session
-            .edit(|game| game.set_player_trade_order(nation, commodity, PlayerTradeOrder::None));
-        app.insert_resource(session);
+        world.trigger(OpenTradeBoard);
+        world
+            .nation_mut::<TradeLedger>(nation)
+            .clear_trade_offer(commodity.resource());
 
-        let world = app.world_mut();
         let row = world.spawn(Visibility::Hidden).id();
         let group = world.spawn((Visibility::Inherited, ChildOf(row))).id();
         let card = world.spawn((Node::default(), ChildOf(group))).id();
@@ -412,16 +427,11 @@ mod tests {
         world.entity_mut(card).insert(trade_visibility(true));
         app.update();
 
-        let order = |app: &App| {
-            app.world()
-                .resource::<GameSession>()
-                .game()
-                .player_trade_order(nation, commodity)
-        };
+        let order = |app: &mut App| player_trade_order(nation, commodity, app.world_mut());
         assert!(!app.world().get::<InheritedVisibility>(card).unwrap().get());
         app.world_mut().trigger(Activate { entity: card });
         app.world_mut().flush();
-        assert_eq!(order(&app), PlayerTradeOrder::None);
+        assert_eq!(order(&mut app), PlayerTradeOrder::None);
 
         app.world_mut()
             .entity_mut(row)
@@ -432,7 +442,7 @@ mod tests {
         assert!(app.world().get::<InheritedVisibility>(card).unwrap().get());
         app.world_mut().trigger(Activate { entity: card });
         app.world_mut().flush();
-        assert_eq!(order(&app), PlayerTradeOrder::None);
+        assert_eq!(order(&mut app), PlayerTradeOrder::None);
 
         // An explicitly visible group stops inheriting the row's visibility.
         app.world_mut()
@@ -442,21 +452,21 @@ mod tests {
         assert!(app.world().get::<InheritedVisibility>(card).unwrap().get());
         app.world_mut().trigger(Activate { entity: card });
         app.world_mut().flush();
-        assert_eq!(order(&app), PlayerTradeOrder::Buy);
+        assert_eq!(order(&mut app), PlayerTradeOrder::Buy);
 
         app.world_mut()
             .resource_mut::<NextState<AppState>>()
             .set(AppState::StrategicMap);
         app.world_mut().trigger(Activate { entity: card });
         app.world_mut().flush();
-        assert_eq!(order(&app), PlayerTradeOrder::Buy);
+        assert_eq!(order(&mut app), PlayerTradeOrder::Buy);
         app.world_mut()
             .insert_resource(NextState::<AppState>::Unchanged);
 
         app.world_mut().entity_mut(card).insert(Visibility::Hidden);
         app.world_mut().trigger(Activate { entity: card });
         app.world_mut().flush();
-        assert_eq!(order(&app), PlayerTradeOrder::Buy);
+        assert_eq!(order(&mut app), PlayerTradeOrder::Buy);
     }
 
     /// Every press can arrive before Bevy flushes the commands of the first.
@@ -467,9 +477,8 @@ mod tests {
 
         let commodity = TradeCommodity::Timber;
         let mut app = test_support::retail_app(AppState::Trade)?;
-        let mut game = beginning_of_game();
-        let nation = MajorNationId::from_nation(game.turn().active_nation).unwrap();
-        game.refresh_merchant_capacity(nation);
+        let game = beginning_of_game();
+        let nation = MajorNationId::from_nation(game.turn.active_nation).unwrap();
         crate::ui::insert_game_session_world(app.world_mut(), game);
         app.add_plugins((GameShellPlugin, TradePlugin));
         let window = app
@@ -504,15 +513,14 @@ mod tests {
                 let mut next = world.resource_mut::<NextState<AppState>>();
                 assert!(matches!(*next, NextState::Pending(AppState::Transport)));
                 *next = NextState::Unchanged;
-                let mut session = world.resource_mut::<GameSession>();
                 assert_eq!(
-                    session.game().player_trade_order(nation, commodity),
+                    player_trade_order(nation, commodity, world),
                     expected,
                     "key: {by_key}, bid first: {bid_first}"
                 );
-                let _ = session.edit(|game| {
-                    game.set_player_trade_order(nation, commodity, PlayerTradeOrder::None)
-                });
+                world
+                    .nation_mut::<TradeLedger>(nation)
+                    .clear_trade_offer(commodity.resource());
             }
         }
         Ok(())
@@ -534,16 +542,16 @@ mod tests {
         let mut parts = crate::ui::test_support::beginning_of_game_parts();
         let majors = MajorNationTable::from_fn(|nation| {
             let mut major = parts.nations.major(nation).clone();
-            major.city.production_orders[CityFacilitySlot::TextileMill] = 2;
+            major.city.production.production_orders[CityFacilitySlot::TextileMill] = 2;
             major.city.stockpile[ResourceKind::Wool] = 1;
             major.city.stockpile[ResourceKind::Cotton] = 1;
             major.city.stockpile[ResourceKind::Food] = 100;
-            major.economy.need_target_by_type = default();
+            major.economy.needs.need_target_by_type = default();
             major
         });
-        parts.nations = Nations::new(majors, indexmap::IndexMap::new());
+        parts.nations = NationRecords::new(majors, indexmap::IndexMap::new());
         let mut app = crate::ui::test_support::retail_app(AppState::Trade)?;
-        crate::ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+        crate::ui::insert_game_session_world(app.world_mut(), parts.with_loaded_stacks());
         app.add_plugins(TradePlugin);
         app.update();
         let scene = *app
@@ -574,15 +582,15 @@ mod tests {
         let capacity = 4 * ShipType::Trader.cargo_hold();
         let majors = MajorNationTable::from_fn(|nation| {
             let mut major = parts.nations.major(nation).clone();
-            major.city.ship_order_count_by_type = default();
-            major.city.ship_order_count_by_type[ShipType::Trader] = 4;
+            major.city.output_counts.ship_order_count_by_type = default();
+            major.city.output_counts.ship_order_count_by_type[ShipType::Trader] = 4;
             major.city.stockpile[ResourceKind::Timber] = capacity;
-            major.economy.remembered_trade_offers_by_resource = default();
+            major.economy.ledger.remembered_trade_offers_by_resource = default();
             major
         });
-        parts.nations = Nations::new(majors, indexmap::IndexMap::new());
+        parts.nations = NationRecords::new(majors, indexmap::IndexMap::new());
         let mut app = crate::ui::test_support::retail_app(AppState::Trade)?;
-        crate::ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+        crate::ui::insert_game_session_world(app.world_mut(), parts.with_loaded_stacks());
         app.add_plugins(TradePlugin);
         app.update();
         let rows = trade_rows(
@@ -634,15 +642,12 @@ mod tests {
             )
         };
         let before = last_changed(app.world());
-        // A held arrow can repeat at the sale ceiling. It must leave the
-        // change tick untouched, even when the button itself is enabled.
-        let tick = app.world().resource_ref::<GameSession>().last_changed();
+        // A held arrow can repeat at the sale ceiling. It must leave
+        // the game alone, even when the button itself is enabled.
+        let game = GameSnapshot::capture(app.world());
         app.world_mut().trigger(Step { entity: sale.rght });
         app.update();
-        assert_eq!(
-            app.world().resource_ref::<GameSession>().last_changed(),
-            tick
-        );
+        assert!(GameSnapshot::capture(app.world()) == game);
         app.world_mut().trigger(Step { entity: sale.left });
         app.update();
         assert_eq!(
@@ -666,13 +671,10 @@ mod tests {
             app.world_mut().flush();
         }
         // The fifth click arrives before the renderer hides the idle tabs.
-        let tick = app.world().resource_ref::<GameSession>().last_changed();
+        let game = GameSnapshot::capture(app.world());
         app.world_mut().trigger(Activate { entity: idle.card });
         app.update();
-        assert_eq!(
-            app.world().resource_ref::<GameSession>().last_changed(),
-            tick
-        );
+        assert!(GameSnapshot::capture(app.world()) == game);
         assert_eq!(
             app.world().get::<Visibility>(idle.card),
             Some(&Visibility::Hidden)

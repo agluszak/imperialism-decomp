@@ -3,7 +3,7 @@
 //! Compatibility boundary for retail saves, maps, resources, and direct asset access.
 //!
 //! Retail format implementations keep binary-layout DTOs private and project into
-//! `imperialism-core` state. This crate intentionally contains no live game rules or Bevy types.
+//! `imperialism-model` state. This crate intentionally contains no live game rules or Bevy types.
 
 mod color;
 mod legacy_save;

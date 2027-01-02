@@ -1,12 +1,11 @@
 //! Runtime scenarios that capture generated terrain and localized names.
 
-use imperialism_core::{
-    Difficulty, MajorNationId, MapTopology, ProvinceId, RetailCrtRng, RetailLcg,
-    create_random_game,
-    differential::{RandomMapTerrainTrace, trace_random_map_terrain},
-    generate_random_setup_preview,
-};
 use imperialism_formats::RetailAssets;
+use imperialism_model::{
+    Difficulty, MajorNationId, MapTopology, ProvinceId, RetailCrtRng, RetailLcg,
+};
+use imperialism_simulation::differential::{RandomMapTerrainTrace, trace_random_map_terrain};
+use imperialism_simulation::{create_random_game, generate_random_setup_preview};
 use imperialism_testkit::{assert_capture_eq, run_runtime};
 use serde::{Deserialize, Serialize};
 
@@ -109,25 +108,25 @@ fn compare_random_game_names(scenario: &str) -> anyhow::Result<()> {
     );
     let actual = RandomGameNameCapture {
         provinces: ProvinceId::all()
-            .filter(|&id| !actual.map().provinces[id].linked_tiles.is_empty())
+            .filter(|&id| !actual.map.provinces[id].linked_tiles.is_empty())
             .map(|id| RandomProvinceNameCapture {
                 id: id.get(),
-                name_hex: retail_text_hex(&actual.map().provinces[id].name),
+                name_hex: retail_text_hex(&actual.provinces[id].name),
             })
             .collect(),
-        nations: imperialism_core::NationId::all()
+        nations: imperialism_model::NationId::all()
             .filter_map(|nation| {
                 actual
-                    .nations()
-                    .display_name(nation)
-                    .map(|name| RandomNationNameCapture {
+                    .nations
+                    .common(nation)
+                    .map(|common| RandomNationNameCapture {
                         slot: nation.get(),
-                        name_hex: retail_text_hex(name),
+                        name_hex: retail_text_hex(&common.display_name.0),
                     })
             })
             .collect(),
         zones: actual
-            .ocean()
+            .ocean
             .zones
             .iter()
             .enumerate()

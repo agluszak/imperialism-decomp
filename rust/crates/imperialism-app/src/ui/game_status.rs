@@ -6,21 +6,22 @@ use super::hover_help::HoverHelpText;
 use super::input::{ScreenAction, bind_screen_action};
 use super::retail::palette::major_nation_palette;
 use super::retail::{RetailBaseline, RetailUiAssets};
-use super::session::GameSession;
 use super::widgets::RetailPictureSwap;
 use crate::{AppState, media::RetailAudioAssets};
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 #[cfg(test)]
 use bevy::ui_widgets::Activate;
-use imperialism_core::{MajorNationTable, StatusMetric};
 use imperialism_formats::{PictureId, RetailTextStylePreset, SoundId};
+use imperialism_model::{CountryName, MajorNationId, MajorNationTable, NationEntities, TurnState};
+use imperialism_simulation::{StatusMetric, StatusReport, council_ratings, status_report};
 
 #[derive(Component)]
 struct StatusChart {
     selected: Entity,
     title: Entity,
     rows: MajorNationTable<Option<StatusRow>>,
+    report: StatusReport,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -33,7 +34,10 @@ struct StatusRow {
 struct StatusTab(StatusMetric);
 
 pub(super) fn register(app: &mut App) {
-    app.add_systems(OnEnter(AppState::GameStatus), (spawn, bind).chain());
+    app.add_systems(
+        OnEnter(AppState::GameStatus),
+        (spawn, council_ratings.pipe(status_report).pipe(bind)).chain(),
+    );
 }
 
 fn spawn(mut commands: Commands) {
@@ -44,10 +48,12 @@ fn spawn(mut commands: Commands) {
 }
 
 fn bind(
+    In(report): In<StatusReport>,
     mut commands: Commands,
     scene: Single<(Entity, &generated::Linger4300), Added<generated::Linger4300>>,
     mut assets: RetailUiAssets,
-    session: Res<GameSession>,
+    nations: Res<NationEntities>,
+    names: Query<&CountryName>,
     mut images: Query<&mut ImageNode>,
 ) {
     let (root, scene) = *scene;
@@ -101,30 +107,34 @@ fn bind(
             .insert((StatusTab(metric), HoverHelpText(caption)));
         bind_screen_action(&mut commands, entity, select_tab);
     }
-    let rows = spawn_rows(&mut commands, &mut assets, main, session.game(), foreground);
+    let ranking = report
+        .chart(StatusMetric::CouncilProjection)
+        .into_iter()
+        .map(|(id, value)| {
+            let name = names.get(nations[id]).unwrap().0.as_str();
+            (id, value, name)
+        });
+    let rows = spawn_rows(&mut commands, &mut assets, main, foreground, ranking);
     commands.entity(root).insert(StatusChart {
         selected,
         title,
         rows,
+        report,
     });
 }
 
-fn spawn_rows(
+fn spawn_rows<'a>(
     commands: &mut Commands,
     assets: &mut RetailUiAssets,
     main: Entity,
-    game: &imperialism_core::GameState,
     foreground: TextColor,
+    ranking: impl Iterator<Item = (MajorNationId, i32, &'a str)>,
 ) -> MajorNationTable<Option<StatusRow>> {
     let mut rows = MajorNationTable::default();
     let (font, layout, height, _) = assets.text_style(RetailTextStylePreset::built(12, 0));
     // The eligible nations are fixed for the lifetime of this report. Each coat,
     // name and pair of bars moves as a single row when the ranking changes.
-    for (rank, (id, value)) in game
-        .status_chart(StatusMetric::CouncilProjection)
-        .into_iter()
-        .enumerate()
-    {
+    for (rank, (id, value, name)) in ranking.enumerate() {
         let row = commands
             .spawn((
                 Node {
@@ -149,7 +159,7 @@ fn spawn_rows(
         ));
         commands.spawn((
             at(154, 0),
-            Text::new(game.nations().display_name(id.nation()).unwrap_or_default()),
+            Text::new(name),
             font.clone(),
             layout,
             height,
@@ -189,7 +199,6 @@ fn select_tab(
     mut images: Query<&mut ImageNode>,
     mut texts: Query<&mut Text>,
     mut nodes: Query<&mut Node>,
-    session: Res<GameSession>,
     mut audio: RetailAudioAssets,
     mut commands: Commands,
 ) {
@@ -201,7 +210,7 @@ fn select_tab(
     chart.selected = activate.entity;
     images.get_mut(chart.selected).unwrap().color = Color::WHITE;
     texts.get_mut(chart.title).unwrap().0.clone_from(&caption.0);
-    for (rank, (id, value)) in session.game().status_chart(tab.0).into_iter().enumerate() {
+    for (rank, (id, value)) in chart.report.chart(tab.0).into_iter().enumerate() {
         let row = chart.rows[id].as_ref().expect("eligible nation has a row");
         let mut node = nodes.get_mut(row.root).unwrap();
         let top = px(row_top(rank));
@@ -228,21 +237,24 @@ fn at(x: i32, y: i32) -> Node {
     }
 }
 
-fn close(_: On<ScreenAction>, session: Res<GameSession>, mut next: ResMut<NextState<AppState>>) {
-    next.set(super::session::player_map(session.game()).unwrap_or(AppState::StrategicMap));
+fn close(_: On<ScreenAction>, turn: Res<TurnState>, mut next: ResMut<NextState<AppState>>) {
+    next.set(super::session::player_map(&turn).unwrap_or(AppState::StrategicMap));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ui::{self, test_support};
+    use bevy::ecs::system::RunSystemOnce;
+    use imperialism_model::{GameSnapshot, resume_retail_save_on_strategic_map};
+    use imperialism_simulation::StartGame;
 
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn all_tabs_change_the_chart_without_changing_the_turn() -> anyhow::Result<()> {
         let mut app = test_support::retail_app(AppState::GameStatus)?;
         let mut game = test_support::beginning_of_game();
-        game.resume_retail_save_on_strategic_map();
+        resume_retail_save_on_strategic_map(&mut game.turn);
         ui::insert_game_session_world(app.world_mut(), game.clone());
         register(&mut app);
         app.update();
@@ -266,6 +278,10 @@ mod tests {
         app.update();
         assert_eq!(charts.single(app.world())?.selected, selected);
         app.world_mut().despawn(cover);
+        let game = &mut game.start();
+        let report = game
+            .run_system_once(council_ratings.pipe(status_report))
+            .unwrap();
         for &(entity, metric) in &tabs {
             assert!(app.world().get::<InteractionDisabled>(entity).is_none());
             app.world_mut().trigger(Activate { entity });
@@ -276,7 +292,7 @@ mod tests {
                 .query_filtered::<&Text, With<RetailBaseline>>();
             let labels = labels.iter(app.world()).collect::<Vec<_>>();
             assert!(labels.iter().any(|label| label.0 == caption));
-            let ranked = game.status_chart(metric);
+            let ranked = report.chart(metric);
             assert_eq!(labels.len(), ranked.len() + 1);
             assert_eq!(charts.single(app.world())?.rows, rows);
             for (rank, (id, value)) in ranked.into_iter().enumerate() {
@@ -311,7 +327,10 @@ mod tests {
             app.world().resource::<State<AppState>>().get(),
             &AppState::StrategicMap
         );
-        assert_eq!(*app.world().resource::<GameSession>().game(), game);
+        assert_eq!(
+            GameSnapshot::capture(app.world()),
+            GameSnapshot::capture(game)
+        );
         Ok(())
     }
 }

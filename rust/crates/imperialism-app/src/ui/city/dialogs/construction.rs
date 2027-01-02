@@ -1,6 +1,5 @@
 use super::*;
 use crate::ui::generated;
-use crate::ui::session::GameActions;
 use crate::ui::window::{DialogChoice, bind_dialog_choice};
 
 #[derive(Clone, Copy)]
@@ -12,13 +11,11 @@ pub(in crate::ui::city) enum BuildingChangeDialog {
 
 pub(in crate::ui::city) fn open_city_construction_dialog(
     commands: &mut Commands,
-    session: &mut impl GameActions,
-    nation: MajorNationId,
     slot: CityFacilitySlot,
 ) {
     let dialog = if slot == CityFacilitySlot::PowerPlant {
         // Reopening first refunds a pending upgrade, even if the player cancels.
-        session.act(|player| player.set_power_plant_upgrade(nation, false));
+        commands.trigger(UpgradePowerPlant { upgrade: false });
         BuildingChangeDialog::PowerPlant
     } else {
         BuildingChangeDialog::Construction(
@@ -60,17 +57,18 @@ impl BuildingChangeDialog {
         }
     }
 
-    fn apply(self, mut session: ResMut<GameSession>, accept: bool) {
-        let nation = session.active_major_nation();
+    fn apply_change(self, accept: bool, commands: &mut Commands) {
         match self {
             Self::PowerPlant => {
                 if accept {
-                    let _ = session.act(|player| player.order_power_plant_upgrade(nation));
+                    commands.trigger(UpgradePowerPlant { upgrade: true });
                 }
             }
             Self::Construction(facility) | Self::Expansion(facility) => {
-                let _ =
-                    session.act(|player| player.set_facility_expansion(nation, facility, accept));
+                commands.trigger(ExpandFacility {
+                    facility,
+                    expand: accept,
+                });
             }
         }
     }
@@ -91,7 +89,9 @@ fn bind_construction_dialog(
     mut commands: Commands,
     scenes: SceneParts<generated::Citydlog9220>,
     mut assets: RetailUiAssets,
-    session: Res<GameSession>,
+    turn: Res<TurnState>,
+    nations: Res<NationEntities>,
+    cities: Query<CityEconomyReadOnly>,
 ) {
     let scene = scenes.of(root);
     let controls = BuildingChangeControls {
@@ -107,10 +107,10 @@ fn bind_construction_dialog(
     bind_building_change(
         &mut commands,
         &mut assets,
-        session.game(),
         root,
         dialog,
         controls,
+        &cities.get(nations[turn.active_major_nation()]).unwrap(),
     );
 }
 
@@ -119,7 +119,9 @@ fn bind_expansion_dialog(
     mut commands: Commands,
     scenes: SceneParts<generated::Citydlog9221>,
     mut assets: RetailUiAssets,
-    session: Res<GameSession>,
+    turn: Res<TurnState>,
+    nations: Res<NationEntities>,
+    cities: Query<CityEconomyReadOnly>,
 ) {
     let scene = scenes.of(root);
     let controls = BuildingChangeControls {
@@ -134,32 +136,31 @@ fn bind_expansion_dialog(
     bind_building_change(
         &mut commands,
         &mut assets,
-        session.game(),
         root,
         dialog,
         controls,
+        &cities.get(nations[turn.active_major_nation()]).unwrap(),
     );
 }
 
 fn bind_building_change(
     commands: &mut Commands,
     assets: &mut RetailUiAssets,
-    game: &GameState,
     root: Entity,
     dialog: BuildingChangeDialog,
     controls: BuildingChangeControls,
+    city: &CityEconomyReadOnlyItem<'_, '_>,
 ) {
-    let nation = MajorNationId::from_nation(game.turn().active_nation).expect("major nation");
     let slot = dialog.slot();
     let (level, capacity, can_reserve) = match dialog {
         BuildingChangeDialog::PowerPlant => (
             0,
             city_text(assets, 0x15),
-            game.can_afford_power_plant_upgrade(nation),
+            can_afford_power_plant_upgrade(city.treasury, city.credit),
         ),
         BuildingChangeDialog::Construction(facility)
         | BuildingChangeDialog::Expansion(facility) => {
-            let expansion = game.facility_expansion(nation, facility);
+            let expansion = facility_expansion(facility, city);
             let expanding = matches!(dialog, BuildingChangeDialog::Expansion(_));
             (
                 if expanding { expansion.next_level } else { 0 },
@@ -195,9 +196,11 @@ fn bind_building_change(
     let BuildingChangeControls { okay, cancel, .. } = controls;
     for (button, accept) in [(okay, true), (cancel, false)] {
         bind_dialog_choice(commands, button, root);
-        commands.entity(button).observe(
-            move |_: On<DialogChoice>, session: ResMut<GameSession>| dialog.apply(session, accept),
-        );
+        commands
+            .entity(button)
+            .observe(move |_: On<DialogChoice>, mut commands: Commands| {
+                dialog.apply_change(accept, &mut commands)
+            });
     }
     if !can_reserve {
         commands
@@ -249,7 +252,7 @@ fn bind_construction_details(
     let needs_cash = slot == CityFacilitySlot::PowerPlant;
     set_child_visible(commands, buck, needs_cash);
     commands.entity(buck).insert(Text::new(if needs_cash {
-        format_currency(CityState::POWER_PLANT_UPGRADE_COST)
+        format_currency(POWER_PLANT_UPGRADE_COST)
     } else {
         String::new()
     }));
@@ -265,18 +268,22 @@ mod tests {
         let nation = MajorNationId::from_nation(parts.turn.active_nation).unwrap();
         let mut major = parts.nations.major(nation).clone();
         configure(&mut major);
-        parts.nations = Nations::new([(nation, major)], indexmap::IndexMap::new());
+        parts.nations = NationRecords::new([(nation, major)], indexmap::IndexMap::new());
         let mut app = test_support::retail_app(AppState::City)?;
-        app.insert_resource(GameSession::new(GameState::from_parts(parts)));
+        parts.install(app.world_mut());
         Ok(app)
     }
 
-    fn major(app: &App) -> &MajorNation {
-        let session = app.world().resource::<GameSession>();
-        session
-            .game()
-            .nations()
-            .major(session.active_major_nation())
+    fn treasury(app: &App) -> i32 {
+        let nation = app.world().resource::<TurnState>().active_major_nation();
+        app.world().nation::<Treasury>(nation).0
+    }
+
+    fn upgrading(app: &App) -> bool {
+        let nation = app.world().resource::<TurnState>().active_major_nation();
+        app.world()
+            .nation::<Production>(nation)
+            .power_plant_upgrade_queued
     }
 
     /// A single modal has fully bound controls in the spawning flush.
@@ -291,16 +298,10 @@ mod tests {
     }
 
     fn open_power_plant(app: &mut App) -> generated::Citydlog9220 {
-        app.world_mut()
-            .resource_scope(|world, mut session: Mut<GameSession>| {
-                let nation = session.active_major_nation();
-                open_city_construction_dialog(
-                    &mut world.commands(),
-                    &mut session,
-                    nation,
-                    CityFacilitySlot::PowerPlant,
-                );
-            });
+        open_city_construction_dialog(
+            &mut app.world_mut().commands(),
+            CityFacilitySlot::PowerPlant,
+        );
         open_dialog(app, |scene: &generated::Citydlog9220| scene.capt)
     }
 
@@ -308,9 +309,9 @@ mod tests {
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn reopening_power_plant_refunds_before_confirm_or_cancel() -> anyhow::Result<()> {
         let mut app = construction_app(|major| {
-            major.city.power_plant_upgrade_queued = true;
-            major.common.treasury = 0;
-            major.economy.diplomacy_budget_base = 0;
+            major.city.production.power_plant_upgrade_queued = true;
+            major.common.treasury.0 = 0;
+            major.economy.credit.diplomacy_budget_base = 0;
         })?;
         for (confirm, expected_treasury) in [(true, 0), (false, 5_000)] {
             let generated::Citydlog9220 {
@@ -319,15 +320,15 @@ mod tests {
                 cncl: cancel,
                 ..
             } = open_power_plant(&mut app);
-            assert_eq!(major(&app).common.treasury, 5_000);
+            assert_eq!(treasury(&app), 5_000);
             assert_eq!(app.world().get::<Text>(cost).unwrap().0, "$5,000");
             assert!(app.world().get::<InteractionDisabled>(okay).is_none());
             let entity = if confirm { okay } else { cancel };
             app.world_mut().trigger(Activate { entity });
             app.world_mut().flush();
             assert!(app.world().get_entity(okay).is_err());
-            assert_eq!(major(&app).common.treasury, expected_treasury);
-            assert_eq!(major(&app).city.power_plant_upgrade_queued, confirm);
+            assert_eq!(treasury(&app), expected_treasury);
+            assert_eq!(upgrading(&app), confirm);
         }
         Ok(())
     }
@@ -336,17 +337,17 @@ mod tests {
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn power_plant_rejects_disabled_or_stale_confirmation() -> anyhow::Result<()> {
         let mut app = construction_app(|major| {
-            major.city.power_plant_upgrade_queued = false;
-            major.common.treasury = 0;
-            major.economy.diplomacy_budget_base = 0;
+            major.city.production.power_plant_upgrade_queued = false;
+            major.common.treasury.0 = 0;
+            major.economy.credit.diplomacy_budget_base = 0;
         })?;
         let okay = open_power_plant(&mut app).okay;
         assert!(app.world().get::<InteractionDisabled>(okay).is_some());
         app.world_mut().trigger(Activate { entity: okay });
         app.world_mut().flush();
         assert!(app.world().get_entity(okay).is_ok());
-        assert_eq!(major(&app).common.treasury, 0);
-        assert!(!major(&app).city.power_plant_upgrade_queued);
+        assert_eq!(treasury(&app), 0);
+        assert!(!upgrading(&app));
 
         // A stale enabled widget must not authorize an unaffordable purchase.
         app.world_mut()
@@ -357,8 +358,8 @@ mod tests {
         app.world_mut().trigger(Activate { entity: okay });
         app.world_mut().flush();
         assert!(app.world().get_entity(okay).is_err());
-        assert_eq!(major(&app).common.treasury, 0);
-        assert!(!major(&app).city.power_plant_upgrade_queued);
+        assert_eq!(treasury(&app), 0);
+        assert!(!upgrading(&app));
         Ok(())
     }
 
@@ -366,9 +367,9 @@ mod tests {
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn leaving_city_invalidates_a_queued_power_plant_purchase() -> anyhow::Result<()> {
         let mut app = construction_app(|major| {
-            major.city.power_plant_upgrade_queued = false;
-            major.common.treasury = 5_000;
-            major.economy.diplomacy_budget_base = 0;
+            major.city.production.power_plant_upgrade_queued = false;
+            major.common.treasury.0 = 5_000;
+            major.economy.credit.diplomacy_budget_base = 0;
         })?;
         let okay = open_power_plant(&mut app).okay;
         assert!(app.world().get::<InteractionDisabled>(okay).is_none());
@@ -378,8 +379,8 @@ mod tests {
             .resource_mut::<NextState<AppState>>()
             .set(AppState::StrategicMap);
         world.flush();
-        assert_eq!(major(&app).common.treasury, 5_000);
-        assert!(!major(&app).city.power_plant_upgrade_queued);
+        assert_eq!(treasury(&app), 5_000);
+        assert!(!upgrading(&app));
         Ok(())
     }
 
@@ -389,7 +390,7 @@ mod tests {
     {
         let facility = ExpandableFacility::SteelMill;
         let mut app = construction_app(|major| {
-            major.city.production_orders[facility.slot()] = 4;
+            major.city.production.production_orders[facility.slot()] = 4;
             major.city.orders.expansions[facility] = default();
             major.city.stockpile[ResourceKind::Lumber] = 4;
             major.city.stockpile[ResourceKind::Steel] = 4;
@@ -416,16 +417,14 @@ mod tests {
             }
             app.world_mut().flush();
             assert!(app.world().get_entity(okay).is_err());
-            let session = app.world().resource::<GameSession>();
-            assert_eq!(
-                session.game().city_order_quantity(
-                    session.active_major_nation(),
-                    CityOrderId::Expansion(facility)
-                ),
-                reserved
-            );
+            let nation = app.world().resource::<TurnState>().active_major_nation();
+            let orders = app.world().nation::<CityOrders>(nation);
+            assert_eq!(orders.expansions[facility].progress.quantity, reserved);
             for resource in [ResourceKind::Lumber, ResourceKind::Steel] {
-                assert_eq!(major(&app).city.stockpile[resource], 4 - reserved);
+                assert_eq!(
+                    app.world().nation::<Stockpile>(nation)[resource],
+                    4 - reserved
+                );
             }
         }
         Ok(())

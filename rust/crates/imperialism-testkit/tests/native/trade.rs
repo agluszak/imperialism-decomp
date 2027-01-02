@@ -1,7 +1,10 @@
 //! Native transition differentials for trade settlement and capacity.
 
 use super::NationCase;
-use imperialism_core::*;
+use bevy_ecs::prelude::*;
+use bevy_ecs::system::RunSystemOnce;
+use imperialism_model::*;
+use imperialism_simulation::*;
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -36,74 +39,114 @@ struct TradePolicySetCase {
     policy: TradePolicyScore,
 }
 
+fn settle(world: &mut World, nation: MajorNationId, transactions: Vec<TradeSettlement>) {
+    let entity = world.resource::<NationEntities>().nation(nation).unwrap();
+    let mut accounts = world.query::<TradeAccounts>();
+    let mut account = accounts.get_mut(world, entity).unwrap();
+    for transaction in transactions {
+        account.purchase(transaction.resource, transaction.amount, transaction.price);
+    }
+}
+
 native!(
     major_trade_settlement,
-    |state, case: MajorTradeSettlementCase| {
-        for settlement in case.settlements {
-            state.purchase_item(
-                case.nation,
-                settlement.resource,
-                settlement.amount,
-                settlement.price,
-            );
-        }
+    |world, case: MajorTradeSettlementCase| {
+        settle(world, case.nation, case.settlements);
     }
 );
 
 native!(
     purchased_items_phase,
-    |state, case: PurchasedItemsPhaseCase| {
-        state.remember_trade_bids(case.nation);
-        for purchase in case.purchases {
-            state.purchase_item(
-                case.nation,
-                purchase.resource,
-                purchase.amount,
-                purchase.price,
-            );
-        }
-        state.commit_purchased_items(case.nation);
+    |world, case: PurchasedItemsPhaseCase| {
+        let entity = world
+            .resource::<NationEntities>()
+            .nation(case.nation)
+            .unwrap();
+        world
+            .get_mut::<TradeLedger>(entity)
+            .unwrap()
+            .remember_trade_bids();
+        settle(world, case.nation, case.purchases);
+        let (mut ledger, mut stock) = world
+            .query::<(&mut TradeLedger, &mut Stockpile)>()
+            .get_mut(world, entity)
+            .unwrap();
+        ledger.settle_purchased_items(&mut stock);
     }
 );
 
-native!(recall_trade_bids, |state, case: NationCase| {
-    state.recall_trade_bids(case.nation);
+native!(recall_trade_bids, |world, case: NationCase| {
+    let entity = world
+        .resource::<NationEntities>()
+        .nation(case.nation)
+        .unwrap();
+    let (mut ledger, mut aid, stock) = world
+        .query::<(&mut TradeLedger, &mut AidAllocation, &Stockpile)>()
+        .get_mut(world, entity)
+        .unwrap();
+    imperialism_simulation::recall_trade_bids(&mut ledger, &mut aid, stock);
 });
 
-native!(player_trade_phase_reset, |state, case: NationCase| {
-    state.reset_player_trade_phase(case.nation);
+native!(player_trade_phase_reset, |world, case: NationCase| {
+    world
+        .run_system_once_with(reset_player_trade_phase, case.nation)
+        .unwrap();
 });
 
 native!(
     ai_capital_selection_trade_bids,
-    |state, case: NationCase| {
-        state.prepare_capital_trade_bids(case.nation);
+    |world, case: NationCase| {
+        world
+            .run_system_once_with(prepare_capital_trade_bids, case.nation)
+            .unwrap();
     }
 );
 
-native!(trade_capacity_refresh, |state, case: NationCase| {
-    state.refresh_merchant_capacity(case.nation);
+native!(trade_capacity_refresh, |world, case: NationCase| {
+    let entity = world
+        .resource::<NationEntities>()
+        .nation(case.nation)
+        .unwrap();
+    let (mut capacities, counts) = world
+        .query::<(&mut NationCapacities, &OutputCounts)>()
+        .get_mut(world, entity)
+        .unwrap();
+    set_merchant_capacity(&mut capacities, counts);
 });
 
-native!(trade_market_price, |state, (): ()| {
-    state.recalculate_trade_prices();
+native!(trade_market_price, |world, (): ()| {
+    world.resource_mut::<TradeMarket>().recalculate_prices();
 });
 
-native!(trade_policy_step, |state, case: TradePolicyStepCase| {
-    state.decrement_trade_policy_score(case.source, case.target);
+native!(trade_policy_step, |world, case: TradePolicyStepCase| {
+    let player = world
+        .resource::<NationEntities>()
+        .nation(case.source)
+        .unwrap();
+    let (treasury, mut trade) = world
+        .query::<(&Treasury, &mut TradePolicies)>()
+        .get_mut(world, player)
+        .unwrap();
+    trade.0[case.target] = trade.0[case.target].decrement_step(treasury.0);
 });
 
-native!(trade_policy_set, |state, case: TradePolicySetCase| {
-    state.set_trade_policy(case.nation, case.target, case.policy);
+native!(trade_policy_set, |world, case: TradePolicySetCase| {
+    let player = world
+        .resource::<NationEntities>()
+        .nation(case.nation)
+        .unwrap();
+    let mut players = world.query::<(DiplomacyAccount, &mut TradePolicies)>();
+    let (mut account, mut trade) = players.get_mut(world, player).unwrap();
+    account.set_trade_policy(case.nation, case.target, case.policy, &mut trade);
 });
 
 // DrainRankedDealsWithHumanAutoAccept exercises settlement under automatic acceptance.
 native!(
     [trade_phase, trade_phase_sell_only, second_turn_trade_phase],
-    |state, (): ()| {
-        let mut progress = state.begin_trade_phase();
-        while let TradeProgress::Offer(offer) = progress {
-            progress = state.reply_to_trade_offer(offer.amount, false);
+    |world, (): ()| {
+        world.run_schedule(RetailStep::Trade);
+        while let Some(offer) = pending_trade_offer(world.resource()) {
+            reply_to_trade_offer(world, offer.amount, false);
         }
     }
 );

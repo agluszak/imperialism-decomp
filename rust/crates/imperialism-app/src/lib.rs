@@ -7,8 +7,8 @@ mod ui;
 use bevy::input_focus::tab_navigation::TabNavigationPlugin;
 use bevy::prelude::*;
 use bevy::window::WindowPlugin;
-use imperialism_core::RandomGameNames;
 use imperialism_formats::{LoadedGame, RetailAssets};
+use imperialism_model::RandomGameNames;
 use std::path::PathBuf;
 
 pub(crate) use fonts::{RetailFont, RetailFonts};
@@ -97,6 +97,7 @@ fn add_game_plugins(app: &mut App) {
             TabNavigationPlugin,
             ui::RetailUiPlugin,
             ui::RetailViewportPlugin,
+            imperialism_simulation::SimulationPlugin,
             ui::GameSessionPlugin,
             ui::MainMenuPlugin,
             ui::LoadSavePlugin,
@@ -131,7 +132,7 @@ fn add_game_plugins(app: &mut App) {
 
 fn initialize_app_state(app: &mut App, initial_game: Option<LoadedGame>) {
     let screen = if let Some(loaded) = initial_game {
-        let destination = ui::load_save::loaded_game_destination(&loaded.game);
+        let destination = ui::load_save::loaded_game_destination(&loaded.game.turn);
         app.world_mut()
             .run_system_cached_with(ui::restore_game, loaded)
             .expect("the save is restored after the catalog and preferences load");

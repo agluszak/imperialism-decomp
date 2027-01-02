@@ -1,7 +1,9 @@
 //! Native transition differentials for city/transport phase orchestration.
 
 use super::{EmptyCase, NationCase};
-use imperialism_core::*;
+use bevy_ecs::system::RunSystemOnce;
+use imperialism_model::*;
+use imperialism_simulation::*;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
@@ -23,17 +25,23 @@ struct ProvinceDevelopment {
 oracle!(owned_region_development, |name| {
     let native = imperialism_testkit::run_native::<NationCase, RegionDevelopmentResult>(name)?;
     let id = native.result.provinces.province;
-    native.compare(|state, case| {
-        state.advance_owned_region_development_counters_and_handle_events(case.nation);
-        let province = &state.map().provinces[id];
+    native.compare(|world, case| {
+        let entity = world
+            .resource::<NationEntities>()
+            .nation(case.nation)
+            .unwrap();
+        world
+            .run_system_once_with(differential::advance_owned_regions, entity)
+            .unwrap();
+        let province = &GameSnapshot::capture(world).provinces[id];
         RegionDevelopmentResult {
             provinces: ProvinceDevelopment {
                 province: id,
-                owner: province.owner().expect("owned province"),
-                dev_stage: province.development_stage().retail(),
+                owner: province.owner.expect("owned province"),
+                dev_stage: province.development_stage.retail(),
                 last_turn: province.last_turn_tick,
                 dev_counts: ResourceKind::CITY_PRODUCTION
-                    .map(|item| province.resource_development_by_type()[item]),
+                    .map(|item| province.resource_development_by_type[item]),
             },
         }
     })
@@ -41,14 +49,18 @@ oracle!(owned_region_development, |name| {
 
 native!(
     [city_and_transport_phase, navy_growth_pending],
-    |state, _: EmptyCase| {
-        state.do_city_and_transport();
+    |world, _: EmptyCase| {
+        world.run_schedule(RetailStep::City);
     }
 );
 
-native!(army_growth_selected_general, |state, _: EmptyCase| {
-    let nation = MajorNationId::from_nation(state.turn().active_nation)
-        .expect("active nation is a great power");
-    state.activate_slot_and_update_ui(nation, MilitaryUnitKind::GeneralEra2);
-    state.do_city_and_transport();
+native!(army_growth_selected_general, |world, _: EmptyCase| {
+    let player = world.resource::<TurnState>().active_major_nation();
+    let entity = world.resource::<NationEntities>().nation(player).unwrap();
+    world.trigger(ActivateLandUnit {
+        entity,
+        kind: MilitaryUnitKind::GeneralEra2,
+    });
+    world.flush();
+    world.run_schedule(RetailStep::City);
 });

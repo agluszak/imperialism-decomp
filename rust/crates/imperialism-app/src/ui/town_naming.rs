@@ -1,17 +1,16 @@
-use crate::ui::GameSession;
 use crate::ui::generated;
 use crate::ui::retail::SceneParts;
 use crate::ui::session::TurnResponse;
-use crate::ui::widgets::ResourceDialog;
-use crate::ui::widgets::ResourceDialogControls;
+use crate::ui::widgets::{ResourceDialog, ResourceDialogControls};
 use crate::ui::window::{DialogChoice, open_dialog};
 use crate::{AppState, RetailAssetsResource};
 use bevy::input_focus::AutoFocus;
 use bevy::prelude::*;
 use bevy::text::{EditableText, EditableTextFilter};
 use bevy::ui_widgets::SelectAllOnFocus;
-use imperialism_core::{TownNaming, TurnAnswer};
 use imperialism_formats::{TOWN_NAME_LENGTH, is_save_text_character, normalize_town_name};
+use imperialism_model::{NationEntities, TownNaming, TownState, TownTile, Towns, TurnContinuation};
+use imperialism_simulation::{TurnAnswer, current_town_naming};
 
 pub(crate) struct TownNamingPlugin;
 
@@ -37,19 +36,26 @@ fn bind_town_naming(
     scenes: SceneParts<generated::Mapview3508>,
     mut nodes: Query<(&mut Node, Option<&mut ImageNode>)>,
     retail_assets: Res<RetailAssetsResource>,
-    session: Res<GameSession>,
+    nations: Res<NationEntities>,
+    towns: Query<&Towns>,
+    markers: Query<(&TownTile, &TownState)>,
+    continuation: Res<TurnContinuation>,
 ) {
     let scene = scenes.of(root);
     let Some(TownNaming {
         nation,
         tile,
         suggestion,
-    }) = session.game().current_town_naming()
+    }) = current_town_naming(&continuation)
     else {
         return;
     };
     let suggestion = retail_assets.ui_string(0x1c52, u16::from(suggestion));
-    let yields = session.game().nations().major(nation).towns[&tile].resource_yield_by_type;
+    let yields = markers
+        .iter_many(towns.get(nations[nation]).unwrap().iter())
+        .matched()
+        .find_map(|(location, town)| (location.0 == tile).then_some(town.resource_yield_by_type))
+        .expect("the named town is in the game");
     let name = scene.name;
     commands.entity(name).insert((
         AutoFocus,

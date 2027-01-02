@@ -1,12 +1,11 @@
 //! Confirmed `TWorldView::DoKeyEvent` bindings for the strategic map.
 
 use super::MapInteraction;
-use super::map_modals::{spawn_army_roster, spawn_civilian_roster, spawn_navy_roster};
+use super::map_interaction::CenterSelection;
+use super::map_modals::{OpenArmyRoster, OpenNavyRoster, spawn_civilian_roster};
 use super::map_search::MapSearch;
 use crate::AppState;
-use crate::ui::GameSession;
 use crate::ui::input::screen_accepts_input;
-use crate::ui::session::GameActions;
 use bevy::input::{
     ButtonState,
     keyboard::{Key, KeyboardInput},
@@ -14,7 +13,8 @@ use bevy::input::{
 use bevy::input_focus::FocusedInput;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use imperialism_core::{NavyRosterKind, TileId};
+use imperialism_model::{HomeTile, MapMgr, NationEntities, TileId, TurnState};
+use imperialism_simulation::{FreePlayerShips, NavyRosterKind, WakeArmies, WakeCivilians};
 
 pub(super) fn register(app: &mut App) {
     app.add_observer(
@@ -75,37 +75,35 @@ fn map_hotkeys(
 fn apply_shortcut(
     shortcut: On<MapShortcut>,
     mut commands: Commands,
-    mut session: ResMut<GameSession>,
+    turn: Res<TurnState>,
+    map_state: Res<MapMgr>,
+    nations: Res<NationEntities>,
+    homes: Query<&HomeTile>,
     mut map: MapInteraction,
 ) {
     match *shortcut {
         MapShortcut::Search(search) => search.open(&mut commands),
         MapShortcut::CivilianRoster => spawn_civilian_roster(&mut commands),
-        MapShortcut::ArmyRoster => spawn_army_roster(&mut commands),
-        MapShortcut::NavyRoster => spawn_navy_roster(&mut commands, NavyRosterKind::Nation),
-        MapShortcut::WakeArmies => {
-            if let Some(cycle) = session.act(|player| player.wake_armies(map.selection.0)) {
-                map.show_cycle(session.game(), &mut commands, cycle);
-            }
-        }
-        MapShortcut::WakeCivilians => {
-            if let Some(cycle) = session.act(|player| player.wake_civilians(map.selection.0)) {
-                map.show_cycle(session.game(), &mut commands, cycle);
-            }
-        }
-        MapShortcut::CenterTile(tile) => map.center_on(session.game(), tile),
-        MapShortcut::CenterSelection => map.center_selection(session.game()),
+        MapShortcut::ArmyRoster => commands.trigger(OpenArmyRoster),
+        MapShortcut::NavyRoster => commands.trigger(OpenNavyRoster(NavyRosterKind::Nation)),
+        MapShortcut::WakeArmies => commands.trigger(WakeArmies(map.selection.0)),
+        MapShortcut::WakeCivilians => commands.trigger(WakeCivilians(map.selection.0)),
+        MapShortcut::CenterTile(tile) => map.center_on(tile, &map_state),
+        MapShortcut::CenterSelection => commands.trigger(CenterSelection),
         MapShortcut::CenterHome => {
-            let game = session.game();
-            if let Some(tile) = game.representative_tile_for_nation(game.turn().active_nation) {
-                map.center_on(session.game(), tile);
+            if let Some(tile) = map_state.representative_tile_index_for_nation(
+                turn.active_nation,
+                nations
+                    .nation(turn.active_nation)
+                    .and_then(|entity| homes.get(entity).ok())
+                    .and_then(|home| home.0),
+                false,
+            ) {
+                map.center_on(tile, &map_state);
             }
         }
-        MapShortcut::FreeShips => {
-            let next = session.act(|player| player.free_player_ships(map.selection.0));
-            map.show(session.game(), next);
-        }
-        MapShortcut::ToggleZoom => map.view.toggle_zoom(session.game()),
+        MapShortcut::FreeShips => commands.trigger(FreePlayerShips(map.selection.0)),
+        MapShortcut::ToggleZoom => map.view.toggle_zoom(&map_state),
     }
 }
 
@@ -116,7 +114,7 @@ mod tests {
     use crate::RetailAssetsResource;
     use crate::ui::test_support::key_event;
     use crate::ui::{self, test_support, window::ModalWindow};
-    use imperialism_core::StrategicSelection;
+    use imperialism_simulation::StrategicSelection;
 
     fn press(app: &mut App, window: Entity, key_code: KeyCode, letter: &str) {
         app.world_mut().trigger(key_event(window, key_code, letter));
@@ -128,6 +126,7 @@ mod tests {
         ui::insert_game_session_world(app.world_mut(), test_support::beginning_of_game());
         app.world_mut().spawn(MapSelection::default());
         register(&mut app);
+        super::super::map_interaction::register(&mut app);
         super::super::map_modals::register(&mut app);
         let window = app
             .world_mut()
@@ -197,8 +196,9 @@ mod tests {
         let mut app = test_support::retail_app(AppState::StrategicMap)?;
         let (game, engineer, tile, _) = two_engineers();
         let mut centered = OceanViewport::default();
-        centered.center_on(tile, &game.map().geometry());
+        centered.center_on(tile, &game.map.geometry());
         ui::insert_game_session_world(app.world_mut(), game);
+        let engineer = test_support::civilian(engineer, app.world_mut());
         app.init_resource::<ButtonInput<KeyCode>>()
             .add_plugins(super::super::StrategicMapPlugin);
         let window = app
@@ -215,12 +215,9 @@ mod tests {
             .get_ref::<MapSelection>()
             .unwrap()
             .last_changed();
-        let initial_tick = app.world().resource_ref::<GameSession>().last_changed();
-        let camera = |app: &App| {
-            assert_eq!(
-                app.world().resource_ref::<GameSession>().last_changed(),
-                initial_tick
-            );
+        let initial_tick = test_support::game_ticks(app.world_mut());
+        let camera = |app: &mut App| {
+            assert_eq!(test_support::game_ticks(app.world_mut()), initial_tick);
             let selection = app.world().entity(root).get_ref::<MapSelection>().unwrap();
             assert_eq!(selection.0, selected);
             assert_eq!(selection.last_changed(), selection_tick);
@@ -228,15 +225,15 @@ mod tests {
         };
 
         press(&mut app, window, KeyCode::KeyZ, "z");
-        assert!(camera(&app).is_overview());
+        assert!(camera(&mut app).is_overview());
         // Move off the engineer so ignoring the center key would fail the test.
         *app.world_mut().resource_mut::<StrategicView>() = StrategicView::Overview(OceanViewport {
             origin: IVec2::new(40, 20),
         });
         press(&mut app, window, KeyCode::KeyC, "c");
-        assert_eq!(camera(&app), StrategicView::Overview(centered));
+        assert_eq!(camera(&mut app), StrategicView::Overview(centered));
         press(&mut app, window, KeyCode::KeyZ, "Z");
-        assert!(!camera(&app).is_overview());
+        assert!(!camera(&mut app).is_overview());
         Ok(())
     }
 

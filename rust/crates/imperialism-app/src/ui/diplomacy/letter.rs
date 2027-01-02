@@ -76,23 +76,24 @@ pub(super) fn answer_diplomacy_offer<const ACCEPT: bool>(
 
 pub(super) fn pose_next_letter(
     mut screen: Single<&mut DiplomacyScreen>,
-    session: Res<GameSession>,
+    pending: Res<PendingWorkState>,
+    continuation: Res<TurnContinuation>,
 ) {
-    screen.pose_pending(session.game());
+    screen.pose_pending(&pending, &continuation);
 }
 
 fn diplomacy_offer_message(
-    state: &GameState,
     assets: &RetailAssetsResource,
     prompt: DiplomacyOfferPrompt,
+    diplomacy: &DiplomacyState,
+    target: &str,
 ) -> String {
-    let target = nation_label(state, prompt.source);
     let (group, index) = match prompt.policy {
         DiplomacyPolicy::JoinEmpire => (0x274a, 0),
-        DiplomacyPolicy::Alliance if prompt.warns_of_entanglements(state) => (0x274a, 8),
+        DiplomacyPolicy::Alliance if prompt.warns_of_entanglements(diplomacy) => (0x274a, 8),
         DiplomacyPolicy::Alliance => (0x274a, 1),
         DiplomacyPolicy::NonAggressionPact => (0x274a, 2),
-        DiplomacyPolicy::PeaceTreaty if prompt.warns_of_entanglements(state) => (0x274a, 9),
+        DiplomacyPolicy::PeaceTreaty if prompt.warns_of_entanglements(diplomacy) => (0x274a, 9),
         DiplomacyPolicy::PeaceTreaty => (0x274a, 3),
         DiplomacyPolicy::JoinEmpireWithWarEntanglements => (0x274a, 4),
         // A saved proposal queue can also contain unilateral orders.
@@ -101,43 +102,58 @@ fn diplomacy_offer_message(
         | DiplomacyPolicy::BuildConsulate
         | DiplomacyPolicy::BuildEmbassy => return String::new(),
     };
-    assets.fill_brackets(&assets.get_string(group, index), &[&target, &target])
+    assets.fill_brackets(&assets.get_string(group, index), &[target, target])
 }
 
 fn diplomacy_war_join_message(
-    state: &GameState,
     assets: &RetailAssetsResource,
     prompt: DiplomacyWarJoinPrompt,
+    diplomacy: &DiplomacyState,
+    minor: &str,
+    enemy: &str,
 ) -> String {
-    let minor = nation_label(state, prompt.target);
-    let enemy = nation_label(state, prompt.source);
-    let entangled = prompt.warns_of_entanglements(state);
+    let entangled = prompt.warns_of_entanglements(diplomacy);
     let (index, args): (u16, [&str; 4]) = match prompt.kind {
         DiplomacyWarJoinKind::DefendMinor => {
-            (if entangled { 4 } else { 0 }, [&enemy, &minor, &enemy, ""])
+            (if entangled { 4 } else { 0 }, [enemy, minor, enemy, ""])
         }
-        DiplomacyWarJoinKind::JoinTargetAlly => (
-            if entangled { 5 } else { 1 },
-            [&enemy, &minor, &minor, &enemy],
-        ),
-        DiplomacyWarJoinKind::JoinSourceAlly => (2, [&enemy, &minor, &enemy, &minor]),
-        DiplomacyWarJoinKind::AnnexMinor => (
-            if entangled { 8 } else { 3 },
-            [&minor, &enemy, &minor, &minor],
-        ),
+        DiplomacyWarJoinKind::JoinTargetAlly => {
+            (if entangled { 5 } else { 1 }, [enemy, minor, minor, enemy])
+        }
+        DiplomacyWarJoinKind::JoinSourceAlly => (2, [enemy, minor, enemy, minor]),
+        DiplomacyWarJoinKind::AnnexMinor => {
+            (if entangled { 8 } else { 3 }, [minor, enemy, minor, minor])
+        }
     };
     assets.fill_brackets(&assets.get_string(0x2729, index), &args)
 }
 
 pub(super) fn render_diplomacy_letter(
     mut text: Single<&mut Text, With<DiplomacyLetter>>,
-    session: Res<GameSession>,
+    diplomacy: Res<DiplomacyState>,
+    nations: Res<NationEntities>,
+    names: Query<&CountryName>,
+    pending: Res<PendingWorkState>,
+    continuation: Res<TurnContinuation>,
     assets: Res<RetailAssetsResource>,
 ) {
-    let game = session.game();
-    text.0 = match game.diplomacy_phase_result() {
-        DiplomacyPhaseResult::Offer(prompt) => diplomacy_offer_message(game, &assets, prompt),
-        DiplomacyPhaseResult::WarJoin(prompt) => diplomacy_war_join_message(game, &assets, prompt),
+    let name = |id: NationId| {
+        nations
+            .nation(id)
+            .and_then(|entity| names.get(entity).ok())
+            .map_or("", |name| name.0.as_str())
+    };
+    text.0 = match diplomacy_phase_result(&pending, &continuation) {
+        DiplomacyPhaseResult::Offer(prompt) => {
+            diplomacy_offer_message(&assets, prompt, &diplomacy, name(prompt.source))
+        }
+        DiplomacyPhaseResult::WarJoin(prompt) => diplomacy_war_join_message(
+            &assets,
+            prompt,
+            &diplomacy,
+            name(prompt.target),
+            name(prompt.source),
+        ),
         DiplomacyPhaseResult::Resolved => unreachable!("bound letter requires a diplomacy prompt"),
     };
 }

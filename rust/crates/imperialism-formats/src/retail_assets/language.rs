@@ -1,6 +1,6 @@
 use super::{NEWS_TAB_NAME, NEWS_TEX_NAME, RetailAssetError, installed_path, read_file};
 use crate::windows_1252;
-use imperialism_core::NationId;
+use imperialism_model::NationId;
 use std::collections::BTreeMap;
 use std::path::Path;
 

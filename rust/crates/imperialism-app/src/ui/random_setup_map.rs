@@ -77,7 +77,7 @@ fn select_map_nation(click: On<SelectMapNation>, mut preview: ResMut<RandomPlane
 fn map_click_uses_original_position_on_replaced_surface() -> anyhow::Result<()> {
     use crate::AppState;
     use crate::ui::satellite_preview::SetupMap;
-    use imperialism_core::{MajorNationId, TileOwnerTag};
+    use imperialism_model::{MajorNationId, TileOwnerTag};
 
     let mut app = crate::ui::test_support::retail_app(AppState::RandomSetup)?;
     let names = app

@@ -1,14 +1,14 @@
 use super::conversions::{option_i8, optional_u8};
 use super::parse::MapFormat;
-use super::project::province_table;
+use super::project::{province_land, province_record, province_table};
 use super::{
     PROVINCE_COUNT, PROVINCE_FIXED_SERIALIZED_SIZE, SCENARIO_NAME_BYTES,
     SCENARIO_NAME_HEADER_BYTES, TERRAIN_TILE_SERIALIZED_SIZE,
 };
 use crate::legacy_stream::LegacyStream;
-use imperialism_core::{
-    MapMgr, MapTopology, ProvinceId, STRATEGIC_MAP_WIDTH, STRATEGIC_TILE_COUNT, TerrainKind,
-    TileId, TileOwnerTag,
+use imperialism_model::{
+    MapMgr, MapTopology, ProvinceId, ProvinceRecords, STRATEGIC_MAP_WIDTH, STRATEGIC_TILE_COUNT,
+    TerrainKind, TileId, TileOwnerTag,
 };
 
 // TSimMgr::LoadScenario sets the no-horizontal-wrap flag to 1 (0x57ca5d)
@@ -19,7 +19,7 @@ const PROVINCE_BYTES: usize =
 const EXPECTED_BYTES: usize =
     STRATEGIC_TILE_COUNT * TERRAIN_TILE_SERIALIZED_SIZE + PROVINCE_COUNT * PROVINCE_BYTES;
 
-pub(crate) fn decode_scenario_map(bytes: &[u8]) -> Result<MapMgr, String> {
+pub(crate) fn decode_scenario_map(bytes: &[u8]) -> Result<(MapMgr, ProvinceRecords), String> {
     if bytes.len() != EXPECTED_BYTES {
         return Err(format!(
             "scenario map has {} bytes; expected {EXPECTED_BYTES}",
@@ -77,11 +77,12 @@ pub(crate) fn decode_scenario_map(bytes: &[u8]) -> Result<MapMgr, String> {
         }
     }
 
-    let provinces = province_table(&records).map_err(|error| error.to_string())?;
-    let mut map = MapMgr::from_parts(SCENARIO_TOPOLOGY, tiles, provinces);
+    let land = province_table(&records, province_land).map_err(|error| error.to_string())?;
+    let provinces = province_table(&records, province_record).map_err(|error| error.to_string())?;
+    let mut map = MapMgr::from_parts(SCENARIO_TOPOLOGY, tiles, land);
     map.index_province_neighbors(records[0].adjacent_region_ids.len());
     assign_sequential_region_classes(&mut map);
-    Ok(map)
+    Ok((map, provinces))
 }
 
 /// TMapMgr::GenerateMap numbers connected components in province order.
@@ -100,7 +101,7 @@ fn assign_sequential_region_classes(map: &mut MapMgr) {
             let record = &mut map.provinces[current];
             if record.region_class != class {
                 record.region_class = class;
-                pending.extend(record.adjacency().iter().rev());
+                pending.extend(record.adjacency.iter().rev());
             }
         }
     }
@@ -108,7 +109,7 @@ fn assign_sequential_region_classes(map: &mut MapMgr) {
 
 #[test]
 fn scenario_links_replace_stale_records_before_projection() {
-    use imperialism_core::{NationId, ResourceKind};
+    use imperialism_model::{NationId, ResourceKind};
 
     let mut bytes = vec![0; EXPECTED_BYTES];
     let (tiles, records) = bytes.split_at_mut(STRATEGIC_TILE_COUNT * TERRAIN_TILE_SERIALIZED_SIZE);
@@ -138,12 +139,13 @@ fn scenario_links_replace_stale_records_before_projection() {
         record[0xa2..=0xa3].fill(0xff);
     }
 
-    let map = decode_scenario_map(&bytes).unwrap();
+    let (map, provinces) = decode_scenario_map(&bytes).unwrap();
+    let owner = Some(NationId::new(3));
+    assert_eq!(provinces[ProvinceId::new(0)].owner, owner);
     let first = &map.provinces[ProvinceId::new(0)];
-    assert_eq!(first.owner(), Some(NationId::new(3)));
-    assert_eq!(first.former_owner(), first.owner());
+    assert_eq!(first.former_owner, owner);
     assert_eq!(first.linked_tiles, [TileId::new(0), TileId::new(1)]);
-    assert_eq!(first.adjacency(), &[ProvinceId::new(1)]);
+    assert_eq!(first.adjacency, &[ProvinceId::new(1)]);
     assert_eq!(first.adjacency_anchor_tiles, [TileId::new(2)]);
     assert_eq!(first.resource_presence_mask, 2);
     assert_eq!(map.provinces[ProvinceId::new(1)].region_class, Some(0));

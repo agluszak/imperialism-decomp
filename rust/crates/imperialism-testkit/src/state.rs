@@ -1,28 +1,25 @@
 //! Semantic comparison of a reconstructed save with the state after a Rust operation.
 
 use anyhow::{Context, Result, ensure};
-use imperialism_core::{
-    GameState, MajorNationId, MissionData, NationId, NationTable, ShipId,
-    differential::{continuation, mission_rosters},
-};
+use imperialism_model::{GameSnapshot, MajorNationId, MissionData, NationId, NationTable, ShipId};
 use serde::Serialize;
 use serde_json::{Value, to_value};
 use std::collections::HashMap;
 
 use crate::difference_at;
 
-pub fn assert_game_state_eq(expected: &GameState, actual: &GameState) -> Result<()> {
-    crate::assert_capture_eq("rng", expected.rng(), actual.rng())?;
-    crate::assert_capture_eq("turn", expected.turn(), actual.turn())?;
+pub fn assert_game_state_eq(expected: &GameSnapshot, actual: &GameSnapshot) -> Result<()> {
+    crate::assert_capture_eq("rng", &expected.rng, &actual.rng)?;
+    crate::assert_capture_eq("turn", &expected.turn, &actual.turn)?;
 
     // The operation may have installed a story catalog. It is not persisted,
     // so align only that input before trying the inexpensive typed comparison.
     let mut with_catalog;
-    let expected = if expected.game_data() == actual.game_data() {
+    let expected = if expected.data == actual.data {
         expected
     } else {
         with_catalog = expected.clone();
-        with_catalog.set_game_data(actual.game_data().clone());
+        with_catalog.data = actual.data.clone();
         &with_catalog
     };
 
@@ -31,10 +28,10 @@ pub fn assert_game_state_eq(expected: &GameState, actual: &GameState) -> Result<
     if expected != actual || !same_object_order(expected, actual) {
         // Avoid expanding thousands of tiles to diagnose one map edit.
         if let Some((index, (a, b))) = expected
-            .map()
+            .map
             .tiles
             .iter()
-            .zip(actual.map().tiles.iter())
+            .zip(actual.map.tiles.iter())
             .enumerate()
             .find(|(_, (a, b))| a != b)
         {
@@ -51,14 +48,14 @@ pub fn assert_game_state_eq(expected: &GameState, actual: &GameState) -> Result<
 
 // A save records one roster per country. The interleaving of countries in the
 // Rust unit maps is not persisted, but the order within each roster is.
-fn check_roster_order(expected: &GameState, actual: &GameState) -> Result<()> {
-    let rosters = |game: &GameState| {
+fn check_roster_order(expected: &GameSnapshot, actual: &GameSnapshot) -> Result<()> {
+    let rosters = |game: &GameSnapshot| {
         let mut rosters = NationTable::<(Vec<_>, Vec<_>)>::default();
-        for (id, unit) in game.military_units() {
-            rosters[unit.nation()].0.push(id);
+        for (id, unit) in game.military_units.entries() {
+            rosters[unit.nation].0.push(id);
         }
-        for (id, unit) in game.civilian_units() {
-            rosters[unit.nation()].1.push(id);
+        for (id, unit) in game.civilian_units.entries() {
+            rosters[unit.nation].1.push(id);
         }
         rosters
     };
@@ -78,12 +75,9 @@ fn check_roster_order(expected: &GameState, actual: &GameState) -> Result<()> {
         );
     }
     for id in MajorNationId::all() {
-        if let Some(major) = expected.nations().try_major(id) {
+        if let Some(major) = expected.nations.try_major(id) {
             ensure!(
-                major
-                    .towns
-                    .keys()
-                    .eq(actual.nations().major(id).towns.keys()),
+                major.towns.keys().eq(actual.nations.major(id).towns.keys()),
                 "towns order differs for {id:?}"
             );
         }
@@ -91,22 +85,24 @@ fn check_roster_order(expected: &GameState, actual: &GameState) -> Result<()> {
     Ok(())
 }
 
-fn same_object_order(left: &GameState, right: &GameState) -> bool {
-    left.ships().eq(right.ships())
-        && left.admirals().eq(right.admirals())
+fn same_object_order(left: &GameSnapshot, right: &GameSnapshot) -> bool {
+    left.navy.ships().eq(right.navy.ships())
+        && left.navy.admirals().eq(right.navy.admirals())
         && left
+            .navy
             .task_forces()
-            .zip(right.task_forces())
+            .zip(right.navy.task_forces())
             .all(|((id, a), (other, b))| id == other && a.ships().eq(b.ships()))
         && left
-            .missions()
-            .zip(right.missions())
+            .missions
+            .entries()
+            .zip(right.missions.entries())
             .all(|((id, a), (other, b))| {
-                let (army_a, navy_a) = mission_rosters(&a.data);
-                let (army_b, navy_b) = mission_rosters(&b.data);
                 id == other
-                    && army_a.map(|a| a.units.as_slice()) == army_b.map(|b| b.units.as_slice())
-                    && navy_a.map(|a| a.ships.as_slice()) == navy_b.map(|b| b.ships.as_slice())
+                    && a.data.army().map(|a| a.units.as_slice())
+                        == b.data.army().map(|b| b.units.as_slice())
+                    && a.data.navy().map(|a| a.ships.as_slice())
+                        == b.data.navy().map(|b| b.ships.as_slice())
             })
 }
 
@@ -121,16 +117,17 @@ fn changed<T: PartialEq + Serialize + ?Sized>(value: &T, peer: &T) -> Result<Val
     }
 }
 
-fn semantic_state(game: &GameState, peer: &GameState) -> Result<Value> {
+fn semantic_state(game: &GameSnapshot, peer: &GameSnapshot) -> Result<Value> {
     let mut state = Value::Object(Default::default());
     macro_rules! sections {
         ($($field:ident),+ $(,)?) => {
-            $(state[stringify!($field)] = changed(game.$field(), peer.$field())?;)+
+            $(state[stringify!($field)] = changed(&game.$field, &peer.$field)?;)+
         };
     }
     sections!(
         unit_ids,
         map,
+        provinces,
         ocean,
         market,
         technology,
@@ -140,16 +137,24 @@ fn semantic_state(game: &GameState, peer: &GameState) -> Result<Value> {
         battle_reports,
         nations,
     );
-    state["continuation"] = changed(continuation(game), continuation(peer))?;
-    state["military_units"] = if game.military_units().eq(peer.military_units()) {
+    state["continuation"] = changed(&game.continuation, &peer.continuation)?;
+    state["military_units"] = if game
+        .military_units
+        .entries()
+        .eq(peer.military_units.entries())
+    {
         Value::Null
     } else {
-        to_value(game.military_units().collect::<HashMap<_, _>>())?
+        to_value(game.military_units.entries().collect::<HashMap<_, _>>())?
     };
-    state["civilian_units"] = if game.civilian_units().eq(peer.civilian_units()) {
+    state["civilian_units"] = if game
+        .civilian_units
+        .entries()
+        .eq(peer.civilian_units.entries())
+    {
         Value::Null
     } else {
-        to_value(game.civilian_units().collect::<HashMap<_, _>>())?
+        to_value(game.civilian_units.entries().collect::<HashMap<_, _>>())?
     };
     if !state["nations"].is_null() {
         omit_uninitialized_town_flags(game, &mut state)?;
@@ -158,9 +163,9 @@ fn semantic_state(game: &GameState, peer: &GameState) -> Result<Value> {
     Ok(state)
 }
 
-fn omit_uninitialized_town_flags(game: &GameState, state: &mut Value) -> Result<()> {
-    for id in MajorNationId::all().filter(|&id| game.nations().major_is_present(id)) {
-        for (tile, town) in &game.nations().major(id).towns {
+fn omit_uninitialized_town_flags(game: &GameSnapshot, state: &mut Value) -> Result<()> {
+    for id in MajorNationId::all().filter(|&id| game.nations.try_major(id).is_some()) {
+        for (tile, town) in &game.nations.major(id).towns {
             // TTown::ITown leaves this byte uninitialized until the first yield calculation.
             if town.created_turn > 0
                 && town
@@ -181,13 +186,15 @@ fn omit_uninitialized_town_flags(game: &GameState, state: &mut Value) -> Result<
 
 // Saves encode links by list position. The process-local allocator and the
 // numeric keys it hands out can differ after objects have been removed.
-fn project_objects(game: &GameState, state: &mut Value) -> Result<()> {
+fn project_objects(game: &GameSnapshot, state: &mut Value) -> Result<()> {
     let ships: HashMap<_, _> = game
+        .navy
         .ships()
         .enumerate()
         .map(|(i, (id, _))| (id, i))
         .collect();
     let forces: HashMap<_, _> = game
+        .navy
         .task_forces()
         .enumerate()
         .map(|(i, (id, _))| (id, i))
@@ -200,9 +207,9 @@ fn project_objects(game: &GameState, state: &mut Value) -> Result<()> {
     };
     let member = |(id, selected): (ShipId, bool)| Ok((ship(id)?, selected));
 
-    state["navy"]["ships"] = to_value(game.ships().map(|(_, ship)| ship).collect::<Vec<_>>())?;
+    state["navy"]["ships"] = to_value(game.navy.ships().map(|(_, ship)| ship).collect::<Vec<_>>())?;
     let mut admirals = Vec::new();
-    for (_, admiral) in game.admirals() {
+    for (_, admiral) in game.navy.admirals() {
         let mut row = to_value(admiral)?;
         row["ship"] = to_value(admiral.ship.map(ship).transpose()?)?;
         admirals.push(row);
@@ -210,18 +217,18 @@ fn project_objects(game: &GameState, state: &mut Value) -> Result<()> {
     state["navy"]["admirals"] = Value::Array(admirals);
 
     let mut task_forces = Vec::new();
-    for (_, force) in game.task_forces() {
+    for (_, force) in game.navy.task_forces() {
         let mut row = to_value(force)?;
-        row["flagship"] = to_value(force.flagship().map(ship).transpose()?)?;
+        row["flagship"] = to_value(force.flagship.map(ship).transpose()?)?;
         row["ships"] = to_value(force.ships().map(member).collect::<Result<Vec<_>>>()?)?;
         task_forces.push(row);
     }
     state["navy"]["task_forces"] = Value::Array(task_forces);
 
     let mut missions = Vec::new();
-    for (_, mission) in game.missions() {
+    for (_, mission) in game.missions.entries() {
         let mut row = to_value(mission)?;
-        if let (_, Some(navy)) = mission_rosters(&mission.data) {
+        if let Some(navy) = mission.data.navy() {
             let data = &mut row["data"];
             let navy_row = match mission.data {
                 MissionData::Invade { .. } => &mut data["beachhead"],
@@ -254,18 +261,20 @@ fn project_objects(game: &GameState, state: &mut Value) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use imperialism_core::{
-        GameData, GameStateParts, Navy, NavyMissionSelection, NavyMissionState, RetailCrtRng,
-        RetailLcg, RngState, ShipState,
-    };
     use imperialism_formats::LegacySaveV62;
+    use imperialism_model::{
+        GameData, GameSnapshot, NavyMissionSelection, NavyMissionState, NavyRecord, RetailCrtRng,
+        RetailLcg, ShipRecord, SimulationRng,
+    };
 
-    fn load(bytes: &[u8]) -> Result<GameStateParts> {
-        Ok(LegacySaveV62::parse(bytes)?.game_state_parts(RngState {
-            crt_rand: RetailCrtRng::from_state(1),
-            map_generation: RetailLcg::from_state(2),
-            zone_status: RetailLcg::from_state(3),
-        })?)
+    fn load(bytes: &[u8]) -> Result<GameSnapshot> {
+        Ok(
+            LegacySaveV62::parse(bytes)?.game_state_parts(SimulationRng {
+                crt_rand: RetailCrtRng::from_state(1),
+                map_generation: RetailLcg::from_state(2),
+                zone_status: RetailLcg::from_state(3),
+            })?,
+        )
     }
 
     const START: &[u8] = include_bytes!("../../../../fixtures/retail/beginning_of_game.imp");
@@ -273,7 +282,7 @@ mod tests {
 
     #[test]
     fn comparison_covers_every_serialized_game_section() -> Result<()> {
-        let game = GameState::from_parts(load(START)?);
+        let game = load(START)?.with_loaded_stacks();
         let mut serialized = to_value(&game)?;
         let fields = serialized.as_object_mut().unwrap();
         // RNG and turn are compared directly. Local object ids are replaced by ordinals.
@@ -291,9 +300,9 @@ mod tests {
     #[test]
     fn reports_a_changed_tile_by_index() -> Result<()> {
         let mut parts = load(START)?;
-        let expected = GameState::from_parts(parts.clone());
+        let expected = parts.clone().with_loaded_stacks();
         parts.map.tiles[800].gate ^= 1;
-        let error = assert_game_state_eq(&expected, &GameState::from_parts(parts)).unwrap_err();
+        let error = assert_game_state_eq(&expected, &parts.with_loaded_stacks()).unwrap_err();
         assert!(
             error.to_string().starts_with("map.tiles[800].gate"),
             "{error}"
@@ -304,9 +313,9 @@ mod tests {
     #[test]
     fn compares_a_suspended_turn_even_with_identical_saves() -> Result<()> {
         let mut parts = load(START)?;
-        let expected = GameState::from_parts(parts.clone());
-        parts.continuation = imperialism_core::TurnContinuation::DealBook;
-        let error = assert_game_state_eq(&expected, &GameState::from_parts(parts)).unwrap_err();
+        let expected = parts.clone().with_loaded_stacks();
+        parts.continuation = imperialism_model::TurnContinuation::DealBook;
+        let error = assert_game_state_eq(&expected, &parts.with_loaded_stacks()).unwrap_err();
         assert!(error.to_string().contains("continuation"), "{error}");
         Ok(())
     }
@@ -314,9 +323,9 @@ mod tests {
     #[test]
     fn game_state_comparison_reports_reordered_missions() -> Result<()> {
         let mut parts = load(START)?;
-        let expected = GameState::from_parts(parts.clone());
+        let expected = parts.clone().with_loaded_stacks();
         parts.missions.swap_indices(0, 1);
-        let actual = GameState::from_parts(parts);
+        let actual = parts.with_loaded_stacks();
         assert!(expected == actual);
         let error = assert_game_state_eq(&expected, &actual).unwrap_err();
         assert!(error.to_string().starts_with("missions[0]."), "{error}");
@@ -326,9 +335,9 @@ mod tests {
     #[test]
     fn roster_order_is_checked_within_each_country() -> Result<()> {
         let mut parts = load(START)?;
-        let expected = GameState::from_parts(parts.clone());
+        let expected = parts.clone().with_loaded_stacks();
         parts.military_units.swap_indices(0, 1);
-        let actual = GameState::from_parts(parts);
+        let actual = parts.with_loaded_stacks();
         assert!(expected == actual);
         let error = assert_game_state_eq(&expected, &actual).unwrap_err();
         assert!(
@@ -340,7 +349,7 @@ mod tests {
 
     #[test]
     fn only_a_new_town_without_yields_can_have_an_uninitialized_city_flag() -> Result<()> {
-        use imperialism_core::{MajorNationTable, Nations, ResourceKind};
+        use imperialism_model::{MajorNationTable, NationRecords, ResourceKind};
 
         let parts = load(START)?;
         let game = |created_turn, amount, flag| {
@@ -351,8 +360,8 @@ mod tests {
             town.resource_yield_by_type = Default::default();
             town.resource_yield_by_type[ResourceKind::Timber] = amount;
             town.has_adjacent_city = flag;
-            parts.nations = Nations::new(majors, []);
-            GameState::from_parts(parts)
+            parts.nations = NationRecords::new(majors, []);
+            parts.with_loaded_stacks()
         };
         assert_game_state_eq(&game(1, 0, 0), &game(1, 0, 99))?;
         for (created, amount) in [(0, 0), (1, 2)] {
@@ -365,22 +374,22 @@ mod tests {
 
     #[test]
     fn immutable_catalogs_are_ignored_but_rng_consumption_is_observable() -> Result<()> {
-        let expected = GameState::from_parts(load(START)?);
+        let expected = load(START)?.with_loaded_stacks();
         let mut actual = expected.clone();
-        actual.set_game_data(GameData::from_news_story_ids(vec![123]));
+        actual.data = GameData::from_news_story_ids(vec![123]);
         assert_game_state_eq(&expected, &actual)?;
-        actual.next_civilian_animation_rand();
+        actual.rng.next_crt_rand();
         let error = assert_game_state_eq(&expected, &actual).unwrap_err();
         assert!(error.to_string().starts_with("rng.crt_rand"), "{error}");
         Ok(())
     }
 
-    fn cloned_ships(navy: &Navy) -> Vec<(ShipId, ShipState)> {
+    fn cloned_ships(navy: &NavyRecord) -> Vec<(ShipId, ShipRecord)> {
         navy.ships().map(|(id, ship)| (id, ship.clone())).collect()
     }
 
-    fn with_ships(navy: &Navy, ships: Vec<(ShipId, ShipState)>) -> Navy {
-        Navy::from_parts(
+    fn with_ships(navy: &NavyRecord, ships: Vec<(ShipId, ShipRecord)>) -> NavyRecord {
+        NavyRecord::from_parts(
             ships,
             navy.admirals().map(|(id, admiral)| (id, admiral.clone())),
             navy.task_forces().map(|(id, force)| (id, force.clone())),
@@ -391,13 +400,13 @@ mod tests {
     #[test]
     fn ship_links_follow_order_even_when_local_ids_differ() -> Result<()> {
         let mut parts = load(NAVY)?;
-        let expected = GameState::from_parts(parts.clone());
+        let expected = parts.clone().with_loaded_stacks();
         let mut ships = cloned_ships(&parts.navy);
         let (old_id, ship) = ships.pop().unwrap();
         let new_id = parts.object_ids.ship();
         ships.push((new_id, ship));
         parts.navy = with_ships(&parts.navy, ships.clone());
-        let dangling = GameState::from_parts(parts.clone());
+        let dangling = parts.clone().with_loaded_stacks();
         let error = assert_game_state_eq(&expected, &dangling).unwrap_err();
         assert!(format!("{error:#}").contains("unknown ship"), "{error:#}");
 
@@ -411,10 +420,10 @@ mod tests {
             .unwrap();
         let selected = mission.ships.shift_remove(&old_id).unwrap();
         mission.ships.insert(new_id, selected);
-        assert_game_state_eq(&expected, &GameState::from_parts(parts.clone()))?;
+        assert_game_state_eq(&expected, &parts.clone().with_loaded_stacks())?;
         ships.swap(0, 1);
         parts.navy = with_ships(&parts.navy, ships);
-        let error = assert_game_state_eq(&expected, &GameState::from_parts(parts)).unwrap_err();
+        let error = assert_game_state_eq(&expected, &parts.with_loaded_stacks()).unwrap_err();
         assert!(error.to_string().starts_with("missions["), "{error}");
         Ok(())
     }
@@ -431,12 +440,12 @@ mod tests {
             required_equipage_bits: [0; 4],
             ships: parts.navy.ships().map(|(id, _)| (id, true)).collect(),
         });
-        let expected = GameState::from_parts(parts.clone());
+        let expected = parts.clone().with_loaded_stacks();
         let MissionData::Escort(navy) = &mut parts.missions[0].data else {
             unreachable!()
         };
         navy.ships.swap_indices(0, 1);
-        let actual = GameState::from_parts(parts);
+        let actual = parts.with_loaded_stacks();
         assert!(expected == actual);
         let error = assert_game_state_eq(&expected, &actual).unwrap_err();
         assert!(

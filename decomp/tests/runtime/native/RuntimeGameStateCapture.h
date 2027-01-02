@@ -9,7 +9,7 @@
 
 class RuntimeRun;
 
-// Builds the same semantic object deserialized by imperialism_core::GameState.
+// Builds the same semantic object deserialized by imperialism_model::GameSnapshot.
 // The caller owns the returned JSON value on success.
 bool BuildRuntimeGameState(const RuntimeRun& run, JSON_Value** state);
 // Runtime-only overlay for save-backed differentials. Pass the tier table only if the

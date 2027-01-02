@@ -1,24 +1,33 @@
 //! Native interruption boundaries for the outer turn state machine.
 
 use super::{NewspaperCase, turn_options};
-use imperialism_core::{
-    GameData, GameState, NationId, PhaseCode, TurnAnswer, TurnStop, differential,
+use bevy_ecs::prelude::World;
+use imperialism_model::{GameData, NationId, PhaseCode, SimulationRng, TurnState, TurnStop};
+use imperialism_simulation::{
+    TurnAnswer, advance_turn, differential, pending_trade_offer, pending_trade_offer_cursor,
 };
 use serde::{Deserialize, Serialize};
 
 native!(
     [turn_stop_deal_book, turn_stop_technology],
-    |state, (): ()| { stop_name(state.advance_turn(turn_options(state))) }
+    |world, (): ()| {
+        let options = turn_options(world);
+        stop_name(advance_turn(options, world))
+    }
 );
 
-native!(turn_stop_city_and_transport, |state, (): ()| {
-    assert_eq!(state.turn().phase(), PhaseCode::CITY_AND_TRANSPORT);
-    state.apply_city_and_transport_case();
+native!(turn_stop_city_and_transport, |world, (): ()| {
+    assert_eq!(
+        world.resource::<TurnState>().phase(),
+        PhaseCode::CITY_AND_TRANSPORT
+    );
+    differential::city_and_transport_case(world);
 });
 
-native!(turn_stop_newspaper, |state, case: NewspaperCase| {
-    state.set_game_data(GameData::from_news_story_ids(case.story_ids));
-    stop_name(state.advance_turn(turn_options(state)))
+native!(turn_stop_newspaper, |world, case: NewspaperCase| {
+    *world.resource_mut::<GameData>() = GameData::from_news_story_ids(case.story_ids);
+    let options = turn_options(world);
+    stop_name(advance_turn(options, world))
 });
 
 fn stop_name(stop: TurnStop) -> String {
@@ -49,8 +58,8 @@ struct ConsecutiveTurnSequenceResult {
     economic_turns: Vec<i32>,
 }
 
-native!(second_turn_sequence, |state, case: NewspaperCase| {
-    let sequence = play_turns(state, case, 1);
+native!(second_turn_sequence, |world, case: NewspaperCase| {
+    let sequence = play_turns(world, case, 1);
     SecondTurnSequenceResult {
         stops: sequence.stops,
         rng_states: sequence.rng_states,
@@ -58,25 +67,31 @@ native!(second_turn_sequence, |state, case: NewspaperCase| {
     }
 });
 
-native!(consecutive_turn_sequence, |state, case: NewspaperCase| {
-    play_turns(state, case, 12)
+native!(consecutive_turn_sequence, |world, case: NewspaperCase| {
+    play_turns(world, case, 12)
 });
 
 fn play_turns(
-    state: &mut GameState,
+    world: &mut World,
     case: NewspaperCase,
     count: usize,
 ) -> ConsecutiveTurnSequenceResult {
-    state.set_game_data(GameData::from_news_story_ids(case.story_ids));
+    *world.resource_mut::<GameData>() = GameData::from_news_story_ids(case.story_ids);
     let mut result = ConsecutiveTurnSequenceResult::default();
-    let mut options = turn_options(state);
+    let mut options = turn_options(world);
     for _ in 0..count {
-        let mut stop = state.answer(TurnAnswer::EndOrders, options).unwrap();
+        let mut stop =
+            imperialism_simulation::answer(TurnAnswer::EndOrders, options, world).unwrap();
         loop {
             stop = match stop {
-                TurnStop::DiplomacyOffer | TurnStop::DiplomacyWarJoin => state
-                    .answer(TurnAnswer::Diplomacy { accept: false }, options)
-                    .unwrap(),
+                TurnStop::DiplomacyOffer | TurnStop::DiplomacyWarJoin => {
+                    imperialism_simulation::answer(
+                        TurnAnswer::Diplomacy { accept: false },
+                        options,
+                        world,
+                    )
+                    .unwrap()
+                }
                 _ => break,
             };
         }
@@ -85,32 +100,41 @@ fn play_turns(
                 quantity: 0,
                 stop_buying: false,
             };
-            stop = state.answer(answer, options).unwrap();
+            stop = imperialism_simulation::answer(answer, options, world).unwrap();
         }
         // The native runner dismisses synchronous minister dialogs inline.
         while stop == TurnStop::DebtNotice {
-            stop = state.answer(TurnAnswer::AcknowledgeDebt, options).unwrap();
+            stop = imperialism_simulation::answer(TurnAnswer::AcknowledgeDebt, options, world)
+                .unwrap();
         }
         assert_eq!(stop, TurnStop::DealBook);
         result.stops.push(stop_name(stop));
-        result.rng_states.push(state.rng().crt_rand.state());
+        result
+            .rng_states
+            .push(world.resource::<SimulationRng>().crt_rand.state());
 
-        stop = state.answer(TurnAnswer::CloseDealBook, options).unwrap();
+        stop = imperialism_simulation::answer(TurnAnswer::CloseDealBook, options, world).unwrap();
         while stop == TurnStop::TechnologyAdvance {
-            stop = state
-                .answer(TurnAnswer::AcknowledgeTechnology, options)
-                .unwrap();
+            stop =
+                imperialism_simulation::answer(TurnAnswer::AcknowledgeTechnology, options, world)
+                    .unwrap();
         }
         assert_eq!(stop, TurnStop::Newspaper);
         result.stops.push(stop_name(stop));
-        result.rng_states.push(state.rng().crt_rand.state());
+        result
+            .rng_states
+            .push(world.resource::<SimulationRng>().crt_rand.state());
 
         options.music = true;
-        stop = state.answer(TurnAnswer::CloseNewspaper, options).unwrap();
+        stop = imperialism_simulation::answer(TurnAnswer::CloseNewspaper, options, world).unwrap();
         assert_eq!(stop, TurnStop::PlayerOrders);
         result.stops.push(stop_name(stop));
-        result.rng_states.push(state.rng().crt_rand.state());
-        result.economic_turns.push(state.turn().economic_turn);
+        result
+            .rng_states
+            .push(world.resource::<SimulationRng>().crt_rand.state());
+        result
+            .economic_turns
+            .push(world.resource::<TurnState>().economic_turn);
     }
     result
 }
@@ -140,18 +164,17 @@ struct DealRow {
     score: i32,
 }
 
-native!(turn_stop_trade, |state, (): ()| {
-    let stop = state.advance_turn(turn_options(state));
+native!(turn_stop_trade, |world, (): ()| {
+    let options = turn_options(world);
+    let stop = advance_turn(options, world);
     assert_eq!(stop, TurnStop::TradeOffer);
-    let pending = state
-        .pending_trade_offer()
-        .expect("trade stop requires a pending offer");
-    let (category_index, entry_ordinal) = state
-        .pending_trade_offer_cursor()
+    let pending =
+        pending_trade_offer(world.resource()).expect("trade stop requires a pending offer");
+    let (category_index, entry_ordinal) = pending_trade_offer_cursor(world.resource())
         .expect("trade stop requires an active deal cursor");
     TradeBoundaryResult {
         stop: stop_name(stop),
-        phase: state.turn().phase().retail(),
+        phase: world.resource::<TurnState>().phase().retail(),
         category_index,
         entry_ordinal,
         buyer: pending.buyer,
@@ -159,7 +182,7 @@ native!(turn_stop_trade, |state, (): ()| {
         amount: pending.amount,
         price: pending.price,
         commodity: pending.commodity.resource() as i16,
-        deals: differential::take_first_category_deals(state)
+        deals: differential::take_first_category_deals(&mut world.resource_mut())
             .into_iter()
             .map(|deal| DealRow {
                 source: deal.buyer,

@@ -1,7 +1,10 @@
 //! Army toolbar and province orders.
 
 use super::province_index;
-use imperialism_core::*;
+use bevy_ecs::prelude::{Res, World};
+use bevy_ecs::system::RunSystemOnce;
+use imperialism_model::*;
+use imperialism_simulation::*;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize)]
@@ -20,8 +23,14 @@ struct ArmyToolbarResult {
     can_upgrade: bool,
 }
 
-native!(army_toolbar_counts, |state, case: ArmyProvinceCase| {
-    let counts = state.army_toolbar_counts(case.province);
+native!(army_toolbar_counts, |world, case: ArmyProvinceCase| {
+    let counts = world
+        .run_system_once(
+            move |provinces: Res<ProvinceEntities>, toolbar: ArmyToolbar| {
+                toolbar.counts(provinces[case.province])
+            },
+        )
+        .unwrap();
     ArmyToolbarResult {
         pending_index: province_index(None),
         totals: counts.totals,
@@ -44,13 +53,20 @@ struct ArmyCategoryResult {
     pending_index: i32,
 }
 
-native!(army_select_category, |state, case: ArmyCategoryCase| {
+native!(army_select_category, |world, case: ArmyCategoryCase| {
     ArmyCategoryResult {
-        remaining: state.adjust_army_availability(
-            case.province,
-            case.category,
-            ArmyAvailabilityChange::Decrease,
-        ),
+        remaining: {
+            let province = world.resource::<ProvinceEntities>()[case.province];
+            world.trigger(AdjustAvailability {
+                province,
+                category: case.category,
+                change: ArmyAvailabilityChange::Decrease,
+            });
+            let counts = world
+                .run_system_once(move |toolbar: ArmyToolbar| toolbar.counts(province))
+                .unwrap();
+            counts.available[case.category] as i16
+        },
         pending_index: province_index(None),
     }
 });
@@ -69,21 +85,26 @@ struct ArmyOrderModeCase {
     mode: i32,
 }
 
-native!(army_set_order_mode, |state, case: ArmyOrderModeCase| {
+native!(army_set_order_mode, |world, case: ArmyOrderModeCase| {
     let mode = match case.mode {
         2 => ArmyIdleOrderMode::Sleep,
         3 => ArmyIdleOrderMode::Latr,
         4 => ArmyIdleOrderMode::Done,
         other => panic!("unproven army idle order mode {other}"),
     };
-    state.set_idle_unit_orders_on_province(case.province, mode);
+    world
+        .run_system_once(move |mut armies: ArmyCycle| armies.defer(case.province, mode))
+        .unwrap();
     ArmySelectionResult {
         pending_index: case.province,
     }
 });
 
-native!(army_select_province, |state, case: ArmyProvinceCase| {
-    state.apply_army_province_selection(Some(case.province));
+native!(army_select_province, |world, case: ArmyProvinceCase| {
+    world.trigger(SelectArmy {
+        from: StrategicSelection::None,
+        province: case.province,
+    });
     ArmySelectionResult {
         pending_index: case.province,
     }
@@ -102,16 +123,10 @@ struct ArmyCursorResult {
     pending_index: ProvinceId,
 }
 
-native!(army_click_blocked, |state, case: ArmyTileCase| {
-    let cursor = state
-        .army_map_cursor_state(
-            state.turn().active_nation,
-            Some(case.province),
-            case.tile,
-            0,
-            true,
-        )
-        .retail();
+native!(army_click_blocked, |world, case: ArmyTileCase| {
+    let cursor = world
+        .run_system_once(move |cursor: ArmyCursor| cursor.target(case.province, case.tile).retail())
+        .unwrap();
     ArmyCursorResult {
         cursor,
         pending_index: case.province,
@@ -124,24 +139,32 @@ struct ArmyTargetCase {
     target: ProvinceId,
 }
 
-native!(army_click_friendly, |state, case: ArmyTargetCase| {
-    assert_eq!(
-        state.issue_army_redeploy(case.province, case.target),
-        ArmyOrderIssue::Issued
+fn issue_march(world: &mut World, case: ArmyTargetCase, kind: MarchKind) -> ArmySelectionResult {
+    world.trigger(MoveArmy {
+        from: case.province,
+        to: case.target,
+        kind,
+        tile: None,
+    });
+    let provinces = world.resource::<ProvinceEntities>();
+    let (from, to) = (provinces[case.province], provinces[case.target]);
+    assert!(
+        world
+            .query::<(&StationedIn, &MilitaryOrder)>()
+            .iter(world)
+            .any(|(station, order)| station.0 == from && *order == MilitaryOrder::march(to))
     );
     ArmySelectionResult {
         pending_index: case.province,
     }
+}
+
+native!(army_click_friendly, |world, case: ArmyTargetCase| {
+    issue_march(world, case, MarchKind::Redeploy)
 });
 
-native!(army_click_hostile, |state, case: ArmyTargetCase| {
-    assert_eq!(
-        state.issue_army_hostile_order(state.turn().active_nation, case.province, case.target),
-        ArmyOrderIssue::Issued
-    );
-    ArmySelectionResult {
-        pending_index: case.province,
-    }
+native!(army_click_hostile, |world, case: ArmyTargetCase| {
+    issue_march(world, case, MarchKind::Attack)
 });
 
 #[derive(Debug, Deserialize, PartialEq, Serialize)]
@@ -151,9 +174,12 @@ struct ArmyCycleResult {
     pending_index: ProvinceId,
 }
 
-native!(army_selection_cycling, |state, case: ArmyProvinceCase| {
-    let next =
-        state.find_next_selectable_army_province(state.turn().active_nation, Some(case.province));
+native!(army_selection_cycling, |world, case: ArmyProvinceCase| {
+    let next = world
+        .run_system_once(move |turn: Res<TurnState>, armies: ArmyCycle| {
+            armies.next(turn.active_nation, Some(case.province))
+        })
+        .unwrap();
     ArmyCycleResult {
         next: province_index(next),
         pending_index: case.province,

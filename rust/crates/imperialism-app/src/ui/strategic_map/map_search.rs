@@ -2,17 +2,17 @@
 
 use super::StrategicView;
 use crate::AppState;
+use crate::ui::generated;
 use crate::ui::linger::{bind_linger_dialog, open_linger_dialog};
 use crate::ui::retail::{RetailTextAssets, RetailUiAssets, SceneParts};
 use crate::ui::window::{DialogChoice, bind_dialog_choice, bind_modal_keys, open_dialog};
-use crate::ui::{GameSession, generated};
 use bevy::input_focus::AutoFocus;
 use bevy::input_focus::tab_navigation::TabIndex;
 use bevy::prelude::*;
 use bevy::text::EditableText;
 use bevy::ui_widgets::SelectAllOnFocus;
-use imperialism_core::*;
 use imperialism_formats::RetailTextStylePreset;
+use imperialism_model::*;
 
 #[derive(Clone, Copy)]
 pub(super) enum MapSearch {
@@ -21,19 +21,26 @@ pub(super) enum MapSearch {
 }
 
 impl MapSearch {
-    fn target(self, game: &GameState, name: &str) -> Option<TileId> {
+    fn target<'a>(
+        self,
+        name: &str,
+        map: &MapMgr,
+        provinces: impl Iterator<Item = (&'a ProvinceId, &'a ProvinceName)>,
+        ocean: &Ocean,
+    ) -> Option<TileId> {
         // CString::Compare is exact. Even an empty query is looked up first.
         let tile = match self {
-            Self::Province => game
-                .map()
-                .provinces
-                .as_array()
-                .iter()
-                .find(|province| province.name == name)?
-                .city_tile(),
+            Self::Province => {
+                // The first retail slot wins, regardless of archetype order.
+                let province = provinces
+                    .filter(|(_, label)| label.0 == name)
+                    .map(|(&id, _)| id)
+                    .min()?;
+                map.provinces[province].city_tile
+            }
             // The TZone linked-list head is the most recently created zone.
             Self::SeaZone => {
-                game.ocean()
+                ocean
                     .zones
                     .iter()
                     .rev()
@@ -45,7 +52,7 @@ impl MapSearch {
         // CenterOn receives -1 for an unset tile. Signed division gives row 0,
         // column -1, which wraps or clamps at the left edge of the viewport.
         Some(tile.unwrap_or_else(|| {
-            if game.map().geometry().wraps_horizontally() {
+            if map.geometry().wraps_horizontally() {
                 TileId::new(STRATEGIC_MAP_WIDTH - 1)
             } else {
                 TileId::new(0)
@@ -95,7 +102,9 @@ fn bind_search(
     commands.entity(okay).insert(TabIndex(1)).observe(
         move |_: On<DialogChoice>,
               fields: Query<&EditableText>,
-              session: Res<GameSession>,
+              map_state: Res<MapMgr>,
+              provinces: Query<(&ProvinceId, &ProvinceName)>,
+              ocean: Res<Ocean>,
               mut map: ResMut<StrategicView>,
               mut commands: Commands| {
             let name = fields
@@ -103,8 +112,8 @@ fn bind_search(
                 .expect("bound map search field")
                 .value()
                 .to_string();
-            if let Some(tile) = kind.target(session.game(), &name) {
-                map.center_on(session.game(), tile);
+            if let Some(tile) = kind.target(&name, &map_state, provinces.iter(), &ocean) {
+                map.center_on(tile, &map_state);
             } else if !name.is_empty() {
                 open_linger_dialog(
                     &mut commands,
@@ -121,7 +130,7 @@ fn bind_search_miss(
     In((root, kind, name)): In<(Entity, MapSearch, String)>,
     scenes: SceneParts<generated::Linger2020>,
     mut assets: RetailUiAssets,
-    session: Res<GameSession>,
+    turn: Res<TurnState>,
     mut commands: Commands,
 ) {
     let template = match kind {
@@ -133,7 +142,7 @@ fn bind_search_miss(
     dialog.set_minister(
         &mut commands,
         &mut assets,
-        session.game().turn().active_nation,
+        turn.active_nation,
         crate::ui::linger::Minister::Foreign,
     );
     dialog.set_notice_body(&mut commands, &assets, body);
@@ -145,23 +154,34 @@ mod tests {
     use super::*;
     use crate::ui::strategic_map::StrategicView;
     use crate::ui::test_support::beginning_of_game_parts;
+    use imperialism_simulation::StartGame;
+
+    fn find(search: MapSearch, name: &str, world: &mut World) -> Option<TileId> {
+        let mut provinces = world.query::<(&ProvinceId, &ProvinceName)>();
+        search.target(
+            name,
+            world.resource(),
+            provinces.iter(world),
+            world.resource(),
+        )
+    }
 
     #[test]
     fn province_search_compares_verbatim_and_takes_the_first_record() {
         let mut parts = beginning_of_game_parts();
         let mut cities =
-            ProvinceId::all().filter(|&id| parts.map.provinces[id].city_tile().is_some());
+            ProvinceId::all().filter(|&id| parts.map.provinces[id].city_tile.is_some());
         let first = cities.next().unwrap();
         let second = cities.next().unwrap();
-        let city = parts.map.provinces[first].city_tile().unwrap();
+        let city = parts.map.provinces[first].city_tile.unwrap();
         for id in [first, second] {
-            parts.map.provinces[id].name = "Twin City".into();
+            parts.provinces[id].name = "Twin City".into();
         }
-        let game = GameState::from_parts(parts);
+        let game = &mut parts.with_loaded_stacks().start();
 
-        assert_eq!(MapSearch::Province.target(&game, "Twin City"), Some(city));
+        assert_eq!(find(MapSearch::Province, "Twin City", game), Some(city));
         for query in ["twin city", "Twin City ", "Twin"] {
-            assert_eq!(MapSearch::Province.target(&game, query), None);
+            assert_eq!(find(MapSearch::Province, query, game), None);
         }
     }
 
@@ -179,21 +199,21 @@ mod tests {
             zone,
             port_tile: TileId::new(900),
         }));
-        let game = GameState::from_parts(parts);
+        let game = &mut parts.with_loaded_stacks().start();
 
-        assert_eq!(MapSearch::SeaZone.target(&game, "Twin bay"), None);
-        let tile = MapSearch::SeaZone.target(&game, "Twin Bay").unwrap();
+        assert_eq!(find(MapSearch::SeaZone, "Twin bay", game), None);
+        let tile = find(MapSearch::SeaZone, "Twin Bay", game).unwrap();
         assert_eq!(tile, target);
         let mut view = StrategicView::default();
-        view.center_on(&game, tile);
+        view.center_on(tile, game.resource());
         assert_eq!(
             view,
             StrategicView::Detailed {
-                origin: game.map().geometry().tile(22, 31).unwrap(),
+                origin: game.resource::<MapMgr>().geometry().tile(22, 31).unwrap(),
             }
         );
         let mut view = StrategicView::Overview(default());
-        view.center_on(&game, tile);
+        view.center_on(tile, game.resource());
         assert_eq!(
             view,
             StrategicView::Overview(OceanViewport {
@@ -207,13 +227,14 @@ mod tests {
         for (topology, x) in [(MapTopology::Wrapping, 91), (MapTopology::Bounded, 0)] {
             let mut parts = beginning_of_game_parts();
             parts.map.topology = topology;
-            parts.map.provinces[ProvinceId::new(0)] = ProvinceState::default();
-            let game = GameState::from_parts(parts);
-            let tile = MapSearch::Province.target(&game, "").unwrap();
+            parts.map.provinces[ProvinceId::new(0)] = ProvinceLand::default();
+            parts.provinces[ProvinceId::new(0)] = ProvinceRecord::default();
+            let game = &mut parts.with_loaded_stacks().start();
+            let tile = find(MapSearch::Province, "", game).unwrap();
             let mut view = StrategicView::Overview(OceanViewport {
                 origin: IVec2::new(12, 12),
             });
-            view.center_on(&game, tile);
+            view.center_on(tile, game.resource());
             assert_eq!(
                 view,
                 StrategicView::Overview(OceanViewport {

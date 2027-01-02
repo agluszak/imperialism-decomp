@@ -1,11 +1,13 @@
 use super::parse::read_save_preview;
-use super::{ACTIVE_NATION_NAME_LENGTH, SAVE_LABEL_LENGTH};
-use super::{CityWindowLayout, HelpIndex, LegacySaveV62, LoadedGame};
-use super::{SavePreview, SavedSettings};
+use super::{
+    ACTIVE_NATION_NAME_LENGTH, CityWindowLayout, HelpIndex, LegacySaveV62, LoadedGame,
+    SAVE_LABEL_LENGTH, SavePreview, SavedSettings,
+};
 use crate::legacy_stream::LegacyStream;
 use crate::windows_1252::decode_fixed as fixed_text;
-use imperialism_core::{
-    GameState, InvalidNavy, MajorNationId, PhaseCode, RngState, STRATEGIC_TILE_COUNT, TileId,
+use imperialism_model::{
+    GameSnapshot, InvalidNavy, MajorNationId, PhaseCode, STRATEGIC_TILE_COUNT, SimulationRng,
+    TileId, resume_retail_save_on_strategic_map,
 };
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -203,23 +205,23 @@ pub fn write_save_file(
     }
 }
 
-pub fn load_game_from_bytes(bytes: &[u8], rng: RngState) -> Result<LoadedGame, LoadGameError> {
+pub fn load_game_from_bytes(bytes: &[u8], rng: SimulationRng) -> Result<LoadedGame, LoadGameError> {
     let save = LegacySaveV62::parse(bytes)?;
     let parts = save.game_state_parts(rng)?;
-    let mut game = GameState::from_parts(parts);
-    match game.turn().phase() {
+    let mut game = parts.with_loaded_stacks();
+    match game.turn.phase() {
         PhaseCode::STRATEGIC_MAP | PhaseCode::CAPITAL_SELECTION => {}
         // Manual saves are written while the optional save screen has phase 4;
         // the newspaper autosave is written after case 0xf sets phase 0x12.
         // TSimMgr::ReadFrom resumes both through phase 4 onto the strategic map.
         PhaseCode::HOME_PLACEMENT | PhaseCode::RETURN_TO_MAP => {
-            game.resume_retail_save_on_strategic_map();
+            resume_retail_save_on_strategic_map(&mut game.turn);
         }
         phase => return Err(LoadGameError::UnsupportedPhase { phase }),
     }
     // Every supported resume screen reads the active great power immediately.
-    if !MajorNationId::from_nation(game.turn().active_nation)
-        .is_some_and(|id| game.nations().major_is_present(id))
+    if !MajorNationId::from_nation(game.turn.active_nation)
+        .is_some_and(|id| game.nations.try_major(id).is_some())
     {
         return Err(LoadGameError::InvalidRecord("active great power"));
     }
@@ -237,14 +239,14 @@ pub fn load_game_from_bytes(bytes: &[u8], rng: RngState) -> Result<LoadedGame, L
 
 pub fn load_game_from_path(
     path: impl AsRef<Path>,
-    rng: RngState,
+    rng: SimulationRng,
 ) -> Result<LoadedGame, LoadGameError> {
     let bytes = std::fs::read(path)?;
     load_game_from_bytes(&bytes, rng)
 }
 
 pub fn write_game_state(
-    state: &GameState,
+    state: &GameSnapshot,
     map_view_origin: TileId,
     city_windows: &CityWindowLayout,
     help_index: &HelpIndex,
@@ -267,7 +269,7 @@ pub fn write_game_state(
         SaveSlot::Numbered(_) => {
             simulation.turn_state_code = PhaseCode::HOME_PLACEMENT.retail() as i16;
             simulation.mode = 0x6f; // kGamePhaseOptionalSaveGame
-            simulation.previous_turn_state_code = state.turn().phase().retail() as i16;
+            simulation.previous_turn_state_code = state.turn.phase().retail() as i16;
         }
         SaveSlot::Autosave => {
             simulation.turn_state_code = PhaseCode::RETURN_TO_MAP.retail() as i16;
@@ -344,10 +346,10 @@ mod tests {
 
     #[test]
     fn load_game_from_bytes_rejects_invalid_magic_without_parsing() {
-        use imperialism_core::{RetailCrtRng, RetailLcg};
+        use imperialism_model::{RetailCrtRng, RetailLcg};
         let error = load_game_from_bytes(
             &[0; 16],
-            RngState {
+            SimulationRng {
                 crt_rand: RetailCrtRng::from_state(0),
                 map_generation: RetailLcg::from_state(0),
                 zone_status: RetailLcg::from_state(0),
@@ -382,7 +384,7 @@ mod tests {
 
     #[test]
     fn listing_reads_only_the_header_and_preserves_signed_owner_tags() {
-        use imperialism_core::TileOwnerTag;
+        use imperialism_model::TileOwnerTag;
         let mut bytes = vec![0; HEADER_LENGTH + 32];
         bytes[HEADER_OWNERS_OFFSET] = 3;
         bytes[HEADER_OWNERS_OFFSET + 1] = 0xff;

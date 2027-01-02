@@ -1,12 +1,12 @@
 //! Restore the runtime-only overlay on a retail-format save.
 
 use anyhow::{Context, Result};
-use imperialism_core::{
-    Difficulty, GameState, MajorNationId, NationId, NewsState, PendingWorkState, PhaseCode,
-    ProvinceTable, RngState, ScenarioMapId, Technology, TurnContinuation, TurnState,
+use imperialism_formats::LegacySaveV62;
+use imperialism_model::{
+    Difficulty, GameSnapshot, MajorNationId, NationId, NewsState, PendingWorkState, PhaseCode,
+    ProvinceTable, ScenarioMapId, SimulationRng, Technology, TurnContinuation, TurnState,
     UnitIdAllocator,
 };
-use imperialism_formats::LegacySaveV62;
 use serde::Deserialize;
 use serde::de::Error;
 
@@ -22,7 +22,7 @@ struct SaveBackedCapture {
 struct EphemeralGameState {
     turn: NativeTurnState,
     unit_ids: UnitIdAllocator,
-    rng: RngState,
+    rng: SimulationRng,
     news: NewsState,
     pending: PendingWorkState,
     #[serde(default)]
@@ -86,21 +86,19 @@ where
 }
 
 impl RuntimeRun {
-    pub fn save_backed_game_state(&self, name: &str) -> Result<GameState> {
-        self.save_backed_parts(name).map(GameState::from_parts)
+    pub fn save_backed_game_state(&self, name: &str) -> Result<GameSnapshot> {
+        self.save_backed_parts(name)
+            .map(GameSnapshot::with_loaded_stacks)
     }
 
-    pub(crate) fn save_backed_parts(&self, name: &str) -> Result<imperialism_core::GameStateParts> {
+    pub(crate) fn save_backed_parts(&self, name: &str) -> Result<imperialism_model::GameSnapshot> {
         let capture: SaveBackedCapture = self.capture(name)?;
         let bytes = self.read_save(name, &capture.save)?;
         restore(&bytes, capture.ephemeral).with_context(|| format!("restoring {name} state"))
     }
 }
 
-fn restore(
-    bytes: &[u8],
-    ephemeral: EphemeralGameState,
-) -> Result<imperialism_core::GameStateParts> {
+fn restore(bytes: &[u8], ephemeral: EphemeralGameState) -> Result<imperialism_model::GameSnapshot> {
     let save = LegacySaveV62::parse(bytes)?;
     let mut parts = save.game_state_parts(ephemeral.rng)?;
     // CaptureTurn omits the scenario's asset set, which is stored in the save.

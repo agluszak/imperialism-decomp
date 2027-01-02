@@ -2,18 +2,17 @@
 
 use super::super::format_currency;
 use super::super::retail::{RetailTextAssets, RetailUiAssets, absolute_node};
+use super::MapSelection;
 use super::map_modals::{spawn_civilian_disband, spawn_civilian_roster};
 use super::toolbar::ToolbarWidgets;
-use super::{MapInteraction, MapSelection};
-use crate::ui::GameSession;
 use crate::ui::generated::CivToolbar;
 use crate::ui::input::{ScreenAction, bind_screen_action};
 use crate::ui::retail::resources::CivilianUnitKindRetailResources;
-use crate::ui::session::GameActions;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
-use imperialism_core::*;
 use imperialism_formats::*;
+use imperialism_model::*;
+use imperialism_simulation::*;
 
 const CIVILIAN_LEGEND_GROUP: u16 = 0x272d;
 const RESOURCE_ICON_ATLAS: PictureId = PictureId::new(750);
@@ -60,6 +59,7 @@ const DEVELOPER_ROW_ICON_X: [i16; 12] =
 /// Window origin of `back` while `uciv` is at the civilian Locate point (0, 0x8f).
 const LEGEND_WINDOW_ORIGIN: IVec2 = IVec2::new(517, 182);
 
+#[derive(Component)]
 pub(super) struct CivilianToolbarView {
     pub(super) page: Entity,
     portrait: Entity,
@@ -97,14 +97,11 @@ pub(super) fn bind_civilian_toolbar(
         bind_screen_action(
             commands,
             entity,
-            move |_: On<ScreenAction>,
-                  mut commands: Commands,
-                  mut session: ResMut<GameSession>,
-                  mut map: MapInteraction| {
-                let from = map.selection.0;
-                if let Ok(cycle) = session.act(|player| player.finish_civilian(from, mode)) {
-                    map.show_cycle(session.game(), &mut commands, cycle);
-                }
+            move |_: On<ScreenAction>, mut commands: Commands, selection: Single<&MapSelection>| {
+                commands.trigger(FinishCivilian {
+                    from: selection.0,
+                    mode,
+                });
             },
         );
         entity
@@ -156,10 +153,10 @@ struct SpecialistLegend {
 }
 
 impl LegendLayout {
-    fn new(game: &GameState, kind: CivilianUnitKind) -> Self {
-        let nation = MajorNationId::from_nation(game.turn().active_nation)
+    fn new(kind: CivilianUnitKind, turn: &TurnState, technology_state: &TechnologyState) -> Self {
+        let nation = MajorNationId::from_nation(turn.active_nation)
             .expect("civilian toolbar requires an active major nation");
-        let technology = game.technology();
+        let technology = technology_state;
         match kind {
             CivilianUnitKind::Engineer => {
                 let steam = technology.researched(nation, Technology::CompoundSteamEngine);
@@ -205,93 +202,103 @@ impl LegendLayout {
     }
 }
 
-impl CivilianToolbarView {
-    pub(super) fn render(
-        &mut self,
-        commands: &mut Commands,
-        widgets: &mut ToolbarWidgets,
-        state: &GameState,
-        unit_id: Option<CivilianUnitId>,
-    ) {
-        let Some((id, unit)) =
-            unit_id.and_then(|id| state.civilian_unit(id).map(|unit| (id, unit)))
-        else {
-            if self.layout.take().is_some() {
-                self.count_labels = [None; 5];
-                commands.entity(self.legend).despawn_children();
-                commands.entity(self.portrait).insert(Visibility::Hidden);
-                for &button in &self.commands {
-                    commands.entity(button).insert(InteractionDisabled);
-                }
-            }
-            return;
-        };
-        let kind = unit.unit_type();
-        let layout = LegendLayout::new(state, kind);
-        let counts = match layout {
-            LegendLayout::Prospector { .. }
-            | LegendLayout::Specialist(SpecialistLegend { rows: 1.., .. }) => {
-                civilian_legend_target_counts(state, id, unit)
-            }
-            _ => [0; 5],
-        };
-        if self.layout == Some(layout) {
-            for (label, count) in self.count_labels.into_iter().zip(counts) {
-                if let Some(label) = label {
-                    widgets.set_count(label, Some(i32::from(count)));
-                }
-            }
-            return;
-        }
-
-        if self.layout.is_none() {
-            for &button in &self.commands {
-                commands.entity(button).remove::<InteractionDisabled>();
+pub(super) fn sync_civilian_toolbar(
+    toolbar: Single<(&MapSelection, &mut CivilianToolbarView)>,
+    turn: Res<TurnState>,
+    technology: Res<TechnologyState>,
+    workers: Query<(&CivilianUnitKind, &CivilianLocation)>,
+    legend: CivilianLegend,
+    mut widgets: ToolbarWidgets,
+    mut commands: Commands,
+) {
+    let (selection, mut view) = toolbar.into_inner();
+    let StrategicSelection::Civilian(unit) = selection.0 else {
+        return;
+    };
+    let Some((&kind, &location)) = unit.and_then(|id| workers.get(id).ok()) else {
+        if view.layout.take().is_some() {
+            view.count_labels = [None; 5];
+            commands.entity(view.legend).despawn_children();
+            commands.entity(view.portrait).insert(Visibility::Hidden);
+            for &button in &view.commands {
+                commands.entity(button).insert(InteractionDisabled);
             }
         }
-        self.layout = Some(layout);
-        self.count_labels = [None; 5];
-        commands.entity(self.legend).despawn_children();
-        let picture = widgets.assets.picture(kind.portrait_picture());
-        commands
-            .entity(self.portrait)
-            .insert((ImageNode::new(picture), Visibility::Inherited));
-        self.spawn_legend(commands, &widgets.assets, kind, layout, counts);
+        return;
+    };
+    let layout = LegendLayout::new(kind, &turn, &technology);
+    let counts = match layout {
+        LegendLayout::Prospector { .. }
+        | LegendLayout::Specialist(SpecialistLegend { rows: 1.., .. }) => {
+            legend.counts(kind, location, turn.active_nation)
+        }
+        _ => [0; 5],
+    };
+    if view.layout == Some(layout) {
+        for (label, count) in view.count_labels.into_iter().zip(counts) {
+            if let Some(label) = label {
+                widgets.set_count(label, Some(i32::from(count)));
+            }
+        }
+        return;
     }
+
+    if view.layout.is_none() {
+        for &button in &view.commands {
+            commands.entity(button).remove::<InteractionDisabled>();
+        }
+    }
+    view.layout = Some(layout);
+    view.count_labels = [None; 5];
+    commands.entity(view.legend).despawn_children();
+    let picture = widgets.assets.picture(kind.portrait_picture());
+    commands
+        .entity(view.portrait)
+        .insert((ImageNode::new(picture), Visibility::Inherited));
+    view.spawn_legend(&mut commands, &widgets.assets, kind, layout, counts);
 }
 
-fn civilian_legend_target_counts(
-    state: &GameState,
-    unit_id: CivilianUnitId,
-    unit: &CivilianUnitState,
-) -> [i16; 5] {
-    let mut counts = [0; 5];
-    let Some(tile) = unit.location().tile() else {
-        return counts;
-    };
-    let Some(owner) = state.map()[tile]
-        .owner_nation
-        .and_then(TileOwnerTag::nation)
-    else {
-        return counts;
-    };
-    let Some(common) = state.nation(owner) else {
-        return counts;
-    };
-    let profiles = TARGET_TILE_PROFILES[unit.unit_type()];
-    for &province in common.owned_regions() {
-        for &linked in &state.map().provinces[province].linked_tiles {
-            let profile = i16::from(state.map()[linked].gate);
-            if let Some(slot) = profiles
-                .iter()
-                .position(|&expected| expected == Some(profile))
-                && state.is_civilian_target_eligible(unit_id, linked)
-            {
-                counts[slot] += 1;
+/// The legend covers the holdings of the country under the worker's feet.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct CivilianLegend<'w, 's> {
+    targets: CivilianTargets<'w, 's>,
+    countries: Query<'w, 's, (&'static NationId, &'static Holdings)>,
+}
+
+impl CivilianLegend<'_, '_> {
+    fn counts(
+        &self,
+        kind: CivilianUnitKind,
+        location: CivilianLocation,
+        nation: NationId,
+    ) -> [i16; 5] {
+        let map = &self.targets.map;
+        let mut counts = [0; 5];
+        let Some(owner) = location
+            .tile()
+            .and_then(|tile| map[tile].owner_nation)
+            .and_then(TileOwnerTag::nation)
+        else {
+            return counts;
+        };
+        let Some((_, holdings)) = self.countries.iter().find(|&(&id, _)| id == owner) else {
+            return counts;
+        };
+        let profiles = TARGET_TILE_PROFILES[kind];
+        for &province in &holdings.0 {
+            for &linked in &map.provinces[province].linked_tiles {
+                let profile = i16::from(map[linked].gate);
+                if let Some(slot) = profiles
+                    .iter()
+                    .position(|&expected| expected == Some(profile))
+                    && self.targets.eligible(nation, kind, location, linked)
+                {
+                    counts[slot] += 1;
+                }
             }
         }
+        counts
     }
-    counts
 }
 
 impl CivilianToolbarView {
@@ -724,54 +731,42 @@ mod tests {
         beginning_of_game_parts_with, beginning_of_game_with, strategic_map_beginning_context,
     };
 
-    fn fixture_state() -> GameState {
+    fn fixture_state() -> GameSnapshot {
         beginning_of_game_with(strategic_map_beginning_context())
     }
 
     #[test]
     fn legend_counts_owned_unvisited_profile_tiles() {
-        let state = fixture_state();
-        let nation = state.turn().active_nation;
-        let (id, unit) = state
-            .civilian_units()
-            .find(|(_, unit)| {
-                unit.owner_nation() == nation
-                    && matches!(
-                        unit.unit_type(),
-                        CivilianUnitKind::Miner
-                            | CivilianUnitKind::Prospector
-                            | CivilianUnitKind::Farmer
-                            | CivilianUnitKind::Forester
-                            | CivilianUnitKind::Rancher
-                            | CivilianUnitKind::Fisherman
-                            | CivilianUnitKind::Driller
-                    )
-            })
-            .unwrap_or_else(|| {
-                panic!(
-                    "civilians: {:?}",
-                    state
-                        .civilian_units()
-                        .map(|(_, unit)| (unit.owner_nation(), unit.nation(), unit.unit_type()))
-                        .collect::<Vec<_>>()
-                )
-            });
-        let counts = civilian_legend_target_counts(&state, id, unit);
-        let profiles = TARGET_TILE_PROFILES[unit.unit_type()];
+        let world = &mut fixture_state().start();
+        use bevy::ecs::system::RunSystemOnce;
+
+        let (kind, counts) = world
+            .run_system_once(
+                |turn: Res<TurnState>,
+                 legend: CivilianLegend,
+                 workers: Query<(&Owner, &CivilianUnitKind, &CivilianLocation)>| {
+                    use CivilianUnitKind::*;
+                    let nation = turn.active_nation;
+                    let (_, &kind, &location) = workers
+                        .iter()
+                        .find(|(owner, kind, _)| {
+                            owner.0 == nation && !matches!(kind, Engineer | Developer)
+                        })
+                        .expect("the nation has a specialist");
+                    (kind, legend.counts(kind, location, nation))
+                },
+            )
+            .unwrap();
+        let profiles = TARGET_TILE_PROFILES[kind];
         for (slot, profile) in profiles.iter().copied().enumerate() {
             if profile.is_none() {
-                assert_eq!(
-                    counts[slot],
-                    0,
-                    "unused legend slot {slot} for {:?}",
-                    unit.unit_type()
-                );
+                assert_eq!(counts[slot], 0, "unused legend slot {slot} for {:?}", kind);
             }
         }
         assert!(
             counts.iter().any(|&count| count > 0),
             "{:?} legend should count matching owned tiles, got {counts:?}",
-            unit.unit_type()
+            kind
         );
     }
 
@@ -782,17 +777,19 @@ mod tests {
             let nation = MajorNationId::from_nation(parts.turn.active_nation).unwrap();
             parts.technology.research_status_by_nation[nation][Technology::StreamlinedHulls] =
                 status;
-            GameState::from_parts(parts)
+            parts.with_loaded_stacks()
         };
         let before = game(TechnologyResearchStatus::Pending);
         let after = game(TechnologyResearchStatus::Researched);
+        let layout =
+            |game: &GameSnapshot, kind| LegendLayout::new(kind, &game.turn, &game.technology);
         let prospector = CivilianUnitKind::Prospector;
         assert!(matches!(
-            LegendLayout::new(&before, prospector),
+            layout(&before, prospector),
             LegendLayout::Prospector { columns: 2 }
         ));
         assert!(matches!(
-            LegendLayout::new(&after, prospector),
+            layout(&after, prospector),
             LegendLayout::Prospector { columns: 5 }
         ));
         for kind in [
@@ -800,7 +797,7 @@ mod tests {
             CivilianUnitKind::Miner,
             CivilianUnitKind::Developer,
         ] {
-            assert!(LegendLayout::new(&before, kind) == LegendLayout::new(&after, kind));
+            assert!(layout(&before, kind) == layout(&after, kind));
         }
     }
 }

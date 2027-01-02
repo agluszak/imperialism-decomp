@@ -1,7 +1,10 @@
 //! Civilian work and the tiles affected by each order.
 
 use super::province_index;
-use imperialism_core::*;
+use bevy_ecs::prelude::*;
+use bevy_ecs::system::RunSystemOnce;
+use imperialism_model::*;
+use imperialism_simulation::*;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize)]
@@ -40,9 +43,9 @@ struct TouchedTile {
     province: i32,
 }
 
-fn development_result(state: &GameState, touched: [TileId; 2]) -> DevelopmentResult {
+fn development_result(world: &World, touched: [TileId; 2]) -> DevelopmentResult {
     let tiles = touched.map(|tile| {
-        let record = &state.map()[tile];
+        let record = &world.resource::<MapMgr>()[tile];
         let development = &record.development;
         let pending = MajorNationId::all().fold(0, |mask, nation| {
             mask | (u8::from(development.resource_visible_to_majors[nation]) << nation.get())
@@ -63,67 +66,103 @@ fn development_result(state: &GameState, touched: [TileId; 2]) -> DevelopmentRes
     DevelopmentResult { tiles }
 }
 
-fn civilian_tile(state: &GameState, worker: CivilianUnitId) -> TileId {
-    state
-        .civilian_unit(worker)
+fn worker(id: CivilianUnitId, world: &mut World) -> Entity {
+    world
+        .query::<(Entity, &CivilianUnitId)>()
+        .iter(world)
+        .find(|(_, other)| **other == id)
         .unwrap()
-        .location()
+        .0
+}
+
+fn civilian_tile(world: &World, worker: Entity) -> TileId {
+    world
+        .get::<CivilianLocation>(worker)
+        .unwrap()
         .tile()
         .unwrap()
 }
 
+fn build(engineer: CivilianUnitId, choice: EngineerConstructionChoice, world: &mut World) -> bool {
+    let unit = worker(engineer, world);
+    world.trigger(OrderEngineerConstruction {
+        from: StrategicSelection::Civilian(Some(unit)),
+        unit,
+        choice,
+    });
+    world.flush();
+    matches!(
+        (choice, world.get::<CivilianWorkOrder>(unit)),
+        (
+            EngineerConstructionChoice::Depot,
+            Some(CivilianWorkOrder::BuildDepot { .. })
+        ) | (
+            EngineerConstructionChoice::Port,
+            Some(CivilianWorkOrder::BuildPort { .. })
+        ) | (
+            EngineerConstructionChoice::Fort,
+            Some(CivilianWorkOrder::BuildFort { .. })
+        )
+    )
+}
+
 native!(
     completed_resource_development,
-    |state, case: ResourceDevelopmentCase| {
-        let workers = [case.extractive_worker, case.surface_worker];
-        let touched = workers.map(|worker| civilian_tile(state, worker));
-        for worker in workers {
-            state.advance_civilian_work(worker);
-        }
-        development_result(state, touched)
+    |world, case: ResourceDevelopmentCase| {
+        let selected = [case.extractive_worker, case.surface_worker].map(|id| worker(id, world));
+        let touched = selected.map(|worker| civilian_tile(world, worker));
+        differential::advance_selected_workers(world, &selected);
+        development_result(world, touched)
     }
 );
 
-native!(completed_rail_section, |state, case: EngineerCase| {
-    let CivilianWorkOrder::LayRail { segment, .. } =
-        state.civilian_unit(case.civilian).unwrap().order()
-    else {
-        panic!("engineer must be laying rail");
-    };
-    let touched = [segment.origin(), segment.destination()];
-    state.advance_civilian_work(case.civilian);
-    development_result(state, touched)
+native!(
+    [completed_rail_section, rail_section_at_zero_turns],
+    |world, case: EngineerCase| {
+        let engineer = worker(case.civilian, world);
+        let CivilianWorkOrder::LayRail { segment, .. } =
+            world.get::<CivilianWorkOrder>(engineer).unwrap()
+        else {
+            panic!("engineer must be laying rail");
+        };
+        let touched = [segment.origin(), segment.destination()];
+        differential::advance_selected_workers(world, &[engineer]);
+        development_result(world, touched)
+    }
+);
+
+native!(issued_depot, |world, case: EngineerCase| {
+    build(case.civilian, EngineerConstructionChoice::Depot, world)
 });
 
-native!(issued_depot, |state, case: EngineerCase| {
-    state
-        .queue_engineer_construction(case.civilian, EngineerConstructionChoice::Depot)
-        .is_ok()
+native!(issued_port, |world, case: EngineerCase| {
+    build(case.civilian, EngineerConstructionChoice::Port, world)
 });
 
-native!(issued_port, |state, case: EngineerCase| {
-    state
-        .queue_engineer_construction(case.civilian, EngineerConstructionChoice::Port)
-        .is_ok()
+native!(issued_fort, |world, case: EngineerCase| {
+    build(case.civilian, EngineerConstructionChoice::Fort, world)
 });
 
-native!(issued_fort, |state, case: EngineerCase| {
-    state
-        .queue_engineer_construction(case.civilian, EngineerConstructionChoice::Fort)
-        .is_ok()
-});
-
-native!(issued_rail_section, |state, case: IssuedRailSectionCase| {
-    let origin = civilian_tile(state, case.civilian);
-    state
-        .order_rail_construction(case.civilian, case.destination)
+native!(issued_rail_section, |world, case: IssuedRailSectionCase| {
+    let engineer = worker(case.civilian, world);
+    let origin = civilian_tile(world, engineer);
+    // The native case applies the order without advancing selection.
+    world
+        .run_system_once(
+            move |mut workers: CivilianOrders,
+                  mut map: ResMut<MapMgr>,
+                  technology: Res<TechnologyState>| {
+                workers.lay_rail(engineer, case.destination, &mut map, &technology)
+            },
+        )
+        .unwrap()
         .unwrap();
-    development_result(state, [origin, case.destination])
+    development_result(world, [origin, case.destination])
 });
 
 native!(
     [civilians_phase, second_turn_civilians_phase],
-    |state, (): ()| {
-        state.do_civilians();
+    |world, (): ()| {
+        world.run_schedule(RetailStep::Civilians);
     }
 );

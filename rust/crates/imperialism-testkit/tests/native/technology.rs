@@ -1,29 +1,36 @@
 //! Native transition differentials for technology advances.
 
 use super::{NationCase, NewspaperCase};
-use imperialism_core::GameData;
+use bevy_ecs::system::RunSystemOnce;
+use imperialism_model::GameData;
+use imperialism_simulation::{FinishResearch, construct_newspaper_pages};
 
 native!(
     [
         check_technology_advances,
         check_technology_advances_ai_purchase
     ],
-    |state, (): ()| {
-        state.check_technology_advances();
+    |world, (): ()| {
+        world
+            .run_system_once(imperialism_simulation::check_technology_advances)
+            .unwrap();
     }
 );
 
 native!(
     technology_naval_capability_upgrade,
-    |state, case: NationCase| {
-        state.acknowledge_technology_unlock(case.nation);
+    |world, case: NationCase| {
+        let first = FinishResearch::first(case.nation, world.resource()).unwrap();
+        world.trigger(first);
+        world.flush();
     }
 );
 
 native!(
     technology_naval_capability_sequence,
-    |state, case: NationCase| {
-        while state.acknowledge_technology_unlock(case.nation).is_some() {}
+    |world, case: NationCase| {
+        world.trigger(FinishResearch::All(case.nation));
+        world.flush();
     }
 );
 
@@ -32,8 +39,8 @@ native!(
         construct_newspaper_page,
         construct_newspaper_page_misc_event
     ],
-    |state, case: NewspaperCase| {
-        state.set_game_data(GameData::from_news_story_ids(case.story_ids));
-        state.construct_newspaper_pages();
+    |world, case: NewspaperCase| {
+        *world.resource_mut::<GameData>() = GameData::from_news_story_ids(case.story_ids);
+        world.run_system_cached(construct_newspaper_pages).unwrap();
     }
 );

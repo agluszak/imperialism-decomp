@@ -1,12 +1,12 @@
 ---
 name: port-behavior
-description: Port a retail gameplay operation into Rust core and compare it with the C++ oracle.
+description: Port a retail gameplay operation into the Rust simulation and compare it with the C++ oracle.
 ---
 
 # Port gameplay behavior
 
 1. Identify the recovered C++ operation, its inputs and observable results. Implement a typed
-   operation in `imperialism-core` and connect it to its production caller.
+   operation in `imperialism-simulation` and connect it to its production caller.
 2. Add a native case and a matching `native!` test in the domain module under
    `crates/imperialism-testkit/tests/native/`. Extend `NativeTransition` only for missing evidence.
 3. Compare the full relevant state, result, ordered effects, rejection behavior and RNG consumption.

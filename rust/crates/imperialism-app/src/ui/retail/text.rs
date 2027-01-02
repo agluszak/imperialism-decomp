@@ -2,8 +2,9 @@ use super::template_palette_color;
 use crate::{RetailFont, RetailFonts};
 use bevy::input_focus::tab_navigation::TabIndex;
 use bevy::prelude::*;
-use bevy::text::ComputedTextBlock;
-use bevy::text::{EditableText, EditableTextFilter, LineHeight, TextCursorStyle};
+use bevy::text::{
+    ComputedTextBlock, EditableText, EditableTextFilter, LineHeight, TextCursorStyle,
+};
 use bevy::ui_widgets::TextInput;
 use imperialism_formats::{
     ResolvedRetailTextStyle, RetailFontFace, RetailTextAlignment, RetailTextStylePreset,

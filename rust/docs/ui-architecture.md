@@ -5,7 +5,7 @@ The Rust UI follows one direction:
 ```text
 retail resource evidence -> generated Bevy scene -> bind once
                                                  -> typed interaction
-                                                 -> GameState / screen state
+                                                 -> game resources / screen state
                                                  -> presentation rendering
 ```
 
@@ -59,41 +59,42 @@ screen tree.
 
 ## State and rendering
 
-`GameSession` owns authoritative `GameState`. Do not mirror gameplay into
-ECS or split `GameState` into smaller component authorities. Camera,
-selection, window positions and other presentation state have a distinct
-screen-local resource/component owner. Hover, press, focus and slider state
-belong to the widget.
+The game in progress is a set of simulation resources, such as `NationEntities`, `MapMgr` and
+`TurnState`, and of entities with simulation components, such as ships, military units and
+provinces. Do not mirror gameplay into UI components. Camera, selection, window
+positions and other presentation state have a distinct screen-local
+resource/component owner. Hover, press, focus and slider state belong to the widget.
 
-The state inside `GameSession` is private, so its change tick is a reliable
-signal to redraw. Read it with `game()`. There are two ways to write it:
+Systems and handlers take the resources and component queries they use, and no
+others. A view redraws when what it shows changes: name the resources in
+`game_or_view_changed`, and give Bevy's own `Changed` filters and removal
+conditions for the components.
 
-- `act` performs one of core's `PlayerActions`, such as an order or the
-  preparation of a screen. A closure can run only one, and core notes whether it
-  changed the game apart from the closure's result, so a screen cannot combine
-  operations, answer the turn or misreport a change. List a new action in `player_actions.rs`
-  under what it promises: `refusable` actions leave the game alone when they
-  fail, `reported` ones say for themselves what a rejection changed, such as a
-  city quantity that records its limiting constraint, and `effective` ones
-  always count as a change.
-- `TurnResponse` gives a `TurnAnswer` to the current prompt and goes where the
-  turn stops next.
-  A screen with its own pending work uses `TurnNavigation` directly.
+An input handler triggers the command event for an order, such as `RenameUnit`, and
+does not write the game itself. Commands that the simulation still offers as functions take
+the resources they write as `ResMut`. Taking one mutably counts as a change, so only a
+handler that may write should do it, and a system that builds or binds a view never
+does. If entry to a screen must first change the game, do it in a separate system
+ordered before them, as Trade, Diplomacy and the battle reports do.
 
-`next_civilian_animation_rand` also advances the shared random stream, without
-a redraw. Test builds check that `act` reports every change.
+An order that can reach any part of the game takes `&mut World`. Queue it from
+the handler and show the outcome in a system that runs right after it. For the
+map, `order_from_map` does both.
 
-Do not bypass change detection or call `set_changed` in a screen. Systems that build or
-bind a view take `Res<GameSession>`. If entry to a screen must first change the
-game, do it in a separate system ordered before them, as Trade, Diplomacy and
-the battle reports do.
+`TurnResponse` gives a `TurnAnswer` to the current prompt and goes where the
+turn stops next. A screen with its own pending work uses `TurnNavigation`
+directly.
+
+Do not bypass change detection or call `set_changed` in a screen. The civilian
+work animation draws from the random streams that it shares with the simulation.
+They are a resource of their own, which no view shows.
 
 Give state the lifetime of its owner:
 
 - The process owns preferences, the catalog, retail assets, audio, and the few
   values retail itself never resets. Say so on the type, as `LastCityAdvice`
   and `AlternateInteriorMinister` do.
-- A game owns `GameSession`, `StrategicView`, `CityWindows` and `Briefings`.
+- A game owns the simulation resources, `StrategicView`, `CityWindows` and `Briefings`.
   `install_session` replaces all of them. Entering the main menu ends them,
   after the last screen has closed.
 - A screen owns its entities, with their view components, and any resource it
@@ -122,8 +123,8 @@ not the painting.
 Open a dialog with `open_dialog` or `open_linger_dialog`. They spawn the modal
 and run its binder, so a dialog cannot appear with unbound controls.
 
-Screens read the session to render, including after orders issued
-outside a button handler. On entering Trade, core refreshes capacity before
+Screens read the game to render, including after orders issued
+outside a button handler. On entering Trade, the simulation refreshes capacity before
 recalling orders. Its borrowed `TradeBoard` shares one bid count across
 the rows of a render. Each edit checks the live ledger again, so a sale
 quantity event cannot replace a newer bid.
@@ -191,7 +192,7 @@ arrow while a modal covers the view, then resumes the underlying request.
 Despawning the view releases its cursor even when the pointer never moves.
 
 In tactical battles, follow a change of selection or position when the
-core applies an action. This preserves manual pans across unrelated
+the simulation applies an action. This preserves manual pans across unrelated
 updates. Resolve a click using the displayed surface offset because a
 previous order may have requested a pan in the same frame. A rejected
 deployment can skip redraw. A live attack or move can refresh reachability
@@ -221,7 +222,7 @@ A hidden strip resumes at the current frame when revealed.
 
 ## Strategic map orders
 
-`StrategicView` is the session's camera. It survives visits to other screens
+`StrategicView` is the game's camera. It survives visits to other screens
 and supplies the origin for saves. `MapSelection` lives on the strategic
 map root. Each new root starts a new order cycle. City placement uses
 the camera without a selection. Use `MapInteraction` for orders that can
@@ -230,9 +231,9 @@ the minimap observes the camera, game and local drag.
 
 Route toolbar actions through `bind_screen_action` and check the active
 selection before applying an order. Two activations may arrive before the
-visible command page catches up. Pass the current selection to the core for
+visible command page catches up. Pass the current selection to the simulation for
 subsequent cycles and tile actions.
-The core chooses the next unit and consumes its completion once. Bevy centers
+The simulation chooses the next unit and consumes its completion once. Bevy centers
 the camera, plays cues and displays the returned message. A normal press
 resolves the live tile again using the same priority rules as hover.
 
@@ -249,8 +250,7 @@ order, so the same workers consume the same random draws at any frame rate.
 
 ## Turn prompts and modal input
 
-Core runs the whole turn. `GameState::begin_campaign` starts it and
-`GameState::answer` accepts a typed `TurnAnswer`, checks it against the pending
+Core runs the whole turn. `begin_campaign` starts it and `answer` accepts a typed `TurnAnswer`, checks it against the pending
 decision and runs to the next `TurnStop`. A battle that finishes does the same.
 Each of them takes the `TurnOptions` that retail reads from the preferences. A
 client without a screen needs nothing else, so do not add a step between two
@@ -264,7 +264,7 @@ holds the suggested name and a new edition its minister messages, so binding
 the prompt twice cannot draw twice. Core also fights the battles the player does
 not watch. Presenting a stop never changes the game.
 
-Newspaper selection happens once in `GameState::construct_newspaper_pages`.
+Newspaper selection happens once in `construct_newspaper_pages`.
 A page records the chosen row for each story. Read both text blocks from
 that row when binding the view, including when reopening a back issue.
 Several rows can have the same story ID and different text or usage history.

@@ -1,7 +1,7 @@
 use super::map_interaction::OceanViewport;
 use super::{TILE_SIZE, VIEWPORT_HEIGHT, VIEWPORT_WIDTH};
 use bevy::prelude::*;
-use imperialism_core::*;
+use imperialism_model::*;
 
 pub(super) const OCEAN_CELL_SIZE: i32 = 16;
 

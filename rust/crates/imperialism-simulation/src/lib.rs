@@ -1,0 +1,239 @@
+//! The rules of the game: systems and the turn schedule, player commands, the AI and map
+//! generation. They work on the state that `imperialism-model` defines.
+
+#![forbid(unsafe_code)]
+
+mod advisory_missions;
+mod ai;
+mod ai_civilian;
+mod army;
+mod army_orders;
+mod battle_report;
+mod city;
+mod city_economy;
+mod city_site;
+mod city_tasks;
+mod city_transport_phase;
+mod civilian_phase;
+mod civilian_work;
+mod civilians;
+mod combat_moves;
+mod create_random_game;
+mod deal_book;
+/// Retail-substep entry points and map-generation traces for C++ integration
+/// tests. Gameplay must not enable the `oracle` feature or call these APIs;
+/// advance the simulation through `advance_turn` and `answer`.
+#[cfg(feature = "oracle")]
+pub mod differential;
+mod difficulty;
+mod diplomacy;
+mod diplomacy_phase;
+pub use diplomacy_phase::{StatusMetric, diplomacy_phase_result};
+mod game;
+mod game_score;
+mod map_geometry;
+mod mapped_flavor_text;
+mod military;
+mod military_cleanup;
+mod military_phase;
+mod military_reports;
+mod missions;
+mod nations;
+mod navy;
+mod navy_orders;
+mod news;
+mod ocean;
+mod order_cycle;
+mod pending;
+mod player;
+mod random_map;
+mod random_map_terrain;
+mod random_map_water_merge;
+mod recruitment;
+mod rng;
+mod scenario;
+mod simulation;
+mod strategic_map;
+mod strategic_orders;
+mod tactical_battle;
+mod technology;
+mod territory;
+#[cfg(test)]
+pub(crate) mod test_support;
+mod trade;
+mod trade_phase;
+mod transport;
+mod turn_advice;
+mod turn_flow;
+mod turn_schedule;
+mod turn_tail;
+mod units;
+
+pub use army::{
+    AdjustAvailability, Armies, ArmyAvailabilityChange, DismissMarked, FightingUnit, FightingUnits,
+    RenameUnit, StationedUnits, ToggleReady, UpgradeUnit,
+};
+#[cfg(feature = "oracle")]
+pub use army_orders::{ArmyCursor, ArmyCycle, MarchKind, MoveArmy};
+pub use army_orders::{
+    ArmyIdleOrderMode, ArmyMapCursorState, ArmyOrderIssue, ArmyToolbar, ArmyToolbarCounts,
+};
+pub use battle_report::{
+    BATTLE_REPORT_ARMY_IDENTITY, capture_battle_report_captions, has_battles_involving,
+};
+pub use city::{
+    CIVILIAN_RESOURCE_SPECIALTIES, CityOrderId, FacilityExpansion, POWER_PLANT_UPGRADE_COST,
+    ShipCapabilities, resource_development_yield, ship_capabilities, ship_order_costs,
+};
+pub use city_site::{
+    CapitalSiteReport, CitySiteError, capital_site_report,
+    is_valid_secondary_nation_home_tile_candidate, place_city, requires_capital_site_selection,
+    supports_city_site_terrain, validate_capital_site_selection,
+};
+pub use civilian_work::{
+    CivilianCursor, CivilianIdleOrderMode, CivilianOrderRejection, CivilianOrders, CivilianTargets,
+    CivilianTileAction, DeveloperOrdered, DisbandCivilian, EngineerConstructionChoice,
+    EngineerConstructionOption, EngineerOrdered, EngineeringPreview, OrderDeveloperPurchase,
+    OrderEngineerConstruction, RailOrderRejection, RecallCivilian,
+    can_afford_developer_tile_purchase, developer_tile_purchase_cost,
+    engineer_construction_previews,
+};
+pub use combat_moves::pending_land_battle;
+pub use create_random_game::{
+    capital_selection_view_origin, create_random_game, create_scenario_game,
+};
+pub use deal_book::{
+    DealBookAccounts, DealBookAidLine, DealBookBidRow, DealBookCategory, DealBookCategoryRow,
+    DealBookDealLine, DealBookHistory, DealBookHistoryGroup, DealBookHistoryRow, DealBookOfferRow,
+    DealBookPages, DealBookTotals, deal_book_category, deal_book_tab_commodity,
+    deal_book_tab_count, deal_book_tab_index,
+};
+pub use difficulty::DifficultyTable;
+pub use diplomacy::{
+    DiplomacyOfferPrompt, DiplomacyPhaseResult, PlayerDiplomacyRefusal, diplomacy_exports,
+    diplomacy_power_bands, favorite_trade_partner, player_diplomacy_map_action_is_valid,
+    remember_overlay_anchors,
+};
+pub use game::OrderRefused;
+pub use game_score::generate_game_score;
+pub use military::{Landings, military_arms};
+pub use military_reports::{
+    ArmyReportModel, ArmyRosterModel, ArmyRosterRow, EnemyFleetReport, EnemyFleetSource,
+    FleetAuthority, FleetReportKind, FleetReportModel, FriendlyFleetReport, GarrisonModel,
+    GarrisonRow, GarrisonUpgrade, NavyRosterKind, NavyRosterModel, NavyRosterRow,
+    army_report_model, army_roster_model, fleet_report_model, garrison_dismissals, garrison_model,
+    navy_roster_model,
+};
+pub use nations::NationAccess;
+#[cfg(test)]
+pub(crate) use nations::remove_major;
+pub(crate) use navy::FightingShip;
+pub use navy::{
+    FightingShips, LooseShips, RenameShip, SeaPatrols, SelectToolbarClass, SetAggression,
+    ToggleShip,
+};
+pub use navy_orders::NavyBattleProgress;
+pub use navy_orders::{NavyFocus, NavyMapAction, NavyOrder, NavyToolbarCounts};
+pub use news::{can_reopen_newspaper, construct_newspaper_pages};
+pub use order_cycle::{
+    CivilianCycle, EnterTerrainMap, SelectionCycled, StrategicCycle, StrategicSelection,
+};
+pub use pending::mark_all_pending_status_flags_handled;
+pub use player::{
+    AdjustCityOrder, CloseTradeBoard, DiplomacyOrdered, DiplomacyRequest, EditTradeOrder,
+    ExpandFacility, OpenTradeBoard, OpenTransportBoard, OrderDiplomacy, ResearchRefused,
+    SetCityOrder, StepTransport, ToggleResearch, TransportStepped, UpgradePowerPlant, VisitScreen,
+};
+pub type ProvinceOwners<'w, 's> =
+    bevy_ecs::prelude::Query<'w, 's, &'static imperialism_model::ProvinceOwner>;
+pub use random_map::{
+    COARSE_MAP_CELL_COUNT, COARSE_MAP_HEIGHT, COARSE_MAP_WIDTH, EXPANDED_MAP_HEIGHT,
+    EXPANDED_MAP_WIDTH, RANDOM_MAP_CLASS_COUNT,
+};
+pub use random_map_terrain::{
+    GeneratedMap, GeneratedProvince, GeneratedTerrainTile, RandomMapTuning, RandomSetupPreview,
+    RandomSetupPreviewError, generate_random_map, generate_random_setup_preview,
+    generate_random_setup_preview_with_clock_seed,
+};
+pub use simulation::{SimulationPlugin, StartGame};
+
+pub use city::buildings::{
+    can_afford_power_plant_upgrade, facility_expansion, set_facility_expansion,
+    set_power_plant_upgrade,
+};
+pub use city::production::api::{
+    CityEconomy, CityEconomyItem, CityEconomyReadOnly, CityEconomyReadOnlyItem,
+};
+#[cfg(feature = "oracle")]
+pub use civilian_phase::CountResourceYields;
+pub use civilian_phase::can_build_port_at_tile;
+pub use diplomacy_phase::council::status::{StatusReport, status_report};
+pub use diplomacy_phase::council::{
+    CouncilPower, CouncilRatings, council_ratings, council_vote_counts,
+};
+pub use mapped_flavor_text::generate_ethnic_name;
+pub use military_cleanup::{Frontiers, map_frontiers};
+pub use military_phase::nation_is_eligible_for_optional_phase;
+pub use navy_orders::execution::pending_naval_battle;
+pub use navy_orders::naval_battle::{apply_navy_action, navy_battle, set_navy_targeting};
+pub use navy_orders::player::{
+    FinishFleet, FreePlayerShips, OrderFleet, RecallFleet, navy_toolbar_class_ship_type,
+    zone_for_sea_tile,
+};
+pub use navy_orders::roster::{SelectRosterShip, next_navy_order_zone};
+#[cfg(any(test, feature = "oracle"))]
+pub use recruitment::produce_military_recruits;
+pub use recruitment::{CivilianRecruits, GrantOpeningCivilians};
+pub use rng::hash_retail_scenario_tag;
+#[cfg(any(test, feature = "oracle"))]
+pub use simulation::RetailStep;
+pub use strategic_map::{
+    MapHovered, MapPointer, StrategicMapAction, StrategicMapClick, StrategicMapOutcome,
+};
+pub use strategic_orders::{
+    FinishArmy, FinishCivilian, SelectArmy, SelectCivilian, SelectionChanged, WakeArmies,
+    WakeCivilians,
+};
+pub use tactical_battle::{
+    ArmyBattleControl, apply_army_control, army_action_at, army_battle, auto_resolve_land_battle,
+    cycle_selected_army_target, ensure_army_battle, selected_army_unit,
+    selected_army_unit_reachable_hexes, synchronize_army_battle,
+};
+pub use technology::TechnologyResearchRejection;
+#[cfg(any(test, feature = "oracle"))]
+pub use technology::{ActivateLandUnit, FinishResearch, check_technology_advances};
+pub use territory::{ChangeProvinceOwner, national_borders};
+pub use trade::{
+    DiplomacyAccount, PlayerTradeOrder, TradeAccounts, TradeOrderEdit, TradeRowStatus,
+    add_aid_allocation, can_add_trade_bid, player_trade_order, recall_trade_bids,
+    set_merchant_capacity, trade_row_status,
+};
+#[cfg(feature = "oracle")]
+pub use trade_phase::prepare::{prepare_capital_trade_bids, reset_player_trade_phase};
+#[cfg(feature = "oracle")]
+pub use trade_phase::reply_to_trade_offer;
+pub use trade_phase::{TradeAdvice, pending_trade_offer, pending_trade_offer_cursor};
+pub use transport::{
+    CityDemand, TransportRowStatus, add_created_items, step_transport_allocation,
+    transport_row_status,
+};
+pub use turn_advice::{
+    city_advice, newspaper_advice, newspaper_messages_due, pending_land_sales,
+    visit_management_screen,
+};
+pub use turn_flow::{
+    CinematicKind, CouncilDecision, InvalidTurnAnswer, TurnAnswer, TurnOptions, advance_turn,
+    answer, begin_campaign, council_stage, current_debt_notice, current_technology_report,
+    current_town_naming, opening_cinematic_movie,
+};
+pub use turn_schedule::{AdvanceTurn, TurnSet};
+#[cfg(feature = "oracle")]
+pub use turn_tail::update_great_power_pressure;
+pub use turn_tail::{
+    QuarterGateResult, advance_season_phase, diplomacy_offer_gate, do_great_power_pressure_phase,
+    quarter_gate, return_to_map, show_turn_alerts,
+};
+pub use units::{
+    StrategicCombatClass, StrategicCombatClassTable, deserialize_army_category_table,
+    deserialize_army_unit_category,
+};

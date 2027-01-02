@@ -2,14 +2,17 @@ use crate::ui::{self, generated, test_support, window::ModalWindow};
 use bevy::ecs::system::RunSystemOnce;
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Activate;
-use imperialism_core::{
-    GameStateParts, MajorNationId, ManagementScreen, MinorNationId, Nations, PhaseCode,
-    ResourceKind, TileId, TurnContinuation, TurnStartEvent, TurnState,
+use imperialism_model::{
+    CivilianUnitKind, GameSnapshot, MajorNationId, ManagementScreen, MinorNationId, PhaseCode,
+    ResourceKind, ShipType, TileId, TurnContinuation, TurnStartEvent, TurnState,
 };
+use imperialism_simulation::StartGame;
+use imperialism_simulation::{advance_turn, pending_land_sales};
 use indexmap::IndexMap;
 
 use super::*;
-use imperialism_core::{CivilianUnitKind, ShipType};
+use imperialism_model::{CountryName, NationRecords};
+use imperialism_simulation::NationAccess;
 
 fn entry(unit: ProducedUnit, count: i16) -> TurnSummary {
     TurnSummary {
@@ -104,7 +107,7 @@ fn no_previous_turn_orders_produce_no_message() {
     );
 }
 
-fn news_parts(tick: i32) -> (GameStateParts, MajorNationId) {
+fn news_parts(tick: i32) -> (GameSnapshot, MajorNationId) {
     turn_parts(
         tick,
         PhaseCode::RETURN_TO_MAP,
@@ -116,7 +119,7 @@ fn turn_parts(
     tick: i32,
     phase: PhaseCode,
     continuation: TurnContinuation,
-) -> (GameStateParts, MajorNationId) {
+) -> (GameSnapshot, MajorNationId) {
     let mut parts = test_support::beginning_of_game_parts();
     let turn = parts.turn;
     parts.turn = TurnState::new(
@@ -179,7 +182,7 @@ fn forced_sale_reports_are_dismissed_in_order_before_the_deal_book() -> anyhow::
     );
     let mut app = test_support::retail_app(AppState::DebtNotice)?;
     let assets = app.world().resource::<RetailAssetsResource>().clone();
-    ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+    ui::insert_game_session_world(app.world_mut(), parts.with_loaded_stacks());
     app.add_plugins(TurnMessagesPlugin);
     app.update();
 
@@ -218,7 +221,7 @@ fn land_sales_cross_the_newspaper_boundary_once_and_center_each_tile() -> anyhow
         .find(|&id| id != player)
         .unwrap()
         .nation();
-    let buyer_name = parts.nations.display_name(buyer).unwrap().to_owned();
+    let buyer_name = parts.nations.common(buyer).unwrap().display_name.0.clone();
     let sales = [3487, 991].map(|tile| LandSale {
         tile: TileId::new(tile),
         nation: buyer,
@@ -229,7 +232,7 @@ fn land_sales_cross_the_newspaper_boundary_once_and_center_each_tile() -> anyhow
             .push(TurnStartEvent::land_sale(sale));
     }
     let mut app = test_support::retail_app(AppState::Newspaper)?;
-    ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+    ui::insert_game_session_world(app.world_mut(), parts.with_loaded_stacks());
     app.add_plugins((ui::NewspaperPlugin, TurnMessagesPlugin));
     app.update();
     let end = test_support::scene::<generated::Flagview8451>(app.world_mut()).end;
@@ -239,12 +242,20 @@ fn land_sales_cross_the_newspaper_boundary_once_and_center_each_tile() -> anyhow
             app.world().resource::<State<AppState>>().get(),
             &AppState::StrategicMap
         );
-        let session = app.world().resource::<GameSession>();
-        assert_eq!(session.game().pending_land_sales().count(), 0);
+        let session = GameSnapshot::capture(app.world());
+        assert_eq!(
+            pending_land_sales(
+                app.world().resource(),
+                Some(app.world().nation(player)),
+                app.world().resource(),
+            )
+            .count(),
+            0
+        );
         let map = app.world().resource::<StrategicView>();
         assert_eq!(
-            map.detailed_origin(session.game()),
-            session.game().map().viewport_origin_centered_on(sale.tile)
+            map.detailed_origin(&session.map),
+            session.map.viewport_origin_centered_on(sale.tile)
         );
         assert!(body_text(&mut app).contains(&buyer_name));
         dismiss(&mut app);
@@ -254,7 +265,7 @@ fn land_sales_cross_the_newspaper_boundary_once_and_center_each_tile() -> anyhow
 }
 
 /// A game where one rival's transport capacity earns city advice on the turn.
-fn outpaced_transport(economic_turn: i32) -> (GameState, String) {
+fn outpaced_transport(economic_turn: i32) -> (GameSnapshot, String) {
     let mut parts = test_support::beginning_of_game_parts();
     parts.turn.economic_turn = economic_turn;
     let player = parts.turn.active_nation;
@@ -263,9 +274,11 @@ fn outpaced_transport(economic_turn: i32) -> (GameState, String) {
         .unwrap();
     let name = parts
         .nations
-        .display_name(rival.nation())
+        .common(rival.nation())
         .unwrap()
-        .to_owned();
+        .display_name
+        .0
+        .clone();
     let majors: IndexMap<_, _> = MajorNationId::all()
         .map(|id| {
             let mut power = parts.nations.major(id).clone();
@@ -276,8 +289,8 @@ fn outpaced_transport(economic_turn: i32) -> (GameState, String) {
     let minors: IndexMap<_, _> = MinorNationId::all()
         .filter_map(|id| parts.nations.minor(id).cloned().map(|power| (id, power)))
         .collect();
-    parts.nations = Nations::new(majors, minors);
-    (GameState::from_parts(parts), name)
+    parts.nations = NationRecords::new(majors, minors);
+    (parts.with_loaded_stacks(), name)
 }
 
 #[test]
@@ -286,7 +299,9 @@ fn a_later_game_waits_for_the_last_turn_with_city_advice() {
     world.init_resource::<LastCityAdvice>();
     let mut advised = |turn| {
         ui::insert_game_session_world(&mut world, outpaced_transport(turn).0);
-        world.run_system_once(queue_city_advice).unwrap();
+        world
+            .run_system_once(city_advice.pipe(queue_city_advice))
+            .unwrap();
         let mut queues = world.query_filtered::<Entity, With<PendingTurnMessages>>();
         let queue = queues.iter(&world).next();
         queue.is_some_and(|queue| world.despawn(queue))
@@ -306,10 +321,8 @@ fn city_visits_show_the_named_rival_once_per_turn() -> anyhow::Result<()> {
     app.add_plugins((ui::GameShellPlugin, TurnMessagesPlugin));
     app.update();
     assert!(
-        app.world()
-            .resource::<GameSession>()
-            .game()
-            .turn()
+        GameSnapshot::capture(app.world())
+            .turn
             .visited(ManagementScreen::City)
     );
     assert!(body_text(&mut app).contains(&name));
@@ -329,10 +342,8 @@ fn city_visits_show_the_named_rival_once_per_turn() -> anyhow::Result<()> {
         app.update();
     }
     assert!(
-        app.world()
-            .resource::<GameSession>()
-            .game()
-            .turn()
+        GameSnapshot::capture(app.world())
+            .turn
             .visited(ManagementScreen::Trade)
     );
     assert!(app.world_mut().run_system_once(no_modal).unwrap());
@@ -346,11 +357,11 @@ fn production_waits_for_earlier_modal_and_award_then_dismisses_once() -> anyhow:
     parts
         .news
         .rewards
-        .push(imperialism_core::TurnReward::RailyardExpansion);
+        .push(imperialism_model::TurnReward::RailyardExpansion);
     parts.pending.nations[nation]
         .turn_summary
         .push(entry(ProducedUnit::Merchant(ShipType::Trader), 2));
-    let game = GameState::from_parts(parts);
+    let game = parts.with_loaded_stacks();
 
     let mut app = test_support::retail_app(AppState::Newspaper)?;
     ui::insert_game_session_world(app.world_mut(), game.clone());
@@ -388,7 +399,7 @@ fn production_waits_for_earlier_modal_and_award_then_dismisses_once() -> anyhow:
     app.world_mut().trigger(Activate { entity: okay });
     app.update();
     assert_eq!(modals.iter(app.world()).count(), 0);
-    assert_eq!(*app.world().resource::<GameSession>().game(), game);
+    assert_eq!(GameSnapshot::capture(app.world()), game);
     Ok(())
 }
 
@@ -396,8 +407,8 @@ fn production_waits_for_earlier_modal_and_award_then_dismisses_once() -> anyhow:
 #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
 fn cycling_a_finished_engineer_waits_for_the_map_and_shows_the_third_rail_tip_once()
 -> anyhow::Result<()> {
-    use imperialism_core::{
-        CivilianLocation, CivilianUnitId, CivilianUnitState, CivilianWorkOrder, RailSegment,
+    use imperialism_model::{
+        CivilianLocation, CivilianUnitId, CivilianUnitRecord, CivilianWorkOrder, RailSegment,
     };
     let mut parts = test_support::beginning_of_game_parts();
     parts.turn.difficulty = Difficulty::Introductory;
@@ -409,37 +420,32 @@ fn cycling_a_finished_engineer_waits_for_the_map_and_shows_the_third_rail_tip_on
     parts.civilian_units.clear();
     parts.civilian_units.insert(
         id,
-        CivilianUnitState::new(
-            active,
-            CivilianUnitKind::Engineer,
-            CivilianLocation::OnMap(target),
-            CivilianWorkOrder::LayRail { segment, turns: 1 },
-            active,
-            0,
-            false,
-        )
-        .unwrap(),
+        CivilianUnitRecord {
+            order: CivilianWorkOrder::LayRail { segment, turns: 1 },
+            ..CivilianUnitRecord::idle(
+                active,
+                CivilianUnitKind::Engineer,
+                CivilianLocation::OnMap(target),
+            )
+        },
     );
-    let mut game = GameState::from_parts(parts);
-    game.advance_civilian_work(id);
-    use crate::ui::strategic_map::{MapInteraction, MapSelection};
+    let game = &mut parts.with_loaded_stacks().start();
+    game.resource_mut::<TurnState>().phase = PhaseCode::CIVILIANS;
+    advance_turn(test_support::OPTIONS, game);
+    use crate::ui::strategic_map::MapSelection;
 
     let mut app = test_support::retail_app(AppState::StrategicMap)?;
-    ui::insert_game_session_world(app.world_mut(), game);
+    ui::insert_game_session_world(app.world_mut(), GameSnapshot::capture(game));
     app.insert_resource(StrategicView::Detailed { origin: source })
         .add_plugins(TurnMessagesPlugin);
     app.world_mut().spawn(MapSelection::default());
+    app.add_observer(crate::ui::strategic_map::show_next_cycle);
     app.world_mut()
-        .run_system_once(
-            move |mut session: ResMut<GameSession>,
-                  mut map: MapInteraction,
-                  mut commands: Commands| {
-                let cycle = session.edit(|game| game.enter_terrain_map());
-                map.show_cycle(session.game(), &mut commands, cycle);
-                assert_eq!(session.edit(|game| game.enter_terrain_map()).1, None);
-            },
-        )
-        .unwrap();
+        .trigger(imperialism_simulation::EnterTerrainMap);
+    app.world_mut().flush();
+    app.world_mut()
+        .trigger(imperialism_simulation::EnterTerrainMap);
+    app.world_mut().flush();
     let mut history = app.world_mut().resource_mut::<Briefings>();
     assert!(
         !history
@@ -488,7 +494,7 @@ fn higher_difficulties_consume_completions_without_advancing_advice() -> anyhow:
     let mut parts = test_support::beginning_of_game_parts();
     parts.turn.difficulty = Difficulty::Easy;
     let mut app = test_support::retail_app(AppState::StrategicMap)?;
-    ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+    ui::insert_game_session_world(app.world_mut(), parts.with_loaded_stacks());
     app.add_plugins(TurnMessagesPlugin);
     queue_completion(&mut app.world_mut().commands(), CivilianCompletion::Port);
     app.update();
@@ -512,7 +518,7 @@ fn concurrent_map_notices_stay_in_order_without_replacing_each_other() -> anyhow
     let mut parts = test_support::beginning_of_game_parts();
     parts.turn.difficulty = Difficulty::Introductory;
     let mut app = test_support::retail_app(AppState::StrategicMap)?;
-    ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+    ui::insert_game_session_world(app.world_mut(), parts.with_loaded_stacks());
     app.add_plugins(TurnMessagesPlugin);
     let mut commands = app.world_mut().commands();
     queue_land_sales(
@@ -530,11 +536,9 @@ fn concurrent_map_notices_stay_in_order_without_replacing_each_other() -> anyhow
     let body = body_text(&mut app);
     let buyer = app
         .world()
-        .resource::<GameSession>()
-        .game()
-        .nations()
-        .display_name(MajorNationId::new(0).nation())
-        .unwrap();
+        .nation::<CountryName>(MajorNationId::new(0))
+        .0
+        .as_str();
     assert!(body.contains(buyer));
     for offset in [0x33, 0x35] {
         dismiss(&mut app);

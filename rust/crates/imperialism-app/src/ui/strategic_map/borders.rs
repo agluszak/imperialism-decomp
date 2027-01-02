@@ -1,51 +1,57 @@
-use imperialism_core::*;
 use imperialism_formats::IndexedPicture;
+use imperialism_model::*;
 
 use crate::ui::retail::palette::major_nation_palette;
 use crate::ui::retail::raster::IndexedRasterExt;
 
 pub(super) const CITY_BORDER_PALETTE: u8 = 0x13;
 pub(super) const MINOR_NATION_BORDER_PALETTE: u8 = 0x0a;
-pub(super) fn compose_strategic_borders(
-    state: &GameState,
-    tile: TileId,
-    pixels: &mut IndexedPicture,
-) {
-    let tile_state = state.map()[tile];
+pub(super) fn compose_strategic_borders(tile: TileId, pixels: &mut IndexedPicture, map: &MapMgr) {
+    let tile_state = map[tile];
     if tile_state.owner_border_mask != 0 {
         if tile_state.terrain != TerrainKind::Water {
-            draw_nation_border_segments(state, tile, pixels);
+            draw_nation_border_segments(tile, pixels, map);
         } else if tile_state.rendering.coast_or_secondary_mask != 0 {
-            draw_sea_zone_borders(state, tile, pixels);
+            draw_sea_zone_borders(tile, pixels, map);
         }
     }
     if tile_state.terrain != TerrainKind::Water && tile_state.city_border_mask != 0 {
-        draw_city_border_segments(state, tile, pixels);
+        draw_city_border_segments(tile, pixels, map);
     }
 }
 
-fn draw_nation_border_segments(state: &GameState, tile: TileId, pixels: &mut IndexedPicture) {
-    let mask = state.map()[tile].owner_border_mask;
-    let owner = border_palette(state.map()[tile].owner_nation);
-    for_each_land_border_segment(state, tile, mask, |relation, neighbor| {
-        draw_border(pixels, relation, owner, neighbor_palette(state, neighbor));
-    });
+fn draw_nation_border_segments(tile: TileId, pixels: &mut IndexedPicture, map: &MapMgr) {
+    let mask = map[tile].owner_border_mask;
+    let owner = border_palette(map[tile].owner_nation);
+    for_each_land_border_segment(
+        tile,
+        mask,
+        |relation, neighbor| {
+            draw_border(pixels, relation, owner, neighbor_palette(neighbor, map));
+        },
+        map,
+    );
 }
 
-fn draw_city_border_segments(state: &GameState, tile: TileId, pixels: &mut IndexedPicture) {
-    let mask = state.map()[tile].city_border_mask;
-    for_each_land_border_segment(state, tile, mask, |relation, _neighbor| {
-        draw_guide_pattern(pixels, relation, 0, CITY_BORDER_PALETTE, 1);
-    });
+fn draw_city_border_segments(tile: TileId, pixels: &mut IndexedPicture, map: &MapMgr) {
+    let mask = map[tile].city_border_mask;
+    for_each_land_border_segment(
+        tile,
+        mask,
+        |relation, _neighbor| {
+            draw_guide_pattern(pixels, relation, 0, CITY_BORDER_PALETTE, 1);
+        },
+        map,
+    );
 }
 
 fn for_each_land_border_segment(
-    state: &GameState,
     tile: TileId,
     mask: u8,
     mut visit: impl FnMut(u8, Option<TileId>),
+    map: &MapMgr,
 ) {
-    let neighbors = HexDirectionTable::from_array(state.map().geometry().neighbors(tile));
+    let neighbors = HexDirectionTable::from_array(map.geometry().neighbors(tile));
     let direction1 = mask & 2 != 0;
 
     if direction1 {
@@ -80,22 +86,19 @@ fn for_each_land_border_segment(
         }
     }
 
-    if neighbor_is_water(state, neighbors[HexDirection::NorthEast])
-        && mask & 0x20 != 0
-        && !direction1
+    if neighbor_is_water(neighbors[HexDirection::NorthEast], map) && mask & 0x20 != 0 && !direction1
     {
         visit(0, neighbors[HexDirection::NorthWest]);
         visit(3, neighbors[HexDirection::NorthWest]);
     }
-    if neighbor_is_water(state, neighbors[HexDirection::SouthEast]) && mask & 8 != 0 && !direction1
-    {
+    if neighbor_is_water(neighbors[HexDirection::SouthEast], map) && mask & 8 != 0 && !direction1 {
         visit(5, neighbors[HexDirection::SouthWest]);
         visit(9, neighbors[HexDirection::SouthWest]);
     }
 }
 
-fn draw_sea_zone_borders(state: &GameState, tile: TileId, pixels: &mut IndexedPicture) {
-    let neighbors = HexDirectionTable::from_array(state.map().geometry().neighbors(tile));
+fn draw_sea_zone_borders(tile: TileId, pixels: &mut IndexedPicture, map: &MapMgr) {
+    let neighbors = HexDirectionTable::from_array(map.geometry().neighbors(tile));
     let pairs = [
         (HexDirection::SouthWest, HexDirection::SouthEast),
         (HexDirection::SouthEast, HexDirection::East),
@@ -105,11 +108,11 @@ fn draw_sea_zone_borders(state: &GameState, tile: TileId, pixels: &mut IndexedPi
         (HexDirection::West, HexDirection::NorthWest),
     ];
     for (index, (first, second)) in pairs.into_iter().enumerate() {
-        if !land_tiles_have_different_owners(state, neighbors[first], neighbors[second]) {
+        if !land_tiles_have_different_owners(neighbors[first], neighbors[second], map) {
             continue;
         }
-        let first_color = neighbor_palette(state, neighbors[first]);
-        let second_color = neighbor_palette(state, neighbors[second]);
+        let first_color = neighbor_palette(neighbors[first], map);
+        let second_color = neighbor_palette(neighbors[second], map);
         match index {
             0 => {
                 pixels.stroke_polyline_gdi(
@@ -207,9 +210,9 @@ fn draw_sea_zone_borders(state: &GameState, tile: TileId, pixels: &mut IndexedPi
 }
 
 fn land_tiles_have_different_owners(
-    state: &GameState,
     first: Option<TileId>,
     second: Option<TileId>,
+    map: &MapMgr,
 ) -> bool {
     let Some(first) = first else {
         return false;
@@ -217,19 +220,19 @@ fn land_tiles_have_different_owners(
     let Some(second) = second else {
         return false;
     };
-    let first = state.map()[first];
-    let second = state.map()[second];
+    let first = map[first];
+    let second = map[second];
     first.terrain != TerrainKind::Water
         && second.terrain != TerrainKind::Water
         && first.owner_nation != second.owner_nation
 }
 
-fn neighbor_is_water(state: &GameState, neighbor: Option<TileId>) -> bool {
-    neighbor.is_some_and(|neighbor| state.map()[neighbor].terrain == TerrainKind::Water)
+fn neighbor_is_water(neighbor: Option<TileId>, map: &MapMgr) -> bool {
+    neighbor.is_some_and(|neighbor| map[neighbor].terrain == TerrainKind::Water)
 }
 
-fn neighbor_palette(state: &GameState, neighbor: Option<TileId>) -> u8 {
-    border_palette(neighbor.and_then(|neighbor| state.map()[neighbor].owner_nation))
+fn neighbor_palette(neighbor: Option<TileId>, map: &MapMgr) -> u8 {
+    border_palette(neighbor.and_then(|neighbor| map[neighbor].owner_nation))
 }
 
 fn border_palette(owner: Option<TileOwnerTag>) -> u8 {

@@ -9,9 +9,8 @@ use crate::ui::window::bind_window_action;
 use bevy::picking::PickingSystems;
 use bevy::picking::backend::{HitData, PointerHits};
 use bevy::prelude::*;
-use bevy::ui::ComputedNode;
-use bevy::ui::InteractionDisabled;
 use bevy::ui::picking_backend::ui_picking;
+use bevy::ui::{ComputedNode, InteractionDisabled};
 use bevy::ui_widgets::Button;
 
 /// The row entities already live in the recovered panels' Children, in order.

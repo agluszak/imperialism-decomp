@@ -1,10 +1,10 @@
 //! TTerrainHelpPicture and the separate MapView 9465 inspection dialog.
 
 use super::terrain::{frame_for_offset, unadorned_terrain_offset};
-use super::{MapSelection, StrategicView};
-use super::{StrategicTerrainArt, compose_strategic_tile};
+use super::{MapSelection, StrategicTerrainArt, StrategicView, compose_strategic_tile};
 use crate::AppState;
 use crate::media::RetailAudioAssets;
+use crate::ui::generated;
 use crate::ui::input::{ScreenAction, bind_screen_action, screen_accepts_input};
 use crate::ui::retail::palette::view_mgr_color;
 use crate::ui::retail::raster::IndexedRasterExt;
@@ -14,11 +14,11 @@ use crate::ui::window::{
     CaptionedWindowParts, bind_captioned_close, bind_modal_keys, dismiss_on_activate, open_dialog,
     set_window_position,
 };
-use crate::ui::{GameSession, generated};
 use bevy::prelude::*;
 use bevy::ui_widgets::Button;
-use imperialism_core::*;
 use imperialism_formats::{RetailTextStylePreset, SoundId};
+use imperialism_model::*;
+use imperialism_simulation::*;
 
 const TOPIC_COUNT: usize = 12;
 
@@ -35,6 +35,7 @@ pub(super) struct InspectTile(pub TileId);
 #[derive(Component)]
 struct TerrainHelp {
     tile: TileId,
+    title: String,
     topics: Vec<u16>,
 }
 
@@ -45,7 +46,13 @@ pub(super) fn register(app: &mut App) {
     app.add_observer(inspect_tile.run_if(screen_accepts_input()))
         .add_systems(
             Update,
-            (bind_terrain, render_terrain, highlight_topic)
+            (
+                bind_terrain,
+                super::terrain_improvements
+                    .pipe(render_terrain)
+                    .run_if(any_match_filter::<Changed<TerrainHelp>>),
+                highlight_topic,
+            )
                 .chain()
                 .run_if(in_state(AppState::StrategicMap)),
         );
@@ -56,12 +63,18 @@ pub(super) fn register(app: &mut App) {
 fn inspect_tile(
     event: On<InspectTile>,
     mut commands: Commands,
-    session: Res<GameSession>,
+    map: Res<MapMgr>,
+    civilians: Query<(&CivilianUnitKind, &CivilianLocation)>,
+    assets: Res<crate::RetailAssetsResource>,
+    ocean: Res<Ocean>,
+    provinces: Res<ProvinceEntities>,
+    titles: Query<(&ProvinceName, &ProvinceOwner)>,
+    countries: Query<(&NationId, &CountryName)>,
     windows: Query<Entity, With<TerrainHelp>>,
 ) {
     let tile = event.0;
-    let game = session.game();
-    if game.map().pending_river_mouth_tile == Some(tile) {
+
+    if map.pending_river_mouth_tile == Some(tile) {
         open_dialog(
             &mut commands,
             AppState::StrategicMap,
@@ -71,17 +84,62 @@ fn inspect_tile(
         );
         return;
     }
-    let civilians = game
-        .civilian_units()
-        .filter_map(|(_, unit)| (unit.location().tile() == Some(tile)).then_some(unit.unit_type()));
-    let topics = terrain_topics(game.map()[tile], civilians);
+    let civilians = civilians
+        .iter()
+        .filter(|(_, location)| location.tile() == Some(tile))
+        .map(|(&kind, _)| kind);
+    let topics = terrain_topics(map[tile], civilians);
+    let title = if map[tile].terrain == TerrainKind::Water {
+        zone_for_sea_tile(tile, &map, &ocean)
+            .map(|id| {
+                ocean.zones[usize::from(id.get())]
+                    .zone()
+                    .display_name
+                    .clone()
+            })
+            .unwrap_or_default()
+    } else if let Some(province) = map[tile].province {
+        let (name, owner) = titles.get(provinces[province]).expect("province title");
+        if let Some(owner) = owner.0 {
+            let country = |id| {
+                countries
+                    .iter()
+                    .find_map(|(&nation, name)| (nation == id).then_some(name.0.as_str()))
+            };
+            let template = if MajorNationId::from_nation(owner).is_some() {
+                0x1d
+            } else {
+                0x1e
+            };
+            let mut title = assets.fill_brackets(
+                &assets.get_string(0x2755, template),
+                &[&name.0, country(owner).unwrap_or_default()],
+            );
+            if let Some(former) = map.provinces[province].former_owner
+                && former != owner
+                && let Some(name) = country(former)
+            {
+                title.push('\n');
+                title.push_str(&assets.fill_brackets(&assets.get_string(0x2755, 0x1f), &[name]));
+            }
+            title
+        } else {
+            name.0.clone()
+        }
+    } else {
+        String::new()
+    };
     let root = windows.single().unwrap_or_else(|_| {
         commands
             .spawn_scene(generated::linger_3005())
             .insert(DespawnOnExit(AppState::StrategicMap))
             .id()
     });
-    commands.entity(root).insert(TerrainHelp { tile, topics });
+    commands.entity(root).insert(TerrainHelp {
+        tile,
+        title,
+        topics,
+    });
 }
 
 fn bind_info(
@@ -161,48 +219,6 @@ fn terrain_topics(
     ids
 }
 
-fn location_title(game: &GameState, tile: TileId, assets: &crate::RetailAssetsResource) -> String {
-    let record = game.map()[tile];
-    if record.terrain == TerrainKind::Water {
-        return game
-            .zone_for_sea_tile(tile)
-            .map(|id| {
-                game.ocean().zones[usize::from(id.get())]
-                    .zone()
-                    .display_name
-                    .clone()
-            })
-            .unwrap_or_default();
-    }
-    let Some(province) = record.province else {
-        return String::new();
-    };
-    let province = &game.map().provinces[province];
-    let Some(owner) = province.owner() else {
-        return province.name.clone();
-    };
-    let template = if MajorNationId::from_nation(owner).is_some() {
-        0x1d
-    } else {
-        0x1e
-    };
-    let mut title = assets.fill_brackets(
-        &assets.get_string(0x2755, template),
-        &[
-            &province.name,
-            game.nations().display_name(owner).unwrap_or_default(),
-        ],
-    );
-    if let Some(former) = province.former_owner()
-        && former != owner
-        && let Some(name) = game.nations().display_name(former)
-    {
-        title.push('\n');
-        title.push_str(&assets.fill_brackets(&assets.get_string(0x2755, 0x1f), &[name]));
-    }
-    title
-}
-
 fn bind_terrain(
     window: Single<(Entity, &CaptionedWindowParts, &mut Node), Added<TerrainHelp>>,
     scenes: SceneParts<generated::Linger3005>,
@@ -257,10 +273,13 @@ fn bind_terrain(
 }
 
 fn render_terrain(
+    In(improvements): In<super::Improvements>,
     window: Single<(Entity, &TerrainHelp, &mut SelectedTopic), Changed<TerrainHelp>>,
     scenes: SceneParts<generated::Linger3005>,
     art: Res<StrategicTerrainArt>,
-    session: Res<GameSession>,
+    turn: Res<TurnState>,
+    map: Res<MapMgr>,
+    kinds: Query<&CivilianUnitKind>,
     camera: Res<StrategicView>,
     selection: Single<&MapSelection>,
     mut assets: RetailUiAssets,
@@ -268,7 +287,7 @@ fn render_terrain(
 ) {
     let (root, help, mut selected) = window.into_inner();
     let scene = scenes.of(root);
-    let game = session.game();
+
     // A new tile always refreshes the description, even if topic zero was selected.
     selected.0 = 0;
     for (index, entity) in topic_buttons(scene).into_iter().enumerate() {
@@ -282,18 +301,27 @@ fn render_terrain(
     }
     commands
         .entity(scene.titl)
-        .insert(Text::new(location_title(game, help.tile, &assets)));
+        .insert(Text::new(help.title.clone()));
 
     // TLonelyTileView::Draw (0x00505b60). Only the first preview in
     // detailed mode uses the composed map tile instead of the raw sprite.
-    let bare = &art.terrain[frame_for_offset(unadorned_terrain_offset(game.map()[help.tile]))];
+    let bare = &art.terrain[frame_for_offset(unadorned_terrain_offset(map[help.tile]))];
     let image = bare.to_image(assets.default_dib_palette());
     let right = assets.add_image(image);
     let left = match *camera {
         StrategicView::Overview(_) => right.clone(),
         StrategicView::Detailed { origin } => {
-            let picture =
-                compose_strategic_tile(game, origin, help.tile, selection.civilian(), &art);
+            let picture = compose_strategic_tile(
+                origin,
+                help.tile,
+                selection
+                    .civilian()
+                    .and_then(|unit| kinds.get(unit).ok().copied()),
+                &art,
+                &turn,
+                &map,
+                &improvements,
+            );
             let image = picture.to_image(assets.default_dib_palette());
             assets.add_image(image)
         }
@@ -433,9 +461,9 @@ mod tests {
         let other = parts.map.geometry().tile(30, 51).unwrap();
         let special = parts.map.geometry().tile(30, 52).unwrap();
         let province = ProvinceId::all()
-            .find(|&id| parts.map.provinces[id].owner().is_some())
+            .find(|&id| parts.provinces[id].owner.is_some())
             .unwrap();
-        parts.map.provinces[province].name = "North Shore".into();
+        parts.provinces[province].name = "North Shore".into();
         let zone_name = parts.ocean.zones[0].zone().display_name.clone();
         parts.map.pending_river_mouth_tile = Some(special);
         parts.map[tile] = TileState {
@@ -449,7 +477,7 @@ mod tests {
             owner_nation: Some(TileOwnerTag::new(0x17)),
             ..default()
         };
-        ui::insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+        ui::insert_game_session_world(app.world_mut(), parts.with_loaded_stacks());
         app.init_resource::<ButtonInput<KeyCode>>()
             .add_plugins(ui::StrategicMapPlugin);
         app.update();

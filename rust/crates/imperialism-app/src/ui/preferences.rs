@@ -1,11 +1,10 @@
-use super::SaveDirectory;
-use super::generated;
 use super::hover_help::{HoverHelpText, bind_hover_help_texts};
 use super::input::{ScreenAction, bind_screen_action, screen_control_accepts_input};
 use super::query_floater::bind_query_floater_control;
 use super::random_setup::{COUNTRY_NAME_MAX_CHARS, NationNameMode};
-use super::session::{GameSession, menu_destination};
+use super::session::menu_destination;
 use super::widgets::RetailTwoPicSliderParts;
+use super::{SaveDirectory, generated};
 use crate::AppState;
 use crate::media::RetailAudioAssets;
 use bevy::prelude::*;
@@ -14,8 +13,8 @@ use bevy::ui_widgets::{
     SliderValue, ValueChange, checkbox_self_update, radio_self_update, slider_self_update,
 };
 use enum_map::{Enum, EnumMap};
-use imperialism_core::Difficulty;
 use imperialism_formats::{SavedSettings, SoundId};
+use imperialism_model::{Difficulty, TurnState};
 use std::fmt::Write;
 use std::path::Path;
 
@@ -210,8 +209,8 @@ impl GamePreferences {
     }
 
     /// The preferences that core reads while it runs a turn.
-    pub(crate) fn turn_options(&self) -> imperialism_core::TurnOptions {
-        imperialism_core::TurnOptions {
+    pub(crate) fn turn_options(&self) -> imperialism_simulation::TurnOptions {
+        imperialism_simulation::TurnOptions {
             alerts: self.turn_alerts_enabled(),
             tactical_battles: self.tactical_battles_enabled(),
             music: self.music_volume() != 0,
@@ -408,7 +407,7 @@ fn on_preferences_activate(
     checked: Query<(), With<Checked>>,
     values: Query<&SliderValue>,
     mut prefs: ResMut<GamePreferences>,
-    session: Option<Res<GameSession>>,
+    session: Option<Res<TurnState>>,
     directory: Res<SaveDirectory>,
     mut next_state: ResMut<NextState<AppState>>,
 ) {
@@ -429,7 +428,7 @@ fn on_preferences_activate(
     }
     prefs.auto_resolution = checked.contains(scene.yess);
     prefs.persist(&directory.0);
-    next_state.set(menu_destination(session.as_deref()));
+    next_state.set(menu_destination(session));
 }
 
 #[cfg(test)]

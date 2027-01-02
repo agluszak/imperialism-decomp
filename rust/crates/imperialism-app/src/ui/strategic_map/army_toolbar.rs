@@ -1,17 +1,17 @@
 //! Right-hand army command page (`uarm` / `TArmyToolbar`).
 
-use super::map_modals::{spawn_army_roster, spawn_garrison};
+use super::MapSelection;
+use super::map_modals::{OpenArmyRoster, OpenGarrison};
 use super::toolbar::{ToolbarWidgets, UnitRow, UnitRowParts};
-use super::{MapInteraction, MapSelection};
-use crate::ui::GameSession;
-use crate::ui::generated::ArmyToolbar;
+use crate::ui::generated;
 use crate::ui::input::{ScreenAction, bind_screen_action};
 use crate::ui::retail::resources::MilitaryUnitKindRetailResources;
-use crate::ui::session::GameActions;
 use bevy::prelude::*;
-use imperialism_core::*;
 use imperialism_formats::*;
+use imperialism_model::*;
+use imperialism_simulation::*;
 
+#[derive(Component)]
 pub(super) struct ArmyToolbarView {
     pub(super) page: Entity,
     rows: ArmyCategoryTable<UnitRow>,
@@ -20,7 +20,7 @@ pub(super) struct ArmyToolbarView {
 
 pub(super) fn bind_army_toolbar(
     commands: &mut Commands,
-    scene: &ArmyToolbar,
+    scene: &generated::ArmyToolbar,
     parts: &UnitRowParts,
 ) -> ArmyToolbarView {
     let rows = ArmyCategoryTable::from_fn(|category| {
@@ -45,11 +45,14 @@ pub(super) fn bind_army_toolbar(
                 commands,
                 button,
                 move |_: On<ScreenAction>,
-                      mut session: ResMut<GameSession>,
-                      selection: Single<&MapSelection>| {
+                      provinces: Res<ProvinceEntities>,
+                      selection: Single<&MapSelection>,
+                      mut commands: Commands| {
                     if let Some(province) = selection.army() {
-                        session.act(|player| {
-                            player.adjust_army_availability(province, category, change)
+                        commands.trigger(AdjustAvailability {
+                            province: provinces[province],
+                            category,
+                            change,
                         });
                     }
                 },
@@ -66,14 +69,11 @@ pub(super) fn bind_army_toolbar(
         bind_screen_action(
             commands,
             control,
-            move |_: On<ScreenAction>,
-                  mut commands: Commands,
-                  mut session: ResMut<GameSession>,
-                  mut map: MapInteraction| {
-                let from = map.selection.0;
-                if let Ok(cycle) = session.act(|player| player.finish_army(from, mode)) {
-                    map.show_cycle(session.game(), &mut commands, cycle);
-                }
+            move |_: On<ScreenAction>, mut commands: Commands, selection: Single<&MapSelection>| {
+                commands.trigger(FinishArmy {
+                    from: selection.0,
+                    mode,
+                });
             },
         );
     }
@@ -85,9 +85,9 @@ pub(super) fn bind_army_toolbar(
                 return;
             };
             if press.ctrl {
-                spawn_army_roster(&mut commands);
+                commands.trigger(OpenArmyRoster);
             } else {
-                spawn_garrison(&mut commands, province);
+                commands.trigger(OpenGarrison(province));
             }
         },
     );
@@ -98,29 +98,32 @@ pub(super) fn bind_army_toolbar(
     }
 }
 
-impl ArmyToolbarView {
-    pub(super) fn render(
-        &self,
-        widgets: &mut ToolbarWidgets,
-        session: &GameSession,
-        province: ProvinceId,
-    ) {
-        let counts = session.game().army_toolbar_counts(province);
-        let capabilities =
-            &session.game().technology().selected_capability_slots[session.active_major_nation()];
-        for (category, row) in &self.rows {
-            let total = counts.totals[category];
-            widgets.set_picture(
-                row.placard,
-                capabilities[category].army_toolbar_placard_picture(total <= 0),
-            );
-            widgets.set_count(row.total, (total != 0).then_some(total));
-            let show_arrow = total != 0 && category != ArmyUnitCategory::Garrison;
-            widgets.set_arrow(row, show_arrow.then_some(counts.available[category]));
-        }
+pub(super) fn sync_army_toolbar(
+    toolbar: Single<(&MapSelection, &ArmyToolbarView)>,
+    turn: Res<TurnState>,
+    technology: Res<TechnologyState>,
+    provinces: Res<ProvinceEntities>,
+    army: ArmyToolbar,
+    mut widgets: ToolbarWidgets,
+) {
+    let (selection, view) = toolbar.into_inner();
+    let Some(province) = selection.army() else {
+        return;
+    };
+    let counts = army.counts(provinces[province]);
+    let capabilities = &technology.selected_capability_slots[turn.active_major_nation()];
+    for (category, row) in &view.rows {
+        let total = counts.totals[category];
         widgets.set_picture(
-            self.garrison,
-            PictureId::new(if counts.can_upgrade { 0x24d5 } else { 0x04b5 }),
+            row.placard,
+            capabilities[category].army_toolbar_placard_picture(total <= 0),
         );
+        widgets.set_count(row.total, (total != 0).then_some(total));
+        let show_arrow = total != 0 && category != ArmyUnitCategory::Garrison;
+        widgets.set_arrow(row, show_arrow.then_some(counts.available[category]));
     }
+    widgets.set_picture(
+        view.garrison,
+        PictureId::new(if counts.can_upgrade { 0x24d5 } else { 0x04b5 }),
+    );
 }

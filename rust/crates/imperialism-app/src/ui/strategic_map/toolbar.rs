@@ -1,25 +1,24 @@
 //! The generated map has three overlapping command pages. Bind all three once
 //! and project only the page for the current selection.
 
-use super::MapSelection;
-use super::army_toolbar::{ArmyToolbarView, bind_army_toolbar};
-use super::civilian_toolbar::{CivilianToolbarView, bind_civilian_toolbar};
-use super::navy_toolbar::{NavyToolbarView, bind_navy_toolbar};
-use crate::ui::GameSession;
+use super::army_toolbar::{ArmyToolbarView, bind_army_toolbar, sync_army_toolbar};
+use super::civilian_toolbar::{CivilianToolbarView, bind_civilian_toolbar, sync_civilian_toolbar};
+use super::navy_toolbar::{NavyToolbarView, bind_navy_toolbar, sync_navy_toolbar};
+use super::{MapSelection, armies_changed, civilians_changed};
 use crate::ui::generated;
 use crate::ui::retail::RetailUiAssets;
 use crate::ui::widgets::{NumberedArrowParts, PlacardParts};
-use bevy::ecs::system::SystemParam;
+use bevy::ecs::{
+    schedule::ScheduleConfigs,
+    system::{ScheduleSystem, SystemParam},
+};
 use bevy::prelude::*;
-use imperialism_core::StrategicSelection;
 use imperialism_formats::PictureId;
-
-#[derive(Component)]
-pub(super) struct MapToolbars {
-    civilian: CivilianToolbarView,
-    army: ArmyToolbarView,
-    navy: NavyToolbarView,
-}
+use imperialism_model::{
+    DiplomacyState, FleetMembers, Fortification, Holdings, JoinsOrder, MapMgr, NavalAggression,
+    TechnologyState, TownState, TurnState,
+};
+use imperialism_simulation::StrategicSelection;
 
 pub(super) fn bind_toolbars(
     commands: &mut Commands,
@@ -31,44 +30,68 @@ pub(super) fn bind_toolbars(
     let civilian = bind_civilian_toolbar(commands, assets, &scene.uciv);
     let army = bind_army_toolbar(commands, &scene.uarm, parts);
     let navy = bind_navy_toolbar(commands, &scene.unav, parts);
-    commands.entity(root).insert(MapToolbars {
-        civilian,
-        army,
-        navy,
-    });
+    commands.entity(root).insert((civilian, army, navy));
 }
 
-pub(super) fn sync_toolbars(
-    mut commands: Commands,
-    session: Res<GameSession>,
-    toolbar: Single<(&MapSelection, &mut MapToolbars)>,
+pub(super) fn sync_toolbars() -> ScheduleConfigs<ScheduleSystem> {
+    (
+        show_selected_page.run_if(any_match_filter::<Changed<MapSelection>>),
+        sync_civilian_toolbar.run_if(
+            resource_exists_and_changed::<MapMgr>
+                .or_eager(resource_exists_and_changed::<DiplomacyState>)
+                .or_eager(
+                    any_match_filter::<
+                        Or<(
+                            Changed<Holdings>,
+                            Changed<Fortification>,
+                            Changed<TownState>,
+                        )>,
+                    >,
+                )
+                .or_eager(civilians_changed())
+                .or_eager(any_match_filter::<Changed<MapSelection>>)
+                .or_eager(resource_exists_and_changed::<TechnologyState>)
+                .or_eager(resource_exists_and_changed::<TurnState>),
+        ),
+        sync_army_toolbar.run_if(
+            armies_changed()
+                .or_eager(any_match_filter::<Changed<MapSelection>>)
+                .or_eager(resource_exists_and_changed::<TechnologyState>)
+                .or_eager(resource_exists_and_changed::<TurnState>),
+        ),
+        sync_navy_toolbar.run_if(
+            any_match_filter::<
+                Or<(
+                    Changed<FleetMembers>,
+                    Changed<JoinsOrder>,
+                    Changed<NavalAggression>,
+                    Changed<MapSelection>,
+                )>,
+            >
+                .or_eager(resource_exists_and_changed::<TechnologyState>)
+                .or_eager(resource_exists_and_changed::<TurnState>),
+        ),
+    )
+        .into_configs()
+}
+
+fn show_selected_page(
+    toolbar: Single<(
+        &MapSelection,
+        &CivilianToolbarView,
+        &ArmyToolbarView,
+        &NavyToolbarView,
+    )>,
     mut pages: Query<&mut Node>,
-    mut widgets: ToolbarWidgets,
 ) {
-    let (selection, mut views) = toolbar.into_inner();
+    let (selection, civilian, army, navy) = toolbar.into_inner();
     let active = match selection.0 {
-        StrategicSelection::Civilian(unit) => {
-            views
-                .civilian
-                .render(&mut commands, &mut widgets, session.game(), unit);
-            Some(views.civilian.page)
-        }
-        StrategicSelection::Army(province) => {
-            views.army.render(&mut widgets, &session, province);
-            Some(views.army.page)
-        }
-        StrategicSelection::Navy(_) => {
-            views.navy.render(
-                &mut commands,
-                &mut widgets,
-                session.game(),
-                selection.navy_force(),
-            );
-            Some(views.navy.page)
-        }
+        StrategicSelection::Civilian(_) => Some(civilian.page),
+        StrategicSelection::Army(_) => Some(army.page),
+        StrategicSelection::Navy(_) => Some(navy.page),
         StrategicSelection::None => None,
     };
-    for page in [views.civilian.page, views.army.page, views.navy.page] {
+    for page in [civilian.page, army.page, navy.page] {
         let mut node = pages.get_mut(page).expect("bound command page");
         // Retail locates the active page at x=0, preserving its generated y.
         let display = if active == Some(page) {
@@ -166,13 +189,14 @@ mod tests {
     use crate::ui::{insert_game_session_world, test_support};
     use bevy::ecs::system::RunSystemOnce;
     use bevy::window::PrimaryWindow;
+    use imperialism_model::{GameSnapshot, MapMgr};
 
     #[test]
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn toolbar_actions_require_a_live_selection_and_an_open_input_window() -> anyhow::Result<()> {
         use super::super::StrategicView;
         use bevy::ui_widgets::Activate;
-        use imperialism_core::TurnAlert;
+        use imperialism_model::TurnAlert;
 
         let mut app = test_support::retail_app(AppState::StrategicMap)?;
         insert_game_session_world(app.world_mut(), test_support::beginning_of_game());
@@ -186,12 +210,12 @@ mod tests {
         let camera = *world.resource::<StrategicView>();
         let selection = world.get::<MapSelection>(root).unwrap().0;
         assert!(selection.civilian().is_some());
-        let tick = world.resource_ref::<GameSession>().last_changed();
+        let before = GameSnapshot::capture(world);
 
         // A hidden navy button cannot cycle the civilian, even on direct activation.
         world.trigger(Activate { entity: next_fleet });
         world.flush();
-        assert_eq!(world.resource_ref::<GameSession>().last_changed(), tick);
+        assert!(GameSnapshot::capture(world) == before);
 
         // A queued alert owns input before its dialog appears.
         crate::ui::turn_messages::queue_alerts(&mut world.commands(), vec![TurnAlert::Starvation]);
@@ -200,7 +224,7 @@ mod tests {
             world.trigger(Activate { entity });
             world.flush();
         }
-        assert_eq!(world.resource_ref::<GameSession>().last_changed(), tick);
+        assert!(GameSnapshot::capture(world) == before);
         assert_eq!(world.get::<MapSelection>(root).unwrap().0, selection);
         assert_eq!(*world.resource::<StrategicView>(), camera);
 
@@ -221,8 +245,9 @@ mod tests {
         let mut app = test_support::retail_app(AppState::StrategicMap)?;
         let game = test_support::beginning_of_game();
         let province = game
-            .military_units()
-            .find_map(|(_, unit)| unit.stationed_province())
+            .military_units
+            .entries()
+            .find_map(|(_, unit)| unit.stationed_province)
             .unwrap();
         insert_game_session_world(app.world_mut(), game);
         app.init_resource::<ButtonInput<KeyCode>>()
@@ -251,7 +276,7 @@ mod tests {
         let items = |app: &App| app.world().get::<Children>(legend).unwrap().to_vec();
         let initial_items = items(&app);
         assert!(!initial_items.is_empty());
-        app.world_mut().resource_mut::<GameSession>().set_changed();
+        test_support::touch_game(app.world_mut());
         app.update();
         assert_eq!(
             items(&app),
@@ -261,12 +286,11 @@ mod tests {
         for zoom in [false, true] {
             app.world_mut()
                 .run_system_once(
-                    move |mut map: ResMut<super::super::StrategicView>,
-                          session: Res<GameSession>| {
+                    move |mut map: ResMut<super::super::StrategicView>, map_state: Res<MapMgr>| {
                         if zoom {
-                            map.toggle_zoom(session.game());
+                            map.toggle_zoom(&map_state);
                         } else {
-                            map.scroll(session.game(), MapEdges::RIGHT);
+                            map.scroll(MapEdges::RIGHT, &map_state);
                         }
                     },
                 )

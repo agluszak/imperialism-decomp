@@ -1,14 +1,14 @@
-use super::generated;
 use super::input::{ScreenAction, bind_screen_action};
 use super::retail::SceneParts;
 use super::session::Briefings;
 use super::window::CaptionedWindowParts;
-use super::{GamePreferences, GameSession, RetailUiAssets};
+use super::{GamePreferences, RetailUiAssets, generated};
 use crate::{AppState, RetailAssetsResource};
 use bevy::prelude::*;
 use bevy::ui_widgets::Button as UiButton;
-use imperialism_core::{CouncilStage, MajorNationId};
 use imperialism_formats::{HelpIndex, HelpSet, PictureId, RetailTextStylePreset};
+use imperialism_model::{CouncilStage, MajorNationId, TurnContinuation, TurnState};
+use imperialism_simulation::council_stage;
 
 const LINK_BLUE: Color = Color::srgb(0.05, 0.08, 0.65);
 
@@ -112,14 +112,13 @@ impl HelpRequest {
 fn queue_automatic_help(
     mut commands: Commands,
     state: Res<State<AppState>>,
-    session: Option<Res<GameSession>>,
+    turn: Option<Res<TurnState>>,
     preferences: Res<GamePreferences>,
     mut briefings: ResMut<Briefings>,
 ) {
-    let (Some(session), Some(context)) = (session, briefing_event(*state.get())) else {
+    let (Some(turn), Some(context)) = (turn, briefing_event(*state.get())) else {
         return;
     };
-    let turn = session.game().turn();
     if preferences.automatic_help()
         && turn.turn_cooldown_defer_counter < 1
         && let Some(set) = briefings.0.automatic(context, turn.economic_turn)
@@ -133,23 +132,19 @@ fn open_help(
     mut commands: Commands,
     request: Res<HelpRequest>,
     state: Res<State<AppState>>,
-    session: Option<Res<GameSession>>,
+    turn_state: Option<Res<TurnState>>,
     mut briefings: ResMut<Briefings>,
     mut views: Query<&mut MapHelpView>,
 ) {
     commands.remove_resource::<HelpRequest>();
-    let turn = session
-        .as_ref()
-        .map_or(0, |session| session.game().turn().economic_turn);
+    let turn = turn_state.as_ref().map_or(0, |turn| turn.economic_turn);
     let Some(set) = request.select(*state.get(), &briefings.0, turn) else {
         return;
     };
     if !matches!(*request, HelpRequest::Automatic(..))
-        && let Some(session) = session
+        && let Some(turn) = turn_state
     {
-        briefings
-            .0
-            .mark_shown(set.group, session.game().turn().active_nation);
+        briefings.0.mark_shown(set.group, turn.active_nation);
     }
     if let Ok(mut view) = views.single_mut() {
         view.set = set;
@@ -168,7 +163,8 @@ fn bind_help(
     captioned_parts: Query<&CaptionedWindowParts>,
     scenes: SceneParts<generated::Linger3000>,
     mut assets: RetailUiAssets,
-    session: Option<Res<GameSession>>,
+    turn: Option<Res<TurnState>>,
+    continuation: Option<Res<TurnContinuation>>,
 ) {
     let scene = scenes.of(root);
     if let Ok(parts) = captioned_parts.get(root) {
@@ -178,18 +174,13 @@ fn bind_help(
     // for the picture and minister title. The context ID only picks the set.
     let book = help_book(
         *state.get(),
-        session
-            .as_ref()
-            .and_then(|session| session.game().council_stage()),
+        continuation.and_then(|continuation| council_stage(&continuation)),
     );
     commands.entity(scene.dlog).insert(ImageNode::new(
         assets.picture(PictureId::new(3000 + book as i16)),
     ));
     let coat = scene.coat;
-    if let Some(player) = session
-        .as_ref()
-        .and_then(|session| MajorNationId::from_nation(session.game().turn().active_nation))
-    {
+    if let Some(player) = turn.and_then(|turn| MajorNationId::from_nation(turn.active_nation)) {
         commands.entity(coat).insert(ImageNode::new(
             assets.picture(PictureId::new(9500 + i16::from(player.get()))),
         ));
@@ -429,13 +420,13 @@ mod tests {
     #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
     fn automatic_help_opens_once_on_entry_and_respects_the_preference() -> anyhow::Result<()> {
         use crate::ui::{insert_game_session_world, test_support};
-        use imperialism_core::{Difficulty, GameState};
+        use imperialism_model::Difficulty;
         let mut app = test_support::retail_app(AppState::StrategicMap)?;
         let mut parts = test_support::beginning_of_game_parts();
         parts.turn.economic_turn = 8;
         parts.turn.turn_cooldown_defer_counter = 0;
         parts.turn.difficulty = Difficulty::Introductory;
-        insert_game_session_world(app.world_mut(), GameState::from_parts(parts));
+        insert_game_session_world(app.world_mut(), parts.with_loaded_stacks());
         register(&mut app);
         app.update();
         app.update();

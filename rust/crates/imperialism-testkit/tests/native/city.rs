@@ -1,7 +1,9 @@
 //! Native transition differentials for city production rules.
 
 use super::NationCase;
-use imperialism_core::*;
+use bevy_ecs::prelude::World;
+use imperialism_model::*;
+use imperialism_simulation::*;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize)]
@@ -26,11 +28,17 @@ struct CityItemOrderResult {
     fabric_tracking: i16,
 }
 
-fn set_item_order(state: &mut GameState, case: CityItemOrderCase) -> CityItemOrderResult {
-    let (result, _) = state.act(|player| {
-        player.set_city_order_quantity(case.nation, CityOrderId::Item(case.output), case.quantity)
-    });
-    let order = &state.city(case.nation).orders.items[case.output];
+fn set_item_order(world: &mut World, case: CityItemOrderCase) -> CityItemOrderResult {
+    let entity = world
+        .resource::<NationEntities>()
+        .nation(case.nation)
+        .unwrap();
+    let mut city = world
+        .entity_mut(entity)
+        .into_components_mut::<CityEconomy>()
+        .unwrap();
+    let result = city.set_quantity(CityOrderId::Item(case.output), case.quantity);
+    let order = &city.orders.items[case.output];
     CityItemOrderResult {
         applied: u8::from(result.is_ok()),
         quantity: order.progress.quantity,
@@ -44,10 +52,26 @@ native!(
     set_item_order
 );
 
-native!(power_plant_upgrade, |state, case: PowerPlantUpgradeCase| {
-    state.set_power_plant_upgrade(case.nation, case.enabled);
+native!(power_plant_upgrade, |world, case: PowerPlantUpgradeCase| {
+    let entity = world
+        .resource::<NationEntities>()
+        .nation(case.nation)
+        .unwrap();
+    let (mut treasury, mut production) = world
+        .entity_mut(entity)
+        .into_components_mut::<(&mut Treasury, &mut Production)>()
+        .unwrap();
+    set_power_plant_upgrade(case.enabled, &mut treasury, &mut production);
 });
 
-native!(created_items_phase, |state, case: NationCase| {
-    state.add_created_items(case.nation);
+native!(created_items_phase, |world, case: NationCase| {
+    let entity = world
+        .resource::<NationEntities>()
+        .nation(case.nation)
+        .unwrap();
+    let (mut treasury, needs, mut stockpile) = world
+        .entity_mut(entity)
+        .into_components_mut::<(&mut Treasury, &TransportNeeds, &mut Stockpile)>()
+        .unwrap();
+    add_created_items(&mut treasury, needs, &mut stockpile);
 });
