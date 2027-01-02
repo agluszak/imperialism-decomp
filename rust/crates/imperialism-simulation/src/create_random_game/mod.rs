@@ -1,9 +1,9 @@
 use crate::advisory_missions::initial_missions;
-use crate::ocean::ensure_port_zone_for_tile;
+use crate::ocean::OpenPorts;
 use crate::recruitment::grant_minor_starting_units;
 use crate::scenario::apply_scenario_script;
 use crate::*;
-use bevy_ecs::prelude::{Query, Res, ResMut};
+use bevy_ecs::system::RunSystemOnce;
 use enum_map::EnumMap;
 use imperialism_model::*;
 pub(crate) mod city_placement;
@@ -165,8 +165,8 @@ pub fn create_random_game(
             });
     }
     let mut world = state.start();
-    world.run_system_cached(grant_minor_starting_units).unwrap();
-    world.run_system_cached(initial_missions).unwrap();
+    world.run_system_once(grant_minor_starting_units).unwrap();
+    world.run_system_once(initial_missions).unwrap();
     GameSnapshot::take(&mut world)
 }
 
@@ -235,41 +235,10 @@ pub fn create_scenario_game(
         _ => 0,
     };
     let mut world = state.start();
-    // Nation reconstruction creates each fixed-map home port context before the scenario
-    // script runs: primary slots 6..0, then secondary slots 7..22.
-    for nation in MajorNationId::all()
-        .rev()
-        .map(MajorNationId::nation)
-        .chain(MinorNationId::all().map(MinorNationId::nation))
-    {
-        world.access(
-            |mut map: ResMut<MapMgr>,
-             provinces: Res<ProvinceEntities>,
-             names: Query<&ProvinceName>,
-             mut ocean: ResMut<Ocean>,
-             mut rng: ResMut<SimulationRng>,
-             nations: Res<NationEntities>,
-             homes: Query<&HomeTile>,
-             mut autos: Query<&mut AutoGreatPowerState>| {
-                if let Some(home) = nations.get(nation, &homes).and_then(|home| home.0) {
-                    let province = map[home].province;
-                    ensure_port_zone_for_tile(
-                        home,
-                        province.map_or("", |id| &provinces.read(id, &names).0),
-                        &mut map,
-                        &mut ocean,
-                        &mut rng,
-                        &nations,
-                        &homes,
-                        &mut autos,
-                    );
-                }
-            },
-        );
-    }
+    world.trigger(OpenPorts::ScenarioHomes);
 
     // The scenario script assigns militia to the defenses queued at startup.
-    world.run_system_cached(initial_missions).unwrap();
+    world.run_system_once(initial_missions).unwrap();
     apply_scenario_script(instructions, &mut world);
     GameSnapshot::take(&mut world)
 }

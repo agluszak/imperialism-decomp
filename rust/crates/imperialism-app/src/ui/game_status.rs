@@ -111,7 +111,7 @@ fn bind(
         .chart(StatusMetric::CouncilProjection)
         .into_iter()
         .map(|(id, value)| {
-            let name = nations.read(id, &names).0.as_str();
+            let name = names.get(nations[id]).unwrap().0.as_str();
             (id, value, name)
         });
     let rows = spawn_rows(&mut commands, &mut assets, main, foreground, ranking);

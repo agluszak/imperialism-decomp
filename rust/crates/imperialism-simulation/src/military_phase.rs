@@ -1,7 +1,6 @@
 //! Military maintenance and order-preparation (`TSimMgr::DoMilitary`).
 
 use crate::advisory_missions::{PlanMissions, relative_forces};
-use crate::army::raise_unit;
 use crate::diplomacy_phase::DeclareWar;
 use crate::diplomacy_phase::war_stamp_stale;
 use crate::military::{
@@ -9,6 +8,7 @@ use crate::military::{
 };
 use crate::missions::AiPowers;
 use crate::navy_orders::execution::{OrderNavy, naval_execution, prepare_to_carry_out_navy_orders};
+use crate::recruitment::regiment;
 use crate::*;
 use bevy_ecs::prelude::*;
 use bevy_ecs::schedule::ScheduleConfigs;
@@ -273,6 +273,7 @@ fn grow_militia(
     technology: Res<TechnologyState>,
     nations: Query<(&NationId, &CountryStatus, &Holdings)>,
     provinces: Query<&ProvinceId>,
+    entities: Res<ProvinceEntities>,
     units: Query<(&Seniority, &MilitaryUnitKind, Option<&StationedIn>)>,
 ) {
     let mut garrisons = [0_usize; PROVINCE_COUNT];
@@ -309,38 +310,15 @@ fn grow_militia(
                 continue;
             }
             *count += 1;
-            let id = ids.next_military();
-            let seniority = Seniority(next);
+            commands.spawn((
+                ids.next_military(),
+                Seniority(next),
+                StationedIn(entities[province]),
+                regiment(nation, kind, Some(province), MilitaryOrderCode::Sleep),
+            ));
             next += 1;
-            commands.queue(move |world: &mut World| {
-                let unit = MilitaryUnitRecord::spawn(
-                    nation,
-                    kind,
-                    Some(province),
-                    MilitaryOrderCode::Sleep,
-                );
-                insert_unit(id, seniority, unit, world);
-            });
         }
     }
-}
-
-pub(crate) fn insert_land_unit(
-    nation: NationId,
-    unit_type: MilitaryUnitKind,
-    province: Option<ProvinceId>,
-    order_code: MilitaryOrderCode,
-    world: &mut World,
-) {
-    let id = world.resource_mut::<UnitIdAllocator>().next_military();
-    let mut unit = MilitaryUnitRecord::spawn(nation, unit_type, province, order_code);
-    if unit_type.tactical_category() == ArmyUnitCategory::Generals {
-        unit.name = crate::mapped_flavor_text::generate_ethnic_name(
-            &mut world.resource_mut::<SimulationRng>().zone_status,
-            nation,
-        );
-    }
-    raise_unit(id, unit, world);
 }
 
 pub(crate) fn militia_kind(nation: NationId, technology: &TechnologyState) -> MilitaryUnitKind {

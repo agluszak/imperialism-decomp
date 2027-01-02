@@ -8,7 +8,6 @@ use crate::{
     FortLevel, MajorNationTable, NationId, ProvinceDevelopmentStage, ProvinceId, ProvinceTable,
     ResourceTable, TileId,
 };
-use bevy_ecs::component::Mutable;
 use bevy_ecs::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::ops::Index;
@@ -22,25 +21,6 @@ impl Index<ProvinceId> for ProvinceEntities {
 
     fn index(&self, province: ProvinceId) -> &Entity {
         &self.0[province]
-    }
-}
-
-impl ProvinceEntities {
-    /// One fact about a province.
-    pub fn read<'a, C: Component>(&self, province: ProvinceId, facts: &'a Query<&C>) -> &'a C {
-        facts
-            .get(self[province])
-            .expect("a province has all its components")
-    }
-
-    pub fn write<'a, C: Component<Mutability = Mutable>>(
-        &self,
-        province: ProvinceId,
-        facts: &'a mut Query<&mut C>,
-    ) -> Mut<'a, C> {
-        facts
-            .get_mut(self[province])
-            .expect("a province has all its components")
     }
 }
 

@@ -262,11 +262,10 @@ pub(crate) fn accumulate_ship_categories(
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::military::navy_capitol_threatened;
     use crate::navy_orders::assessment::navy_zone_similarity_score;
 
     use crate::test_support::game_state;
-    use bevy_ecs::prelude::Res;
+    use bevy_ecs::system::RunSystemOnce;
 
     pub(super) fn frigate(
         nation: NationId,
@@ -399,21 +398,10 @@ pub(super) mod tests {
                 port_tile: tile,
             }),
         ];
+        state.turn.economic_turn = 2;
         let world = &mut state.start();
-        assert!(!world.access(
-            |map: Res<MapMgr>,
-             ocean: Res<Ocean>,
-             technology: Res<TechnologyState>,
-             diplomacy: Res<DiplomacyState>,
-             navy: FightingShips| navy_capitol_threatened(
-                MajorNationId::new(0),
-                &map,
-                &ocean,
-                &technology,
-                &diplomacy,
-                &navy
-            )
-        ));
+        let warnings = world.run_system_once_with(show_turn_alerts, true).unwrap();
+        assert!(!warnings.contains(&TurnAlert::NavalCapitolThreatened));
         insert_ship(
             frigate(
                 NationId::new(1),
@@ -424,19 +412,8 @@ pub(super) mod tests {
         );
         world.resource_mut::<DiplomacyState>().relationships[NationId::new(0)][NationId::new(1)] =
             DiplomaticRelationship::War;
-        assert!(world.access(
-            |map: Res<MapMgr>,
-             ocean: Res<Ocean>,
-             technology: Res<TechnologyState>,
-             diplomacy: Res<DiplomacyState>,
-             navy: FightingShips| navy_capitol_threatened(
-                MajorNationId::new(0),
-                &map,
-                &ocean,
-                &technology,
-                &diplomacy,
-                &navy
-            )
-        ));
+        world.resource_mut::<TurnState>().economic_turn += 1;
+        let warnings = world.run_system_once_with(show_turn_alerts, true).unwrap();
+        assert_eq!(warnings, [TurnAlert::NavalCapitolThreatened]);
     }
 }

@@ -241,10 +241,14 @@ fn engineer_same_tile_hover_frames_the_tile_and_construction_neighbors() {
     let map = parts.map.clone();
     let world = &mut parts.with_loaded_stacks().start();
     let engineer = civilian(engineer, world);
-    world.access(|mut cycle: CivilianCycle| cycle.activate(engineer));
-    let action = world.access(|cursor: CivilianCursor, targets: CivilianTargets| {
-        cursor.action(engineer, hovered, &targets)
-    });
+    world
+        .run_system_once(move |mut cycle: CivilianCycle| cycle.activate(engineer))
+        .unwrap();
+    let action = world
+        .run_system_once(move |cursor: CivilianCursor, targets: CivilianTargets| {
+            cursor.action(engineer, hovered, &targets)
+        })
+        .unwrap();
     assert_eq!(action, CivilianTileAction::EngineerSameTile);
 
     let mut surface = indexed_picture(VIEWPORT_WIDTH as i32, VIEWPORT_HEIGHT as i32, 0xff);
@@ -512,19 +516,17 @@ fn nation_borders_use_the_owner_palette() {
     );
 }
 
+fn opening_view_origin(turn: Res<TurnState>, map: Res<MapMgr>, civilians: CivilianCycle) -> TileId {
+    let (_, focus) = civilians
+        .first_idle(turn.active_nation)
+        .expect("opening save has an idle civilian");
+    map.viewport_origin_centered_on(focus)
+}
+
 #[test]
 fn beginning_of_game_viewport_paints_settlements_borders_and_resources() {
     let world = &mut fixture_state().start();
-    let focus = world
-        .access(|turn: Res<TurnState>, civilians: CivilianCycle| {
-            civilians
-                .first_idle(turn.active_nation)
-                .map(|(_, tile)| tile)
-        })
-        .expect("opening save has an idle civilian");
-    let view_origin = world
-        .resource::<MapMgr>()
-        .viewport_origin_centered_on(focus);
+    let view_origin = world.run_system_once(opening_view_origin).unwrap();
 
     let art = synthetic_sprites();
     let indices = render_terrain(world, view_origin, true, &art).pixels;
@@ -552,16 +554,7 @@ fn beginning_of_game_viewport_paints_settlements_borders_and_resources() {
 #[test]
 fn city_site_mode_suppresses_city_art_but_keeps_fortifications() {
     let world = &mut fixture_state().start();
-    let focus = world
-        .access(|turn: Res<TurnState>, civilians: CivilianCycle| {
-            civilians
-                .first_idle(turn.active_nation)
-                .map(|(_, tile)| tile)
-        })
-        .expect("opening save has an idle civilian");
-    let view_origin = world
-        .resource::<MapMgr>()
-        .viewport_origin_centered_on(focus);
+    let view_origin = world.run_system_once(opening_view_origin).unwrap();
     let art = synthetic_sprites();
 
     let strategic = render_terrain(world, view_origin, true, &art);

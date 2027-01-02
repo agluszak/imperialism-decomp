@@ -6,7 +6,7 @@ use super::parse::*;
 use super::write::{write_city_tasks, write_city_transport_requests, write_navy_mission};
 use super::*;
 use crate::legacy_stream::{LegacyStream, LegacyWriter};
-use bevy_ecs::prelude::{Query, Res, World};
+use bevy_ecs::prelude::Query;
 use bevy_ecs::system::RunSystemOnce;
 use imperialism_model::*;
 use imperialism_simulation::StartGame;
@@ -141,7 +141,12 @@ fn saves_write_the_live_unit_counter_and_each_load_advances_it() {
     }
 
     let world = &mut session.game.start();
-    produce_civilian_recruits(MajorNationId::new(0), CivilianUnitKind::Engineer, 1, world);
+    world.trigger(CivilianRecruits {
+        nation: MajorNationId::new(0),
+        kind: CivilianUnitKind::Engineer,
+        quantity: 1,
+    });
+    world.flush();
     assert!(
         GameSnapshot::capture(world)
             .civilian_units
@@ -1634,25 +1639,10 @@ fn retail_projection_preserves_country_and_province_semantics() {
     }
 
     let world = &mut state.start();
-    let mut share_region_class = |other| {
-        world.access(
-            |map: Res<MapMgr>,
-             nations: Res<NationEntities>,
-             statuses: Query<&CountryStatus>,
-             holdings: Query<&Holdings>| {
-                do_nation_territories_share_region_class(
-                    NationId::new(0),
-                    NationId::new(other),
-                    &map,
-                    &nations,
-                    &statuses,
-                    &holdings,
-                )
-            },
-        )
-    };
-    assert!(share_region_class(19));
-    assert!(!share_region_class(1));
+    world.run_system_once(map_frontiers).unwrap();
+    let fronts = world.resource::<Frontiers>();
+    assert!(fronts.share_region_class(NationId::new(0), NationId::new(19)));
+    assert!(!fronts.share_region_class(NationId::new(0), NationId::new(1)));
     let borders = world.run_system_once(national_borders).unwrap();
     assert!(borders[NationId::new(0)][NationId::new(19)]);
     assert!(!borders[NationId::new(0)][NationId::new(1)]);
@@ -1877,7 +1867,12 @@ fn reload_preserves_each_nations_unit_order_and_first_idle_civilian() {
     parts.civilian_units.swap_indices(0, 1);
     parts.military_units.swap_indices(0, 1);
     let world = &mut parts.with_loaded_stacks().start();
-    produce_civilian_recruits(MajorNationId::new(0), CivilianUnitKind::Engineer, 2, world);
+    world.trigger(CivilianRecruits {
+        nation: MajorNationId::new(0),
+        kind: CivilianUnitKind::Engineer,
+        quantity: 2,
+    });
+    world.flush();
     let game = GameSnapshot::capture(world);
     let bytes = write_game_state(
         &game,
@@ -1909,16 +1904,17 @@ fn reload_preserves_each_nations_unit_order_and_first_idle_civilian() {
         };
         assert_eq!(civilians(&game), civilians(&reloaded));
         assert_eq!(military(&game), military(&reloaded));
-        let first_idle = |world: &mut World| {
-            world.access(
-                |civilians: CivilianCycle, ids: bevy_ecs::prelude::Query<&CivilianUnitId>| {
-                    let (civilian, _) = civilians.first_idle(nation)?;
-                    ids.get(civilian).ok().copied()
-                },
-            )
-        };
-        assert_eq!(first_idle(world), first_idle(reloaded_world));
     }
+    let idle_units = |civilians: CivilianCycle, ids: Query<&CivilianUnitId>| {
+        NationTable::from_fn(|nation| {
+            let (civilian, _) = civilians.first_idle(nation)?;
+            ids.get(civilian).ok().copied()
+        })
+    };
+    assert_eq!(
+        world.run_system_once(idle_units).unwrap(),
+        reloaded_world.run_system_once(idle_units).unwrap()
+    );
 }
 
 #[test]

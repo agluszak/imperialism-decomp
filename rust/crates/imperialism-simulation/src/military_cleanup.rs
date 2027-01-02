@@ -2,8 +2,8 @@
 
 use crate::diplomacy_phase::council::rebuild_council_ballot;
 use crate::military::{
-    NAVY_ARMS_BY_SHIP_TYPE, PROVINCE_UNIT_ORDER_WEIGHT, accumulate_unit_priority,
-    cross_nation_support_score,
+    DefendedProvinces, NAVY_ARMS_BY_SHIP_TYPE, PROVINCE_UNIT_ORDER_WEIGHT,
+    accumulate_unit_priority, cross_nation_support_score, garrisons,
 };
 use crate::military_phase::{
     eligible_great_power, militia_kind, recompute_tile_strategic_score_heatmap,
@@ -260,7 +260,7 @@ pub(crate) fn measure_forces(
 /// Territory and coastal exposure are fixed from the pressure calculation
 /// through mission retirement. Count colonies towards their sovereign.
 #[derive(Resource, Default)]
-pub(crate) struct Frontiers {
+pub struct Frontiers {
     capital: NationTable<Option<ProvinceId>>,
     sovereign: ProvinceTable<Option<NationId>>,
     exposed: ProvinceTable<bool>,
@@ -269,7 +269,13 @@ pub(crate) struct Frontiers {
     defended: NationTable<usize>,
 }
 
-pub(crate) fn map_frontiers(
+impl Frontiers {
+    pub fn share_region_class(&self, a: NationId, b: NationId) -> bool {
+        self.regions[a] & self.regions[b] != 0
+    }
+}
+
+pub fn map_frontiers(
     map: Res<MapMgr>,
     ocean: Res<Ocean>,
     countries: Query<(&NationId, &CountryStatus, &HomeTile, &Holdings)>,
@@ -313,13 +319,11 @@ pub(crate) fn map_frontiers(
     }
     for (&id, _, _, holdings) in &countries {
         let nation = sovereign[id];
-        if MajorNationId::from_nation(nation).is_none() {
-            continue;
-        }
         for &province in &holdings.0 {
             fronts.total[nation] += 1;
             fronts.defended[nation] += usize::from(fronts.exposed[province]);
             if let Some(region) = map.provinces[province].region_class {
+                fronts.regions[id] |= 1 << region;
                 fronts.regions[nation] |= 1 << region;
             }
         }
@@ -369,7 +373,7 @@ pub(crate) fn write_ai_pressure_scores(
             if peer_combined < minimum_peer_combined || minimum_peer_combined == PRESSURE_UNSET {
                 minimum_peer_combined = peer_combined;
             }
-            let mut military_score = if fronts.regions[id] & fronts.regions[peer.nation()] != 0 {
+            let mut military_score = if fronts.share_region_class(id, peer.nation()) {
                 metrics.mobile_score[peer_slot]
             } else {
                 metrics.weighted_military[peer_slot]
@@ -485,9 +489,7 @@ fn assess_province_defenses(
     roster: Res<MissionRoster>,
     metrics: Res<NationOrderPriorityMetrics>,
     map: Res<MapMgr>,
-    provinces: Res<ProvinceEntities>,
-    owners: ProvinceOwners,
-    forts: Query<&Fortification>,
+    provinces: DefendedProvinces,
     fronts: Res<Frontiers>,
     technology: Res<TechnologyState>,
     diplomacy: Res<DiplomacyState>,
@@ -495,6 +497,7 @@ fn assess_province_defenses(
     landings: Landings,
     mut missions: Query<(&MissionObjective, &mut ArmyAssignment)>,
 ) {
+    let garrisons = garrisons(provinces.iter(), units.iter().sort::<&Seniority>());
     for (_, power) in powers.iter() {
         let nation = power.nation();
         let slot = usize::from(power.get());
@@ -526,13 +529,17 @@ fn assess_province_defenses(
             let mut scale = frontier;
             if fighting {
                 let cross = cross_nation_support_score(
-                    province, &map, &provinces, &owners, &forts, &diplomacy, &units, &landings,
+                    province,
+                    &map,
+                    &garrisons,
+                    &diplomacy,
+                    landings.capacities(province),
                 ) * 0.8;
                 if scale < cross {
                     scale = cross;
                 }
             }
-            let profile = if provinces.read(province, &forts).0 == FortLevel::None {
+            let profile = if garrisons[province].fort == FortLevel::None {
                 TACTICAL_COMPOSITION.baseline
             } else {
                 TACTICAL_COMPOSITION.fort_garrison

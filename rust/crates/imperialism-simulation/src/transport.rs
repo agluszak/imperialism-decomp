@@ -1,8 +1,7 @@
 //! Delivery of national production and the player's transport ledger.
 
-use crate::city_economy::transport_directly;
 use crate::*;
-use bevy_ecs::prelude::{Mut, Query};
+use bevy_ecs::prelude::Mut;
 use bevy_ecs::query::QueryData;
 use imperialism_model::*;
 
@@ -30,18 +29,6 @@ impl TransportRowStatus {
     }
 }
 
-/// Settles the nation's transported-item ledger into city stock.
-pub fn settle_transported_items(
-    nation: MajorNationId,
-    nations: &NationEntities,
-    ledgers: &mut Query<&mut TradeLedger>,
-    stockpiles: &mut Query<&mut Stockpile>,
-) {
-    nations
-        .write(nation, ledgers)
-        .settle_transported_items(&mut nations.write(nation, stockpiles));
-}
-
 /// Mirrors `TGreatPower::AddCreatedItems` at the city-and-transport phase
 /// boundary. Commodity targets remain available for the rest of the phase;
 /// only the city's settled stock changes here.
@@ -59,26 +46,6 @@ pub fn add_created_items(
     for resource in all_resources() {
         stockpile.wrapping_add_and_verify(resource, needs.need_target_by_type[resource]);
     }
-}
-
-/// Moves one resource into city stock, limited by both the resource need
-/// and unused transport capacity.
-pub fn direct_transport(
-    nation: MajorNationId,
-    resource: ResourceKind,
-    requested: i16,
-    nations: &NationEntities,
-    capacities: &mut Query<&mut NationCapacities>,
-    needs: &mut Query<&mut TransportNeeds>,
-    stockpiles: &mut Query<&mut Stockpile>,
-) -> i16 {
-    transport_directly(
-        resource,
-        requested,
-        &mut nations.write(nation, capacities),
-        &mut nations.write(nation, needs),
-        &mut nations.write(nation, stockpiles),
-    )
 }
 
 /// Steps one retail transport-ledger row down or up by one unit.
@@ -139,31 +106,6 @@ pub fn transport_row_status(
     }
 }
 
-/// Spends one lumber and one steel to add one transport-capacity unit.
-pub fn increase_rolling_stock(
-    nation: MajorNationId,
-    nations: &NationEntities,
-    capacities: &mut Query<&mut NationCapacities>,
-    stockpiles: &mut Query<&mut Stockpile>,
-) -> bool {
-    nations
-        .write(nation, stockpiles)
-        .increase_rolling_stock(&mut nations.write(nation, capacities))
-}
-
-/// Allocates the next transport capacity across the retail city-policy
-/// priority list.
-pub fn allocate_transport_needs(
-    nation: MajorNationId,
-    nations: &NationEntities,
-    capacities: &mut Query<&mut NationCapacities>,
-    needs: &mut Query<&mut TransportNeeds>,
-) {
-    nations
-        .write(nation, needs)
-        .allocate_transport_needs(&mut nations.write(nation, capacities));
-}
-
 /// Current industrial orders, food reservations and stocks, shared by
 /// the transport ledger, Board of Trade and Offer Sheet.
 #[derive(QueryData)]
@@ -214,32 +156,29 @@ impl CityDemandItem<'_, '_> {
 mod tests {
     use super::*;
     use crate::test_support::game_state;
-    use bevy_ecs::prelude::{Res, World};
+    use bevy_ecs::prelude::World;
 
-    fn step_transport_allocation(
-        nation: MajorNationId,
-        allocation: TransportAllocation,
-        delta: i16,
-        world: &mut World,
-    ) -> Result<(), OrderRefused> {
-        world.access(
-            |market: Res<TradeMarket>,
-             nations: Res<NationEntities>,
-             mut powers: Query<(CityDemand, &mut NationCapacities, &mut TransportNeeds)>| {
-                let (city, capacities, needs) = powers.get_mut(nations.nation(nation).unwrap()).unwrap();
-                super::step_transport_allocation(allocation, delta, &market, &city, capacities, needs)
+    fn step(world: &mut World, allocation: TransportAllocation, direction: i16) -> bool {
+        crate::strategic_orders::response::<TransportStepped>(
+            world,
+            StepTransport {
+                allocation,
+                direction,
             },
         )
+        .is_some()
     }
 
     fn transport_row_status(
         nation: MajorNationId,
         allocation: TransportAllocation,
-        world: &mut World,
+        world: &World,
     ) -> TransportRowStatus {
         let entity = world.resource::<NationEntities>().nation(nation).unwrap();
-        let mut powers = world.query::<(CityDemand, &NationCapacities, &TransportNeeds)>();
-        let (city, capacities, needs) = powers.get(world, entity).unwrap();
+        let (city, capacities, needs) =
+            world
+                .entity(entity)
+                .components::<(CityDemand, &NationCapacities, &TransportNeeds)>();
         super::transport_row_status(allocation, &city, capacities, needs)
     }
 
@@ -247,6 +186,7 @@ mod tests {
     fn transport_ledger_steps_grouped_rows_without_settling_city_stock() {
         let nation = MajorNationId::new(6);
         let mut game = game_state();
+        game.turn.active_nation = nation.nation();
         let city_before = game.nations.majors[&nation].city.stockpile;
         let major = &mut game.nations.majors[&nation].economy;
         major.capacities.transport = 10;
@@ -264,9 +204,7 @@ mod tests {
         assert!(status.can_increase());
 
         // Equal prices prioritize wool in the recovered ledger.
-        assert!(
-            step_transport_allocation(nation, TransportAllocation::CottonAndWool, 1, world).is_ok()
-        );
+        assert!(step(world, TransportAllocation::CottonAndWool, 1));
 
         assert_eq!(
             world.nation::<TransportNeeds>(nation).need_target_by_type[ResourceKind::Cotton],
@@ -278,9 +216,7 @@ mod tests {
         );
 
         world.resource_mut::<TradeMarket>().rows[TradeCommodity::Cotton].price += 1;
-        assert!(
-            step_transport_allocation(nation, TransportAllocation::CottonAndWool, 1, world).is_ok()
-        );
+        assert!(step(world, TransportAllocation::CottonAndWool, 1));
 
         assert_eq!(
             world.nation::<TransportNeeds>(nation).need_target_by_type[ResourceKind::Cotton],
@@ -294,18 +230,9 @@ mod tests {
         assert_eq!(status.allocated, 2);
         assert!(status.can_decrease());
 
-        assert!(
-            step_transport_allocation(nation, TransportAllocation::FishAndLivestock, 1, world)
-                .is_ok()
-        );
-        assert!(
-            step_transport_allocation(nation, TransportAllocation::FishAndLivestock, 1, world)
-                .is_ok()
-        );
-        assert!(
-            step_transport_allocation(nation, TransportAllocation::FishAndLivestock, -1, world)
-                .is_ok()
-        );
+        assert!(step(world, TransportAllocation::FishAndLivestock, 1));
+        assert!(step(world, TransportAllocation::FishAndLivestock, 1));
+        assert!(step(world, TransportAllocation::FishAndLivestock, -1));
 
         assert_eq!(
             world.nation::<TransportNeeds>(nation).need_target_by_type[ResourceKind::Fish],
@@ -328,13 +255,11 @@ mod tests {
         world
             .nation_mut::<NationCapacities>(nation)
             .reserved_transport = 3;
-        assert!(
-            step_transport_allocation(nation, TransportAllocation::Hardware, 1, world).is_err()
-        );
+        assert!(!step(world, TransportAllocation::Hardware, 1));
         world
             .nation_mut::<NationCapacities>(nation)
             .reserved_transport = 4;
-        assert!(step_transport_allocation(nation, TransportAllocation::Hardware, 1, world).is_ok());
+        assert!(step(world, TransportAllocation::Hardware, 1));
 
         assert_eq!(
             world.nation::<TransportNeeds>(nation).need_target_by_type[ResourceKind::Hardware],
@@ -357,7 +282,7 @@ mod tests {
         major.needs.need_target_by_type[ResourceKind::Gems] = 3;
         major.needs.need_target_by_type[ResourceKind::Gold] = 4;
 
-        let city = &mut game.nations.major_mut(MajorNationId::new(6)).city;
+        let city = &mut game.nations.major_mut(nation).city;
         city.stockpile[ResourceKind::Cotton] = -5;
         city.stockpile[ResourceKind::Food] = 3;
         city.stockpile[ResourceKind::Fabric] = 5;
@@ -366,52 +291,22 @@ mod tests {
         city.stockpile[ResourceKind::Gold] = 99;
 
         let world = &mut game.start();
-        world.access(
-            |nations: Res<NationEntities>,
-             mut treasuries: Query<&mut Treasury>,
-             needs: Query<&TransportNeeds>,
-             mut stockpiles: Query<&mut Stockpile>| {
-                add_created_items(
-                    &mut nations.write(nation, &mut treasuries),
-                    nations.read(nation, &needs),
-                    &mut nations.write(nation, &mut stockpiles),
-                )
-            },
-        );
+        let entity = world.resource::<NationEntities>().nation(nation).unwrap();
+        let (mut treasury, needs, mut stockpile) = world
+            .entity_mut(entity)
+            .into_components_mut::<(&mut Treasury, &TransportNeeds, &mut Stockpile)>()
+            .unwrap();
+        add_created_items(&mut treasury, needs, &mut stockpile);
 
-        assert_eq!(world.nation::<Treasury>(nation).0, 3_300);
-        assert_eq!(
-            world.nation::<Stockpile>(MajorNationId::new(6))[ResourceKind::Cotton],
-            2
-        );
-        assert_eq!(
-            world.nation::<Stockpile>(MajorNationId::new(6))[ResourceKind::Food],
-            10
-        );
-        assert_eq!(
-            world.nation::<Stockpile>(MajorNationId::new(6))[ResourceKind::Fabric],
-            6
-        );
-        assert_eq!(
-            world.nation::<Stockpile>(MajorNationId::new(6))[ResourceKind::Steel],
-            0
-        );
-        assert_eq!(
-            world.nation::<Stockpile>(MajorNationId::new(6))[ResourceKind::Gems],
-            3
-        );
-        assert_eq!(
-            world.nation::<Stockpile>(MajorNationId::new(6))[ResourceKind::Gold],
-            4
-        );
-        assert_eq!(
-            world.nation::<TransportNeeds>(nation).need_target_by_type[ResourceKind::Gems],
-            3
-        );
-        assert_eq!(
-            world.nation::<TransportNeeds>(nation).need_target_by_type[ResourceKind::Gold],
-            4
-        );
+        assert_eq!(treasury.0, 3_300);
+        assert_eq!(stockpile[ResourceKind::Cotton], 2);
+        assert_eq!(stockpile[ResourceKind::Food], 10);
+        assert_eq!(stockpile[ResourceKind::Fabric], 6);
+        assert_eq!(stockpile[ResourceKind::Steel], 0);
+        assert_eq!(stockpile[ResourceKind::Gems], 3);
+        assert_eq!(stockpile[ResourceKind::Gold], 4);
+        assert_eq!(needs.need_target_by_type[ResourceKind::Gems], 3);
+        assert_eq!(needs.need_target_by_type[ResourceKind::Gold], 4);
     }
 
     #[test]
@@ -428,7 +323,7 @@ mod tests {
         city.stockpile[ResourceKind::Grain] = 17;
 
         let world = &mut game.start();
-        let mut limit = |row| transport_row_status(nation, row, world).limit();
+        let limit = |row| transport_row_status(nation, row, world).limit();
         assert_eq!(limit(TransportAllocation::CottonAndWool), Some(1));
         assert_eq!(limit(TransportAllocation::FishAndLivestock), Some(3));
         assert_eq!(limit(TransportAllocation::Grain), Some(0));
@@ -450,7 +345,7 @@ mod tests {
             .production
             .production_orders[CityFacilitySlot::SteelMill] = 5;
         let world = &mut game.start();
-        let mut need = |row| transport_row_status(nation, row, world).requirement;
+        let need = |row| transport_row_status(nation, row, world).requirement;
         assert_eq!(need(TransportAllocation::CottonAndWool), Some(6));
         assert_eq!(need(TransportAllocation::Coal), Some(5));
         assert_eq!(need(TransportAllocation::Iron), Some(5));
@@ -506,17 +401,14 @@ mod tests {
                 .nation_mut::<NationCapacities>(nation)
                 .reserved_transport = allocated;
             let status = transport_row_status(nation, row, world);
-            for (step, enabled) in [(-1, status.can_decrease()), (1, status.can_increase())] {
+            for (direction, enabled) in [(-1, status.can_decrease()), (1, status.can_increase())] {
                 let before = GameSnapshot::capture(world);
                 let next = &mut before.clone().start();
-                assert_eq!(
-                    step_transport_allocation(nation, row, step, next).is_ok(),
-                    enabled
-                );
+                assert_eq!(step(next, row, direction), enabled);
                 if enabled {
                     assert_eq!(
                         transport_row_status(nation, row, next).allocated,
-                        allocated + step
+                        allocated + direction
                     );
                 } else {
                     assert_eq!(GameSnapshot::capture(next), before);

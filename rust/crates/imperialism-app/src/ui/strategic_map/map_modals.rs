@@ -625,6 +625,7 @@ fn bind_purchase_dialog(
 #[ignore = "requires IMPERIALISM_RETAIL_DIR"]
 fn escape_declines_an_affordable_developer_purchase() -> anyhow::Result<()> {
     use crate::ui::{insert_game_session_world, test_support};
+    use bevy::ecs::system::RunSystemOnce;
     use bevy::input::ButtonState;
     use bevy::input::keyboard::{Key, KeyboardInput};
     use bevy::input_focus::dispatch_focused_input;
@@ -658,8 +659,12 @@ fn escape_declines_an_affordable_developer_purchase() -> anyhow::Result<()> {
     let world = &mut game.clone().start();
     let unit = test_support::civilian(developer, world);
     assert_eq!(
-        world.access(|cursor: CivilianCursor, targets: CivilianTargets| cursor
-            .action(unit, target, &targets)),
+        world
+            .run_system_once(
+                move |cursor: CivilianCursor, targets: CivilianTargets| cursor
+                    .action(unit, target, &targets)
+            )
+            .unwrap(),
         CivilianTileAction::PurchaseLand
     );
     assert!(test_support::can_afford_developer_tile_purchase(

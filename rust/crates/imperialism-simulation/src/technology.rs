@@ -355,7 +355,7 @@ fn activate_land_unit(
     mut state: ResMut<TechnologyState>,
     mut powers: Query<(&NationId, &CountryStatus, &mut CityOrders)>,
     mut budgets: Query<(&mut Treasury, &DiplomacyEligible, &Credit, &mut Stockpile)>,
-    mut units: UpgradableUnits,
+    mut units: Query<(&Seniority, &Owner, &mut MilitaryUnitKind)>,
 ) {
     let (&id, status, mut orders) = powers.get_mut(advance.entity).unwrap();
     let nation = MajorNationId::from_nation(id).unwrap();
@@ -372,7 +372,7 @@ fn activate_land_unit(
     } else if eligible_great_power(status) {
         let (mut treasury, eligible, credit, mut stockpile) =
             budgets.get_mut(advance.entity).unwrap();
-        for (_, _, owner, mut current) in units.iter_mut().sort::<&Seniority>() {
+        for (_, owner, mut current) in units.iter_mut().sort::<&Seniority>() {
             if owner.0 == id && current.tactical_category() == group {
                 upgrade_military_unit(
                     nation,
@@ -513,18 +513,6 @@ fn upgrade_owned_surface_development(
         }
     }
 }
-
-/// The units that a new weapon can replace.
-pub(crate) type UpgradableUnits<'w, 's> = Query<
-    'w,
-    's,
-    (
-        Entity,
-        &'static Seniority,
-        &'static Owner,
-        &'static mut MilitaryUnitKind,
-    ),
->;
 
 /// Pay for the next kind of unit, unless the nation cannot afford it.
 pub(crate) fn upgrade_military_unit(

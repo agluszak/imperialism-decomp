@@ -122,14 +122,15 @@ impl ZoneValues<'_, '_> {
         self.nations
             .minors()
             .map(MinorNationId::nation)
-            .filter(
-                move |&minor| match *self.nations.read(minor, &self.statuses) {
+            .filter(move |&minor| {
+                let (&status, _) = self.countries.get(self.nations[minor]).unwrap();
+                match status {
                     CountryStatus::ProtectorateOf(master) => master == nation,
                     CountryStatus::Independent | CountryStatus::ColonyOf(_) => {
                         f32::from(diplomacy.standings[minor][nation]) > threshold
                     }
-                },
-            )
+                }
+            })
             .filter_map(|minor| self.port_approach(minor))
     }
 }

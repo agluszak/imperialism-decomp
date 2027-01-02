@@ -343,20 +343,13 @@ mod tests {
             },
         );
         let previous = GameSnapshot::capture(state);
-        let category = state.access(
-            |market: Res<TradeMarket>,
-             nations: Res<NationEntities>,
-             deal_books: Query<&DealBook>,
-             continuation: Res<TurnContinuation>| {
-                deal_book_category(
-                    MajorNationId::new(0),
-                    offer.commodity,
-                    &market,
-                    &nations,
-                    &deal_books,
-                    &continuation,
-                )
-            },
+        let mut ledgers = state.query::<(&NationId, &DealBook)>();
+        let category = deal_book_category(
+            MajorNationId::new(0),
+            offer.commodity,
+            state.resource(),
+            ledgers.iter(state),
+            state.resource(),
         );
         let row = category
             .offers

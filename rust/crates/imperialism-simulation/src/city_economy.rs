@@ -2,7 +2,7 @@ use imperialism_model::{NationCapacities, ResourceKind, Stockpile, TransportNeed
 
 /// Mirrors `TCity::DirectTransport`, including surplus and remaining-capacity
 /// limits and the target/reservation update.
-pub(crate) fn transport_directly(
+pub fn transport_directly(
     resource: ResourceKind,
     requested: i16,
     capacities: &mut NationCapacities,

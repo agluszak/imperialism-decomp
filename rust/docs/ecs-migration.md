@@ -1,9 +1,9 @@
 # Migrating the simulation to Bevy ECS
 
 The first eight stages moved gameplay state from `GameState` into a Bevy `World`
-and put the turn phases on a schedule. Many phases still walk nation slots, look
-up individual components and dispatch work through `&mut World`. The next stages
-[redesign one gameplay process at a time](#gameplay-processes).
+and put the turn phases on a schedule. The [gameplay processes](#gameplay-processes)
+below explain how systems share the work within each phase and where retail
+order affects the outcome.
 
 Retail behavior does not change. Save files, iteration order, random draws and every
 result that the C++ parity tests compare stay the same after each stage.
@@ -24,11 +24,10 @@ result that the C++ parity tests compare stay the same after each stage.
 - Components hold facts about one entity. States that exclude each other, such as a
   unit's order, stay one enum. Relationships between entities use Bevy relationships
   where both directions are needed.
-- Rules are systems, or functions that take queries of exactly the components they use.
-  No type stands for "all ships" or "all units", and no rule copies a whole object to
-  read one fact about it.
-- Entities refer to each other by `Entity`. A roster of entities records retail order.
-  It is not a way to look objects up.
+- Systems declare the queries they need. Calculations work on component values,
+  borrowed rows or iterators over the relevant population.
+- Entities refer to each other by `Entity`. The nation and province tables map
+  retail slots to entities. Rosters preserve order where it affects gameplay.
 - A player command is an event. `SimulationPlugin` observes it, validates it and applies
   it in one system. The UI submits the intent and does not know which state a rule writes.
 - Screens redraw when the components and resources they show change, using Bevy's own
@@ -129,8 +128,10 @@ order twice.
 The [civilian systems](../crates/imperialism-simulation/src/civilian_work.rs)
 collect one roster per power in one pass after disputes. Only active workers
 enter the mutable work query. Development, prospecting, forts and purchases
-do not affect supply tracing. A power that builds a town defers that town
-and subsequent transport changes together, in cycle order. The schedule
+do not affect supply tracing. Rail and town completions enter the command
+queue in cycle order. Each [engineer depot or port](../../decomp/src/game/city_ui/TCivMgr.cpp#L865)
+traces supply after construction, including the new sea connection for a port.
+A rail completed later in the cycle cannot affect that trace. The schedule
 flushes the batch before [AI planning](../crates/imperialism-simulation/src/ai_civilian.rs).
 Each minister indexes occupied work sites from the live orders and reserves
 new development immediately. Only membership matters for these indexes.
@@ -416,13 +417,25 @@ The map owns the selection and observes the outcome.
   [Recall](../../decomp/src/game/navy/TNavyMgr.cpp#L358) frees the newest
   matching forces first and then clears reservations.
 
-### Remaining work
+### Scenario setup and recruitment
 
-| Process | Design decision to verify against retail |
-| --- | --- |
-| Cleanup | Remove `WorldAccess`, obsolete entry points and redundant lookup methods as the operations using them disappear. |
+The [scenario loader](../crates/imperialism-simulation/src/scenario.rs) applies
+literal values in script order and flushes commands between instructions.
+[Scripted regiments and civilians](../../decomp/src/game/ui_screens/TSimMgr.cpp#L2196)
+take their owner from the province or tile at that point. They share the unit
+ID sequence. [Scripted depots and ports](../../decomp/src/game/ui_screens/TSimMgr.cpp#L2335)
+use the same town and port systems as engineers. Retail refunds the construction
+fee and omits the immediate supply trace, so the script leaves cash unchanged.
 
-For review, identify deleted orchestration and dependencies, the populations
+[Recruitment](../crates/imperialism-simulation/src/recruitment.rs) places opening,
+scripted and trained civilians through the same system. The source determines
+the spawn tile and stacking rules. The city phase records upgrade candidates
+while totaling army upkeep. Consecutive upgrades preserve the original seniority,
+including when a regiment becomes eligible for another upgrade in the same city.
+
+### Review
+
+Identify deleted orchestration and dependencies, the populations
 processed directly, and the evidence for each ordering constraint. Compare
 production code size, scans and allocations on the same inputs. Report the
 native comparisons and campaign checkpoints separately, including any gaps.

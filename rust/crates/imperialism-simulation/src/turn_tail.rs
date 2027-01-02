@@ -5,10 +5,13 @@
 use crate::army::ArmyLosses;
 use crate::battle_report::battle_reports_pending;
 use crate::city_transport_phase::liquidate_stock_to_cover_deficit;
-use crate::civilians::{civilians_of, dismiss_civilian};
 use crate::diplomacy_phase::{Treaties, TreatyParty};
-use crate::military::{land_capitol_threatened, navy_capitol_threatened};
-use crate::military_phase::nation_is_eligible_for_optional_phase as event_eligible;
+use crate::military::{
+    DefendedProvinces, cross_nation_support_score, garrisons, navy_capitol_threatened,
+};
+use crate::military_phase::{
+    eligible_great_power, nation_is_eligible_for_optional_phase as event_eligible,
+};
 use crate::navy_orders::execution::update_naval_occupants;
 use crate::*;
 use bevy_ecs::prelude::*;
@@ -91,7 +94,7 @@ pub fn update_great_power_pressure(
     mut accounts: Query<DebtAccount, Without<AutoGreatPowerState>>,
 ) -> VecDeque<DebtNotice> {
     let mut notices = VecDeque::new();
-    if let Ok(account) = accounts.get_mut(nations.nation(nation).unwrap()) {
+    if let Ok(account) = accounts.get_mut(nations[nation]) {
         account.check_bankruptcy(turn.difficulty, &market, &mut notices);
     }
     notices
@@ -181,7 +184,9 @@ pub fn diplomacy_offer_gate(
     battle_reports_pending(&battle_reports)
         && event_eligible(
             turn.active_nation,
-            nations.get(turn.active_nation, &statuses),
+            nations
+                .nation(turn.active_nation)
+                .and_then(|entity| statuses.get(entity).ok()),
         )
 }
 
@@ -210,21 +215,22 @@ fn find_landless_nations(
 
 fn check_survivors(
     turn: Res<TurnState>,
-    nations: Res<NationEntities>,
-    statuses: Query<&CountryStatus>,
+    countries: Query<(&NationId, &CountryStatus)>,
     mut continuation: ResMut<TurnContinuation>,
 ) {
-    if !event_eligible(
-        turn.active_nation,
-        nations.get(turn.active_nation, &statuses),
-    ) {
+    let mut player_alive = false;
+    let mut remaining = 0;
+    for (&id, status) in &countries {
+        if event_eligible(id, Some(status)) {
+            player_alive |= id == turn.active_nation;
+            if MajorNationId::from_nation(id).is_some() {
+                remaining += 1;
+            }
+        }
+    }
+    if !player_alive {
         *continuation = TurnContinuation::PlayerEliminated;
-    } else if nations
-        .majors()
-        .filter(|major| event_eligible(major.nation(), nations.get(major.nation(), &statuses)))
-        .count()
-        == 1
-    {
+    } else if remaining == 1 {
         *continuation = TurnContinuation::Victory;
     }
 }
@@ -269,15 +275,16 @@ pub(crate) fn return_to_map_phase() -> ScheduleConfigs<ScheduleSystem> {
 /// Case `0x12` starts the next strategic turn and clears the displayed notices.
 pub fn return_to_map(
     mut turn: ResMut<TurnState>,
-    nations: Res<NationEntities>,
-    statuses: Query<&CountryStatus>,
+    countries: Query<(&NationId, &CountryStatus)>,
     mut news: ResMut<NewsState>,
     mut pending: ResMut<PendingWorkState>,
 ) {
     turn.phase = PhaseCode::STRATEGIC_MAP;
     news.rewards.clear();
-    for nation in nations.majors() {
-        if event_eligible(nation.nation(), nations.get(nation.nation(), &statuses)) {
+    for (&id, status) in &countries {
+        if let Some(nation) = MajorNationId::from_nation(id)
+            && eligible_great_power(status)
+        {
             let work = &mut pending.nations[nation];
             work.turn_events.clear();
             work.turn_start_events.clear();
@@ -290,9 +297,7 @@ pub fn show_turn_alerts(
     In(enabled): In<bool>,
     mut turn: ResMut<TurnState>,
     map: Res<MapMgr>,
-    provinces: Res<ProvinceEntities>,
-    owners: ProvinceOwners,
-    forts: Query<&Fortification>,
+    provinces: DefendedProvinces,
     ocean: Res<Ocean>,
     technology: Res<TechnologyState>,
     diplomacy: Res<DiplomacyState>,
@@ -300,8 +305,12 @@ pub fn show_turn_alerts(
     navy: FightingShips,
     landings: Landings,
     nations: Res<NationEntities>,
-    homes: Query<&HomeTile>,
-    cities: Query<(CityEconomyReadOnly, &NationCapacities, &TransportNeeds)>,
+    cities: Query<(
+        &HomeTile,
+        CityEconomyReadOnly,
+        &NationCapacities,
+        &TransportNeeds,
+    )>,
 ) -> Vec<TurnAlert> {
     let mut alerts = Vec::new();
     if !enabled || turn.turn_cooldown_defer_counter >= 1 {
@@ -317,19 +326,31 @@ pub fn show_turn_alerts(
         return alerts;
     };
 
-    if land_capitol_threatened(
-        nation, &map, &provinces, &owners, &forts, &diplomacy, &nations, &homes, &units, &landings,
-    ) {
-        alerts.push(TurnAlert::LandCapitolThreatened);
+    let (home, city, capacities, needs) = cities.get(nations[nation]).unwrap();
+    if let Some(capital) = home.0.and_then(|tile| map[tile].province) {
+        let garrisons = garrisons(provinces.iter(), units.iter().sort::<&Seniority>());
+        let defense = garrisons[capital]
+            .scores()
+            .similarity(TACTICAL_COMPOSITION.baseline);
+        if defense
+            < cross_nation_support_score(
+                capital,
+                &map,
+                &garrisons,
+                &diplomacy,
+                landings.capacities(capital),
+            )
+        {
+            alerts.push(TurnAlert::LandCapitolThreatened);
+        }
     }
-    if navy_capitol_threatened(nation, &map, &ocean, &technology, &diplomacy, &navy) {
+    if navy_capitol_threatened(nation, &map, &ocean, &technology, &diplomacy, navy.iter()) {
         alerts.push(TurnAlert::NavalCapitolThreatened);
     }
     // An immediate threat to the capital supersedes all economic warnings.
     if !alerts.is_empty() {
         return alerts;
     }
-    let (city, capacities, needs) = nations.read(nation, &cities);
     if !turn.visited(ManagementScreen::Diplomacy) {
         let last = diplomacy.last_diplomatic_effort_turn;
         if last == 0 && tick as i16 == 3 {
@@ -405,7 +426,7 @@ pub(crate) fn remove_major_nation(
     mut nations: ResMut<NationEntities>,
     mut roster: ResMut<MissionRoster>,
     units: Query<(Entity, &Owner), With<MilitaryUnitId>>,
-    mut civilians: CivilianPlaces,
+    mut civilians: CivilianCycle,
     mut pending: ResMut<PendingWorkState>,
     mut diplomacy: ResMut<DiplomacyState>,
     mut commands: Commands,
@@ -418,8 +439,8 @@ pub(crate) fn remove_major_nation(
         commands.entity(mission).despawn();
     }
     pending.nations[major] = NationPendingWork::default();
-    for civilian in civilians_of(removed, &civilians.as_readonly()) {
-        dismiss_civilian(civilian, &mut civilians, &mut commands);
+    for civilian in civilians.roster(|owner, _| owner == removed) {
+        civilians.dismiss(civilian, &mut commands);
     }
     let army: Vec<_> = units
         .iter()
@@ -1047,22 +1068,12 @@ mod tests {
             *world.resource::<TurnContinuation>(),
             TurnContinuation::Victory
         );
-        assert!(world.resource::<NationEntities>().contains(survivor));
-        for eliminated in MajorNationId::all().skip(1) {
-            assert!(!world.resource::<NationEntities>().contains(eliminated));
-            assert!(
-                !world
-                    .run_system_once(
-                        move |nations: Res<NationEntities>, statuses: Query<&CountryStatus>| {
-                            event_eligible(
-                                eliminated.nation(),
-                                nations.get(eliminated.nation(), &statuses),
-                            )
-                        }
-                    )
-                    .unwrap()
-            );
-        }
+        let roster = world.resource::<NationEntities>();
+        assert!(roster.majors().eq([survivor]));
+        assert_eq!(
+            *world.query::<&NationId>().single(world).unwrap(),
+            survivor.nation()
+        );
     }
 
     #[test]

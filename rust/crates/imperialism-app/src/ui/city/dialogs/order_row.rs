@@ -70,7 +70,7 @@ fn on_order_bar_click(
     mut commands: Commands,
 ) {
     let bar = bars.get(click.entity).expect("bound city order bar");
-    let city = nations.read(turn.active_major_nation(), &cities);
+    let city = cities.get(nations[turn.active_major_nation()]).unwrap();
     let previous = city.quantity(bar.order);
     let geometry = bar.geometry;
     let x = amount_bar_x_from_normalized(geometry, click.x);
@@ -90,7 +90,7 @@ pub(in crate::ui::city) fn render_order_bars(
     mut children: Query<&mut Node, Without<AmountBarParts>>,
     mut texts: Query<&mut Text>,
 ) {
-    let city = nations.read(turn.active_major_nation(), &cities);
+    let city = cities.get(nations[turn.active_major_nation()]).unwrap();
     for (bar, parts, node) in &bars {
         let value = city.quantity(bar.order);
         let maximum = city.limit(bar.order).maximum;
@@ -315,7 +315,7 @@ mod tests {
                     &mut commands,
                     controls,
                     ORDER,
-                    &nations.read(turn.active_major_nation(), &cities),
+                    &cities.get(nations[turn.active_major_nation()]).unwrap(),
                 );
             },
         );

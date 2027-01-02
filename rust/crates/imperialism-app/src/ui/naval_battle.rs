@@ -150,7 +150,12 @@ fn synchronize_interactive_navy_battle(
         roster
             .task_force(id)
             .and_then(|force| owners.get(force).ok())
-            .and_then(|owner| nations.get(owner.0, &names).map(|name| name.0.as_str()))
+            .and_then(|owner| {
+                nations
+                    .nation(owner.0)
+                    .and_then(|entity| names.get(entity).ok())
+                    .map(|name| name.0.as_str())
+            })
             .unwrap_or("")
     });
     captions.get_mut(field.caption).expect("caption").0 = format!("{attacker} engages {defender}");

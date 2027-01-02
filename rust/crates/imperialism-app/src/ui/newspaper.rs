@@ -12,8 +12,8 @@ use bevy::prelude::*;
 use bevy::ui_widgets::ScrollArea;
 use imperialism_formats::{RetailTextStylePreset, SoundId};
 use imperialism_model::{
-    CountryName, CountryStatus, Credit, MajorNationId, NationEntities, NewsArgument, NewsState,
-    Ocean, PendingWorkState, ProvinceEntities, ProvinceName, TradeMarket, TurnState,
+    CountryName, CountryStatus, Credit, MajorNationId, NationEntities, NationId, NewsArgument,
+    NewsState, Ocean, PendingWorkState, ProvinceEntities, ProvinceName, TradeMarket, TurnState,
 };
 use imperialism_simulation::{CouncilRatings, TurnAnswer, council_ratings, pending_land_sales};
 use std::borrow::Cow;
@@ -66,7 +66,11 @@ fn bind_newspaper(
         .map(|id| {
             let season = (turn % 4) as u16;
             let value = match season {
-                0 => nations.read(id, &credits).escalation_counter.to_string(),
+                0 => credits
+                    .get(nations[id])
+                    .unwrap()
+                    .escalation_counter
+                    .to_string(),
                 1 => match market.price_change() {
                     change if change > 0 => format!("+{change}"),
                     change => change.to_string(),
@@ -92,7 +96,7 @@ fn populate_stories(
     province_names: Query<&ProvinceName>,
     ocean: Res<Ocean>,
     nations: Res<NationEntities>,
-    names: Query<&CountryName>,
+    names: Query<(&NationId, &CountryName)>,
 ) {
     let Some(page) = MajorNationId::from_nation(turn.active_nation)
         .filter(|&id| nations.contains(id))
@@ -126,10 +130,10 @@ fn populate_stories(
         for story in stories.iter().flatten().filter(|story| story.story_id != 0) {
             let tokens = story.arguments.each_ref().map(|arg| match arg {
                 NewsArgument::NationMask { nations: mask } => {
-                    let names = nations
-                        .ids()
-                        .filter(|&id| mask[id])
-                        .map(|id| nations.read(id, &names).0.as_str());
+                    let names = names
+                        .iter_many(nations.in_slot_order())
+                        .matched()
+                        .filter_map(|(&id, name)| mask[id].then_some(name.0.as_str()));
                     join_names(names, &conjunction)
                 }
                 // Parameter kind 2 is a 23-bit resource list, indexed into STR#10001.
@@ -140,7 +144,7 @@ fn populate_stories(
                     join_names(names, " and ")
                 }
                 NewsArgument::Province { province } => {
-                    Cow::Borrowed(provinces.read(*province, &province_names).0.as_str())
+                    Cow::Borrowed(province_names.get(provinces[*province]).unwrap().0.as_str())
                 }
                 NewsArgument::Zone { ordinal } => {
                     let index = usize::try_from(*ordinal)
@@ -208,7 +212,9 @@ fn close_newspaper(
             &mut commands,
             pending_land_sales(
                 &turn_state,
-                nations.get(turn_state.active_nation, &statuses),
+                nations
+                    .nation(turn_state.active_nation)
+                    .and_then(|entity| statuses.get(entity).ok()),
                 &pending,
             ),
         );

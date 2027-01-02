@@ -1,4 +1,4 @@
-use crate::city_site::{keep_home_city, place_capital};
+use crate::city_site::FoundCapital;
 use crate::civilian_work::NameTown;
 use crate::diplomacy_phase::DiplomacyAnswer;
 use crate::order_cycle::CivilianCycle;
@@ -101,7 +101,8 @@ pub fn begin_campaign(options: TurnOptions, world: &mut World) -> TurnStop {
     }
     let player = MajorNationId::from_nation(turn.active_nation)
         .expect("a new game starts with the human major nation");
-    keep_home_city(player, world);
+    world.trigger(FoundCapital::Keep(player));
+    world.flush();
     advance_turn(options, world)
 }
 
@@ -129,7 +130,8 @@ pub fn answer(
             if phase == PhaseCode::CAPITAL_SELECTION
                 && site.nation().nation() == world.resource::<TurnState>().active_nation =>
         {
-            place_capital(site, world);
+            world.trigger(FoundCapital::Place(site));
+            world.flush();
         }
         (Answer::TownName(name), Pending::TownNaming(_)) => world.trigger(NameTown(name)),
         (

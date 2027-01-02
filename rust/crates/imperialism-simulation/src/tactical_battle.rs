@@ -101,8 +101,7 @@ fn marches_due(turn: Res<TurnState>, pending: Res<TurnContinuation>) -> bool {
 fn unwatched(
     pending: Res<TurnContinuation>,
     options: Res<TurnOptions>,
-    nations: Res<NationEntities>,
-    eligible: Query<&DiplomacyEligible>,
+    eligible: Query<(&NationId, &DiplomacyEligible)>,
 ) -> bool {
     let TurnContinuation::LandBattle(next) = &*pending else {
         return false;
@@ -110,10 +109,9 @@ fn unwatched(
     let battle = &next.battle;
     next.army_battle.is_none()
         && !(options.tactical_battles
-            && [battle.attacker_nation, battle.defender_nation]
-                .into_iter()
-                .filter_map(MajorNationId::from_nation)
-                .any(|id| nations.read(id, &eligible).0))
+            && eligible.iter().any(|(&nation, flag)| {
+                flag.0 && (nation == battle.attacker_nation || nation == battle.defender_nation)
+            }))
 }
 
 #[derive(Event)]
@@ -143,8 +141,8 @@ pub(crate) fn start_army_battle(
     let site = next.battle.province;
     let at_capital = |nation: NationId| {
         nations
-            .get(nation, &homes)
-            .and_then(|home| home.0)
+            .nation(nation)
+            .and_then(|entity| homes.get(entity).ok()?.0)
             .is_some_and(|home| map[home].province == Some(site))
     };
     let soldiers = units
@@ -155,7 +153,7 @@ pub(crate) fn start_army_battle(
     let mut inner = Battle::init(
         &next.battle,
         &map,
-        provinces.read(site, &forts).0,
+        forts.get(provinces[site]).unwrap().0,
         start.interactive.then_some(turn.active_nation),
         at_capital,
         soldiers,

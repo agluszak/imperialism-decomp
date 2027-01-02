@@ -25,7 +25,7 @@ pub(super) fn bind_deployment_choice(
             assets.picture(tactical_coat_picture(nation)),
         ));
     }
-    let name = provinces.read(pending.province, &province_names);
+    let name = province_names.get(provinces[pending.province]).unwrap();
     let (index, enemy) = if pending.attacker_nation == turn.active_nation {
         (0xc, pending.defender_nation)
     } else {
@@ -36,7 +36,8 @@ pub(super) fn bind_deployment_choice(
         &[
             &name.0,
             nations
-                .get(enemy, &names)
+                .nation(enemy)
+                .and_then(|entity| names.get(entity).ok())
                 .map(|name| name.0.as_str())
                 .unwrap_or_default(),
         ],

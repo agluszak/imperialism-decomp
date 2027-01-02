@@ -59,7 +59,9 @@ pub(in crate::ui::city) fn bind_shipyard(
     let scene = scenes.of(root);
     let labels = [scene.titl, scene.fix0, scene.fix1];
     bind_recruitment_labels(&mut commands, &assets, labels, 0x2736, 0xe);
-    let orders = nations.read(turn.active_major_nation(), &city_orders);
+    let orders = city_orders
+        .get(nations[turn.active_major_nation()])
+        .unwrap();
 
     let queue_icons = assets.indexed_picture(PictureId::new(9807));
     for (slot, row) in shipyard_rows(scene) {
@@ -139,7 +141,7 @@ pub(in crate::ui::city) fn render_shipyard(
     mut ui: CityUi,
 ) {
     let (scene, view) = dialog.into_inner();
-    let city = nations.read(turn.active_major_nation(), &cities);
+    let city = cities.get(nations[turn.active_major_nation()]).unwrap();
     for (slot, row) in shipyard_rows(scene) {
         row.render(
             &mut ui,

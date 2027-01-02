@@ -16,6 +16,10 @@ native!(
         province_owner_ocean_context
     ],
     |world, case: ProvinceOwnerCase| {
-        change_province_owner(case.province, case.new_owner, world);
+        world.trigger(ChangeProvinceOwner {
+            province: case.province,
+            new_owner: case.new_owner,
+        });
+        world.flush();
     }
 );

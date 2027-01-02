@@ -21,7 +21,8 @@ impl Plugin for SimulationPlugin {
             .add_schedule(crate::turn_schedule::advance_turn_schedule());
         #[cfg(any(test, feature = "oracle"))]
         register_retail_steps(app);
-        app.add_observer(crate::civilian_work::name_town)
+        app.add_observer(crate::city_site::found_capital)
+            .add_observer(crate::civilian_work::name_town)
             .add_observer(crate::tactical_battle::start_army_battle)
             .add_observer(
                 crate::turn_tail::notify_nation_eliminated
@@ -35,14 +36,15 @@ impl Plugin for SimulationPlugin {
         crate::diplomacy_phase::register(app);
         crate::technology::register(app);
         crate::territory::register(app);
-        crate::civilian_phase::observe_commands(app.world_mut());
-        crate::recruitment::observe_commands(app.world_mut());
-        crate::military::observe_commands(app.world_mut());
+        crate::scenario::register(app);
+        crate::civilian_phase::register(app);
+        crate::recruitment::register(app);
+        crate::military::register(app);
         crate::army::observe_commands(app);
         crate::navy::register(app);
         crate::strategic_orders::register(app);
         app.add_observer(crate::navy_orders::naval_battle::play_naval_battle);
-        crate::player::observe_commands(app.world_mut());
+        crate::player::register(app);
     }
 }
 

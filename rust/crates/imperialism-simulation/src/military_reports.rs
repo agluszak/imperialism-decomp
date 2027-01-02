@@ -164,9 +164,12 @@ pub fn army_report_model(
     ArmyReportModel {
         province,
         city_name: name.0.clone(),
-        owned_by_viewer: owner
-            .0
-            .is_some_and(|id| controller(id, nations.get(id, &statuses)) == turn.active_nation),
+        owned_by_viewer: owner.0.is_some_and(|id| {
+            let status = nations
+                .nation(id)
+                .and_then(|entity| statuses.get(entity).ok());
+            controller(id, status) == turn.active_nation
+        }),
         composition,
     }
 }
@@ -243,17 +246,19 @@ pub fn army_roster_model(
     In(nation): In<NationId>,
     cities: Query<(&ProvinceId, &ProvinceOwner, &ProvinceName)>,
     technology: Res<TechnologyState>,
-    nations: Res<NationEntities>,
-    statuses: Query<&CountryStatus>,
+    countries: Query<(&NationId, &CountryStatus)>,
     stationed: Query<ListedUnit>,
 ) -> ArmyRosterModel {
+    let mut controlled = NationTable::from_fn(|owner| owner == nation);
+    for (&id, status) in &countries {
+        controlled[id] = controller(id, Some(status)) == nation;
+    }
     let mut rows: Vec<_> = stationed
         .iter()
         .filter_map(|row| {
             let (&province, owner, name) = cities.get(row.station.0).ok()?;
             let owner = owner.0?;
-            (controller(owner, nations.get(owner, &statuses)) == nation)
-                .then_some((province, name, row))
+            controlled[owner].then_some((province, name, row))
         })
         .collect();
     rows.sort_unstable_by_key(|(province, _, row)| (*province, row.rank()));
@@ -329,10 +334,10 @@ pub fn fleet_report_model(
         FleetReportModel::Intelligence(EnemyFleetReport {
             nation,
             nation_name: nations
-                .get(nation, &country_names)
-                .map(|name| name.0.as_str())
-                .unwrap_or("")
-                .to_owned(),
+                .nation(nation)
+                .and_then(|entity| country_names.get(entity).ok())
+                .map(|name| name.0.clone())
+                .unwrap_or_default(),
             zone,
             zone_name: zone_display_name(zone, &ocean).to_owned(),
             source,
@@ -603,13 +608,9 @@ mod tests {
     }
 
     fn dismissals(world: &mut World, province: ProvinceId) -> usize {
-        world.access(
-            |provinces: Res<ProvinceEntities>,
-             turn: Res<TurnState>,
-             units: Query<(&Owner, &StationedIn, &MilitaryOrder, &UnitName)>| {
-                garrison_dismissals(provinces[province], &turn, units.iter()).count()
-            },
-        )
+        let entity = world.resource::<ProvinceEntities>()[province];
+        let mut units = world.query::<(&Owner, &StationedIn, &MilitaryOrder, &UnitName)>();
+        garrison_dismissals(entity, world.resource(), units.iter(world)).count()
     }
 
     #[test]

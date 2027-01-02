@@ -95,7 +95,7 @@ pub(in crate::ui::city) fn bind_food(
         &mut commands,
         scene.food,
         CityOrderId::FoodProcessing,
-        &nations.read(turn.active_major_nation(), &cities),
+        &cities.get(nations[turn.active_major_nation()]).unwrap(),
     );
     for control in [scene.labv, scene.grai, scene.prod, scene.fish] {
         bind_input_marker(&mut commands, &assets, control);
@@ -119,7 +119,7 @@ pub(in crate::ui::city) fn bind_power(
         &mut commands,
         scene.powe,
         CityOrderId::PowerPlant,
-        &nations.read(turn.active_major_nation(), &cities),
+        &cities.get(nations[turn.active_major_nation()]).unwrap(),
     );
     bind_input_marker(&mut commands, &assets, scene.fuel);
     commands.entity(scene.fuel).insert(Visibility::Hidden);
@@ -142,7 +142,7 @@ pub(in crate::ui::city) fn bind_transport(
         &mut commands,
         scene.rail,
         CityOrderId::TransportCapacity,
-        &nations.read(turn.active_major_nation(), &cities),
+        &cities.get(nations[turn.active_major_nation()]).unwrap(),
     );
     for control in [scene.labv, scene.lumb, scene.stee] {
         bind_input_marker(&mut commands, &assets, control);
@@ -166,7 +166,7 @@ pub(in crate::ui::city) fn bind_population(
         &mut commands,
         scene.popu,
         CityOrderId::PopulationGrowth,
-        &nations.read(turn.active_major_nation(), &cities),
+        &cities.get(nations[turn.active_major_nation()]).unwrap(),
     );
     for control in [scene.food, scene.clot, scene.furn] {
         bind_input_marker(&mut commands, &assets, control);
@@ -180,7 +180,8 @@ pub(in crate::ui::city) fn render_warehouse(
     cities: Query<(&Production, &Stockpile, &Workforce)>,
     mut ui: CityUi,
 ) {
-    let (production, stockpile, workforce) = nations.read(turn.active_major_nation(), &cities);
+    let (production, stockpile, workforce) =
+        cities.get(nations[turn.active_major_nation()]).unwrap();
     for (entity, resource) in warehouse_stocks(&scene) {
         let value = if resource == ResourceKind::Livestock {
             stockpile[ResourceKind::Fish] + stockpile[ResourceKind::Livestock]
@@ -200,7 +201,7 @@ pub(in crate::ui::city) fn render_food(
     cities: Query<(&Stockpile, &Workforce)>,
     mut ui: CityUi,
 ) {
-    let (stockpile, workforce) = nations.read(turn.active_major_nation(), &cities);
+    let (stockpile, workforce) = cities.get(nations[turn.active_major_nation()]).unwrap();
 
     ui.visible(scene.labv, workforce.strength() >= 2);
     ui.visible(scene.grai, stockpile[ResourceKind::Grain] >= 2);
@@ -218,7 +219,7 @@ pub(in crate::ui::city) fn render_transport(
     cities: Query<(&Stockpile, &Workforce)>,
     mut ui: CityUi,
 ) {
-    let (stockpile, workforce) = nations.read(turn.active_major_nation(), &cities);
+    let (stockpile, workforce) = cities.get(nations[turn.active_major_nation()]).unwrap();
 
     ui.visible(scene.labv, workforce.strength() >= 2);
     ui.visible(scene.lumb, stockpile[ResourceKind::Lumber] < 1);
@@ -234,7 +235,7 @@ pub(in crate::ui::city) fn render_population(
     mut ui: CityUi,
 ) {
     let (holdings, production, pending_actions, stockpile) =
-        nations.read(turn.active_major_nation(), &cities);
+        cities.get(nations[turn.active_major_nation()]).unwrap();
 
     let capacity_template = city_text(&assets, 0x10);
     let province_template = city_text(&assets, 0x1d);

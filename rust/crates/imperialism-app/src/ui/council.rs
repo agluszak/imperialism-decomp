@@ -120,7 +120,8 @@ fn bind_council(
 
     let name_of = |nation: MajorNationId| {
         nations
-            .get(nation, &labels)
+            .nation(nation)
+            .and_then(|entity| labels.get(entity).ok())
             .map(|(_, name, ..)| name.0.as_str())
             .unwrap_or_default()
     };
@@ -156,7 +157,7 @@ fn bind_council(
         (!result).then_some(0),
         &turn,
         &map,
-        ProvinceId::all().filter(|&id| provinces.read(id, &owners).0.is_some()),
+        ProvinceId::all().filter(|&id| owners.get(provinces[id]).unwrap().0.is_some()),
         &diplomacy,
         &nations,
         labels.iter_many(nations.in_slot_order()).matched(),

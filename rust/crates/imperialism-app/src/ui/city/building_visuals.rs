@@ -284,7 +284,7 @@ fn bind_city_screen(
         nation,
         &mut assets,
         &technology,
-        &nations.read(nation, &cities),
+        &cities.get(nations[nation]).unwrap(),
     );
     commands.entity(main).insert((
         CityCanvas {
@@ -362,7 +362,8 @@ pub(super) fn render_city_summary_help(
         }
     }
 
-    let (needs, orders, workforce, phase) = nations.read(turn.active_major_nation(), &cities);
+    let (needs, orders, workforce, phase) =
+        cities.get(nations[turn.active_major_nation()]).unwrap();
     let template = assets.get_string(0x2734, 0x1e);
     for &(resource, placard) in &summary.needs {
         let allocation = match resource {
@@ -630,7 +631,7 @@ pub(super) fn render_city_summary(
     };
 
     let (orders, production, workforce, condition) =
-        nations.read(turn.active_major_nation(), &cities);
+        cities.get(nations[turn.active_major_nation()]).unwrap();
     let labor = workforce.baseline_labor();
     show(summary.labor[0], labor.low);
     show(summary.labor[1], labor.medium);
@@ -712,7 +713,7 @@ pub(super) fn render_city_hover(
                 nation,
                 slot,
                 &technology,
-                &nations.read(nation, &cities),
+                &cities.get(nations[nation]).unwrap(),
             )
         })
         .unwrap_or_default();
@@ -741,7 +742,7 @@ pub(super) fn render_city_buildings(
     mut actions: Query<(&CityAction, &mut Visibility)>,
 ) {
     let nation = turn.active_major_nation();
-    let city = nations.read(nation, &cities);
+    let city = cities.get(nations[nation]).unwrap();
 
     for building in &canvas.buildings {
         let slot = building.layout.slot;

@@ -2,7 +2,6 @@
 
 use crate::military::{ARMY_POWER_WEIGHT, MilitaryCapacity, NAVY_ARMS_BY_SHIP_TYPE};
 use crate::military_phase::nation_is_eligible_for_optional_phase as event_eligible;
-use crate::provinces::{has_nation_neighbor, has_second_degree_link};
 use crate::{FightingShip, FightingShips, FightingUnits, ProvinceOwners};
 use bevy_ecs::prelude::*;
 use bevy_ecs::system::SystemParam;
@@ -230,7 +229,9 @@ pub(crate) fn defend_acquired_province(
     links: ProvinceLinks,
     mut missions: NewMissions,
 ) {
-    if let Some(mut auto) = nations.get_mut(nation, &mut powers) {
+    if let Some(entity) = nations.nation(nation)
+        && let Ok(mut auto) = powers.get_mut(entity)
+    {
         missions.defend_province(nation, province, &links, &mut auto);
     }
 }
@@ -245,14 +246,26 @@ pub(crate) struct ProvinceLinks<'w, 's> {
 
 impl ProvinceLinks<'_, '_> {
     fn owner(&self, province: ProvinceId) -> Option<NationId> {
-        self.provinces.read(province, &self.owners).0
+        self.owners.get(self.provinces[province]).unwrap().0
+    }
+
+    /// `TMapMgr::CollectSecondaryLinks` checks for an onward link.
+    fn has_second_degree_link(&self, province: ProvinceId, nation: NationId) -> bool {
+        self.owner(province) == Some(nation)
+            && self.map.provinces[province]
+                .adjacency
+                .iter()
+                .any(|&neighbor| !self.map.provinces[neighbor].adjacency.is_empty())
     }
 
     /// `TMapMgr::IsProvinceIsolated` checks the nation itself. Colony links
     /// are considered later when scoring the route.
     fn available(&self, nation: NationId, province: ProvinceId) -> bool {
-        has_nation_neighbor(province, nation, &self.map, &self.provinces, &self.owners)
-            || has_second_degree_link(province, nation, &self.map, &self.provinces, &self.owners)
+        self.map.provinces[province]
+            .adjacency
+            .iter()
+            .any(|&id| self.owner(id) == Some(nation))
+            || self.has_second_degree_link(province, nation)
             || self.ocean.context_containing_province(province).is_some()
     }
 
@@ -269,7 +282,7 @@ impl ProvinceLinks<'_, '_> {
         {
             return Some(ProvinceRoute::Direct);
         }
-        if has_second_degree_link(province, nation, &self.map, &self.provinces, &self.owners) {
+        if self.has_second_degree_link(province, nation) {
             return Some(ProvinceRoute::SecondDegree);
         }
         // GetSeaZoneAdjacentTo starts at the head of the newest-first list.
@@ -296,7 +309,7 @@ impl ProvinceLinks<'_, '_> {
         friendly: &NationTable<bool>,
         needs: &ResourceTable<i16>,
         targets: &mut ProvinceTable<AiTargetState>,
-        zones: &ZoneValues,
+        statuses: &NationTable<Option<&CountryStatus>>,
         diplomacy: &DiplomacyState,
         rng: &mut SimulationRng,
     ) {
@@ -314,7 +327,7 @@ impl ProvinceLinks<'_, '_> {
                 };
                 if targets[province] != Unmarked
                     || allied(owner)
-                    || matches!(zones.nations.get(owner, &zones.statuses).copied().unwrap_or_default(), CountryStatus::ColonyOf(master) if allied(master))
+                    || matches!(statuses[owner], Some(CountryStatus::ColonyOf(master)) if allied(*master))
                     || i32::from(self.map.provinces[province].resource_presence_mask)
                         & (1 << resource as i32)
                         == 0
@@ -329,7 +342,7 @@ impl ProvinceLinks<'_, '_> {
                 };
                 let mut score = diplomacy.standings[nation][owner].wrapping_add(penalty);
                 if MajorNationId::from_nation(owner).is_some()
-                    && event_eligible(owner, zones.nations.get(owner, &zones.statuses))
+                    && event_eligible(owner, statuses[owner])
                 {
                     score = score.wrapping_add(20);
                 }
@@ -496,10 +509,14 @@ pub(crate) fn plan_missions(
         }
     }
     let mut friendly = NationTable::default();
-    for (&id, status, held) in &countries {
+    let mut statuses = NationTable::default();
+    for (&id, status, _) in &countries {
         friendly[id] = id == nation || status.is_colony_of(nation);
+        statuses[id] = Some(status);
+    }
+    for (&id, status, held) in &countries {
         let rival_colony = matches!(*status, CountryStatus::ColonyOf(master)
-            if rivals.0[master] != 0 && event_eligible(master, zones.nations.get(master, &zones.statuses)));
+            if rivals.0[master] != 0 && event_eligible(master, statuses[master]));
         if rivals.0[id] != 0 || rival_colony {
             for &province in &held.0 {
                 if targets[province] == Unmarked && links.available(nation, province) {
@@ -516,7 +533,7 @@ pub(crate) fn plan_missions(
         }
     } else {
         links.mark_resource_targets(
-            nation, &friendly, needs, targets, &zones, &diplomacy, &mut rng,
+            nation, &friendly, needs, targets, &statuses, &diplomacy, &mut rng,
         );
     }
 
@@ -602,7 +619,7 @@ pub(crate) fn plan_missions(
         let score = match zone_rival(
             nation,
             rivals,
-            &zones,
+            &statuses,
             &diplomacy,
             &forces.priority[ordinal],
             &mut rng,
@@ -678,13 +695,10 @@ pub(crate) fn plan_missions(
         }
     }
 
-    if !zones.nations.majors().any(|other| {
-        at_war(other.nation(), nation, &diplomacy)
-            && event_eligible(
-                other.nation(),
-                zones.nations.get(other.nation(), &zones.statuses),
-            )
-    }) {
+    if !MajorNationId::all()
+        .map(MajorNationId::nation)
+        .any(|other| at_war(other, nation, &diplomacy) && event_eligible(other, statuses[other]))
+    {
         return;
     }
     for (ordinal, status) in auto
@@ -696,13 +710,11 @@ pub(crate) fn plan_missions(
     {
         let zone = OceanZoneId::new(ordinal as u16);
         if *status == MissionQueued
-            || !zone_has_secondary_neighbor_owner(
-                zone,
-                nation,
-                &zones.provinces,
-                &links.owners,
-                &zones.ocean,
-            )
+            || !zones.ocean.zones[ordinal]
+                .zone()
+                .secondary_neighbors
+                .iter()
+                .any(|&province| links.owner(province) == Some(nation))
         {
             continue;
         }
@@ -726,7 +738,7 @@ pub(crate) fn plan_missions(
 fn zone_rival(
     nation: NationId,
     rivals: &Rivals,
-    zones: &ZoneValues,
+    statuses: &NationTable<Option<&CountryStatus>>,
     diplomacy: &DiplomacyState,
     fleet: &MajorNationTable<i32>,
     rng: &mut SimulationRng,
@@ -734,10 +746,8 @@ fn zone_rival(
     let mut active = NationId::all().filter(|&other| rivals.0[other] != 0);
     let Some(first) = active.next() else {
         let mut ranked = Vec::new();
-        for other in zones.nations.majors().map(MajorNationId::nation) {
-            if other != nation
-                && *zones.nations.read(other, &zones.statuses) == CountryStatus::Independent
-            {
+        for other in MajorNationId::all().map(MajorNationId::nation) {
+            if other != nation && matches!(statuses[other], Some(CountryStatus::Independent)) {
                 insert_scored(
                     &mut ranked,
                     (diplomacy.standings[nation][other], other),
@@ -762,20 +772,6 @@ fn zone_rival(
     best
 }
 
-pub(crate) fn zone_has_secondary_neighbor_owner(
-    zone: OceanZoneId,
-    nation: NationId,
-    provinces: &ProvinceEntities,
-    owners: &ProvinceOwners,
-    ocean: &Ocean,
-) -> bool {
-    ocean.zones[usize::from(zone.get())]
-        .zone()
-        .secondary_neighbors
-        .iter()
-        .any(|&province| provinces.read(province, owners).0 == Some(nation))
-}
-
 fn ship_studliness((_, _, &ship_type, strength, experience): FightingShip<'_>) -> i32 {
     let desc = imperialism_model::NAVY_DESCRIPTORS[ship_type];
     let task_force = desc.task_force_weight;
@@ -797,13 +793,12 @@ pub(crate) struct ZoneValues<'w, 's> {
     provinces: Res<'w, ProvinceEntities>,
     scores: Query<'w, 's, &'static CityScore>,
     pub(crate) nations: Res<'w, NationEntities>,
-    pub(crate) statuses: Query<'w, 's, &'static CountryStatus>,
-    homes: Query<'w, 's, &'static HomeTile>,
+    pub(crate) countries: Query<'w, 's, (&'static CountryStatus, &'static HomeTile)>,
 }
 
 impl ZoneValues<'_, '_> {
     fn city_score(&self, province: ProvinceId) -> i32 {
-        self.provinces.read(province, &self.scores).0
+        self.scores.get(self.provinces[province]).unwrap().0
     }
 
     fn value(&self, zone: OceanZoneId) -> i32 {
@@ -811,8 +806,10 @@ impl ZoneValues<'_, '_> {
             ZoneKind::PortZone(port) => self.map[port.port_tile]
                 .owner_nation
                 .and_then(TileOwnerTag::nation)
-                .filter(|&owner| event_eligible(owner, self.nations.get(owner, &self.statuses)))
-                .and_then(|owner| self.nations.get(owner, &self.homes)?.0)
+                .and_then(|owner| {
+                    let (status, home) = self.countries.get(self.nations.nation(owner)?).ok()?;
+                    home.0.filter(|_| event_eligible(owner, Some(status)))
+                })
                 .and_then(|home| self.map[home].province)
                 .map_or(0, |province| self.city_score(province)),
             ZoneKind::Zone(zone) => {

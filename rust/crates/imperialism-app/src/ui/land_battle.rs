@@ -432,14 +432,15 @@ fn bind_land_battle_result(
     };
     let name = |nation| {
         nations
-            .get(nation, &names)
+            .nation(nation)
+            .and_then(|entity| names.get(entity).ok())
             .map(|name| name.0.as_str())
             .unwrap_or_default()
     };
     let location = assets.fill_brackets(
         &assets.get_string(0x273d, 7),
         &[
-            &provinces.read(summary.province, &province_names).0,
+            &province_names.get(provinces[summary.province]).unwrap().0,
             name(summary.defender),
         ],
     );

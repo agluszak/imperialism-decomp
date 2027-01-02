@@ -1,8 +1,8 @@
 use bevy_ecs::prelude::Res;
+use bevy_ecs::system::RunSystemOnce;
 use imperialism_formats::LegacySaveV62;
 use imperialism_model::{GameSnapshot, TurnState};
-use imperialism_simulation::StartGame;
-use imperialism_simulation::{CivilianCycle, WorldAccess};
+use imperialism_simulation::{CivilianCycle, StartGame};
 use imperialism_testkit::{assert_game_state_eq, run_runtime};
 
 fn compare_load(scenario: &str, bytes: &[u8]) -> anyhow::Result<()> {
@@ -13,11 +13,13 @@ fn compare_load(scenario: &str, bytes: &[u8]) -> anyhow::Result<()> {
 
     // Reproduce the strategic-map entry that the runtime oracle completed before capture:
     // retail selects the first idle civilian, prepares its targets, and centers on it.
-    world.access(|turn: Res<TurnState>, mut civilians: CivilianCycle| {
-        if let Some((unit, _)) = civilians.first_idle(turn.active_nation) {
-            civilians.activate(unit);
-        }
-    });
+    world
+        .run_system_once(|turn: Res<TurnState>, mut civilians: CivilianCycle| {
+            if let Some((unit, _)) = civilians.first_idle(turn.active_nation) {
+                civilians.activate(unit);
+            }
+        })
+        .unwrap();
 
     assert_game_state_eq(&expected, &GameSnapshot::capture(&world))
 }

@@ -23,17 +23,29 @@ impl Plugin for EndgamePlugin {
     fn build(&self, app: &mut App) {
         super::council::register(app);
         super::high_scores::register(app);
-        app.add_systems(OnEnter(AppState::OpeningCinematic), spawn_opening_cinematic)
-            .add_systems(
-                Update,
-                cinematic_skip_requested
-                    .pipe(pump_opening_cinematic)
-                    .run_if(in_state(AppState::OpeningCinematic)),
+        app.add_systems(
+            OnEnter(AppState::OpeningCinematic),
+            (
+                // Retail records a win even if movie playback fails.
+                generate_game_score.pipe(record_victory).run_if(
+                    |pending: Option<Res<TurnContinuation>>| {
+                        matches!(pending.as_deref(), Some(TurnContinuation::Victory))
+                    },
+                ),
+                spawn_opening_cinematic,
             )
-            .add_systems(
-                OnEnter(AppState::GameScore),
-                (spawn_game_score, bind_game_score).chain(),
-            );
+                .chain(),
+        )
+        .add_systems(
+            Update,
+            cinematic_skip_requested
+                .pipe(pump_opening_cinematic)
+                .run_if(in_state(AppState::OpeningCinematic)),
+        )
+        .add_systems(
+            OnEnter(AppState::GameScore),
+            (spawn_game_score, generate_game_score.pipe(bind_game_score)).chain(),
+        );
     }
 }
 
@@ -58,11 +70,6 @@ fn spawn_opening_cinematic(
                     CinematicKind::Lose => MovieId::Lose,
                 },
             );
-    // TSimMgr::StartNextPhase records either kind of victory before the movie,
-    // even if playback fails or the player quits before the score screen.
-    if movie_id == MovieId::Win {
-        commands.run_system_cached(record_victory);
-    }
     let path = retail.assets().movie_path(movie_id);
     let movie = match MovieBackend::open(&path) {
         Ok(movie) => movie,
@@ -106,47 +113,18 @@ fn spawn_opening_cinematic(
 }
 
 fn record_victory(
-    turn: Res<TurnState>,
-    diplomacy: Res<DiplomacyState>,
-    nations: Res<NationEntities>,
+    In(result): In<Option<(Entity, GameScore)>>,
     names: Query<&CountryName>,
-    statuses: Query<&CountryStatus>,
-    holdings: Query<&Holdings>,
-    capacities: Query<&NationCapacities>,
-    production: Query<&Production>,
-    workforces: Query<&Workforce>,
-    units: FightingUnits,
-    navy: FightingShips,
     retail: Res<RetailAssetsResource>,
     save_dir: Res<SaveDirectory>,
 ) {
-    let Some(nation) = MajorNationId::from_nation(turn.active_nation) else {
+    let Some((player, score)) = result else {
         return;
     };
-    let name = nations
-        .get(nation.nation(), &names)
-        .map(|name| name.0.as_str())
-        .unwrap_or_default();
+    let name = &names.get(player).expect("a great power has a name").0;
     let name = retail.assets().language().plain_country_name(name);
     let path = save_dir.scores_path(retail.assets().root());
-    if let Err(error) = persist_high_score(
-        &path,
-        generate_game_score(
-            nation,
-            &turn,
-            &diplomacy,
-            &nations,
-            &statuses,
-            &holdings,
-            &capacities,
-            &production,
-            &workforces,
-            &units,
-            &navy,
-        )
-        .total,
-        name,
-    ) {
+    if let Err(error) = persist_high_score(&path, score.total, name) {
         warn!("could not save high score in {}: {error}", path.display());
     }
 }
@@ -204,30 +182,22 @@ fn spawn_game_score(mut commands: Commands) {
 }
 
 fn bind_game_score(
+    In(result): In<Option<(Entity, GameScore)>>,
     mut commands: Commands,
     scene: Single<&generated::Startup1515, Added<generated::Startup1515>>,
     turn: Res<TurnState>,
-    diplomacy: Res<DiplomacyState>,
-    nations: Res<NationEntities>,
     names: Query<&CountryName>,
-    statuses: Query<&CountryStatus>,
-    holdings: Query<&Holdings>,
-    capacities: Query<&NationCapacities>,
-    production: Query<&Production>,
-    workforces: Query<&Workforce>,
-    units: FightingUnits,
-    navy: FightingShips,
     assets: RetailTextAssets,
 ) {
     bind_screen_action(&mut commands, scene.done, on_game_score_close);
-
-    let Some(nation) = MajorNationId::from_nation(turn.active_nation) else {
+    let Some((player, score)) = result else {
         return;
     };
-    let name = nations
-        .get(nation.nation(), &names)
-        .map(|name| name.0.as_str())
-        .unwrap_or_default();
+    let name = names
+        .get(player)
+        .expect("a great power has a name")
+        .0
+        .as_str();
     let mut set_text = |control, text: String, size| {
         // TDropShadowText draws the brown copy last, one pixel up and left.
         // Keep the picture's per-control alignment (labels left, values right).
@@ -249,20 +219,6 @@ fn bind_game_score(
         24,
     );
     set_text(scene.ptfr, assets.get_string(0x2761, 1), 14);
-    let rows = generate_game_score(
-        nation,
-        &turn,
-        &diplomacy,
-        &nations,
-        &statuses,
-        &holdings,
-        &capacities,
-        &production,
-        &workforces,
-        &units,
-        &navy,
-    )
-    .rows();
     for (index, ((label_control, value_control), value)) in [
         (scene.scra, scene.numa),
         (scene.scrb, scene.numb),
@@ -278,7 +234,7 @@ fn bind_game_score(
         (scene.scrl, scene.numl),
     ]
     .into_iter()
-    .zip(rows)
+    .zip(score.rows())
     .enumerate()
     {
         let mut label = assets.get_string(0x2761, index as u16 + 2);

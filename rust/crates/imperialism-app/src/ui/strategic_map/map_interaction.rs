@@ -283,7 +283,8 @@ fn center_selection(
         StrategicSelection::None => map_state.representative_tile_index_for_nation(
             turn.active_nation,
             nations
-                .get(turn.active_nation, &homes)
+                .nation(turn.active_nation)
+                .and_then(|entity| homes.get(entity).ok())
                 .and_then(|home| home.0),
             false,
         ),

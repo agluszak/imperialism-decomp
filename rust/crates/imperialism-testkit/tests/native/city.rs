@@ -1,7 +1,7 @@
 //! Native transition differentials for city production rules.
 
 use super::NationCase;
-use bevy_ecs::prelude::{Query, Res, World};
+use bevy_ecs::prelude::World;
 use imperialism_model::*;
 use imperialism_simulation::*;
 use serde::{Deserialize, Serialize};
@@ -29,15 +29,16 @@ struct CityItemOrderResult {
 }
 
 fn set_item_order(world: &mut World, case: CityItemOrderCase) -> CityItemOrderResult {
-    let result = world.access(
-        |nations: Res<NationEntities>, mut cities: Query<CityEconomy>| {
-            cities
-                .get_mut(nations.nation(case.nation).unwrap())
-                .unwrap()
-                .set_quantity(CityOrderId::Item(case.output), case.quantity)
-        },
-    );
-    let order = &world.nation::<CityOrders>(case.nation).items[case.output];
+    let entity = world
+        .resource::<NationEntities>()
+        .nation(case.nation)
+        .unwrap();
+    let mut city = world
+        .entity_mut(entity)
+        .into_components_mut::<CityEconomy>()
+        .unwrap();
+    let result = city.set_quantity(CityOrderId::Item(case.output), case.quantity);
+    let order = &city.orders.items[case.output];
     CityItemOrderResult {
         applied: u8::from(result.is_ok()),
         quantity: order.progress.quantity,
@@ -52,29 +53,25 @@ native!(
 );
 
 native!(power_plant_upgrade, |world, case: PowerPlantUpgradeCase| {
-    world.access(
-        |nations: Res<NationEntities>,
-         mut treasuries: Query<&mut Treasury>,
-         mut production: Query<&mut Production>| {
-            set_power_plant_upgrade(
-                case.nation,
-                case.enabled,
-                &nations,
-                &mut treasuries,
-                &mut production,
-            )
-        },
-    );
+    let entity = world
+        .resource::<NationEntities>()
+        .nation(case.nation)
+        .unwrap();
+    let (mut treasury, mut production) = world
+        .entity_mut(entity)
+        .into_components_mut::<(&mut Treasury, &mut Production)>()
+        .unwrap();
+    set_power_plant_upgrade(case.enabled, &mut treasury, &mut production);
 });
 
 native!(created_items_phase, |world, case: NationCase| {
-    world.access(
-        |nations: Res<NationEntities>,
-         mut cities: Query<(&mut Treasury, &TransportNeeds, &mut Stockpile)>| {
-            let (mut treasury, needs, mut stockpile) = cities
-                .get_mut(nations.nation(case.nation).unwrap())
-                .unwrap();
-            add_created_items(&mut treasury, needs, &mut stockpile);
-        },
-    );
+    let entity = world
+        .resource::<NationEntities>()
+        .nation(case.nation)
+        .unwrap();
+    let (mut treasury, needs, mut stockpile) = world
+        .entity_mut(entity)
+        .into_components_mut::<(&mut Treasury, &TransportNeeds, &mut Stockpile)>()
+        .unwrap();
+    add_created_items(&mut treasury, needs, &mut stockpile);
 });

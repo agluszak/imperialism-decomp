@@ -110,7 +110,7 @@ fn bind_construction_dialog(
         root,
         dialog,
         controls,
-        &nations.read(turn.active_major_nation(), &cities),
+        &cities.get(nations[turn.active_major_nation()]).unwrap(),
     );
 }
 
@@ -139,7 +139,7 @@ fn bind_expansion_dialog(
         root,
         dialog,
         controls,
-        &nations.read(turn.active_major_nation(), &cities),
+        &cities.get(nations[turn.active_major_nation()]).unwrap(),
     );
 }
 

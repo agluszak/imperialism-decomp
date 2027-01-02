@@ -50,41 +50,28 @@ fn bind(
             .entity(control)
             .insert(ImageNode::new(assets.picture(PictureId::new(id))));
     }
-    let body = reward_text(
-        reward,
-        &assets,
-        &provinces,
-        &province_names,
-        &nations,
-        &names,
-    );
-    insert_linger_text(&mut commands, &assets, scene.info, body, 0);
-    audio.play(&mut commands, sound);
-}
-
-fn reward_text(
-    reward: TurnReward,
-    assets: &RetailUiAssets,
-    provinces: &ProvinceEntities,
-    province_names: &Query<&ProvinceName>,
-    nations: &NationEntities,
-    names: &Query<&CountryName>,
-) -> String {
     use TurnReward::*;
     let template = assets.get_string(0x273a, reward.kind().retail().into());
-    let insert = match reward {
-        NavyGrowthReward(ship) => assets.get_string(0x2716, ship.retail().into()),
-        VillageDevelopment(id) | TownDevelopment(id) => {
-            provinces.read(id, province_names).0.clone()
+    let body = match reward {
+        NavyGrowthReward(ship) => {
+            let name = assets.get_string(0x2716, ship.retail().into());
+            assets.fill_brackets(&template, &[&name])
         }
-        ConqueredCapitalArmoryUpgrade(id) | ColonyMonumentMerchantCapacity(id) => nations
-            .get(id, names)
-            .map(|name| name.0.as_str())
-            .unwrap_or_default()
-            .to_owned(),
-        _ => return template,
+        VillageDevelopment(id) | TownDevelopment(id) => {
+            let name = province_names.get(provinces[id]).unwrap();
+            assets.fill_brackets(&template, &[&name.0])
+        }
+        ConqueredCapitalArmoryUpgrade(id) | ColonyMonumentMerchantCapacity(id) => {
+            let name = nations
+                .nation(id)
+                .and_then(|entity| names.get(entity).ok())
+                .map_or("", |name| name.0.as_str());
+            assets.fill_brackets(&template, &[name])
+        }
+        _ => template,
     };
-    assets.fill_brackets(&template, &[&insert])
+    insert_linger_text(&mut commands, &assets, scene.info, body, 0);
+    audio.play(&mut commands, sound);
 }
 
 fn presentation(reward: TurnReward) -> (Minister, i16, SoundId) {

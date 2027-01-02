@@ -1,13 +1,15 @@
 //! City and transport resolution (`TSimMgr::DoCityAndTransport`).
 
-use crate::ai::interior::{plan_ai_orders, rebalance_ai_transport};
+use crate::ai::interior::{
+    clear_ai_city_orders, plan_ai_orders, process_ai_city_orders, rebalance_ai_transport,
+};
 use crate::city::production::pipeline::{end_city_cycle, unit_production};
 use crate::city_tasks::{fulfill_transport_requests, resume_city_tasks};
 use crate::civilian_phase::count_resource_yields;
 use crate::military::{CommissionAdmiral, launch_ship};
 use crate::military_phase::eligible_great_power;
 use crate::news::announce_later;
-use crate::recruitment::{NameLandUnits, RecruitCivilian};
+use crate::recruitment::{NameLandUnits, RecruitCivilian, RecruitSite, regiment};
 use crate::trade::set_merchant_capacity;
 use crate::transport::add_created_items;
 use crate::*;
@@ -15,6 +17,7 @@ use bevy_ecs::prelude::*;
 use bevy_ecs::schedule::{ScheduleConfigs, ScheduleLabel, SingleThreadedExecutor};
 use bevy_ecs::system::ScheduleSystem;
 use imperialism_model::*;
+use std::collections::{BTreeMap, BTreeSet};
 
 const LIQUIDATION_ORDER: [TradeCommodity; TradeCommodity::LENGTH] = [
     TradeCommodity::Hardware,
@@ -41,7 +44,7 @@ const LIQUIDATION_ORDER: [TradeCommodity; TradeCommodity::LENGTH] = [
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, ScheduleLabel)]
 struct CityTurn;
 
-#[derive(Resource, Clone, Copy)]
+#[derive(Resource)]
 pub(crate) struct CitySlot {
     pub entity: Entity,
     pub nation: MajorNationId,
@@ -49,6 +52,7 @@ pub(crate) struct CitySlot {
     pub army_arms: i32,
     pub next_seniority: u32,
     pub naval_arms: i32,
+    pub upgrades: BTreeMap<MilitaryUnitKind, BTreeSet<(Seniority, Entity)>>,
 }
 
 pub(crate) fn city_phase() -> ScheduleConfigs<ScheduleSystem> {
@@ -62,15 +66,28 @@ pub(crate) fn city_phase() -> ScheduleConfigs<ScheduleSystem> {
 // No city changes another country's forces. Count each population once,
 // then apply the local AI upgrades, recruits and launches in retail order.
 pub(crate) fn city_slots(
-    armies: Query<(&Seniority, &Owner, &MilitaryUnitKind)>,
-    powers: Query<(Entity, &NationId, &CountryStatus, Has<AutoGreatPowerState>), With<CityOrders>>,
+    armies: Query<(Entity, &Seniority, &Owner, &MilitaryUnitKind)>,
+    powers: Query<(
+        Entity,
+        &NationId,
+        &CountryStatus,
+        Has<AutoGreatPowerState>,
+        &InteriorCivilianState,
+    )>,
     ships: Query<(&Owner, &ShipType)>,
 ) -> (MajorNationTable<Option<CitySlot>>, u32) {
     let mut slots = MajorNationTable::default();
-    for (entity, &id, status, auto) in &powers {
+    let mut requests = MajorNationTable::<bool>::default();
+    for (entity, &id, status, auto, minister) in &powers {
         if eligible_great_power(status) {
             let nation = MajorNationId::from_nation(id).expect("only great powers have cities");
+            requests[nation] = auto
+                && minister
+                    .pending_development_actions
+                    .iter()
+                    .any(|action| matches!(action, PendingDevelopmentAction::LandUnit { .. }));
             slots[nation] = Some(CitySlot {
+                upgrades: BTreeMap::new(),
                 entity,
                 nation,
                 auto,
@@ -81,12 +98,18 @@ pub(crate) fn city_slots(
         }
     }
     let mut next_seniority = 0;
-    for (seniority, owner, kind) in &armies {
+    for (unit, &seniority, owner, &kind) in &armies {
         next_seniority = next_seniority.max(seniority.0 + 1);
         if let Some(nation) = MajorNationId::from_nation(owner.0)
             && let Some(slot) = &mut slots[nation]
         {
             slot.army_arms += kind.arms_required();
+            if requests[nation] && kind.upgrade_successor().is_some() {
+                slot.upgrades
+                    .entry(kind)
+                    .or_default()
+                    .insert((seniority, unit));
+            }
         }
     }
     for (owner, &kind) in &ships {
@@ -102,13 +125,13 @@ pub(crate) fn city_slots(
 // Minister decisions, global unit IDs and name draws interleave. Even a
 // debt notice waits for every slot before the turn can pause for the UI.
 fn resolve_in_slot_order(
-    In((slots, mut next)): In<(MajorNationTable<Option<CitySlot>>, u32)>,
+    In((mut slots, mut next)): In<(MajorNationTable<Option<CitySlot>>, u32)>,
     world: &mut World,
 ) {
     world.schedule_scope(CityTurn, |world, schedule| {
         for mut slot in MajorNationId::all()
             .rev()
-            .filter_map(|nation| slots[nation])
+            .filter_map(|nation| slots[nation].take())
         {
             slot.next_seniority = next;
             world.insert_resource(slot);
@@ -132,6 +155,8 @@ pub(crate) fn city_turn_schedule() -> Schedule {
             (
                 current_city.pipe(rebalance_ai_transport),
                 end_city_cycle(),
+                clear_ai_city_orders,
+                process_ai_city_orders,
                 plan_ai_orders,
             )
                 .chain()
@@ -143,7 +168,7 @@ pub(crate) fn city_turn_schedule() -> Schedule {
             refresh_potentials,
             units_and_rewards(),
             // Yields see the old counters. New villages and towns pay from next turn.
-            current_city.pipe(count_resource_yields).map(drop),
+            current_city.pipe(count_resource_yields()).map(drop),
             current_city.pipe(advance_owned_regions),
             (settle_player_output, end_city_cycle())
                 .chain()
@@ -210,6 +235,7 @@ fn spawn_pending_army_growth_unit(
     homes: Query<&HomeTile>,
     turn: Res<TurnState>,
     map: Res<MapMgr>,
+    provinces: Res<ProvinceEntities>,
     technology: Res<TechnologyState>,
     mut pending: ResMut<PendingWorkState>,
     mut rng: ResMut<SimulationRng>,
@@ -224,11 +250,18 @@ fn spawn_pending_army_growth_unit(
     let province = map[home].province.expect("the home has a province");
     let kind = technology.selected_capability_slots[slot.nation][ArmyUnitCategory::Generals];
     let nation = slot.nation.nation();
-    let mut unit = MilitaryUnitRecord::spawn(nation, kind, Some(province), MilitaryOrderCode::Idle);
+    let mut unit = commands.spawn((
+        ids.next_military(),
+        slot.next_seniority(),
+        StationedIn(provinces[province]),
+        regiment(nation, kind, Some(province), MilitaryOrderCode::Idle),
+    ));
     if kind.tactical_category() == ArmyUnitCategory::Generals {
-        unit.name = crate::mapped_flavor_text::generate_ethnic_name(&mut rng.zone_status, nation);
+        unit.insert(UnitName(crate::mapped_flavor_text::generate_ethnic_name(
+            &mut rng.zone_status,
+            nation,
+        )));
     }
-    slot.raise(unit, &mut ids, &mut commands);
     announce_later(
         slot.nation,
         ProducedUnit::MilitaryRecruit(kind),
@@ -240,18 +273,10 @@ fn spawn_pending_army_growth_unit(
 }
 
 impl CitySlot {
-    pub(crate) fn raise(
-        &mut self,
-        unit: MilitaryUnitRecord,
-        ids: &mut UnitIdAllocator,
-        commands: &mut Commands,
-    ) {
-        let id = ids.next_military();
-        let seniority = Seniority(self.next_seniority);
+    pub(crate) fn next_seniority(&mut self) -> Seniority {
+        let next = Seniority(self.next_seniority);
         self.next_seniority += 1;
-        commands.queue(move |world: &mut World| {
-            insert_unit(id, seniority, unit, world);
-        });
+        next
     }
 }
 
@@ -267,23 +292,14 @@ fn needs_overseas_developer(
     {
         return false;
     }
-    let nation_id = slot.nation.nation();
-    for minor in MinorNationId::all() {
-        let minor_id = minor.nation();
-        if diplomacy.standings[nation_id][minor_id] <= 0xa9 {
-            continue;
-        }
-        if nations.contains(minor_id)
-            && matches!(
-                *nations.read(minor_id, &statuses),
-                CountryStatus::ProtectorateOf(master) if master == nation_id
-            )
-        {
-            continue;
-        }
-        return true;
-    }
-    false
+    let nation = slot.nation.nation();
+    // An empty minor slot can still have sufficient standing.
+    MinorNationId::all().any(|minor| {
+        diplomacy.standings[nation][minor.nation()] > 0xa9
+            && !nations.nation(minor).is_some_and(|entity| {
+                statuses.get(entity) == Ok(&CountryStatus::ProtectorateOf(nation))
+            })
+    })
 }
 
 fn spawn_pending_overseas_developer(
@@ -296,10 +312,10 @@ fn spawn_pending_overseas_developer(
     commands.trigger(RecruitCivilian {
         nation: slot.nation.nation(),
         kind: CivilianUnitKind::Developer,
-        home: home
-            .0
-            .expect("overseas-developer pending requires a home tile"),
-        opening: false,
+        site: RecruitSite::Trained(
+            home.0
+                .expect("overseas-developer pending requires a home tile"),
+        ),
     });
 }
 
@@ -361,7 +377,7 @@ pub fn advance_owned_regions(
             continue;
         }
 
-        let mut development = provinces.write(province_id, &mut development);
+        let mut development = development.get_mut(provinces[province_id]).unwrap();
         let turn_delta = economic_turn.wrapping_sub(i32::from(development.last_turn_tick)) as u32;
         if turn_delta <= 4 {
             continue;
@@ -509,7 +525,6 @@ mod tests {
     use super::*;
     use crate::ai::interior;
     use crate::army::raise_unit;
-    use crate::military_phase::insert_land_unit;
     use crate::test_support::navy_record;
     use crate::test_support::{game_state, province_records, unit_records};
     use bevy_ecs::system::RunSystemOnce;
@@ -629,73 +644,55 @@ mod tests {
         assert!(records.values().all(|u| u.roster_id != 0));
     }
 
-    fn city_order_quantity(nation: MajorNationId, order: CityOrderId, world: &mut World) -> i16 {
-        world.access(
-            |nations: Res<NationEntities>, cities: Query<CityEconomyReadOnly>| {
-                nations.read(nation, &cities).quantity(order)
-            },
-        )
+    type MinisterCity<'a> = (
+        CityEconomy,
+        &'a mut InteriorCivilianState,
+        &'a mut NationCapacities,
+        &'a mut TransportNeeds,
+    );
+
+    fn city_order_quantity(nation: MajorNationId, order: CityOrderId, world: &World) -> i16 {
+        let entity = world.resource::<NationEntities>()[nation];
+        world
+            .entity(entity)
+            .get_components::<CityEconomyReadOnly>()
+            .unwrap()
+            .quantity(order)
     }
 
     fn issue_ai_item_orders(nation: MajorNationId, low_skill_shortfall: i16, world: &mut World) {
-        world.access(
-            |turn: Res<TurnState>,
-             technology: Res<TechnologyState>,
-             nations: Res<NationEntities>,
-             mut cities: Query<(
-                CityEconomy,
-                &mut InteriorCivilianState,
-                &mut NationCapacities,
-                &mut TransportNeeds,
-            )>| {
-                let (mut city, mut minister, mut capacities, mut needs) =
-                    cities.get_mut(nations.nation(nation).unwrap()).unwrap();
-                interior::issue_ai_item_orders(
-                    nation,
-                    &turn,
-                    &technology,
-                    low_skill_shortfall,
-                    &mut city,
-                    &mut minister,
-                    &mut capacities,
-                    &mut needs,
-                );
-            },
-        );
+        let entity = world.resource::<NationEntities>()[nation];
+        world
+            .run_system_once(
+                move |turn: Res<TurnState>,
+                      technology: Res<TechnologyState>,
+                      mut cities: Query<MinisterCity>| {
+                    let (mut city, mut minister, mut capacities, mut needs) =
+                        cities.get_mut(entity).unwrap();
+                    interior::issue_ai_item_orders(
+                        nation,
+                        &turn,
+                        &technology,
+                        low_skill_shortfall,
+                        &mut city,
+                        &mut minister,
+                        &mut capacities,
+                        &mut needs,
+                    );
+                },
+            )
+            .unwrap();
     }
 
-    fn process_ai_orders(nation: MajorNationId, world: &mut World) -> i32 {
-        world.access(
-            |turn: Res<TurnState>,
-             technology: Res<TechnologyState>,
-             nations: Res<NationEntities>,
-             mut cities: Query<(
-                CityEconomy,
-                &mut InteriorCivilianState,
-                &mut NationCapacities,
-                &mut TransportNeeds,
-                &mut PendingShip,
-            )>,
-             mut units: crate::technology::UpgradableUnits| {
-                let (mut city, mut minister, mut capacities, mut needs, mut ship) =
-                    cities.get_mut(nations.nation(nation).unwrap()).unwrap();
-                interior::process_ai_city_orders(
-                    nation,
-                    &turn,
-                    &technology,
-                    &mut city,
-                    &mut minister,
-                    &mut capacities,
-                    &mut needs,
-                    &mut ship,
-                    &mut units,
-                )
-            },
-        )
+    fn process_ai_orders(nation: MajorNationId, world: &mut World) {
+        let (mut slots, _) = world.run_system_once(city_slots).unwrap();
+        world.insert_resource(slots[nation].take().unwrap());
+        world.run_system_once(process_ai_city_orders).unwrap();
+        world.remove_resource::<CitySlot>();
     }
 
     fn develop(nation: MajorNationId, world: &mut World) {
-        let entity = world.resource::<NationEntities>().nation(nation).unwrap();
+        let entity = world.resource::<NationEntities>()[nation];
         world
             .run_system_once_with(advance_owned_regions, entity)
             .unwrap();
@@ -752,23 +749,25 @@ mod tests {
             let mut expected_rng = state.rng;
             expected_rng.next_crt_rand();
             let world = &mut state.start();
-            world.access(
-                |mut rng: ResMut<SimulationRng>,
-                 nations: Res<NationEntities>,
-                 mut cities: Query<(
-                    &mut ForeignTradeState,
-                    &TransportNeeds,
-                    &InteriorCivilianState,
-                    &Stockpile,
-                    &Workforce,
-                )>| {
-                    let (mut trade, needs, minister, stockpile, workforce) =
-                        cities.get_mut(nations.nation(nation).unwrap()).unwrap();
-                    interior::determine_ai_trade_bid(
-                        &mut rng, &mut trade, needs, minister, stockpile, workforce,
-                    );
-                },
-            );
+            let entity = world.resource::<NationEntities>()[nation];
+            world
+                .run_system_once(
+                    move |mut rng: ResMut<SimulationRng>,
+                          mut cities: Query<(
+                        &mut ForeignTradeState,
+                        &TransportNeeds,
+                        &InteriorCivilianState,
+                        &Stockpile,
+                        &Workforce,
+                    )>| {
+                        let (mut trade, needs, minister, stockpile, workforce) =
+                            cities.get_mut(entity).unwrap();
+                        interior::determine_ai_trade_bid(
+                            &mut rng, &mut trade, needs, minister, stockpile, workforce,
+                        );
+                    },
+                )
+                .unwrap();
 
             let priority = &world.nation::<ForeignTradeState>(nation).purchase_priority;
             assert_eq!(
@@ -793,31 +792,28 @@ mod tests {
         deficits[CityFacilitySlot::FurnitureFactory] = 2;
         state.rng.seed_crt(1_053_939_610);
         let world = &mut state.start();
-        world.access(
-            |turn: Res<TurnState>,
-             mut rng: ResMut<SimulationRng>,
-             technology: Res<TechnologyState>,
-             nations: Res<NationEntities>,
-             mut cities: Query<(
-                CityEconomy,
-                &mut InteriorCivilianState,
-                &mut NationCapacities,
-                &mut TransportNeeds,
-            )>| {
-                let (mut city, mut minister, mut capacities, mut needs) =
-                    cities.get_mut(nations.nation(nation).unwrap()).unwrap();
-                interior::choose_ai_expansion(
-                    nation,
-                    &turn,
-                    &mut rng,
-                    &technology,
-                    &mut city,
-                    &mut minister,
-                    &mut capacities,
-                    &mut needs,
-                );
-            },
-        );
+        let entity = world.resource::<NationEntities>()[nation];
+        world
+            .run_system_once(
+                move |turn: Res<TurnState>,
+                      mut rng: ResMut<SimulationRng>,
+                      technology: Res<TechnologyState>,
+                      mut cities: Query<MinisterCity>| {
+                    let (mut city, mut minister, mut capacities, mut needs) =
+                        cities.get_mut(entity).unwrap();
+                    interior::choose_ai_expansion(
+                        nation,
+                        &turn,
+                        &mut rng,
+                        &technology,
+                        &mut city,
+                        &mut minister,
+                        &mut capacities,
+                        &mut needs,
+                    );
+                },
+            )
+            .unwrap();
         let minister = &world.nation::<InteriorCivilianState>(nation);
         assert_eq!(
             minister.city_order_demand.expansions[ExpandableFacility::LumberMill],
@@ -834,6 +830,7 @@ mod tests {
         let mut state = game_state();
         let nation = MajorNationId::new(0);
         let major = state.nations.major_mut(nation);
+        major.auto = Some(AutoGreatPowerState::default());
         major.city.stockpile[ResourceKind::Arms] = 1;
         major.city.stockpile[ResourceKind::Horses] = 1;
         major.city.stockpile[ResourceKind::Lumber] = 4;
@@ -874,11 +871,15 @@ mod tests {
     fn ai_prefers_an_exact_upgrade_even_when_too_small_to_recruit() {
         let mut state = game_state();
         let nation = MajorNationId::new(0);
+        state.nations.major_mut(nation).auto = Some(AutoGreatPowerState::default());
         state.turn.economic_turn = 16;
-        let world = &mut state.start();
         for kind in [MilitaryUnitKind::Regulars, MilitaryUnitKind::Skirmishers] {
-            insert_land_unit(nation.nation(), kind, None, MilitaryOrderCode::Idle, world);
+            state.military_units.insert(
+                state.unit_ids.next_military(),
+                MilitaryUnitRecord::spawn(nation.nation(), kind, None, MilitaryOrderCode::Idle),
+            );
         }
+        let world = &mut state.start();
         let mut technology = world.resource_mut::<TechnologyState>();
         let enabled = &mut technology.military_unit_ability_active_by_nation[nation];
         enabled[MilitaryUnitKind::RifleInfantry] = true;
@@ -904,11 +905,47 @@ mod tests {
     }
 
     #[test]
+    fn consecutive_upgrades_keep_the_original_regiment_seniority() {
+        use MilitaryUnitKind::{Rangers, Sharpshooters, Skirmishers};
+        let mut game = game_state();
+        let nation = MajorNationId::new(1);
+        game.turn.economic_turn = 16;
+        let major = game.nations.major_mut(nation);
+        major.auto = Some(AutoGreatPowerState::default());
+        major.common.treasury.0 = 8_000;
+        major.city.stockpile[ResourceKind::Arms] = 6;
+        for unit_type in [Sharpshooters, Rangers] {
+            game.technology.military_unit_ability_active_by_nation[nation][unit_type] = true;
+            major
+                .economy
+                .interior_civilian
+                .pending_development_actions
+                .push(PendingDevelopmentAction::LandUnit { unit_type });
+        }
+        // The freshly upgraded first regiment outranks the existing sharpshooter.
+        for kind in [Skirmishers, Sharpshooters, Skirmishers] {
+            crate::test_support::push_unit(&mut game, nation.get(), 1, kind, None);
+        }
+
+        let mut world = game.start();
+        process_ai_orders(nation, &mut world);
+        assert!(
+            unit_records(&world)
+                .values()
+                .map(|unit| unit.unit_type)
+                .eq([Rangers, Sharpshooters, Skirmishers])
+        );
+        assert_eq!(world.nation::<Treasury>(nation).0, 0);
+        assert_eq!(world.nation::<Stockpile>(nation)[ResourceKind::Arms], 0);
+    }
+
+    #[test]
     fn ai_preserves_orders_during_debt_and_retries_only_the_recruitment_shortfall() {
         let mut state = game_state();
         let nation = MajorNationId::new(0);
         let category = MilitaryRecruitmentCategory::RegularInfantry;
         let major = state.nations.major_mut(nation);
+        major.auto = Some(AutoGreatPowerState::default());
         major.common.treasury.0 = -110_000;
         major.economy.pending_ship.0 = Some(ShipType::Trader);
         major
@@ -947,6 +984,7 @@ mod tests {
         let nation = MajorNationId::new(0);
         let slot = ShipOrderSlot::WarshipEarlyPrimary;
         let major = state.nations.major_mut(nation);
+        major.auto = Some(AutoGreatPowerState::default());
         major.city.stockpile[ResourceKind::Lumber] = 5;
         major.city.stockpile[ResourceKind::Fabric] = 2;
         major.city.stockpile[ResourceKind::Arms] = 2;
@@ -986,15 +1024,17 @@ mod tests {
             .previous_item_allocation_by_facility = Some(previous);
 
         let world = &mut state.start();
-        world.access(
-            |turn: Res<TurnState>,
-             mut rng: ResMut<SimulationRng>,
-             nations: Res<NationEntities>,
-             mut cities: Query<(CityEconomy, &mut InteriorCivilianState)>| {
-                let (city, mut minister) = cities.get_mut(nations.nation(nation).unwrap()).unwrap();
-                interior::compute_ai_item_demands(&turn, &mut rng, &city, &mut minister);
-            },
-        );
+        let entity = world.resource::<NationEntities>()[nation];
+        world
+            .run_system_once(
+                move |turn: Res<TurnState>,
+                      mut rng: ResMut<SimulationRng>,
+                      mut cities: Query<(CityEconomy, &mut InteriorCivilianState)>| {
+                    let (city, mut minister) = cities.get_mut(entity).unwrap();
+                    interior::compute_ai_item_demands(&turn, &mut rng, &city, &mut minister);
+                },
+            )
+            .unwrap();
         let metrics = &world
             .nation::<InteriorCivilianState>(nation)
             .resource_order_metrics;
@@ -1045,36 +1085,14 @@ mod tests {
         let nation = MajorNationId::new(0);
         state.nations.major_mut(nation).city.stockpile[ResourceKind::Fuel] = 2;
         let world = &mut state.start();
-        assert_eq!(
-            world.access(
-                |nations: Res<NationEntities>, mut cities: Query<CityEconomy>| {
-                    cities
-                        .get_mut(nations.nation(nation).unwrap())
-                        .unwrap()
-                        .set_quantity(CityOrderId::PowerPlant, 12)
-                }
-            ),
-            Ok(())
-        );
-        world.nation_mut::<Workforce>(nation).strength = 8;
-        world.access(
-            |nations: Res<NationEntities>,
-             mut cities: Query<(
-                CityEconomy,
-                &mut InteriorCivilianState,
-                &mut NationCapacities,
-                &mut TransportNeeds,
-            )>| {
-                let (mut city, mut minister, mut capacities, mut needs) =
-                    cities.get_mut(nations.nation(nation).unwrap()).unwrap();
-                interior::fill_ai_transport_capacity(
-                    &mut city,
-                    &mut minister,
-                    &mut capacities,
-                    &mut needs,
-                );
-            },
-        );
+        let entity = world.resource::<NationEntities>()[nation];
+        let (mut city, mut minister, mut capacities, mut needs) = world
+            .entity_mut(entity)
+            .into_components_mut::<MinisterCity>()
+            .unwrap();
+        city.set_quantity(CityOrderId::PowerPlant, 12).unwrap();
+        city.workforce.strength = 8;
+        interior::fill_ai_transport_capacity(&mut city, &mut minister, &mut capacities, &mut needs);
         assert_eq!(
             city_order_quantity(nation, CityOrderId::PowerPlant, world),
             6
@@ -1103,27 +1121,12 @@ mod tests {
             major.economy.needs.need_current_by_type[kind] = 5;
         }
 
+        major.auto = Some(AutoGreatPowerState::default());
         let world = &mut state.start();
-        world.access(
-            |nations: Res<NationEntities>,
-             mut cities: Query<(
-                CityEconomy,
-                &mut InteriorCivilianState,
-                &mut NationCapacities,
-                &mut TransportNeeds,
-                &CityPhase,
-            )>| {
-                let (mut city, mut minister, mut capacities, mut needs, phase) =
-                    cities.get_mut(nations.nation(nation).unwrap()).unwrap();
-                interior::rebalance_transport(
-                    &mut city,
-                    &mut minister,
-                    &mut capacities,
-                    &mut needs,
-                    phase,
-                );
-            },
-        );
+        let entity = world.resource::<NationEntities>()[nation];
+        world
+            .run_system_once_with(rebalance_ai_transport, entity)
+            .unwrap();
 
         let cached = world
             .nation::<Workforce>(nation)

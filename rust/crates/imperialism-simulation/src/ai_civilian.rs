@@ -1,16 +1,15 @@
 //! AI civilian assignment (`TCityInteriorMinister::ProcessUnitOrders`).
 
 use crate::civilian_phase::{
-    apply_town_transport_links, can_build_port_at_tile,
-    has_reachable_sea_outside_beginning_turn_mask,
+    SupplyRoutes, can_build_port_at_tile, has_reachable_sea_outside_beginning_turn_mask,
+    trace_supply_routes,
 };
 use crate::civilian_work::{
     CivilianRosters, civilian_gate_qualifies, civilian_resource_always_qualifies,
-    developer_tile_purchase_cost, development_specialist, fort_cost, order_of,
+    developer_tile_purchase_cost, development_specialist, fort_cost,
 };
-use crate::civilians::{move_civilian_to, tile_of};
 use crate::map_geometry::civilian_sea_scan_neighbor;
-use crate::military::cross_nation_support_score;
+use crate::military::{DefendedProvinces, cross_nation_support_score, garrisons};
 use crate::*;
 use bevy_ecs::prelude::*;
 use bevy_ecs::schedule::ScheduleConfigs;
@@ -25,7 +24,9 @@ const WORK_ORDER_COST_BY_CLASS: [i32; 3] = [100, 1_000, 5_000];
 pub(crate) fn plan_civilian_orders(nation: MajorNationId) -> ScheduleConfigs<ScheduleSystem> {
     let slot = move || nation;
     (
-        slot.pipe(railhead_routes)
+        (move |nations: Res<NationEntities>| nations[nation])
+            .pipe(trace_supply_routes)
+            .pipe(railhead_routes)
             .pipe(plan_railheads)
             .pipe(dispatch_fort_builder),
         slot.pipe(assign_development),
@@ -35,6 +36,7 @@ pub(crate) fn plan_civilian_orders(nation: MajorNationId) -> ScheduleConfigs<Sch
 }
 
 struct RailheadRoutes {
+    entity: Entity,
     nation: MajorNationId,
     owned_tiles: Vec<TileId>,
     primary: [i8; STRATEGIC_TILE_COUNT],
@@ -47,38 +49,25 @@ fn tile_owned_by(tile: TileId, nation: MajorNationId, map: &MapMgr) -> bool {
 }
 
 fn railhead_routes(
-    In(nation): In<MajorNationId>,
+    In(routes): In<SupplyRoutes>,
     turn: Res<TurnState>,
     map: Res<MapMgr>,
     technology: Res<TechnologyState>,
     diplomacy: Res<DiplomacyState>,
-    nations: Res<NationEntities>,
-    homes: Query<&HomeTile>,
     towns: Query<&Towns>,
-    town_tiles: Query<&TownTile>,
-    mut town_states: Query<&mut TownState>,
+    markers: Query<(&TownTile, &TownState)>,
     patrols: SeaPatrols,
 ) -> RailheadRoutes {
+    let nation = routes.nation;
     let owned_tiles: Vec<_> = TileId::all()
         .filter(|&tile| tile_owned_by(tile, nation, &map))
         .collect();
-    let transport = apply_town_transport_links(
-        nation,
-        &turn,
-        &map,
-        &diplomacy,
-        &nations,
-        &towns,
-        &town_tiles,
-        &mut town_states,
-        &homes,
-        &patrols,
-    );
     let primary = expand_distance_map(
         &owned_tiles,
         technology.primary_civilian_distance_terrain(nation),
         |tile| {
-            transport
+            routes
+                .tiles
                 .as_ref()
                 .is_some_and(|routes| routes[tile_index(tile)] != 0)
         },
@@ -97,20 +86,18 @@ fn railhead_routes(
         },
         &map,
     );
-    let lost_town = nations
-        .get(nation, &towns)
+    let lost_town = towns
+        .get(routes.entity)
         .into_iter()
         .flat_map(|towns| towns.iter())
         .find_map(|town| {
-            let tile = town_tiles.get(town).expect("a town stands on a tile").0;
-            let linked = town_states
-                .get(town)
-                .expect("a town has its state")
-                .transport_linked;
+            let (&TownTile(tile), state) = markers.get(town).expect("a town has a tile and state");
+            let linked = state.transport_linked;
             let index = tile_index(tile);
             (!linked && (primary[index] < 12 || (3..8).contains(&secondary[index]))).then_some(tile)
         });
     RailheadRoutes {
+        entity: routes.entity,
         nation,
         owned_tiles,
         primary,
@@ -126,7 +113,6 @@ fn plan_railheads(
     technology: Res<TechnologyState>,
     provinces: Res<ProvinceEntities>,
     development: Query<&Development>,
-    nations: Res<NationEntities>,
     mut powers: Query<(
         &mut InteriorCivilianState,
         &TransportNeeds,
@@ -135,12 +121,11 @@ fn plan_railheads(
         &mut Workforce,
     )>,
     rosters: Res<CivilianRosters>,
-    mut civilians: CivilianPlaces,
-    mut work: CivilianWork,
+    mut civilians: CivilianCycle,
 ) -> Option<(MajorNationId, Entity)> {
     let nation = routes.nation;
     let (mut minister, needs, orders, phase, mut workforce) =
-        powers.get_mut(nations.nation(nation).unwrap()).unwrap();
+        powers.get_mut(routes.entity).unwrap();
     seek_resources(
         nation,
         &routes.owned_tiles,
@@ -152,6 +137,11 @@ fn plan_railheads(
     if minister.railhead_target.is_none() {
         minister.railhead_target = routes.lost_town;
     }
+    let project = |tile| {
+        projected_town_yield(nation, tile, &map, |id| {
+            development.get(provinces[id]).expect("city production")
+        })
+    };
     while let Some(resource) = minister.next_railhead_resource() {
         let mut best = -1;
         for &tile in &routes.owned_tiles {
@@ -164,8 +154,7 @@ fn plan_railheads(
             {
                 continue;
             }
-            let (yields, adjacent) =
-                projected_town_yield(nation, tile, &map, &provinces, &development);
+            let (yields, adjacent) = project(tile);
             if yields[resource] == 0 {
                 continue;
             }
@@ -192,7 +181,11 @@ fn plan_railheads(
             return None;
         }
         has_engineer = true;
-        idle(unit, &work).then_some(unit)
+        civilians
+            .units
+            .get(unit)
+            .is_ok_and(|worker| *worker.work == CivilianWorkOrder::Idle)
+            .then_some(unit)
     });
     let Some(target) = minister.railhead_target else {
         return engineer.map(|unit| (nation, unit));
@@ -201,18 +194,21 @@ fn plan_railheads(
         minister.railhead_target = None;
     } else if !has_engineer {
         minister.pending_recruitment = Some(CivilianUnitKind::Engineer);
-    } else if let Some(engineer) = engineer {
-        continue_railhead_project(
+    } else if let Some(engineer) = engineer
+        && let Some((destination, order)) = next_railhead_order(
             &routes,
-            engineer,
             target,
             &map,
-            &provinces,
-            &development,
             &mut minister,
-            &mut civilians,
-            &mut work,
-        );
+            |source| {
+                civilians.units.iter().any(|worker| {
+                    worker.owner.0 == nation.nation() && worker.location.tile() == Some(source)
+                })
+            },
+            || project(target).0,
+        )
+    {
+        civilians.assign(engineer, destination, order);
     }
     None
 }
@@ -341,12 +337,11 @@ fn evaluate_resources(
     score
 }
 
-fn projected_town_yield(
+fn projected_town_yield<'a>(
     nation: MajorNationId,
     tile: TileId,
     map: &MapMgr,
-    provinces: &ProvinceEntities,
-    development: &Query<&Development>,
+    city: impl Fn(ProvinceId) -> &'a Development,
 ) -> (ResourceTable<i16>, bool) {
     let town_region = map[tile].region;
     let mut yields = ResourceTable::<i16>::default();
@@ -374,127 +369,130 @@ fn projected_town_yield(
             && map.provinces[province].city_tile == Some(harvest_tile)
         {
             has_adjacent_city = true;
+            let production = &city(province).by_resource;
             for resource in ResourceKind::CITY_PRODUCTION {
-                yields[resource] = yields[resource]
-                    .wrapping_add(provinces.read(province, development).by_resource[resource]);
+                yields[resource] = yields[resource].wrapping_add(production[resource]);
             }
         }
     }
     (yields, has_adjacent_city)
 }
 
-fn continue_railhead_project(
+/// Work outward from the existing line. Only a town on the final target
+/// satisfies its resource priorities and releases the minister's target.
+fn next_railhead_order(
     routes: &RailheadRoutes,
-    engineer: Entity,
     target: TileId,
     map: &MapMgr,
-    provinces: &ProvinceEntities,
-    development: &Query<&Development>,
-    interior: &mut InteriorCivilianState,
-    civilians: &mut CivilianPlaces,
-    work: &mut CivilianWork,
-) {
-    let nation = routes.nation;
-    let (primary, secondary) = (&routes.primary, &routes.secondary);
-    let primary_distance = primary[tile_index(target)];
-    if (primary_distance == 0 || primary_distance > 9) && !can_build_port_at_tile(target, map) {
-        if secondary[tile_index(target)] < 3 {
-            interior.railhead_target = None;
-            return;
+    minister: &mut InteriorCivilianState,
+    occupied: impl FnOnce(TileId) -> bool,
+    target_yields: impl FnOnce() -> ResourceTable<i16>,
+) -> Option<(TileId, CivilianWorkOrder)> {
+    let distance = routes.primary[tile_index(target)];
+    let coastal = distance != 1 && can_build_port_at_tile(target, map);
+    if (distance == 0 || distance > 9) && !coastal {
+        if routes.secondary[tile_index(target)] < 3 {
+            minister.railhead_target = None;
+            return None;
         }
-        let (source, _) = trace_descending(target, secondary);
-        if front_civilian_of(nation.nation(), source, &civilians.as_readonly()).is_none() {
-            move_civilian_to(engineer, source, civilians);
-            *order_of(engineer, work) = CivilianWorkOrder::BuildPort { source, turns: 3 };
-        }
-        return;
+        let (source, _) = trace_descending(target, &routes.secondary);
+        return (!occupied(source))
+            .then_some((source, CivilianWorkOrder::BuildPort { source, turns: 3 }));
     }
 
-    if primary_distance != 1
-        && (!can_build_port_at_tile(target, map)
-            || (primary_distance != 0 && primary_distance <= 6))
-    {
-        let (source, previous) = trace_descending(target, primary);
+    if distance != 1 && (!coastal || (distance != 0 && distance <= 6)) {
+        let (source, previous) = trace_descending(target, &routes.primary);
         let flags = map[source].flags;
         if flags.contains(TileFlags::PORT) && !flags.contains(TileFlags::DEPOT) {
-            move_civilian_to(engineer, source, civilians);
-            *order_of(engineer, work) = CivilianWorkOrder::BuildDepot { source, turns: 3 };
-        } else {
-            move_civilian_to(engineer, previous, civilians);
-            if let Some(segment) = RailSegment::between(MapTopology::Wrapping, source, previous) {
-                *order_of(engineer, work) = CivilianWorkOrder::LayRail { segment, turns: 1 };
-            }
+            return Some((source, CivilianWorkOrder::BuildDepot { source, turns: 3 }));
         }
-        return;
+        // Even a broken segment moves the idle engineer to its destination.
+        let order = RailSegment::between(MapTopology::Wrapping, source, previous)
+            .map_or(CivilianWorkOrder::Idle, |segment| {
+                CivilianWorkOrder::LayRail { segment, turns: 1 }
+            });
+        return Some((previous, order));
     }
 
-    move_civilian_to(engineer, target, civilians);
-    if primary_distance == 1 {
-        *order_of(engineer, work) = CivilianWorkOrder::BuildDepot {
-            source: target,
-            turns: 3,
-        };
-    } else {
-        *order_of(engineer, work) = CivilianWorkOrder::BuildPort {
-            source: target,
-            turns: 3,
-        };
-    }
-    let (yields, _) = projected_town_yield(nation, target, map, provinces, development);
+    let yields = target_yields();
     for resource in all_resources() {
         if is_map_resource(resource) && yields[resource] != 0 {
-            interior.railhead_priority_by_resource[resource] = 0;
+            minister.railhead_priority_by_resource[resource] = 0;
         }
     }
-    interior.railhead_target = None;
+    minister.railhead_target = None;
+    let order = if distance == 1 {
+        CivilianWorkOrder::BuildDepot {
+            source: target,
+            turns: 3,
+        }
+    } else {
+        CivilianWorkOrder::BuildPort {
+            source: target,
+            turns: 3,
+        }
+    };
+    Some((target, order))
 }
 
 fn dispatch_fort_builder(
     In(builder): In<Option<(MajorNationId, Entity)>>,
     map: Res<MapMgr>,
     provinces: Res<ProvinceEntities>,
-    owners: ProvinceOwners,
-    forts: Query<&Fortification>,
+    defenses: DefendedProvinces,
     scores: Query<&CityScore>,
     technology: Res<TechnologyState>,
     diplomacy: Res<DiplomacyState>,
     nations: Res<NationEntities>,
     powers: Query<(&Holdings, &Treasury, &HomeTile, &DiplomacyEligible)>,
     units: FightingUnits,
-    mut civilians: CivilianPlaces,
-    mut work: CivilianWork,
+    mut civilians: CivilianCycle,
     landings: Landings,
 ) {
     let Some((nation, engineer)) = builder else {
         return;
     };
-    let (holdings, treasury, home, eligible) = nations.read(nation, &powers);
+    let (holdings, treasury, home, eligible) = powers.get(nations[nation]).unwrap();
     if eligible.0 {
         return;
     }
+    let garrisons = garrisons(defenses.iter(), units.iter().sort::<&Seniority>());
+    let capital = home.0.and_then(|tile| map[tile].province);
     let at_war = nation_has_war(nation.nation(), &diplomacy);
     let cap = technology.fort_level_cap(nation);
     let mut best_region = None;
     let mut best_score = -1.0_f32;
     for &province in &holdings.0 {
         let record = &map.provinces[province];
-        if provinces.read(province, &forts).0 >= cap {
+        if garrisons[province].fort >= cap {
             continue;
         }
+        let mut friendly = 0;
+        let mut exposed = Some(province) == capital;
+        for &adjacent in &record.adjacency {
+            let neighbor = garrisons[adjacent].owner;
+            if neighbor == Some(nation.nation()) {
+                friendly += 1;
+            }
+            if neighbor != garrisons[province].owner
+                && neighbor.and_then(MajorNationId::from_nation).is_some()
+            {
+                exposed = true;
+            }
+        }
         let mut development_pressure = 1.0;
-        if at_war && province_is_compatible(province, &map, &provinces, &owners, home.0) {
+        if at_war && exposed {
             development_pressure += cross_nation_support_score(
-                province, &map, &provinces, &owners, &forts, &diplomacy, &units, &landings,
+                province,
+                &map,
+                &garrisons,
+                &diplomacy,
+                landings.capacities(province),
             ) * 0.8;
         }
-        let mut city_score = provinces.read(province, &scores).0 as f32;
+        let mut city_score = scores.get(provinces[province]).unwrap().0 as f32;
         if !record.adjacency.is_empty() {
-            let same_owner = record
-                .adjacency
-                .iter()
-                .filter(|&&adjacent| provinces.read(adjacent, &owners).0 == Some(nation.nation()))
-                .count();
-            city_score *= (same_owner as f32) / (record.adjacency.len() as f32) - -1.0;
+            city_score *= 1.0 + friendly as f32 / record.adjacency.len() as f32;
         }
         let score = city_score / 5000.0 * development_pressure;
         if score > best_score || best_region.is_none() {
@@ -506,37 +504,19 @@ fn dispatch_fort_builder(
     let Some(tile) = map.provinces[province].city_tile else {
         return;
     };
-    if front_civilian(tile, &civilians.as_readonly()).is_some_and(|id| id != engineer)
-        || fort_cost(provinces.read(province, &forts).0) > treasury.0
+    if civilians.front(tile).is_some_and(|id| id != engineer)
+        || fort_cost(garrisons[province].fort) > treasury.0
     {
         return;
     }
-    move_civilian_to(engineer, tile, &mut civilians);
-    *order_of(engineer, &mut work) = CivilianWorkOrder::BuildFort {
-        source: tile,
-        turns: 4,
-    };
-}
-
-fn province_is_compatible(
-    province: ProvinceId,
-    map: &MapMgr,
-    provinces: &ProvinceEntities,
-    owners: &ProvinceOwners,
-    home: Option<TileId>,
-) -> bool {
-    if let Some(home) = home
-        && map[home].province == Some(province)
-    {
-        return true;
-    }
-    let owner = provinces.read(province, owners).0;
-    map.provinces[province].adjacency.iter().any(|&adjacent| {
-        let neighbor_owner = provinces.read(adjacent, owners).0;
-        neighbor_owner.is_some_and(|candidate| {
-            MajorNationId::from_nation(candidate).is_some() && neighbor_owner != owner
-        })
-    })
+    civilians.assign(
+        engineer,
+        tile,
+        CivilianWorkOrder::BuildFort {
+            source: tile,
+            turns: 4,
+        },
+    );
 }
 
 fn assign_development(
@@ -547,13 +527,11 @@ fn assign_development(
     mut powers: Query<(&mut Treasury, &mut InteriorCivilianState, Option<&Towns>)>,
     town_tiles: Query<&TownTile>,
     rosters: Res<CivilianRosters>,
-    mut civilians: CivilianPlaces,
-    mut work: CivilianWork,
+    mut civilians: CivilianCycle,
     mut candidates: Local<Vec<TileId>>,
     mut developing: Local<HashSet<(TileId, CivilianUnitKind)>>,
 ) {
-    let (mut treasury, mut interior, towns) =
-        powers.get_mut(nations.nation(nation).unwrap()).unwrap();
+    let (mut treasury, mut interior, towns) = powers.get_mut(nations[nation]).unwrap();
     request_missing_civilian_order_types(
         nation,
         &technology,
@@ -564,11 +542,11 @@ fn assign_development(
     // Every owner's active work blocks the same specialty on that tile.
     // Index it once for this minister, then reserve new sites as we assign them.
     developing.clear();
-    for (unit, _, _, location, _) in &civilians {
-        if let Some(tile) = location.tile()
-            && let Ok((&kind, CivilianWorkOrder::DevelopResource { .. })) = work.get(unit)
+    for worker in &civilians.units {
+        if let Some(tile) = worker.location.tile()
+            && matches!(worker.work, CivilianWorkOrder::DevelopResource { .. })
         {
-            developing.insert((tile, kind));
+            developing.insert((tile, *worker.kind));
         }
     }
 
@@ -601,7 +579,10 @@ fn assign_development(
     }
 
     for (unit, kind) in rosters.units(nation) {
-        if kind == CivilianUnitKind::Engineer || !idle(unit, &work) {
+        let Ok(worker) = civilians.units.get(unit) else {
+            continue;
+        };
+        if kind == CivilianUnitKind::Engineer || *worker.work != CivilianWorkOrder::Idle {
             continue;
         }
         let extractive = matches!(kind, CivilianUnitKind::Miner | CivilianUnitKind::Driller);
@@ -630,11 +611,14 @@ fn assign_development(
                     i16::from(map[tile].development.surface.get())
                 };
                 if available > current {
-                    move_civilian_to(unit, tile, &mut civilians);
-                    *order_of(unit, &mut work) = CivilianWorkOrder::DevelopResource {
-                        source: tile,
-                        turns: 3,
-                    };
+                    civilians.assign(
+                        unit,
+                        tile,
+                        CivilianWorkOrder::DevelopResource {
+                            source: tile,
+                            turns: 3,
+                        },
+                    );
                     let cost = if current == 0 {
                         0
                     } else {
@@ -697,18 +681,21 @@ fn auto_assign_prospecting(
     minors: Query<(&NationId, &CountryStatus), With<Consortium>>,
     mut powers: Query<(&mut Treasury, &Credit, &InteriorCivilianState)>,
     rosters: Res<CivilianRosters>,
-    mut civilians: CivilianPlaces,
-    mut work: CivilianWork,
+    mut civilians: CivilianCycle,
     mut blocked: Local<HashSet<TileId>>,
 ) {
     if turn.economic_turn < 4 {
         return;
     }
-    let (mut treasury, credit, interior) = powers.get_mut(nations.nation(nation).unwrap()).unwrap();
+    let (mut treasury, credit, interior) = powers.get_mut(nations[nation]).unwrap();
     let mut prospectors = 0;
     let mut developers = 0;
     for (unit, kind) in rosters.units(nation) {
-        if idle(unit, &work) {
+        if civilians
+            .units
+            .get(unit)
+            .is_ok_and(|worker| *worker.work == CivilianWorkOrder::Idle)
+        {
             match kind {
                 CivilianUnitKind::Prospector => prospectors += 1,
                 CivilianUnitKind::Developer => developers += 1,
@@ -724,11 +711,11 @@ fn auto_assign_prospecting(
 
     blocked.clear();
     if prospectors != 0 {
-        for (unit, _, _, location, _) in &civilians {
-            if let Some(tile) = location.tile()
+        for worker in &civilians.units {
+            if let Some(tile) = worker.location.tile()
                 && matches!(
-                    work.get(unit),
-                    Ok((_, CivilianWorkOrder::PurchaseLand { turns: 8, .. }))
+                    worker.work,
+                    CivilianWorkOrder::PurchaseLand { turns: 8, .. }
                 )
             {
                 blocked.insert(tile);
@@ -801,7 +788,10 @@ fn auto_assign_prospecting(
     let mut surveys = surveys.into_iter();
     let mut purchases = purchases.into_iter();
     for (unit, kind) in rosters.units(nation) {
-        if !idle(unit, &work) {
+        let Ok(worker) = civilians.units.get(unit) else {
+            continue;
+        };
+        if *worker.work != CivilianWorkOrder::Idle {
             continue;
         }
         let candidate = match kind {
@@ -815,15 +805,17 @@ fn auto_assign_prospecting(
         if score == 0.0 {
             continue;
         }
-        let source =
-            tile_of(unit, &civilians.as_readonly()).expect("assigned civilian is on the map");
-        *order_of(unit, &mut work) = if kind == CivilianUnitKind::Prospector {
+        let source = worker
+            .location
+            .tile()
+            .expect("assigned civilian is on the map");
+        let order = if kind == CivilianUnitKind::Prospector {
             CivilianWorkOrder::Prospect { source, turns: 1 }
         } else {
             treasury.0 -= developer_tile_purchase_cost(tile, &map, &market);
             CivilianWorkOrder::PurchaseLand { source, turns: 1 }
         };
-        move_civilian_to(unit, tile, &mut civilians);
+        civilians.assign(unit, tile, order);
     }
 }
 
@@ -855,10 +847,6 @@ fn neighbor_has_depot(tile: TileId, map: &MapMgr) -> bool {
         .into_iter()
         .flatten()
         .any(|neighbor| map[neighbor].flags.contains(TileFlags::DEPOT))
-}
-
-fn idle(unit: Entity, work: &CivilianWork) -> bool {
-    matches!(work.get(unit), Ok((_, CivilianWorkOrder::Idle)))
 }
 
 fn nation_has_war(nation: NationId, diplomacy: &DiplomacyState) -> bool {
@@ -955,7 +943,6 @@ fn prospectable_terrain(terrain: TerrainKind, oil: bool) -> bool {
 mod tests {
     use super::*;
 
-    use crate::recruitment::insert_idle_civilian;
     use bevy_ecs::system::RunSystemOnce;
 
     use crate::test_support::{civilian_records, game_state};
@@ -1128,15 +1115,17 @@ mod tests {
             state.technology.university_by_nation[nation].requirement_levels[resource] =
                 UniversityRequirementLevel::Two;
         }
-        let world = &mut state.start();
         for source in [TileId::new(2), TileId::new(3)] {
-            insert_idle_civilian(
-                nation.nation(),
-                CivilianUnitKind::Miner,
-                CivilianLocation::OnMap(source),
-                world,
+            state.civilian_units.insert(
+                state.unit_ids.next_civilian(),
+                CivilianUnitRecord::idle(
+                    nation.nation(),
+                    CivilianUnitKind::Miner,
+                    CivilianLocation::OnMap(source),
+                ),
             );
         }
+        let world = &mut state.start();
         let treasury = world.nation::<Treasury>(nation).0;
         world.run_schedule(crate::RetailStep::Civilians);
         let units = civilian_records(world);
@@ -1186,10 +1175,11 @@ mod tests {
                         &CityPhase,
                         &mut Workforce,
                     )>| {
-                        let (yields, adjacent) =
-                            projected_town_yield(nation, tile, &map, &provinces, &development);
+                        let (yields, adjacent) = projected_town_yield(nation, tile, &map, |id| {
+                            development.get(provinces[id]).unwrap()
+                        });
                         let (minister, needs, orders, phase, mut workforce) =
-                            powers.get_mut(nations.nation(nation).unwrap()).unwrap();
+                            powers.get_mut(nations[nation]).unwrap();
                         evaluate_resources(
                             &yields,
                             adjacent,

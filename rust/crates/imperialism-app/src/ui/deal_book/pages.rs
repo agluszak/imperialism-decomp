@@ -37,8 +37,7 @@ pub(super) fn spawn_history_rows(
     assets: &mut RetailUiAssets,
     host: Entity,
     rows: &[DealBookHistoryRow],
-    nations: &NationEntities,
-    names: &Query<&CountryName>,
+    names: &NationTable<&str>,
 ) {
     let mut y = 0.0;
     for row in rows {
@@ -66,7 +65,7 @@ pub(super) fn spawn_history_rows(
                     y,
                     PAGE_WIDTH - TEXT_INSET,
                     false,
-                    format_deal_line(assets, *deal, nations, names),
+                    format_deal_line(assets, *deal, names),
                 );
                 y += LINE_HEIGHT;
             }
@@ -91,7 +90,7 @@ pub(super) fn spawn_history_rows(
                 y += LINE_HEIGHT;
             }
             DealBookHistoryRow::AidLine(line) => {
-                let name = nation_name(line.nation, nations, names);
+                let name = names[line.nation];
                 spawn_text_at(
                     commands,
                     assets,
@@ -118,8 +117,7 @@ pub(super) fn spawn_category_rows(
     host: Entity,
     sold: bool,
     rows: &[DealBookCategoryRow],
-    nations: &NationEntities,
-    names: &Query<&CountryName>,
+    names: &NationTable<&str>,
 ) {
     let mut y = 0.0;
     for row in rows {
@@ -149,10 +147,10 @@ pub(super) fn spawn_category_rows(
                 );
             }
             DealBookCategoryRow::Offer(offer) => {
-                spawn_offer_row(commands, assets, host, y, offer, nations, names);
+                spawn_offer_row(commands, assets, host, y, offer, names);
             }
             DealBookCategoryRow::Bid(bid) => {
-                spawn_bid_row(commands, assets, host, y, *bid, nations, names);
+                spawn_bid_row(commands, assets, host, y, *bid, names);
             }
         }
         y += LINE_HEIGHT;
@@ -194,16 +192,15 @@ fn spawn_offer_row(
     host: Entity,
     y: f32,
     offer: &DealBookOfferRow,
-    nations: &NationEntities,
-    names: &Query<&CountryName>,
+    names: &NationTable<&str>,
 ) {
-    let name = nation_name(offer.nation, nations, names);
+    let name = names[offer.nation];
     let text = if offer.amount == 1 {
-        assets.fill_brackets(&assets.get_string(0x2740, 7), &[&name])
+        assets.fill_brackets(&assets.get_string(0x2740, 7), &[name])
     } else {
         assets.fill_brackets(
             &assets.get_string(0x2740, 8),
-            &[&name, &offer.amount.to_string()],
+            &[name, &offer.amount.to_string()],
         )
     };
     spawn_text_at(commands, assets, host, 0.0, y, PAGE_WIDTH, false, text);
@@ -226,8 +223,7 @@ fn spawn_bid_row(
     host: Entity,
     y: f32,
     bid: DealBookBidRow,
-    nations: &NationEntities,
-    names: &Query<&CountryName>,
+    names: &NationTable<&str>,
 ) {
     spawn_icon(
         commands,
@@ -245,7 +241,7 @@ fn spawn_bid_row(
         y,
         PAGE_WIDTH - TEXT_INSET,
         false,
-        nation_name(bid.nation, nations, names),
+        names[bid.nation].to_owned(),
     );
 }
 
@@ -430,10 +426,9 @@ fn spawn_text_at(
 fn format_deal_line(
     assets: &RetailTextAssets,
     deal: DealBookDealLine,
-    nations: &NationEntities,
-    names: &Query<&CountryName>,
+    names: &NationTable<&str>,
 ) -> String {
-    let counterparty = nation_name(deal.counterparty, nations, names);
+    let counterparty = names[deal.counterparty];
     let commodity = assets.string(deal.commodity.resource().name_string());
     if deal.amount != 0 {
         let amount = deal.amount.to_string();
@@ -451,7 +446,7 @@ fn format_deal_line(
                 &[
                     &amount,
                     &commodity,
-                    &counterparty,
+                    counterparty,
                     &format_currency(deal.unit_price),
                 ],
             )
@@ -464,10 +459,10 @@ fn format_deal_line(
                     0x15
                 },
             );
-            assets.fill_brackets(&template, &[&amount, &commodity, &counterparty])
+            assets.fill_brackets(&template, &[&amount, &commodity, counterparty])
         }
     } else if deal.uses_navy_status_text() {
-        let mut text = assets.fill_brackets(&assets.get_string(0x2740, 0x1f), &[&counterparty]);
+        let mut text = assets.fill_brackets(&assets.get_string(0x2740, 0x1f), &[counterparty]);
         let status = match deal.unit_price {
             -123_456 => 0x21,
             -123_457 => 0x20,
@@ -479,17 +474,9 @@ fn format_deal_line(
     } else {
         assets.fill_brackets(
             &assets.get_string(0x2740, 0x16),
-            &[&counterparty, &commodity],
+            &[counterparty, &commodity],
         )
     }
-}
-
-fn nation_name(nation: NationId, nations: &NationEntities, names: &Query<&CountryName>) -> String {
-    nations
-        .get(nation, names)
-        .map(|name| name.0.as_str())
-        .unwrap_or("")
-        .to_owned()
 }
 
 fn flag_rect(nation: NationId) -> Rect {

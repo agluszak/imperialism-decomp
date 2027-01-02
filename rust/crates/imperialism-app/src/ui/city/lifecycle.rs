@@ -56,8 +56,9 @@ fn open_building(
     if dialogs.iter().any(|dialog| dialog.slot == slot) {
         return;
     }
-    match nations
-        .read(nation, &cities)
+    match cities
+        .get(nations[nation])
+        .unwrap()
         .click(nation, slot, &technology)
     {
         Some(CityBuildingClick::Construction) => {

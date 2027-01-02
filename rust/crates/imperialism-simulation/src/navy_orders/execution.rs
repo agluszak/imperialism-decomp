@@ -228,7 +228,7 @@ fn remove_stragglers(
             || match (order, target) {
                 (None | Sail | Transit | Escort | Repair, _) => true,
                 (Marines, TaskForceTarget::Province(province)) => {
-                    let enemy = provinces.read(province, &owners).0;
+                    let enemy = owners.get(provinces[province]).unwrap().0;
                     !nation_pair_war_stamp_out_of_date(owner.0, enemy, &turn, &diplomacy, &nations)
                 }
                 _ => false,

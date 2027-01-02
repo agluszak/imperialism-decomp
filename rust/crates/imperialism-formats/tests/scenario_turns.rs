@@ -9,8 +9,8 @@ use imperialism_model::{
 };
 use imperialism_simulation::StartGame;
 use imperialism_simulation::{
-    ArmyToolbar, CouncilDecision, NationAccess, SelectArmy, TurnAnswer, TurnOptions, advance_turn,
-    answer, apply_navy_action, army_action_at, begin_campaign, change_province_owner,
+    ArmyToolbar, ChangeProvinceOwner, CouncilDecision, NationAccess, SelectArmy, TurnAnswer,
+    TurnOptions, advance_turn, answer, apply_navy_action, army_action_at, begin_campaign,
     council_stage, create_random_game, create_scenario_game,
     generate_random_setup_preview_with_clock_seed, pending_land_battle, synchronize_army_battle,
 };
@@ -314,7 +314,11 @@ fn campaign_continues_for_forty_years_after_a_major_power_is_eliminated() -> any
     let provinces = world.nation::<Holdings>(eliminated).0.to_vec();
     assert!(!provinces.is_empty());
     for province in provinces {
-        change_province_owner(province, player.nation(), world);
+        world.trigger(ChangeProvinceOwner {
+            province,
+            new_owner: player.nation(),
+        });
+        world.flush();
     }
     world.resource_mut::<TurnState>().phase = PhaseCode::ELIMINATION;
     let stop = advance_turn(OPTIONS, world);

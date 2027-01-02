@@ -23,23 +23,6 @@ pub struct FinishedWork(pub Option<CivilianCompletion>);
 #[derive(Clone, Copy, Component, Debug, Eq, PartialEq)]
 pub struct Registered(pub bool);
 
-/// The same facts for rules that move nobody.
-pub type StandingCivilians<'w, 's> = Query<
-    'w,
-    's,
-    (
-        Entity,
-        &'static CycleOrder,
-        &'static Owner,
-        &'static CivilianLocation,
-        &'static StackDepth,
-    ),
->;
-
-/// The same facts for rules that give no work.
-pub type CurrentWork<'w, 's> =
-    Query<'w, 's, (&'static CivilianUnitKind, &'static CivilianWorkOrder)>;
-
 pub fn insert_civilian(
     id: CivilianUnitId,
     place: CycleOrder,

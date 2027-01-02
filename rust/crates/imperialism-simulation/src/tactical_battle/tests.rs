@@ -7,7 +7,7 @@ use crate::army::raise_unit;
 
 use crate::combat_moves::pending_land_battle;
 
-use crate::military::stationed_unit_scores;
+use crate::military::{DefendedProvinces, garrisons};
 
 use crate::test_support::{OPTIONS, game_state, push_unit, seed_province, unit_records};
 
@@ -32,11 +32,11 @@ fn late_game_units_keep_retail_weights_in_garrisons() {
             world,
         );
         let scores = world
-            .run_system_once(
-                move |provinces: Res<ProvinceEntities>, units: FightingUnits| {
-                    stationed_unit_scores(provinces[ProvinceId::new(province)], &units)
-                },
-            )
+            .run_system_once(move |provinces: DefendedProvinces, units: FightingUnits| {
+                garrisons(provinces.iter(), units.iter().sort::<&Seniority>())
+                    [ProvinceId::new(province)]
+                .scores()
+            })
             .unwrap();
         assert_eq!(
             scores.components(),

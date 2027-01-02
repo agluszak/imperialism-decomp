@@ -1,188 +1,103 @@
-#![cfg(test)]
-
 use super::*;
-use crate::test_support::nation_records;
+use crate::city::player_city;
+use crate::test_support::game_state;
 use crate::*;
-use bevy_ecs::prelude::{Query, Res, World};
 use imperialism_model::*;
-
-fn city_order_limit(nation: MajorNationId, order: CityOrderId, world: &mut World) -> OrderLimit {
-    world.access(
-        |nations: Res<NationEntities>, cities: Query<CityEconomyReadOnly>| {
-            let city = nations.read(nation, &cities);
-            city.limit(order)
-        },
-    )
-}
-
-fn city_order_quantity(nation: MajorNationId, order: CityOrderId, world: &mut World) -> i16 {
-    world.access(
-        |nations: Res<NationEntities>, cities: Query<CityEconomyReadOnly>| {
-            let city = nations.read(nation, &cities);
-            city.quantity(order)
-        },
-    )
-}
-
-fn set_city_order_quantity(
-    nation: MajorNationId,
-    order: CityOrderId,
-    quantity: i16,
-    world: &mut World,
-) -> Result<(), OrderLimit> {
-    world.access(
-        |nations: Res<NationEntities>, mut cities: Query<CityEconomy>| {
-            let mut city = cities.get_mut(nations.nation(nation).unwrap()).unwrap();
-            city.set_quantity(order, quantity)
-        },
-    )
-}
-
-fn fresh_game() -> (GameSnapshot, MajorNationId) {
-    (crate::test_support::game_state(), MajorNationId::new(0))
-}
-
-fn city(world: &World, nation: MajorNationId) -> CityState {
-    nation_records(world).major(nation).city.clone()
-}
-
-fn city_mut(game: &mut GameSnapshot, nation: MajorNationId) -> &mut CityState {
-    &mut game.nations.major_mut(nation).city
-}
 
 #[test]
 fn steel_order_reserves_both_inputs_and_releases_them() {
-    let (mut game, nation) = fresh_game();
+    let mut world = game_state().start();
+    let mut city = player_city(&mut world);
     let steel = CityOrderId::Item(ManufacturedItem::Steel);
-    {
-        let city = city_mut(&mut game, nation);
-        city.production.production_accum[CityFacilitySlot::SteelMill] = 1;
-        city.stockpile[ResourceKind::Iron] = 1;
-        city.stockpile[ResourceKind::Coal] = 1;
-    }
+    city.production.production_accum[CityFacilitySlot::SteelMill] = 1;
+    city.stockpile[ResourceKind::Iron] = 1;
+    city.stockpile[ResourceKind::Coal] = 1;
 
-    let world = &mut game.start();
-    assert_eq!(set_city_order_quantity(nation, steel, 1, world), Ok(()));
-    let after_order = city(world, nation);
-    assert_eq!(city_order_quantity(nation, steel, world), 1);
-    assert_eq!(after_order.stockpile[ResourceKind::Iron], 0);
-    assert_eq!(after_order.stockpile[ResourceKind::Coal], 0);
-    assert_eq!(after_order.population.strength, 10);
+    assert_eq!(city.set_quantity(steel, 1), Ok(()));
+    assert_eq!(city.quantity(steel), 1);
+    assert_eq!(city.stockpile[ResourceKind::Iron], 0);
+    assert_eq!(city.stockpile[ResourceKind::Coal], 0);
+    assert_eq!(city.workforce.strength, 10);
     assert_eq!(
-        after_order.production.production_accum[CityFacilitySlot::SteelMill],
+        city.production.production_accum[CityFacilitySlot::SteelMill],
         0
     );
 
-    assert_eq!(set_city_order_quantity(nation, steel, 0, world), Ok(()));
-    let after_release = city(world, nation);
-    assert_eq!(city_order_quantity(nation, steel, world), 0);
-    assert_eq!(after_release.stockpile[ResourceKind::Iron], 1);
-    assert_eq!(after_release.stockpile[ResourceKind::Coal], 1);
-    assert_eq!(after_release.population.strength, 12);
+    assert_eq!(city.set_quantity(steel, 0), Ok(()));
+    assert_eq!(city.quantity(steel), 0);
+    assert_eq!(city.stockpile[ResourceKind::Iron], 1);
+    assert_eq!(city.stockpile[ResourceKind::Coal], 1);
+    assert_eq!(city.workforce.strength, 12);
     assert_eq!(
-        after_release.production.production_accum[CityFacilitySlot::SteelMill],
+        city.production.production_accum[CityFacilitySlot::SteelMill],
         1
     );
 }
 
 #[test]
 fn fabric_order_shifts_a_wool_shortfall_onto_cotton() {
-    let (mut game, nation) = fresh_game();
+    let mut world = game_state().start();
+    let mut city = player_city(&mut world);
     let fabric = CityOrderId::Item(ManufacturedItem::Fabric);
-    {
-        let city = city_mut(&mut game, nation);
-        city.production.production_accum[CityFacilitySlot::TextileMill] = 10;
-        city.stockpile[ResourceKind::Wool] = 1;
-        city.stockpile[ResourceKind::Cotton] = 10;
-    }
+    city.production.production_accum[CityFacilitySlot::TextileMill] = 10;
+    city.stockpile[ResourceKind::Wool] = 1;
+    city.stockpile[ResourceKind::Cotton] = 10;
 
-    let world = &mut game.start();
-    assert_eq!(city_order_limit(nation, fabric, world).maximum, 5);
-    assert_eq!(set_city_order_quantity(nation, fabric, 3, world), Ok(()));
-    let reserved = city(world, nation);
-    let order = &reserved.orders.items[ManufacturedItem::Fabric];
-    assert_eq!(reserved.stockpile[ResourceKind::Wool], 0);
-    assert_eq!(reserved.stockpile[ResourceKind::Cotton], 5);
+    assert_eq!(city.limit(fabric).maximum, 5);
+    assert_eq!(city.set_quantity(fabric, 3), Ok(()));
+    let order = &city.orders.items[ManufacturedItem::Fabric];
+    assert_eq!(city.stockpile[ResourceKind::Wool], 0);
+    assert_eq!(city.stockpile[ResourceKind::Cotton], 5);
     assert_eq!(order.tracking_by_resource[ResourceKind::Wool], 1);
     assert_eq!(order.tracking_by_resource[ResourceKind::Cotton], 5);
 
-    assert_eq!(set_city_order_quantity(nation, fabric, 1, world), Ok(()));
-    let released = city(world, nation);
-    let order = &released.orders.items[ManufacturedItem::Fabric];
-    assert_eq!(released.stockpile[ResourceKind::Wool], 1);
-    assert_eq!(released.stockpile[ResourceKind::Cotton], 8);
+    assert_eq!(city.set_quantity(fabric, 1), Ok(()));
+    let order = &city.orders.items[ManufacturedItem::Fabric];
+    assert_eq!(city.stockpile[ResourceKind::Wool], 1);
+    assert_eq!(city.stockpile[ResourceKind::Cotton], 8);
     assert_eq!(order.tracking_by_resource[ResourceKind::Wool], 0);
     assert_eq!(order.tracking_by_resource[ResourceKind::Cotton], 2);
 }
 
 #[test]
 fn food_processing_rounds_odd_orders_up_and_spends_livestock_before_fish() {
-    let (game, nation) = fresh_game();
-    let world = &mut game.start();
-    assert_eq!(
-        set_city_order_quantity(nation, CityOrderId::FoodProcessing, -1, world),
-        Ok(())
-    );
-    assert_eq!(
-        city_order_quantity(nation, CityOrderId::FoodProcessing, world),
-        0
-    );
+    let mut world = game_state().start();
+    let mut city = player_city(&mut world);
+    assert_eq!(city.set_quantity(CityOrderId::FoodProcessing, -1), Ok(()));
+    assert_eq!(city.quantity(CityOrderId::FoodProcessing), 0);
 
-    {
-        let mut stockpile = world.nation_mut::<Stockpile>(nation);
-        stockpile[ResourceKind::Grain] = 10;
-        stockpile[ResourceKind::Fruit] = 5;
-        stockpile[ResourceKind::Fish] = 3;
-        stockpile[ResourceKind::Livestock] = 1;
-        world.nation_mut::<Workforce>(nation).strength = 10;
-    }
+    let stockpile = &mut city.stockpile;
+    stockpile[ResourceKind::Grain] = 10;
+    stockpile[ResourceKind::Fruit] = 5;
+    stockpile[ResourceKind::Fish] = 3;
+    stockpile[ResourceKind::Livestock] = 1;
+    city.workforce.strength = 10;
 
-    assert_eq!(
-        set_city_order_quantity(nation, CityOrderId::FoodProcessing, 3, world),
-        Ok(())
-    );
-    let reserved = city(world, nation);
-    assert_eq!(
-        city_order_quantity(nation, CityOrderId::FoodProcessing, world),
-        4
-    );
-    assert_eq!(reserved.stockpile[ResourceKind::Grain], 6);
-    assert_eq!(reserved.stockpile[ResourceKind::Fruit], 3);
-    assert_eq!(reserved.stockpile[ResourceKind::Livestock], 0);
-    assert_eq!(reserved.stockpile[ResourceKind::Fish], 2);
+    assert_eq!(city.set_quantity(CityOrderId::FoodProcessing, 3), Ok(()));
+    assert_eq!(city.quantity(CityOrderId::FoodProcessing), 4);
+    assert_eq!(city.stockpile[ResourceKind::Grain], 6);
+    assert_eq!(city.stockpile[ResourceKind::Fruit], 3);
+    assert_eq!(city.stockpile[ResourceKind::Livestock], 0);
+    assert_eq!(city.stockpile[ResourceKind::Fish], 2);
 
-    assert_eq!(
-        set_city_order_quantity(nation, CityOrderId::FoodProcessing, 1, world),
-        Ok(())
-    );
-    let released = city(world, nation);
-    assert_eq!(
-        city_order_quantity(nation, CityOrderId::FoodProcessing, world),
-        2
-    );
-    assert_eq!(released.stockpile[ResourceKind::Grain], 8);
-    assert_eq!(released.stockpile[ResourceKind::Fruit], 4);
-    assert_eq!(released.stockpile[ResourceKind::Livestock], 1);
-    assert_eq!(released.stockpile[ResourceKind::Fish], 2);
+    assert_eq!(city.set_quantity(CityOrderId::FoodProcessing, 1), Ok(()));
+    assert_eq!(city.quantity(CityOrderId::FoodProcessing), 2);
+    assert_eq!(city.stockpile[ResourceKind::Grain], 8);
+    assert_eq!(city.stockpile[ResourceKind::Fruit], 4);
+    assert_eq!(city.stockpile[ResourceKind::Livestock], 1);
+    assert_eq!(city.stockpile[ResourceKind::Fish], 2);
 }
 
 #[test]
 fn population_growth_order_spends_furniture_clothing_and_food() {
-    let (mut game, nation) = fresh_game();
-    {
-        let city = city_mut(&mut game, nation);
-        city.stockpile[ResourceKind::Furniture] = 3;
-        city.stockpile[ResourceKind::Clothing] = 3;
-        city.stockpile[ResourceKind::Food] = 3;
-        city.production.production_accum[CityFacilitySlot::RegionalPopulation] = 3;
-    }
+    let mut world = game_state().start();
+    let mut city = player_city(&mut world);
+    city.stockpile[ResourceKind::Furniture] = 3;
+    city.stockpile[ResourceKind::Clothing] = 3;
+    city.stockpile[ResourceKind::Food] = 3;
+    city.production.production_accum[CityFacilitySlot::RegionalPopulation] = 3;
 
-    let world = &mut game.start();
-    assert_eq!(
-        set_city_order_quantity(nation, CityOrderId::PopulationGrowth, 2, world),
-        Ok(())
-    );
-    let city = city(world, nation);
+    assert_eq!(city.set_quantity(CityOrderId::PopulationGrowth, 2), Ok(()));
     assert_eq!(city.stockpile[ResourceKind::Furniture], 1);
     assert_eq!(city.stockpile[ResourceKind::Clothing], 1);
     assert_eq!(city.stockpile[ResourceKind::Food], 1);
@@ -194,13 +109,13 @@ fn population_growth_order_spends_furniture_clothing_and_food() {
 
 #[test]
 fn transport_reserves_like_an_item_but_completes_only_once() {
-    let (mut game, nation) = fresh_game();
+    let mut world = game_state().start();
+    let mut city = player_city(&mut world);
     let transport = CityOrderId::TransportCapacity;
     let slot = CityFacilitySlot::Transport;
-    let city = &mut game.nations.major_mut(nation).city;
     city.production.production_orders[slot] = 2;
     city.production.production_accum[slot] = 2;
-    city.population.strength = 4;
+    city.workforce.strength = 4;
     city.stockpile[ResourceKind::Lumber] = 2;
     city.stockpile[ResourceKind::Steel] = 2;
     city.stockpile[ResourceKind::Food] = 20;
@@ -210,44 +125,28 @@ fn transport_reserves_like_an_item_but_completes_only_once() {
         maximum: 2,
         constraint: ProductionConstraint::Capacity,
     };
-    let game = &mut game.start();
-    assert_eq!(
-        set_city_order_quantity(nation, transport, 3, game),
-        Err(limit)
-    );
-    let rejected = &game.nation::<CityOrders>(nation).transport_capacity;
+    assert_eq!(city.set_quantity(transport, 3), Err(limit));
+    let rejected = &city.orders.transport_capacity;
     assert_eq!(rejected.progress.limiting_constraint, limit.constraint);
     assert_eq!(rejected.requested_quantity, 0);
-    assert_eq!(set_city_order_quantity(nation, transport, 2, game), Ok(()));
-    assert_eq!(city_order_limit(nation, transport, game), limit);
-    assert_eq!(
-        game.access(
-            |nations: Res<NationEntities>, mut cities: Query<CityEconomy>| {
-                cities
-                    .get_mut(nations.nation(nation).unwrap())
-                    .unwrap()
-                    .adjust(transport, -1)
-            }
-        ),
-        Ok(())
-    );
+    assert_eq!(city.set_quantity(transport, 2), Ok(()));
+    assert_eq!(city.limit(transport), limit);
+    assert_eq!(city.adjust(transport, -1), Ok(()));
 
-    assert_eq!(game.nation::<Workforce>(nation).strength, 2);
-    assert_eq!(game.nation::<Production>(nation).production_accum[slot], 1);
-    let tracked = &game
-        .nation::<CityOrders>(nation)
-        .transport_capacity
-        .tracking_by_resource;
+    assert_eq!(city.workforce.strength, 2);
+    assert_eq!(city.production.production_accum[slot], 1);
+    let tracked = &city.orders.transport_capacity.tracking_by_resource;
     for input in [ResourceKind::Lumber, ResourceKind::Steel] {
-        assert_eq!(game.nation::<Stockpile>(nation)[input], 1);
+        assert_eq!(city.stockpile[input], 1);
         assert_eq!(tracked[input], 1);
     }
 
-    game.run_schedule(crate::RetailStep::City);
+    world.run_schedule(crate::RetailStep::City);
+    let nation = world.resource::<TurnState>().active_major_nation();
 
-    assert_eq!(game.nation::<NationCapacities>(nation).transport, 1);
-    assert_eq!(game.nation::<Production>(nation).production_accum[slot], 2);
-    let completed = &game.nation::<CityOrders>(nation).transport_capacity;
+    assert_eq!(world.nation::<NationCapacities>(nation).transport, 1);
+    assert_eq!(world.nation::<Production>(nation).production_accum[slot], 2);
+    let completed = &world.nation::<CityOrders>(nation).transport_capacity;
     assert_eq!(completed.progress.quantity, 0);
     assert_eq!(completed.requested_quantity, 0);
     assert_eq!(completed.tracking_by_resource, ResourceTable::default());
@@ -255,128 +154,98 @@ fn transport_reserves_like_an_item_but_completes_only_once() {
 
 #[test]
 fn expansion_order_spends_only_lumber_and_steel() {
-    let (mut game, nation) = fresh_game();
+    let mut world = game_state().start();
+    let mut city = player_city(&mut world);
     let expansion = CityOrderId::Expansion(ExpandableFacility::SteelMill);
-    {
-        let city = city_mut(&mut game, nation);
-        city.stockpile[ResourceKind::Lumber] = 3;
-        city.stockpile[ResourceKind::Steel] = 2;
-        city.production.production_accum[CityFacilitySlot::SteelMill] = 9;
-    }
+    city.stockpile[ResourceKind::Lumber] = 3;
+    city.stockpile[ResourceKind::Steel] = 2;
+    city.production.production_accum[CityFacilitySlot::SteelMill] = 9;
 
-    let world = &mut game.start();
-    assert_eq!(city_order_limit(nation, expansion, world).maximum, 2);
-    assert_eq!(set_city_order_quantity(nation, expansion, 2, world), Ok(()));
-    let reserved = city(world, nation);
-    assert_eq!(reserved.stockpile[ResourceKind::Lumber], 1);
-    assert_eq!(reserved.stockpile[ResourceKind::Steel], 0);
-    assert_eq!(reserved.population.strength, 12);
+    assert_eq!(city.limit(expansion).maximum, 2);
+    assert_eq!(city.set_quantity(expansion, 2), Ok(()));
+    assert_eq!(city.stockpile[ResourceKind::Lumber], 1);
+    assert_eq!(city.stockpile[ResourceKind::Steel], 0);
+    assert_eq!(city.workforce.strength, 12);
     assert_eq!(
-        reserved.production.production_accum[CityFacilitySlot::SteelMill],
+        city.production.production_accum[CityFacilitySlot::SteelMill],
         9
     );
 
-    assert_eq!(set_city_order_quantity(nation, expansion, 1, world), Ok(()));
-    let released = city(world, nation);
-    assert_eq!(released.stockpile[ResourceKind::Lumber], 2);
-    assert_eq!(released.stockpile[ResourceKind::Steel], 1);
+    assert_eq!(city.set_quantity(expansion, 1), Ok(()));
+    assert_eq!(city.stockpile[ResourceKind::Lumber], 2);
+    assert_eq!(city.stockpile[ResourceKind::Steel], 1);
 }
 
 #[test]
 fn power_plant_order_uses_truncating_fuel_division() {
-    let (mut game, nation) = fresh_game();
-    city_mut(&mut game, nation).stockpile[ResourceKind::Fuel] = 3;
+    let mut world = game_state().start();
+    let mut city = player_city(&mut world);
+    city.stockpile[ResourceKind::Fuel] = 3;
 
-    let world = &mut game.start();
-    assert_eq!(
-        set_city_order_quantity(nation, CityOrderId::PowerPlant, 13, world),
-        Ok(())
-    );
-    let reserved = city(world, nation);
-    assert_eq!(reserved.stockpile[ResourceKind::Fuel], 1);
-    assert_eq!(reserved.orders.power_plant.desired_quantity, 13);
-    assert_eq!(reserved.production.power_available, 13);
-    assert_eq!(reserved.population.extra, 13);
-    assert_eq!(reserved.population.strength, 25);
+    assert_eq!(city.set_quantity(CityOrderId::PowerPlant, 13), Ok(()));
+    assert_eq!(city.stockpile[ResourceKind::Fuel], 1);
+    assert_eq!(city.orders.power_plant.desired_quantity, 13);
+    assert_eq!(city.production.power_available, 13);
+    assert_eq!(city.workforce.extra, 13);
+    assert_eq!(city.workforce.strength, 25);
 
-    assert_eq!(
-        set_city_order_quantity(nation, CityOrderId::PowerPlant, 6, world),
-        Ok(())
-    );
-    let released = city(world, nation);
-    assert_eq!(released.stockpile[ResourceKind::Fuel], 2);
-    assert_eq!(released.orders.power_plant.desired_quantity, 6);
-    assert_eq!(released.production.power_available, 6);
-    assert_eq!(released.population.extra, 6);
-    assert_eq!(released.population.strength, 18);
+    assert_eq!(city.set_quantity(CityOrderId::PowerPlant, 6), Ok(()));
+    assert_eq!(city.stockpile[ResourceKind::Fuel], 2);
+    assert_eq!(city.orders.power_plant.desired_quantity, 6);
+    assert_eq!(city.production.power_available, 6);
+    assert_eq!(city.workforce.extra, 6);
+    assert_eq!(city.workforce.strength, 18);
 }
 
 #[test]
 fn training_order_spends_paper_cash_and_workers() {
-    let (mut game, nation) = fresh_game();
+    let mut world = game_state().start();
+    let mut city = player_city(&mut world);
     let medium = CityOrderId::Training(TrainingLevel::Medium);
-    city_mut(&mut game, nation).stockpile[ResourceKind::Paper] = 10;
+    city.stockpile[ResourceKind::Paper] = 10;
 
-    let world = &mut game.start();
-    assert_eq!(set_city_order_quantity(nation, medium, 2, world), Ok(()));
-    {
-        let city = city(world, nation);
-        assert_eq!(city.stockpile[ResourceKind::Paper], 8);
-        assert_eq!(world.nation::<Treasury>(nation).0, 800);
-        assert_eq!(city.population.production_labor.low, 2);
-        assert_eq!(city.population.strength, 10);
-    }
+    assert_eq!(city.set_quantity(medium, 2), Ok(()));
+    assert_eq!(city.stockpile[ResourceKind::Paper], 8);
+    assert_eq!(city.treasury.0, 800);
+    assert_eq!(city.workforce.production_labor.low, 2);
+    assert_eq!(city.workforce.strength, 10);
 
-    assert_eq!(set_city_order_quantity(nation, medium, 1, world), Ok(()));
-    {
-        let city = city(world, nation);
-        assert_eq!(city.stockpile[ResourceKind::Paper], 9);
-        assert_eq!(world.nation::<Treasury>(nation).0, 900);
-        assert_eq!(city.population.production_labor.low, 3);
-        assert_eq!(city.population.strength, 11);
-    }
+    assert_eq!(city.set_quantity(medium, 1), Ok(()));
+    assert_eq!(city.stockpile[ResourceKind::Paper], 9);
+    assert_eq!(city.treasury.0, 900);
+    assert_eq!(city.workforce.production_labor.low, 3);
+    assert_eq!(city.workforce.strength, 11);
 
-    let (mut game, nation) = fresh_game();
+    let mut world = game_state().start();
+    let mut city = player_city(&mut world);
     let high = CityOrderId::Training(TrainingLevel::High);
-    city_mut(&mut game, nation).stockpile[ResourceKind::Paper] = 6;
-    game.nations.major_mut(nation).common.treasury.0 = 3_000;
-    let world = &mut game.start();
-    assert_eq!(set_city_order_quantity(nation, high, 2, world), Ok(()));
-    let city = city(world, nation);
+    city.stockpile[ResourceKind::Paper] = 6;
+    city.treasury.0 = 3_000;
+    assert_eq!(city.set_quantity(high, 2), Ok(()));
     assert_eq!(city.stockpile[ResourceKind::Paper], 2);
-    assert_eq!(world.nation::<Treasury>(nation).0, 1_000);
-    assert_eq!(city.population.production_labor.medium, 0);
-    assert_eq!(city.population.strength, 8);
+    assert_eq!(city.treasury.0, 1_000);
+    assert_eq!(city.workforce.production_labor.medium, 0);
+    assert_eq!(city.workforce.strength, 8);
 }
 
 #[test]
 fn recruit_order_removes_population_and_refunds_it() {
-    let (mut game, nation) = fresh_game();
+    let mut world = game_state().start();
+    let mut city = player_city(&mut world);
     let skirmishers = CityOrderId::MilitaryRecruit(MilitaryRecruitmentCategory::LightInfantry);
-    city_mut(&mut game, nation).stockpile[ResourceKind::Arms] = 10;
+    city.stockpile[ResourceKind::Arms] = 10;
 
-    let world = &mut game.start();
-    assert_eq!(
-        set_city_order_quantity(nation, skirmishers, 2, world),
-        Ok(())
-    );
-    {
-        let city = city(world, nation);
-        assert_eq!(city.stockpile[ResourceKind::Arms], 8);
-        assert_eq!(world.nation::<Treasury>(nation).0, 600);
-        assert_eq!(city.population.baseline_labor.low, 2);
-        assert_eq!(city.population.count, 5);
-        assert_eq!(city.population.strength, 10);
-    }
+    assert_eq!(city.set_quantity(skirmishers, 2), Ok(()));
+    assert_eq!(city.stockpile[ResourceKind::Arms], 8);
+    assert_eq!(city.treasury.0, 600);
+    assert_eq!(city.workforce.baseline_labor.low, 2);
+    assert_eq!(city.workforce.count, 5);
+    assert_eq!(city.workforce.strength, 10);
 
-    assert_eq!(
-        set_city_order_quantity(nation, skirmishers, 1, world),
-        Ok(())
-    );
-    let city = city(world, nation);
+    assert_eq!(city.set_quantity(skirmishers, 1), Ok(()));
     assert_eq!(city.stockpile[ResourceKind::Arms], 9);
-    assert_eq!(world.nation::<Treasury>(nation).0, 800);
-    assert_eq!(city.population.baseline_labor.low, 3);
-    assert_eq!(city.population.count, 6);
-    assert_eq!(city.population.strength, 11);
+    assert_eq!(city.treasury.0, 800);
+    assert_eq!(city.workforce.baseline_labor.low, 3);
+    assert_eq!(city.workforce.count, 6);
+    assert_eq!(city.workforce.strength, 11);
 }

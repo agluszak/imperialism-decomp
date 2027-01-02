@@ -5,7 +5,6 @@ use crate::diplomacy::favorite_trade_partner;
 use crate::diplomacy_phase::ranked_independents;
 use crate::military::NAVY_ARMS_BY_SHIP_TYPE;
 use crate::military_phase::eligible_great_power;
-use crate::military_phase::nation_is_eligible_for_optional_phase as event_eligible;
 use crate::*;
 use bevy_ecs::prelude::{In, Query, RelationshipTarget, Res, ResMut, With};
 use imperialism_model::*;
@@ -32,8 +31,13 @@ pub fn visit_management_screen(
 pub fn city_advice(
     turn: Res<TurnState>,
     technology: Res<TechnologyState>,
-    nations: Res<NationEntities>,
-    cities: Query<(&CountryStatus, &NationCapacities, &Production, &Workforce)>,
+    cities: Query<(
+        &NationId,
+        &CountryStatus,
+        &NationCapacities,
+        &Production,
+        &Workforce,
+    )>,
     units: Query<(&Owner, &MilitaryUnitKind)>,
     ships: Query<(&Owner, &ShipType)>,
 ) -> Option<TurnAdvice> {
@@ -68,10 +72,14 @@ pub fn city_advice(
         }
         _ => {}
     }
-    let score = |id: MajorNationId| {
-        let (status, capacities, production, workforce) = nations.read(id, &cities);
+    let mut scores = MajorNationTable::default();
+    for (&nation, status, capacities, production, workforce) in &cities {
+        let id = MajorNationId::from_nation(nation).expect("a city belongs to a great power");
+        if id != player && !eligible_great_power(status) {
+            continue;
+        }
         let orders = &production.production_orders;
-        let value = match gap {
+        scores[id] = Some(match gap {
             Army | Navy => arms[id.nation()],
             Transport => i32::from(capacities.transport),
             MerchantFleet => i32::from(capacities.trade_offer),
@@ -82,18 +90,18 @@ pub fn city_advice(
             Refining | MissingRefinery | OilDrilling => {
                 i32::from(orders[CityFacilitySlot::OilRefinery])
             }
-        };
-        (status, value)
-    };
-    let (_, mine) = score(player);
+        });
+    }
+    let mine = scores[player]?;
     // The loop keeps a signed short for the leader even when the army
     // and navy getters return full-width scores (0x5025d9, 0x5026da).
     let mut best = mine as i16;
     let mut leader = player;
     // A tie retains the first power. No diplomatic tiebreaker or random draw.
-    for id in nations.majors().filter(|&id| id != player) {
-        let (status, value) = score(id);
-        if eligible_great_power(status) && value > i32::from(best) {
+    for id in MajorNationId::all().filter(|&id| id != player) {
+        if let Some(value) = scores[id]
+            && value > i32::from(best)
+        {
             (leader, best) = (id, value as i16);
         }
     }
@@ -122,14 +130,16 @@ pub(crate) fn diplomatic_advice(
     mut rng: ResMut<SimulationRng>,
     pending: Res<PendingWorkState>,
     diplomacy: Res<DiplomacyState>,
-    nations: Res<NationEntities>,
-    statuses: Query<&CountryStatus>,
     trade_policies: Query<(&NationId, &CountryStatus, &TradePolicies)>,
 ) -> Option<(MajorNationId, Vec<TurnAdvice>)> {
     if !options.alerts || turn.turn_cooldown_defer_counter > 0 {
         return None;
     }
     let player = MajorNationId::from_nation(turn.active_nation)?;
+    let mut statuses = NationTable::default();
+    for (&id, &status, _) in &trade_policies {
+        statuses[id] = Some(status);
+    }
     let mut advice = Vec::new();
     for notice in &pending.nations[player].turn_events {
         let source = notice.source;
@@ -145,7 +155,7 @@ pub(crate) fn diplomatic_advice(
             0x13a => {
                 if let Some(favorite) =
                     ranked_independents(source, true, &mut rng, &diplomacy, |id| {
-                        nations.get(id, &statuses) == Some(&CountryStatus::Independent)
+                        statuses[id] == Some(CountryStatus::Independent)
                     })
                     .pop()
                     .and_then(MajorNationId::from_nation)
@@ -159,7 +169,7 @@ pub(crate) fn diplomatic_advice(
                     minor,
                     &turn,
                     &diplomacy,
-                    nations.get(minor, &statuses).copied(),
+                    statuses[source],
                     trade_policies.iter(),
                 ) && favorite != player
                 {
@@ -182,12 +192,11 @@ pub(crate) fn present_newspaper(
     technology: Res<TechnologyState>,
     diplomacy: Res<DiplomacyState>,
     nations: Res<NationEntities>,
-    statuses: Query<&CountryStatus>,
-    cities: Query<(&CityCondition, Option<&Towns>)>,
+    cities: Query<(&NationId, &CountryStatus, &CityCondition, Option<&Towns>)>,
     towns: Query<(&TownTile, &TownState)>,
     map: Res<MapMgr>,
     provinces: Res<ProvinceEntities>,
-    owners: ProvinceOwners,
+    owners: Query<&ProvinceOwner>,
     ocean: Res<Ocean>,
     navy: Query<(&Owner, &SeaZone), With<ShipId>>,
 ) {
@@ -198,11 +207,11 @@ pub(crate) fn present_newspaper(
     // The two military reports don't count against the technology reminder.
     let mut count = advice.len();
     let nation = player.nation();
-    let (condition, holdings) = nations.read(player, &cities);
-    if MajorNationId::all().any(|id| {
-        at_war(id.nation(), nation, &diplomacy)
-            && event_eligible(id.nation(), nations.get(id.nation(), &statuses))
-    }) {
+    let (_, _, condition, holdings) = cities.get(nations[player]).unwrap();
+    if cities
+        .iter()
+        .any(|(&id, status, ..)| at_war(id, nation, &diplomacy) && eligible_great_power(status))
+    {
         let enemies = MajorNationId::all()
             .filter(|&id| id != player && at_war(nation, id.nation(), &diplomacy))
             .fold(0u16, |mask, id| mask | (1 << id.get()));
@@ -221,7 +230,7 @@ pub(crate) fn present_newspaper(
                     .zone()
                     .secondary_neighbors
                     .iter()
-                    .any(|&province| provinces.read(province, &owners).0 == Some(nation))
+                    .any(|&province| owners.get(provinces[province]).unwrap().0 == Some(nation))
             {
                 zones.push(OceanZoneId::new(index as u16));
             }

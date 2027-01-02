@@ -202,7 +202,7 @@ pub(in crate::ui::city) fn bind_industry<T: IndustryScene>(
     for &(_, control) in &controls.stocks {
         bind_input_marker(&mut commands, &assets, control);
     }
-    let city = nations.read(turn.active_major_nation(), &cities);
+    let city = cities.get(nations[turn.active_major_nation()]).unwrap();
     for &(item, row) in &controls.orders {
         bind_order_bar(&mut commands, row, CityOrderId::Item(item), &city);
     }
@@ -225,7 +225,7 @@ pub(in crate::ui::city) fn render_industry(
     mut ui: CityUi,
 ) {
     let (orders, production, stockpile, workforce) =
-        nations.read(turn.active_major_nation(), &cities);
+        cities.get(nations[turn.active_major_nation()]).unwrap();
     for (dialog, view) in &dialogs {
         let slot = dialog.slot;
 

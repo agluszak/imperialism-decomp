@@ -1,5 +1,4 @@
 use crate::*;
-use bevy_ecs::prelude::Query;
 use imperialism_model::*;
 
 pub const POWER_PLANT_UPGRADE_COST: i32 = 5_000;
@@ -49,44 +48,21 @@ pub fn can_afford_power_plant_upgrade(treasury: &Treasury, credit: &Credit) -> b
     credit.available_diplomacy_budget(treasury.0) >= POWER_PLANT_UPGRADE_COST
 }
 
-/// Queue the upgrade from the building dialog, which cannot be confirmed
-/// without the funds.
-pub fn order_power_plant_upgrade(
-    nation: MajorNationId,
-    nations: &NationEntities,
-    treasuries: &mut Query<&mut Treasury>,
-    credits: &Query<&Credit>,
-    production: &mut Query<&mut Production>,
-) -> Result<(), OrderRefused> {
-    if !can_afford_power_plant_upgrade(
-        nations.read(nation, treasuries),
-        nations.read(nation, credits),
-    ) {
-        return Err(OrderRefused);
-    }
-    set_power_plant_upgrade(nation, true, nations, treasuries, production);
-    Ok(())
-}
-
-/// Queues or cancels the city's power-plant upgrade and applies its
-/// corresponding treasury charge or refund.
+/// Apply the charge or refund exactly once when the reservation changes.
 pub fn set_power_plant_upgrade(
-    nation: MajorNationId,
     enabled: bool,
-    nations: &NationEntities,
-    treasuries: &mut Query<&mut Treasury>,
-    production: &mut Query<&mut Production>,
+    treasury: &mut Treasury,
+    production: &mut Production,
 ) {
-    if nations.read(nation, production).power_plant_upgrade_queued == enabled {
+    if production.power_plant_upgrade_queued == enabled {
         return;
     }
-    let mut treasury = nations.write(nation, treasuries);
     if enabled {
         treasury.0 -= POWER_PLANT_UPGRADE_COST;
     } else {
         treasury.0 += POWER_PLANT_UPGRADE_COST;
     }
-    nations.write(nation, production).power_plant_upgrade_queued = enabled;
+    production.power_plant_upgrade_queued = enabled;
 }
 
 fn building_level(slot: CityFacilitySlot, capacity: i16) -> u8 {
@@ -116,94 +92,8 @@ fn building_level(slot: CityFacilitySlot, capacity: i16) -> u8 {
 mod tests {
     use super::*;
 
-    use bevy_ecs::prelude::{Res, World};
-
-    use crate::test_support::city;
-
-    fn can_afford_power_plant_upgrade(nation: MajorNationId, world: &mut World) -> bool {
-        world.access(
-            |nations: Res<NationEntities>,
-             treasuries: Query<&Treasury>,
-             credits: Query<&Credit>| {
-                super::can_afford_power_plant_upgrade(
-                    nations.read(nation, &treasuries),
-                    nations.read(nation, &credits),
-                )
-            },
-        )
-    }
-
-    fn city_order_quantity(nation: MajorNationId, order: CityOrderId, world: &mut World) -> i16 {
-        world.access(
-            |nations: Res<NationEntities>, cities: Query<CityEconomyReadOnly>| {
-                let city = nations.read(nation, &cities);
-                city.quantity(order)
-            },
-        )
-    }
-
-    fn facility_expansion(
-        nation: MajorNationId,
-        facility: ExpandableFacility,
-        world: &mut World,
-    ) -> FacilityExpansion {
-        world.access(
-            |nations: Res<NationEntities>, cities: Query<CityEconomyReadOnly>| {
-                let city = nations.read(nation, &cities);
-                super::facility_expansion(facility, &city)
-            },
-        )
-    }
-
-    fn order_power_plant_upgrade(
-        nation: MajorNationId,
-        world: &mut World,
-    ) -> Result<(), OrderRefused> {
-        world.access(
-            |nations: Res<NationEntities>,
-             mut treasuries: Query<&mut Treasury>,
-             credits: Query<&Credit>,
-             mut production: Query<&mut Production>| {
-                super::order_power_plant_upgrade(
-                    nation,
-                    &nations,
-                    &mut treasuries,
-                    &credits,
-                    &mut production,
-                )
-            },
-        )
-    }
-
-    fn set_facility_expansion(
-        nation: MajorNationId,
-        facility: ExpandableFacility,
-        enabled: bool,
-        world: &mut World,
-    ) -> Result<(), OrderLimit> {
-        world.access(
-            |nations: Res<NationEntities>, mut cities: Query<CityEconomy>| {
-                let mut city = cities.get_mut(nations.nation(nation).unwrap()).unwrap();
-                super::set_facility_expansion(facility, enabled, &mut city)
-            },
-        )
-    }
-
-    fn set_power_plant_upgrade(nation: MajorNationId, enabled: bool, world: &mut World) {
-        world.access(
-            |nations: Res<NationEntities>,
-             mut treasuries: Query<&mut Treasury>,
-             mut production: Query<&mut Production>| {
-                super::set_power_plant_upgrade(
-                    nation,
-                    enabled,
-                    &nations,
-                    &mut treasuries,
-                    &mut production,
-                )
-            },
-        )
-    }
+    use crate::city::player_city;
+    use crate::test_support::{city, game_state};
 
     fn slot(value: u8) -> CityFacilitySlot {
         CityFacilitySlot::from_index(value).unwrap()
@@ -265,12 +155,11 @@ mod tests {
 
     #[test]
     fn classifies_next_building_levels_at_retail_boundaries() {
-        let game = crate::test_support::game_state();
-        let nation = MajorNationId::new(0);
-        let world = &mut game.start();
+        let mut world = game_state().start();
+        let mut city = player_city(&mut world);
         let mut level = |facility: ExpandableFacility, current| {
-            world.nation_mut::<Production>(nation).production_orders[facility.slot()] = current;
-            facility_expansion(nation, facility, world).next_level
+            city.production.production_orders[facility.slot()] = current;
+            facility_expansion(facility, &city.as_readonly()).next_level
         };
         for (current, expected) in [(0, 1), (4, 2), (8, 3), (24, 4)] {
             assert_eq!(level(ExpandableFacility::TextileMill, current), expected);
@@ -347,78 +236,76 @@ mod tests {
 
     #[test]
     fn construction_and_expansion_reserve_the_exact_step_until_cancelled() {
-        let game = crate::test_support::game_state();
-        let nation = MajorNationId::new(0);
+        let mut world = game_state().start();
+        let mut city = player_city(&mut world);
         let facility = ExpandableFacility::SteelMill;
         let order = CityOrderId::Expansion(facility);
-
-        let world = &mut game.start();
         for (current, expected) in [(0, 2), (4, 8), (8, 16)] {
             let quantity = expected - current;
-
-            world.nation_mut::<Production>(nation).production_orders[facility.slot()] = current;
-            world.nation_mut::<Stockpile>(nation)[ResourceKind::Lumber] = quantity;
-            world.nation_mut::<Stockpile>(nation)[ResourceKind::Steel] = quantity - 1;
-            let terms = facility_expansion(nation, facility, world);
+            city.production.production_orders[facility.slot()] = current;
+            city.stockpile[ResourceKind::Lumber] = quantity;
+            city.stockpile[ResourceKind::Steel] = quantity - 1;
+            let terms = facility_expansion(facility, &city.as_readonly());
             assert_eq!(terms.next_capacity, expected);
             assert!(!terms.can_reserve);
-            assert!(set_facility_expansion(nation, facility, true, world).is_err());
-            assert_eq!(city_order_quantity(nation, order, world), 0);
+            assert!(set_facility_expansion(facility, true, &mut city).is_err());
+            assert_eq!(city.quantity(order), 0);
 
-            world.nation_mut::<Stockpile>(nation)[ResourceKind::Steel] = quantity;
-            assert!(facility_expansion(nation, facility, world).can_reserve);
-            assert_eq!(
-                set_facility_expansion(nation, facility, true, world),
-                Ok(())
-            );
-            assert_eq!(city_order_quantity(nation, order, world), quantity);
-            assert!(facility_expansion(nation, facility, world).can_reserve);
+            city.stockpile[ResourceKind::Steel] = quantity;
+            assert!(facility_expansion(facility, &city.as_readonly()).can_reserve);
+            assert_eq!(set_facility_expansion(facility, true, &mut city), Ok(()));
+            assert_eq!(city.quantity(order), quantity);
+            assert!(facility_expansion(facility, &city.as_readonly()).can_reserve);
             for input in [ResourceKind::Lumber, ResourceKind::Steel] {
-                assert_eq!(world.nation::<Stockpile>(nation)[input], 0);
+                assert_eq!(city.stockpile[input], 0);
             }
 
-            assert_eq!(
-                set_facility_expansion(nation, facility, false, world),
-                Ok(())
-            );
-            assert_eq!(city_order_quantity(nation, order, world), 0);
+            assert_eq!(set_facility_expansion(facility, false, &mut city), Ok(()));
+            assert_eq!(city.quantity(order), 0);
             for input in [ResourceKind::Lumber, ResourceKind::Steel] {
-                assert_eq!(world.nation::<Stockpile>(nation)[input], quantity);
+                assert_eq!(city.stockpile[input], quantity);
             }
         }
     }
 
     #[test]
     fn power_plant_upgrade_checks_available_budget_and_only_charges_or_refunds_once() {
-        let mut game = crate::test_support::game_state();
-        let nation = MajorNationId::new(0);
-        game.nations.major_mut(nation).common.treasury.0 = 4_999;
-        let world = &mut game.start();
-        assert!(!can_afford_power_plant_upgrade(nation, world));
-        let refused = GameSnapshot::capture(world);
-        assert_eq!(order_power_plant_upgrade(nation, world), Err(OrderRefused));
-        assert_eq!(GameSnapshot::capture(world), refused);
-        world.nation_mut::<Credit>(nation).diplomacy_budget_base = 100;
-        assert!(can_afford_power_plant_upgrade(nation, world));
+        let mut world = game_state().start();
+        let nation = world.resource::<TurnState>().active_major_nation();
+        let affordable = |world: &bevy_ecs::world::World| {
+            can_afford_power_plant_upgrade(world.nation(nation), world.nation(nation))
+        };
+        world.nation_mut::<Treasury>(nation).0 = 4_999;
+        assert!(!affordable(&world));
+        let refused = GameSnapshot::capture(&world);
+        world.trigger(UpgradePowerPlant { upgrade: true });
+        assert_eq!(GameSnapshot::capture(&world), refused);
 
-        assert_eq!(order_power_plant_upgrade(nation, world), Ok(()));
-        set_power_plant_upgrade(nation, true, world);
+        world.nation_mut::<Credit>(nation).diplomacy_budget_base = 100;
+        assert!(affordable(&world));
+        world.trigger(UpgradePowerPlant { upgrade: true });
+        assert!(!affordable(&world));
+
+        // A second affordable request must not be charged again.
+        world.nation_mut::<Credit>(nation).diplomacy_budget_base = 500_100;
+        assert!(affordable(&world));
+        world.trigger(UpgradePowerPlant { upgrade: true });
         assert_eq!(world.nation::<Treasury>(nation).0, -1);
         assert!(
             world
                 .nation::<Production>(nation)
                 .power_plant_upgrade_queued
         );
-        assert!(!can_afford_power_plant_upgrade(nation, world));
 
-        set_power_plant_upgrade(nation, false, world);
-        set_power_plant_upgrade(nation, false, world);
+        world.nation_mut::<Credit>(nation).diplomacy_budget_base = 100;
+        world.trigger(UpgradePowerPlant { upgrade: false });
+        world.trigger(UpgradePowerPlant { upgrade: false });
         assert_eq!(world.nation::<Treasury>(nation).0, 4_999);
         assert!(
             !world
                 .nation::<Production>(nation)
                 .power_plant_upgrade_queued
         );
-        assert!(can_afford_power_plant_upgrade(nation, world));
+        assert!(affordable(&world));
     }
 }

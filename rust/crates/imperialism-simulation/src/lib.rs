@@ -3,7 +3,6 @@
 
 #![forbid(unsafe_code)]
 
-mod access;
 mod advisory_missions;
 mod ai;
 mod ai_civilian;
@@ -47,7 +46,6 @@ mod ocean;
 mod order_cycle;
 mod pending;
 mod player;
-mod provinces;
 mod random_map;
 mod random_map_terrain;
 mod random_map_water_merge;
@@ -71,7 +69,6 @@ mod turn_schedule;
 mod turn_tail;
 mod units;
 
-pub use access::{Access, WorldAccess};
 pub use army::{
     AdjustAvailability, Armies, ArmyAvailabilityChange, DismissMarked, FightingUnit, FightingUnits,
     RenameUnit, StationedUnits, ToggleReady, UpgradeUnit,
@@ -101,17 +98,14 @@ pub use civilian_work::{
     can_afford_developer_tile_purchase, developer_tile_purchase_cost,
     engineer_construction_previews,
 };
-pub use civilians::{
-    CivilianPlaces, CivilianWork, civilians_of, front_civilian, front_civilian_of, tile_of,
-};
 pub use combat_moves::pending_land_battle;
 pub use create_random_game::{
     capital_selection_view_origin, create_random_game, create_scenario_game,
 };
 pub use deal_book::{
-    DealBookAidLine, DealBookBidRow, DealBookCategory, DealBookCategoryRow, DealBookDealLine,
-    DealBookHistory, DealBookHistoryGroup, DealBookHistoryRow, DealBookOfferRow, DealBookPages,
-    DealBookTotals, deal_book_category, deal_book_history, deal_book_tab_commodity,
+    DealBookAccounts, DealBookAidLine, DealBookBidRow, DealBookCategory, DealBookCategoryRow,
+    DealBookDealLine, DealBookHistory, DealBookHistoryGroup, DealBookHistoryRow, DealBookOfferRow,
+    DealBookPages, DealBookTotals, deal_book_category, deal_book_tab_commodity,
     deal_book_tab_count, deal_book_tab_index,
 };
 pub use difficulty::DifficultyTable;
@@ -122,7 +116,7 @@ pub use diplomacy::{
 };
 pub use game::OrderRefused;
 pub use game_score::generate_game_score;
-pub use military::{Landings, capitol_province, military_arms};
+pub use military::{Landings, military_arms};
 pub use military_reports::{
     ArmyReportModel, ArmyRosterModel, ArmyRosterRow, EnemyFleetReport, EnemyFleetSource,
     FleetAuthority, FleetReportKind, FleetReportModel, FriendlyFleetReport, GarrisonModel,
@@ -130,9 +124,9 @@ pub use military_reports::{
     army_report_model, army_roster_model, fleet_report_model, garrison_dismissals, garrison_model,
     navy_roster_model,
 };
+pub use nations::NationAccess;
 #[cfg(test)]
 pub(crate) use nations::remove_major;
-pub use nations::{NationAccess, towns_of};
 pub(crate) use navy::FightingShip;
 pub use navy::{
     FightingShips, LooseShips, RenameShip, SeaPatrols, SelectToolbarClass, SetAggression,
@@ -150,7 +144,8 @@ pub use player::{
     ExpandFacility, OpenTradeBoard, OpenTransportBoard, OrderDiplomacy, ResearchRefused,
     SetCityOrder, StepTransport, ToggleResearch, TransportStepped, UpgradePowerPlant, VisitScreen,
 };
-pub use provinces::ProvinceOwners;
+pub type ProvinceOwners<'w, 's> =
+    bevy_ecs::prelude::Query<'w, 's, &'static imperialism_model::ProvinceOwner>;
 pub use random_map::{
     COARSE_MAP_CELL_COUNT, COARSE_MAP_HEIGHT, COARSE_MAP_WIDTH, EXPANDED_MAP_HEIGHT,
     EXPANDED_MAP_WIDTH, RANDOM_MAP_CLASS_COUNT,
@@ -163,8 +158,8 @@ pub use random_map_terrain::{
 pub use simulation::{SimulationPlugin, StartGame};
 
 pub use city::buildings::{
-    can_afford_power_plant_upgrade, facility_expansion, order_power_plant_upgrade,
-    set_facility_expansion, set_power_plant_upgrade,
+    can_afford_power_plant_upgrade, facility_expansion, set_facility_expansion,
+    set_power_plant_upgrade,
 };
 pub use city::production::api::{
     CityEconomy, CityEconomyItem, CityEconomyReadOnly, CityEconomyReadOnlyItem,
@@ -177,6 +172,7 @@ pub use diplomacy_phase::council::{
     CouncilPower, CouncilRatings, council_ratings, council_vote_counts,
 };
 pub use mapped_flavor_text::generate_ethnic_name;
+pub use military_cleanup::{Frontiers, map_frontiers};
 pub use military_phase::nation_is_eligible_for_optional_phase;
 pub use navy_orders::execution::pending_naval_battle;
 pub use navy_orders::naval_battle::{apply_navy_action, navy_battle, set_navy_targeting};
@@ -187,7 +183,7 @@ pub use navy_orders::player::{
 pub use navy_orders::roster::{SelectRosterShip, next_navy_order_zone};
 #[cfg(any(test, feature = "oracle"))]
 pub use recruitment::produce_military_recruits;
-pub use recruitment::{GrantOpeningCivilians, produce_civilian_recruits};
+pub use recruitment::{CivilianRecruits, GrantOpeningCivilians};
 pub use rng::hash_retail_scenario_tag;
 #[cfg(any(test, feature = "oracle"))]
 pub use simulation::RetailStep;
@@ -206,10 +202,7 @@ pub use tactical_battle::{
 pub use technology::TechnologyResearchRejection;
 #[cfg(any(test, feature = "oracle"))]
 pub use technology::{ActivateLandUnit, FinishResearch, check_technology_advances};
-pub use territory::{
-    change_province_owner, do_nation_territories_share_region_class, national_borders,
-    set_country_status,
-};
+pub use territory::{ChangeProvinceOwner, national_borders};
 pub use trade::{
     DiplomacyAccount, PlayerTradeOrder, TradeAccounts, TradeOrderEdit, TradeRowStatus,
     add_aid_allocation, can_add_trade_bid, player_trade_order, recall_trade_bids,
@@ -221,8 +214,7 @@ pub use trade_phase::prepare::{prepare_capital_trade_bids, reset_player_trade_ph
 pub use trade_phase::reply_to_trade_offer;
 pub use trade_phase::{TradeAdvice, pending_trade_offer, pending_trade_offer_cursor};
 pub use transport::{
-    CityDemand, TransportRowStatus, add_created_items, allocate_transport_needs, direct_transport,
-    increase_rolling_stock, settle_transported_items, step_transport_allocation,
+    CityDemand, TransportRowStatus, add_created_items, step_transport_allocation,
     transport_row_status,
 };
 pub use turn_advice::{

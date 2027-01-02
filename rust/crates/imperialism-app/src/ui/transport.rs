@@ -165,7 +165,7 @@ fn render_transport(
     mut backgrounds: Query<&mut BackgroundColor>,
     assets: Res<crate::RetailAssetsResource>,
 ) {
-    let (city, capacities, needs) = nations.read(turn.active_major_nation(), &powers);
+    let (city, capacities, needs) = powers.get(nations[turn.active_major_nation()]).unwrap();
     let partial = assets.palette_color(TRANSPORT_GAUGE_PARTIAL_PALETTE);
     let full = assets.palette_color(TRANSPORT_GAUGE_FULL_PALETTE);
     let mut color = |entity, complete| {

@@ -107,15 +107,17 @@ fn dismiss_units(
     map: Res<MapMgr>,
     provinces: Res<ProvinceEntities>,
     nations: Res<NationEntities>,
-    names: Query<&CountryName>,
-    homes: Query<&HomeTile>,
+    countries: Query<(&CountryName, &HomeTile)>,
     units: Query<(&Owner, &StationedIn, &MilitaryOrder, &UnitName)>,
 ) {
     // TGarrisonView::Close changes the minister portrait only when this specific
     // unit is actually dismissed in the capital, including with alerts disabled.
     let player = turn.active_nation;
-    if nations.get(player, &names).map(|name| name.0.as_str()) == Some("Frog")
-        && capitol_province(player, &map, &nations, &homes) == Some(province)
+    if let Some((name, home)) = nations
+        .nation(player)
+        .and_then(|entity| countries.get(entity).ok())
+        && name.0 == "Frog"
+        && home.0.and_then(|tile| map[tile].province) == Some(province)
         && garrison_dismissals(provinces[province], &turn, units.iter())
             .any(|name| name == "Snidely")
     {

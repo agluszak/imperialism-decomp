@@ -1,7 +1,7 @@
 //! The interior minister supplies existing city orders and plans the next production cycle.
 
 use crate::city_transport_phase::CitySlot;
-use crate::technology::{UpgradableUnits, upgrade_military_unit, upgrade_type};
+use crate::technology::{upgrade_military_unit, upgrade_resource_costs, upgrade_type};
 use crate::*;
 use bevy_ecs::prelude::{Entity, In, Query, Res, ResMut, With};
 use enum_map::Enum;
@@ -54,16 +54,7 @@ fn select_city_production_policy_band(rng: &mut SimulationRng, treasury: f32) ->
 /// Their production runs before the minister can place new orders.
 pub(crate) fn rebalance_ai_transport(
     In(entity): In<Entity>,
-    mut cities: Query<
-        (
-            CityEconomy,
-            &mut InteriorCivilianState,
-            &mut NationCapacities,
-            &mut TransportNeeds,
-            &CityPhase,
-        ),
-        With<AutoGreatPowerState>,
-    >,
+    mut cities: Query<MinisterOrders<&CityPhase>, With<AutoGreatPowerState>>,
 ) {
     let (mut city, mut interior, mut capacities, mut needs, phase) =
         cities.get_mut(entity).expect("an AI city has a minister");
@@ -73,44 +64,30 @@ pub(crate) fn rebalance_ai_transport(
     rebalance_transport(&mut city, &mut interior, &mut capacities, &mut needs, phase);
 }
 
-type MinisterOrders<'a> = (
+type MinisterOrders<'a, Other> = (
     CityEconomy,
     &'a mut InteriorCivilianState,
     &'a mut NationCapacities,
     &'a mut TransportNeeds,
-    &'a mut PendingShip,
-    &'a mut ForeignTradeState,
+    Other,
 );
 
 /// TCityInteriorMinister::FillOrders after TCity::EndCityPhase. Order limits
 /// change as each row reserves stock, transport, labor and cash.
 pub(crate) fn plan_ai_orders(
-    mut slot: ResMut<CitySlot>,
+    slot: Res<CitySlot>,
     turn: Res<TurnState>,
     technology: Res<TechnologyState>,
     mut rng: ResMut<SimulationRng>,
-    mut cities: Query<MinisterOrders, With<AutoGreatPowerState>>,
-    mut units: UpgradableUnits,
+    mut cities: Query<MinisterOrders<&mut ForeignTradeState>, With<AutoGreatPowerState>>,
 ) {
-    let (mut city, interior, capacities, needs, mut pending_ship, mut trade) = cities
+    let (mut city, interior, capacities, needs, mut trade) = cities
         .get_mut(slot.entity)
         .expect("an AI city has a minister");
     let nation = slot.nation;
     let interior = interior.into_inner();
     let capacities = capacities.into_inner();
     let needs = needs.into_inner();
-    clear_ai_city_orders(&mut city);
-    slot.army_arms += process_ai_city_orders(
-        nation,
-        &turn,
-        &technology,
-        &mut city,
-        interior,
-        capacities,
-        needs,
-        &mut pending_ship,
-        &mut units,
-    );
     let (temporary_lumber, low_skill_shortfall) =
         rebalance_ai_labor(&mut city, interior, capacities, needs);
     choose_ai_expansion(
@@ -275,7 +252,11 @@ impl SupplyPolicy {
     }
 }
 
-fn clear_ai_city_orders(city: &mut CityEconomyItem<'_, '_>) {
+pub(crate) fn clear_ai_city_orders(
+    slot: Res<CitySlot>,
+    mut cities: Query<CityEconomy, With<AutoGreatPowerState>>,
+) {
+    let mut city = cities.get_mut(slot.entity).expect("an AI city has orders");
     let _ = city.set_quantity(CityOrderId::FoodProcessing, 0);
     for output in ManufacturedItem::ALL {
         let _ = city.set_quantity(CityOrderId::Item(output), 0);
@@ -302,19 +283,22 @@ fn clear_ai_city_orders(city: &mut CityEconomyItem<'_, '_>) {
     let _ = city.set_quantity(CityOrderId::PopulationGrowth, 0);
 }
 
-/// Return the change in arms already in service. Recruitment orders only
-/// contribute to the growth calculation when their recruits arrive.
+/// A successful upgrade changes arms in service immediately. A recruit
+/// contributes only once production delivers it.
 pub(crate) fn process_ai_city_orders(
-    nation: MajorNationId,
-    turn: &TurnState,
-    technology: &TechnologyState,
-    city: &mut CityEconomyItem<'_, '_>,
-    interior: &mut InteriorCivilianState,
-    capacities: &mut NationCapacities,
-    needs: &mut TransportNeeds,
-    pending_ship: &mut PendingShip,
-    units: &mut UpgradableUnits,
-) -> i32 {
+    mut slot: ResMut<CitySlot>,
+    turn: Res<TurnState>,
+    technology: Res<TechnologyState>,
+    mut cities: Query<MinisterOrders<&mut PendingShip>, With<AutoGreatPowerState>>,
+    mut units: Query<&mut MilitaryUnitKind>,
+) {
+    let (mut accounts, interior, capacities, needs, mut pending_ship) = cities
+        .get_mut(slot.entity)
+        .expect("an AI city has a minister");
+    let city = &mut accounts;
+    let interior = interior.into_inner();
+    let capacities = capacities.into_inner();
+    let needs = needs.into_inner();
     let recruitment_allowed = city.workforce.count >= 7;
     if !recruitment_allowed {
         let demand = &mut interior.city_order_demand.population_growth;
@@ -329,7 +313,7 @@ pub(crate) fn process_ai_city_orders(
         -80_000
     };
     if city.treasury.0 < treasury_threshold {
-        return 0;
+        return;
     }
 
     if recruitment_allowed {
@@ -352,20 +336,68 @@ pub(crate) fn process_ai_city_orders(
     }
 
     // ProcessCityOrders drains one-shot development requests from year five.
-    let arms_delta = if turn.economic_turn / 4 > 3 {
-        process_ai_development_requests(
-            nation,
-            recruitment_allowed,
-            technology,
-            city,
-            interior,
-            capacities,
-            needs,
-            units,
-        )
+    let requests = if turn.economic_turn / 4 > 3 {
+        std::mem::take(&mut interior.pending_development_actions)
     } else {
-        0
+        Vec::new()
     };
+    for request in requests {
+        let requested = match request {
+            PendingDevelopmentAction::Industry { slot } => {
+                // IndustryOrder queues the ship in the industry capability slot.
+                let row = city.orders.ships.iter().find_map(|(row, order)| {
+                    (order.ship_type.retail() == slot.retail()).then_some(row)
+                });
+                if let Some(row) = row {
+                    issue_ai_ship_order(row, 1, city, interior, capacities, needs);
+                    interior.city_order_demand.ships[row] = 0;
+                }
+                continue;
+            }
+            PendingDevelopmentAction::LandUnit { unit_type } => unit_type,
+        };
+
+        if let Some((kind, next, seniority, entity)) = slot.next_upgrade(requested, &technology) {
+            let mut current = units
+                .get_mut(entity)
+                .expect("a regiment from this power's roster");
+            if upgrade_military_unit(
+                slot.nation,
+                &mut current,
+                &technology,
+                &mut city.treasury,
+                city.eligible,
+                city.credit,
+                &mut city.stockpile,
+            ) {
+                // The next request can upgrade this same regiment again.
+                slot.army_arms += next.arms_required() - kind.arms_required();
+                slot.upgrades.get_mut(&kind).unwrap().pop_first();
+                slot.upgrades
+                    .entry(next)
+                    .or_default()
+                    .insert((seniority, entity));
+                continue;
+            }
+            let (arms, _, fuel) = upgrade_resource_costs(next);
+            for (resource, amount) in [(ResourceKind::Arms, arms), (ResourceKind::Fuel, fuel)] {
+                SupplyPolicy::Production
+                    .allocate(resource, amount, city, interior, capacities, needs);
+            }
+        }
+        if !recruitment_allowed {
+            continue;
+        }
+        let row = city
+            .orders
+            .military_recruitment
+            .iter()
+            .find_map(|(category, order)| (order.unit_kind == requested).then_some(category));
+        if let Some(category) = row {
+            issue_ai_military_order(category, 1, city, interior, capacities, needs);
+            interior.city_order_demand.military_recruitment[category] = 0;
+        }
+    }
 
     for slot in (0..enum_map::enum_len::<ShipOrderSlot>()).map(ShipOrderSlot::from_usize) {
         let requested = interior.city_order_demand.ships[slot];
@@ -387,104 +419,28 @@ pub(crate) fn process_ai_city_orders(
             }
         }
     }
-    arms_delta
 }
 
-fn process_ai_development_requests(
-    nation: MajorNationId,
-    recruitment_allowed: bool,
-    technology: &TechnologyState,
-    city: &mut CityEconomyItem<'_, '_>,
-    interior: &mut InteriorCivilianState,
-    capacities: &mut NationCapacities,
-    needs: &mut TransportNeeds,
-    units: &mut UpgradableUnits,
-) -> i32 {
-    let mut arms_delta = 0;
-    let requests = std::mem::take(&mut interior.pending_development_actions);
-    for request in requests {
-        match request {
-            PendingDevelopmentAction::LandUnit { unit_type } => {
-                if let Some(delta) = attempt_ai_unit_upgrade(
-                    nation, unit_type, technology, city, interior, capacities, needs, units,
-                ) {
-                    arms_delta += delta;
-                    continue;
-                }
-                if !recruitment_allowed {
-                    continue;
-                }
-                let row = city
-                    .orders
-                    .military_recruitment
-                    .iter()
-                    .find_map(|(category, order)| {
-                        (order.unit_kind == unit_type).then_some(category)
-                    });
-                if let Some(category) = row {
-                    issue_ai_military_order(category, 1, city, interior, capacities, needs);
-                    interior.city_order_demand.military_recruitment[category] = 0;
-                }
-            }
-            PendingDevelopmentAction::Industry { slot } => {
-                // IndustryOrder queues the ship type in the industry capability slot.
-                let row = city.orders.ships.iter().find_map(|(row, order)| {
-                    (order.ship_type.retail() == slot.retail()).then_some(row)
-                });
-                if let Some(row) = row {
-                    issue_ai_ship_order(row, 1, city, interior, capacities, needs);
-                    interior.city_order_demand.ships[row] = 0;
-                }
-            }
-        }
+impl CitySlot {
+    /// Only the oldest regiment of each kind can win. An exact successor
+    /// beats all alternatives, then seniority decides between eligible kinds.
+    fn next_upgrade(
+        &self,
+        requested: MilitaryUnitKind,
+        technology: &TechnologyState,
+    ) -> Option<(MilitaryUnitKind, MilitaryUnitKind, Seniority, Entity)> {
+        self.upgrades
+            .iter()
+            .filter_map(|(&kind, roster)| {
+                let &(seniority, entity) = roster.first()?;
+                let next = upgrade_type(self.nation, kind, technology)?;
+                let fallback = AI_CLASS[requested] != TacticalCombatClass::Support
+                    && !kind.is_militia_category()
+                    && AI_CLASS[kind] == AI_CLASS[requested];
+                (next == requested || fallback).then_some((kind, next, seniority, entity))
+            })
+            .min_by_key(|&(_, next, seniority, _)| (next != requested, seniority))
     }
-    arms_delta
-}
-
-/// An upgrade can succeed without changing the amount of arms in service.
-fn attempt_ai_unit_upgrade(
-    nation: MajorNationId,
-    requested: MilitaryUnitKind,
-    technology: &TechnologyState,
-    city: &mut CityEconomyItem<'_, '_>,
-    interior: &mut InteriorCivilianState,
-    capacities: &mut NationCapacities,
-    needs: &mut TransportNeeds,
-    units: &mut UpgradableUnits,
-) -> Option<i32> {
-    use imperialism_model::AI_CLASS;
-    // An exact successor takes precedence over every fallback. Within
-    // either group retail takes the first unit in the nation's roster.
-    let (_, _, unit, candidate) = units
-        .iter()
-        .filter(|(_, _, owner, _)| owner.0 == nation.nation())
-        .filter_map(|(unit, &seniority, _, &kind)| {
-            let upgrade = upgrade_type(nation, kind, technology)?;
-            let exact = upgrade == requested;
-            let fallback = AI_CLASS[requested] != TacticalCombatClass::Support
-                && !kind.is_militia_category()
-                && AI_CLASS[kind] == AI_CLASS[requested];
-            (exact || fallback).then_some((!exact, seniority, unit, upgrade))
-        })
-        .min_by_key(|&(fallback, seniority, ..)| (fallback, seniority))?;
-    let (.., mut kind) = units.get_mut(unit).expect("the unit was just listed");
-    let before = kind.arms_required();
-    if upgrade_military_unit(
-        nation,
-        &mut kind,
-        technology,
-        &mut city.treasury,
-        city.eligible,
-        city.credit,
-        &mut city.stockpile,
-    ) {
-        return Some(kind.arms_required() - before);
-    }
-    let (arms, _, fuel) = crate::technology::upgrade_resource_costs(candidate);
-    for (resource, amount) in [(ResourceKind::Arms, arms), (ResourceKind::Fuel, fuel)] {
-        SupplyPolicy::Production.allocate(resource, amount, city, interior, capacities, needs);
-    }
-    None
 }
 
 fn issue_ai_ship_order(

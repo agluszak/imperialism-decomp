@@ -1,5 +1,5 @@
 use crate::trade_phase::active_trade_ranking;
-use bevy_ecs::prelude::Query;
+use bevy_ecs::query::QueryData;
 use imperialism_model::*;
 
 const PAGE_BOTTOM: i32 = 339;
@@ -230,106 +230,112 @@ impl DealBookCategory {
     }
 }
 
-pub fn deal_book_history(
-    nation: MajorNationId,
-    market: &TradeMarket,
-    nations: &NationEntities,
-    deal_books: &Query<&DealBook>,
-    aid: &Query<&AidAllocation>,
-    credits: &Query<&Credit>,
-    budgets: &Query<&BudgetPool>,
-    military_budgets: &Query<&MilitaryBudget>,
-) -> DealBookHistory {
-    let mut sold = Vec::new();
-    let mut bought = Vec::new();
-    for commodity in all_trade_commodities() {
-        let entries = &nations.read(nation, deal_books).0[commodity];
-        if entries.is_empty() {
-            continue;
-        }
-        let market_price = market.rows[commodity].price;
-        let deals = entries
-            .iter()
-            .map(|entry| DealBookDealLine {
-                commodity,
-                kind: entry.kind,
-                counterparty: entry.nation,
-                amount: entry.amount,
-                unit_price: entry.unit_price,
-                market_price,
-            })
-            .collect();
-        let group = DealBookHistoryGroup::Commodity {
-            commodity,
-            market_price,
-            deals,
-        };
-        if entries[0].kind == DealBookEntryKind::Offer {
-            bought.push(group);
-        } else {
-            sold.push(group);
-        }
-    }
+/// The ledger and balances shown together on a great power's history pages.
+#[derive(QueryData)]
+pub struct DealBookAccounts {
+    ledger: &'static DealBook,
+    aid: &'static AidAllocation,
+    credit: &'static Credit,
+    budget: &'static BudgetPool,
+    military: &'static MilitaryBudget,
+}
 
-    let aid = nations.read(nation, aid);
-    let aid_total = all_resources()
-        .map(|resource| aid_column_total(aid, resource))
-        .sum();
-    if aid_total != 0 {
-        sold.push(DealBookHistoryGroup::AidHeading);
-        for resource in all_resources() {
-            if aid_column_total(aid, resource) == 0 {
+impl DealBookAccountsItem<'_, '_> {
+    pub fn history(&self, market: &TradeMarket, nations: &NationEntities) -> DealBookHistory {
+        let Self {
+            ledger,
+            aid,
+            credit,
+            budget,
+            military,
+        } = *self;
+        let mut sold = Vec::new();
+        let mut bought = Vec::new();
+        for commodity in all_trade_commodities() {
+            let entries = &ledger.0[commodity];
+            if entries.is_empty() {
                 continue;
             }
-            let mut lines = Vec::new();
-            for minor in MinorNationId::all() {
-                if !nations.contains(minor) {
+            let market_price = market.rows[commodity].price;
+            let deals = entries
+                .iter()
+                .map(|entry| DealBookDealLine {
+                    commodity,
+                    kind: entry.kind,
+                    counterparty: entry.nation,
+                    amount: entry.amount,
+                    unit_price: entry.unit_price,
+                    market_price,
+                })
+                .collect();
+            let group = DealBookHistoryGroup::Commodity {
+                commodity,
+                market_price,
+                deals,
+            };
+            if entries[0].kind == DealBookEntryKind::Offer {
+                bought.push(group);
+            } else {
+                sold.push(group);
+            }
+        }
+
+        let aid_total = all_resources()
+            .map(|resource| aid_column_total(aid, resource))
+            .sum();
+        if aid_total != 0 {
+            sold.push(DealBookHistoryGroup::AidHeading);
+            for resource in all_resources() {
+                if aid_column_total(aid, resource) == 0 {
                     continue;
                 }
-                let amount = aid.aid_allocation_by_minor_nation[minor][resource];
-                if amount == 0 {
-                    continue;
+                let mut lines = Vec::new();
+                for minor in MinorNationId::all() {
+                    if !nations.contains(minor) {
+                        continue;
+                    }
+                    let amount = aid.aid_allocation_by_minor_nation[minor][resource];
+                    if amount == 0 {
+                        continue;
+                    }
+                    lines.push(DealBookAidLine {
+                        nation: minor.nation(),
+                        amount,
+                    });
                 }
-                lines.push(DealBookAidLine {
-                    nation: minor.nation(),
-                    amount,
+                sold.push(DealBookHistoryGroup::Aid {
+                    resource,
+                    market_price: header_price(resource, market),
+                    lines,
                 });
             }
-            sold.push(DealBookHistoryGroup::Aid {
-                resource,
-                market_price: header_price(resource, market),
-                lines,
-            });
         }
-    }
 
-    DealBookHistory {
-        sold,
-        bought,
-        totals: DealBookTotals {
-            budget_pool_base: nations.read(nation, budgets).budget_pool_base,
-            budget_pool_delta: nations.read(nation, budgets).budget_pool_delta,
-            military_expenses: nations.read(nation, military_budgets).military_expenses,
-            aid_total,
-            pressure_counter: nations.read(nation, credits).pressure_counter,
-            escalation_counter: nations.read(nation, credits).escalation_counter,
-            pending_commitment_cost: nations.read(nation, credits).pending_commitment_cost,
-            remaining: aid_total
-                + nations.read(nation, budgets).budget_pool_base
-                + nations.read(nation, budgets).budget_pool_delta
-                - nations.read(nation, military_budgets).military_expenses
-                - nations.read(nation, credits).pending_commitment_cost,
-            diplomacy_budget_base: nations.read(nation, credits).diplomacy_budget_base,
-        },
+        DealBookHistory {
+            sold,
+            bought,
+            totals: DealBookTotals {
+                budget_pool_base: budget.budget_pool_base,
+                budget_pool_delta: budget.budget_pool_delta,
+                military_expenses: military.military_expenses,
+                aid_total,
+                pressure_counter: credit.pressure_counter,
+                escalation_counter: credit.escalation_counter,
+                pending_commitment_cost: credit.pending_commitment_cost,
+                remaining: aid_total + budget.budget_pool_base + budget.budget_pool_delta
+                    - military.military_expenses
+                    - credit.pending_commitment_cost,
+                diplomacy_budget_base: credit.diplomacy_budget_base,
+            },
+        }
     }
 }
 
-pub fn deal_book_category(
+pub fn deal_book_category<'a>(
     nation: MajorNationId,
     commodity: TradeCommodity,
     market: &TradeMarket,
-    nations: &NationEntities,
-    deal_books: &Query<&DealBook>,
+    deal_books: impl IntoIterator<Item = (&'a NationId, &'a DealBook)>,
     continuation: &TurnContinuation,
 ) -> DealBookCategory {
     let current = &market.rows[commodity].current_offer_by_nation;
@@ -343,11 +349,11 @@ pub fn deal_book_category(
         }
     } else {
         // Once trading is finished, a sale may appear in both ledgers.
-        for owner in nations.majors() {
-            for entry in &nations.read(owner, deal_books).0[commodity] {
+        for (&owner, ledger) in deal_books {
+            for entry in &ledger.0[commodity] {
                 let (seller, buyer) = match entry.kind {
-                    DealBookEntryKind::Accept => (owner.nation(), entry.nation),
-                    DealBookEntryKind::Offer => (entry.nation, owner.nation()),
+                    DealBookEntryKind::Accept => (owner, entry.nation),
+                    DealBookEntryKind::Offer => (entry.nation, owner),
                 };
                 if seller != buyer {
                     bidders[seller].push(buyer);
@@ -524,53 +530,30 @@ fn start_new_page_if_needed<T>(pages: &mut Vec<Vec<T>>, y: &mut i32, needed: i32
 mod tests {
     use super::*;
     use crate::StartGame;
-    use crate::WorldAccess;
     use crate::test_support::game_state;
-    use bevy_ecs::prelude::{Res, World};
+    use bevy_ecs::prelude::World;
 
     fn deal_book_category(
         nation: MajorNationId,
         commodity: TradeCommodity,
         world: &mut World,
     ) -> DealBookCategory {
-        world.access(
-            |market: Res<TradeMarket>,
-             nations: Res<NationEntities>,
-             deal_books: Query<&DealBook>,
-             continuation: Res<TurnContinuation>| {
-                super::deal_book_category(
-                    nation,
-                    commodity,
-                    &market,
-                    &nations,
-                    &deal_books,
-                    &continuation,
-                )
-            },
+        let mut ledgers = world.query::<(&NationId, &DealBook)>();
+        super::deal_book_category(
+            nation,
+            commodity,
+            world.resource(),
+            ledgers.iter(world),
+            world.resource(),
         )
     }
 
-    fn deal_book_history(nation: MajorNationId, world: &mut World) -> DealBookHistory {
-        world.access(
-            |market: Res<TradeMarket>,
-             nations: Res<NationEntities>,
-             deal_books: Query<&DealBook>,
-             aid: Query<&AidAllocation>,
-             credits: Query<&Credit>,
-             budgets: Query<&BudgetPool>,
-             military_budgets: Query<&MilitaryBudget>| {
-                super::deal_book_history(
-                    nation,
-                    &market,
-                    &nations,
-                    &deal_books,
-                    &aid,
-                    &credits,
-                    &budgets,
-                    &military_budgets,
-                )
-            },
-        )
+    fn deal_book_history(nation: MajorNationId, world: &World) -> DealBookHistory {
+        let nations = world.resource::<NationEntities>();
+        world
+            .entity(nations.nation(nation).unwrap())
+            .components::<DealBookAccounts>()
+            .history(world.resource(), nations)
     }
 
     fn nation(slot: u8) -> NationId {

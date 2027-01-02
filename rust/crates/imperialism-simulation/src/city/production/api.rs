@@ -127,6 +127,10 @@ impl CityEconomyItem<'_, '_> {
     }
 
     pub fn limit(&self, order: CityOrderId) -> OrderLimit {
+        self.as_readonly().limit(order)
+    }
+
+    pub(crate) fn as_readonly(&self) -> CityEconomyReadOnlyItem<'_, '_> {
         CityEconomyReadOnlyItem {
             orders: &self.orders,
             treasury: &self.treasury,
@@ -136,7 +140,6 @@ impl CityEconomyItem<'_, '_> {
             stockpile: &self.stockpile,
             workforce: &self.workforce,
         }
-        .limit(order)
     }
 
     /// Rejected quantities can still update the limiting constraint.

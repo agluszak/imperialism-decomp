@@ -1,6 +1,6 @@
-use crate::army::garrison;
-use crate::navy_orders::assessment::navy_zone_similarity_score;
+use crate::navy_orders::assessment::control_score;
 use crate::navy_orders::execution::occupy_new_ship_zone;
+use crate::navy_orders::{NavyPriorityTable, accumulate_ship_categories, navy_category_baselines};
 use crate::*;
 use bevy_ecs::prelude::*;
 use bevy_ecs::system::SystemParam;
@@ -16,21 +16,6 @@ pub(crate) const ARMY_POWER_WEIGHT: MilitaryUnitTable<i32> = MilitaryUnitTable::
 
 pub(crate) const NAVY_ARMS_BY_SHIP_TYPE: ShipTypeTable<i32> =
     ShipTypeTable::from_array([0, 0, 0, 2, 5, 0, 0, 3, 6, 15, 0, 8, 24, 18]);
-
-pub(crate) fn army_unit_power(nation: NationId, units: &FightingUnits) -> i32 {
-    units
-        .iter()
-        .filter(|(_, owner, ..)| owner.0 == nation)
-        .map(|(_, _, kind, ..)| kind.arms_required())
-        .sum()
-}
-
-pub(crate) fn navy_arms(nation: NationId, navy: &FightingShips) -> i32 {
-    navy.iter()
-        .filter(|(owner, ..)| owner.0 == nation)
-        .map(|(_, _, &ship_type, ..)| NAVY_ARMS_BY_SHIP_TYPE[ship_type])
-        .sum()
-}
 
 /// The limits on `GetMilitaryPower` and `GetTotalNavalForce` stay fixed
 /// through diplomacy, even when a colony contributes its army mid-turn.
@@ -98,10 +83,10 @@ pub(crate) fn charge_maintenance(arms: i32, treasury: &mut Treasury, budget: &mu
     treasury.0 -= budget.military_expenses;
 }
 
-pub(crate) fn observe_commands(world: &mut World) {
-    world.add_observer(register_ship);
-    world.add_observer(occupy_new_ship_zone);
-    world.add_observer(commission_admiral);
+pub(crate) fn register(app: &mut bevy_app::App) {
+    app.add_observer(register_ship);
+    app.add_observer(occupy_new_ship_zone);
+    app.add_observer(commission_admiral);
 }
 
 #[derive(EntityEvent)]
@@ -200,45 +185,32 @@ fn unused_name(
     }
 }
 
-pub(crate) fn land_capitol_threatened(
-    nation: MajorNationId,
-    map: &MapMgr,
-    provinces: &ProvinceEntities,
-    owners: &ProvinceOwners,
-    forts: &Query<&Fortification>,
-    diplomacy: &DiplomacyState,
-    nations: &NationEntities,
-    homes: &Query<&HomeTile>,
-    units: &FightingUnits,
-    landings: &Landings,
-) -> bool {
-    let Some(capitol) = capitol_province(nation.nation(), map, nations, homes) else {
-        return false;
-    };
-    stationed_unit_scores(provinces[capitol], units).similarity(TACTICAL_COMPOSITION.baseline)
-        < cross_nation_support_score(
-            capitol, map, provinces, owners, forts, diplomacy, units, landings,
-        )
-}
-
-pub(crate) fn navy_capitol_threatened(
+pub(crate) fn navy_capitol_threatened<'a>(
     nation: MajorNationId,
     map: &MapMgr,
     ocean: &Ocean,
     technology: &TechnologyState,
     diplomacy: &DiplomacyState,
-    navy: &FightingShips,
+    navy: impl Iterator<Item = FightingShip<'a>>,
 ) -> bool {
     let Some(first) = capital_approach(nation.nation(), map, ocean) else {
         return false;
     };
-    navy_zone_similarity_score(first, |owner| owner == nation.nation(), technology, navy)
-        < navy_zone_similarity_score(
-            first,
-            |owner| diplomacy.relationships[nation.nation()][owner] == DiplomaticRelationship::War,
-            technology,
-            navy,
-        )
+    let mut friendly = NavyPriorityTable::default();
+    let mut hostile = NavyPriorityTable::default();
+    let baselines = navy_category_baselines(&technology.industry_enabled_by_slot);
+    for ship @ (owner, zone, ..) in navy {
+        if zone.0 != first {
+            continue;
+        }
+        if owner.0 == nation.nation() {
+            accumulate_ship_categories(ship, &mut friendly, &baselines, 1.0);
+        }
+        if diplomacy.relationships[nation.nation()][owner.0] == DiplomaticRelationship::War {
+            accumulate_ship_categories(ship, &mut hostile, &baselines, 1.0);
+        }
+    }
+    control_score(friendly) < control_score(hostile)
 }
 
 pub(crate) fn capital_approach(
@@ -254,52 +226,84 @@ pub(crate) fn capital_approach(
         .copied()
 }
 
-/// `TCountry::GetCapitolProvince`: the province/city record of the nation's home tile.
-pub fn capitol_province(
-    nation: NationId,
-    map: &MapMgr,
-    nations: &NationEntities,
-    homes: &Query<&HomeTile>,
-) -> Option<ProvinceId> {
-    let home = nations.get(nation, homes).and_then(|home| home.0)?;
-    map[home].province
+/// A strength comparison can involve every hostile province. Group the
+/// stationed troops once, preserving the seniority order used for landings.
+#[derive(Default)]
+pub(crate) struct Garrison {
+    pub owner: Option<NationId>,
+    pub fort: FortLevel,
+    troops: Vec<Troop>,
 }
 
-pub(crate) fn stationed_unit_scores(province: Entity, units: &FightingUnits) -> ActionClassScores {
-    let mut scores = ActionClassScores::default();
-    for unit in garrison(province, units) {
-        accumulate_unit_priority(unit, &mut scores, 1.0, PROVINCE_UNIT_ORDER_WEIGHT);
+pub(crate) type DefendedProvinces<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static ProvinceId,
+        &'static ProvinceOwner,
+        &'static Fortification,
+    ),
+>;
+
+pub(crate) fn garrisons<'a>(
+    provinces: impl Iterator<Item = (Entity, &'a ProvinceId, &'a ProvinceOwner, &'a Fortification)>,
+    armies: impl Iterator<Item = FightingUnit<'a>>,
+) -> ProvinceTable<Garrison> {
+    let mut stationed = bevy_ecs::entity::EntityHashMap::<Vec<Troop>>::default();
+    for (_, _, &kind, &strength, &experience, station) in armies {
+        if let Some(station) = station {
+            stationed
+                .entry(station.0)
+                .or_default()
+                .push((kind, strength, experience));
+        }
     }
-    scores
+    let mut result = ProvinceTable::default();
+    for (entity, &id, owner, fort) in provinces {
+        result[id] = Garrison {
+            owner: owner.0,
+            fort: fort.0,
+            troops: stationed.remove(&entity).unwrap_or_default(),
+        };
+    }
+    result
+}
+
+impl Garrison {
+    pub fn scores(&self) -> ActionClassScores {
+        let mut scores = ActionClassScores::default();
+        for &unit in &self.troops {
+            accumulate_unit_priority(unit, &mut scores, 1.0, PROVINCE_UNIT_ORDER_WEIGHT);
+        }
+        scores
+    }
 }
 
 pub(crate) fn cross_nation_support_score(
     province: ProvinceId,
     map: &MapMgr,
-    provinces: &ProvinceEntities,
-    owners: &ProvinceOwners,
-    forts: &Query<&Fortification>,
+    garrisons: &ProvinceTable<Garrison>,
     diplomacy: &DiplomacyState,
-    units: &FightingUnits,
-    landings: &Landings,
+    landing_capacity: MajorNationTable<i32>,
 ) -> f32 {
-    let Some(owner) = provinces.read(province, owners).0 else {
+    let Some(owner) = garrisons[province].owner else {
         return 0.0;
     };
     let enemies = ProvinceId::all().filter_map(|candidate| {
-        let other = provinces.read(candidate, owners).0?;
+        let other = garrisons[candidate].owner?;
         (other != owner && at_war(other, owner, diplomacy)).then_some((candidate, other))
     });
     let mut scores = ActionClassScores::default();
     supporting_units(
         province,
         map,
-        landings.capacities(province),
+        landing_capacity,
         enemies,
-        |candidate| garrison(provinces[candidate], units),
+        |candidate| garrisons[candidate].troops.iter().copied(),
         |_, unit| accumulate_unit_priority(unit, &mut scores, 1.0, PROVINCE_UNIT_ORDER_WEIGHT),
     );
-    support_score(scores, provinces.read(province, forts).0)
+    support_score(scores, garrisons[province].fort)
 }
 
 pub(crate) type Troop = (MilitaryUnitKind, Strength, Experience);

@@ -2,6 +2,7 @@
 
 use super::province_index;
 use bevy_ecs::prelude::*;
+use bevy_ecs::system::RunSystemOnce;
 use imperialism_model::*;
 use imperialism_simulation::*;
 use serde::{Deserialize, Serialize};
@@ -65,21 +66,21 @@ fn development_result(world: &World, touched: [TileId; 2]) -> DevelopmentResult 
     DevelopmentResult { tiles }
 }
 
-fn civilian_tile(world: &World, worker: CivilianUnitId) -> TileId {
-    GameSnapshot::capture(world)
-        .civilian_units
-        .get(&worker)
+fn worker(id: CivilianUnitId, world: &mut World) -> Entity {
+    world
+        .query::<(Entity, &CivilianUnitId)>()
+        .iter(world)
+        .find(|(_, other)| **other == id)
         .unwrap()
-        .location
-        .tile()
-        .unwrap()
+        .0
 }
 
-fn worker(id: CivilianUnitId, world: &mut World) -> Entity {
-    world.access(|ids: Query<(Entity, &CivilianUnitId)>| {
-        let (worker, _) = ids.iter().find(|(_, other)| **other == id).unwrap();
-        worker
-    })
+fn civilian_tile(world: &World, worker: Entity) -> TileId {
+    world
+        .get::<CivilianLocation>(worker)
+        .unwrap()
+        .tile()
+        .unwrap()
 }
 
 fn build(engineer: CivilianUnitId, choice: EngineerConstructionChoice, world: &mut World) -> bool {
@@ -108,9 +109,8 @@ fn build(engineer: CivilianUnitId, choice: EngineerConstructionChoice, world: &m
 native!(
     completed_resource_development,
     |world, case: ResourceDevelopmentCase| {
-        let workers = [case.extractive_worker, case.surface_worker];
-        let touched = workers.map(|worker| civilian_tile(world, worker));
-        let selected = workers.map(|id| worker(id, world));
+        let selected = [case.extractive_worker, case.surface_worker].map(|id| worker(id, world));
+        let touched = selected.map(|worker| civilian_tile(world, worker));
         differential::advance_selected_workers(world, &selected);
         development_result(world, touched)
     }
@@ -119,16 +119,13 @@ native!(
 native!(
     [completed_rail_section, rail_section_at_zero_turns],
     |world, case: EngineerCase| {
-        let CivilianWorkOrder::LayRail { segment, .. } = GameSnapshot::capture(world)
-            .civilian_units
-            .get(&case.civilian)
-            .unwrap()
-            .order
+        let engineer = worker(case.civilian, world);
+        let CivilianWorkOrder::LayRail { segment, .. } =
+            world.get::<CivilianWorkOrder>(engineer).unwrap()
         else {
             panic!("engineer must be laying rail");
         };
         let touched = [segment.origin(), segment.destination()];
-        let engineer = worker(case.civilian, world);
         differential::advance_selected_workers(world, &[engineer]);
         development_result(world, touched)
     }
@@ -147,19 +144,19 @@ native!(issued_fort, |world, case: EngineerCase| {
 });
 
 native!(issued_rail_section, |world, case: IssuedRailSectionCase| {
-    let origin = civilian_tile(world, case.civilian);
-    {
-        let engineer = worker(case.civilian, world);
-        world.access(
-            |mut workers: CivilianOrders,
-             mut map: ResMut<MapMgr>,
-             technology: Res<TechnologyState>| {
-                workers
-                    .lay_rail(engineer, case.destination, &mut map, &technology)
-                    .unwrap();
+    let engineer = worker(case.civilian, world);
+    let origin = civilian_tile(world, engineer);
+    // The native case applies the order without advancing selection.
+    world
+        .run_system_once(
+            move |mut workers: CivilianOrders,
+                  mut map: ResMut<MapMgr>,
+                  technology: Res<TechnologyState>| {
+                workers.lay_rail(engineer, case.destination, &mut map, &technology)
             },
-        );
-    };
+        )
+        .unwrap()
+        .unwrap();
     development_result(world, [origin, case.destination])
 });
 

@@ -93,16 +93,14 @@ fn bind_detail(
         (pagf_panel, BattleReportSideSlot::Right),
     ] {
         for (index, row) in report.sides[side].children.iter().enumerate() {
-            spawn_detail_row(
-                &mut commands,
-                &mut assets,
-                &art,
-                panel,
-                index,
-                row,
-                &nations,
-                &names,
-            );
+            let owner = (row.detail_identity == BATTLE_REPORT_RUPT_IDENTITY).then(|| {
+                let id = NationId::new(row.strength_bucket as u8);
+                nations
+                    .nation(id)
+                    .and_then(|entity| names.get(entity).ok())
+                    .map_or("", |name| name.0.as_str())
+            });
+            spawn_detail_row(&mut commands, &mut assets, &art, panel, index, row, owner);
         }
     }
     bind_paged_rows(
@@ -121,8 +119,7 @@ fn spawn_detail_row(
     panel: Entity,
     index: usize,
     row: &BattleReportUnit,
-    nations: &NationEntities,
-    names: &Query<&CountryName>,
+    owner: Option<&str>,
 ) {
     commands
         .spawn((
@@ -139,12 +136,8 @@ fn spawn_detail_row(
             BATTLE_REPORT_ARMY_IDENTITY => spawn_army_detail_row(parent, assets, detail, row),
             BATTLE_REPORT_NAVY_IDENTITY => spawn_navy_detail_row(parent, assets, detail, row),
             BATTLE_REPORT_MERC_IDENTITY => spawn_merchant_detail_row(parent, assets, detail, row),
-            BATTLE_REPORT_ITEM_IDENTITY => spawn_item_detail_row(parent, assets, row, None),
-            BATTLE_REPORT_RUPT_IDENTITY => {
-                let owner = nations
-                    .get(NationId::new(row.strength_bucket as u8), names)
-                    .map_or("", |nation| nation.0.as_str());
-                spawn_item_detail_row(parent, assets, row, Some(owner));
+            BATTLE_REPORT_ITEM_IDENTITY | BATTLE_REPORT_RUPT_IDENTITY => {
+                spawn_item_detail_row(parent, assets, row, owner);
             }
             _ => spawn_detail_label(
                 parent,

@@ -2,26 +2,6 @@ use bevy_ecs::component::Mutable;
 use bevy_ecs::prelude::*;
 use imperialism_model::*;
 
-/// The towns of a nation with their tiles, in order.
-pub fn towns_of(
-    nation: MajorNationId,
-    nations: &NationEntities,
-    towns: &Query<&Towns>,
-    town_tiles: &Query<&TownTile>,
-) -> Vec<(TileId, Entity)> {
-    nations
-        .get(nation, towns)
-        .into_iter()
-        .flat_map(|towns| towns.iter())
-        .map(|town| {
-            (
-                town_tiles.get(town).expect("a town stands on a tile").0,
-                town,
-            )
-        })
-        .collect()
-}
-
 /// Despawning a great power also removes its linked towns.
 #[cfg(test)]
 pub(crate) fn remove_major(nation: MajorNationId, world: &mut World) {

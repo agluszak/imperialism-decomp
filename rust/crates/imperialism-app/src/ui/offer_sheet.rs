@@ -53,34 +53,10 @@ fn bind_offer_sheet(
     scene: Single<(Entity, &generated::Flagview8500), Added<generated::Flagview8500>>,
     images: Query<&ImageNode>,
     mut assets: RetailUiAssets,
-    turn: Res<TurnState>,
-    market: Res<TradeMarket>,
     technology: Res<TechnologyState>,
-    nations: Res<NationEntities>,
-    names: Query<&CountryName>,
-    deal_books: Query<&DealBook>,
-    aid: Query<&AidAllocation>,
-    credits: Query<&Credit>,
-    budgets: Query<&BudgetPool>,
-    military_budgets: Query<&MilitaryBudget>,
 ) {
     let (root, scene) = *scene;
-    bind_offer_book(
-        &mut commands,
-        root,
-        scene,
-        &mut assets,
-        &turn,
-        &market,
-        &technology,
-        &nations,
-        &names,
-        &deal_books,
-        &aid,
-        &credits,
-        &budgets,
-        &military_budgets,
-    );
+    bind_offer_book(&mut commands, root, scene, &mut assets, &technology);
     bind_screen_action(
         &mut commands,
         scene.quer,
@@ -168,13 +144,15 @@ fn render_advice(
     let offer = pending_trade_offer(&continuation).expect("trade advice requires an offer");
     let name = |nation| {
         nations
-            .get(nation, &names)
+            .nation(nation)
+            .and_then(|entity| names.get(entity).ok())
             .map(|name| name.0.as_str())
             .unwrap_or_default()
     };
-    let (city, needs, ledger) = nations.read(offer.buyer, &buyers);
+    let (city, needs, ledger) = buyers.get(nations[offer.buyer]).unwrap();
     let status = nations
-        .get(offer.seller, &countries)
+        .nation(offer.seller)
+        .and_then(|entity| countries.get(entity).ok())
         .map(|(_, &status, _)| status);
     let advice = city.trade_advice(offer, &diplomacy, status, needs, ledger);
     let partner = MajorNationId::from_nation(offer.seller)
@@ -208,7 +186,8 @@ fn render_offer_sheet(
     let offer =
         pending_trade_offer(&continuation).expect("Offer Sheet requires a core trade continuation");
     let seller = nations
-        .get(offer.seller, &names)
+        .nation(offer.seller)
+        .and_then(|entity| names.get(entity).ok())
         .map(|name| name.0.as_str())
         .unwrap_or_default();
     let commodity = assets.string(offer.commodity.resource().name_string());
@@ -224,8 +203,9 @@ fn render_offer_sheet(
     texts
         .get_mut(scene.mcap)
         .expect("bound merchant capacity")
-        .0 = nations
-        .read(turn.active_major_nation(), &capacities)
+        .0 = capacities
+        .get(nations[turn.active_major_nation()])
+        .unwrap()
         .available_merchant
         .to_string();
     *amounts.get_mut(scene.purc).expect("bound offer quantity") = EditableText {

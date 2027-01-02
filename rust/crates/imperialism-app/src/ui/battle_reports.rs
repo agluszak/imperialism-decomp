@@ -79,17 +79,18 @@ fn spawn_battle_report(mut commands: Commands) {
 
 fn prepare_battle_report(
     ocean: Res<Ocean>,
-    nations: Res<NationEntities>,
-    names: Query<&CountryName>,
+    names: Query<(&NationId, &CountryName)>,
     mut battle_reports: ResMut<BattleReports>,
     assets: super::retail::RetailTextAssets,
 ) {
     // Every surviving player with reports visits this screen before the
     // newspaper autosave. Reopening the book preserves the original captions.
+    let mut countries = NationTable::default();
+    for (&id, name) in &names {
+        countries[id] = name.0.as_str();
+    }
     capture_battle_report_captions(
-        |report, side| {
-            generate_battle_report_caption(&assets, report, side, &ocean, &nations, &names)
-        },
+        |report, side| generate_battle_report_caption(&assets, report, side, &ocean, &countries),
         &mut battle_reports,
     );
 }
@@ -166,8 +167,7 @@ fn render_battle_report(
     map: Res<MapMgr>,
     ocean: Res<Ocean>,
     nations: Res<NationEntities>,
-    names: Query<&CountryName>,
-    homes: Query<&HomeTile>,
+    countries: Query<(&CountryName, &HomeTile)>,
     battle_reports: Res<BattleReports>,
     screen: Single<(&generated::Diplo1351, &BattleReportView), Changed<BattleReportView>>,
     mut assets: super::RetailUiAssets,
@@ -193,20 +193,37 @@ fn render_battle_report(
     let mut set_text = |entity, value| {
         texts.get_mut(entity).expect("bound battle-report text").0 = value;
     };
-    let (group, index) = battle_report_result_string_index(report, &turn, &map, &nations, &homes);
+    let (group, index) = battle_report_result_string_index(report, turn.active_nation, |nation| {
+        let (_, home) = nations
+            .nation(nation)
+            .and_then(|entity| countries.get(entity).ok())?;
+        map[home.0?].province
+    });
     set_text(scene.resu, assets.get_string(group, index));
-    set_text(
-        scene.loca,
-        battle_report_location_text(
-            &assets,
-            report.kind,
-            &provinces,
-            &titles,
-            &ocean,
-            &nations,
-            &names,
-        ),
-    );
+    let location = match report.kind {
+        BattleReportKind::SeaBattle(zone) | BattleReportKind::MerchantInterception(zone) => {
+            battle_report_zone_name(zone, &ocean).to_owned()
+        }
+        BattleReportKind::Land(id, _) => {
+            let (province, owner) = titles
+                .get(provinces[id])
+                .expect("a province has all its components");
+            // TBattleReportView uses the current province owner. The retail
+            // template has annotated fields such as "[1: provinceName]".
+            let owner = owner
+                .0
+                .and_then(|nation| {
+                    nations
+                        .nation(nation)
+                        .and_then(|entity| countries.get(entity).ok())
+                        .map(|(name, _)| name.0.as_str())
+                })
+                .map(|name| assets.assets().language().plain_country_name(name))
+                .unwrap_or_default();
+            assets.fill_brackets(&assets.get_string(0x273d, 7), &[&province.0, owner]) + " "
+        }
+    };
+    set_text(scene.loca, location);
     for (name, overlay, flag, slot) in [
         (scene.fadm, scene.fshp, scene.fflg, participant),
         (scene.eadm, scene.eshp, scene.eflg, other),
@@ -240,46 +257,14 @@ fn battle_report_zone_name(zone: OceanZoneId, ocean: &Ocean) -> &str {
         .unwrap_or_default()
 }
 
-fn battle_report_location_text(
-    assets: &RetailAssetsResource,
-    kind: BattleReportKind,
-    provinces: &ProvinceEntities,
-    titles: &Query<(&ProvinceName, &ProvinceOwner)>,
-    ocean: &Ocean,
-    nations: &NationEntities,
-    names: &Query<&CountryName>,
-) -> String {
-    match kind {
-        BattleReportKind::SeaBattle(zone) | BattleReportKind::MerchantInterception(zone) => {
-            battle_report_zone_name(zone, ocean).to_owned()
-        }
-        BattleReportKind::Land(id, _) => {
-            let (province, owner) = titles
-                .get(provinces[id])
-                .expect("a province has all its components");
-            // TBattleReportView uses the current province owner. The retail
-            // template has annotated fields such as "[1: provinceName]".
-            let owner = owner
-                .0
-                .and_then(|nation| nations.get(nation, names).map(|name| name.0.as_str()))
-                .map(|name| assets.assets().language().plain_country_name(name))
-                .unwrap_or_default();
-            assets.fill_brackets(&assets.get_string(0x273d, 7), &[&province.0, owner]) + " "
-        }
-    }
-}
-
 /// `RefreshMapContextSelectionPanelAndInfoLabels`: the `resu` string group and
 /// (0-based, pre-`GetString` increment) index recovered from the report kind,
 /// the winner/active-nation relation, and land-battle site ownership.
 fn battle_report_result_string_index(
     report: &BattleReport,
-    turn: &TurnState,
-    map: &MapMgr,
-    nations: &NationEntities,
-    homes: &Query<&HomeTile>,
+    active: NationId,
+    capital: impl Fn(NationId) -> Option<ProvinceId>,
 ) -> (u16, u16) {
-    let active = turn.active_nation;
     let winner = report.participant.unwrap_or(report.displayed_side);
     let other = report.sides[other_side(winner)].nation;
     let relation = if report.sides[winner].nation == active {
@@ -297,11 +282,11 @@ fn battle_report_result_string_index(
             (0x273d, (relation + 42) as u16)
         }
         BattleReportKind::Land(province, LandBattleOutcome::Fought) => {
-            let at_home = capitol_province(active, map, nations, homes) == Some(province);
+            let at_home = capital(active) == Some(province);
             let index = match (relation, report.displayed_side == winner) {
                 _ if at_home && report.sides[report.displayed_side].nation == active => 47,
                 (-1, _) if at_home => 48,
-                (1, true) if capitol_province(other, map, nations, homes) == Some(province) => 47,
+                (1, true) if capital(other) == Some(province) => 47,
                 (1, true) => 3,
                 (1, false) => 6,
                 (-1, true) => 4,

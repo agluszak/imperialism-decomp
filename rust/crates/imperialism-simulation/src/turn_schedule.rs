@@ -224,7 +224,9 @@ fn active_nation_eligible(
 ) -> bool {
     nation_is_eligible_for_optional_phase(
         turn.active_nation,
-        nations.get(turn.active_nation, &statuses),
+        nations
+            .nation(turn.active_nation)
+            .and_then(|entity| statuses.get(entity).ok()),
     )
 }
 

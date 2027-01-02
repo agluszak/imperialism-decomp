@@ -66,7 +66,8 @@ impl Plugin for GameShellPlugin {
         )
         .add_observer(
             apply_shortcut.run_if(screen_accepts_input().and_then(resource_exists::<TurnState>)),
-        );
+        )
+        .add_observer(open_management_screen);
         app.add_systems(
             Update,
             render_game_status
@@ -130,7 +131,7 @@ fn render_game_status(
     }
     let date = retail.turn_date(turn.economic_turn, ", ");
     let nation = turn.active_major_nation();
-    let treasury = format_currency(nations.read(nation, &treasuries).0);
+    let treasury = format_currency(treasuries.get(nations[nation]).unwrap().0);
     for view in &views {
         for (entity, value) in [(view.date, &date), (view.treasury, &treasury)] {
             let mut caption = texts.get_mut(entity).expect("bound status text");
@@ -287,21 +288,18 @@ fn game_window_key(
 fn apply_shortcut(
     shortcut: On<GameShortcut>,
     state: Res<State<AppState>>,
-    turn: Res<TurnState>,
-    nations: Res<NationEntities>,
-    statuses: Query<&CountryStatus>,
     mut audio: crate::media::RetailAudioAssets,
     mut commands: Commands,
-    mut next_state: ResMut<NextState<AppState>>,
 ) {
     audio.play(&mut commands, SoundId::UI_CLICK);
     match *shortcut {
         GameShortcut::Help => map_help::spawn(&mut commands, *state.get()),
-        GameShortcut::Open(screen) => {
-            open_management_screen(screen, &mut next_state, &turn, &nations, &statuses)
-        }
+        GameShortcut::Open(screen) => commands.trigger(OpenManagementScreen(screen)),
     }
 }
+
+#[derive(Event)]
+struct OpenManagementScreen(AppState);
 
 pub(super) fn bind_management_control(
     commands: &mut Commands,
@@ -323,29 +321,30 @@ pub(super) fn bind_management_control(
             .insert(HoverHelpText(help(index)))
             .remove::<Checked>();
     }
-    let open = move |_: On<ScreenAction>,
-                     turn: Res<TurnState>,
-                     nations: Res<NationEntities>,
-                     statuses: Query<&CountryStatus>,
-                     mut next: ResMut<NextState<AppState>>| {
-        open_management_screen(destination, &mut next, &turn, &nations, &statuses);
-    };
     commands.entity(entity).remove::<InteractionDisabled>();
-    bind_screen_action(commands, entity, open);
+    bind_screen_action(
+        commands,
+        entity,
+        move |_: On<ScreenAction>, mut commands: Commands| {
+            commands.trigger(OpenManagementScreen(destination));
+        },
+    );
 }
 
 fn open_management_screen(
-    destination: AppState,
-    next_state: &mut NextState<AppState>,
-    turn: &TurnState,
-    nations: &NationEntities,
-    statuses: &Query<&CountryStatus>,
+    request: On<OpenManagementScreen>,
+    mut next_state: ResMut<NextState<AppState>>,
+    turn: Res<TurnState>,
+    nations: Res<NationEntities>,
+    statuses: Query<&CountryStatus>,
 ) {
     if nation_is_eligible_for_optional_phase(
         turn.active_nation,
-        nations.get(turn.active_nation, statuses),
+        nations
+            .nation(turn.active_nation)
+            .and_then(|entity| statuses.get(entity).ok()),
     ) {
-        next_state.set(destination);
+        next_state.set(request.0);
     }
 }
 

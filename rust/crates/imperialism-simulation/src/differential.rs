@@ -9,7 +9,7 @@ use crate::military_cleanup::{
 use crate::navy_orders::player::coastal_tile_score;
 use crate::navy_orders::zone_hop_distances_from;
 use crate::tactical_battle::army_battle_differential_snapshot;
-use crate::{NationAccess, WorldAccess, national_borders};
+use crate::{NationAccess, national_borders};
 use bevy_ecs::prelude::{IntoSystem, Res, ResMut, World};
 use bevy_ecs::relationship::RelationshipTarget;
 use bevy_ecs::system::RunSystemOnce;
@@ -30,6 +30,7 @@ pub use crate::random_map_terrain::{
 
 pub use crate::trade_phase::take_first_category_deals;
 
+pub use crate::city_economy::transport_directly;
 pub use crate::civilian_work::advance_selected_workers;
 
 /// The native case calls `PayForMilitary` for exactly one power.
@@ -131,18 +132,20 @@ pub fn army_action_before_commit(
     world: &mut World,
     target: TacticalHex,
 ) -> Result<ArmyAction, ArmyActionRejection> {
-    world.access(
-        |turn: Res<TurnState>,
-         mut rng: ResMut<SimulationRng>,
-         mut continuation: ResMut<TurnContinuation>| {
-            crate::tactical_battle::army_action_before_commit(
-                target,
-                &turn,
-                &mut rng,
-                &mut continuation,
-            )
-        },
-    )
+    world
+        .run_system_once(
+            move |turn: Res<TurnState>,
+                  mut rng: ResMut<SimulationRng>,
+                  mut continuation: ResMut<TurnContinuation>| {
+                crate::tactical_battle::army_action_before_commit(
+                    target,
+                    &turn,
+                    &mut rng,
+                    &mut continuation,
+                )
+            },
+        )
+        .unwrap()
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

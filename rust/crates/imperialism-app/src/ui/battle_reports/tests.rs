@@ -6,7 +6,6 @@ use crate::ui::test_support::{self, beginning_of_game};
 use crate::ui::window::ModalWindow;
 use bevy::ui_widgets::Activate;
 use imperialism_model::GameSnapshot;
-use imperialism_simulation::StartGame;
 
 #[test]
 fn stock_bar_source_switches_strips_and_caps_width() {
@@ -44,23 +43,17 @@ fn battle_report_marker_spiral_matches_retail_placement_order() {
     );
 }
 
-fn result_string_index(report: &BattleReport, world: &mut World) -> (u16, u16) {
-    world.access(
-        |turn: Res<TurnState>,
-         map: Res<MapMgr>,
-         nations: Res<NationEntities>,
-         homes: Query<&HomeTile>| {
-            battle_report_result_string_index(report, &turn, &map, &nations, &homes)
-        },
-    )
-}
-
 #[test]
 fn battle_report_result_string_index_follows_retail_decision_tree() {
     let state = beginning_of_game();
-    let world = &mut state.clone().start();
+    let result_string_index = |report: &BattleReport| {
+        battle_report_result_string_index(report, state.turn.active_nation, |nation| {
+            let home = state.nations.common(nation)?.home_tile.0?;
+            state.map[home].province
+        })
+    };
     let report = land_report(state.turn.active_nation, NationId::new(0), 0);
-    assert_eq!(result_string_index(&report, world), (0x273d, 47));
+    assert_eq!(result_string_index(&report), (0x273d, 47));
     // The enemy's capitol, won by that enemy while the active nation is the
     // displayed other side.
     let report = BattleReport {
@@ -68,14 +61,14 @@ fn battle_report_result_string_index_follows_retail_decision_tree() {
         kind: BattleReportKind::Land(ProvinceId::new(80), LandBattleOutcome::Fought),
         ..report
     };
-    assert_eq!(result_string_index(&report, world), (0x273d, 1));
+    assert_eq!(result_string_index(&report), (0x273d, 1));
     // Sea-battle strings key off the winner/active relation alone.
     let report = BattleReport {
         participant: Some(BattleReportSideSlot::Left),
         kind: BattleReportKind::SeaBattle(OceanZoneId::new(0)),
         ..report
     };
-    assert_eq!(result_string_index(&report, world), (0x273c, 8));
+    assert_eq!(result_string_index(&report), (0x273c, 8));
 }
 
 #[test]
@@ -213,15 +206,14 @@ fn intercepted_convoys_list_the_partner_and_merchant_and_cargo_losses() -> anyho
         row(trader, 1, BATTLE_REPORT_MERC_IDENTITY),
         row(resource, 4, BATTLE_REPORT_ITEM_IDENTITY),
     ];
-    let overlay = state
-        .clone()
-        .start()
-        .access(
-            |ocean: Res<Ocean>, nations: Res<NationEntities>, names: Query<&CountryName>| {
-                generate_battle_report_caption(assets, &report, convoy, &ocean, &nations, &names)
-            },
-        )
-        .overlay;
+    let names = NationTable::from_fn(|nation| {
+        state
+            .nations
+            .common(nation)
+            .map_or("", |country| country.display_name.0.as_str())
+    });
+    let overlay =
+        generate_battle_report_caption(assets, &report, convoy, &state.ocean, &names).overlay;
     let lines = overlay.lines().collect::<Vec<_>>();
     let timber = assets.get_string(0x2711, u16::from(ResourceKind::Timber.retail()));
     assert_eq!(lines.len(), 3);

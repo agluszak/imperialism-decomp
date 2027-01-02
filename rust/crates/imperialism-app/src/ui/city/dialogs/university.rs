@@ -97,7 +97,7 @@ pub(in crate::ui::city) fn render_university(
     let normal_color = assets.palette_color(0xd2);
     let warning_color = assets.palette_color(0xcb);
     let nation = turn.active_major_nation();
-    let city = nations.read(nation, &cities);
+    let city = cities.get(nations[nation]).unwrap();
     for (kind, row) in university_rows(scene) {
         row.render(
             &mut ui,

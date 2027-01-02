@@ -123,7 +123,8 @@ fn bind_trade_screen(
 
     // Editing orders leaves cargo capacity, stock, prices and supply needs
     // fixed until we leave the board. Bind those displays once.
-    let (city, capacities, needs, ledger) = nations.read(turn.active_major_nation(), &buyers);
+    let (city, capacities, needs, ledger) =
+        buyers.get(nations[turn.active_major_nation()]).unwrap();
     let capacity = capacities.trade_offer;
     let geometry = trade_amount_bar_geometry(capacity);
     commands
@@ -262,7 +263,7 @@ fn render_trade(
     mut visibility: Query<&mut Visibility>,
 ) {
     let (scene, cards) = *board_view;
-    let (capacities, ledger, stock) = nations.read(turn.active_major_nation(), &buyers);
+    let (capacities, ledger, stock) = buyers.get(nations[turn.active_major_nation()]).unwrap();
     let capacity = capacities.trade_offer;
     let geometry = trade_amount_bar_geometry(capacity);
     let can_add_bid = can_add_trade_bid(capacities, ledger);

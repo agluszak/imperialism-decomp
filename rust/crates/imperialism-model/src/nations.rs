@@ -3,9 +3,7 @@
 
 use crate::game::GamePart;
 use crate::*;
-use bevy_ecs::component::Mutable;
 use bevy_ecs::prelude::*;
-use bevy_ecs::query::{QueryData, QueryFilter, ROQueryItem};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
@@ -43,41 +41,16 @@ impl NationEntities {
     pub fn nation(&self, nation: impl Into<NationId>) -> Option<Entity> {
         self.nations[nation.into()]
     }
+}
 
-    /// Facts about a nation, unless it is gone or has none of the kind.
-    pub fn get<'a, 's, D: QueryData, F: QueryFilter>(
-        &self,
-        nation: impl Into<NationId>,
-        facts: &'a Query<'_, 's, D, F>,
-    ) -> Option<ROQueryItem<'a, 's, D>> {
-        facts.get(self.nation(nation)?).ok()
-    }
+/// Index a known participant. Use `nation` for a slot that may be empty.
+impl<I: Into<NationId>> std::ops::Index<I> for NationEntities {
+    type Output = Entity;
 
-    pub fn get_mut<'a, C: Component<Mutability = Mutable>>(
-        &self,
-        nation: impl Into<NationId>,
-        facts: &'a mut Query<&mut C>,
-    ) -> Option<Mut<'a, C>> {
-        facts.get_mut(self.nation(nation)?).ok()
-    }
-
-    /// Facts that every nation of this kind has, about one that is in the game.
-    pub fn read<'a, 's, D: QueryData, F: QueryFilter>(
-        &self,
-        nation: impl Into<NationId>,
-        facts: &'a Query<'_, 's, D, F>,
-    ) -> ROQueryItem<'a, 's, D> {
-        self.get(nation, facts)
-            .expect("the nation is in the game and has all its components")
-    }
-
-    pub fn write<'a, C: Component<Mutability = Mutable>>(
-        &self,
-        nation: impl Into<NationId>,
-        facts: &'a mut Query<&mut C>,
-    ) -> Mut<'a, C> {
-        self.get_mut(nation, facts)
-            .expect("the nation is in the game and has all its components")
+    fn index(&self, id: I) -> &Entity {
+        self.nations[id.into()]
+            .as_ref()
+            .expect("the nation is in the game")
     }
 }
 

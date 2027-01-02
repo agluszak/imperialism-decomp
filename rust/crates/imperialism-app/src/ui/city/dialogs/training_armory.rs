@@ -89,7 +89,7 @@ pub(in crate::ui::city) fn bind_training(
             .entity(control)
             .insert(HoverHelpText(city_text(&assets, index)));
     }
-    let city = nations.read(turn.active_major_nation(), &cities);
+    let city = cities.get(nations[turn.active_major_nation()]).unwrap();
     for (level, row) in TrainingOrderTable::from_array([scene.trai, scene.prof]) {
         bind_order_bar(&mut commands, row, CityOrderId::Training(level), &city);
     }
@@ -110,7 +110,9 @@ pub(in crate::ui::city) fn bind_armory(
     city_orders: Query<&CityOrders>,
 ) {
     let scene = scenes.of(root);
-    let orders = nations.read(turn.active_major_nation(), &city_orders);
+    let orders = city_orders
+        .get(nations[turn.active_major_nation()])
+        .unwrap();
 
     let normal_color = assets.palette_color(0xd2);
     let (title_font, _, title_line_height, _) = assets.text_style(ARMORY_TITLE_TEXT_STYLE);
@@ -187,7 +189,7 @@ pub(in crate::ui::city) fn render_training(
     mut ui: CityUi,
 ) {
     let (treasury, credit, stockpile, workforce) =
-        nations.read(turn.active_major_nation(), &cities);
+        cities.get(nations[turn.active_major_nation()]).unwrap();
     let budget = credit.available_diplomacy_budget(treasury.0);
     for (level, paper, cash, workers) in [
         (TrainingLevel::Medium, scene.pap1, scene.mon1, scene.untv),
@@ -213,7 +215,7 @@ pub(in crate::ui::city) fn render_armory(
     let (scene, view) = dialog.into_inner();
     let normal_color = assets.palette_color(0xd2);
     let warning_color = assets.palette_color(0xcb);
-    let city = nations.read(turn.active_major_nation(), &cities);
+    let city = cities.get(nations[turn.active_major_nation()]).unwrap();
     for (category, row) in armory_rows(scene) {
         row.render(
             &mut ui,

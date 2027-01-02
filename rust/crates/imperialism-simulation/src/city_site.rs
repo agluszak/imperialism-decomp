@@ -1,9 +1,7 @@
 //! Capital-site selection (`TCitySiteView`) and `TMapMgr::PlaceCity` for random-game start.
 
-use crate::NationAccess;
 use crate::map_geometry::civilian_sea_scan_neighbor;
-use crate::military::capitol_province;
-use bevy_ecs::prelude::{Query, Res, World};
+use bevy_ecs::prelude::{Commands, Event, On, Query, Res, ResMut};
 use bevy_ecs::relationship::RelationshipTarget;
 use imperialism_model::{
     CapitalSite, CountryName, Difficulty, GameData, HexDirection, HomeTile, MajorNationId, MapMgr,
@@ -155,36 +153,50 @@ pub fn place_city(world: &mut MapMgr, tile: TileId, owner_nation: TileOwnerTag) 
     flood_fill_region_marker(world, tile, owner_nation);
 }
 
-/// Confirm the New City dialog. Retail follows with `StartNextPhase()` through
-/// season advance, technology, and the newspaper.
-pub(crate) fn place_capital(site: CapitalSite, world: &mut World) {
-    let owner = TileOwnerTag::from_nation(site.nation().nation());
-    place_city(&mut world.resource_mut::<MapMgr>(), site.tile(), owner);
-    bind_home_city_tile(site.nation(), Some(site.tile()), world);
+/// Keep the starting marker or move it to the site confirmed in New City.
+#[derive(Event)]
+pub(crate) enum FoundCapital {
+    Keep(MajorNationId),
+    Place(CapitalSite),
 }
 
-/// Introductory/Easy path: no city-site selector; bind the frog-city marker.
-pub(crate) fn keep_home_city(nation: MajorNationId, world: &mut World) {
-    bind_home_city_tile(nation, None, world);
-}
-
-/// Turns the FrogCity marker, a nation's first town, into its capital. The
-/// marker stays where it is unless the capital is founded on another tile.
-fn bind_home_city_tile(nation: MajorNationId, tile: Option<TileId>, world: &mut World) {
-    let country = world.resource::<NationEntities>().nation(nation);
-    let country = country.expect("the nation is in the game");
-    let town = world
-        .get::<Towns>(country)
-        .and_then(|towns| towns.collection().first().copied())
-        .expect("great power capital placement requires its FrogCity marker");
-    let mut town = world.entity_mut(town);
-    let tile = tile.unwrap_or_else(|| town.get::<TownTile>().expect("a town stands on a tile").0);
-    let mut state = town.get_mut::<TownState>().expect("a town has its state");
+pub(crate) fn found_capital(
+    request: On<FoundCapital>,
+    mut map: ResMut<MapMgr>,
+    nations: Res<NationEntities>,
+    mut countries: Query<(&Towns, &mut HomeTile)>,
+    mut markers: Query<(&TownTile, &mut TownState)>,
+    mut commands: Commands,
+) {
+    let nation = match *request {
+        FoundCapital::Keep(nation) => nation,
+        FoundCapital::Place(site) => site.nation(),
+    };
+    let country = nations[nation];
+    let (towns, mut home) = countries.get_mut(country).unwrap();
+    let town = towns
+        .collection()
+        .first()
+        .copied()
+        .expect("a great power has a FrogCity marker");
+    let (current, mut state) = markers.get_mut(town).unwrap();
+    let tile = if let FoundCapital::Place(site) = *request {
+        place_city(
+            &mut map,
+            site.tile(),
+            TileOwnerTag::from_nation(nation.nation()),
+        );
+        site.tile()
+    } else {
+        current.0
+    };
     state.name = "FrogCity".to_owned();
     state.owner_nation = nation.nation();
+    home.0 = Some(tile);
     // Relinking moves the marker to the end of the ordered town list.
-    town.insert((TownTile(tile), TownOf(country)));
-    world.nation_mut::<HomeTile>(nation).0 = Some(tile);
+    commands
+        .entity(town)
+        .insert((TownTile(tile), TownOf(country)));
 }
 
 /// `TSimMgr::NameCapitals` (0x581c00) renames the province at each country's
@@ -193,18 +205,16 @@ pub(crate) fn name_capitals(
     map: Res<MapMgr>,
     provinces: Res<ProvinceEntities>,
     nations: Res<NationEntities>,
-    country_names: Query<&CountryName>,
-    homes: Query<&HomeTile>,
+    countries: Query<(&CountryName, &HomeTile)>,
     data: Res<GameData>,
     mut names: Query<&mut ProvinceName>,
 ) {
     let Some((prefix, suffix)) = data.capital_name_affixes.as_deref() else {
         return;
     };
-    for nation in nations.ids() {
-        if let Some(province) = capitol_province(nation, &map, &nations, &homes) {
-            provinces.write(province, &mut names).0 =
-                format!("{prefix}{}{suffix}", nations.read(nation, &country_names).0);
+    for (name, home) in countries.iter_many(nations.in_slot_order()).matched() {
+        if let Some(province) = home.0.and_then(|tile| map[tile].province) {
+            names.get_mut(provinces[province]).unwrap().0 = format!("{prefix}{}{suffix}", name.0);
         }
     }
 }

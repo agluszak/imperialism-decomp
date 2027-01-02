@@ -89,10 +89,7 @@ pub use city::state::{
 };
 pub use city_site::CapitalSite;
 pub use civilian_work::{CivilianCompletion, CivilianWorkOrder, RailSegment};
-pub use civilians::{
-    CurrentWork, CycleOrder, FinishedWork, Registered, StackDepth, StandingCivilians,
-    insert_civilian,
-};
+pub use civilians::{CycleOrder, FinishedWork, Registered, StackDepth, insert_civilian};
 pub use combat_moves::{ArmyStack, CombatMovesContinuation, PendingLandBattle};
 pub use components::{Experience, Owner, Strength, UnitName};
 pub use create_random_game::RandomGameNames;

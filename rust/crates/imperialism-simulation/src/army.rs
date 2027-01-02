@@ -1,16 +1,13 @@
 mod commands;
-use crate::WorldAccess;
 use bevy_ecs::prelude::*;
 pub(crate) use commands::observe as observe_commands;
 pub use commands::{
     AdjustAvailability, ArmyAvailabilityChange, DismissMarked, RenameUnit, ToggleReady, UpgradeUnit,
 };
 use imperialism_model::{
-    ArmyAssignment, CountryStatus, CycleOrder, Experience, MilitaryUnitId, MilitaryUnitKind,
-    MilitaryUnitRecord, NationId, Owner, Seniority, ShipType, StationedIn, Strength,
-    TaskForceOrder, insert_unit,
+    ArmyAssignment, CountryStatus, CycleOrder, Experience, MilitaryUnitKind, NationId, Owner,
+    Seniority, ShipType, StationedIn, Strength, TaskForceOrder,
 };
-use std::collections::HashMap;
 
 /// What a unit counts for in a fight, and where.
 pub type FightingUnit<'a> = (
@@ -48,22 +45,6 @@ pub type Armies<'w, 's> = Query<
     OnlyArmies,
 >;
 
-/// The units of a province for rules in which the order of addition matters.
-pub(crate) fn garrison<'a>(
-    province: Entity,
-    army: &'a FightingUnits,
-) -> impl Iterator<Item = (MilitaryUnitKind, Strength, Experience)> + use<'a> {
-    let mut garrison: Vec<_> = army
-        .iter()
-        .filter(|(.., stationed)| stationed.is_some_and(|stationed| stationed.0 == province))
-        .map(|(&seniority, _, &kind, &strength, &experience, _)| {
-            (seniority, (kind, strength, experience))
-        })
-        .collect();
-    garrison.sort_unstable_by_key(|&(seniority, _)| seniority);
-    garrison.into_iter().map(|(_, unit)| unit)
-}
-
 /// Every stationed unit with the facts that order the units of a province.
 pub type StationedUnits<'w, 's> = Query<
     'w,
@@ -82,13 +63,6 @@ pub(crate) fn controller(owner: NationId, status: Option<&CountryStatus>) -> Nat
         Some(CountryStatus::ColonyOf(master)) => *master,
         _ => owner,
     }
-}
-
-/// The entities of units that a save or a paused battle names.
-pub(crate) fn units_by_id(
-    units: &Query<(Entity, &MilitaryUnitId)>,
-) -> HashMap<MilitaryUnitId, Entity> {
-    units.iter().map(|(unit, &id)| (id, unit)).collect()
 }
 
 /// Casualties and detached troops leave their assignments together. Detached
@@ -132,14 +106,16 @@ fn apply_losses(
     }
 }
 
-/// Add a unit at the end of the roster.
+#[cfg(test)]
 pub(crate) fn raise_unit(
-    id: MilitaryUnitId,
-    unit: MilitaryUnitRecord,
+    id: imperialism_model::MilitaryUnitId,
+    unit: imperialism_model::MilitaryUnitRecord,
     world: &mut World,
 ) -> Entity {
-    let seniority = world.access(|units: Query<&Seniority>| {
-        Seniority(units.iter().max().map_or(0, |latest| latest.0 + 1))
-    });
-    insert_unit(id, seniority, unit, world)
+    let next = world
+        .query::<&Seniority>()
+        .iter(world)
+        .max()
+        .map_or(0, |last| last.0 + 1);
+    imperialism_model::insert_unit(id, Seniority(next), unit, world)
 }

@@ -157,7 +157,8 @@ pub fn construct_newspaper_pages(
     news.pages = MajorNationTable::from_fn(|nation| {
         if active != Some(nation)
             && !nations
-                .get(nation, &eligible)
+                .nation(nation)
+                .and_then(|entity| eligible.get(entity).ok())
                 .is_some_and(|eligible| eligible.0)
         {
             return None;

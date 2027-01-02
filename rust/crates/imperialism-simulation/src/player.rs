@@ -108,19 +108,19 @@ pub struct DiplomacyOrdered {
 #[derive(Clone, Copy, Debug, Event)]
 pub struct VisitScreen(pub ManagementScreen);
 
-pub(crate) fn observe_commands(world: &mut World) {
-    world.add_observer(adjust_order);
-    world.add_observer(set_order);
-    world.add_observer(expand_facility);
-    world.add_observer(upgrade_power_plant);
-    world.add_observer(open_trade_board_command);
-    world.add_observer(close_trade_board);
-    world.add_observer(edit_order);
-    world.add_observer(open_transport_board.pipe(count_resource_yields).map(drop));
-    world.add_observer(step_transport);
-    world.add_observer(order_diplomacy);
-    world.add_observer(break_alliance);
-    world.add_observer(visit_screen);
+pub(crate) fn register(app: &mut bevy_app::App) {
+    app.add_observer(adjust_order);
+    app.add_observer(set_order);
+    app.add_observer(expand_facility);
+    app.add_observer(upgrade_power_plant);
+    app.add_observer(open_trade_board_command);
+    app.add_observer(close_trade_board);
+    app.add_observer(edit_order);
+    app.add_observer(open_transport_board.pipe(count_resource_yields()).map(drop));
+    app.add_observer(step_transport);
+    app.add_observer(order_diplomacy);
+    app.add_observer(break_alliance);
+    app.add_observer(visit_screen);
 }
 
 fn adjust_order(
@@ -166,16 +166,15 @@ fn upgrade_power_plant(
     command: On<UpgradePowerPlant>,
     turn: Res<TurnState>,
     nations: Res<NationEntities>,
-    mut treasuries: Query<&mut Treasury>,
-    credits: Query<&Credit>,
-    mut production: Query<&mut Production>,
+    mut cities: Query<(&mut Treasury, &Credit, &mut Production)>,
 ) {
-    let nation = turn.active_major_nation();
-    if !command.upgrade {
-        set_power_plant_upgrade(nation, false, &nations, &mut treasuries, &mut production);
-        return;
+    let player = nations
+        .nation(turn.active_major_nation())
+        .expect("player nation");
+    let (mut treasury, credit, mut production) = cities.get_mut(player).expect("player city");
+    if !command.upgrade || can_afford_power_plant_upgrade(&treasury, credit) {
+        set_power_plant_upgrade(command.upgrade, &mut treasury, &mut production);
     }
-    let _ = order_power_plant_upgrade(nation, &nations, &mut treasuries, &credits, &mut production);
 }
 
 fn open_trade_board_command(
@@ -213,8 +212,9 @@ fn close_trade_board(
     nations: Res<NationEntities>,
     mut ledgers: Query<&mut TradeLedger>,
 ) {
-    nations
-        .write(turn.active_nation, &mut ledgers)
+    ledgers
+        .get_mut(nations[turn.active_nation])
+        .unwrap()
         .remember_trade_bids();
 }
 

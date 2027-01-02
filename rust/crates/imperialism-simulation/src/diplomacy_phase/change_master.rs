@@ -166,7 +166,7 @@ pub(super) fn expel_civilians(
     event: On<Expulsion>,
     map: Res<MapMgr>,
     countries: Query<(&NationId, &Holdings, &HomeTile)>,
-    mut civilians: CivilianPlaces,
+    mut civilians: CivilianCycle,
     mut commands: Commands,
 ) {
     let mut homes = NationTable::default();
@@ -180,12 +180,15 @@ pub(super) fn expel_civilians(
         }
     }
     let mut removals = Vec::new();
-    for (entity, &order, owner, location, _) in &civilians {
-        if let Some(id) = MajorNationId::from_nation(owner.0)
+    for worker in &civilians.units {
+        if let Some(id) = MajorNationId::from_nation(worker.owner.0)
             && (event.enemies[id] || event.deport[id])
-            && location.tile().is_some_and(|tile| tiles.contains(&tile))
+            && worker
+                .location
+                .tile()
+                .is_some_and(|tile| tiles.contains(&tile))
         {
-            removals.push((!event.enemies[id], order, entity, owner.0));
+            removals.push((!event.enemies[id], *worker.cycle, worker.id, worker.owner.0));
         }
     }
     // Remove enemies before looking for unoccupied home tiles. Each return
@@ -199,18 +202,18 @@ pub(super) fn expel_civilians(
                     false,
                     &map,
                     civilians
+                        .units
                         .iter()
-                        .map(|(_, _, owner, location, _)| (owner.0, location.tile())),
+                        .map(|worker| (worker.owner.0, worker.location.tile())),
                 )
             })
         } else {
             None
         };
-        let (_, _, _, &from, &depth) = civilians.get(entity).unwrap();
-        let location = destination.map_or(CivilianLocation::OffMap, CivilianLocation::OnMap);
-        crate::civilians::restack(entity, from, depth, location, civilians.iter_mut());
-        if destination.is_none() {
-            commands.entity(entity).despawn();
+        if let Some(tile) = destination {
+            civilians.move_to(entity, tile);
+        } else {
+            civilians.dismiss(entity, &mut commands);
         }
     }
 }

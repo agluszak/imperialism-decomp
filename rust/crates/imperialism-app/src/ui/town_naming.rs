@@ -10,7 +10,7 @@ use bevy::text::{EditableText, EditableTextFilter};
 use bevy::ui_widgets::SelectAllOnFocus;
 use imperialism_formats::{TOWN_NAME_LENGTH, is_save_text_character, normalize_town_name};
 use imperialism_model::{NationEntities, TownNaming, TownState, TownTile, Towns, TurnContinuation};
-use imperialism_simulation::{TurnAnswer, current_town_naming, towns_of};
+use imperialism_simulation::{TurnAnswer, current_town_naming};
 
 pub(crate) struct TownNamingPlugin;
 
@@ -38,8 +38,7 @@ fn bind_town_naming(
     retail_assets: Res<RetailAssetsResource>,
     nations: Res<NationEntities>,
     towns: Query<&Towns>,
-    town_tiles: Query<&TownTile>,
-    town_states: Query<&TownState>,
+    markers: Query<(&TownTile, &TownState)>,
     continuation: Res<TurnContinuation>,
 ) {
     let scene = scenes.of(root);
@@ -52,13 +51,11 @@ fn bind_town_naming(
         return;
     };
     let suggestion = retail_assets.ui_string(0x1c52, u16::from(suggestion));
-    let town = towns_of(nation, &nations, &towns, &town_tiles)
-        .into_iter()
-        .find_map(|(other, town)| (other == tile).then_some(town));
-    let yields = town_states
-        .get(town.expect("the named town is in the game"))
-        .expect("a town has its state")
-        .resource_yield_by_type;
+    let yields = markers
+        .iter_many(towns.get(nations[nation]).unwrap().iter())
+        .matched()
+        .find_map(|(location, town)| (location.0 == tile).then_some(town.resource_yield_by_type))
+        .expect("the named town is in the game");
     let name = scene.name;
     commands.entity(name).insert((
         AutoFocus,

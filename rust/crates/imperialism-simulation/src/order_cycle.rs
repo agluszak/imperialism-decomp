@@ -2,7 +2,6 @@
 
 use crate::NavyFocus;
 use crate::army_orders::ArmyCycle;
-use crate::civilians::restack;
 use crate::military_phase::nation_is_eligible_for_optional_phase;
 use crate::navy_orders::roster::FleetAssembly;
 use crate::strategic_map::{MapClickResolved, StrategicMapOutcome};
@@ -101,7 +100,12 @@ fn enter_terrain_map(
     mut commands: Commands,
 ) {
     let nation = turn.active_nation;
-    if !nation_is_eligible_for_optional_phase(nation, nations.get(nation, &statuses)) {
+    if !nation_is_eligible_for_optional_phase(
+        nation,
+        nations
+            .nation(nation)
+            .and_then(|entity| statuses.get(entity).ok()),
+    ) {
         turn.turn_flow_status_flags = u32::MAX;
     }
     for (force, owner, &order) in &forces {
@@ -180,29 +184,33 @@ fn find_next(
             .next(nation, after, &ocean)
             .map(|focus| Navy(Some(focus)))
     };
-    let selection =
-        if !nation_is_eligible_for_optional_phase(nation, nations.get(nation, &statuses)) {
-            // Retail still checks for naval orders when the player is a protectorate.
-            navy(next.after).unwrap_or_default()
-        } else if from_civilians && let Some(unit) = civilians.next(nation, false) {
-            Civilian(Some(unit))
-        } else if matches!(from, Civilian(_) | Army(_))
-            && let Some(province) = armies.resume(nation, from.army())
-        {
-            Army(province)
-        } else if from != StrategicSelection::None
-            && let Some(fleet) = navy(next.after)
-        {
-            fleet
-        } else if let Some(unit) = civilians.next(nation, true) {
-            Civilian(Some(unit))
-        } else if !from_civilians && let Some(province) = armies.resume(nation, None) {
-            Army(province)
-        } else if from == StrategicSelection::None || next.after.is_some() {
-            navy(None).unwrap_or_default()
-        } else {
-            StrategicSelection::None
-        };
+    let selection = if !nation_is_eligible_for_optional_phase(
+        nation,
+        nations
+            .nation(nation)
+            .and_then(|entity| statuses.get(entity).ok()),
+    ) {
+        // Retail still checks for naval orders when the player is a protectorate.
+        navy(next.after).unwrap_or_default()
+    } else if from_civilians && let Some(unit) = civilians.next(nation, false) {
+        Civilian(Some(unit))
+    } else if matches!(from, Civilian(_) | Army(_))
+        && let Some(province) = armies.resume(nation, from.army())
+    {
+        Army(province)
+    } else if from != StrategicSelection::None
+        && let Some(fleet) = navy(next.after)
+    {
+        fleet
+    } else if let Some(unit) = civilians.next(nation, true) {
+        Civilian(Some(unit))
+    } else if !from_civilians && let Some(province) = armies.resume(nation, None) {
+        Army(province)
+    } else if from == StrategicSelection::None || next.after.is_some() {
+        navy(None).unwrap_or_default()
+    } else {
+        StrategicSelection::None
+    };
     // Only an automatic selection of an idle civilian consumes its report.
     let completion = selection
         .civilian()
@@ -264,25 +272,6 @@ impl CivilianCycle<'_, '_> {
         unit.finished.0.take()
     }
 
-    pub(crate) fn move_to(&mut self, id: Entity, tile: TileId) {
-        let unit = self.units.get(id).expect("a civilian in service");
-        restack(
-            id,
-            *unit.location,
-            *unit.depth,
-            CivilianLocation::OnMap(tile),
-            self.units.iter_mut().map(|worker| {
-                (
-                    worker.id,
-                    worker.cycle,
-                    worker.owner,
-                    worker.location,
-                    worker.depth,
-                )
-            }),
-        );
-    }
-
     pub fn activate(&mut self, unit: Entity) {
         if let Ok(worker) = self.units.get(unit)
             && let Some(tile) = worker.location.tile()
@@ -323,7 +312,6 @@ mod tests {
     use crate::civilians::hire_civilian;
     use crate::order_cycle::CycleSelection;
     use crate::strategic_orders::response;
-    use crate::territory::set_country_status;
     use crate::test_support::{entity, game_state, push_unit, seed_province, unit_records};
     use crate::*;
     use StrategicSelection::{Army, Civilian, Navy};
@@ -350,7 +338,7 @@ mod tests {
 
     fn front(tile: TileId, world: &mut World) -> Option<Entity> {
         world
-            .run_system_once(move |civilians: StandingCivilians| front_civilian(tile, &civilians))
+            .run_system_once(move |civilians: CivilianCycle| civilians.front(tile))
             .unwrap()
     }
 
@@ -614,18 +602,9 @@ mod tests {
     fn protectorate_skips_land_orders_but_can_still_focus_a_naval_force() {
         let game = game_state();
         let nation = game.turn.active_nation;
-        let game = &mut game.start();
-        game.access(
-            |nations: Res<NationEntities>, mut statuses: Query<&mut CountryStatus>| {
-                set_country_status(
-                    nation,
-                    CountryStatus::ProtectorateOf(NationId::new(1)),
-                    &nations,
-                    &mut statuses,
-                )
-            },
-        );
-        let world = game;
+        let world = &mut game.start();
+        *world.nation_mut::<CountryStatus>(nation) =
+            CountryStatus::ProtectorateOf(NationId::new(1));
         let civilian = add_civilian(world);
         let zone = OceanZoneId::new(0);
         let ship = add_frigate(world);
